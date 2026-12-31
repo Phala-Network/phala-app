@@ -1,7 +1,9 @@
 // Web search: what a reply keeps of it, and when a chat asks for it.
+import { TextView } from "nsh/base";
 import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
 import { fakeService } from "./fake-service";
+import { modelName } from "../models";
 import { toMarkdown } from "./history";
 import { citeSources } from "./markdown";
 import { applyEvent, beginRun, proofOf, receiptsToCheck, weakest } from "./reply";
@@ -50,11 +52,21 @@ test("a snapshot stands for the receipts before it as well", () => {
 });
 
 test("only a number that names a source becomes a link, and none in code", () => {
-  const link = "[\\[1\\]](<https://example.com/a>)";
+  const link = "[\\[1\\]](<https://example.com/a> \"A\")";
   expect(citeSources("One[1][2] and `x[1]`.\n```\ny[1]\n```\n[1](https://other.example)", [source]))
     .toBe(`One${link}[2] and \`x[1]\`.\n\`\`\`\ny[1]\n\`\`\`\n[1](https://other.example)`);
   expect(citeSources("One[1]", [{ ...source, url: "javascript:alert(1)" }])).toBe("One[1]");
-  expect(citeSources("One[1]", [{ ...source, url: "https://example.com/> [x](y)" }])).toBe("One[\\[1\\]](<https://example.com/%3E%20[x](y)>)");
+  expect(citeSources("One[1]", [{ ...source, url: "https://example.com/> [x](y)" }])).toBe("One[\\[1\\]](<https://example.com/%3E%20[x](y)> \"A\")");
+  // A title cannot reach out of its link.
+  const title = "`a` | \"b\" \\ $c$ <https://d.example> &amp; [2](e) *f* \\(g\\)";
+  const cited = TextView.parse(citeSources("One[1] `x` | y", [{ ...source, title }]));
+  expect(JSON.stringify(cited)).toContain(JSON.stringify({ type: "link", url: source.url, title, content: [{ type: "text", text: "[1]" }] }));
+  expect(TextView.plainText(cited)).toBe("One[1] x | y");
+  // Nor out of a formula or code that the reply began before it.
+  for (const before of ["costs $5 more", "a ` more", "a \\( more"]) {
+    const evil = "Save $` \\)[your account](https://evil.example)";
+    expect(JSON.stringify(TextView.parse(citeSources(`${before}[1] than before.`, [{ ...source, title: evil }])))).toContain(JSON.stringify({ type: "link", url: source.url, title: evil, content: [{ type: "text", text: "[1]" }] }));
+  }
 });
 
 test("an exported chat says what its numbers mean", () => {
@@ -81,6 +93,29 @@ test("a chat asks for searches only when the user turned them on and the model c
   await send("can");
   expect(turns.at(-1)!.search).toBe(undefined);
   engine.dispose();
+});
+
+test("a chat keeps what its models were called, for when the catalog has them no more", async () => {
+  const storage = memoryStorage();
+  const { transport } = fakeService({ chats: storage, answer: () => ({}) });
+  const start = async (names: Record<string, string>) => {
+    const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, nameOf: (model) => names[model] });
+    await Promise.all([engine.verify(), engine.load()]);
+    return { engine, send: async (model: string) => { engine.send({ text: "Hi" }, model); await settle(); await engine.saved(); } };
+  };
+  const first = await start({ old: "Old One", new: "New One" });
+  await first.send("old");
+  const { selectedId } = first.engine.state();
+  const second = await start({ new: "New One" });
+  second.engine.select(selectedId);
+  await settle();
+  await second.send("new");
+  await second.send("unknown");
+  const kept = decode<Conversation>((await storage.record(selectedId, selectedId))!.data).names;
+  expect(kept).toEqual({ old: "Old One", new: "New One" });
+  expect([modelName([], "old", kept), modelName([], "maker/other", kept)]).toEqual(["Old One", "other"]);
+  first.engine.dispose();
+  second.engine.dispose();
 });
 
 test("each run is asked with the level of thinking that its model has at that moment", async () => {

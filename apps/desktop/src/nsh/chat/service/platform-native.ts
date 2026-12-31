@@ -1,7 +1,7 @@
 // The chat service from the desktop and phone apps. The verifier, the encryption
 // and the sign-in are in Rust: ext/chat-host.
 import type { ChannelProof } from "../engine/types";
-import type { KeyValues } from "../engine/storage";
+import type { ManyValues } from "../engine/storage";
 import { channelError, type RecordCipher, type ReleaseList, type Releases, type SealedChannel, type ServicePlatform, unreadableList } from "./channel";
 import { type AcceptedReleases, fixedReleases, listedChannel, listedReleases, refuted } from "./releases";
 
@@ -22,6 +22,12 @@ interface NativeCopy {
   set(key: string, value: string): Promise<void>;
   remove(key: string): Promise<void>;
   keys(): Promise<string[]>;
+  /** JSON: the values in the order of the keys, `null` where there is none. */
+  getAll(keys: string[]): Promise<string>;
+  /** JSON: pairs of key and value. */
+  entries(prefixes: string[]): Promise<string>;
+  /** Pairs of key and value as JSON. `null` removes. */
+  write(changes: string): Promise<void>;
 }
 
 /** The module `chat-host`. Web builds, which share this folder, do not have it. */
@@ -119,12 +125,16 @@ export const nativePlatform = (host: ChatHostModule, accepted: AcceptedReleases)
 });
 
 /** The copy of a vault's chats, as files. */
-export function nativeCopy({ ChatCopy }: ChatHostModule, vault: string): KeyValues {
+export function nativeCopy({ ChatCopy }: ChatHostModule, vault: string): ManyValues {
   const copy = new ChatCopy(vault);
   return {
     getItem: async (key) => await copy.get(key) ?? null,
     setItem: (key, value) => copy.set(key, value),
     removeItem: (key) => copy.remove(key),
     keys: () => copy.keys(),
+    getItems: async (keys) => JSON.parse(await copy.getAll([...keys])),
+    keysOf: async (...prefixes) => (await copy.keys()).filter((key) => prefixes.some((prefix) => key.startsWith(prefix))),
+    entriesOf: async (...prefixes) => JSON.parse(await copy.entries(prefixes)),
+    write: (changes) => copy.write(JSON.stringify(changes)),
   };
 }

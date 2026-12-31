@@ -10,6 +10,7 @@ import { withFollowing } from "./engine/tree";
 import type { Conversation, Message } from "./engine/types";
 import { sentences, t } from "./i18n";
 import { modelName } from "./models";
+import { savedName } from "./save-file";
 import type { ChatStore } from "./store";
 
 const dayFormat = inLanguage((language) => new Intl.DateTimeFormat(language, { month: "long", day: "numeric" }));
@@ -31,8 +32,8 @@ let offer: { ids: readonly string[]; end: () => void } | undefined;
 export const endOffer = (id: string) => { if (offer?.ids.includes(id)) offer.end(); };
 
 /** Says what was done with one chat, or with how many, and offers to undo it. */
-const said = (one: "bin.moved" | "archive.moved", many: "bin.movedMany" | "archive.movedMany", chats: readonly Conversation[], undo: () => void) => {
-  const end = notify(chats.length === 1 ? t(one, { title: chats[0]!.title }) : t(many, { count: chats.length }), "success", { label: t("common.undo"), onPress: undo });
+const said = (one: "bin.moved" | "archive.moved", many: "bin.movedMany" | "archive.movedMany", chats: readonly Conversation[], undo: () => void, more?: string) => {
+  const end = notify(sentences(chats.length === 1 ? t(one, { title: chats[0]!.title }) : t(many, { count: chats.length }), more), "success", { label: t("common.undo"), onPress: undo });
   offer = { ids: chats.map(({ id }) => id), end };
 };
 
@@ -47,9 +48,8 @@ export async function binConversations(store: ChatStore, chats: readonly Convers
   try {
     // The list may take a moment.
     notify(t("bin.moving"), "neutral");
-    await store.links.fresh();
+    const ends = await store.links.ending(ids);
     notify("");
-    const ends = store.links.warning(ids);
     if (ends && !await confirmed({ title: t("share.binTitle"), description: ends, confirm: t("delete.allConfirm"), cancel: t("common.cancel") })) return;
   } finally {
     binning.set(false);
@@ -59,7 +59,7 @@ export async function binConversations(store: ChatStore, chats: readonly Convers
   for (const id of ids) void store.engine.bin(id).then((binned) => { if (binned) store.links.forget(new Set([id])); });
   said("bin.moved", "bin.movedMany", chats, () => {
     void Promise.all(chats.map(({ id }) => restore(store, id))).then((back) => { if (chats.length === 1 && back[0]) store.engine.select(chats[0]!.id); });
-  });
+  }, store.links.maybe());
 }
 
 export function archiveConversations(store: ChatStore, chats: readonly Conversation[]) {
@@ -123,9 +123,9 @@ export async function emptyBin(store: ChatStore) {
 
 /** Asks which of the two: who deletes for privacy must not take the bin for the end of it. */
 export async function binAll(store: ChatStore) {
-  await store.links.fresh();
+  const ends = await store.links.ending() ?? store.links.maybe();
   const answer = await choose({
-    title: t("delete.allTitle"), description: sentences(t("delete.all", { date: dayOf(Date.now() + BIN) }), store.links.warning(), t("delete.how")), cancel: t("common.cancel"),
+    title: t("delete.allTitle"), description: sentences(t("delete.all", { date: dayOf(Date.now() + BIN) }), ends, t("delete.how")), cancel: t("common.cancel"),
     answers: [{ id: "bin", label: t("delete.allConfirm") }, { id: "now", label: t("delete.allNow"), destructive: true }],
   });
   if (answer && !await (answer === "bin" ? store.binAll() : store.removeAll())) notify(t("vault.error.failed"), "danger");
@@ -160,7 +160,7 @@ export async function exportConversation(store: ChatStore, { id }: Conversation)
   const conversation = store.conversations().find((current) => current.id === id);
   if (!conversation) return;
   if (conversation.body) return notify(t("export.unread"), "danger");
-  await save(store, fileName(conversation.title, "md"), toMarkdown(conversation, { modelName: (model) => modelName(store.models(), model), you: t("export.you"), attached: (name) => t("export.attached", { name }) }));
+  await save(store, savedName(fileName(conversation.title, "md")), toMarkdown(conversation, { modelName: (model) => modelName(store.models(), model, conversation.names), you: t("export.you"), attached: (name) => t("export.attached", { name }) }));
 }
 
 export async function exportAll(store: ChatStore) {

@@ -81,17 +81,18 @@ const ROWS: readonly { keys: string; text: TextKey }[] = [
   { keys: QUOTE_KEYS, text: "keys.quote" },
   { keys: KEYS.create, text: "page.newChat" },
   { keys: KEYS.search, text: "list.search" },
+  { keys: "right", text: "keys.chatMenu" },
   { keys: KEYS.find, text: "find.title" },
   { keys: KEYS.sidebar, text: "keys.sidebar" },
   { keys: KEYS.settings, text: "common.settings" },
   { keys: KEYS.shortcuts, text: "keys.title" },
 ];
 
-export function ShortcutsSheet(props: { settings: boolean; onClose: () => void }) {
+export function ShortcutsSheet(props: { onClose: () => void }) {
   const rows = () => [
     { keys: enterSends() ? "enter" : SEND_KEYS, text: "keys.send" as const },
     { keys: enterSends() ? "shift+enter" : "enter", text: "keys.newLine" as const },
-    ...ROWS.filter(({ keys }) => props.settings || keys !== KEYS.settings),
+    ...ROWS,
   ];
   return (
     <Sheet open title={t("keys.title")} onClose={props.onClose}>

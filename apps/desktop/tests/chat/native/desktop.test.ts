@@ -9,7 +9,7 @@ test("signs in with the browser flow, sends, switches what pays, the account and
   await app.press("role:button[Continue with Phala]");
   await app.waitFor("role:button[Create recovery code]", long);
   await app.press("role:button[Create recovery code]");
-  await app.press("role:button[I have saved it]");
+  await app.press("role:button[I wrote it down]");
   await app.waitFor("label:/^Encrypted\\. About this conversation/", long);
   // Nothing can be sent before the models are there.
   await app.waitFor("text:Echo", long);
@@ -24,7 +24,7 @@ test("signs in with the browser flow, sends, switches what pays, the account and
   await app.waitFor("label:Test, Balance $12.40", long);
   await app.press("role:button[Add another…]");
   // The list closes with it, and the menu's foot tells what pays.
-  await app.waitFor("text:Studio", long);
+  await app.waitFor("text:· Studio", long);
   await app.press("label:/^Account: /");
   await app.press("text:Paid by");
   await app.waitFor("label:Studio, Balance $12.40", long);
@@ -46,7 +46,7 @@ test("signs in with the browser flow, sends, switches what pays, the account and
   await switchAccount();
   await app.waitFor("role:button[Create recovery code]", long);
   await app.press("role:button[Create recovery code]");
-  await app.press("role:button[I have saved it]");
+  await app.press("role:button[I wrote it down]");
   await app.waitFor("label:/^Encrypted\\. About this conversation/", long);
   expect(app.shows("text:You said: Hello from the desktop")).toBe(false);
   await switchAccount();

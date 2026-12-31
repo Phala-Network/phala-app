@@ -36,7 +36,7 @@ export function LinksSheet(props: { store: ChatStore; onClose: () => void }) {
     if (await confirmed({ title: t("share.endAllTitle"), description: t("share.endAbout"), confirm: t("share.endAll"), cancel: t("common.cancel") })) await act(links.endAll);
   };
   return (
-    <Sheet open title={t("share.links")} onClose={props.onClose} footer={<Button variant="danger" label={t("share.endAll")} disabled={busy() || !shown().length} onPress={() => void endAll()} />}>
+    <Sheet open title={t("share.links")} onClose={props.onClose} footer={shown().length ? <Button variant="danger" label={t("share.endAll")} disabled={busy()} onPress={() => void endAll()} /> : null}>
       <View class="gap-3">
         <If when={failed()}>
           <View class="flex-row flex-wrap items-center gap-2">

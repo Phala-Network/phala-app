@@ -1,5 +1,6 @@
 import { Text, View, type JSX } from "nsh";
 import { Divider, Empty, Section } from "./ui";
+import { backendUnavailable } from "./session";
 import { agentsView } from "./pages/agents";
 import { AccessNotice, AgentRow } from "./pages/agent-row";
 import { t } from "./i18n";
@@ -16,7 +17,7 @@ export function Agents(): JSX.Element {
   const listed = () => !label() && !agentsView.detecting();
   const connected = () => installed().filter((agent) => agent.connected).length;
   return (
-    <View class="gap-5">
+    <View class="gap-5" classList={{ hidden: backendUnavailable() }}>
       <AccessNotice />
       <Section plain title={label() ? t("common.agents") : t("agents.detected")} detail={listed() ? t("agents.connectedCount", { count: connected() }) : undefined}>
         <View class={FRAME}>

@@ -23,10 +23,16 @@ Rules:
   store. It then keeps nothing, says so, and works again once it is reinstalled.
 - An export is written to the app's private cache and deleted when the sheet
   closes. Android does not say when the chosen app has read the file, so there it
-  is deleted at the next start. Errors and logs never name it.
+  is deleted at the next start. Our errors and logs never name it.
+- The iPhone's share sheet writes an export's name to the system's log, so the
+  name is "Phala chat" and the date. Known limit: the sheet also makes a small
+  picture of the file, which stays in the system's own cache. Apple's
+  `activityViewControllerLinkMetadata` could replace it, but NSH's share call
+  has no such option.
 - What other apps share to Phala on an iPhone lies sealed until the app takes it.
   On Android the system hands over a readable copy, in the app's private cache,
-  which is deleted as soon as it is read.
+  which is deleted as soon as it is read, or at the next start if the app was
+  killed before.
 
 The app's id is `com.phala.app` on both phones, in `../../phone/nsh.json`. Test
 builds add `.test` and `.probe`. The names under which keys are stored do not

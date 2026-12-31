@@ -2,7 +2,7 @@
 // key for drafts, which no script can read out, and what is sealed with them. Each
 // account has a database of its own, so that signing out deletes it whole.
 import { sealedStorage } from "./engine/sealed";
-import { type ChatStorage, type KeyValues, plainStorage } from "./engine/storage";
+import { type ChatStorage, type ManyValues, plainStorage, type SharedValues } from "./engine/storage";
 import type { AccountKey } from "./service/keys";
 import type { VaultDevice } from "./vault-store";
 
@@ -41,14 +41,55 @@ function database(name: string): Promise<IDBDatabase> {
 const store = async (from: Promise<IDBDatabase>, name: "keys" | "values", mode: IDBTransactionMode) => (await from).transaction(name, mode).objectStore(name);
 
 /** The values whose names begin with `prefix`, under the rest of their names. Once their database was deleted, they are gone and none can be written. */
-function valuesOf(name: string, prefix: string): KeyValues {
+function valuesOf(name: string, prefix: string): SharedValues {
   const opened = database(name);
   const values = (mode: IDBTransactionMode) => store(opened, "values", mode);
+  return {
+    ...valuesIn(values, prefix),
+    async together(work) {
+      const inside = await values("readwrite");
+      const { transaction } = inside;
+      const kept = new Promise<void>((resolve, reject) => {
+        transaction.oncomplete = () => resolve();
+        transaction.onabort = () => reject(transaction.error ?? new Error("Nothing was kept."));
+      });
+      const worked = work(valuesIn(async () => inside, prefix));
+      // It may have ended by itself.
+      worked.catch(() => { try { transaction.abort(); } catch {} });
+      const [result] = await Promise.all([worked, kept]);
+      return result;
+    },
+    alone: (chat, work) => navigator.locks.request(`${name}/${prefix}${chat}`, work),
+  };
+}
+
+function valuesIn(values: (mode: IDBTransactionMode) => Promise<IDBObjectStore>, prefix: string): ManyValues {
+  const range = (start = "") => IDBKeyRange.bound(prefix + start, `${prefix}${start}\uffff`);
+  const short = (keys: readonly IDBValidKey[]) => keys.map((key) => String(key).slice(prefix.length));
   return {
     getItem: async (key) => await done((await values("readonly")).get(prefix + key)) ?? null,
     setItem: async (key, value) => void await done((await values("readwrite")).put(value, prefix + key)),
     removeItem: async (key) => done((await values("readwrite")).delete(prefix + key)),
-    keys: async () => (await done((await values("readonly")).getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`)))).map((key) => String(key).slice(prefix.length)),
+    keys: async () => short(await done((await values("readonly")).getAllKeys(range()))),
+    async getItems(keys) {
+      const from = await values("readonly");
+      return Promise.all(keys.map(async (key) => await done<string | undefined>(from.get(prefix + key)) ?? null));
+    },
+    async keysOf(...prefixes) {
+      const from = await values("readonly");
+      return short((await Promise.all(prefixes.map((start) => done(from.getAllKeys(range(start)))))).flat());
+    },
+    async entriesOf(...prefixes) {
+      const from = await values("readonly");
+      return (await Promise.all(prefixes.map(async (start) => {
+        const [keys, found] = await Promise.all([done(from.getAllKeys(range(start))), done<string[]>(from.getAll(range(start)))]);
+        return short(keys).map((key, at): [string, string] => [key, found[at]!]);
+      }))).flat();
+    },
+    async write(changes) {
+      const to = await values("readwrite");
+      await Promise.all(changes.map(([key, value]) => value === null ? done(to.delete(prefix + key)) : done(to.put(value, prefix + key))));
+    },
   };
 }
 

@@ -11,6 +11,7 @@ publish = false
 [workspace]
 
 [dependencies]
+aci-ohttp = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "1406b2d5ef3bad32097d691a5ab563a406ab98cf" }
 aci-protocol = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "401472efcf1a779a29a129383a9fd3eee6c750c2" }
 async-stream = "0.3"
 aws-lc-rs = "1"

@@ -21,10 +21,17 @@ const BAR = platform.os !== "ios" && platform.os !== "android";
 /** From how far away the button to the end shows, and how close to it it goes again. */
 const FAR = 200;
 const NEAR = 60;
+/** How quickly the page goes after the end: most of the way in this many ms. */
+const GLIDE = 80;
+/** The keys that scroll back. */
+const BACK = ["pageup", "home", "up", "shift+space"];
 /** The room above and below the messages, `py-3`. */
 const PADDING = 12;
 /** How much of a question that is cropped rests in view: the measure of assistant-ui (MIT). */
 const TALL_SHOWN = 96;
+
+/** A chat with more messages than this fills any page. */
+const SHORT = 12;
 
 /** The message at the top of each conversation the reader left before its end, and how far into it. Kept while the app runs. */
 export type Places = Map<string, { messageId: string; offset: number }>;
@@ -60,6 +67,12 @@ export function Transcript(props: {
 }) {
   let list: ListRef | undefined;
   const { places, conversation: { id: conversationId } } = props;
+  /**
+   * NSH opens at the end with as many rows as it estimates would fill the page, and puts older ones behind them in
+   * the document. Most replies are far higher than 160, so a long chat needs few. One that fits on the page is
+   * drawn in one go: Firefox and Safari would go through it with Tab in the order of the document.
+   */
+  const estimate = props.messages.length > SHORT ? 600 : 160;
   // Read now, as opening at the end already counts as scrolling.
   const place = places.get(conversationId);
   const offset = signal(0);
@@ -118,6 +131,42 @@ export function Transcript(props: {
     const index = props.messages.findIndex(({ id }) => id === place?.messageId);
     if (place && index >= 0) list?.scrollToIndex({ index, viewOffset: -place.offset, animated: false });
   });
+  /**
+   * NSH follows the end in one step for each new line. This goes there evenly, as
+   * use-stick-to-bottom (MIT) does, and lets go while a finger holds the page.
+   */
+  let held = false;
+  let frame = 0;
+  let gone = 0;
+  let then = 0;
+  const glide = () => untracked(() => {
+    frame = 0;
+    if (!following() || held) return;
+    const now = performance.now();
+    const end = Math.max(0, contentHeight() - height());
+    const gap = end - gone;
+    gone = gap < 1 || reduceMotion() ? end : gone + gap * (1 - Math.exp((then - now) / GLIDE));
+    then = now;
+    list?.scrollToOffset({ offset: gone, animated: false });
+    if (gone !== end) frame = requestAnimationFrame(glide);
+  });
+  const follow = () => {
+    if (frame || !untracked(following)) return;
+    gone = untracked(offset);
+    then = performance.now();
+    frame = requestAnimationFrame(glide);
+  };
+  effect(() => {
+    // What moves the end.
+    contentHeight();
+    height();
+    if (following()) follow();
+  });
+  // After a click into the text they scroll the page without a focus on it.
+  effect(() => { if (following()) for (const key of BACK) keymap.bind(key, () => following.set(false), { when: "notEditing", passThrough: true }); });
+  const hold = () => { held = true; };
+  const release = () => { held = false; follow(); };
+  cleanup(() => cancelAnimationFrame(frame));
   effect(() => {
     const left = toEnd();
     if (left > FAR) away.set(true);
@@ -137,16 +186,17 @@ export function Transcript(props: {
   const openCode = signal<ReadonlySet<string>>(new Set());
   /** Replies seen while they were written. */
   const written = new Set<string>();
+  /** The line of some code that the search has gone to. */
+  const foundLine = (id: string, code: string) => {
+    const here = match();
+    const message = here?.messageId === id && props.messages.find((each) => each.id === id);
+    return message ? lineIn(code, here!, message) : undefined;
+  };
   const foldsOf = ({ id, status }: AssistantMessage) => {
-    if (status === "streaming") written.add(id);
-    return written.has(id) ? undefined : {
+    return status === "streaming" || written.has(id) ? undefined : {
       moving,
       isOpen: (code: string) => openCode().has(`${id} ${code}`),
-      found: (code: string) => {
-        const here = match();
-        const message = here?.messageId === id && props.messages.find((each) => each.id === id);
-        return message ? lineIn(code, here!, message) : undefined;
-      },
+      found: (code: string) => foundLine(id, code),
       toggle: (code: string) => openCode.update((open) => {
         const next = new Set(open);
         if (!next.delete(`${id} ${code}`)) next.add(`${id} ${code}`);
@@ -238,11 +288,14 @@ export function Transcript(props: {
           ref={list}
           each={props.messages}
           keyExtractor={(message) => message.id}
-          estimatedItemSize={160}
+          estimatedItemSize={estimate}
           initialScrollAtEnd
-          maintainVisibleContentPosition={following() ? { autoscrollToBottomThreshold: FOLLOW } : undefined}
           keyboardDismissMode="interactive"
-          scrollEventThrottle={100}
+          // The next step of the glide would end the reader's own scrolling before it shows in the position.
+          scrollEventThrottle={following() ? 0 : 100}
+          onWheel={({ delta }) => { if (delta.y < 0) following.set(false); }}
+          onScrollDragStart={hold}
+          onScrollDragEnd={release}
           onLayout={({ bounds }) => height.set(bounds.size.height)}
           onContentSizeChange={({ size }) => contentHeight.set(size.height)}
           onScroll={({ offset: { y } }) => {
@@ -250,7 +303,8 @@ export function Transcript(props: {
             if (y < offset() - 1) following.set(false);
             offset.set(y);
             noteMove();
-            void keepPlace();
+            if (following()) places.delete(conversationId);
+            else void keepPlace();
             marked.set(undefined);
           }}
           accessibilityLabel={t("message.list")}
@@ -260,6 +314,8 @@ export function Transcript(props: {
         >
           {(message) => {
             const role = computed(() => message().role);
+            // Its code may come to the screen only after its end.
+            effect(() => { if ((message() as AssistantMessage).status === "streaming") written.add(message().id); });
             return (
               <View class="w-full max-w-3xl self-center px-4"
                 style={{ minHeight: props.messages.at(-1)?.id === message().id && room() || undefined }}>
@@ -273,7 +329,7 @@ export function Transcript(props: {
                       makingRoom={makingRoom(props.conversation)}
                       last={props.messages.at(-1)?.id === message().id}
                       reconnecting={props.reconnecting.includes(message().id)}
-                      modelName={modelName(props.models, (message() as AssistantMessage).model)}
+                      modelName={modelName(props.models, (message() as AssistantMessage).model, props.conversation.names)}
                       temporary={Boolean(props.conversation.temporary)}
                       sample={props.sample}
                       saveFile={props.saveFile}
@@ -281,6 +337,7 @@ export function Transcript(props: {
                       shown={props.shown}
                       unfolded={unfolded}
                       folds={foldsOf(message() as AssistantMessage)}
+                      searched={(code) => foundLine(message().id, code) !== undefined}
                       found={(index) => foundIn().get(`${message().id} ${index}`)}
                       actions={props.actions}
                     />
@@ -293,7 +350,7 @@ export function Transcript(props: {
                 </If>
                 <If when={compactionBelow(props.conversation, message().id)}>
                   {(compaction) => (
-                    <Summary compaction={compaction()} modelName={modelName(props.models, compaction().model)} sample={props.sample} saveFile={props.saveFile}
+                    <Summary compaction={compaction()} modelName={modelName(props.models, compaction().model, props.conversation.names)} sample={props.sample} saveFile={props.saveFile}
                       open={unfolded.has(compaction().id)} onToggle={() => unfolded.toggle(compaction().id)} />
                   )}
                 </If>
@@ -314,7 +371,7 @@ export function Transcript(props: {
         <View class="absolute bottom-3 left-0 right-0 flex-row justify-center gap-2" style={{ pointerEvents: "box-none" }}>
           {/* The one below the reply may be out of view. */}
           <If when={props.aloud.isReadingIn(props.messages)}><IconButton label={t("aloud.stop")} icon={icons.stop} onPress={props.aloud.stop} /></If>
-          <IconButton label={t("message.latest")} icon={icons.arrowDown} onPress={() => { following.set(true); list?.scrollToEnd({ animated: !reduceMotion() }); }} />
+          <If when={!following()}><IconButton label={t("message.latest")} icon={icons.arrowDown} onPress={() => following.set(true)} /></If>
         </View>
       </If>
     </View>

@@ -59,16 +59,16 @@ export class RevisionConflict extends Error {
  * memory must encrypt it on this device, bound to its chat, id and revision.
  */
 export interface ChatStorage {
-  /** The record that describes each chat, and the settings. */
-  heads(): Promise<ChatHead[]>;
+  /** The record that describes each chat, and the settings. `here`: as this device knows them, without asking anybody. */
+  heads(here?: boolean): Promise<ChatHead[]>;
   /**
    * Waits for a change of any head, whoever made it, and tells how each is now.
    * Returns none when nothing changed for a while. Storage that only this app
    * writes does not have it.
    */
   changes?(): Promise<HeadChange[]>;
-  /** Every record of these chats. Those with no newer revision than the known one may be left out. */
-  records(chats: readonly string[], known?: (id: string) => number): Promise<ChatRecord[]>;
+  /** Every record of these chats. Those with no newer revision than the known one may be left out. `here`: as with `heads`, and none if they were not read here yet. */
+  records(chats: readonly string[], known?: (id: string) => number, here?: boolean): Promise<ChatRecord[]>;
   /**
    * How far this device has read the changes of a chat, by the service's count.
    * Asked before `records`, it says that whatever was deleted up to there is not among them.
@@ -95,10 +95,13 @@ export interface ChatStorage {
    * Puts a chat into the bin, and tells when it is deleted for good. Nothing of it
    * is lost until then, but it takes nothing new: `ChatError` with `binned`.
    * Doing it again changes nothing. A chat that is gone is `notFound`.
+   * Storage that others write too may note it here and do it once it can, as with
+   * `restore` and `remove`: of a chat's notes the last one counts, whatever other
+   * devices did since. `after`: what is being written to the chat, which goes first.
    */
-  bin(chat: string): Promise<number>;
+  bin(chat: string, after?: Promise<unknown>): Promise<number>;
   /** Takes a chat out of the bin. One that is gone is `notFound`. */
-  restore(chat: string): Promise<void>;
+  restore(chat: string, after?: Promise<unknown>): Promise<void>;
   /**
    * Sets when chats are deleted for good by themselves, for any number of them, and
    * returns the dates that hold now: one less than a day ahead is moved to that. A
@@ -106,7 +109,7 @@ export interface ChatStorage {
    */
   setDeleteDates(dates: readonly DeleteDate[]): Promise<readonly DeleteDate[]>;
   /** Deletes a chat with all its records and images, for good. */
-  remove(chat: string): Promise<void>;
+  remove(chat: string, after?: Promise<unknown>): Promise<void>;
 }
 
 /** The part of NSH's `Storage` used here. */
@@ -115,6 +118,86 @@ export interface KeyValues {
   setItem(key: string, value: string): Promise<void>;
   removeItem(key: string): Promise<void>;
   keys(): Promise<string[]>;
+}
+
+/** Values of which many are read or written at once: one by one, each costs a way to the disk and back. */
+export interface ManyValues extends KeyValues {
+  getItems(keys: readonly string[]): Promise<(string | null)[]>;
+  /** The keys that begin with one of the prefixes. */
+  keysOf(...prefixes: string[]): Promise<string[]>;
+  /** The same with their values. */
+  entriesOf(...prefixes: string[]): Promise<[key: string, value: string][]>;
+  /** Writes in this order. `null` removes. */
+  write(changes: readonly (readonly [key: string, value: string | null])[]): Promise<void>;
+}
+
+/** Values that several tabs may read and write. */
+export interface SharedValues extends ManyValues {
+  /**
+   * Does `work` as one step: no other tab changes anything meanwhile, and all it wrote
+   * is kept, or nothing if it fails. It may wait for nothing but these values.
+   */
+  together<T>(work: (values: ManyValues) => Promise<T>): Promise<T>;
+  /** Does `work`, which may take long, while no other tab does the like with the same chat. */
+  alone(chat: string, work: () => Promise<void>): Promise<void>;
+}
+
+/**
+ * Does `work` on values that are at hand once they were read, and writes at its end all that it
+ * changed, at once and each key where it was changed last. Nothing is written when it fails.
+ */
+export async function staged<T>(values: ManyValues, work: (values: ManyValues) => Promise<T>): Promise<T> {
+  const known = new Map<string, string | null>();
+  const changed = new Set<string>();
+  const change = (key: string, value: string | null) => {
+    known.set(key, value);
+    changed.delete(key);
+    changed.add(key);
+  };
+  const getItems = async (keys: readonly string[]) => {
+    const missing = [...new Set(keys)].filter((key) => !known.has(key));
+    if (missing.length) (await values.getItems(missing)).forEach((value, at) => { known.set(missing[at]!, value); });
+    return keys.map((key) => known.get(key)!);
+  };
+  const begins = (key: string, prefixes: readonly string[]) => prefixes.some((prefix) => key.startsWith(prefix));
+  const keysOf = async (...prefixes: string[]) => {
+    const keys = new Set(await values.keysOf(...prefixes));
+    for (const key of changed) if (known.get(key) === null) keys.delete(key); else if (begins(key, prefixes)) keys.add(key);
+    return [...keys];
+  };
+  const result = await work({
+    getItem: async (key) => (await getItems([key]))[0]!,
+    setItem: async (key, value) => change(key, value),
+    removeItem: async (key) => change(key, null),
+    keys: () => keysOf(""),
+    getItems, keysOf,
+    async entriesOf(...prefixes) {
+      const entries = new Map(await values.entriesOf(...prefixes));
+      for (const key of changed) {
+        const value = known.get(key)!;
+        if (value === null) entries.delete(key);
+        else if (begins(key, prefixes)) entries.set(key, value);
+      }
+      return [...entries];
+    },
+    write: async (changes) => { for (const [key, value] of changes) change(key, value); },
+  });
+  if (changed.size) await values.write([...changed].map((key) => [key, known.get(key)!]));
+  return result;
+}
+
+/** Of an app, whose windows are one program: nobody else writes, but its own steps still take turns, as in a browser. */
+export function unshared(values: ManyValues): SharedValues {
+  let last: Promise<unknown> = Promise.resolve();
+  return {
+    ...values,
+    together(work) {
+      const done = last.then(() => work(values));
+      last = done.catch(() => {});
+      return done;
+    },
+    alone: (_chat, work) => work(),
+  };
 }
 
 /** How long the bin keeps a chat. The service decides it. */
@@ -198,13 +281,15 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
       last = written.catch(() => {});
       return written;
     },
-    async bin(chat) {
+    async bin(chat, after) {
+      await after;
       await existing(chat);
       const until = await binnedUntil(chat) ?? now() + BIN;
       await values.setItem(bin(chat), String(until));
       return until;
     },
-    async restore(chat) {
+    async restore(chat, after) {
+      await after;
       await existing(chat);
       await values.removeItem(bin(chat));
     },
@@ -218,18 +303,26 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
       }
       return set;
     },
-    remove,
+    async remove(chat, after) {
+      await after;
+      await remove(chat);
+    },
   };
 }
 
-export function memoryValues(): KeyValues {
+export function memoryValues(): SharedValues {
   const values = new Map<string, string>();
-  return {
+  const entriesOf = async (...prefixes: string[]) => [...values].filter(([key]) => prefixes.some((prefix) => key.startsWith(prefix)));
+  return unshared({
     getItem: async (key) => values.get(key) ?? null,
     setItem: async (key, value) => void values.set(key, value),
     removeItem: async (key) => void values.delete(key),
     keys: async () => [...values.keys()],
-  };
+    getItems: async (keys) => keys.map((key) => values.get(key) ?? null),
+    keysOf: async (...prefixes) => (await entriesOf(...prefixes)).map(([key]) => key),
+    entriesOf,
+    write: async (changes) => { for (const [key, value] of changes) if (value === null) values.delete(key); else values.set(key, value); },
+  });
 }
 
 /** Forgets everything when the app closes. */

@@ -75,7 +75,7 @@ export function asksForVariant({ model, uncensored }: ListedModel, query: string
 /** The model of somebody who chose none: never an uncensored one. */
 export const defaultModel = (models: readonly ChatModel[]) => listModels(models).find(({ model }) => !model.uncensored)?.model.id ?? "";
 
-export const modelName = (models: readonly ChatModel[], id: string) => models.find((model) => model.id === id)?.name ?? id.slice(id.indexOf("/") + 1);
+export const modelName = (models: readonly ChatModel[], id: string, kept?: Readonly<Record<string, string>>) => models.find((model) => model.id === id)?.name ?? kept?.[id] ?? id.slice(id.indexOf("/") + 1);
 
 /** The name without the word that is said beside it. */
 export const plainName = ({ name, uncensored }: ChatModel) => uncensored ? name.replace(" Uncensored", "") : name;

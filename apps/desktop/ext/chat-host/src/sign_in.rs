@@ -129,9 +129,12 @@ fn sign_in() -> Result<Kept, SignIn> {
     if let Some(kept) = &*HELD.lock().unwrap_or_else(PoisonError::into_inner) {
         return Ok(kept.clone());
     }
+    if let Some(kept) = of_test() {
+        return Ok(kept);
+    }
     let values = match values() {
         Ok(Some(values)) => values,
-        Ok(None) => return nobody().ok_or(SignIn::Out),
+        Ok(None) => return Err(SignIn::Out),
         Err(_) => return Err(SignIn::Locked),
     };
     let items = match values.open(PLACE) {
@@ -330,13 +333,13 @@ pub fn forget_sign_in() -> Result<Vec<Credential>, String> {
 }
 
 #[cfg(not(feature = "test-root"))]
-fn nobody() -> Option<Kept> {
+fn of_test() -> Option<Kept> {
     None
 }
 
-/// A test without the app's own host has the sign-in in CHAT_TEST_SIGN_IN, as it is kept.
+/// A test can have the sign-in in CHAT_TEST_SIGN_IN, as it is kept.
 #[cfg(feature = "test-root")]
-fn nobody() -> Option<Kept> {
+fn of_test() -> Option<Kept> {
     serde_json::from_str(&std::env::var("CHAT_TEST_SIGN_IN").ok()?).ok()
 }
 

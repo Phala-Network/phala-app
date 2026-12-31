@@ -16,9 +16,14 @@ function format(bytes: Bytes): string {
   return letters.replace(/(.{5})(?=.{5})/g, "$1-");
 }
 
+const lettersOf = (text: string) => text.toUpperCase().replace(/[\s-]/g, "").replaceAll("O", "0").replace(/[IL]/g, "1");
+
+/** Whether it has the length and the letters of a code. More is not told of one that opens nothing. */
+export const hasCodeForm = (text: string) => new RegExp(`^[${LETTERS}]{${LENGTH}}$`).test(lettersOf(text));
+
 /** Takes what people make of a code: small letters, spaces, O for 0. Nothing for what cannot be one. */
 export function readRecoveryCode(text: string): Bytes | undefined {
-  const letters = text.toUpperCase().replace(/[\s-]/g, "").replaceAll("O", "0").replace(/[IL]/g, "1");
+  const letters = lettersOf(text);
   if (letters.length !== LENGTH) return undefined;
   const values = Array.from(letters, (letter) => LETTERS.indexOf(letter));
   if (values.includes(-1) || values.at(-1)! & 3) return undefined;

@@ -5,6 +5,10 @@
 //! here.
 
 use std::collections::BTreeMap;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::time::Duration;
 
 use aci_verify::quote::quote_bytes;
@@ -14,8 +18,10 @@ use dcap_qvl::configs::{DefaultConfig, RustCryptoConfig};
 use dcap_qvl::http::{HttpClient, HttpResponse};
 use dcap_qvl::quote::Quote;
 use dcap_qvl::verify::QuoteVerifier;
+use dcap_qvl::QuoteCollateralV3;
 use serde_json::Value;
 
+use super::appraisal::FailureCause;
 use crate::aci::tls::{error_chain_message, webpki_client};
 
 // Fetch collateral only from the configured PCCS, per #437.
@@ -47,9 +53,10 @@ pub(super) async fn verify_quote_to_root(
     pccs_url: &str,
     now_secs: u64,
     claimed_tee_type: &str,
-) -> Result<VerifiedQuote, QuoteStepError> {
+) -> Result<VerifiedQuote, FailureCause> {
+    let asked = Arc::new(AtomicBool::new(false));
     let http = webpki_client(COLLATERAL_CONNECT_TIMEOUT, COLLATERAL_REQUEST_TIMEOUT)
-        .map(CollateralHttp)
+        .map(|client| CollateralHttp(client, asked.clone()))
         .map_err(|reason| QuoteStepError::Collateral {
             url: pccs_url.to_string(),
             reason,
@@ -57,13 +64,27 @@ pub(super) async fn verify_quote_to_root(
     let collateral = CollateralClient::<DefaultConfig, _>::new(http, pccs_url)
         .fetch(raw_quote)
         .await
-        .map_err(|error| QuoteStepError::Collateral {
-            url: pccs_url.to_string(),
-            reason: format!("{error:#}"),
+        .map_err(|error| {
+            let reason = format!("{error:#}");
+            // Before the first request only the quote itself can be wrong.
+            if !asked.load(Ordering::Relaxed) {
+                return QuoteStepError::Verification(reason);
+            }
+            let url = pccs_url.to_string();
+            QuoteStepError::Collateral { url, reason }
         })?;
-    let verified = root
-        .verify(raw_quote, &collateral, now_secs)
-        .map_err(|e| QuoteStepError::Verification(e.to_string()))?;
+    let verify = |time| root.verify(raw_quote, &collateral, time);
+    let (verified, dated) = match verify(now_secs) {
+        Ok(verified) => (verified, None),
+        Err(error) => {
+            let reason = error.to_string();
+            let mut times = collateral_times(&collateral).into_iter();
+            match times.find_map(|time| verify(time).ok()) {
+                Some(verified) => (verified, Some(reason)),
+                None => return Err(QuoteStepError::Verification(reason).into()),
+            }
+        }
+    };
     let tee_type = if verified.report.is_sgx() {
         "sgx"
     } else {
@@ -73,13 +94,34 @@ pub(super) async fn verify_quote_to_root(
         return Err(QuoteStepError::TeeTypeMismatch {
             reported: claimed_tee_type.to_string(),
             verified: tee_type,
-        });
+        }
+        .into());
+    }
+    if let Some(reason) = dated {
+        return Err(FailureCause::Dated(reason));
     }
     Ok(VerifiedQuote {
         tcb_detail: tcb_detail(&verified.status, &verified.advisory_ids),
         tcb_warning: tcb_warning(&verified.status, &verified.advisory_ids),
         tee_type,
     })
+}
+
+/// The first and the last second in which both of the vendor's dated statements
+/// hold. They only explain a failure: a quote never passes because of them.
+fn collateral_times(collateral: &QuoteCollateralV3) -> Vec<u64> {
+    let read = |text: &str| {
+        let statement: Value = serde_json::from_str(text).ok()?;
+        let time = |name: &str| {
+            let time: jiff::Timestamp = statement[name].as_str()?.parse().ok()?;
+            u64::try_from(time.as_second()).ok()
+        };
+        Some((time("issueDate")?, time("nextUpdate")?))
+    };
+    match (read(&collateral.tcb_info), read(&collateral.qe_identity)) {
+        (Some(tcb), Some(qe)) => vec![tcb.0.max(qe.0), tcb.1.min(qe.1)],
+        _ => Vec::new(),
+    }
 }
 
 fn tcb_detail(status: &str, advisory_ids: &[String]) -> String {
@@ -111,12 +153,13 @@ fn with_advisories(mut text: String, advisory_ids: &[String]) -> String {
 /// The collateral services' transport: [`webpki_client`] rather than
 /// `dcap_qvl`'s default client, which verifies certificates with the OS
 /// (Security.framework on macOS) and failed there to reach the Phala PCCS
-/// that curl and this client's attestation fetch reached.
-struct CollateralHttp(reqwest::Client);
+/// that curl and this client's attestation fetch reached. It notes that it was used.
+struct CollateralHttp(reqwest::Client, Arc<AtomicBool>);
 
 impl HttpClient for CollateralHttp {
     async fn get(&self, url: &str) -> anyhow::Result<HttpResponse> {
         let transport_error = |error: reqwest::Error| anyhow::anyhow!(error_chain_message(&error));
+        self.1.store(true, Ordering::Relaxed);
         let response = self.0.get(url).send().await.map_err(transport_error)?;
         let status = response.status();
         if status.is_server_error() {
@@ -189,8 +232,8 @@ mod tests {
 
     #[tokio::test]
     async fn transport_failures_and_server_errors_surface_their_cause() {
-        let http =
-            CollateralHttp(webpki_client(Duration::from_secs(5), Duration::from_secs(5)).unwrap());
+        let http = webpki_client(Duration::from_secs(5), Duration::from_secs(5)).unwrap();
+        let http = CollateralHttp(http, Arc::default());
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let closed = format!("http://{}/", listener.local_addr().unwrap());

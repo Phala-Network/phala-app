@@ -40,7 +40,7 @@ export function ShareSheet(props: { store: ChatStore; conversation: Conversation
     frozen.set(readable && { title: readable.title, messages: activePath(readable) });
   };
   void store.engine.refresh(id).catch(() => {}).then(preview);
-  const shared = (messages: readonly Message[] = []) => sharedMessages(messages, { pictures: pictures(), files: files(), modelName: (model) => modelName(store.models(), model) });
+  const shared = (messages: readonly Message[] = []) => sharedMessages(messages, { pictures: pictures(), files: files(), modelName: (model) => modelName(store.models(), model, current()?.names) });
   const messages = () => shared(frozen()?.messages);
   /** Whether the chat still begins with what the preview shows. More may have been written since. */
   const unchanged = () => {
@@ -85,7 +85,7 @@ export function ShareSheet(props: { store: ChatStore; conversation: Conversation
   };
 
   return (
-    <Sheet open title={t("share.title")} onClose={props.onClose} footer={
+    <Sheet open title={t("share.title")} onClose={props.onClose} problem={trouble()} footer={
       <If when={made()} else={<>
         <Button label={t("common.cancel")} onPress={props.onClose} />
         <Button variant="primary" label={t("share.create")} icon={icons.link} loading={busy()} disabled={!messages().length} onPress={() => void create()} />
@@ -103,7 +103,7 @@ export function ShareSheet(props: { store: ChatStore; conversation: Conversation
             <Muted text={t("share.key")} />
           </View>
           <Section title={t("share.options")}>
-            <SettingRow wrap title={t("share.expires")} last={!has("image") && !has("file")}>
+            <SettingRow title={t("share.expires")} last={!has("image") && !has("file")}>
               <Segmented label={t("share.expires")} value={expiry()} onChange={expiry.set}
                 options={EXPIRY.filter((days) => Number(days) <= (store.links.offer()?.maxDays ?? 0)).map((value) => ({ value, label: t(`share.days.${value}`) }))} />
             </SettingRow>
@@ -114,7 +114,6 @@ export function ShareSheet(props: { store: ChatStore; conversation: Conversation
               <SettingRow title={t("share.files")} description={t("share.filesAbout")} last><Switch label={t("share.files")} checked={files()} onToggle={files.set} /></SettingRow>
             </If>
           </Section>
-          <If when={trouble()}><Text role="alert" class="text-sm text-destructive">{trouble()}</Text></If>
           <Section title={t("share.preview")}>
             <If when={frozen()} else={<View class="p-4"><Muted text={unread() ? t("export.unread") : t("share.reading")} /></View>}>
               {(chat) => (

@@ -7,7 +7,7 @@ import { type Account, type AccountProvider, type AccountStore, payerOf } from "
 import { planOrPlace, whatIsLeft } from "./account-usage";
 import { t } from "./i18n";
 import { PayerSheet } from "./Payers";
-import { StartPage } from "./StartPage";
+import { StartPage, Step } from "./StartPage";
 import { Around } from "./surround";
 
 const PROVIDERS: readonly AccountProvider[] = ["phala", "redpill"];
@@ -18,12 +18,10 @@ export function SignInPage(props: { account: AccountStore; corner?: JSX.Element 
   if (around) cleanup(around.signIn());
   return (
     <StartPage corner={props.corner}>
-      <View class="size-12 items-center justify-center rounded-full bg-muted"><Icon source={icons.lock} size={22} /></View>
-      <View class="items-center gap-2">
-        <Text role="header" class="text-center text-xl font-semibold text-foreground">{t("signIn.title")}</Text>
-        <Text class="text-pretty text-center text-sm leading-5 text-muted-foreground">{t("page.welcomeAbout")}</Text>
-      </View>
-      <View class="w-full"><SignInChoices account={props.account} /></View>
+      <Step icon={icons.lock} title={t("signIn.title")} text={t("page.welcomeAbout")}>
+        <SignInChoices account={props.account} />
+        <Text class="text-pretty pt-1 text-center text-sm leading-5 text-muted-foreground">{t("signIn.choose")}</Text>
+      </Step>
     </StartPage>
   );
 }
@@ -45,7 +43,7 @@ function SignInChoices(props: { account: AccountStore; onDone?: () => void }) {
               <Text class="text-sm font-medium text-foreground">{t("signIn.browser")}</Text>
             </View>
             <Text class="text-center text-sm text-muted-foreground">{t("signIn.finish", { provider: labelOf(provider()) })}</Text>
-            <Button label={t("signIn.cancel")} onPress={account.cancel} />
+            <Button label={t("common.cancel")} onPress={account.cancel} />
           </View>
         )}
       </If>

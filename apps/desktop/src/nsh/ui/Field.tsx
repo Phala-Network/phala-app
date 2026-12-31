@@ -1,4 +1,4 @@
-import { View } from "nsh";
+import { type InputRef, signal, Text, View, type ViewRef } from "nsh";
 import { Input } from "nsh/base";
 import { Label } from "./Display";
 
@@ -19,14 +19,23 @@ interface FieldProps {
   disabled?: boolean;
   autoFocus?: boolean;
   onSubmit?: () => void;
+  /** What is wrong with the value. It is told below the field. */
+  error?: string;
+  /** For what is compared letter by letter. */
+  mono?: boolean;
+  ref?: (node: InputRef) => void;
 }
 
 export function Field(props: FieldProps) {
+  const problem = signal<ViewRef | undefined>(undefined);
   return (
     <View class="gap-2">
       <Label text={props.label} />
       <Input
-        class={`w-full rounded-(--radius-control) border border-input bg-field px-3 ${CONTROL} ${CONTROL_TEXT} text-foreground focus:border-ring focus:ring-2 focus:ring-ring/30`}
+        ref={(node) => props.ref?.(node)}
+        class={`w-full rounded-(--radius-control) border ${props.error ? "border-destructive" : "border-input focus:border-ring"} bg-field px-3 ${CONTROL} ${CONTROL_TEXT} ${props.mono ? "font-mono" : ""} text-foreground focus:ring-2 focus:ring-ring/30`}
+        accessibilityState={{ invalid: Boolean(props.error) }}
+        accessibilityDescribedBy={props.error ? problem() : undefined}
         accessibilityLabel={props.label}
         placeholder={props.placeholder}
         value={props.value}
@@ -39,14 +48,15 @@ export function Field(props: FieldProps) {
         onChange={({ value }) => props.onChange(value)}
         onSubmit={() => props.onSubmit?.()}
       />
+      <If when={props.error}>{(error) => <Text ref={problem.set} role="alert" class="text-sm leading-5 text-destructive">{error()}</Text>}</If>
     </View>
   );
 }
 
 /** Several lines of text. The label is for screen readers: the page shows its own. */
-export function TextArea(props: Pick<FieldProps, "label" | "value" | "onChange" | "placeholder" | "maxLength"> & { tall?: boolean; onBlur?: () => void }) {
+export function TextArea(props: Pick<FieldProps, "label" | "value" | "onChange" | "placeholder" | "maxLength" | "autoFocus"> & { tall?: boolean; onBlur?: () => void }) {
   return (
-    <Input multiline accessibilityLabel={props.label} placeholder={props.placeholder} value={props.value} maxLength={props.maxLength} onChange={({ value }) => props.onChange(value)} onBlur={() => props.onBlur?.()}
+    <Input multiline autoFocus={props.autoFocus} accessibilityLabel={props.label} placeholder={props.placeholder} value={props.value} maxLength={props.maxLength} onChange={({ value }) => props.onChange(value)} onBlur={() => props.onBlur?.()}
       class={`${props.tall ? "h-64" : "h-28"} rounded-(--radius-group) border border-input bg-field px-3 py-2 ${CONTROL_TEXT} text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/30`} />
   );
 }

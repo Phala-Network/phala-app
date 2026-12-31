@@ -1,13 +1,12 @@
-import { type ClipboardItem, computed, effect, type InputRef, signal, Text, View, type ViewRef } from "nsh";
+import { type ClipboardItem, computed, effect, type InputRef, signal, Text, untracked, View, type ViewRef, type JSX } from "nsh";
 import { TextView } from "nsh/base";
 import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
 import { citeSources } from "./engine/markdown";
-import { proofOf } from "./engine/reply";
 import { attachmentsOf, sourcesOf, textOf, textWithSources } from "./engine/tree";
-import type { AssistantMessage, Conversation, Message, MessagePart, ReasoningPart, Source, UserMessage } from "./engine/types";
+import type { AssistantMessage, Attachment, Conversation, Message, MessagePart, ReasoningPart, Source, UserMessage } from "./engine/types";
 import { passagesOf } from "./engine/quote";
 import { WISHES } from "./engine/wire";
 import { toHtml } from "./formats";
@@ -15,15 +14,18 @@ import { errorText, t } from "./i18n";
 import { asDocument, type Found } from "./find";
 import { Caret, type CodeFolds, FoundText, Markdown } from "./Markdown";
 import { MessageInput } from "./MessageInput";
-import type { PreviewItem } from "./preview/find";
-import { PreviewCards } from "./preview/Preview";
+import { itemInPlaceOf, type PreviewItem } from "./preview/find";
+import { PreviewCard, PreviewCards } from "./preview/Preview";
 import type { ReadAloud } from "./read-aloud";
+import { cutShort, endedBy, shownProof } from "./reply-end";
 import type { SaveFile } from "./save-file";
+import { smoothText } from "./smooth-text";
 import type { ThinkingLevel } from "./thinking";
 import { WebSearch } from "./WebSearch";
 
 export interface MessageActions {
   busy: () => boolean;
+  openAttachment: (attachment: Attachment) => void;
   ready: () => boolean;
   /** On phones, where the message field is the place for it. */
   edit: (message: UserMessage) => void;
@@ -97,7 +99,7 @@ function Versions(props: { message: Message; version: Version; actions: MessageA
   };
   return (
     <If when={props.version.count > 1}>
-      <View class="flex-row items-center" accessibilityLabel={t("message.version", { ...props.version })}>
+      <View role="group" class="flex-row items-center" accessibilityLabel={t("message.version", { ...props.version })}>
         <Action ref={(button) => { earlier = button; }} label={t("message.earlier")} icon={icons.chevronLeft} disabled={props.version.index === 1 || props.actions.busy()} onPress={() => go(-1)} />
         <Text class="text-xs text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{`${props.version.index}/${props.version.count}`}</Text>
         <Action ref={(button) => { later = button; }} label={t("message.later")} icon={icons.chevronRight} disabled={props.version.index === props.version.count || props.actions.busy()} onPress={() => go(1)} />
@@ -159,6 +161,8 @@ export function createEdits() {
 
 export function SentMessage(props: { message: UserMessage; version: Version; found: (place: number) => Found | undefined; edits: Edits; actions: MessageActions }) {
   const text = () => textOf(props.message);
+  /** The first passage in the user's own words. */
+  const own = () => passagesOf(text()).findIndex(({ quote }) => !quote);
   const editing = () => props.edits.text(props.message.id) !== undefined;
   let pencil: ViewRef | undefined;
   const edit = () => {
@@ -174,7 +178,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
     <View class="group/message items-end gap-1 py-2">
       <If when={attachmentsOf(props.message).length}>
         <View class="max-w-full flex-row flex-wrap items-end justify-end gap-2">
-          <Each of={attachmentsOf(props.message)} key={({ id }) => id}>{(item) => <AttachmentChip attachment={item()} />}</Each>
+          <Each of={attachmentsOf(props.message)} key={({ id }) => id}>{(item) => <AttachmentChip attachment={item()} onOpen={() => props.actions.openAttachment(item())} />}</Each>
         </View>
       </If>
       <If when={!editing()} else={<EditedMessage message={props.message} edits={props.edits} actions={props.actions} onCancel={cancel} />}>
@@ -187,7 +191,9 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
                   <FoundText selectable document={asDocument(passage().text)} found={props.found(index())}
                     class={passage().quote ? "text-sm leading-5 text-muted-foreground" : "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground"} />
                 }>
-                <Text accessibilityLabel={passage().quote ? t("message.quoted", { text: passage().text }) : index() ? undefined : t("message.sent", { text: passage().text })}
+                {/* A heading, as over a reply. Without a role a browser leaves the label out. */}
+                <Text role={index() === own() ? "header" : undefined} accessibilityLevel={index() === own() ? 2 : undefined}
+                  accessibilityLabel={passage().quote ? t("message.quoted", { text: passage().text }) : index() === own() ? t("message.sent", { text: passage().text }) : undefined}
                   class="select-text" classList={{ "text-sm leading-5 text-muted-foreground": passage().quote, "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground": !passage().quote }}>{passage().text}</Text>
                 </If>
               </View>
@@ -253,6 +259,9 @@ export function createUnfolded() {
 /** Whether its earlier messages are being summarised. */
 export const makingRoom = (chat?: Conversation) => Boolean(chat?.compactions?.some(({ status }) => status === "streaming"));
 
+/** A reply shown so soon after it was asked for was asked for here. */
+const NEW = 2000;
+
 export function Reply(props: {
   message: AssistantMessage;
   version: Version;
@@ -272,6 +281,8 @@ export function Reply(props: {
   folds?: CodeFolds;
   /** What was found in the part at this place. */
   found?: (index: number) => Found | undefined;
+  /** Whether the search has gone to this code, which then shows. */
+  searched?: (code: string) => boolean;
   aloud: ReadAloud;
   /** Whether the user still has the reply with this id in front of them. Reading it ends with that. */
   shown: (id: string) => boolean;
@@ -288,6 +299,19 @@ export function Reply(props: {
   const reading = () => props.aloud.isReading(props.message.id);
   const parts = () => props.message.parts;
   const sources = computed(() => sourcesOf(props.message));
+  let there: { id: string; parts: number } | undefined;
+  /** Whether a part begins in front of the reader: any of a new reply, and of another one those that were not there from the start. */
+  const fresh = (index: number) => untracked(() => {
+    const { id, createdAt } = props.message;
+    if (there?.id !== id) there = { id, parts: Date.now() - createdAt < NEW ? 0 : parts().length };
+    return index >= there.parts;
+  });
+  /** The card in place of a page or document, once it can be opened. */
+  const instead = (code: string) => {
+    const { actions, message } = props;
+    const item = actions && !props.searched?.(code) ? itemInPlaceOf(message, code) : undefined;
+    return item && (() => <PreviewCard item={item} onOpen={actions!.preview} />);
+  };
   /** The model has yet to write its first words, or reads what a search found. */
   const thinking = () => {
     const last = parts().at(-1);
@@ -295,16 +319,8 @@ export function Reply(props: {
   };
   /** The part being written now. */
   const active = (index: number) => streaming() && !stopping() && index === parts().length - 1;
-  /** Why the reply ends early, when it can go on from there. */
-  const early = () => props.message.truncated ? t("message.truncated")
-    : props.message.status === "interrupted" ? props.temporary
-      ? t("message.temporaryLost")
-      : t("message.interrupted") : undefined;
-  /** What the check has found. While the reply is written there is only a failure to tell, of the part it goes on from. */
-  const proof = () => {
-    const found = proofOf(props.message);
-    return streaming() && found?.state !== "failed" ? undefined : found;
-  };
+  const early = () => cutShort(props.message, props.temporary);
+  const proof = () => shownProof(props.message);
   /** The reply whose check has yet to end. */
   const unchecked = computed(() => proof()?.state === "verifying" ? props.message.id : undefined);
   /** The check takes long enough to say so. Until then its place stays empty, as a word that shows for a moment only flickers. */
@@ -323,7 +339,7 @@ export function Reply(props: {
         <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
       </View>
       <Each of={parts().map((_, index) => index)}>
-        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} found={props.found?.(index())} />}
+        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} found={props.found?.(index())} instead={instead} />}
       </Each>
       <If when={props.actions}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
       <If when={streaming() && !stopping() && thinking()}><View class="h-6 justify-center"><Caret /></View></If>
@@ -338,8 +354,7 @@ export function Reply(props: {
           </If>
         </View>
       </If>
-      <If when={props.message.finishReason === "content_filter"}><Note text={t("message.filtered")} /></If>
-      <If when={props.message.status === "stopped"}><Note text={t("message.stopped")} /></If>
+      <If when={endedBy(props.message)}>{(end) => <Note text={end()} />}</If>
       <If when={waiting()}><View role="status"><Note text={t("compact.waiting")} /></View></If>
       <If when={waiting() ? undefined : props.message.error}>
         {(error) => (
@@ -418,13 +433,14 @@ function Again(props: { message: AssistantMessage; actions: MessageActions }) {
 }
 
 /** One piece of a reply, at its place. Kinds without a look of their own are left out. */
-function Part(props: { part?: MessagePart; sources: readonly Source[]; active: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; found?: Found }) {
+function Part(props: { part?: MessagePart; sources: readonly Source[]; active: boolean; /** Whether it begins in front of the reader. */ fresh: boolean; /** Whether its stream is lost for now. */ lost: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; found?: Found; instead?: (code: string) => (() => JSX.Element) | undefined }) {
   const reasoning = () => props.part?.type === "reasoning" ? props.part : undefined;
   const text = () => props.part?.type === "text" ? props.part.text : undefined;
   const search = () => props.part?.type === "search" ? props.part : undefined;
+  const smooth = smoothText({ text: () => text() ?? reasoning()?.text ?? "", live: () => props.active, fresh: untracked(() => props.fresh), lost: () => props.lost });
   return (
-    <If when={reasoning()} else={<If when={text()} else={<If when={search()}>{(part) => <WebSearch part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>}>{(value) => <Markdown text={value()} sources={props.sources} streaming={props.active} folds={props.folds} saveFile={props.saveFile} found={props.found} />}</If>}>
-      {(part) => <Reasoning part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}
+    <If when={reasoning()} else={<If when={text()} else={<If when={search()}>{(part) => <WebSearch part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>}>{(value) => <Markdown text={props.found ? value() : smooth.text()} sources={props.sources} streaming={smooth.flowing()} folds={props.folds} saveFile={props.saveFile} found={props.found} instead={props.instead} />}</If>}>
+      {(part) => <Reasoning part={part()} text={smooth.text()} active={props.active} open={props.open} onToggle={props.onToggle} />}
     </If>
   );
 }
@@ -433,7 +449,7 @@ function Note(props: { text: string }) {
   return <Text class="text-xs text-muted-foreground">{props.text}</Text>;
 }
 
-function Reasoning(props: { part: ReasoningPart; active: boolean; open: boolean; onToggle: () => void }) {
+function Reasoning(props: { part: ReasoningPart; /** As much of it as shows now. */ text: string; active: boolean; open: boolean; onToggle: () => void }) {
   const label = () => {
     const { ms } = props.part;
     return props.active ? t("message.thinking") : ms ? t("message.thought", { seconds: Math.max(1, Math.round(ms / 1000)) }) : t("message.thoughts");
@@ -447,7 +463,7 @@ function Reasoning(props: { part: ReasoningPart; active: boolean; open: boolean;
       </PressTarget>
       <If when={props.open}>
         <View class="border-l-2 border-border pl-3">
-          <Text class="select-text text-sm leading-6 text-muted-foreground">{props.part.text}</Text>
+          <Text class="select-text text-sm leading-6 text-muted-foreground">{props.text}</Text>
         </View>
       </If>
     </View>

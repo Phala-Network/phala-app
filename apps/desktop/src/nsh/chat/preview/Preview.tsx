@@ -3,45 +3,52 @@
 import { colorScheme, Scroll, signal, Text, View, windowSize, type JSX, type ViewRef } from "nsh";
 import { TextView } from "nsh/base";
 import { titleBar } from "nsh/desktop";
-import { Button, Icon, IconButton, icons, LIT, PressTarget, Segmented, SheetFrame, type IconSource } from "../../ui";
+import { Button, Icon, IconButton, icons, isLow, LIT, PressTarget, Segmented, SheetFrame, type IconSource } from "../../ui";
 import { notify } from "../../ui/Notifications";
 import { copyItem } from "../clipboard";
+import { colorCode } from "../code-colors";
 import type { Message } from "../engine/types";
 import { t } from "../i18n";
 import { Markdown } from "../Markdown";
-import type { SaveFile } from "../save-file";
-import { fileName, hasScripts, itemsOf, needsOthers, type PreviewItem, type PreviewKind, sameItem, tooLarge, versionsOfItem } from "./find";
+import { type SaveFile, savedName } from "../save-file";
+import { fileName, hasScripts, itemsOf, needsOthers, type PreviewItem, type PreviewKind, replacesCode, sameItem, tooLarge, versionsOfItem } from "./find";
 import { canRun, Frame } from "./Frame";
 
 /** From this width there is room for the chats, the chat and a preview. */
 const BESIDE = 1080;
 /** Coloring takes long for more. */
 const COLORED = 30_000;
+/** Up to this width it takes the whole screen. */
+const NARROW = 768;
 const LANGUAGE: Record<PreviewKind, string> = { page: "html", drawing: "xml", diagram: "", document: "markdown" };
 const ICON: Record<PreviewKind, IconSource> = { page: icons.globe, drawing: icons.image, diagram: icons.network, document: icons.fileText };
 
 const nameOf = (item: PreviewItem) => item.title ?? t(`preview.${item.kind}`);
-/** The content chooses its title, so what the app calls it comes first. */
+/** For a screen reader: the content chooses its title, so what the app calls it comes first. */
 const headingOf = (item: PreviewItem) => t("preview.region", { title: nameOf(item) });
 
-/** Below a reply: opens what can be shown of it. */
-export function PreviewCards(props: { message: Message; onOpen: (item: PreviewItem) => void }) {
+/** Opens what a reply made. */
+export function PreviewCard(props: { item: PreviewItem; onOpen: (item: PreviewItem) => void }) {
   return (
-    <If when={itemsOf(props.message).length}>
+    <PressTarget accessibilityLabel={t("preview.open", { title: nameOf(props.item) })} onPress={() => props.onOpen(props.item)}
+      class={`min-h-(--touch) max-w-full self-start flex-row items-center gap-2.5 rounded-xl border border-border bg-card px-3 py-1.5 shadow-xs ${LIT}`}>
+      <Icon source={ICON[props.item.kind]} size={20} muted />
+      <View class="min-w-0 shrink">
+        <Text class="truncate text-sm font-medium text-foreground">{nameOf(props.item)}</Text>
+        <Text class="text-xs text-muted-foreground">{props.item.title ? t(`preview.${props.item.kind}`) : t("preview.shown")}</Text>
+      </View>
+      <Icon source={icons.chevronRight} size={14} muted />
+    </PressTarget>
+  );
+}
+
+/** Below a reply: for what has no card in place of its code. */
+export function PreviewCards(props: { message: Message; onOpen: (item: PreviewItem) => void }) {
+  const items = () => itemsOf(props.message).filter((item) => !replacesCode(item));
+  return (
+    <If when={items().length}>
       <View class="flex-row flex-wrap gap-2">
-        <Each of={itemsOf(props.message)} key={({ place }) => place}>
-          {(item) => (
-            <PressTarget accessibilityLabel={t("preview.open", { title: nameOf(item()) })} onPress={() => props.onOpen(item())}
-              class={`min-h-(--touch) max-w-full flex-row items-center gap-2.5 rounded-xl border border-border bg-card px-3 py-1.5 shadow-xs ${LIT}`}>
-              <Icon source={ICON[item().kind]} size={20} muted />
-              <View class="min-w-0 shrink">
-                <Text class="truncate text-sm font-medium text-foreground">{nameOf(item())}</Text>
-                <Text class="text-xs text-muted-foreground">{item().title ? t(`preview.${item().kind}`) : t("preview.shown")}</Text>
-              </View>
-              <Icon source={icons.chevronRight} size={14} muted />
-            </PressTarget>
-          )}
-        </Each>
+        <Each of={items()} key={({ place }) => place}>{(item) => <PreviewCard item={item()} onOpen={props.onOpen} />}</Each>
       </View>
     </If>
   );
@@ -59,20 +66,22 @@ interface PreviewProps {
 /** The chat, with the preview beside it where there is room and in a sheet elsewhere. */
 export function WithPreview(props: Omit<PreviewProps, "item"> & { item?: PreviewItem; children: JSX.Element }) {
   const beside = () => windowSize().width >= BESIDE;
+  const narrow = () => windowSize().width < NARROW;
+  const fills = () => narrow() || isLow();
   return (
     <View class="min-h-0 flex-1 flex-row">
       <View class="min-w-0 flex-1">{props.children}</View>
       <If when={props.item}>
         {(item) => (
           <If when={beside()} else={
-            <SheetFrame open title={headingOf(item())} onClose={props.onClose}>
-              <View class="min-h-0 shrink" style={{ height: Math.round(windowSize().height * 0.75) }}>
+            <SheetFrame open full={narrow()} title={headingOf(item())} heading={nameOf(item())} mark={<Icon source={ICON[item().kind]} muted />} actions={<Actions item={item()} saveFile={props.saveFile} />} onClose={props.onClose}>
+              <View class="min-h-0" classList={{ "flex-1": fills(), shrink: !fills() }} style={{ height: fills() ? undefined : Math.round(windowSize().height * 0.75) }}>
                 <Body {...props} item={item()} />
               </View>
             </SheetFrame>
           }>
             <View role="region" accessibilityLabel={headingOf(item())} class="w-[42%] border-l border-border bg-background">
-              <Heading item={item()} onClose={props.onClose} />
+              <Heading item={item()} saveFile={props.saveFile} onClose={props.onClose} />
               <Body {...props} item={item()} />
             </View>
           </If>
@@ -82,16 +91,35 @@ export function WithPreview(props: Omit<PreviewProps, "item"> & { item?: Preview
   );
 }
 
-function Heading(props: { item: PreviewItem; onClose: () => void }) {
+function Heading(props: { item: PreviewItem; saveFile?: SaveFile; onClose: () => void }) {
   let close: ViewRef | undefined;
   // For a keyboard and a screen reader the preview begins here.
   requestAnimationFrame(() => close?.focus());
   return (
     <View desktop={{ windowDrag: true }} class="h-12 flex-row items-center gap-1 border-b border-border pl-4" style={{ paddingRight: titleBar().right + 8 }}>
-      <Text role="header" accessibilityLevel={2} class="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{headingOf(props.item)}</Text>
+      <Icon source={ICON[props.item.kind]} muted />
+      <Text role="header" accessibilityLevel={2} accessibilityLabel={headingOf(props.item)} class="ml-1 min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{nameOf(props.item)}</Text>
+      <Actions item={props.item} saveFile={props.saveFile} />
       <IconButton ref={(button) => { close = button; }} ghost label={t("preview.close")} icon={icons.x} onPress={props.onClose} />
     </View>
   );
+}
+
+/** What can be done with it, whichever way it is looked at. */
+function Actions(props: { item: PreviewItem; saveFile?: SaveFile }) {
+  const save = async (saveFile: SaveFile) => {
+    const { item } = props;
+    try {
+      await saveFile(savedName(fileName(item, t(`preview.${item.kind}`))), item.source);
+      if (item.kind !== "document" && hasScripts(item.source)) notify(t("preview.savedScripts"), "neutral");
+    } catch {
+      notify(t("export.failed"), "danger");
+    }
+  };
+  return <>
+    <IconButton ghost size="sm" label={t("preview.copySource")} icon={icons.copy} onPress={() => void copyItem({ text: props.item.source })} />
+    <If when={props.saveFile}>{(saveFile) => <IconButton ghost size="sm" label={t("preview.save")} icon={icons.download} onPress={() => void save(saveFile())} />}</If>
+  </>;
 }
 
 function Body(props: PreviewProps) {
@@ -109,14 +137,6 @@ function Body(props: PreviewProps) {
   const onlySource = () => tooLarge(props.item) ? t("preview.large") : framed() && unavailable() ? t("preview.unavailable") : undefined;
   const source = () => view() === "source" || onlySource() !== undefined;
   const scripted = () => props.item.kind === "page" && hasScripts(props.item.source);
-  const save = async (saveFile: SaveFile) => {
-    try {
-      await saveFile(fileName(props.item, t(`preview.${props.item.kind}`)), props.item.source);
-      if (framed() && hasScripts(props.item.source)) notify(t("preview.savedScripts"), "neutral");
-    } catch {
-      notify(t("export.failed"), "danger");
-    }
-  };
   return (
     <View class="min-h-0 flex-1">
       <View class="flex-row flex-wrap items-center gap-1 border-b border-border px-3 py-1.5">
@@ -130,8 +150,6 @@ function Body(props: PreviewProps) {
             <IconButton ghost size="sm" label={t("preview.later")} icon={icons.chevronRight} disabled={index() === versions().length - 1} onPress={() => go(1)} />
           </View>
         </If>
-        <IconButton ghost size="sm" label={t("preview.copySource")} icon={icons.copy} onPress={() => void copyItem({ text: props.item.source })} />
-        <If when={props.saveFile}>{(saveFile) => <IconButton ghost size="sm" label={t("preview.save")} icon={icons.download} onPress={() => void save(saveFile())} />}</If>
       </View>
       <If when={onlySource()}>{(why) => <Notice text={why()} />}</If>
       <If when={!source()}>
@@ -151,10 +169,20 @@ function Body(props: PreviewProps) {
       }>
         <Scroll focusable role="group" accessibilityLabel={nameOf(props.item)} class="min-h-0 flex-1" contentClass="px-4 py-4">
           <If when={source()} else={<Markdown text={props.item.source} streaming={false} saveFile={props.saveFile} />}>
-            <TextView selectable document={{ blocks: [{ type: "codeBlock", code: props.item.source, language: props.item.source.length > COLORED ? undefined : LANGUAGE[props.item.kind] || undefined }] }} codeBlockActions={[]} />
+            <Source item={props.item} />
           </If>
         </Scroll>
       </If>
+    </View>
+  );
+}
+
+function Source(props: { item: PreviewItem }) {
+  const block = colorCode(() => props.item.source, () => props.item.source.length > COLORED ? undefined : LANGUAGE[props.item.kind]);
+  return (
+    // As for the code of a reply: a change of a View tells NSH to draw.
+    <View testID={block.colored() ? "source-colored" : "source"}>
+      <TextView selectable document={block.document()} codeBlockActions={[]} />
     </View>
   );
 }

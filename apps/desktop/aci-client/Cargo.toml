@@ -10,7 +10,7 @@ publish = false
 [features]
 # The signed list of releases. Its library turns on serde_json's `float_roundtrip`, which the
 # agent bridge must not get: a program with both would not know its older connections again.
-release-list = ["dep:jiff", "dep:sigstore-tuf"]
+release-list = ["dep:sigstore-tuf"]
 # For tests alone: a quote is checked up to a root certificate the test gives.
 # Cannot be built without debug assertions.
 test-root = []
@@ -22,7 +22,7 @@ anyhow = "1"
 dcap-qvl = { version = "0.7.0", default-features = false, features = ["std", "report", "rustcrypto"] }
 ed25519-dalek = "3"
 hex = { version = "0.4", features = ["serde"] }
-jiff = { version = "1", default-features = false, features = ["std"], optional = true }
+jiff = { version = "1", default-features = false, features = ["std"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }

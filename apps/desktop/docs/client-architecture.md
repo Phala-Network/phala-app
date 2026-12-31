@@ -106,6 +106,13 @@ once per backend version.
   releases do not contain it. Word, PowerPoint and Excel files are zipped XML, read by
   `office.ts` in the app itself, with limits on their entries, unpacked size and
   time.
+- In a browser a worker finds the colors of code (`code-colors-web.ts`), with the
+  parser of NSH as WebAssembly (`chat-colors`) and NSH's own rules. NSH would do it
+  on the page's thread. Code stays plain if the worker gets no line of it done for
+  8 seconds, and once all code of the page has taken 60, of which 2 come back each
+  minute. Elsewhere NSH does it itself, off the window's thread. A new version of NSH
+  needs `chat-colors` and the names in `code-language.ts` to follow;
+  `chat-web/build.mjs` stops until they do.
 - Chat keeps drafts on the device only (`engine/drafts.ts`), sealed by
   `engine/sealed.ts` with a key the platform gives through `ChatHost.openDevice`.
   A sent message stays a draft until its chat has stored it. In the browser the

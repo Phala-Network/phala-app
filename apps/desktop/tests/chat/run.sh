@@ -31,7 +31,10 @@ docker run --rm "${rust[@]}" rust:1.98.1 bash -ec '
     cargo install --quiet --locked --root /target/tools "wasm-bindgen-cli@$bindgen"
   rustup --quiet target add wasm32-unknown-unknown
   cargo build --quiet --locked --release --target wasm32-unknown-unknown --manifest-path apps/desktop/chat-records/Cargo.toml
-  /target/tools/bin/wasm-bindgen --target web --out-dir apps/desktop/.nsh/records /target/stand/wasm32-unknown-unknown/release/chat_records.wasm'
+  /target/tools/bin/wasm-bindgen --target web --out-dir apps/desktop/.nsh/records /target/stand/wasm32-unknown-unknown/release/chat_records.wasm
+  # The colors of code, also for the page.
+  CARGO_PROFILE_RELEASE_OPT_LEVEL=z cargo build --quiet --locked --release --target wasm32-unknown-unknown --target-dir /target/colors --manifest-path apps/desktop/chat-colors/Cargo.toml
+  /target/tools/bin/wasm-bindgen --target web --out-dir apps/desktop/.nsh/colors /target/colors/wasm32-unknown-unknown/release/chat_colors.wasm'
 until docker exec "$name-db" pg_isready -q -h 127.0.0.1; do sleep 0.3; done
 docker run -d --name "$name-service" --network "container:$name-db" "${rust[@]}" -e DATABASE_URL=postgres://postgres:test@127.0.0.1/postgres \
   rust:1.98.1 /target/stand/debug/chat-stand-in "$work/settings.json" "$web" >/dev/null

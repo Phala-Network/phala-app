@@ -72,6 +72,53 @@ test("what one device writes shows in the chat that is open on another", async (
   for (const { engine } of [here!, there!]) engine.dispose();
 });
 
+test("a chat that is opened shows what this device has of it, takes in what is newer, and sends nothing before that", async () => {
+  for (const reached of [true, false]) {
+    const shared = plainStorage(memoryValues());
+    for (const record of recordsOf(chat)) await shared.write(record);
+    const before = await shared.records(["chat"]);
+    const [, more] = recordsOf({ ...chat, messages: [...chat.messages, { role: "user", id: "q2", parentId: "q1", createdAt: 2, parts: [{ type: "text", text: "From the other" }] }] });
+    await shared.write(more!);
+    let answer = () => {};
+    const slow = new Promise<void>((resolve) => { answer = resolve; });
+    const storage: ChatStorage = {
+      ...shared, changes: () => new Promise(() => {}),
+      records: async (ids, known, here) => {
+        if (here) return before;
+        await slow;
+        if (!reached) throw new Error("Not readable.");
+        return shared.records(ids, known);
+      },
+    };
+    const engine = createChatEngine({ transport: fakeService({ chats: storage, answer: () => ({}) }).transport, storage, account: "account", device: memoryValues(), onChange: () => {}, retryDelay: () => 1 });
+    await engine.verify();
+    await engine.load();
+    const now = () => engine.state().conversations.find(({ id }) => id === "chat");
+    engine.select("chat");
+    await until(() => texts(now()).join() === "Question");
+    expect(engine.send({ text: "Too early" }, "m")).toBe(false);
+    // Who needs the chat whole waits for the rest.
+    const whole = engine.readAll(["chat"]);
+    answer();
+    await whole;
+    expect([texts(now()), now()!.body, now()!.behind]).toEqual(reached ? [["Question", "From the other"], undefined, undefined] : [[], "failed", undefined]);
+    expect(engine.send({ text: "Now" }, "m")).toBe(reached);
+    engine.dispose();
+  }
+});
+
+test("a list that this device cannot open is read from the service, and nothing of it is called unreadable", async () => {
+  const storage = plainStorage(memoryValues());
+  for (const record of recordsOf(chat)) await storage.write(record);
+  // As after a change of the account key, until the service has given the chats' keys for the new one.
+  const heads = async (here?: boolean) => (await storage.heads()).map((head) => here ? { ...head, data: "" } : head);
+  const engine = createChatEngine({ transport: fakeService({ chats: storage, answer: () => ({}) }).transport, storage: { ...storage, heads }, account: "account", device: memoryValues(), onChange: () => {} });
+  await engine.load();
+  const { conversations, history } = engine.state();
+  expect([conversations.some(({ id }) => id === "chat"), history.unreadable]).toEqual([true, 0]);
+  engine.dispose();
+});
+
 test("a chat that is read again has nothing of a message that another device deleted", async () => {
   const [here, there] = await devices(2);
   await there!.engine.refresh("chat");

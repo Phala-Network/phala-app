@@ -104,15 +104,16 @@ const codeOf = (secret: string) => Array.from(secret, (letter) => letter.charCod
  * - the access secret: it shows that a device has the key, and tells nothing of it. A
  *   recording without it is no recording;
  * - a chat's key: it goes along with a question, so that the service can save the reply;
- * - the secret of a link: it is kept with the chat, sealed, for the user's other devices.
+ * - the secret of a link, in one place: sealed with the chat's key, and nothing with it, for the user's other devices.
  */
 export function problems(notes: readonly Note[], sent: readonly string[]): string[] {
   const codes = dataOf(notes, "secret", (use) => use.startsWith("phala-chat recovery v1|")).map(codeOf);
   const requests = requestsOf(notes);
   const access = dataOf(notes, "access");
+  const links = dataOf(notes, "secret", (use) => use.startsWith("phala-chat share "));
   return [
     ...access.length && access.every((secret) => findIn(requests, secret).length) ? [] : ["The recording lacks what was sent."],
-    ...dataOf(notes, "secret", (use) => !use.startsWith("phala-chat share ")).flatMap((secret) => findIn(sent, secret)).map((text) => `A key left: ${text}`),
+    ...dataOf(notes, "secret").flatMap((secret) => findIn(links.includes(secret) ? sent.filter((text) => text !== secret) : sent, secret)).map((text) => `A key left: ${text}`),
     ...sent.filter((text) => codes.some((code) => text.toUpperCase().replaceAll("-", "").includes(code))).map((text) => `A recovery code left: ${beginning(text)}`),
   ];
 }

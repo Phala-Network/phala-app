@@ -100,6 +100,7 @@ export function createChatStore(options: ChatStoreOptions) {
     contextLength: (model) => untracked(() => models().find(({ id }) => id === model)?.contextLength),
     onChange: (state) => publish(state),
     searches: (model) => untracked(() => searches(model)),
+    nameOf: (model) => untracked(() => models().find(({ id }) => id === model)?.name),
     thinking: (model, chat) => untracked(() => thinking.wanted(chat, model)),
     onStored: (messageId) => unsent.noteStored(messageId),
     // What was written for them and not sent goes with them.
@@ -150,11 +151,12 @@ export function createChatStore(options: ChatStoreOptions) {
       listings.update((count) => count - 1);
     }
   };
+  /** Whether the user wrote something or asked for a new chat since the app opened. That stays in view, and not the chat from before. */
+  const begun = () => engine.created() || unsent.written();
   const loaded = engine.load().then(() => {
     const { conversations, selectedId } = engine.state();
     const untouched = conversations.some(({ id, messages: { length }, body }) => id === selectedId && !length && !body);
-    // What was written meanwhile stays in view.
-    if (options.selected && untouched && !unsent.written()) engine.select(options.selected);
+    if (options.selected && untouched && !begun()) engine.select(options.selected);
   });
   // At the start, and when the connection comes back. Only at the start the proof counts that opened the chats.
   let again = false;
@@ -239,9 +241,28 @@ export function createChatStore(options: ChatStoreOptions) {
   });
 
   const importing = signal<{ count: number; all: number; stop: () => void } | undefined>(undefined);
-  const readyIn = (chat: Conversation) => open() && !chat.body && !chat.binnedUntil && Boolean(modelIn(chat));
+  const readyIn = (chat: Conversation) => open() && !chat.body && !chat.behind && !chat.binnedUntil && Boolean(modelIn(chat));
   const ready = computed(() => readyIn(selected()));
   const unreadableIn = (chat: Conversation, attachments: readonly Attachment[]) => attachments.some(({ type }) => type === "image") && modelIn(chat)?.acceptsImages === false;
+
+  const sendDraft = (id = selected().id): "sent" | "queued" | "waits" | undefined => {
+    const chat = state().conversations.find((conversation) => conversation.id === id);
+    if (!chat || chat.binnedUntil || unreadableIn(chat, unsent.draft(id).attachments)) return undefined;
+    const queues = unsent.writing(id);
+    if (!queues && !readyIn(chat)) return undefined;
+    if (unsent.draft(id).reading.length) {
+      unsent.sendWhenRead(id);
+      return "waits";
+    }
+    if (queues) return unsent.enqueueDraft(modelOf(chat), id) ? "queued" : undefined;
+    return unsent.sendDraft(modelOf(chat), id) ? "sent" : undefined;
+  };
+  effect(() => {
+    for (const chat of unsent.whole()) untracked(() => {
+      unsent.holdBack(chat);
+      if (!sendDraft(chat)) notify(t("composer.unsent"), "neutral");
+    });
+  });
 
   return {
     saveFile: options.host?.saveFile ?? downloadFile,
@@ -253,7 +274,7 @@ export function createChatStore(options: ChatStoreOptions) {
     askWindow: options.host?.askWindow,
     /** Keeps the chats up to date while the window of the view that calls this can be seen, as the chat's page does for its own. */
     watch,
-    engine, loaded, connect, online, expired, models, model, selected, messages, selectedModel, modelIn,
+    engine, loaded, begun, connect, online, expired, models, model, selected, messages, selectedModel, modelIn,
     conversations: computed(() => state().conversations.filter(({ temporary, binnedUntil, messages: { length }, body }) => !temporary && !binnedUntil && (body || length))),
     /** The archived chats, the newest first. */
     archived: computed(() => state().conversations.filter(({ archived, binnedUntil }) => archived && !binnedUntil).sort((a, b) => b.updatedAt - a.updatedAt)),
@@ -296,13 +317,8 @@ export function createChatStore(options: ChatStoreOptions) {
       return result;
     },
     unsent, dictations, aloud, features: () => features() ?? {}, searches, links,
-    /** Sends the draft of a chat, or puts it in the queue while a reply is written there. Returns which, or nothing when it cannot go now. */
-    sendDraft(id = selected().id): "sent" | "queued" | undefined {
-      const chat = state().conversations.find((conversation) => conversation.id === id);
-      if (!chat || unreadableIn(chat, unsent.draft(id).attachments)) return undefined;
-      if (unsent.writing(id)) return unsent.enqueueDraft(modelOf(chat), id) ? "queued" : undefined;
-      return readyIn(chat) && unsent.sendDraft(modelOf(chat), id) ? "sent" : undefined;
-    },
+    /** Sends the draft of a chat, or puts it in the queue while a reply is written there. While its files are being read it waits for them. Returns which, or nothing when it cannot go now. */
+    sendDraft,
     /** Asks beside the open chat: in `chat`, or a new one. Returns that chat's id, or nothing when it cannot be sent now. */
     ask(question: string, chat?: Conversation) {
       const asked = chat ? modelOf(chat) : newModel();

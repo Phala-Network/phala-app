@@ -3,7 +3,7 @@ import { computed, resource, Scroll, signal, Text, token, View, type JSX } from 
 import type { RequestActivity } from "../../shared/contracts";
 import { api, state } from "../session";
 import { agentName, currency, formatAudioDuration, formatDay, formatTimestamp, hasMediaUsage, isRequestCancelled, outcomeOf, usageParts, usageTokens } from "./format";
-import { AgentMark, Detail, Icon, IconButton, icons, LIT, ModelMark, Sheet, StateLabel, TONE_TEXT, toneColor, Value, PressTarget } from "../ui";
+import { AgentMark, Detail, Hint, Icon, IconButton, icons, LIT, ModelMark, Sheet, StateLabel, TONE_TEXT, toneColor, Value, PressTarget } from "../ui";
 import { dayKey } from "./usage-data";
 import { modelNames } from "./models";
 import { formatCost, formatCount } from "../../shared/lib/intl";
@@ -87,7 +87,7 @@ function UsageRow(props: { activity: RequestActivity; name: string; onOpen: () =
           <If when={props.activity.model} else={<View class="size-6 items-center justify-center"><Icon source={icons.network} muted /></View>}>
             {(id) => <ModelMark id={id()} />}
           </If>
-          <Text class="min-w-0 flex-1 line-clamp-2 text-sm text-foreground" tooltip={target()}>{props.name}</Text>
+          <Text class="min-w-0 flex-1 line-clamp-2 text-sm text-foreground" tooltip={<Hint label={target()} />}>{props.name}</Text>
         </View>
         <View class="min-w-0 flex-row items-center gap-1.5 @max-[720px]/records:justify-end">
           <If when={outcome().tone === "success"} else={
@@ -98,7 +98,7 @@ function UsageRow(props: { activity: RequestActivity; name: string; onOpen: () =
           </If>
         </View>
         <View class="min-w-0 items-end gap-0.5 @max-[720px]/records:items-start"
-          tooltip={usageRows(props.activity).map(([label, value]) => t("receipt.figure", { label, value })).join("\n")}>
+          tooltip={<Hint label={usageRows(props.activity).map(([label, value]) => t("receipt.figure", { label, value })).join("\n")} />}>
           <If when={!usage().length}><Text class="text-xs text-muted-foreground">—</Text></If>
           <Each of={usage()} key={(part) => part.unit}>
             {(part) => <Text class="text-sm text-foreground" style={{ fontVariant: ["tabular-nums"] }}>

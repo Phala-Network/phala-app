@@ -6,6 +6,7 @@
 
 mod gateway;
 mod guest;
+mod impostor;
 mod operator;
 mod sign_in;
 mod web_search;
@@ -19,6 +20,7 @@ use serde_json::json;
 use sqlx::{PgPool, postgres::PgConnectOptions};
 use test_hardware::{Machine, Vendor};
 use tokio::net::{TcpListener, UnixListener};
+use tokio::signal::unix::{SignalKind, signal};
 
 /// Where `playwright.config.mjs` serves the page that shows shared chats.
 const SHARE_PAGE: &str = "http://localhost:8124";
@@ -48,6 +50,11 @@ async fn main() {
 
     let machine = Machine::running(&vendor, "chat");
     let service_release = machine.measurements(None);
+    let elsewhere = Machine::running(&Vendor::new(), "chat");
+    let impostors = json!({
+        "hardware": impostor::serve(elsewhere, true).await,
+        "key": impostor::serve(machine.clone(), false).await,
+    });
     let socket = std::env::temp_dir().join(format!("guest-{}.sock", std::process::id()));
     guest::serve(machine, UnixListener::bind(&socket).unwrap());
 
@@ -105,9 +112,15 @@ async fn main() {
             },
         },
         "hardware": { "root": BASE64.encode(vendor.root()), "pccs": pccs },
+        "impostors": impostors,
         "operator": format!("http://{operator}/draining"),
     });
     std::fs::write(settings, written.to_string()).unwrap();
     println!("ready");
-    tokio::signal::ctrl_c().await.unwrap();
+    // The service in it listens for this too, so it would not end by itself.
+    let mut ended = signal(SignalKind::terminate()).unwrap();
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = ended.recv() => {}
+    }
 }

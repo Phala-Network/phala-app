@@ -814,6 +814,7 @@ const phoneKeyboard = (page) => page.addInitScript(() => {
   const height = Object.getOwnPropertyDescriptor(VisualViewport.prototype, "height").get;
   Object.defineProperties(visualViewport, { height: { get: () => height.call(visualViewport) - covered }, offsetTop: { get: () => top } });
   window.keyboard = (next) => { [covered, top] = next; ["resize", "scroll"].forEach((name) => visualViewport.dispatchEvent(new Event(name))); };
+  window.moved = (to) => { top = to; visualViewport.dispatchEvent(new Event("scroll")); };
   const into = Element.prototype.scrollIntoView;
   Element.prototype.scrollIntoView = function (options) {
     if (this.id !== "app") return into.call(this, options);
@@ -837,6 +838,11 @@ test("a phone's browser that moved the page for its keyboard brings the head of 
   await page.evaluate(() => window.keyboard([237, 40]));
   await inSight(field, 71);
   await expect.poll(() => page.evaluate(() => visualViewport.offsetTop)).toBe(0);
+  // It also moves the page when the keyboard has long been there.
+  await page.waitForTimeout(400);
+  await page.evaluate(() => window.moved(25));
+  await expect.poll(() => page.evaluate(() => visualViewport.offsetTop)).toBe(0);
+  await inSight(field, 71);
   await page.mouse.move(300, 40);
   await page.mouse.wheel(0, -400);
   for (const target of [sheet.getByRole("button", { name: "Close" }), sheet.getByRole("button", { name: "Create" })]) await inSight(target, 71);

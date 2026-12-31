@@ -651,7 +651,7 @@ export function createChatEngine(options: EngineOptions) {
       const local = following ? withFollowing(conversation.messages, messageId).map((message) => message.id) : [messageId];
       const stored = conversation.temporary ? { ids: [], others: false } : await records.erase(id, messageId, following);
       const gone = new Set([...local, ...stored.ids]);
-      const last = !stored.others && conversation.messages.every((message) => message.erased || gone.has(message.id));
+      const last = !stored.others && find(id)?.messages.every((message) => message.erased || gone.has(message.id));
       if (!conversation.temporary) await options.onErase?.([...gone], last ? id : undefined);
       // They hold what earlier messages said.
       for (const [replyId, { messages }] of wishes) if (messages.some((message) => gone.has(message.id))) wishes.delete(replyId);

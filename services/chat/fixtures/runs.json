@@ -6,46 +6,11 @@
     "model": "sample/model",
     "base": null,
     "events": [
-      {
-        "cursor": 1,
-        "at": 1767100000400,
-        "event": {
-          "type": "reasoning",
-          "text": "The user "
-        }
-      },
-      {
-        "cursor": 2,
-        "at": 1767100000650,
-        "event": {
-          "type": "reasoning",
-          "text": "says hello."
-        }
-      },
-      {
-        "cursor": 3,
-        "at": 1767100000900,
-        "event": {
-          "type": "text",
-          "text": "Hello"
-        }
-      },
-      {
-        "cursor": 4,
-        "at": 1767100000950,
-        "event": {
-          "type": "text",
-          "text": " 👋"
-        }
-      },
-      {
-        "cursor": 5,
-        "at": 1767100001000,
-        "event": {
-          "type": "finish",
-          "truncated": false
-        }
-      },
+      { "cursor": 1, "at": 1767100000400, "event": { "type": "reasoning", "text": "The user " } },
+      { "cursor": 2, "at": 1767100000650, "event": { "type": "reasoning", "text": "says hello." } },
+      { "cursor": 3, "at": 1767100000900, "event": { "type": "text", "text": "Hello" } },
+      { "cursor": 4, "at": 1767100000950, "event": { "type": "text", "text": " 👋" } },
+      { "cursor": 5, "at": 1767100001000, "event": { "type": "finish", "truncated": false } },
       {
         "cursor": 6,
         "at": 1767100001200,
@@ -58,26 +23,11 @@
           }
         }
       },
-      {
-        "cursor": 7,
-        "at": 1767100001500,
-        "event": {
-          "type": "title",
-          "title": "A greeting"
-        }
-      },
+      { "cursor": 7, "at": 1767100001500, "event": { "type": "title", "title": "A greeting" } },
       {
         "cursor": 8,
         "at": 1767100001510,
-        "event": {
-          "type": "end",
-          "state": "done",
-          "revision": 3,
-          "usage": {
-            "inputTokens": 12,
-            "outputTokens": 7
-          }
-        }
+        "event": { "type": "end", "state": "done", "revision": 3, "usage": { "inputTokens": 12, "outputTokens": 7 } }
       }
     ],
     "follow": [
@@ -89,17 +39,7 @@
             "at": 1767100000950,
             "event": {
               "type": "snapshot",
-              "parts": [
-                {
-                  "type": "reasoning",
-                  "text": "The user says hello.",
-                  "ms": 650
-                },
-                {
-                  "type": "text",
-                  "text": "Hello 👋"
-                }
-              ],
+              "parts": [{ "type": "reasoning", "text": "The user says hello.", "ms": 650 }, { "type": "text", "text": "Hello 👋" }],
               "responses": [
                 {
                   "runId": "01941a00-0000-7000-8000-000000000005",
@@ -109,22 +49,12 @@
                     "receipt_id": "sample-1",
                     "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
                   },
-                  "usage": {
-                    "inputTokens": 12,
-                    "outputTokens": 7
-                  }
+                  "usage": { "inputTokens": 12, "outputTokens": 7 }
                 }
               ]
             }
           },
-          {
-            "cursor": 5,
-            "at": 1767100001000,
-            "event": {
-              "type": "finish",
-              "truncated": false
-            }
-          },
+          { "cursor": 5, "at": 1767100001000, "event": { "type": "finish", "truncated": false } },
           {
             "cursor": 6,
             "at": 1767100001200,
@@ -137,127 +67,19 @@
               }
             }
           },
-          {
-            "cursor": 7,
-            "at": 1767100001500,
-            "event": {
-              "type": "title",
-              "title": "A greeting"
-            }
-          },
+          { "cursor": 7, "at": 1767100001500, "event": { "type": "title", "title": "A greeting" } },
           {
             "cursor": 8,
             "at": 1767100001510,
-            "event": {
-              "type": "end",
-              "state": "done",
-              "revision": 3,
-              "usage": {
-                "inputTokens": 12,
-                "outputTokens": 7
-              }
-            }
-          }
-        ]
-      },
-      {
-        "after": 2,
-        "events": [
-          {
-            "cursor": 4,
-            "at": 1767100000950,
-            "event": {
-              "type": "snapshot",
-              "parts": [
-                {
-                  "type": "reasoning",
-                  "text": "The user says hello.",
-                  "ms": 650
-                },
-                {
-                  "type": "text",
-                  "text": "Hello 👋"
-                }
-              ],
-              "responses": [
-                {
-                  "runId": "01941a00-0000-7000-8000-000000000005",
-                  "model": "sample/model",
-                  "receipt": {
-                    "api_version": "aci/1",
-                    "receipt_id": "sample-1",
-                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-                  },
-                  "usage": {
-                    "inputTokens": 12,
-                    "outputTokens": 7
-                  }
-                }
-              ]
-            }
-          },
-          {
-            "cursor": 5,
-            "at": 1767100001000,
-            "event": {
-              "type": "finish",
-              "truncated": false
-            }
-          },
-          {
-            "cursor": 6,
-            "at": 1767100001200,
-            "event": {
-              "type": "receipt",
-              "receipt": {
-                "api_version": "aci/1",
-                "receipt_id": "sample-1",
-                "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-              }
-            }
-          },
-          {
-            "cursor": 7,
-            "at": 1767100001500,
-            "event": {
-              "type": "title",
-              "title": "A greeting"
-            }
-          },
-          {
-            "cursor": 8,
-            "at": 1767100001510,
-            "event": {
-              "type": "end",
-              "state": "done",
-              "revision": 3,
-              "usage": {
-                "inputTokens": 12,
-                "outputTokens": 7
-              }
-            }
+            "event": { "type": "end", "state": "done", "revision": 3, "usage": { "inputTokens": 12, "outputTokens": 7 } }
           }
         ]
       },
       {
         "after": 3,
         "events": [
-          {
-            "cursor": 4,
-            "at": 1767100000950,
-            "event": {
-              "type": "text",
-              "text": " 👋"
-            }
-          },
-          {
-            "cursor": 5,
-            "at": 1767100001000,
-            "event": {
-              "type": "finish",
-              "truncated": false
-            }
-          },
+          { "cursor": 4, "at": 1767100000950, "event": { "type": "text", "text": " 👋" } },
+          { "cursor": 5, "at": 1767100001000, "event": { "type": "finish", "truncated": false } },
           {
             "cursor": 6,
             "at": 1767100001200,
@@ -270,40 +92,18 @@
               }
             }
           },
-          {
-            "cursor": 7,
-            "at": 1767100001500,
-            "event": {
-              "type": "title",
-              "title": "A greeting"
-            }
-          },
+          { "cursor": 7, "at": 1767100001500, "event": { "type": "title", "title": "A greeting" } },
           {
             "cursor": 8,
             "at": 1767100001510,
-            "event": {
-              "type": "end",
-              "state": "done",
-              "revision": 3,
-              "usage": {
-                "inputTokens": 12,
-                "outputTokens": 7
-              }
-            }
+            "event": { "type": "end", "state": "done", "revision": 3, "usage": { "inputTokens": 12, "outputTokens": 7 } }
           }
         ]
       },
       {
         "after": 4,
         "events": [
-          {
-            "cursor": 5,
-            "at": 1767100001000,
-            "event": {
-              "type": "finish",
-              "truncated": false
-            }
-          },
+          { "cursor": 5, "at": 1767100001000, "event": { "type": "finish", "truncated": false } },
           {
             "cursor": 6,
             "at": 1767100001200,
@@ -316,33 +116,15 @@
               }
             }
           },
-          {
-            "cursor": 7,
-            "at": 1767100001500,
-            "event": {
-              "type": "title",
-              "title": "A greeting"
-            }
-          },
+          { "cursor": 7, "at": 1767100001500, "event": { "type": "title", "title": "A greeting" } },
           {
             "cursor": 8,
             "at": 1767100001510,
-            "event": {
-              "type": "end",
-              "state": "done",
-              "revision": 3,
-              "usage": {
-                "inputTokens": 12,
-                "outputTokens": 7
-              }
-            }
+            "event": { "type": "end", "state": "done", "revision": 3, "usage": { "inputTokens": 12, "outputTokens": 7 } }
           }
         ]
       },
-      {
-        "after": 8,
-        "events": []
-      }
+      { "after": 8, "events": [] }
     ],
     "record": {
       "version": 1,
@@ -353,17 +135,7 @@
         "createdAt": 1767099999980,
         "model": "sample/model",
         "status": "done",
-        "parts": [
-          {
-            "type": "reasoning",
-            "text": "The user says hello.",
-            "ms": 650
-          },
-          {
-            "type": "text",
-            "text": "Hello 👋"
-          }
-        ],
+        "parts": [{ "type": "reasoning", "text": "The user says hello.", "ms": 650 }, { "type": "text", "text": "Hello 👋" }],
         "responses": [
           {
             "runId": "01941a00-0000-7000-8000-000000000005",
@@ -373,18 +145,10 @@
               "receipt_id": "sample-1",
               "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
             },
-            "usage": {
-              "inputTokens": 12,
-              "outputTokens": 7
-            }
+            "usage": { "inputTokens": 12, "outputTokens": 7 }
           }
         ],
-        "run": {
-          "id": "01941a00-0000-7000-8000-000000000005",
-          "cursor": 8,
-          "at": 1767100001510,
-          "state": "over"
-        },
+        "run": { "id": "01941a00-0000-7000-8000-000000000005", "cursor": 8, "at": 1767100001510, "state": "over" },
         "title": "A greeting"
       }
     }
@@ -404,18 +168,8 @@
         "model": "sample/model",
         "status": "done",
         "parts": [
-          {
-            "type": "tool-call",
-            "id": "call-1",
-            "name": "search",
-            "input": {
-              "query": "weather"
-            }
-          },
-          {
-            "type": "text",
-            "text": "One, two,"
-          }
+          { "type": "tool-call", "id": "call-1", "name": "search", "input": { "query": "weather" } },
+          { "type": "text", "text": "One, two," }
         ],
         "responses": [
           {
@@ -428,46 +182,16 @@
             }
           }
         ],
-        "run": {
-          "id": "01941a00-0000-7000-8000-000000000005",
-          "cursor": 4,
-          "at": 1767100000300,
-          "state": "over"
-        },
+        "run": { "id": "01941a00-0000-7000-8000-000000000005", "cursor": 4, "at": 1767100000300, "state": "over" },
         "truncated": true,
-        "verification": {
-          "state": "verified"
-        },
-        "later": {
-          "kept": true
-        }
+        "verification": { "state": "verified" },
+        "later": { "kept": true }
       }
     },
     "events": [
-      {
-        "cursor": 1,
-        "at": 1767100000100,
-        "event": {
-          "type": "text",
-          "text": " three"
-        }
-      },
-      {
-        "cursor": 2,
-        "at": 1767100000150,
-        "event": {
-          "type": "text",
-          "text": " four."
-        }
-      },
-      {
-        "cursor": 3,
-        "at": 1767100000160,
-        "event": {
-          "type": "finish",
-          "truncated": false
-        }
-      },
+      { "cursor": 1, "at": 1767100000100, "event": { "type": "text", "text": " three" } },
+      { "cursor": 2, "at": 1767100000150, "event": { "type": "text", "text": " four." } },
+      { "cursor": 3, "at": 1767100000160, "event": { "type": "finish", "truncated": false } },
       {
         "cursor": 4,
         "at": 1767100000300,
@@ -483,15 +207,7 @@
       {
         "cursor": 5,
         "at": 1767100000310,
-        "event": {
-          "type": "end",
-          "state": "done",
-          "revision": 9,
-          "usage": {
-            "inputTokens": 12,
-            "outputTokens": 7
-          }
-        }
+        "event": { "type": "end", "state": "done", "revision": 9, "usage": { "inputTokens": 12, "outputTokens": 7 } }
       }
     ],
     "follow": [
@@ -504,18 +220,8 @@
             "event": {
               "type": "snapshot",
               "parts": [
-                {
-                  "type": "tool-call",
-                  "id": "call-1",
-                  "name": "search",
-                  "input": {
-                    "query": "weather"
-                  }
-                },
-                {
-                  "type": "text",
-                  "text": "One, two, three four."
-                }
+                { "type": "tool-call", "id": "call-1", "name": "search", "input": { "query": "weather" } },
+                { "type": "text", "text": "One, two, three four." }
               ],
               "responses": [
                 {
@@ -526,22 +232,12 @@
                     "receipt_id": "sample-2",
                     "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
                   },
-                  "usage": {
-                    "inputTokens": 12,
-                    "outputTokens": 7
-                  }
+                  "usage": { "inputTokens": 12, "outputTokens": 7 }
                 }
               ]
             }
           },
-          {
-            "cursor": 3,
-            "at": 1767100000160,
-            "event": {
-              "type": "finish",
-              "truncated": false
-            }
-          },
+          { "cursor": 3, "at": 1767100000160, "event": { "type": "finish", "truncated": false } },
           {
             "cursor": 4,
             "at": 1767100000300,
@@ -557,37 +253,15 @@
           {
             "cursor": 5,
             "at": 1767100000310,
-            "event": {
-              "type": "end",
-              "state": "done",
-              "revision": 9,
-              "usage": {
-                "inputTokens": 12,
-                "outputTokens": 7
-              }
-            }
+            "event": { "type": "end", "state": "done", "revision": 9, "usage": { "inputTokens": 12, "outputTokens": 7 } }
           }
         ]
       },
       {
         "after": 1,
         "events": [
-          {
-            "cursor": 2,
-            "at": 1767100000150,
-            "event": {
-              "type": "text",
-              "text": " four."
-            }
-          },
-          {
-            "cursor": 3,
-            "at": 1767100000160,
-            "event": {
-              "type": "finish",
-              "truncated": false
-            }
-          },
+          { "cursor": 2, "at": 1767100000150, "event": { "type": "text", "text": " four." } },
+          { "cursor": 3, "at": 1767100000160, "event": { "type": "finish", "truncated": false } },
           {
             "cursor": 4,
             "at": 1767100000300,
@@ -603,15 +277,7 @@
           {
             "cursor": 5,
             "at": 1767100000310,
-            "event": {
-              "type": "end",
-              "state": "done",
-              "revision": 9,
-              "usage": {
-                "inputTokens": 12,
-                "outputTokens": 7
-              }
-            }
+            "event": { "type": "end", "state": "done", "revision": 9, "usage": { "inputTokens": 12, "outputTokens": 7 } }
           }
         ]
       }
@@ -626,18 +292,8 @@
         "model": "sample/model",
         "status": "done",
         "parts": [
-          {
-            "type": "tool-call",
-            "id": "call-1",
-            "name": "search",
-            "input": {
-              "query": "weather"
-            }
-          },
-          {
-            "type": "text",
-            "text": "One, two, three four."
-          }
+          { "type": "tool-call", "id": "call-1", "name": "search", "input": { "query": "weather" } },
+          { "type": "text", "text": "One, two, three four." }
         ],
         "responses": [
           {
@@ -657,21 +313,11 @@
               "receipt_id": "sample-2",
               "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
             },
-            "usage": {
-              "inputTokens": 12,
-              "outputTokens": 7
-            }
+            "usage": { "inputTokens": 12, "outputTokens": 7 }
           }
         ],
-        "run": {
-          "id": "01941a00-0000-7000-8000-000000000006",
-          "cursor": 5,
-          "at": 1767100000310,
-          "state": "over"
-        },
-        "later": {
-          "kept": true
-        }
+        "run": { "id": "01941a00-0000-7000-8000-000000000006", "cursor": 5, "at": 1767100000310, "state": "over" },
+        "later": { "kept": true }
       }
     }
   },
@@ -682,23 +328,8 @@
     "model": "sample/model",
     "base": null,
     "events": [
-      {
-        "cursor": 1,
-        "at": 1767100000200,
-        "event": {
-          "type": "text",
-          "text": "Once upon"
-        }
-      },
-      {
-        "cursor": 2,
-        "at": 1767100000500,
-        "event": {
-          "type": "end",
-          "state": "stopped",
-          "revision": 2
-        }
-      }
+      { "cursor": 1, "at": 1767100000200, "event": { "type": "text", "text": "Once upon" } },
+      { "cursor": 2, "at": 1767100000500, "event": { "type": "end", "state": "stopped", "revision": 2 } }
     ],
     "follow": [
       {
@@ -709,45 +340,14 @@
             "at": 1767100000200,
             "event": {
               "type": "snapshot",
-              "parts": [
-                {
-                  "type": "text",
-                  "text": "Once upon"
-                }
-              ],
-              "responses": [
-                {
-                  "runId": "01941a00-0000-7000-8000-000000000005",
-                  "model": "sample/model"
-                }
-              ]
+              "parts": [{ "type": "text", "text": "Once upon" }],
+              "responses": [{ "runId": "01941a00-0000-7000-8000-000000000005", "model": "sample/model" }]
             }
           },
-          {
-            "cursor": 2,
-            "at": 1767100000500,
-            "event": {
-              "type": "end",
-              "state": "stopped",
-              "revision": 2
-            }
-          }
+          { "cursor": 2, "at": 1767100000500, "event": { "type": "end", "state": "stopped", "revision": 2 } }
         ]
       },
-      {
-        "after": 1,
-        "events": [
-          {
-            "cursor": 2,
-            "at": 1767100000500,
-            "event": {
-              "type": "end",
-              "state": "stopped",
-              "revision": 2
-            }
-          }
-        ]
-      }
+      { "after": 1, "events": [{ "cursor": 2, "at": 1767100000500, "event": { "type": "end", "state": "stopped", "revision": 2 } }] }
     ],
     "record": {
       "version": 1,
@@ -758,24 +358,9 @@
         "createdAt": 1767099999980,
         "model": "sample/model",
         "status": "stopped",
-        "parts": [
-          {
-            "type": "text",
-            "text": "Once upon"
-          }
-        ],
-        "responses": [
-          {
-            "runId": "01941a00-0000-7000-8000-000000000005",
-            "model": "sample/model"
-          }
-        ],
-        "run": {
-          "id": "01941a00-0000-7000-8000-000000000005",
-          "cursor": 2,
-          "at": 1767100000500,
-          "state": "over"
-        }
+        "parts": [{ "type": "text", "text": "Once upon" }],
+        "responses": [{ "runId": "01941a00-0000-7000-8000-000000000005", "model": "sample/model" }],
+        "run": { "id": "01941a00-0000-7000-8000-000000000005", "cursor": 2, "at": 1767100000500, "state": "over" }
       }
     }
   },
@@ -786,26 +371,11 @@
     "model": "sample/model",
     "base": null,
     "events": [
-      {
-        "cursor": 1,
-        "at": 1767100000200,
-        "event": {
-          "type": "text",
-          "text": "Once upon"
-        }
-      },
+      { "cursor": 1, "at": 1767100000200, "event": { "type": "text", "text": "Once upon" } },
       {
         "cursor": 2,
         "at": 1767100000500,
-        "event": {
-          "type": "end",
-          "state": "failed",
-          "error": {
-            "kind": "rateLimit",
-            "message": "Too many requests."
-          },
-          "revision": 2
-        }
+        "event": { "type": "end", "state": "failed", "error": { "kind": "rateLimit", "message": "Too many requests." }, "revision": 2 }
       }
     ],
     "follow": [
@@ -817,32 +387,14 @@
             "at": 1767100000200,
             "event": {
               "type": "snapshot",
-              "parts": [
-                {
-                  "type": "text",
-                  "text": "Once upon"
-                }
-              ],
-              "responses": [
-                {
-                  "runId": "01941a00-0000-7000-8000-000000000005",
-                  "model": "sample/model"
-                }
-              ]
+              "parts": [{ "type": "text", "text": "Once upon" }],
+              "responses": [{ "runId": "01941a00-0000-7000-8000-000000000005", "model": "sample/model" }]
             }
           },
           {
             "cursor": 2,
             "at": 1767100000500,
-            "event": {
-              "type": "end",
-              "state": "failed",
-              "error": {
-                "kind": "rateLimit",
-                "message": "Too many requests."
-              },
-              "revision": 2
-            }
+            "event": { "type": "end", "state": "failed", "error": { "kind": "rateLimit", "message": "Too many requests." }, "revision": 2 }
           }
         ]
       }
@@ -856,28 +408,10 @@
         "createdAt": 1767099999980,
         "model": "sample/model",
         "status": "error",
-        "parts": [
-          {
-            "type": "text",
-            "text": "Once upon"
-          }
-        ],
-        "responses": [
-          {
-            "runId": "01941a00-0000-7000-8000-000000000005",
-            "model": "sample/model"
-          }
-        ],
-        "run": {
-          "id": "01941a00-0000-7000-8000-000000000005",
-          "cursor": 2,
-          "at": 1767100000500,
-          "state": "over"
-        },
-        "error": {
-          "kind": "rateLimit",
-          "message": "Too many requests."
-        }
+        "parts": [{ "type": "text", "text": "Once upon" }],
+        "responses": [{ "runId": "01941a00-0000-7000-8000-000000000005", "model": "sample/model" }],
+        "run": { "id": "01941a00-0000-7000-8000-000000000005", "cursor": 2, "at": 1767100000500, "state": "over" },
+        "error": { "kind": "rateLimit", "message": "Too many requests." }
       }
     }
   },
@@ -888,23 +422,8 @@
     "model": "sample/model",
     "base": null,
     "events": [
-      {
-        "cursor": 1,
-        "at": 1767100000200,
-        "event": {
-          "type": "text",
-          "text": "Once upon"
-        }
-      },
-      {
-        "cursor": 2,
-        "at": 1767100000300,
-        "event": {
-          "type": "finish",
-          "truncated": false,
-          "reason": "content_filter"
-        }
-      },
+      { "cursor": 1, "at": 1767100000200, "event": { "type": "text", "text": "Once upon" } },
+      { "cursor": 2, "at": 1767100000300, "event": { "type": "finish", "truncated": false, "reason": "content_filter" } },
       {
         "cursor": 3,
         "at": 1767100000400,
@@ -917,15 +436,7 @@
           }
         }
       },
-      {
-        "cursor": 4,
-        "at": 1767100000410,
-        "event": {
-          "type": "end",
-          "state": "done",
-          "revision": 3
-        }
-      }
+      { "cursor": 4, "at": 1767100000410, "event": { "type": "end", "state": "done", "revision": 3 } }
     ],
     "follow": [
       {
@@ -936,12 +447,7 @@
             "at": 1767100000200,
             "event": {
               "type": "snapshot",
-              "parts": [
-                {
-                  "type": "text",
-                  "text": "Once upon"
-                }
-              ],
+              "parts": [{ "type": "text", "text": "Once upon" }],
               "responses": [
                 {
                   "runId": "01941a00-0000-7000-8000-000000000005",
@@ -955,15 +461,7 @@
               ]
             }
           },
-          {
-            "cursor": 2,
-            "at": 1767100000300,
-            "event": {
-              "type": "finish",
-              "truncated": false,
-              "reason": "content_filter"
-            }
-          },
+          { "cursor": 2, "at": 1767100000300, "event": { "type": "finish", "truncated": false, "reason": "content_filter" } },
           {
             "cursor": 3,
             "at": 1767100000400,
@@ -976,29 +474,13 @@
               }
             }
           },
-          {
-            "cursor": 4,
-            "at": 1767100000410,
-            "event": {
-              "type": "end",
-              "state": "done",
-              "revision": 3
-            }
-          }
+          { "cursor": 4, "at": 1767100000410, "event": { "type": "end", "state": "done", "revision": 3 } }
         ]
       },
       {
         "after": 1,
         "events": [
-          {
-            "cursor": 2,
-            "at": 1767100000300,
-            "event": {
-              "type": "finish",
-              "truncated": false,
-              "reason": "content_filter"
-            }
-          },
+          { "cursor": 2, "at": 1767100000300, "event": { "type": "finish", "truncated": false, "reason": "content_filter" } },
           {
             "cursor": 3,
             "at": 1767100000400,
@@ -1011,15 +493,7 @@
               }
             }
           },
-          {
-            "cursor": 4,
-            "at": 1767100000410,
-            "event": {
-              "type": "end",
-              "state": "done",
-              "revision": 3
-            }
-          }
+          { "cursor": 4, "at": 1767100000410, "event": { "type": "end", "state": "done", "revision": 3 } }
         ]
       }
     ],
@@ -1032,12 +506,7 @@
         "createdAt": 1767099999980,
         "model": "sample/model",
         "status": "done",
-        "parts": [
-          {
-            "type": "text",
-            "text": "Once upon"
-          }
-        ],
+        "parts": [{ "type": "text", "text": "Once upon" }],
         "responses": [
           {
             "runId": "01941a00-0000-7000-8000-000000000005",
@@ -1049,12 +518,7 @@
             }
           }
         ],
-        "run": {
-          "id": "01941a00-0000-7000-8000-000000000005",
-          "cursor": 4,
-          "at": 1767100000410,
-          "state": "over"
-        },
+        "run": { "id": "01941a00-0000-7000-8000-000000000005", "cursor": 4, "at": 1767100000410, "state": "over" },
         "finishReason": "content_filter"
       }
     }
@@ -1066,25 +530,11 @@
     "model": "sample/model",
     "base": null,
     "events": [
-      {
-        "cursor": 1,
-        "at": 1767100000300,
-        "event": {
-          "type": "reasoning",
-          "text": "I need the tide."
-        }
-      },
+      { "cursor": 1, "at": 1767100000300, "event": { "type": "reasoning", "text": "I need the tide." } },
       {
         "cursor": 2,
         "at": 1767100000500,
-        "event": {
-          "type": "search",
-          "query": "high tide today",
-          "usage": {
-            "inputTokens": 120,
-            "outputTokens": 14
-          }
-        }
+        "event": { "type": "search", "query": "high tide today", "usage": { "inputTokens": 120, "outputTokens": 14 } }
       },
       {
         "cursor": 3,
@@ -1104,73 +554,21 @@
         "event": {
           "type": "sources",
           "sources": [
-            {
-              "n": 1,
-              "url": "https://example.com/tides",
-              "title": "Tide tables",
-              "published": "2025-12-29T00:00:00Z"
-            },
-            {
-              "n": 2,
-              "url": "https://example.org/harbour",
-              "title": "The harbour"
-            }
+            { "n": 1, "url": "https://example.com/tides", "title": "Tide tables", "published": "2025-12-29T00:00:00Z" },
+            { "n": 2, "url": "https://example.org/harbour", "title": "The harbour" }
           ]
         }
       },
-      {
-        "cursor": 5,
-        "at": 1767100001500,
-        "event": {
-          "type": "text",
-          "text": "At noon [1]."
-        }
-      },
+      { "cursor": 5, "at": 1767100001500, "event": { "type": "text", "text": "At noon [1]." } },
       {
         "cursor": 6,
         "at": 1767100001600,
-        "event": {
-          "type": "search",
-          "query": "harbour",
-          "shortened": true,
-          "usage": {
-            "inputTokens": 900,
-            "outputTokens": 21
-          }
-        }
+        "event": { "type": "search", "query": "harbour", "shortened": true, "usage": { "inputTokens": 900, "outputTokens": 21 } }
       },
-      {
-        "cursor": 7,
-        "at": 1767100001700,
-        "event": {
-          "type": "sources",
-          "error": "unreachable"
-        }
-      },
-      {
-        "cursor": 8,
-        "at": 1767100002000,
-        "event": {
-          "type": "text",
-          "text": " More I did"
-        }
-      },
-      {
-        "cursor": 9,
-        "at": 1767100002100,
-        "event": {
-          "type": "text",
-          "text": " not find."
-        }
-      },
-      {
-        "cursor": 10,
-        "at": 1767100002200,
-        "event": {
-          "type": "finish",
-          "truncated": false
-        }
-      },
+      { "cursor": 7, "at": 1767100001700, "event": { "type": "sources", "error": "unreachable" } },
+      { "cursor": 8, "at": 1767100002000, "event": { "type": "text", "text": " More I did" } },
+      { "cursor": 9, "at": 1767100002100, "event": { "type": "text", "text": " not find." } },
+      { "cursor": 10, "at": 1767100002200, "event": { "type": "finish", "truncated": false } },
       {
         "cursor": 11,
         "at": 1767100002400,
@@ -1186,15 +584,7 @@
       {
         "cursor": 12,
         "at": 1767100002410,
-        "event": {
-          "type": "end",
-          "state": "done",
-          "revision": 3,
-          "usage": {
-            "inputTokens": 960,
-            "outputTokens": 33
-          }
-        }
+        "event": { "type": "end", "state": "done", "revision": 3, "usage": { "inputTokens": 960, "outputTokens": 33 } }
       }
     ],
     "follow": [
@@ -1207,42 +597,18 @@
             "event": {
               "type": "snapshot",
               "parts": [
-                {
-                  "type": "reasoning",
-                  "text": "I need the tide.",
-                  "ms": 300
-                },
+                { "type": "reasoning", "text": "I need the tide.", "ms": 300 },
                 {
                   "type": "search",
                   "query": "high tide today",
                   "sources": [
-                    {
-                      "n": 1,
-                      "url": "https://example.com/tides",
-                      "title": "Tide tables",
-                      "published": "2025-12-29T00:00:00Z"
-                    },
-                    {
-                      "n": 2,
-                      "url": "https://example.org/harbour",
-                      "title": "The harbour"
-                    }
+                    { "n": 1, "url": "https://example.com/tides", "title": "Tide tables", "published": "2025-12-29T00:00:00Z" },
+                    { "n": 2, "url": "https://example.org/harbour", "title": "The harbour" }
                   ]
                 },
-                {
-                  "type": "text",
-                  "text": "At noon [1]."
-                },
-                {
-                  "type": "search",
-                  "query": "harbour",
-                  "shortened": true,
-                  "error": "unreachable"
-                },
-                {
-                  "type": "text",
-                  "text": " More I did not find."
-                }
+                { "type": "text", "text": "At noon [1]." },
+                { "type": "search", "query": "harbour", "shortened": true, "error": "unreachable" },
+                { "type": "text", "text": " More I did not find." }
               ],
               "responses": [
                 {
@@ -1253,18 +619,12 @@
                     "receipt_id": "sample-1",
                     "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
                   },
-                  "usage": {
-                    "inputTokens": 120,
-                    "outputTokens": 14
-                  }
+                  "usage": { "inputTokens": 120, "outputTokens": 14 }
                 },
                 {
                   "runId": "01941a00-0000-7000-8000-000000000005",
                   "model": "sample/model",
-                  "usage": {
-                    "inputTokens": 900,
-                    "outputTokens": 21
-                  }
+                  "usage": { "inputTokens": 900, "outputTokens": 21 }
                 },
                 {
                   "runId": "01941a00-0000-7000-8000-000000000005",
@@ -1274,22 +634,12 @@
                     "receipt_id": "sample-3",
                     "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
                   },
-                  "usage": {
-                    "inputTokens": 960,
-                    "outputTokens": 33
-                  }
+                  "usage": { "inputTokens": 960, "outputTokens": 33 }
                 }
               ]
             }
           },
-          {
-            "cursor": 10,
-            "at": 1767100002200,
-            "event": {
-              "type": "finish",
-              "truncated": false
-            }
-          },
+          { "cursor": 10, "at": 1767100002200, "event": { "type": "finish", "truncated": false } },
           {
             "cursor": 11,
             "at": 1767100002400,
@@ -1305,15 +655,7 @@
           {
             "cursor": 12,
             "at": 1767100002410,
-            "event": {
-              "type": "end",
-              "state": "done",
-              "revision": 3,
-              "usage": {
-                "inputTokens": 960,
-                "outputTokens": 33
-              }
-            }
+            "event": { "type": "end", "state": "done", "revision": 3, "usage": { "inputTokens": 960, "outputTokens": 33 } }
           }
         ]
       },
@@ -1326,42 +668,18 @@
             "event": {
               "type": "snapshot",
               "parts": [
-                {
-                  "type": "reasoning",
-                  "text": "I need the tide.",
-                  "ms": 300
-                },
+                { "type": "reasoning", "text": "I need the tide.", "ms": 300 },
                 {
                   "type": "search",
                   "query": "high tide today",
                   "sources": [
-                    {
-                      "n": 1,
-                      "url": "https://example.com/tides",
-                      "title": "Tide tables",
-                      "published": "2025-12-29T00:00:00Z"
-                    },
-                    {
-                      "n": 2,
-                      "url": "https://example.org/harbour",
-                      "title": "The harbour"
-                    }
+                    { "n": 1, "url": "https://example.com/tides", "title": "Tide tables", "published": "2025-12-29T00:00:00Z" },
+                    { "n": 2, "url": "https://example.org/harbour", "title": "The harbour" }
                   ]
                 },
-                {
-                  "type": "text",
-                  "text": "At noon [1]."
-                },
-                {
-                  "type": "search",
-                  "query": "harbour",
-                  "shortened": true,
-                  "error": "unreachable"
-                },
-                {
-                  "type": "text",
-                  "text": " More I did not find."
-                }
+                { "type": "text", "text": "At noon [1]." },
+                { "type": "search", "query": "harbour", "shortened": true, "error": "unreachable" },
+                { "type": "text", "text": " More I did not find." }
               ],
               "responses": [
                 {
@@ -1372,18 +690,12 @@
                     "receipt_id": "sample-1",
                     "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
                   },
-                  "usage": {
-                    "inputTokens": 120,
-                    "outputTokens": 14
-                  }
+                  "usage": { "inputTokens": 120, "outputTokens": 14 }
                 },
                 {
                   "runId": "01941a00-0000-7000-8000-000000000005",
                   "model": "sample/model",
-                  "usage": {
-                    "inputTokens": 900,
-                    "outputTokens": 21
-                  }
+                  "usage": { "inputTokens": 900, "outputTokens": 21 }
                 },
                 {
                   "runId": "01941a00-0000-7000-8000-000000000005",
@@ -1393,22 +705,12 @@
                     "receipt_id": "sample-3",
                     "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
                   },
-                  "usage": {
-                    "inputTokens": 960,
-                    "outputTokens": 33
-                  }
+                  "usage": { "inputTokens": 960, "outputTokens": 33 }
                 }
               ]
             }
           },
-          {
-            "cursor": 10,
-            "at": 1767100002200,
-            "event": {
-              "type": "finish",
-              "truncated": false
-            }
-          },
+          { "cursor": 10, "at": 1767100002200, "event": { "type": "finish", "truncated": false } },
           {
             "cursor": 11,
             "at": 1767100002400,
@@ -1424,37 +726,15 @@
           {
             "cursor": 12,
             "at": 1767100002410,
-            "event": {
-              "type": "end",
-              "state": "done",
-              "revision": 3,
-              "usage": {
-                "inputTokens": 960,
-                "outputTokens": 33
-              }
-            }
+            "event": { "type": "end", "state": "done", "revision": 3, "usage": { "inputTokens": 960, "outputTokens": 33 } }
           }
         ]
       },
       {
         "after": 8,
         "events": [
-          {
-            "cursor": 9,
-            "at": 1767100002100,
-            "event": {
-              "type": "text",
-              "text": " not find."
-            }
-          },
-          {
-            "cursor": 10,
-            "at": 1767100002200,
-            "event": {
-              "type": "finish",
-              "truncated": false
-            }
-          },
+          { "cursor": 9, "at": 1767100002100, "event": { "type": "text", "text": " not find." } },
+          { "cursor": 10, "at": 1767100002200, "event": { "type": "finish", "truncated": false } },
           {
             "cursor": 11,
             "at": 1767100002400,
@@ -1470,15 +750,7 @@
           {
             "cursor": 12,
             "at": 1767100002410,
-            "event": {
-              "type": "end",
-              "state": "done",
-              "revision": 3,
-              "usage": {
-                "inputTokens": 960,
-                "outputTokens": 33
-              }
-            }
+            "event": { "type": "end", "state": "done", "revision": 3, "usage": { "inputTokens": 960, "outputTokens": 33 } }
           }
         ]
       }
@@ -1493,42 +765,18 @@
         "model": "sample/model",
         "status": "done",
         "parts": [
-          {
-            "type": "reasoning",
-            "text": "I need the tide.",
-            "ms": 300
-          },
+          { "type": "reasoning", "text": "I need the tide.", "ms": 300 },
           {
             "type": "search",
             "query": "high tide today",
             "sources": [
-              {
-                "n": 1,
-                "url": "https://example.com/tides",
-                "title": "Tide tables",
-                "published": "2025-12-29T00:00:00Z"
-              },
-              {
-                "n": 2,
-                "url": "https://example.org/harbour",
-                "title": "The harbour"
-              }
+              { "n": 1, "url": "https://example.com/tides", "title": "Tide tables", "published": "2025-12-29T00:00:00Z" },
+              { "n": 2, "url": "https://example.org/harbour", "title": "The harbour" }
             ]
           },
-          {
-            "type": "text",
-            "text": "At noon [1]."
-          },
-          {
-            "type": "search",
-            "query": "harbour",
-            "shortened": true,
-            "error": "unreachable"
-          },
-          {
-            "type": "text",
-            "text": " More I did not find."
-          }
+          { "type": "text", "text": "At noon [1]." },
+          { "type": "search", "query": "harbour", "shortened": true, "error": "unreachable" },
+          { "type": "text", "text": " More I did not find." }
         ],
         "responses": [
           {
@@ -1539,19 +787,9 @@
               "receipt_id": "sample-1",
               "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
             },
-            "usage": {
-              "inputTokens": 120,
-              "outputTokens": 14
-            }
+            "usage": { "inputTokens": 120, "outputTokens": 14 }
           },
-          {
-            "runId": "01941a00-0000-7000-8000-000000000005",
-            "model": "sample/model",
-            "usage": {
-              "inputTokens": 900,
-              "outputTokens": 21
-            }
-          },
+          { "runId": "01941a00-0000-7000-8000-000000000005", "model": "sample/model", "usage": { "inputTokens": 900, "outputTokens": 21 } },
           {
             "runId": "01941a00-0000-7000-8000-000000000005",
             "model": "sample/model",
@@ -1560,18 +798,10 @@
               "receipt_id": "sample-3",
               "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
             },
-            "usage": {
-              "inputTokens": 960,
-              "outputTokens": 33
-            }
+            "usage": { "inputTokens": 960, "outputTokens": 33 }
           }
         ],
-        "run": {
-          "id": "01941a00-0000-7000-8000-000000000005",
-          "cursor": 12,
-          "at": 1767100002410,
-          "state": "over"
-        }
+        "run": { "id": "01941a00-0000-7000-8000-000000000005", "cursor": 12, "at": 1767100002410, "state": "over" }
       }
     }
   }

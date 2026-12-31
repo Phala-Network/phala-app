@@ -10,7 +10,7 @@ import type { Found } from "./find";
 import { Formula } from "./Formula";
 import { tableHtml, toCsv, toTsv } from "./formats";
 import { t } from "./i18n";
-import { asDocument, isHeavy, viewMarkdown } from "./markdown-document";
+import { asDocument, heavyWhileWritten, isHeavy, viewMarkdown } from "./markdown-document";
 import { openLink } from "./open-link";
 import type { SaveFile } from "./save-file";
 
@@ -88,12 +88,8 @@ export function FoundText(props: TextViewProps & { found?: Found }) {
  * the address. The address shows instead, and opens only when the user asks.
  */
 export function Markdown(props: MarkdownProps): JSX.Element {
-  /** While a reply is written this is asked after every so many letters, not with each. */
-  const asked = computed(() => props.streaming ? Math.floor(props.text.length / 256) : props.text);
-  const heavy = computed(() => {
-    asked();
-    return isHeavy(untracked(() => props.text));
-  });
+  const whileWritten = heavyWhileWritten();
+  const heavy = computed(() => (props.streaming ? whileWritten : isHeavy)(props.text));
   /** Code that is still written has a view of its own, which grows. Within the other it would be made anew with each change. */
   const open = computed(() => props.streaming ? openCode(props.text) : undefined);
   return (

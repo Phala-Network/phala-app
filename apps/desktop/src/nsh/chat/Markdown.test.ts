@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 import { memoryValues, plainStorage } from "./engine/storage";
 import { recordsOf } from "./engine/stored";
 
-const TABLE = ["Name", "---", ...Array<string>(60).fill("12.50")].map((cell) => `|${`${cell}|`.repeat(60)}`).join("\n");
+const TABLE = ["Name", "---", ...Array<string>(100).fill("12.50")].map((cell) => `|${`${cell}|`.repeat(60)}`).join("\n");
 
 /** What the demo keeps of a chat whose reply is being written. */
 async function writing(text: string): Promise<Record<string, string>> {

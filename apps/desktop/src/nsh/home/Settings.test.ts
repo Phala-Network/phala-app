@@ -171,6 +171,22 @@ test("the settings stay with the open chats when these are opened anew", async (
   }
 }, 90_000);
 
+test("a notice that is closed gives the focus to the message field, also after the chats were opened anew", async () => {
+  const app = await start("windows");
+  await app.keyboard.press("mod+,");
+  await app.press("role:tab[Account]");
+  await app.press("role:button[Replace]");
+  await app.press("role:button[Make a new code]");
+  await app.press("role:button[I wrote it down]");
+  await app.waitUntil(() => app.count("role:dialog") === 0);
+  await app.press("text:Launch announcement");
+  await app.press("label:Options for Flat sourdough");
+  await app.press("text:Archive");
+  await app.press("label:Dismiss");
+  await app.keyboard.press("a");
+  expect(app.value("id:composer")).toBe("a");
+}, 90_000);
+
 test("an editor in one window keeps what is written when another opens in the other window", async () => {
   const app = await start("macos");
   await app.keyboard.press("mod+1");

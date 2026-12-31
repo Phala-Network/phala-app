@@ -28,3 +28,27 @@ test("signing out takes the links and the other accounts along only where that i
   await app.waitFor("text:/^You need your recovery code or a passkey/");
   expect([LINKS, OTHERS].map((name) => app.count(`role:checkbox[${name}]`))).toEqual([0, 0]);
 }, 60_000);
+
+test("the system's alert asks where there is nothing to tick, and the sheet where there is, or where the system has none", async () => {
+  for (const platform of ["ios", "android", "macos", "windows"] as const) {
+    const app = await open("./demo/SignOut.tsx", { platform, width: 900, height: 900 });
+    await app.waitFor("text:Done: nothing");
+    let answer = "Cancel";
+    app.onDialog(() => answer);
+    const system = platform !== "windows";
+    for (const said of ["nothing", "nothing, signed out"]) {
+      await app.press("role:button[Ask the least]");
+      if (!system) {
+        await app.waitFor("text:/^You need your recovery code or a passkey/");
+        await app.press(`role:button[${answer}]`);
+      }
+      await app.waitFor(`text:Done: ${said}`);
+      answer = "Sign out";
+    }
+    expect([platform, app.dialogs().map(({ title }) => title)]).toEqual([platform, system ? ["Sign out?", "Sign out?"] : []]);
+
+    await app.press("role:button[Ask everything]");
+    await app.waitFor(`role:checkbox[${OTHERS}]`);
+    expect([platform, app.dialogs().length]).toEqual([platform, system ? 2 : 0]);
+  }
+}, 60_000);

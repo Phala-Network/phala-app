@@ -1,7 +1,8 @@
 // Signing out: it takes everything of the account off this device, in the apps also the copies of other accounts' chats, so it says first what that costs.
 import { signal, Text, token, View, type JSX, type ViewRef } from "nsh";
 import { Checkbox } from "nsh/base";
-import { Button, Icon, icons, type IconSource, Sheet } from "../ui";
+import { Button, Icon, icons, type IconSource, Sheet, toneColor } from "../ui";
+import { canAsk, choose } from "../ui/alert";
 import type { AccountStore } from "./account-store";
 import { countText, t } from "./i18n";
 import type { SharedLinks } from "./share/links";
@@ -14,8 +15,8 @@ export const unsureOfLinks = async (links?: Pick<SharedLinks, "fresh">, vault?: 
 interface Line {
   icon: IconSource;
   text: string;
-  /** Something is lost for good. */
-  grave?: boolean;
+  /** `danger`: something is lost for good. */
+  tone?: "warning" | "danger";
   /** Shows the recovery code, which would help. */
   onSaveCode?: () => void;
 }
@@ -33,7 +34,8 @@ export interface Leaving {
 }
 
 /**
- * Nothing where there is nothing to ask: then the account is signed out already.
+ * Asks in the system's own alert, where it has one and there is nothing to tick, as an alert cannot hold that.
+ * Else returns what `SignOutSheet` asks. Nothing where that is not needed any more.
  * `unsent`: whether messages or drafts would be lost, as far as that is known.
  * `onSaveCode` shows the recovery code, where the chats are open and have none yet.
  */
@@ -46,15 +48,25 @@ export async function askSignOut({ accounts, vault, unsent, links, onSaveCode }:
   const lacksCode = way === "passkey" || way === "none";
   const unsure = await unsureOfLinks(links, vault);
   const deletions = await vault?.deletionsWaiting() ?? 0;
-  const lines = isNew ? [] : [
+  const lines: readonly Line[] = isNew ? [] : [
     ...unsent === false ? [] : [{ icon: icons.pencil, text: t(unsent ? "signOut.unsent" : "signOut.maybeUnsent") }],
     ...vault?.onlyHere() ? [{ icon: icons.monitor, text: t("signOut.onlyHere") }] : [],
     ...deletions ? [{ icon: icons.trash, text: countText("signOut.deletions", deletions) }] : [],
     ...unsure ? [{ icon: icons.link, text: t("signOut.maybeLinks") }] : [],
     ...accounts.clearsAllCopies ? [{ icon: icons.users, text: t("signOut.others") }] : [],
-    { icon: lacksCode ? icons.triangleAlert : icons.lock, text: t(`signOut.way.${way}`), grave: way === "none", onSaveCode: lacksCode ? onSaveCode : undefined },
+    { icon: lacksCode ? icons.triangleAlert : icons.lock, text: t(`signOut.way.${way}`), tone: way === "none" ? "danger" : lacksCode ? "warning" : undefined, onSaveCode: lacksCode ? onSaveCode : undefined },
   ];
-  return { accounts, hasChats: !isNew, lines, others, links: { count: links?.active().length ?? 0, end: async () => links?.endAll() } };
+  const count = links?.active().length ?? 0;
+  if (canAsk && !count && !others) {
+    const answer = await choose({
+      title: t("signOut.title"), description: [t("signOut.about"), ...lines.map(({ text }) => text)].join("\n\n"), cancel: t("common.cancel"),
+      answers: [...lacksCode && onSaveCode ? [{ id: "code" as const, label: t("signOut.saveCode") }] : [], { id: "out", label: t("common.signOut"), destructive: true }],
+    });
+    if (answer === "code") onSaveCode?.();
+    else if (answer === "out") await accounts.signOut();
+    return;
+  }
+  return { accounts, hasChats: !isNew, lines, others, links: { count, end: async () => links?.endAll() } };
 }
 
 /** What else can go with the sign-in. `about` says what that means, or what it means that it stays. */
@@ -105,9 +117,9 @@ export function SignOutSheet(props: { leaving: Leaving; onClose: () => void }): 
             <Each of={lines}>
               {(line) => (
                 <View class="flex-row items-start gap-3">
-                  <View class="mt-0.5"><Icon source={line().icon} muted={!line().grave} color={line().grave ? token("destructive") : undefined} /></View>
+                  <View class="mt-0.5"><Icon source={line().icon} color={toneColor(line().tone ?? "neutral")} /></View>
                   <View class="min-w-0 flex-1 items-start gap-2">
-                    <Text class={`text-sm leading-5 ${line().grave ? "text-destructive" : "text-foreground"}`}>{line().text}</Text>
+                    <Text class={`text-sm leading-5 ${line().tone === "danger" ? "text-destructive" : "text-foreground"}`}>{line().text}</Text>
                     <If when={line().onSaveCode}>{(save) => <Button label={t("signOut.saveCode")} disabled={ending()} onPress={() => { props.onClose(); save()(); }} />}</If>
                   </View>
                 </View>

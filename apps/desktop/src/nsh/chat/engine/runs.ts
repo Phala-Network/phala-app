@@ -50,6 +50,8 @@ interface Follower {
   /** Events in the order they arrived, not applied yet. */
   pending: RunEvent[];
   scheduled: boolean;
+  /** Its question may be remembered once the reply is whole. */
+  begun: boolean;
   /** Ends the pause before the next attempt. */
   wake: () => void;
 }
@@ -83,10 +85,10 @@ export function createRuns(options: RunsOptions) {
   /**
    * Whether to leave a run alone until somebody looks again: the service writes
    * the reply without anybody following. It does not store that of a temporary
-   * chat, and after a compaction this device asks for the reply itself.
+   * chat, and after a compaction or for the memory this device asks further.
    */
-  const isLeft = ({ conversationId, replyId }: Follower) =>
-    resting() && !find(conversationId)?.temporary && !replyOf(conversationId, replyId)?.compaction && !options.awaited?.(conversationId);
+  const isLeft = ({ conversationId, replyId, begun }: Follower) => resting() && !find(conversationId)?.temporary
+    && !replyOf(conversationId, replyId)?.compaction && !(begun && state().settings.remember) && !options.awaited?.(conversationId);
 
   /** Applies what has arrived. */
   const flush = (run: Follower) => {
@@ -192,7 +194,7 @@ export function createRuns(options: RunsOptions) {
     const progress = replyOf(id, replyId)?.run;
     if (progress?.state !== "open" || followers.has(replyId)) return;
     const run: Follower = {
-      abort: new AbortController(), conversationId: id, replyId, cursor: progress.cursor, pending: [], scheduled: false, wake: () => {},
+      abort: new AbortController(), conversationId: id, replyId, cursor: progress.cursor, pending: [], scheduled: false, begun: Boolean(begin && !begin.turn.resume), wake: () => {},
     };
     followers.set(replyId, run);
     const { signal } = run.abort;
@@ -200,7 +202,7 @@ export function createRuns(options: RunsOptions) {
       const stored = await answered(recall(id, replyId));
       if (signal.aborted) return;
       settle(run, (reply) => ended(reply, stored, end));
-      if (begin && !begin.turn.resume && end.state === "done") void remember(id, replyId);
+      if (run.begun && end.state === "done") void remember(id, replyId);
     };
     /** Set until the service has confirmed the start. */
     let unconfirmed = begin;

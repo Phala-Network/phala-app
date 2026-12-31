@@ -303,8 +303,9 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
   await expect(other.getByText("You said: After")).toBeVisible();
 });
 
-test("a project's file reaches the model, and is there again after a reload", async ({ page }) => {
-  await setUp(page, newUser());
+test("a project's file reaches the model, and is there again after a reload and on another device", async ({ page, browser }) => {
+  const user = newUser();
+  const code = await setUp(page, user);
   await page.getByRole("button", { name: "New project" }).click();
   await page.getByRole("textbox", { name: "Name" }).fill("Shed");
   const chooser = page.waitForEvent("filechooser");
@@ -322,6 +323,16 @@ test("a project's file reaches the model, and is there again after a reload", as
   await expect(page.getByText("You said: First I know the word lantern")).toBeVisible();
   await send(page, "Second");
   await expect(page.getByText("You said: Second I know the word lantern")).toBeVisible();
+
+  // That one has to fetch the file from the service.
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await other.getByRole("button", { name: "Shed", exact: true }).click();
+  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(other.getByText("You said: Second I know the word lantern")).toBeVisible();
+  await send(other, "Third");
+  await expect(other.getByText("You said: Third I know the word lantern")).toBeVisible();
 });
 
 test("the model searches the web once it is allowed to, and the reply names its source", async ({ page }) => {

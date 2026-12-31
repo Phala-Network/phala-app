@@ -34,7 +34,7 @@ const NEW = "new";
 type ByPlace<T> = Readonly<Record<string, T>>;
 
 interface UnsentOptions {
-  engine: Pick<ChatEngine, "send" | "stop" | "state">;
+  engine: Pick<ChatEngine, "send" | "stop" | "state" | "reconnect">;
   state: () => ChatState;
   /** Whether messages can leave this device now. */
   open: () => boolean;
@@ -166,6 +166,8 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
       // What was typed before this was read comes after it.
       changeDraft(key, (typed) => ({ ...typed, ...joinDrafts(draft, typed) }));
     }));
+    // Nobody may be looking, and then only now it is known which replies are waited for.
+    engine.reconnect();
     await loaded;
     const { conversations, history } = engine.state();
     if (history.state === "ready" && !history.unreadable) forget([...found.keys()].filter((key) => key !== NEW && !conversations.some(({ id }) => id === key)));

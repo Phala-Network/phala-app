@@ -112,6 +112,21 @@ test("a reply that something waits for, or that the service does not store, is r
   }
 });
 
+test("a question that may be remembered is, though nobody looks", async () => {
+  const { engine, service, reply, comment } = await opened();
+  engine.setMemory({ remember: true });
+  engine.send({ text: "I live in Lisbon." }, "m");
+  await settle();
+  engine.rest(true);
+  comment();
+  service.requests[0]!.push({ type: "text", text: "Yes" }, { type: "finish", truncated: false });
+  service.requests[0]!.end();
+  await settle();
+  expect(reply()).toEqual({ text: "Yes", over: true });
+  expect(service.requests.length).toBe(2);
+  engine.dispose();
+});
+
 test("a message sent just before nobody looks is started all the same", async () => {
   const { engine, service, asked } = await opened();
   service.failures.push(new ChatError("network", "No answer."));

@@ -1305,6 +1305,40 @@ test("without room on the device chats go on, are told not to stay here, and are
   await expect(chatRow(other, "Late")).toBeVisible();
 });
 
+test("without room on the device, chats deleted at the same moment all reach the service, or none is said to be in the bin", async ({ page, browser }) => {
+  const user = newUser();
+  const room = await withRoom(page);
+  const code = await setUp(page, user);
+  const titles = ["One", "Two", "Three", "Four"];
+  for (const title of titles) {
+    if (title !== "One") await page.getByRole("button", { name: "New chat" }).click();
+    await startChat(page, `About ${title}`);
+    await rename(page, "A title from the model", title);
+  }
+  await page.reload();
+  await expect(encrypted(page)).toBeVisible();
+  await room(false);
+  const binAll = async () => {
+    await inMenu(page, "One", "Select chats");
+    await page.getByRole("button", { name: "Select all" }).click();
+    await page.getByRole("toolbar", { name: "Select chats" }).getByRole("button", { name: "Move to the bin" }).click();
+  };
+  const connect = await cutOff(page);
+  await binAll();
+  await expect(page.getByRole("alert", { name: /could not be moved to the bin/ })).toBeVisible();
+  await expect(page.getByText(/chats are in the bin\./)).toHaveCount(0);
+  for (const title of titles) await expect(chatRow(page, title)).toBeVisible();
+  connect();
+  await binAll();
+  await expect(page.getByRole("status", { name: /^4 chats are in the bin/ })).toBeVisible();
+
+  // A new device knows only what the service has.
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await expect((await openData(other, user)).getByText("Chats that can be restored: 4")).toBeVisible();
+});
+
 test("a tab whose storage the browser took away or a newer version changed shows no chats that it cannot keep", async ({ page, context }) => {
   await setUp(page, newUser());
   const address = await startChat(page, "Before");

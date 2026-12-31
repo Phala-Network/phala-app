@@ -315,7 +315,8 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
           await storage.write(record);
           takeSettings(record);
         }
-        changes = Object.fromEntries((Object.keys(changes) as (keyof SettingsNote)[]).filter((field) => !same(changes[field], sent[field])).map((field) => [field, changes[field]]));
+        // But for what was changed since.
+        changes = settingsNow(changes, sent, {});
         await noteSettings();
         onSettings(settingsNew());
         return;
@@ -502,7 +503,9 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       let unreadable = 0;
       const here = await storage.heads(true);
       // One that does not open may need what the service has: after a change of the account key every chat does.
-      const behind = here.length > 0 && here.every(({ data }) => data);
+      // Without a chat there may still be settings that wait here.
+      const isKnown = here.length > 0 || Boolean((await storage.noted?.(account).catch(() => undefined))?.size);
+      const behind = isKnown && here.every(({ data }) => data);
       const stored = behind ? here : await storage.heads();
       const waits = await storage.noted?.().catch(() => undefined);
       try {

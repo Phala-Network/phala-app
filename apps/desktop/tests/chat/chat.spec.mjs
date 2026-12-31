@@ -1642,6 +1642,7 @@ test("instructions and memories written without a connection hold when the page 
   await page.waitForTimeout(300);
   await page.reload();
   await expect(page.getByText("The service could not be reached").first()).toBeVisible();
+  // Settings that are open before the stored ones are read show them once they are.
   await shows(page);
   connect();
   await page.reload();

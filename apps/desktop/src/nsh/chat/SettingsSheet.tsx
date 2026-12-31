@@ -105,6 +105,15 @@ export function ChatSettings(props: ChatSettingsProps) {
     store.engine.setInstructions(written);
   });
   cleanup(keepInstructions);
+  // They may arrive after this opened, or change on another device. What is being written stays.
+  effect(() => {
+    const stored = store.settings().instructions;
+    untracked(() => {
+      if (stored === kept || instructions().trim() !== kept) return;
+      kept = stored;
+      instructions.set(stored);
+    });
+  });
   const memories = () => store.settings().memories?.length ?? 0;
   const days = () => store.settings().autoDeleteDays;
   /** Another version of the app may offer other times. */

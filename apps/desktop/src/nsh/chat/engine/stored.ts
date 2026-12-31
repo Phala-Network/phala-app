@@ -93,7 +93,7 @@ export type HeadNote = { [Field in SetField]?: { to: Head[Field] | null; at: num
 export const same = (one: unknown, other: unknown) => JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
 const fieldsIn = (note: HeadNote) => SET.filter((field) => note[field]);
 /** Throws for the note of a newer version, so nobody notes over it. */
-const noteIn = <Note extends object = HeadNote>(noted: string | undefined): Partial<Note> => noted ? decode<Note>(noted) : {};
+const noteIn = (noted: string | undefined): HeadNote => noted ? decode<HeadNote>(noted) : {};
 
 /** What differs from `base`. What was noted `before` keeps its time, and all else was changed `at` this one. */
 export function changedIn(base: Head, ours: Head, before: HeadNote, at: number): HeadNote {
@@ -106,7 +106,7 @@ export function changedIn(base: Head, ours: Head, before: HeadNote, at: number):
 
 /** `now` in place of what this tab noted `before`, of a chat or of the settings. What another tab noted stays, but for the same field the later change counts. */
 export function joinNote(noted: string | undefined, before: HeadNote | SettingsNote, now: HeadNote | SettingsNote): string | undefined {
-  const all = joined(noteIn<Entries>(noted), before, now);
+  const all = joined(noteIn(noted), before, now);
   return Object.keys(all).length ? encode(all) : undefined;
 }
 
@@ -183,14 +183,14 @@ export function withSettings(theirs: ChatSettings, note: SettingsNote): ChatSett
   };
 }
 
-export const settingsNoteIn = (noted: string | undefined): SettingsNote => noteIn<SettingsNote>(noted);
+export const settingsNoteIn = (noted: string | undefined): SettingsNote => noted ? decode<SettingsNote>(noted) : {};
 
 /** `mine` with what the note has in place of what was noted `last`, for all that was not changed since. What is gone from it is stored. */
 export const settingsNow = (mine: SettingsNote, last: SettingsNote, noted: SettingsNote): SettingsNote =>
   Object.fromEntries((Object.keys(mine) as (keyof SettingsNote)[]).flatMap((field) => {
     const now = same(mine[field], last[field]) ? noted[field] : mine[field];
     return now ? [[field, now]] : [];
-  }));
+  })) as SettingsNote;
 
 /** What is stored, with the changes that were noted here. */
 export function withNote(theirs: Head, noted: string | undefined): { head: Head; note: HeadNote } {

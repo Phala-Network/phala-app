@@ -955,14 +955,14 @@ test("what two tabs changed of a chat holds, though both end before the service 
 });
 
 /** A chat on a device whose tabs share a copy, each with an engine of its own that can be cut off alone. */
-async function sharedChat(about: Partial<Conversation> = {}) {
+async function sharedChat(about: Partial<Conversation> | "no chat" = {}) {
   const { tab, records } = await devices([]);
   const elsewhere = tab();
-  for (const record of recordsOf(aChat(10, about))) await elsewhere.write(record);
+  if (about !== "no chat") for (const record of recordsOf(aChat(10, about))) await elsewhere.write(record);
   const copy = sharedCopy(memoryValues(), async () => {});
-  const open = async () => {
+  const open = async (start = { up: true }) => {
     const storage = tab(copy);
-    const own: { up: boolean; send?: (write: () => Promise<void>) => Promise<void> } = { up: true };
+    const own: { up: boolean; send?: (write: () => Promise<void>) => Promise<void> } = start;
     const engine = createChatEngine({
       transport: idleService(), account: VAULT, device: memoryValues(), retryDelay: () => 10, onChange: () => {},
       storage: {
@@ -1224,4 +1224,17 @@ test("a memory deleted while the clock was years behind stays deleted", async ()
   await arrived({ engine });
   expect([memoriesOf(settings()), Object.keys(settings().forgotten ?? {})]).toEqual([["b"], ["a"]]);
   engine.dispose();
+});
+
+test("the settings of an account without a chat are shown before the service is heard", async () => {
+  const { open, copy } = await sharedChat("no chat");
+  const first = await open();
+  first.own.up = false;
+  first.engine.setInstructions("Be brief.");
+  await pause();
+  first.engine.dispose();
+  expect(await copy.keysOf("noted/")).toHaveLength(1);
+  const next = await open({ up: false });
+  expect([next.engine.state().settings.instructions, next.engine.state().history.state]).toEqual(["Be brief.", "ready"]);
+  next.engine.dispose();
 });

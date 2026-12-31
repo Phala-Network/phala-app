@@ -1,6 +1,6 @@
 [package]
 name = "account-login"
-version = "0.0.0"
+version.workspace = true
 description = "Sign-in to Phala and RedPill, their keys and balances, for every app that is not a web page"
 license = "Apache-2.0"
 edition = "2021"

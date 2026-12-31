@@ -241,6 +241,21 @@
           "type": "toml",
           "path": "ext/pap-host/Cargo.lock",
           "jsonpath": "$.package[?(@.name.value == 'chat-recorder')].version"
+        },
+        {
+          "type": "toml",
+          "path": "Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'account-login')].version"
+        },
+        {
+          "type": "toml",
+          "path": "Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'account-types')].version"
+        },
+        {
+          "type": "toml",
+          "path": "ext/pap-host/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'account-types')].version"
         }
       ]
     }

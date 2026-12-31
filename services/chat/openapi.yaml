@@ -911,9 +911,9 @@ components:
       scheme: bearer
       description: >-
         The inference key issued by Phala or RedPill sign-in, always inside the
-        seal. `X-Issuer` names the issuer. The key is never stored. `forbidden`
-        means that the key was made by hand, or that its issuer names no stable
-        user id.
+        seal. `X-Issuer` names the issuer. The key is never stored. `accountUnsupported`
+        means that the issuer names no stable user id, which signing in again
+        does not change, and `forbidden` that the key was made by hand.
     access:
       type: apiKey
       in: header
@@ -1507,6 +1507,7 @@ components:
       description: Clients treat a kind they do not know as `service`.
       enum:
         - unauthorized
+        - accountUnsupported
         - forbidden
         - locked
         - notFound

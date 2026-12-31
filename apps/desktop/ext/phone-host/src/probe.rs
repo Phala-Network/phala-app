@@ -41,13 +41,14 @@ impl PhoneProbe {
         aside(move || trust(&address, &folder).map_err(|error| error.to_string())).await
     }
 
-    /// Signs in to the mock service.
+    /// Signs in to the mock service, as the account `probe`.
     pub async fn sign_in(token: String) -> Result<(), String> {
         aside(|| {
-            chat_host::keep_sign_in(chat_host::Credential {
+            let credential = chat_host::Credential {
                 issuer: "phala".to_owned(),
                 token: token.into(),
-            })
+            };
+            chat_host::keep_sign_in("probe".to_owned(), credential)
         })
         .await
     }

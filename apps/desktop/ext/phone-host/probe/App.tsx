@@ -39,7 +39,7 @@ async function attempt(step: string, work: () => Promise<Record<string, unknown>
 const host = { ChatChannel, ChatCopies, ChatCopy, ChatReceipts, ChatRecords, ChatReleases };
 const release = JSON.parse(await PhoneProbe.trust(SERVICE));
 const { cipher, openChannel } = nativePlatform(host, fixedReleases({ service: [release], gateway: [] }));
-const channel = openChannel(`http://${SERVICE}`);
+const channel = openChannel(`http://${SERVICE}`, "probe");
 const never = new AbortController().signal;
 
 async function api(method: SealedRequest["method"], path: string, body?: object, signal = never) {

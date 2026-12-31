@@ -25,7 +25,7 @@ export interface SealedReply {
 export interface SealedChannel {
   /** Checks the instance now. `report` gets the results, those of a failed check too. */
   confirm(signal: AbortSignal, report: (proof: ChannelProof) => void): Promise<void>;
-  /** Sends with the user's credential, which this module never sees. */
+  /** Sends with the account's credential, which this module never sees. */
   send(request: SealedRequest, signal: AbortSignal): Promise<SealedReply>;
 }
 
@@ -71,7 +71,8 @@ export interface ReleaseList {
 }
 
 export interface ServicePlatform {
-  openChannel(origin: string): SealedChannel;
+  /** Its requests go out with the sign-in of this account alone, and else are refused here as `unauthorized`. */
+  openChannel(origin: string, account: string): SealedChannel;
   cipher: RecordCipher;
   /** Why nobody can go by what the receipt says: its signature, or the hardware and release behind the key. Nothing when one can. */
   refuteReceipt(receipt: Receipt, gateway: GatewayReport): Promise<string | undefined>;

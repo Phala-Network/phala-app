@@ -24,7 +24,7 @@ function answering(...answers: (SealedReply | ChatError)[]) {
       },
     }),
   } as Pick<ServicePlatform, "openChannel"> as ServicePlatform;
-  return { sent, service: createService(platform, instance) };
+  return { sent, service: createService(platform, instance, "one") };
 }
 
 /** Tells whether somebody read to its end. */

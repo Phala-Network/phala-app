@@ -105,6 +105,7 @@ function sampleChats(now: number): Conversation[] {
     conversation("sql", minutes(12), [samples.sql], { model: GLM }),
     conversation("kyoto", minutes(95), [samples.kyoto]),
     conversation("house", noon - DAY - HOUR, [samples.heatPump, samples.sourdough, samples.quadratic, samples.report], { title: t("demo.longChat") }),
+    conversation("page", minutes(180), [samples.page, samples.pageAgain, samples.diagram], { model: GLM }),
     conversation("notes", noon - DAY + HOUR, [samples.notes], {
       model: KIMI,
       attachments: [{ type: "file", id: "sample-notes", name: "monday-meeting.md", mediaType: "text/markdown", size: 2310, text: "Sample notes" }],

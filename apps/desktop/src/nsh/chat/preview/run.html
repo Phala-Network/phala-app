@@ -1,0 +1,32 @@
+<!doctype html>
+<!-- Runs a page that a model wrote, which may be hostile, after the user asked for it. In a
+     browser only, and only where `preview.canRun` in `../app/host.js` found that this file came
+     with `Connection-Allowlist`: a policy like the one below leaves WebRTC and lookups of host
+     names open to scripts. The page has no origin, and nothing here listens to it. -->
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+<style>
+html, body { height: 100%; margin: 0; background: #fff; }
+iframe { display: block; border: 0; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<script>
+"use strict";
+let done = false;
+addEventListener("message", ({ source: from, data }) => {
+  if (done || parent === window || from !== parent) return;
+  done = true;
+  const { source, label } = JSON.parse(data);
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.setAttribute("allow", "");
+  frame.title = label;
+  frame.srcdoc = source;
+  document.body.replaceChildren(frame);
+});
+</script>
+</body>
+</html>

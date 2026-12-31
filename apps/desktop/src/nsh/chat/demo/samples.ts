@@ -96,6 +96,34 @@ $$\text{cost}_{\text{month}} = \sum_{r=1}^{n} \left( c_{\text{cpu}}(r) \cdot h_r
 - [x] Measure the load of the *orders* table
 - [ ] Rehearse a restore from last night's backup`;
 
+const tip = (title: string, extra = "") => `\`\`\`html
+<!doctype html>
+<html lang="en">
+<head>
+<title>${title}</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 22rem; margin: 2rem auto; padding: 0 1rem; color: #1c1c1c; }
+  label { display: block; margin: 1rem 0; }
+  input { font: inherit; width: 100%; padding: .5rem; box-sizing: border-box; border: 1px solid #999; border-radius: .5rem; }
+  output { display: block; font-size: 2rem; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>${title}</h1>
+<label>Bill <input id="bill" type="number" value="48"></label>
+<label>Tip in percent <input id="tip" type="number" value="15"></label>${extra}
+<p>To pay</p>
+<output id="total">–</output>
+<script>
+  const field = (id) => Number(document.getElementById(id)?.value || 1);
+  const show = () => { document.getElementById("total").textContent = (field("bill") * (1 + field("tip") / 100) / field("people")).toFixed(2); };
+  addEventListener("input", show);
+  show();
+</script>
+</body>
+</html>
+\`\`\``;
+
 export const samples = {
   sql: {
     prompt: "Why is this query slow?\n\nSELECT id, total FROM orders WHERE date(created_at) = '2026-12-01' ORDER BY created_at DESC LIMIT 50;",
@@ -150,6 +178,21 @@ export const samples = {
     title: "Heat pump or gas boiler",
     reasoning: "It depends on insulation, radiator size and local prices. I do not know those, so I should give the deciding factors rather than one answer.",
     text: "It depends mostly on **how well the house holds heat**.\n\n| | Heat pump | Gas boiler |\n| --- | --- | --- |\n| Up-front cost | Higher | Lower |\n| Running cost | Lower in an insulated house | Depends on gas prices |\n| Works best with | Large radiators, 35–45 °C water | Any radiators |\n\nBefore asking for quotes, find out your yearly heating use in kWh and whether the loft and walls are insulated. With those two numbers an installer can size either one properly.",
+  },
+  page: {
+    prompt: "Make a small web page that works out a tip",
+    title: "Tip calculator",
+    text: `Here is a page with two fields. It counts again as you type.\n\n${tip("Tip calculator")}`,
+  },
+  pageAgain: {
+    prompt: "Let me split it between people",
+    title: "Tip calculator",
+    text: `Now it also asks how many people share the bill.\n\n${tip("Tip calculator", `\n<label>People <input id="people" type="number" value="2"></label>`)}`,
+  },
+  diagram: {
+    prompt: "Draw how a letter gets to its reader",
+    title: "Tip calculator",
+    text: "From the writer to the reader:\n\n```mermaid\nflowchart TD\n  A[Write the letter] --> B{Stamp on it?}\n  B -- yes --> C[Letter box]\n  B -- no --> D[Buy a stamp]\n  D --> C\n  C --> E[Sorting office]\n  E --> F[Reader]\n```\n\nAnd its stamp:\n\n```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 80\"><title>A stamp</title><rect x=\"4\" y=\"4\" width=\"112\" height=\"72\" rx=\"6\" fill=\"#cdfa50\" stroke=\"#1c1c1c\" stroke-dasharray=\"4 3\"/><circle cx=\"60\" cy=\"40\" r=\"20\" fill=\"#1c1c1c\"/></svg>\n```",
   },
   picture: {
     prompt: "Find me a diagram of the water cycle",

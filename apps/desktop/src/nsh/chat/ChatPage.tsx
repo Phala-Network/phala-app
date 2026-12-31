@@ -17,6 +17,8 @@ import { MemorySheet } from "./MemorySheet";
 import { ModelList } from "./ModelPicker";
 import { copyReply, createEdits } from "./Messages";
 import { NewChat } from "./NewChat";
+import type { PreviewItem } from "./preview/find";
+import { WithPreview } from "./preview/Preview";
 import { MoveSheet, ProjectSheet } from "./Projects";
 import { followNotices } from "./reply-notice";
 import { offerCodeInTime, RecoveryCodeSheet } from "./RecoveryCode";
@@ -139,6 +141,10 @@ export function ChatPage(props: {
     settings: props.active ? undefined : () => settings.set(true),
   }, () => props.active?.() !== false);
 
+  const opened = signal<PreviewItem | undefined>(undefined);
+  /** What is shown beside the chat, as long as its reply is. Another page in place of the chat closes it for that time, and so stops a page that runs. */
+  const preview = () => { const item = opened(); return item && !around?.page() && shown(item.messageId) ? item : undefined; };
+
   const savingCode = signal(false);
   const reading = () => {
     const state = props.vault?.state();
@@ -229,6 +235,7 @@ export function ChatPage(props: {
               quote: (passage) => field?.quote(passage),
               remembered: (id) => store.settings().memories?.flatMap((kept) => kept.from === id ? kept.text : []) ?? [],
               openMemory: () => memory.set(true),
+              preview: opened.set,
               branch: selected().temporary ? undefined : (reply) => {
                 endEditing();
                 store.engine.branch(reply.id, t("branch.title", { title: selected().title }));
@@ -255,7 +262,9 @@ export function ChatPage(props: {
 
   return (
     <View class="flex-1">
-      <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} onCreate={create} list={list} chat={chat} heading={heading} trailing={trailing} />
+      <WithPreview item={preview()} messages={store.messages()} saveFile={store.saveFile} onItem={opened.set} onClose={() => { opened.set(undefined); backToMessage(); }}>
+        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} onCreate={create} list={list} chat={chat} heading={heading} trailing={trailing} />
+      </WithPreview>
       <If when={signingIn()}>
         <SignInSheet account={props.accounts} title={t("account.again")} description={t("account.againAbout")} onClose={() => { signingIn.set(false); void store.connect(); }} />
       </If>

@@ -1639,8 +1639,10 @@ test("instructions and memories written without a connection hold when the page 
   };
 
   // The account has no settings yet.
-  const connect = await cutOff(page);
   await openSettings(page);
+  // The service has said so. Without that nothing can be changed.
+  await expect(page.getByRole("switch", { name: "Remember things across chats" })).toBeEnabled();
+  const connect = await cutOff(page);
   await page.getByRole("switch", { name: "Remember things across chats" }).click();
   await instructions(page).fill("Be brief.");
   await page.getByRole("button", { name: "Open: What is remembered" }).click();

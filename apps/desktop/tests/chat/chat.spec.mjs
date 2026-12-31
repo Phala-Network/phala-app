@@ -421,6 +421,19 @@ test("long code at the end of a reply stays whole in front of the reader, and is
   await expect(all).toBeVisible();
 });
 
+test("code has its colors after its reply", async ({ page }) => {
+  await setUp(page, newUser());
+  await useModel(page, "Writer");
+  const stop = page.getByRole("button", { name: "Stop the reply" });
+  // A word with a color is an element of its own.
+  const colored = page.getByTestId("transcript").getByText("export", { exact: true });
+  await send(page, "1100 characters, 400 a second");
+  await expect(page.getByText("return [...ships]").first()).toBeVisible();
+  await expect(colored).toHaveCount(0);
+  await expect(colored).toHaveCount(1);
+  await expect(stop).toHaveCount(0);
+});
+
 for (const [key, focused] of [["PageUp", true], ["Home", true], ["Shift+Space", true], ["PageUp", false]]) {
   test(`${key} leaves a reply that is followed${focused ? "" : ", after a click into the text"}`, async ({ browser }) => {
     const context = await browser.newContext({ reducedMotion: "no-preference", viewport: { width: 1200, height: 500 } });

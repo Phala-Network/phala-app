@@ -183,7 +183,8 @@ function CodeBlock(props: { block: TextViewCodeBlock; /** Whether its reply is b
   // One whose end is to come is made anew in each frame.
   const shown = () => !colored() || props.writing || (lines.length > COLORED && open()) ? undefined : language;
   return (
-    <View class="gap-2">
+    // In a browser NSH 0.10 is not told to draw when only a TextView changes in a frame's callback. A change of a View tells it.
+    <View class="gap-2" testID={colored() ? "code-colored" : "code"}>
       <CodeFrame language={language} code={code} writing={props.writing}>
         <TextView
           selectable

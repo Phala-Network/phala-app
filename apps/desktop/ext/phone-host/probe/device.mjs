@@ -331,8 +331,12 @@ function ios(app) {
     landscape: (on) => run("axe-rotate", ["rotate", on ? "left" : "right", "--udid", udid]),
     keyboardTop() {
       const [screen, ...nodes] = this.nodes();
-      // A hidden keyboard is below the screen.
-      return nodes.find(({ label, y, height }) => /^[qQ]$/.test(label) && y + height <= screen.height)?.y;
+      const turned = screen.width > screen.height;
+      // On its side the phone still tells the places of the keys as if it were upright. A hidden keyboard is below the screen.
+      const tops = nodes.filter(({ label }) => /^([qQ]|Typing Predictions)$/.test(label))
+        .map(({ x, y, width, height }) => turned ? { top: x, end: x + width } : { top: y, end: y + height })
+        .filter(({ end }) => end <= screen.height);
+      return tops.length ? Math.min(...tops.map(({ top }) => top)) : undefined;
     },
     sharing: () => reach(/^(Copy|Save to Files)$/i, [0.17, 0.5], { from: 0.4, touch: false }),
     /** Chooses an app in the share sheet, which may show it only behind "More". */
@@ -347,12 +351,11 @@ function ios(app) {
     /** Safari has its share button in the page's menu, or beside it. */
     async sharePage(shot) {
       await this.see(/^(Share|More)$/, 60);
-      // The page is still loading, which can take the first touch.
+      // The page is still loading, and Safari shows a tip about the menu at its first use, which takes a touch.
       await sleep(5000);
+      if (this.find("Close")) await this.press("Close");
       const { label } = await this.see(/^(Share|More)$/);
-      // Safari's menu does not open at a touch as short as a press.
-      if (label === "More") await this.hold(label);
-      else await this.press(label);
+      await this.press(label);
       await shot("page-menu");
       if (label === "More") await reach(/^Share\b/, [0.5, 0.65, 0.8], { from: 0.3, step: 22 });
     },

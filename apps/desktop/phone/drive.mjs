@@ -26,13 +26,13 @@ async function toList() {
   await press(/^Open sidebar/);
   await see("Search chats");
 }
-/** Presses a setting once it is between the bars of the sheet. */
+/** Presses a setting once it is between the bars of the sheet. A simulator takes seconds for each look at so long a sheet. */
 async function pressSetting(label) {
   const { height } = phone.nodes()[0];
   await until(async () => {
     const setting = find(label);
     return setting && setting.y < height * 0.75 || void await phone.scroll();
-  }, () => `${label} in ${JSON.stringify(phone.nodes().filter((node) => node.label))}`);
+  }, `no setting ${label} in sight`, 120);
   await press(label);
 }
 const failures = [];

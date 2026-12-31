@@ -3,6 +3,7 @@
 import { host } from "nsh";
 import { type ChannelCheckId, type ChannelProof, ChatError } from "../engine/types";
 import type { KeyValues } from "../engine/storage";
+import { part } from "../part";
 import { answerTime, channelError, contentOf, dated, type ReleaseList, type Releases, type SealedChannel, type ServicePlatform, unreadableList } from "./channel";
 import { type AcceptedReleases, fixedReleases, listedChannel, listedReleases, refuted } from "./releases";
 import { reportCheck } from "./report-check";
@@ -15,7 +16,7 @@ export interface Credential {
   token: string;
 }
 
-const verifier = () => import("./web/verifier.js");
+const verifier = part(() => import("./web/verifier.js"));
 
 const reports = reportCheck({
   build: async () => (await verifier()).build,
@@ -23,8 +24,8 @@ const reports = reportCheck({
   page: document,
 });
 
-let sealing: Promise<typeof import("./web/records.js")> | undefined;
-const records = () => sealing ??= import("./web/records.js").then(async (module) => {
+const records = part(async () => {
+  const module = await import("./web/records.js");
   await module.default({ module_or_path: String(await host.call("asset.url", wasm)) });
   return module;
 });
@@ -62,8 +63,8 @@ async function inTime(address: RequestInfo | URL, init: RequestInit = {}): Promi
 
 function openChannel(origin: string, releases: Releases, credential: () => Credential): SealedChannel {
   reports.ready();
-  const client = verifier().then(({ createOhttpFetch }) => createOhttpFetch({ gateway: origin, acceptedReleases: releases.service, fetch: inTime, reportTranscript: reports.check }));
-  const proven = dated(async () => (await (await client).confirm()).transcript);
+  const client = part(async () => (await verifier()).createOhttpFetch({ gateway: origin, acceptedReleases: releases.service, fetch: inTime, reportTranscript: reports.check }));
+  const proven = dated(async () => (await (await client()).confirm()).transcript);
   const explained = async (error: unknown, report?: (proof: ChannelProof) => void): Promise<never> => {
     if (error instanceof ChatError) throw error;
     const { OhttpError } = await verifier();
@@ -82,7 +83,7 @@ function openChannel(origin: string, releases: Releases, credential: () => Crede
     async send({ method, path, headers, body }, signal) {
       const { issuer, token } = credential();
       // It would check the key itself, but then nobody knew when.
-      const response = await proven().then(() => client).then((ready) => ready.fetch(`${origin}${path}`, {
+      const response = await proven().then(client).then((ready) => ready.fetch(`${origin}${path}`, {
         method, signal, body: body as Uint8Array<ArrayBuffer>, headers: { ...headers, authorization: `Bearer ${token}`, "x-issuer": issuer },
       })).catch((error) => explained(error));
       const answer = response.body ?? new ReadableStream<Uint8Array>({ start: (controller) => controller.close() });

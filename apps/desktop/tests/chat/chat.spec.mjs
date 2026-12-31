@@ -44,6 +44,10 @@ async function standIn(page, address, answer) {
   return () => { on = false; };
 }
 
+/** What the server says to a file that an update took away. */
+const gone = (route) => route.fulfill({ status: 404, headers: { "cache-control": "no-store" }, body: "Gone" });
+const partMissing = (page) => page.getByRole("alert").getByText("A part of the app did not load. Try again. If that does not help, reload the page.");
+
 /** For what needs an instance that takes new replies, or closes one to all tests: one at a time, in every browser. */
 async function alone(task) {
   const lock = path.join(tmpdir(), "chat-instances");
@@ -645,6 +649,36 @@ test("a request whose connection hangs goes out once more", async ({ page }) => 
   await page.waitForTimeout(1_000);
   work();
   await expect(page.getByText("You said: Did it arrive?")).toBeVisible({ timeout: 25_000 });
+});
+
+test("a part of the app that did not load once is loaded by the next try, without a reload", async ({ page }) => {
+  const back = await standIn(page, /\/records\.\w+\.js/, gone);
+  await setUp(page, newUser());
+  await send(page, "Bread");
+  await expect(partMissing(page)).toBeVisible();
+  back();
+  await page.evaluate(() => { window.notReloaded = true; });
+  await page.getByRole("button", { name: "Try again" }).click();
+  await said(page, "Bread");
+  await expect(partMissing(page)).toHaveCount(0);
+  expect(await page.evaluate(() => window.notReloaded)).toBe(true);
+});
+
+test("a part of the app that stays away is named with the reload that helps, which keeps the message", async ({ page }) => {
+  const back = await standIn(page, /\/records\.\w+\.js/, gone);
+  await setUp(page, newUser());
+  await send(page, "Bread");
+  await expect(partMissing(page)).toBeVisible();
+  const again = page.waitForRequest(/\/records\.\w+\.js/);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await again;
+  await expect(partMissing(page)).toBeVisible();
+  back();
+  await page.reload();
+  await expect(encrypted(page)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("Bread");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await said(page, "Bread");
 });
 
 test("a browser keeps only what is named after its content, and never the answer for what is missing", async ({ request }) => {

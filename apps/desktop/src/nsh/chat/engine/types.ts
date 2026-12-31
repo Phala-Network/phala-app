@@ -154,6 +154,8 @@ export type ChatErrorKind =
   | "interrupted"
   /** The service does not know it, such as a run it never started. */
   | "notFound"
+  /** A part of the web app did not load: there is no connection, or an update replaced it. */
+  | "unloaded"
   | "service";
 
 export class ChatError extends Error {

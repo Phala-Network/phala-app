@@ -1,4 +1,5 @@
 import { signal } from "nsh";
+import { addPhoto, receive } from "./Composer";
 import { expect, test } from "nsh/test";
 import { fakeService, idleService } from "./engine/fake-service";
 import { type HeadChange, memoryStorage, memoryValues } from "./engine/storage";
@@ -98,13 +99,15 @@ test("what is written for a chat goes with it when another device deletes it", a
   expect([store.selected().id === id, store.unsent.any()]).toEqual([false, false]);
 });
 
+const PIXEL = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), (letter) => letter.charCodeAt(0));
+
 /** A store with a chat that has one message, and how to put a draft with a file being read into the open chat. */
-async function withFiles() {
+async function withFiles(host?: Parameters<typeof createChatStore>[0]["host"]) {
   const turns: Turn[] = [];
   const storage = memoryStorage();
   const store = createChatStore({
-    account: "account", storage, device: memoryValues(), online: () => true,
-    transport: { ...fakeService({ chats: storage, answer: (turn) => { turns.push(turn); return {}; } }).transport, listModels: async () => models, features: async () => ({}) },
+    host, account: "account", storage, device: memoryValues(), online: () => true,
+    transport: { ...fakeService({ chats: storage, answer: (turn) => { turns.push(turn); return {}; } }).transport, listModels: async () => models.map((model) => ({ ...model, acceptsImages: true })), features: async () => ({}) },
   });
   await settle();
   store.engine.send({ text: "Hi" }, "m");
@@ -152,6 +155,29 @@ test("a message that waits for its file stays when the file is taken off, the us
     expect(store.unsent.draft().text).toContain("Sum it up");
     store.unsent.writeDraft((draft) => ({ ...draft, attachments: [] }));
   }
+});
+
+test("a message waits for a photo that the camera has yet to give, and stays if there is none", async () => {
+  let give = (_photo?: File) => {};
+  const { store, written, first } = await withFiles({ takePhoto: () => new Promise((resolve) => { give = resolve; }) });
+  for (const [photo, sent] of [[undefined, ["text"]], [new File([PIXEL], "a.png", { type: "image/png" }), ["text", "image,text"]]] as const) {
+    store.unsent.writeDraft((draft) => ({ ...draft, text: "What is this?" }));
+    void addPhoto(store);
+    expect(store.sendDraft()).toBe("waits");
+    give(photo);
+    await settle();
+    expect(written(first)).toEqual(sent);
+    expect([store.unsent.draft().text, store.unsent.draft().reading.length]).toEqual([photo ? "" : "What is this?", 0]);
+  }
+});
+
+test("a message waits for a file dropped by its path, and stays if it cannot be read", async () => {
+  const { store, written, first } = await withFiles();
+  store.unsent.writeDraft((draft) => ({ ...draft, text: "Sum it up" }));
+  void receive(store, { files: [], uris: ["file:///is/not/there.png"] });
+  expect(store.sendDraft()).toBe("waits");
+  await settle();
+  expect([written(first), store.unsent.draft().text, store.unsent.draft().reading.length]).toEqual([["text"], "Sum it up", 0]);
 });
 
 test("a message that waits in a new chat goes nowhere once the user leaves that chat", async () => {

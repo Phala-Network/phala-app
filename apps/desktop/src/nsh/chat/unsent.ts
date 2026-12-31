@@ -8,12 +8,14 @@ import type { ChatStorage } from "./engine/storage";
 import { activePath } from "./engine/tree";
 import type { AssistantMessage, Attachment, ChatState } from "./engine/types";
 
-/** A file whose text is not read yet. */
+/** A file whose text is not read yet, or what a picker of the system has yet to give. */
 export interface Reading {
   id: string;
   name: string;
   /** Pages so far, when they are counted. */
   pages?: { read: number; of: number };
+  /** The picker is open, or prepares what was chosen: it does not tell which. */
+  picking?: boolean;
   cancel: () => void;
 }
 
@@ -203,6 +205,8 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
     sendWhenRead: (chat: string) => changeDraft(place(chat), (draft) => ({ ...draft, goesTo: chat })),
     /** The draft stays, also when its files are read. */
     holdBack: (chat: string) => drafts.update((all) => Object.fromEntries(Object.entries(all).map(([key, draft]) => [key, draft.goesTo === chat ? { ...draft, goesTo: undefined } : draft]))),
+    /** Whether a message waits for this file. */
+    waitsFor: (id: string) => Object.values(drafts()).some(({ goesTo, reading }) => goesTo && reading.some((item) => item.id === id)),
     /** The chats whose draft waits no longer: its files are read, or the user left the new chat that it was written in, which ends that chat. */
     whole: () => Object.entries(drafts()).flatMap(([key, { goesTo, reading }]) => goesTo && (!reading.length || (key === NEW && !conversationOf(goesTo))) ? [goesTo] : []),
     /** Whether anything here has not reached a chat yet. */
@@ -212,10 +216,11 @@ export function createUnsent({ engine, state, open, storage, device, loaded, sig
     waiting: (chat: string) => Boolean(queues()[chat]?.length),
     /** Whether something was written since the app opened. */
     written: () => written,
-    /** Changes the draft a file is being read for, whichever chat is open by then. A file taken off it changes nothing. */
-    writeReading(id: string, update: (draft: ComposerDraft) => ComposerDraft) {
+    /** Changes the draft a file is being read for, whichever chat is open by then. A file taken off it changes nothing. Returns whether it is still there. */
+    writeReading(id: string, update: (draft: ComposerDraft) => ComposerDraft): boolean {
       const key = Object.keys(drafts()).find((key) => drafts()[key]!.reading.some((reading) => reading.id === id));
       if (key !== undefined) changeDraft(key, update);
+      return key !== undefined;
     },
     /** Sends the draft and empties the field. The draft itself is kept until its chat has stored the message. */
     sendDraft: (model: string, chat = state().selectedId) => batch(() => {

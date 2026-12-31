@@ -20,18 +20,20 @@ const REPLACE_TRIES = 3;
 
 interface Page {
   more: boolean;
+  /** Absent from a service that is older than sharing. */
+  sharing?: boolean;
   vaults: { id: string; created_on: string; used_on: string; deletes_on?: string; key_version: number; wraps: KeyWrap[] }[];
 }
 
-/** The oldest first. */
-export async function listVaults(service: Service): Promise<Vault[]> {
+/** The oldest first, and whether the service offers links to copies of chats. */
+export async function listVaults(service: Service): Promise<{ vaults: Vault[]; sharing: boolean }> {
   const vaults: Vault[] = [];
   for (let query = ""; ;) {
     const page = await service.ask<Page>({ method: "GET", path: `/v1/vaults${query}` });
     vaults.push(...page.vaults.map((vault): Vault => ({
       id: vault.id, createdOn: vault.created_on, usedOn: vault.used_on, deletesOn: vault.deletes_on, keyVersion: vault.key_version, wraps: vault.wraps,
     })));
-    if (!page.more || !page.vaults.length) return vaults.sort((one, other) => one.createdOn.localeCompare(other.createdOn));
+    if (!page.more || !page.vaults.length) return { vaults: vaults.sort((one, other) => one.createdOn.localeCompare(other.createdOn)), sharing: page.sharing === true };
     query = `?after=${vaults.at(-1)!.id}`;
   }
 }
@@ -116,7 +118,7 @@ export async function deleteVault(service: Service, key: AccountKey): Promise<bo
     if (!refusedWith(error, "locked")) return false;
     // The first try deleted it, or its key was replaced: only a vault that is still there is listed.
     const left = await listVaults(service).catch(() => undefined);
-    if (left?.some(({ id }) => id === key.vault)) throw error;
+    if (left?.vaults.some(({ id }) => id === key.vault)) throw error;
     return left !== undefined;
   }
 }

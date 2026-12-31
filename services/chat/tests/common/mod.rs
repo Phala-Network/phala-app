@@ -517,6 +517,8 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
 
 // --- Instances ---
 
+pub const SHARE_PAGE: &str = "https://share.example.com";
+
 pub fn quick_timing() -> Timing {
     Timing {
         lease: Duration::from_secs(2),
@@ -573,6 +575,7 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
             per_day: 50,
         }),
         origins: Vec::new(),
+        share_page: Some(HeaderValue::from_static(SHARE_PAGE)),
         timing,
     }
 }

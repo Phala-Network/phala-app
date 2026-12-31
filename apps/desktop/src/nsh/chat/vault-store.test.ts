@@ -23,7 +23,7 @@ async function setup(options: { key: boolean; refusal?: { status: number; kind: 
       async send() {
         await held;
         if (account !== signedIn) throw new ChatError("unauthorized", "This account is not signed in.");
-        return taken ? answer(200, { more: false, vaults: [] }) : answer(status, { error: { kind, message: "No." } });
+        return taken ? answer(200, { more: false, vaults: [], sharing: true }) : answer(status, { error: { kind, message: "No." } });
       },
     }),
   } as Pick<ServicePlatform, "openChannel"> as ServicePlatform;
@@ -52,10 +52,10 @@ async function setup(options: { key: boolean; refusal?: { status: number; kind: 
 
 test("a sign-in that the service refuses is told as that, loses nothing, and another goes on", async () => {
   const fresh = await setup({ key: false });
-  expect(await fresh.settled()).toBe("expired");
+  expect([await fresh.settled(), fresh.store.sharing()]).toEqual(["expired", undefined]);
   fresh.take();
   fresh.store.retry();
-  expect(await fresh.settled()).toBe("new");
+  expect([await fresh.settled(), fresh.store.sharing()]).toEqual(["new", true]);
   fresh.end();
 
   // With the key the chats can be read, and say themselves that the sign-in has expired.

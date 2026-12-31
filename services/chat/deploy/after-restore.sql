@@ -16,6 +16,9 @@ where delete_at < now() + interval '7 days';
 update chats set binned_until = now() + interval '7 days'
 where binned_until < now() + interval '7 days';
 
+-- Links that were ended or removed since would work again.
+update shares set ended_at = now() where ended_at is null;
+
 -- The marks of an update that was under way then.
 delete from draining;
 

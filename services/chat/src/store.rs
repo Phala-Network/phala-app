@@ -11,6 +11,7 @@
 mod chats;
 mod deletion;
 mod runs;
+mod shares;
 mod vaults;
 
 use std::time::Duration;
@@ -23,6 +24,7 @@ use uuid::Uuid;
 pub use chats::*;
 pub use deletion::*;
 pub use runs::*;
+pub use shares::*;
 pub use vaults::*;
 
 use crate::error::{ErrorKind, Result};
@@ -42,6 +44,8 @@ const LOCKED: &str = "55P03";
 /// less urgent.
 pub struct Database {
     pub requests: PgPool,
+    /// Reads shared copies for strangers, who keep nobody else waiting.
+    pub readers: PgPool,
     /// Saves replies.
     pub runs: PgPool,
     /// Keeps the leases of runs, and listens. If these had to wait, replies that
@@ -63,7 +67,8 @@ impl Database {
                 .connect_lazy_with(options)
         };
         Self {
-            requests: pool(20, hurried.clone()),
+            requests: pool(17, hurried.clone()),
+            readers: pool(3, hurried.clone()),
             runs: pool(8, hurried.clone()),
             leases: pool(3, hurried),
             // It prepares the tables too, which may take long.
@@ -83,6 +88,7 @@ pub async fn purge(pool: &PgPool) -> Result<()> {
     purge_vaults(pool).await?;
     purge_chats(pool).await?;
     delete_due(pool).await?;
+    end_expired(pool).await?;
     // Last, because it may take long.
     purge_deleted(pool).await
 }
@@ -260,6 +266,21 @@ mod tests {
         };
         let mut cursor = 100;
         for _ in 0..2 {
+            // A link that was ended after that moment works again.
+            let link = Uuid::new_v4();
+            let copy = || NewShare {
+                id: link,
+                chat: plain,
+                sealed_link: &[0; crate::shares::LINK_LEN],
+                expires_at: time::OffsetDateTime::now_utc() + time::Duration::DAY,
+                read_to: cursor,
+                ciphertext: b"copy",
+            };
+            let mut writer = Writer::begin(&pool, used).await.unwrap();
+            writer.create_share(copy()).await.unwrap();
+            writer.commit().await.unwrap();
+            assert!(read_share(&pool, link, |_| Ok(())).await.is_ok());
+
             // As it was then: a wish that was withdrawn later, a vault not used yet,
             // dates that were moved on since, a lower number, an instance that drained.
             sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
@@ -291,6 +312,14 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(left, (3, 3, 0));
+
+            // The link is over, and its address is not used again.
+            let gone = read_share(&pool, link, |_| Ok(())).await.unwrap_err();
+            assert_eq!(gone.kind, ErrorKind::NotFound);
+            let mut writer = Writer::begin(&pool, used).await.unwrap();
+            let again = writer.create_share(copy()).await.unwrap_err();
+            assert_eq!(again.kind, ErrorKind::Conflict);
+            drop(writer);
 
             // Whoever had read further learns it, and then hears of what comes next.
             assert_eq!(read(cursor).await.unwrap_err().kind, ErrorKind::Resync);

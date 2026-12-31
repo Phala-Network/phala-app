@@ -19,6 +19,12 @@ const FOLLOW = 40;
 /** From how far away the button to the end shows, and how close to it it goes again. */
 const FAR = 200;
 const NEAR = 60;
+/**
+ * For a sent message during a search. It keeps the view with the marks also while nothing in it matches:
+ * NSH 0.12 stops the whole page when a view goes in the frame after its `revealRange`, as it did for
+ * fast typing. To be deleted once NSH allows that.
+ */
+const NOTHING_FOUND: Found = { ranges: [] };
 /** How quickly the page goes after the end: most of the way in this many ms. */
 const GLIDE = 80;
 /** The keys that scroll back. */
@@ -345,7 +351,7 @@ export function Transcript(props: {
                       actions={props.actions}
                     />
                   }>
-                    <SentMessage message={message() as UserMessage} version={version(message())} found={(index) => foundIn().get(`${message().id} ${index}`)} edits={props.edits} actions={props.actions} />
+                    <SentMessage message={message() as UserMessage} version={version(message())} found={(index) => foundIn().get(`${message().id} ${index}`) ?? (finding() ? NOTHING_FOUND : undefined)} edits={props.edits} actions={props.actions} />
                   </If>
                 </If>
                 <If when={role() === "assistant" && !message().erased ? message().parentId : undefined}>

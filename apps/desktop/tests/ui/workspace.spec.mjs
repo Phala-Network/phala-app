@@ -903,6 +903,18 @@ test("a used-up plan is said on Protection, which stays on, and leads to the pro
   await expect(page.getByRole("dialog")).toContainText("press Switch and sign in again");
 });
 
+test("a missing API key is said on Protection with the way to add one", async ({ page }) => {
+  const profile = { id: "work", name: "Work", provider: "redpill", remoteUrl: "https://example.test", credentialSaved: false, auth: { kind: "apiKey" } };
+  const protection = { phase: "apiKeyRequired", title: "API key needed", tone: "warning", action: { operation: "stop", label: "Stop Protection", enabled: true } };
+  await serveApp(page, { profiles: [profile], activeProfileId: profile.id, apiKeySaved: false, status: "verified", protection });
+  await page.goto("https://pap.test/");
+  const status = page.getByRole("region", { name: "Protection status" });
+  await expect(status).toContainText("“Work” has none. Sign in again or add a key.");
+  await status.getByRole("button", { name: "Open Profile" }).click();
+  await expect(page.getByRole("dialog")).toHaveAccessibleName("Edit profile");
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: "RedPill API key" })).toBeVisible();
+});
+
 test("a delayed profile switch cannot close the next sheet", async ({ page }) => {
   const profiles = ["Work", "Home"].map((name) => ({
     id: name, name, provider: "phala", remoteUrl: "https://example.test", auth: { kind: "apiKey" }, credentialSaved: true,

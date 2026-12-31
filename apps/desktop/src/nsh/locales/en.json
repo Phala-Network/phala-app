@@ -279,6 +279,8 @@
   "overview.updatedText": "Restart the app to use the new version. The background service keeps running.",
   "overview.profile": "Profiles: %{profile}",
   "overview.openProfile": "Open Profile",
+  "overview.keyMissingSignIn": "Requests need an API key, and “%{profile}” has none. Sign in again or add a key.",
+  "overview.keyMissing": "Requests need an API key, and “%{profile}” has none. Add a key.",
   "overview.starting": "Starting…",
   "overview.startService": "Start Background Service",
   "overview.restartApp": "Restart App",

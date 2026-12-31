@@ -1,5 +1,5 @@
 import { computed, resource, Scroll, signal, Text, View, type JSX } from "nsh";
-import type { AccountBalance, AppState, ConfidentialProfile, VerificationCheck } from "../shared/contracts";
+import { SERVICE_PROVIDERS, type AccountBalance, type AppState, type ConfidentialProfile, type VerificationCheck } from "../shared/contracts";
 import { api, backendUnavailable, capabilities, navigate, report, setPanel, state } from "./session";
 import { Button, providerMark, CardHeader, Divider, Empty, Hint, Icon, IconButton, icons, LeadText, LIT, StateLabel, SURFACE, PressTarget } from "./ui";
 import { clientKeyView } from "./client-key";
@@ -140,6 +140,9 @@ function StatusCard(): JSX.Element {
       </If>
       <If when={warning()}>
         <Text class="text-xs text-warning">{t("overview.warning", { text: warning() ?? "" })}</Text>
+      </If>
+      <If when={protection().phase === "apiKeyRequired" ? profile() : undefined}>
+        {(current) => <ProfileProblem text={t(SERVICE_PROVIDERS[current().provider].accountLogin ? "overview.keyMissingSignIn" : "overview.keyMissing", { profile: current().name })} />}
       </If>
       <If when={backendUnavailable()}><ServiceDownReason /></If>
       <View class="mt-auto flex-row flex-wrap items-center justify-between gap-2">

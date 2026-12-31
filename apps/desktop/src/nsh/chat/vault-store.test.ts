@@ -106,6 +106,8 @@ async function byHand() {
   const answers: ("replace" | "read" | undefined)[] = [];
   const questions: (string | undefined)[] = [];
   const vaultNow = () => kept?.vault;
+  /** Something that another tab does just before a key is written here. */
+  const otherTab: { writes?: () => void } = {};
   const asked: { path: string; answer: (status: number, value: object) => void }[] = [];
   const platform = {
     openChannel: () => ({
@@ -117,7 +119,12 @@ async function byHand() {
   } as Pick<ServicePlatform, "openChannel"> as ServicePlatform;
   const device = {
     readKey: async () => kept,
-    writeKey: async (_account, key) => { kept = key; },
+    async writeKey(_account, key, _raw, instead) {
+      otherTab.writes?.();
+      if (kept && kept.vault !== key.vault && kept.vault !== instead) return false;
+      kept = key;
+      return true;
+    },
     removeKey: async () => { kept = undefined; },
     openCopy: (_account, vault) => { opened.push(vault); return memoryValues(); },
     openDrafts: async () => plainStorage(memoryValues()),
@@ -139,11 +146,18 @@ async function byHand() {
   };
   const list = (...ids: string[]) => ({ more: false, vaults: ids.map((id) => ({ id, created_on: "2026-12-30", used_on: "2026-12-30", key_version: 1, wraps: [] })) });
   return {
-    store, leave, until, next, list, opened, asked, answers, questions, vault: vaultNow,
-    write: async (vault: string) => { kept = await keyOf(vault); },
+    store, leave, until, next, list, opened, asked, answers, questions, otherTab, vault: vaultNow,
+    /** Returns how to write the same key once more. */
+    async write(vault: string) {
+      const key = await keyOf(vault);
+      const again = () => { kept = key; };
+      again();
+      return again;
+    },
     end: () => { leave(); globalThis.fetch = real; },
   };
 }
+const THIRD = "01941a00-0000-7000-8000-000000000003";
 const LOCKED = { error: { kind: "locked", message: "Locked." } };
 const deleted = (vault: string) => ({ error: { kind: "vaultDeleted", message: "Deleted." }, vault });
 /** Long enough for what an answer sets off. */
@@ -211,7 +225,7 @@ test("while the chats are locked their copy can be read, and the service is not 
 });
 
 test("the key to a copy is replaced by that of other chats only when the user says so", async () => {
-  const { store, next, list, vault, until, answers, questions, asked, end } = await byHand();
+  const { store, next, list, vault, until, answers, questions, asked, otherTab, write, end } = await byHand();
   const code = newRecoveryCode();
   const raw = newAccountKey();
   const other = list(SECOND);
@@ -241,8 +255,23 @@ test("the key to a copy is replaced by that of other chats only when the user sa
   expect([reading.state === "open" && reading.session.vault, store.onlyHere(), vault()]).toEqual([FIRST, true, FIRST]);
   store.retry();
   await locked();
+  // A yes ends with the page of the new chats.
+  for (let time = 0; time < 2; time++) {
+    answers.push("replace");
+    await store.startNew();
+    expect(store.state().state).toBe("saveCode");
+    store.back();
+  }
+  expect([vault(), questions.length]).toEqual([FIRST, 5]);
+  // It is for the key that was kept at the question, not for one that another tab wrote since.
+  const third = await write(THIRD);
+  await write(FIRST);
+  otherTab.writes = () => { otherTab.writes = undefined; third(); };
+  answers.push("replace");
+  await unlock(undefined);
+  expect([store.state().state, vault(), questions.slice(5)]).toEqual(["locked", THIRD, [FIRST, THIRD]]);
   await unlock("replace");
-  expect([store.state().state, vault(), questions]).toEqual(["open", SECOND, [FIRST, FIRST, FIRST, FIRST]]);
+  expect([store.state().state, vault(), questions.slice(7)]).toEqual(["open", SECOND, [THIRD]]);
   end();
 });
 

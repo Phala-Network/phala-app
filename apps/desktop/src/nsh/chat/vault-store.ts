@@ -19,8 +19,11 @@ import { addWrap, askDeletion, deleteVault, listVaults, makeVault, replaceKey, s
 export interface VaultDevice {
   /** The key used last for an account. */
   readKey(account: string): Promise<AccountKey | undefined>;
-  /** `raw` only for a system whose key store takes nothing else. */
-  writeKey(account: string, key: AccountKey, raw: Bytes): Promise<void>;
+  /**
+   * Not in place of the key to another vault, but for `instead`: false then, and nothing
+   * is written. `raw` only for a system whose key store takes nothing else.
+   */
+  writeKey(account: string, key: AccountKey, raw: Bytes, instead?: string): Promise<boolean>;
   removeKey(account: string): Promise<void>;
   /** The copy of a vault's chats, as ciphertext. */
   openCopy(account: string, vault: string): KeyValues;
@@ -222,8 +225,10 @@ export function createVaultStore({ account, name, address, platform, device, pas
   };
   /** Resolves to whether the chats are open. Else nothing has changed here. */
   const unlocked = async (key: AccountKey, raw: Bytes, byPasskey = false): Promise<boolean> => {
-    if (!await mayKeep(key.vault)) return false;
-    await device.writeKey(account, key, raw);
+    // Another tab may write another key after the question: then it is asked again.
+    do {
+      if (!await mayKeep(key.vault)) return false;
+    } while (!await device.writeKey(account, key, raw, givenUp));
     const canAddPasskey = !byPasskey && Boolean(await passkeys?.usable());
     atHand = canAddPasskey ? raw : undefined;
     open(key, canAddPasskey);
@@ -299,6 +304,8 @@ export function createVaultStore({ account, name, address, platform, device, pas
       if (failure instanceof Tampered) show({ state: "tampered" });
       else { console.error(failure); error.set("failed"); }
     } finally {
+      // A yes is for this action, and for the code that is shown next.
+      if (state().state !== "saveCode") givenUp = undefined;
       busy.set(false);
     }
   };
@@ -448,6 +455,7 @@ export function createVaultStore({ account, name, address, platform, device, pas
     back() {
       atHand = undefined;
       replacing = false;
+      givenUp = undefined;
       if (state().state === "open") return amend({ code: undefined });
       making = undefined;
       showLocked();

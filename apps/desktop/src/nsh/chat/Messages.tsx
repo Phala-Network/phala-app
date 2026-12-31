@@ -110,19 +110,16 @@ function Versions(props: { message: Message; version: Version; actions: MessageA
 /** Actions that are rarely needed. */
 function More(props: { message: Message; actions: MessageActions }) {
   const sections = (): ActionSection[] => {
-    const { message, actions: { branch, remove } } = props;
+    const { message, actions: { branch, remove, busy } } = props;
+    const disabled = busy();
     return [
       ...(message.role === "assistant" && textOf(message) && branch ? [{ actions: [
-        { label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", onSelect: () => branch(message) },
+        { label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", disabled, onSelect: () => branch(message) },
       ] }] : []),
-      { actions: [{ label: t("message.delete"), icon: icons.trash, symbol: "trash", destructive: true, onSelect: () => remove(message) }] },
+      { actions: [{ label: t("message.delete"), icon: icons.trash, symbol: "trash", destructive: true, disabled, onSelect: () => remove(message) }] },
     ];
   };
-  return (
-    <If when={!props.actions.busy()} else={<Action label={t("message.more")} icon={icons.ellipsis} disabled onPress={() => {}} />}>
-      <ActionsButton label={t("message.more")} icon={icons.ellipsis} sections={sections()} />
-    </If>
-  );
+  return <ActionsButton label={t("message.more")} icon={icons.ellipsis} sections={sections()} />;
 }
 
 /** Where a deleted message was, while others still follow it. */
@@ -351,8 +348,8 @@ export function Reply(props: {
       </Each>
       <If when={props.actions}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
       <If when={streaming() && !stopping() && thinking()}><View class="h-6 justify-center"><Caret /></View></If>
-      <If when={streaming() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
-      <If when={stopping()}><Note text={t("message.stopping")} /></If>
+      <If when={streaming() && !stopping() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
+      <If when={stopping()}><Note text={t(props.reconnecting ? "message.stopsLater" : "message.stopping")} /></If>
       <If when={early()}>
         <View class="flex-row flex-wrap items-center gap-2">
           <Note text={early()!} />

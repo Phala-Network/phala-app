@@ -359,7 +359,7 @@ export interface ChatState {
   /** The channel every message of this session is encrypted to. */
   channel: Channel;
   settings: ChatSettings;
-  /** Replies whose stream is lost for now. Their runs go on at the service. */
+  /** Replies whose stream is lost for now, or whose stop has not reached the service. Their runs go on there. */
   reconnecting: readonly string[];
   history: {
     state: "loading" | "ready" | "failed";

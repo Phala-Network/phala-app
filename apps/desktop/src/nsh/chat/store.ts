@@ -108,7 +108,10 @@ export function createChatStore(options: ChatStoreOptions) {
     onStored: (messageId) => unsent.noteStored(messageId),
     // What was written for them and not sent goes with them.
     onGone: (chats) => unsent.forget(chats),
-    onErase: (messages) => unsent.erase(messages),
+    onErase: async (messages, chat) => {
+      await unsent.erase(messages);
+      if (chat) await unsent.clear([chat]);
+    },
     onReply: (id, whole) => untracked(() => noticeReply(id, whole)),
     awaited: (id) => untracked(() => noticesOn() || unsent.waiting(id)),
     // Text that arrives within one frame renders once.
@@ -355,9 +358,15 @@ export function createChatStore(options: ChatStoreOptions) {
       return unsent.sendTo(id, question, asked) ? id : undefined;
     },
     /** Puts all chats into the bin. What was written and not sent goes for good. */
-    binAll: () => toAll(() => { unsent.forgetAll(); return engine.binAll(); }),
-    removeAll: () => toAll(() => { unsent.forgetAll(); return engine.removeAll(); }),
-    emptyBin: () => toAll(engine.emptyBin),
+    binAll: () => toAll(() => unsent.clear().catch(() => {}).then(engine.binAll)),
+    // What was written goes first: where it cannot, no chat is deleted, and it can be tried again.
+    removeAll: () => toAll(() => unsent.clear().then(engine.removeAll, () => false)),
+    emptyBin: () => toAll(() => unsent.clear(state().conversations.flatMap(({ id, binnedUntil }) => binnedUntil ? id : [])).then(engine.emptyBin, () => false)),
+    /** Deletes a chat for good. Rejects when what was written for it could not be deleted, and all of it stays. */
+    async remove(id: string) {
+      await unsent.clear([id]);
+      engine.remove(id);
+    },
     reconnecting: () => state().reconnecting,
     /** Whether a reply ended in a chat that is not open. */
     unread: computed(() => state().conversations.some(({ unread, archived, binnedUntil }) => unread && !archived && !binnedUntil)),

@@ -585,8 +585,8 @@ export function createVaultStore({ account, name, addresses, platform, device, p
       if (current.state === "open") show({ ...current, vaults: setsOf(current.session.vault) });
       else showLocked();
     }),
-    /** Deletes the open chats and their key, at once and for good. `onDeleted` comes before they are taken from the page. */
-    deleteAll: (onDeleted: () => void) => act(async () => {
+    /** Deletes the open chats and their key, at once and for good. `onDelete` comes first, and nothing is deleted when it rejects. */
+    deleteAll: (onDelete: () => Promise<void>) => act(async () => {
       const key = await device.readKey(account);
       if (!key) return;
       // Without a connection nothing is sent, so that it is known that nothing was deleted.
@@ -596,8 +596,8 @@ export function createVaultStore({ account, name, addresses, platform, device, p
         if (failure instanceof ChatError && failure.kind === "network") return "deletionUnasked";
         throw failure;
       }
+      await onDelete();
       if (!await deleteVault(service, key)) return "deletionUnknown";
-      onDeleted();
       await forget(key);
       atHand = undefined;
       await check();

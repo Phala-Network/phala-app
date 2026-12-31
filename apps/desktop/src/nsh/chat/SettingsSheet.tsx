@@ -271,7 +271,7 @@ export function ChatSettings(props: ChatSettingsProps) {
             <Button variant="danger" label={t("common.delete")} disabled={empty() && !store.history().unreadable} onPress={() => void binAll(store)} />
           </SettingRow>
         </Group>
-        <If when={props.vault}>{(vault) => <VaultSettings vault={vault()} onDeleted={store.unsent.forgetAll} />}</If>
+        <If when={props.vault}>{(vault) => <VaultSettings vault={vault()} onDelete={() => store.unsent.clear()} />}</If>
       </If>
     </View>
   );

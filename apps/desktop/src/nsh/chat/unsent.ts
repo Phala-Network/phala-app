@@ -171,7 +171,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   const due = signal<ReadonlyMap<string, string>>(new Map());
   /** The messages that are being noted as on their way. */
   const leaving = signal<ReadonlySet<string>>(new Set());
-  /** Chats whose reply is stopped to make way for the next message. */
+  /** Chats whose reply is stopped to make way for the next message, or whose next message was written after Stop. */
   const hurried = new Set<string>();
   /** The queued message being changed. It is not sent meanwhile. */
   const editing = signal<string | undefined>(undefined);
@@ -276,6 +276,22 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       changeDraft(key, () => NO_DRAFT);
     }
     onForget?.(keys);
+  });
+
+  /** Takes what was written for these chats, or for all, off this device for good. Rejects when that fails, and all of it stays. */
+  const clear = (chats?: readonly string[]) => untracked(async () => {
+    const written = Object.keys({ ...drafts(), ...queues(), ...sending });
+    const gone = chats ?? [...written, ...Object.values(sending).flat().map(({ chat }) => chat)];
+    const places = written.filter((key) => gone.includes(key) || sending[key]?.some(({ chat }) => gone.includes(chat)));
+    const records = await kept;
+    try {
+      await Promise.all(places.map((key) => records?.replace(key, gone.includes(key) ? { ...NO_DRAFT, sending: [], queue: [] } : { ...keptAt(key), sending: sending[key]!.filter(({ chat }) => !gone.includes(chat)) })));
+    } catch (error) {
+      places.forEach(keep);
+      throw error;
+    }
+    forget(gone);
+    if (!chats) onForget?.();
   });
 
   const found = kept.then((records) => records?.load());
@@ -392,13 +408,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       tabs?.tell(ids);
     },
     noteStored: (messageId: string) => drop(({ id }) => id === messageId),
-    forget,
-    forgetAll() {
-      sending = {};
-      returned.set({});
-      forget([NEW, ...Object.keys(drafts()), ...Object.keys(queues())]);
-      onForget?.();
-    },
+    forget, clear,
     flush: () => kept.then((records) => records?.flush()),
 
     /** Whether the chat takes no message yet, so the next one waits. */
@@ -424,6 +434,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       const to = place(chat);
       const { text, attachments } = drafts()[to] ?? NO_DRAFT;
       if (!text.trim() && !attachments.length) return false;
+      // Written after Stop, it does not wait for the user again.
+      if (!queues()[to]?.length) lastReply(to)?.run.state === "cancelling" ? hurried.add(to) : hurried.delete(to);
       changeQueue(to, (all) => [...all, { id: crypto.randomUUID(), text, attachments, model }]);
       changeDraft(to, () => NO_DRAFT);
       return true;

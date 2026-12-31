@@ -353,7 +353,9 @@ test("a refused start is an error, and a stop that cannot be delivered is tried 
   await settle();
   const { cancel } = service.transport;
   let tries = 0;
+  const lost: boolean[] = [];
   service.transport.cancel = async (id) => {
+    lost.push(engine.state().reconnecting.includes(last().id));
     if (++tries < 3) throw new ChatError("network", "No answer.");
     return cancel(id);
   };
@@ -361,7 +363,7 @@ test("a refused start is an error, and a stop that cannot be delivered is tried 
   expect([last().status, last().run.state]).toEqual(["streaming", "cancelling"]);
   expect(engine.send({ text: "two" }, "m")).toBe(false);
   await new Promise((resolve) => setTimeout(resolve, 30));
-  expect([tries, last().run.state, requests.length]).toEqual([3, "over", 1]);
+  expect([lost, last().run.state, requests.length, engine.state().reconnecting]).toEqual([[false, true, true], "over", 1, []]);
 });
 
 test("the sample service goes on by the clock, for every tab", async () => {
@@ -437,12 +439,12 @@ test("a stop made offline outlives a restart, and is forgotten once the run ende
   const after = await ready({ device, service: before.service });
   after.engine.select(before.conversation().id);
   await settle();
-  expect([after.last().status, after.last().run.state, before.cancelled]).toEqual(["streaming", "cancelling", []]);
+  expect([after.last().status, after.last().run.state, before.cancelled, after.engine.state().reconnecting]).toEqual(["streaming", "cancelling", [], [after.last().id]]);
   before.service.transport.cancel = cancel;
   after.engine.reconnect();
   await settle();
   await after.engine.saved();
-  expect([textOf(after.last()), after.last().status, after.last().run.state]).toEqual(["Once upon", "stopped", "over"]);
+  expect([textOf(after.last()), after.last().status, after.last().run.state, after.engine.state().reconnecting]).toEqual(["Once upon", "stopped", "over", []]);
   expect([await device.keys(), after.service.refused]).toEqual([[], []]);
 });
 

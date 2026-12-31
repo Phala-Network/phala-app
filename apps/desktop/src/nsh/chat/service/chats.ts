@@ -350,7 +350,13 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   /** Notes it in place of what waited before, from which moment on it holds here, and has it done. */
   const note = async (chat: string, to: Waiting["to"], after?: Promise<unknown>): Promise<Waiting> => {
     const writing = after?.catch(() => {});
-    if (writing) before.set(chat, writing);
+    if (writing) {
+      before.set(chat, writing);
+      void writing.then(() => {
+        if (before.get(chat) === writing) before.delete(chat);
+        deliverSoon(chat);
+      });
+    }
     const waiting = await copy.together(async (now) => {
       const earlier = await waitingOf(now, chat);
       if (earlier?.to === "remove" || earlier?.to === to) return earlier;
@@ -359,11 +365,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       await now.setItem(WAITING + chat, JSON.stringify(next));
       return next;
     });
-    if (!writing) deliverSoon(chat);
-    else void writing.then(() => {
-      if (before.get(chat) === writing) before.delete(chat);
-      deliverSoon(chat);
-    });
+    deliverSoon(chat);
     return waiting;
   };
   /** Whether what waits for a chat is still the same: the user may have changed their mind meanwhile. */

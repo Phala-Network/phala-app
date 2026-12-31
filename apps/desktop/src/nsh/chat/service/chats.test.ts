@@ -531,3 +531,17 @@ test("a chat that is asked for before the wrap for a new account key is here sta
   expect((await late.record(chat, chat))?.data).toBe("head");
   expect(read).toBe(2);
 });
+
+test("a deletion that this device could not note at first is noted when it is tried again, and is sent", async () => {
+  const { tab, rows } = await devices([10, 20]);
+  const copy = sharedCopy(memoryValues(), async () => {});
+  let full = false;
+  const here = tab({ ...copy, together: (work) => full ? Promise.reject(new Error("The disk is full.")) : copy.together(work) });
+  await here.heads();
+  full = true;
+  await expect(here.remove(id(10), Promise.resolve())).rejects.toThrow("The disk is full.");
+  full = false;
+  await here.remove(id(10));
+  await pause();
+  expect([rows.get(id(10))!.deleted, await deletionsWaiting(copy), await shown(here)]).toEqual([true, 0, ["20"]]);
+});

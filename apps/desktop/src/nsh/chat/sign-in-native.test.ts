@@ -1,4 +1,5 @@
 import { expect, test } from "nsh/test";
+import { ServiceError } from "../../shared/lib/error-message";
 import { type Account, createAccountStore } from "./account-store";
 import type { SealedValues } from "./device-native";
 import { nativeSignIn } from "./sign-in-native";
@@ -140,4 +141,21 @@ test("a key that still comes after the cancel is there before the clean-up looks
   store.cancel();
   expect(await signingIn).toBe(false);
   expect(happened.filter((one) => one !== "cancel")).toEqual(["key", "clean-up"]);
+});
+
+test("a sign-in whose answer was lost says that a key is left, and one that expired or was cancelled does not", async () => {
+  const failing = async (code: "accountAnswerLost" | "accountExpired", cancelled = false) => {
+    const { state, start } = device({ pollAccountLogin: async () => {
+      if (cancelled) store.cancel();
+      throw new ServiceError("English", { code });
+    } });
+    const store = createAccountStore(start(), { forget: async () => {} });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(await store.signIn("phala")).toBe(false);
+    expect([store.waiting(), state.cancelled]).toEqual([undefined, 1]);
+    return store.error();
+  };
+  expect(await failing("accountAnswerLost")).toBe("signIn.answerLost");
+  expect(await failing("accountExpired")).toBe("signIn.failed");
+  expect(await failing("accountAnswerLost", true)).toBeUndefined();
 });

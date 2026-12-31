@@ -18,7 +18,7 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
   const error = signal<VaultTrouble | undefined>(undefined);
   const busy = signal(false);
   let sets = SETS;
-  const locked = (): VaultState => sets.length ? { state: "locked", vaults: sets } : { state: "new" };
+  const locked = (): VaultState => sets.length ? { state: "locked", vaults: sets, hasCopy: false } : { state: "new" };
   const open = (id: string, extra: { canAddPasskey: boolean; codeMissing?: boolean; deletionStopped?: boolean }): VaultState =>
     ({ state: "open", session, vaults: sets.map((set) => ({ ...set, current: set.id === id })), codeMissing: false, ...extra });
   const state = signal<VaultState>(open("sample-new", { canAddPasskey: false }));
@@ -53,6 +53,8 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
     },
     hasPasskey: () => state().state === "locked",
     retry: () => void state.set(locked()),
+    readCopy: async () => {},
+    onlyHere: () => false,
     create: make, startNew: make,
     createWithPasskey: () => act(() => begin({ canAddPasskey: false, codeMissing: true })),
     offerCode: () => act(() => amend({ code: CODE })),

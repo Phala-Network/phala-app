@@ -125,10 +125,15 @@ function Locked(props: { vault: VaultStore; state: Shown<"locked"> }) {
   const lost = signal(false);
   // What went wrong on one page is not about the other.
   const turn = (value: boolean) => batch(() => { vault.error.set(undefined); lost.set(value); });
+  const readCopy = () => (
+    <If when={props.state.hasCopy}>
+      <Button wide size="md" variant="outline" label={t("vault.readCopy")} disabled={vault.busy()} onPress={() => void vault.readCopy()} />
+    </If>
+  );
   const unlock = () => { if (code().trim()) void vault.unlockWithCode(code()); };
   return (
     <If when={!lost()} else={
-      <Step icon={icons.lock} title={t("vault.lost")} text={t("vault.lostText")}>
+      <Step icon={icons.lock} title={t("vault.lost")} text={t(props.state.hasCopy ? "vault.lostCopy" : "vault.lostText")}>
         <Create vault={vault} withCode={vault.startNew} />
         <Button wide size="md" variant="ghost" label={t("vault.back")} disabled={vault.busy()} onPress={() => turn(false)} />
         <VaultError vault={vault} />
@@ -138,7 +143,8 @@ function Locked(props: { vault: VaultStore; state: Shown<"locked"> }) {
       <If when={props.state.vaults.length} else={
         <Step icon={icons.lock} title={t("vault.missing")} text={t("vault.missingText")}>
           <Button wide size="md" variant="primary" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={vault.retry} />
-          <Button wide size="md" variant="ghost" label={t("vault.lost")} onPress={() => turn(true)} />
+          {readCopy()}
+          <Button wide size="md" variant="ghost" label={t("vault.lost")} disabled={vault.busy()} onPress={() => turn(true)} />
         </Step>
       }>
         <Step icon={icons.lock} title={t("vault.locked")} text={t(vault.hasPasskey() ? "vault.lockedPasskey" : "vault.lockedCode")}>
@@ -148,6 +154,7 @@ function Locked(props: { vault: VaultStore; state: Shown<"locked"> }) {
           <Field label={t("vault.codeLabel")} value={code()} onChange={code.set} onSubmit={unlock} disabled={vault.busy()} />
           <Button wide size="md" variant={vault.hasPasskey() ? "outline" : "primary"} label={t("vault.unlock")} loading={vault.busy() && Boolean(code())} disabled={!code().trim() || vault.busy()} onPress={unlock} />
           <VaultError vault={vault} />
+          {readCopy()}
           <Button wide size="md" variant="ghost" label={t("vault.cannot")} disabled={vault.busy()} onPress={() => turn(true)} />
           <View class="gap-1">
             <Each of={props.state.vaults} key={({ id }) => id}>

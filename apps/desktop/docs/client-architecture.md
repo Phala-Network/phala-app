@@ -112,6 +112,8 @@ once per backend version.
   accounts then; the others keep their keys and read their chats again. An expired
   sign-in deletes nothing. A chat key goes by itself only when the service says that
   its vault was deleted (`vaultDeleted`), not when the vault is missing from the list.
+  While chats are locked, a device that has their key can still read its copy, as if
+  the service could not be reached.
 - `scripts/stage-chat.mjs --service` writes `_headers` beside the web app: what its
   server has to send. The tests' server (`tests/chat/serve.mjs`) sends the same.
 - Messages written during a reply wait in a queue (`unsent.ts`), kept like

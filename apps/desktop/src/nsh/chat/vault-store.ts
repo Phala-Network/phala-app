@@ -5,12 +5,12 @@ import { batch, cleanup, signal } from "nsh";
 import type { ChatStorage, KeyValues } from "./engine/storage";
 import { type ChannelCheckId, ChatError, type ChatTransport } from "./engine/types";
 import type { Bytes } from "./service/bytes";
-import { NotVerified, type ServicePlatform } from "./service/channel";
+import { NotVerified, type ServicePlatform, Unanswered } from "./service/channel";
 import { type VaultChats, vaultChats } from "./service/chats";
 import { type AccountKey, accessSecret, newAccountKey } from "./service/keys";
 import { PasskeyRefused, PasskeyUnfit } from "./service/passkey";
 import { newRecoveryCode, openWithCode, readRecoveryCode, wrapWithCode } from "./service/recovery";
-import { createService, inVault, shutOut } from "./service/service";
+import { copyOnly, createService, inVault, shutOut } from "./service/service";
 import { serviceTransport } from "./service/transport";
 import { addWrap, askDeletion, deleteVault, listVaults, makeVault, replaceKey, standingOf, Tampered, unlock, type Vault } from "./service/vaults";
 
@@ -78,11 +78,13 @@ export type VaultState =
   | { state: "new" }
   /** Shown once. Nothing exists at the service yet. */
   | { state: "saveCode"; code: string }
-  /** `vaults` is empty when the service does not know the chats that this device has a key to. */
-  | { state: "locked"; vaults: readonly ChatSet[] }
+  /** `hasCopy`: the device still has a key and its copy, which can be read. `vaults` is empty when the service does not know those chats. */
+  | { state: "locked"; vaults: readonly ChatSet[]; hasCopy: boolean }
   | {
     state: "open";
     session: ChatSession;
+    /** Only the device's copy, of chats that are locked. The service is not asked. */
+    reading?: boolean;
     /** All of the user's. Empty while the service cannot be reached. */
     vaults: readonly ChatSet[];
     /** Somebody had asked to delete these chats, and opening them stopped that. */
@@ -154,7 +156,7 @@ export function createVaultStore({ account, name, address, platform, device, pas
   const setsOf = (current?: string) => vaults.map(({ id, createdOn, usedOn, deletesOn }): ChatSet =>
     ({ id, createdOn, usedOn, deletesOn: id === current ? undefined : deletesOn, current: id === current }));
   const read = async () => { vaults = await listVaults(service); };
-  const showLocked = () => show(vaults.length || hasKey ? { state: "locked", vaults: setsOf() } : { state: "new" });
+  const showLocked = () => show(vaults.length || hasKey ? { state: "locked", vaults: setsOf(), hasCopy: hasKey } : { state: "new" });
 
   const lacksCode = (vault: string) => vaults.some(({ id, wraps }) => id === vault && !wraps.some(({ kind }) => kind === "recovery"));
 
@@ -309,6 +311,19 @@ export function createVaultStore({ account, name, address, platform, device, pas
     /** Whether one of the locked sets has a passkey to try. */
     hasPasskey: () => state().state === "locked" && usable() && passkeys!.has(vaults),
     retry: () => void check(),
+    /** Opens the copy of the locked chats, to read. `retry` leaves it. */
+    readCopy: () => act(async () => {
+      const key = await device.readKey(account);
+      if (!key || closed) return;
+      const storage = chats = vaultChats({ service: copyOnly, key, cipher: platform.cipher, copy: device.openCopy(account, key.vault) });
+      const transport = { ...serviceTransport({ service, inVault: copyOnly, chats: storage, platform }), verify: () => Promise.reject(new Unanswered()) };
+      show({ state: "open", reading: true, vaults: [], canAddPasskey: false, codeMissing: false, session: { vault: key.vault, storage, transport } });
+    }),
+    /** What only this device has of the chats is lost with its key. */
+    onlyHere() {
+      const current = state();
+      return current.state === "locked" ? current.hasCopy : current.state === "open" && Boolean(current.reading);
+    },
     wayBack(): WayBack {
       const current = state();
       const wraps = current.state === "open" ? vaults.find(({ id }) => id === current.session.vault)?.wraps : undefined;

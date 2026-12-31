@@ -118,6 +118,10 @@ export function ChatPage(props: {
   }, () => props.active?.() !== false);
 
   const savingCode = signal(false);
+  const reading = () => {
+    const state = props.vault?.state();
+    return state?.state === "open" && state.reading;
+  };
   const signOut = () => void askSignOut({ accounts: props.accounts, vault: props.vault, unsent: store.unsent.any(), onSaveCode: () => savingCode.set(true) });
   /** The sign-in has expired: everything here stays for the next one. */
   const signingIn = signal(false);
@@ -201,7 +205,7 @@ export function ChatPage(props: {
       </Each>
       {/* A draft belongs to its conversation, or to the message being edited. */}
       <Each of={[editing()?.id ?? wishing()?.id ?? queued()?.id ?? selected().id]}>
-        {() => <View onLayout={({ bounds }) => noticeAbove.set(bounds.size.height)}><Composer store={store} onSignIn={() => signingIn.set(true)} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} /></View>}
+        {() => <View onLayout={({ bounds }) => noticeAbove.set(bounds.size.height)}><Composer store={store} onSignIn={() => signingIn.set(true)} onUnlock={reading() ? props.vault!.retry : undefined} editing={change()} onEditEnd={endEditing} onField={(shown) => { field = shown; }} /></View>}
       </Each>
       <If when={dropping()}>
         <View class="absolute inset-2 items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>

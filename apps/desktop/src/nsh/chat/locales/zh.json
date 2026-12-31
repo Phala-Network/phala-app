@@ -550,6 +550,7 @@
   "attach.tooSlow": "读取 %{name} 用时过长。请减少页数，或粘贴其中的文字。",
   "attach.noText": "%{name} 中没有文字。如果是扫描件，请将页面作为图片添加。",
   "attach.oldOffice": "%{name} 是旧版 Office 格式。请另存为 .docx、.pptx 或 .xlsx。",
+  "attach.unloaded": "无法读取 %{name}，因为应用的一部分未能加载。请重新添加；如果仍然失败，请重新加载页面。",
   "attach.heic": "%{name} 是 HEIC 照片，无法发送。请另存为 JPEG 后重新添加。",
   "attach.noRoom": "剩余空间放不下 %{name} 的文字。请移除一个文件，或先发送这条消息。",
   "attach.images": "图片",
@@ -910,5 +911,6 @@
   "preview.others": "这个网页需要互联网上的文件。预览不会加载这些文件，所以显示可能不完整。",
   "preview.loading": "正在加载…",
   "preview.failed": "无法显示。你仍然可以查看源代码。",
-  "preview.unavailable": "这台设备无法显示预览。下面是源代码。"
+  "preview.unavailable": "这台设备无法显示预览。下面是源代码。",
+  "preview.unloaded": "预览未能加载，下面是源代码。请重新打开预览；如果仍然失败，请重新加载页面。"
 }

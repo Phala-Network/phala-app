@@ -124,7 +124,7 @@ function Actions(props: { item: PreviewItem; saveFile?: SaveFile }) {
 
 function Body(props: PreviewProps) {
   const view = signal<"shown" | "source">("shown");
-  const unavailable = signal(false);
+  const unavailable = signal<"unavailable" | "unloaded" | undefined>(undefined);
   const runs = signal(false);
   void canRun().then((can) => runs.set(can));
   /** The item whose scripts the user started. Another version starts still again. */
@@ -134,7 +134,10 @@ function Body(props: PreviewProps) {
   const index = () => versions().findIndex((item) => sameItem(item, props.item));
   const go = (step: number) => { const item = versions()[index() + step]; if (item) { started.set(undefined); props.onItem(item); } };
   const framed = () => props.item.kind !== "document";
-  const onlySource = () => tooLarge(props.item) ? t("preview.large") : framed() && unavailable() ? t("preview.unavailable") : undefined;
+  const onlySource = () => {
+    const why = tooLarge(props.item) ? "large" : framed() ? unavailable() : undefined;
+    return why && t(`preview.${why}`);
+  };
   const source = () => view() === "source" || onlySource() !== undefined;
   const scripted = () => props.item.kind === "page" && hasScripts(props.item.source);
   return (
@@ -164,7 +167,7 @@ function Body(props: PreviewProps) {
       </If>
       <If when={source() || !framed()} else={
         <Each of={[`${props.item.messageId} ${props.item.place} ${running()} ${props.item.kind === "diagram" && colorScheme()}`]}>
-          {() => <Frame item={props.item} label={nameOf(props.item)} running={running()} onUnavailable={() => unavailable.set(true)} />}
+          {() => <Frame item={props.item} label={nameOf(props.item)} running={running()} onUnavailable={unavailable.set} />}
         </Each>
       }>
         <Scroll focusable role="group" accessibilityLabel={nameOf(props.item)} class="min-h-0 flex-1" contentClass="px-4 py-4">

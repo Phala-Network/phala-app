@@ -10,3 +10,10 @@ export function part<T>(load: () => Promise<T>): () => Promise<T> {
     throw error instanceof ChatError ? error : new ChatError("unloaded", String(error));
   });
 }
+
+/** A file of the app. Throws when the server does not have it, in place of giving what the server says then. */
+export async function appFile(address: string, init?: RequestInit): Promise<Response> {
+  const response = await fetch(address, init);
+  if (!response.ok) throw new ChatError("unloaded", `${response.status} for ${address}`);
+  return response;
+}

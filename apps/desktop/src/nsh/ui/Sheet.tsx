@@ -40,6 +40,8 @@ interface FrameProps {
   wide?: boolean;
   /** Over the whole screen, for a page of its own on a phone. */
   full?: boolean;
+  /** At full height from the start on iPhone, for a question to be seen whole: at half height the rest is behind the buttons, with no hint of it. */
+  tall?: boolean;
   onClose: () => void;
   children?: JSX.Element;
 }
@@ -48,12 +50,12 @@ interface FrameProps {
 const SIDES = "pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]";
 
 /** The sheet itself: the system's on iPhone, from the bottom on Android, and a panel in the middle elsewhere. It has the whole screen where little height is left; what it holds stays the same meanwhile, with what was typed. */
-function Panel(props: { open: boolean; title: string; wide?: boolean; full?: boolean; onClose: () => void; children?: JSX.Element }): JSX.Element {
+function Panel(props: { open: boolean; title: string; wide?: boolean; full?: boolean; tall?: boolean; onClose: () => void; children?: JSX.Element }): JSX.Element {
   const onOpenChange = ({ open }: { open: boolean }) => { if (!open) props.onClose(); };
   const fills = () => props.full || isLow();
   if (platform.os === "ios") {
     return (
-      <SystemSheet open={props.open} presentation={props.full ? "fullScreen" : "pageSheet"} detents={fills() ? ["large"] : ["medium", "large"]} grabber={!props.full} accessibilityLabel={props.title} onOpenChange={onOpenChange}
+      <SystemSheet open={props.open} presentation={props.full ? "fullScreen" : "pageSheet"} detents={fills() || props.tall ? ["large"] : ["medium", "large"]} grabber={!props.full} accessibilityLabel={props.title} onOpenChange={onOpenChange}
         class={`flex-1 bg-popover ${SIDES} pb-[env(safe-area-inset-bottom)] ${props.full ? "pt-[env(safe-area-inset-top)]" : "pt-3"}`}>
         <Layer />
         <View class="min-h-0 grow shrink">{props.children}</View>
@@ -105,7 +107,7 @@ export function SheetFrame(props: FrameProps): JSX.Element {
     </View>
   );
   return (
-    <Panel open={props.open} title={props.title} wide={props.wide} full={props.full} onClose={props.onClose}>
+    <Panel open={props.open} title={props.title} wide={props.wide} full={props.full} tall={props.tall} onClose={props.onClose}>
       <If when={!(isTiny() && taken())}>{head()}</If>
       <If when={props.open}><Notifications inSheet /></If>
       <Title.Provider value={() => props.title}><Head.Provider value={{ head, taken }}>{props.children}</Head.Provider></Title.Provider>
@@ -157,7 +159,7 @@ export function SheetContent(props: { children?: JSX.Element; footer?: JSX.Eleme
 
 export function Sheet(props: FrameProps & { /** A button that closes it, unless given. None with `null`, where everything takes effect at once. */ footer?: JSX.Element | null; /** Why its main button did not do it. */ problem?: string; place?: Place }): JSX.Element {
   const footer = computed(() => { const own = props.footer; return own === undefined ? <Button label={labels.done()} onPress={props.onClose} /> : own; });
-  return <SheetFrame open={props.open} title={props.title} description={props.description} mark={props.mark} onClose={props.onClose}>
+  return <SheetFrame open={props.open} title={props.title} description={props.description} mark={props.mark} tall={props.tall} onClose={props.onClose}>
     <SheetContent place={props.place} problem={props.problem} footer={footer()}>
       {props.children}
     </SheetContent>

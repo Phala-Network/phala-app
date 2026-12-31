@@ -1,7 +1,7 @@
 // A shared copy as its readers see it: on the page the link leads to, and in the
 // preview before the link is made. It only shows; a page of a reply stays source code.
 import { Image, List, signal, Text, View, type JSX } from "nsh";
-import { Icon, icons, PressTarget } from "../../ui";
+import { Icon, icons, LIT_QUIET, PressTarget } from "../../ui";
 import { passagesOf } from "../engine/quote";
 import { t } from "../i18n";
 import { Markdown } from "../Markdown";
@@ -80,7 +80,7 @@ function Attached(props: { part: SharedAttachment; open: boolean; onToggle: () =
     <If when={file()}>
       {(part) => (
         <View class="max-w-full gap-2 rounded-xl border border-border bg-card px-3 py-1">
-          <PressTarget accessibilityLabel={part().name} accessibilityState={{ expanded: props.open }} onPress={props.onToggle} class="min-h-9 pointer-coarse:min-h-(--touch) flex-row items-center gap-2.5 rounded-lg">
+          <PressTarget accessibilityLabel={part().name} accessibilityState={{ expanded: props.open }} onPress={props.onToggle} class={`-mx-2 min-h-9 pointer-coarse:min-h-(--touch) flex-row items-center gap-2.5 rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
             <Icon source={icons.fileText} size={20} muted />
             <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground">{part().name}</Text>
             <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted />

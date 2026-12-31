@@ -13,6 +13,7 @@ use argon2::{
     password_hash::{phc::PasswordHash, PasswordVerifier},
     Argon2,
 };
+use desktop_core::text::{Message, Text};
 use rand::{rngs::SysRng, TryRng};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -60,17 +61,16 @@ pub fn generate() -> String {
 }
 
 /// Checks a chosen password's length in characters.
-pub fn validate(password: &str) -> Result<(), String> {
+pub fn validate(password: &str) -> Result<(), Message> {
     let length = password.chars().count();
     if length < MIN_LENGTH {
-        return Err(format!(
-            "Web UI password must be at least {MIN_LENGTH} characters"
-        ));
+        return Err(format!("Web UI password must be at least {MIN_LENGTH} characters").into());
     }
     if length > MAX_LENGTH {
-        return Err(format!(
-            "Web UI password must be at most {MAX_LENGTH} characters"
-        ));
+        return Err(Text::WebUiPasswordTooLong {
+            max: MAX_LENGTH.to_string(),
+        }
+        .into());
     }
     Ok(())
 }

@@ -1,4 +1,4 @@
-// Keyboard shortcuts. The keys are those of ChatGPT, so nobody learns new ones.
+// Keyboard shortcuts.
 import { cleanup, effect, keymap, platform, signal, Text, untracked, View } from "nsh";
 import type { MenuItem } from "nsh/desktop";
 import { Sheet } from "../ui";
@@ -87,11 +87,11 @@ const ROWS: readonly { keys: string; text: TextKey }[] = [
   { keys: KEYS.shortcuts, text: "keys.title" },
 ];
 
-export function ShortcutsSheet(props: { settings: boolean; onClose: () => void }) {
+export function ShortcutsSheet(props: { onClose: () => void }) {
   const rows = () => [
     { keys: enterSends() ? "enter" : SEND_KEYS, text: "keys.send" as const },
     { keys: enterSends() ? "shift+enter" : "enter", text: "keys.newLine" as const },
-    ...ROWS.filter(({ keys }) => props.settings || keys !== KEYS.settings),
+    ...ROWS,
   ];
   return (
     <Sheet open title={t("keys.title")} onClose={props.onClose}>

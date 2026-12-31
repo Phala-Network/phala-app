@@ -281,7 +281,10 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     if (!key) {
       const wrapped = (await keptChat(chat))?.wrapped_key ?? made.get(chat)?.wrapped_key;
       if (!wrapped) return undefined;
-      keys.set(chat, (key = unwrapChatKey(account, chat, wrapped)));
+      const opening = key = unwrapChatKey(account, chat, wrapped);
+      keys.set(chat, opening);
+      // The next pull may bring another wrap: the copy has the old ones after a change of the account key.
+      opening.catch(() => { if (keys.get(chat) === opening) keys.delete(chat); });
     }
     return key;
   };
@@ -316,7 +319,8 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   // --- Records ---
   const place = (chat: string, record: string, revision: number) => ({ vault, chat, record, revision });
   const open = async (chat: string, id: string, { revision, ciphertext }: { revision: number; ciphertext: string }): Promise<ChatRecord> => {
-    const key = await knownKey(chat);
+    // Again after a failure: the wrap for a new account key may have come while the old one was tried.
+    const key = await knownKey(chat).catch(() => knownKey(chat));
     if (!key) throw new Error("The chat has no key.");
     return { chat, id, revision, data: fromUtf8(await cipher.openRecord(key, place(chat, id, revision), fromBase64(ciphertext))) };
   };
@@ -580,7 +584,10 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       });
       made.delete(chat);
     },
-    keyOf: knownKey,
+    keyOf: (chat) => knownKey(chat).catch(async () => {
+      await sync();
+      return knownKey(chat);
+    }),
     async wrapFor(next) {
       // The service wants the key of every chat it has, also of one whose deletion waits.
       await deliverAll();

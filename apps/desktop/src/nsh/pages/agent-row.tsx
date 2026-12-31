@@ -1,8 +1,8 @@
 import { signal, Text, View, windowSize, type JSX } from "nsh";
-import { AgentMark, Button, Icon, IconButton, icons, LeadText, Sheet, StateLabel, Switch, PressTarget } from "../ui";
+import { AgentMark, Button, Icon, IconButton, icons, LeadText, LIT, Sheet, StateLabel, Switch, PressTarget } from "../ui";
 import type { AgentStatus } from "../../shared/contracts";
 import { agentsView, openWebsite, presence, requestAccess, setConnection } from "./agents";
-import { serviceText, t } from "../i18n";
+import { serviceReason, t } from "../i18n";
 
 function AgentAttention(props: { agent: AgentStatus; message: string; disabled: boolean }) {
   const open = signal(false);
@@ -17,7 +17,7 @@ function AgentAttention(props: { agent: AgentStatus; message: string; disabled: 
   const title = () => t("agentRow.title", { agent: props.agent.name, state: label() });
   return (
     <View class="max-w-full">
-      <PressTarget accessibilityLabel={title()} class="min-h-6 max-w-full flex-row items-center gap-1.5 rounded-(--radius-tag) border border-border px-2 hover:bg-accent" onPress={() => open.set(true)}>
+      <PressTarget accessibilityLabel={title()} class={`min-h-6 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 rounded-(--radius-tag) border border-border px-2 ${LIT}`} onPress={() => open.set(true)}>
         <View class="size-1.5 rounded-full bg-warning" />
         <Text class="shrink text-xs text-foreground">{label()}</Text>
       </PressTarget>
@@ -35,11 +35,17 @@ function AgentAttention(props: { agent: AgentStatus; message: string; disabled: 
             </If>
           </>
         }>
-          <Text class="select-text text-sm text-muted-foreground">{serviceText(props.message)}</Text>
+          <Text class="select-text text-sm text-muted-foreground">{props.message}</Text>
         </Sheet>
       </If>
     </View>
   );
+}
+
+/** What the user should know about the agent first. */
+function agentNote(agent: AgentStatus): string | undefined {
+  if (agent.attention) return serviceReason(agent.attention, agent.attentionCode);
+  return agent.error ? serviceReason(agent.error, agent.errorCode) : undefined;
 }
 
 /**
@@ -52,13 +58,15 @@ export function AgentRow(props: { agent: AgentStatus; disabled: boolean; detecti
   // Saved or asked for: the switch shows the connection it will have.
   const on = () => change() ?? props.agent.recorded;
   const actionable = () => on() || !props.agent.error;
-  const note = () => change() === undefined && !props.detectionLabel ? props.agent.attention ?? props.agent.error : undefined;
+  const note = () => change() === undefined && !props.detectionLabel ? agentNote(props.agent) : undefined;
   const state = () => presence(props.agent, props.detectionLabel);
   const locked = () => props.disabled || Boolean(props.detectionLabel) || !actionable() || change() !== undefined;
+  // The name presses the switch, as a label does.
+  const toggle = () => { if (!locked()) void setConnection(props.agent, !on()); };
   return (
     <View class="flex-row items-center gap-3" classList={{ "px-4 py-3": !props.compact, "grow min-h-9": !!props.compact }}>
       <AgentMark id={props.agent.id} name={props.agent.name} />
-      <View class="min-w-0 flex-1 gap-1">
+      <View class="min-h-(--height-button) pointer-coarse:min-h-(--touch) min-w-0 flex-1 justify-center" onPress={props.agent.installed ? toggle : undefined} focusable={false} accessible={props.agent.installed ? false : undefined}>
         <View class="flex-row flex-wrap items-center gap-x-2 gap-y-1 @[304px]/agents:justify-between @max-[304px]/agents:flex-col @max-[304px]/agents:items-start">
           <Text class="max-w-full text-sm font-medium text-foreground">{props.agent.name}</Text>
           <If when={note()} else={
@@ -82,7 +90,7 @@ export function AgentRow(props: { agent: AgentStatus; disabled: boolean; detecti
           checked={on()}
           disabled={locked()}
           busy={change() !== undefined}
-          onToggle={(checked) => { if (!locked()) void setConnection(props.agent, checked); }}
+          onToggle={toggle}
         />
       </If>
     </View>

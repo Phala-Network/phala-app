@@ -1,10 +1,13 @@
 import type { Source } from "./types";
 
+/** What opens or closes a block of code, wherever it stands. A line with more backticks after the marks is a sentence that begins with code. */
+const FENCE = /^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s*)*(`{3,}(?!.*`)|~{3,})/;
+
 /** Changes each line that is not code. */
 function outsideCode(markdown: string, change: (line: string) => string): string {
   let fence = "";
   return markdown.split("\n").map((line) => {
-    const mark = /^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s*)*(`{3,}|~{3,})/.exec(line)?.[1];
+    const mark = FENCE.exec(line)?.[1];
     if (fence) {
       if (mark?.startsWith(fence) && line.trim() === mark) fence = "";
       return line;
@@ -44,4 +47,20 @@ export function displayMath(markdown: string): string {
     const formula = /^( *)\$\$(?!\$)(.+?)\$\$\s*$/.exec(line);
     return formula && !formula[2]!.includes("$$") ? `${formula[1]}$$\n${formula[1]}${formula[2]!.trim()}\n${formula[1]}$$` : line;
   });
+}
+
+/** The block of code at the end of a text that has yet to close it, and what is before it. None for one within a list or quote. */
+export function openCode(markdown: string): { before: string; fence: string; language: string; code: string } | undefined {
+  let open: { fence: string; from: number; line: string } | undefined;
+  for (let from = 0; from <= markdown.length;) {
+    const end = (markdown.indexOf("\n", from) + 1 || markdown.length + 1) - 1;
+    const line = markdown.slice(from, end);
+    const fence = FENCE.exec(line)?.[1];
+    if (!open) open = fence ? { fence, from, line } : undefined;
+    else if (fence?.startsWith(open.fence) && line.trim() === fence) open = undefined;
+    from = end + 1;
+  }
+  if (!open || !open.line.startsWith(open.fence)) return undefined;
+  const { fence, from, line } = open;
+  return { before: markdown.slice(0, from), fence, language: /^\S*/.exec(line.slice(fence.length).trim())![0], code: markdown.slice(from + line.length + 1) };
 }

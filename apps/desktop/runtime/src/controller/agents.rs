@@ -5,14 +5,8 @@ use super::*;
 
 impl DesktopRuntime {
     fn require_agent_access(&self) -> Result<(), Error> {
-        if let Some(error) = &self.agent_access_error {
-            return Err(format!(
-                "Agent Home access is unavailable to the background service: {error}"
-            )
-            .into());
-        }
-        if !self.agent_configuration {
-            return Err("Agent Home access is required".into());
+        if self.agent_access_error.is_some() || !self.agent_configuration {
+            return Err(Error::refused(Text::AgentHomeNeeded));
         }
         Ok(())
     }
@@ -22,7 +16,7 @@ impl DesktopRuntime {
         let projector = Projector::new_for_home(
             self.agent_home
                 .clone()
-                .ok_or("Agent Home access is unavailable to the background service")?,
+                .ok_or(Error::refused(Text::AgentHomeNeeded))?,
             app_data_dir()?,
             self.helper_path.clone(),
             endpoint,
@@ -137,11 +131,10 @@ impl DesktopRuntime {
         if self.agent_access_error.is_some() || !self.agent_configuration {
             let _guard = self.lock_agents()?;
             self.withdraw_agent_tokens()?;
-            return match &self.agent_access_error {
-                Some(error) => Err(format!(
-                    "Agent detection cannot access the authorized Home folder: {error}. Re-enable Agent integrations and try again."
-                ).into()),
-                None => Ok(Vec::new()),
+            return if self.agent_access_error.is_some() {
+                Err(Error::refused(Text::AgentHomeNeeded))
+            } else {
+                Ok(Vec::new())
             };
         }
         // Publish the scan under the same lock as connect/disconnect and key
@@ -206,7 +199,7 @@ impl DesktopRuntime {
             return Err(crate::Error::closing());
         }
         if self.instance.is_none() {
-            return Err("Another app instance owns the agent configurations".into());
+            return Err(Error::refused(Text::OtherInstance));
         }
         let agent = Agent::from_id(&agent_id)?;
         let (projector, session) = self.agent_projection(agent, connect, &options)?;
@@ -268,7 +261,7 @@ impl DesktopRuntime {
     pub(super) fn disconnect_all_agents_inner(&self) -> Result<Vec<AgentStatus>, Error> {
         let _guard = self.lock_agents()?;
         if self.instance.is_none() {
-            return Err("Another app instance owns the agent configurations".into());
+            return Err(Error::refused(Text::OtherInstance));
         }
         self.withdraw_agent_tokens()?;
         let projector = self.current_projector()?;

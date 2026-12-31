@@ -50,7 +50,8 @@ impl DesktopRuntime {
         let saved = self.settings.snapshot()?;
         let existing = saved.config.profiles.get(&profile.id).cloned();
         let resolved =
-            settings_config::resolve_profile(profile, verify.then(desktop_core::now_secs))?;
+            settings_config::resolve_profile(profile, verify.then(desktop_core::now_secs))
+                .map_err(Error::refused)?;
         let id = resolved.id;
         let mut candidate = settings_config::Profile {
             name: resolved.name,
@@ -78,8 +79,8 @@ impl DesktopRuntime {
             Some(key) => settings_config::validate_api_key(&key).map_err(Error::invalid_state)?,
             None if !profile_changed => stored_key
                 .map(str::to_owned)
-                .ok_or_else(|| Error::invalid_state("Enter an API key"))?,
-            None => return Err(Error::invalid_state("Enter an API key for this profile")),
+                .ok_or_else(|| Error::invalid_state(Text::ApiKeyMissing))?,
+            None => return Err(Error::invalid_state(Text::ProfileApiKeyMissing)),
         };
         let config = StartConfig {
             remote_url: candidate.remote_url.clone(),
@@ -95,7 +96,7 @@ impl DesktopRuntime {
                 Reverified::Kept => {
                     candidate.verified_at = Some(desktop_core::now_secs());
                     self.update_config(|settings| {
-                        settings.upsert(id.clone(), candidate)?;
+                        settings.upsert(id.clone(), candidate).map_err(Error::refused)?;
                         Ok(())
                     })?;
                     self.publish_profiles()?;
@@ -212,7 +213,9 @@ impl DesktopRuntime {
             }
         }
         let saved = self.update_config(|settings| {
-            settings.upsert(id.clone(), candidate)?;
+            settings
+                .upsert(id.clone(), candidate)
+                .map_err(Error::refused)?;
             settings.active_profile = id.clone();
             Ok(())
         });
@@ -242,15 +245,13 @@ impl DesktopRuntime {
         }
         let reconnect = self.restart_needed(&previous)?;
         if !self.settings.config()?.profiles.contains_key(&profile_id) {
-            return Err(Error::invalid_state("Confidential AI profile not found"));
+            return Err(Error::invalid_state(Text::ProfileGone));
         }
         // Protection restarts on the new profile, which could not start
         // without a credential: refuse before anything changes. The app opens
         // the profile's setup instead.
         if reconnect && self.load_profile_key(&profile_id)?.is_none() {
-            return Err(Error::invalid_state(
-                "This profile has no credential. Add one before switching to it while protection is on.",
-            ));
+            return Err(Error::invalid_state(Text::ProfileSwitchWithoutCredential));
         }
         if reconnect {
             self.pause_protection()?;
@@ -275,9 +276,7 @@ impl DesktopRuntime {
     pub async fn delete_profile(&self, profile_id: String) -> Result<AppState, Error> {
         let _operation = self.configuration_change()?;
         if self.manager.is_running()? {
-            return Err(Error::invalid_state(
-                "Stop protection before deleting a profile",
-            ));
+            return Err(Error::invalid_state(Text::ProfileDeletedWhileProtected));
         }
         let previous = self.state();
         let affects_active = previous.active_profile_id == profile_id;
@@ -286,7 +285,7 @@ impl DesktopRuntime {
             .config
             .profiles
             .get(&profile_id)
-            .ok_or_else(|| Error::invalid_state("Confidential AI profile not found"))?;
+            .ok_or_else(|| Error::invalid_state(Text::ProfileGone))?;
         self.retire_removed_key(
             &profile_id,
             removed.provider,
@@ -326,9 +325,7 @@ impl DesktopRuntime {
     pub async fn clear_api_key(&self) -> Result<AppState, Error> {
         let _operation = self.configuration_change()?;
         if self.manager.is_running()? {
-            return Err(Error::invalid_state(
-                "Stop protection before deleting a profile credential",
-            ));
+            return Err(Error::invalid_state(Text::CredentialDeletedWhileProtected));
         }
         let state = self.state();
         if state.active_profile_id.is_empty() {
@@ -379,7 +376,7 @@ impl DesktopRuntime {
         let _operation = self.configuration_change()?;
         let mut result = None;
         self.update_config(|settings| {
-            result = Some(backup.merge(settings)?);
+            result = Some(backup.merge(settings).map_err(Error::refused)?);
             Ok(())
         })?;
         let result = result.ok_or("The profile import did not run")?;

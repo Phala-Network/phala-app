@@ -48,6 +48,7 @@ test("no keys are taken until they are wanted, and keys another app has are name
   const { app, asked } = await start(() => false);
   expect(asked).toEqual([]);
   await app.keyboard.press("mod+,");
+  await app.press("text:Chat");
   await app.press("label:Ask from anywhere");
   await app.waitFor("text:/^Another app uses/");
   expect(asked).toEqual(["alt+shift+space"]);
@@ -57,6 +58,7 @@ test("no keys are taken until they are wanted, and keys another app has are name
 test("other keys can be chosen, and Linux says that the desktop decides", async () => {
   const { app, asked } = await start((keys) => keys === "ctrl+alt+j", "linux");
   await app.keyboard.press("mod+,");
+  await app.press("text:Chat");
   await app.press("label:Ask from anywhere");
   await app.waitFor("text:/^Your desktop did not give/");
   await app.press("label:/^Change the keys/");
@@ -108,7 +110,7 @@ test("closed while the reply is written, the chat goes on and is in the list wit
 test("beside a temporary chat it asks in a kept one, with the model chosen last", async () => {
   const { app } = await start();
   await app.press("label:/^Model/");
-  await app.press("label:Kimi K3.1 Pro, Best answers");
+  await app.press("label:Kimi K3.1 Pro, TEE, Best answers");
   await app.press("label:Start a temporary chat");
   await app.type("id:composer", "between us");
   await app.submit("id:composer");

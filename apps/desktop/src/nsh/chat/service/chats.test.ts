@@ -501,3 +501,33 @@ test("a chat is taken out of the bin, and while its answer is late or lost all e
     ["delete it", lost, true, true, "gone", ["deleted", "list", "list"]], ["delete all", lost, true, true, "gone", ["deleted", "deleted", "deleted"]],
   ]));
 });
+
+test("a chat that is asked for before the wrap for a new account key is here stays readable", async () => {
+  const chat = id(1);
+  const raw = randomBytes(32);
+  const keys = await Promise.all([1, 2].map((version) => holdKey(newAccountKey(), { vault: VAULT, version })));
+  const wraps = await Promise.all(keys.map((key) => wrapChatKey(key, chat, raw)));
+  const copy = memoryValues();
+  /** The chats as one of the two keys opens them. */
+  const withKey = (n: number, kept = copy) => vaultChats({
+    key: keys[n]!, copy: kept, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same },
+    service: {
+      send: () => Promise.reject(new Error("Nothing is sent here.")),
+      open: () => Promise.reject(new Error("Nothing is sent here.")),
+      ask: async <T>() => ({
+        cursor: n + 1, more: false, chats: [{ id: chat, deleted: false, wrapped_key: wraps[n], key_version: n + 1 }],
+        records: [{ id: chat, chat_id: chat, revision: 1, ciphertext: toBase64(utf8("head")) }],
+      }) as T,
+    },
+  });
+  expect((await withKey(0).heads())[0]?.data).toBe("head");
+  const chats = withKey(1);
+  // As the list of links does, which does not wait for the chats.
+  expect(toBase64((await chats.keyOf(chat))!)).toBe(toBase64(raw));
+  expect((await chats.heads())[0]?.data).toBe("head");
+  // And a chat that is read while the new wrap is being written.
+  let read = 0;
+  const late = withKey(1, { ...copy, getItem: async (at) => at === `chat/${chat}` && ++read === 1 ? JSON.stringify({ wrapped_key: wraps[0], key_version: 1 }) : copy.getItem(at) });
+  expect((await late.record(chat, chat))?.data).toBe("head");
+  expect(read).toBe(2);
+});

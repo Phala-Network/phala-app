@@ -11,7 +11,7 @@ const PROPS = "label|title|text|placeholder|description|accessibilityLabel|acces
 const PLACES = [
   // label="Add", title: "Add", text={`${count} chats`}
   new RegExp(`\\b(?:${PROPS})(?:=\\{?|: )(["\`])(.*?)\\1`, "g"),
-  /\b(?:notify|failure)\((["`])(.*?)\1/g,
+  /\b(?:notify|failure|AuthoredError)\((["`])(.*?)\1/g,
   // <Text>Add</Text>
   /<(\w+)\b[^<>]*>\s*([^<>{}]*?)\s*<\/\1>/g,
 ];
@@ -27,6 +27,6 @@ test("every text on a screen comes from the locale files", () => {
 });
 
 test("the check finds texts and leaves keys, states and names alone", () => {
-  assert.deepEqual(textsIn('<Button label="Add" /> <Text class="p-1">Saved here</Text> title: `${count} chats` notify("已保存")'), ["Add", "chats", "已保存", "Saved here"]);
+  assert.deepEqual(textsIn('<Button label="Add" /> <Text class="p-1">Saved here</Text> title: `${count} chats` notify("已保存") new AuthoredError("Not here")'), ["Add", "chats", "已保存", "Not here", "Saved here"]);
   assert.deepEqual(textsIn('label={t("common.add")} title: "common.add" text: "waiting" title: `${t("a")}\\n${long ? `${cut}…` : ""}` <Text>{t("a")}</Text> <Text>Phala</Text>'), []);
 });

@@ -33,6 +33,7 @@ export function mockAccounts(onBilling: () => void, signedIn = true): AccountSer
       payers: [
         { id: "personal/subscription", workspace: "Personal", funding: "subscription", plan: { name: "Pro", usedPercent: 38, resetsAt: new Date(Date.now() + 3 * DAY) } },
         { id: "personal/credits", workspace: "Personal", funding: "credits", balance: { amount: 12.4, currency: "USD" } },
+        { id: "studio/subscription", workspace: "Example studio", funding: "subscription", plan: { name: "Pro", usedPercent: 100, resetsAt: new Date(Date.now() + 3 * DAY) } },
         { id: "studio/credits", workspace: "Example studio", funding: "credits", balance: { amount: 86, currency: "USD" } },
       ],
     },
@@ -93,6 +94,8 @@ function seeded(values: KeyValues, prefix: string, now: number, chats: () => Con
   const add = (record: ChatRecord) => storage.write(record).catch((error) => { if (!(error instanceof RevisionConflict)) throw error; });
   const seed = async () => {
     if (await values.getItem(SEEDED + prefix)) return;
+    // A visit that ended while it wrote them left some, which cannot be written again.
+    for (const key of await values.keys()) if (key.startsWith(prefix)) await values.removeItem(key);
     const found = chats();
     if (found.length) {
       const { textSize } = PLAN;

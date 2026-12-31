@@ -8,6 +8,7 @@ use desktop_core::{
     client::CallError,
     contracts::{AccountBalance, ServiceProvider},
     protocol::rpc,
+    text::{Message, Text},
     ui_api::{self, blocking, Backend},
 };
 use keyring_core::CredentialStore;
@@ -70,13 +71,15 @@ pub(crate) async fn finish_login(client: &impl Backend, params: &Value) -> Resul
     let person = format!("{}-{}", credential.issuer, made.account_id);
     let used = blocking(move || {
         let used = if !made.active {
-            Err("This sign-in is no longer active. Sign in again.".to_owned())
+            Err(Text::AccountSignInEnded.into())
         } else if account != person {
-            Err("The sign-in is another person's.".to_owned())
+            Err("The sign-in is another person's.".into())
         } else if *CANCELLED.lock().unwrap_or_else(PoisonError::into_inner) == id {
             Ok(false)
         } else {
-            chat_host::keep_sign_in(account, payer, credential.clone()).map(|()| true)
+            chat_host::keep_sign_in(account, payer, credential.clone())
+                .map(|()| true)
+                .map_err(Message::from)
         };
         if used != Ok(true) {
             chat_host::give_up_key(credential)?;
@@ -123,7 +126,8 @@ pub(crate) async fn balance(
     params: &Value,
 ) -> Result<Option<AccountBalance>, CallError> {
     let payer: String = field(params, "payer")?;
-    let credential = blocking(move || Ok(chat_host::payer_credential(&payer))).await?;
+    let credential =
+        blocking(move || Ok::<_, Message>(chat_host::payer_credential(&payer))).await?;
     let Some(Credential { issuer, token }) = credential else {
         return Ok(None);
     };
@@ -136,7 +140,7 @@ pub(crate) async fn balance(
 /// with the next start, and its provider comes back the first time.
 pub(crate) async fn end_keys(client: &impl Backend) -> Result<Vec<ServiceProvider>, CallError> {
     let mut left = Vec::new();
-    for credential in blocking(|| Ok(chat_host::keys_to_end())).await? {
+    for credential in blocking(|| Ok::<_, Message>(chat_host::keys_to_end())).await? {
         let _keys = KEYS.read().await;
         let provider = provider(&credential.issuer);
         let ended = end_key(client, &credential).await;
@@ -231,7 +235,7 @@ mod tests {
                     None => Value::Null,
                 }),
                 Command::EndChatKey { .. } if self.refuses => {
-                    Err(CallError::Local("The provider is away.".to_owned()))
+                    Err(CallError::Local("The provider is away.".into()))
                 }
                 Command::EndChatKey { key, .. } => {
                     self.ended.lock().unwrap().push(key);

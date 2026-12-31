@@ -5,7 +5,6 @@ import { Button, Muted, Section } from "../ui";
 import { choose, confirmed } from "../ui/alert";
 import { sentences, t } from "./i18n";
 import { SettingRow } from "./SettingRow";
-import { CodeSettings } from "./RecoveryCode";
 import type { ChatSet, VaultStore } from "./vault-store";
 import { VaultError } from "./VaultError";
 
@@ -39,19 +38,19 @@ export function ChatSets(props: { vault: VaultStore; sets: readonly ChatSet[]; /
   );
 }
 
-export function VaultSettings(props: { vault: VaultStore; onSaveCode: () => void; onDeleted: () => void }) {
+/** The chats that the service keeps. */
+export function VaultSettings(props: { vault: VaultStore; onDeleted: () => void }) {
   const sets = () => {
     const state = props.vault.state();
     return state.state === "open" ? state.vaults : [];
   };
-  return <>
-    <CodeSettings vault={props.vault} onShow={props.onSaveCode} />
+  return (
     <View class="gap-2">
       <ChatSets vault={props.vault} sets={sets()} onDeleted={props.onDeleted} />
       <Muted text={t(sets().length ? "vault.others" : "vault.offline")} />
       <VaultError vault={props.vault} />
     </View>
-  </>;
+  );
 }
 
 /** Says once that somebody had asked to delete the chats that are open now. */

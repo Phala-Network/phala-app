@@ -2,11 +2,11 @@
 import { computed, resource, Scroll, signal, Text, token, View, type JSX } from "nsh";
 import type { RequestActivity } from "../../shared/contracts";
 import { api, state } from "../session";
-import { agentName, currency, formatAudioDuration, formatDay, formatMoney, formatTimestamp, hasMediaUsage, isRequestCancelled, outcomeOf, usageParts, usageTokens } from "./format";
-import { AgentMark, Detail, Icon, IconButton, icons, ModelMark, Sheet, StateLabel, TONE_TEXT, toneColor, Value, PressTarget } from "../ui";
+import { agentName, currency, formatAudioDuration, formatDay, formatTimestamp, hasMediaUsage, isRequestCancelled, outcomeOf, usageParts, usageTokens } from "./format";
+import { AgentMark, Detail, Hint, Icon, IconButton, icons, LIT, ModelMark, Sheet, StateLabel, TONE_TEXT, toneColor, Value, PressTarget } from "../ui";
 import { dayKey } from "./usage-data";
-import { displayName } from "./models";
-import { formatCount } from "../../shared/lib/intl";
+import { modelNames } from "./models";
+import { formatCost, formatCount } from "../../shared/lib/intl";
 import { useCopy } from "./use-copy";
 import { t } from "../i18n";
 
@@ -35,7 +35,7 @@ const COLUMNS = "grid grid-cols-[94px_minmax(126px,1fr)_1.4fr_114px_84px_94px] i
 const HEADING = "text-xs font-medium text-muted-foreground @max-[720px]/records:hidden";
 
 export function UsageList(props: { items: RequestActivity[]; onOpen: (activity: RequestActivity) => void }) {
-  const names = computed(() => new Map(state().catalog?.models.map((model) => [model.id, displayName(model)])));
+  const names = computed(() => modelNames(state().catalog?.models));
   function startsDay(index: number, at: number) {
     const previous = props.items[index - 1];
     return !previous || dayKey(new Date(at * 1_000)) !== dayKey(new Date(previous.at * 1_000));
@@ -46,7 +46,7 @@ export function UsageList(props: { items: RequestActivity[]; onOpen: (activity: 
         {(item, index) => (
           <View>
             <If when={startsDay(index(), item().at)} else={<View class="mx-2 h-px bg-border/50" />}>
-              <View class={`${COLUMNS} rounded-lg bg-muted/60 py-2 @max-[720px]/records:flex`} classList={{ "mt-3": index() > 0 }}>
+              <View class={`${COLUMNS} rounded-(--radius-item) bg-muted/60 py-2 @max-[720px]/records:flex`} classList={{ "mt-3": index() > 0 }}>
                 <Text class="text-xs font-semibold text-foreground">{formatDay(item().at * 1_000)}</Text>
                 <Text class={HEADING}>{t("common.agent")}</Text>
                 <Text class={HEADING}>{t("common.model")}</Text>
@@ -55,7 +55,7 @@ export function UsageList(props: { items: RequestActivity[]; onOpen: (activity: 
                 <Text class={`${HEADING} text-right`}>{t("common.cost")}</Text>
               </View>
             </If>
-            <UsageRow activity={item()} modelName={names().get(item().model ?? "")} onOpen={() => props.onOpen(item())} />
+            <UsageRow activity={item()} name={names()(item().model || item().path)} onOpen={() => props.onOpen(item())} />
           </View>
         )}
       </Each>
@@ -63,21 +63,21 @@ export function UsageList(props: { items: RequestActivity[]; onOpen: (activity: 
   );
 }
 
-function UsageRow(props: { activity: RequestActivity; modelName?: string; onOpen: () => void }): JSX.Element {
+function UsageRow(props: { activity: RequestActivity; name: string; onOpen: () => void }): JSX.Element {
   const client = () => agentName(props.activity.agent);
   const target = () => props.activity.model || props.activity.path;
   const outcome = () => outcomeOf(props.activity);
   const usage = computed(() => usageParts(props.activity));
-  const cost = () => props.activity.costUsd === undefined ? "—" : formatMoney(props.activity.costUsd);
+  const cost = () => props.activity.costUsd === undefined ? "—" : formatCost(props.activity.costUsd);
   const at = () => props.activity.at * 1_000;
   const summary = () => usage().map((part) => t("unit.figure", part)).join(", ");
   return (
     <PressTarget
       accessibilityLabel={t("receipt.view", { record: [client(), outcome().label, target(), summary(), cost(), formatTimestamp(at(), true)].filter(Boolean).join(", ") })}
       onPress={props.onOpen}
-      class="rounded-lg py-2.5 hover:bg-accent/60 active:bg-accent"
+      class={`rounded-(--radius-item) py-2.5 ${LIT}`}
     >
-      <View class={`${COLUMNS} gap-y-2 @max-[720px]/records:grid-cols-[1fr_1.3fr_112px] @max-[480px]/records:grid-cols-[1fr_auto] @max-[480px]/records:px-0 @max-[280px]/records:gap-x-1.5`}>
+      <View class={`${COLUMNS} gap-y-2 @max-[720px]/records:grid-cols-[1fr_1.3fr_112px] @max-[480px]/records:grid-cols-[1fr_auto] @max-[280px]/records:gap-x-1.5`}>
         <Text class="text-xs text-muted-foreground @max-[720px]/records:col-start-3 @max-[720px]/records:row-start-2 @max-[720px]/records:text-right @max-[480px]/records:col-start-2" style={{ fontVariant: ["tabular-nums"] }}>{formatTimestamp(at())}</Text>
         <View class="min-w-0 flex-row items-center gap-2">
           <AgentMark compact id={props.activity.agent} name={client()} />
@@ -87,7 +87,7 @@ function UsageRow(props: { activity: RequestActivity; modelName?: string; onOpen
           <If when={props.activity.model} else={<View class="size-6 items-center justify-center"><Icon source={icons.network} muted /></View>}>
             {(id) => <ModelMark id={id()} />}
           </If>
-          <Text class="min-w-0 flex-1 line-clamp-2 text-sm text-foreground" tooltip={target()}>{props.modelName || target()}</Text>
+          <Text class="min-w-0 flex-1 line-clamp-2 text-sm text-foreground" tooltip={<Hint label={target()} />}>{props.name}</Text>
         </View>
         <View class="min-w-0 flex-row items-center gap-1.5 @max-[720px]/records:justify-end">
           <If when={outcome().tone === "success"} else={
@@ -98,7 +98,7 @@ function UsageRow(props: { activity: RequestActivity; modelName?: string; onOpen
           </If>
         </View>
         <View class="min-w-0 items-end gap-0.5 @max-[720px]/records:items-start"
-          tooltip={usageRows(props.activity).map(([label, value]) => t("receipt.figure", { label, value })).join("\n")}>
+          tooltip={<Hint label={usageRows(props.activity).map(([label, value]) => t("receipt.figure", { label, value })).join("\n")} />}>
           <If when={!usage().length}><Text class="text-xs text-muted-foreground">—</Text></If>
           <Each of={usage()} key={(part) => part.unit}>
             {(part) => <Text class="text-sm text-foreground" style={{ fontVariant: ["tabular-nums"] }}>

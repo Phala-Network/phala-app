@@ -13,7 +13,7 @@ fn save_outcome(result: &watch::Receiver<AccountSaveResult>) -> AccountSaveResul
     let outcome = result.borrow();
     if matches!(*outcome, AccountSaveResult::Running) && result.has_changed().is_err() {
         return AccountSaveResult::Failed {
-            error: "Account: Save was interrupted. Check the saved profile before retrying.".into(),
+            error: Text::AccountSaveInterrupted.into(),
         };
     }
     outcome.clone()
@@ -23,7 +23,7 @@ impl DesktopRuntime {
     /// The sign-in in progress.
     async fn pending_login(&self) -> Result<MappedMutexGuard<'_, PendingLogin>, Error> {
         AsyncMutexGuard::try_map(self.account_login.lock().await, Option::as_mut)
-            .map_err(|_| "Account sign-in is no longer active.".into())
+            .map_err(|_| Error::refused(Text::AccountSignInEnded))
     }
 
     /// Gives up the sign-in in progress, and ends the key that was made for it.
@@ -56,18 +56,15 @@ impl DesktopRuntime {
         self: &Arc<Self>,
         profile: ConfidentialProfileInput,
     ) -> Result<desktop_core::account::LoginPresentation, Error> {
-        let mut slot = self.account_login.try_lock().map_err(|_| {
-            Error::account(
-                "Account: An account operation is in progress. Finish it before signing in again.",
-            )
-        })?;
+        let mut slot = self
+            .account_login
+            .try_lock()
+            .map_err(|_| Error::account(Text::AccountBusy))?;
         if slot
             .as_ref()
             .is_some_and(|pending| pending.is_active() && pending.profile_id() != profile.id)
         {
-            return Err(Error::account(
-                "Account: Another sign-in is open. Finish or cancel it in the other window.",
-            ));
+            return Err(Error::account(Text::AccountSignInOpen));
         }
         self.cancel_pending(&mut slot).await?;
         let pending = crate::account_login::begin(profile).await?;
@@ -104,7 +101,7 @@ impl DesktopRuntime {
             }
             if matches!(outcome, AccountSaveResult::Running) {
                 return Ok(AccountSaveResult::Failed {
-                    error: "Account: Another save is in progress. Wait for it to finish.".into(),
+                    error: Text::AccountSaveBusy.into(),
                 });
             }
         }
@@ -122,7 +119,7 @@ impl DesktopRuntime {
                     state: Box::new(state.into()),
                 },
                 Err(error) => AccountSaveResult::Failed {
-                    error: desktop_core::protocol::Error::from(error).message,
+                    error: Message::from(desktop_core::protocol::Error::from(error)).into(),
                 },
             };
             sender.send_replace(result);
@@ -138,9 +135,7 @@ impl DesktopRuntime {
         let (_, result) = operation
             .as_ref()
             .filter(|(id, _)| id == operation_id)
-            .ok_or(Error::account(
-                "Account: Save outcome is unavailable. Check the saved profile before retrying.",
-            ))?;
+            .ok_or(Error::account(Text::AccountSaveUnknown))?;
         Ok(save_outcome(result))
     }
 
@@ -155,7 +150,7 @@ impl DesktopRuntime {
         let mut slot = self.account_login.lock().await;
         let credential = slot
             .as_mut()
-            .ok_or("Account sign-in is no longer active.")?
+            .ok_or(Error::refused(Text::AccountSignInEnded))?
             .credential(
                 &id,
                 &profile,
@@ -191,8 +186,11 @@ impl DesktopRuntime {
         let mut slot = self.account_login.lock().await;
         let pending = slot
             .as_mut()
-            .ok_or("Account sign-in is no longer active.")?;
-        let details = pending.poll(&id).await?.ok_or("Finish signing in first.")?;
+            .ok_or(Error::refused(Text::AccountSignInEnded))?;
+        let details = pending
+            .poll(&id)
+            .await?
+            .ok_or(Error::refused(Text::AccountSignInUnfinished))?;
         let ProfileAuth::OAuth { account_id, .. } = details.auth else {
             return Err("The sign-in gave no account.".into());
         };
@@ -207,7 +205,7 @@ impl DesktopRuntime {
         // Signing out waits for it. RedPill ends a key by itself that nobody activates.
         let key = tokio::time::timeout(std::time::Duration::from_secs(10), made)
             .await
-            .map_err(|_| "The provider did not answer in time.")??
+            .map_err(|_| Error::refused(Text::AccountTimedOut))??
             .key;
         // From here on the chat has it, and ends it if it is of no use.
         *slot = None;
@@ -247,13 +245,13 @@ impl DesktopRuntime {
             .config
             .profiles
             .get(&profile_id)
-            .ok_or("Profile not found")?;
+            .ok_or(Error::refused(Text::ProfileGone))?;
         if !account_key(profile.provider, &profile.auth) {
             return Err("Connect RedPill to select a workspace".into());
         }
         let key = snapshot
             .profile_key(&profile_id)
-            .ok_or("This profile has no saved credential")?;
+            .ok_or(Error::refused(Text::ProfileSignedOut))?;
         crate::account_login::account_details(key).await
     }
 
@@ -278,7 +276,7 @@ impl DesktopRuntime {
                     .profile_views(&snapshot)
                     .into_iter()
                     .find(|profile| profile.id == profile_id)
-                    .ok_or("Profile not found")?;
+                    .ok_or(Error::refused(Text::ProfileGone))?;
                 let key = snapshot.profile_key(&profile_id);
                 let credential = profile.credential_ref.as_deref().unwrap_or_default();
                 if profile.auth.is_api_key() {
@@ -304,7 +302,7 @@ impl DesktopRuntime {
                     }
                     return result;
                 }
-                let key = key.ok_or("Connect the account to view its balance")?;
+                let key = key.ok_or(Error::refused(Text::ProfileSignedOut))?;
                 self.balances
                     .get(
                         format!("profile:{profile_id}:{credential}"),

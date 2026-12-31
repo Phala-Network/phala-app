@@ -2,15 +2,15 @@ import { platform as device } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import { mainWindow } from "./main-window";
 import { SETTINGS_WINDOW } from "./settings-window";
-import { AuthoredError } from "../shared/lib/error-message";
+import { ServiceError } from "../shared/lib/error-message";
 let PapHost: typeof import("pap-host").PapHost;
 import { createDesktopApi, type Backend, type UiPlatform, type UiTransport } from "../shared/backends/create-api";
 import { UNAVAILABLE_STATE } from "../shared/contracts";
-import type { DownloadEvent, UiEvent, UiEventPayloads } from "../shared/contracts";
+import type { DownloadEvent, TextCode, UiEvent, UiEventPayloads } from "../shared/contracts";
 
 async function invoke<T>(method: string, params: object = {}): Promise<T> {
-  const reply: { result: T } | { error: { message: string } } = JSON.parse(await PapHost.call(method, JSON.stringify(params)));
-  if ("error" in reply) throw new AuthoredError(reply.error.message);
+  const reply: { result: T } | { error: { message: string; messageCode?: TextCode } } = JSON.parse(await PapHost.call(method, JSON.stringify(params)));
+  if ("error" in reply) throw new ServiceError(reply.error.message, reply.error.messageCode);
   return reply.result;
 }
 

@@ -73,7 +73,7 @@ pub fn read_api_key(input: impl std::io::Read) -> Result<String, String> {
         return Err("Credential input exceeds limit".into());
     }
     let key = String::from_utf8(bytes).map_err(|_| "Credential must be UTF-8")?;
-    desktop_core::config::validate_api_key(&key)
+    desktop_core::config::validate_api_key(&key).map_err(String::from)
 }
 
 /// Pretty JSON on stdout, the form the ACI commands print.

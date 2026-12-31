@@ -7,7 +7,7 @@ import { returnPath } from "../shared/lib/return-path";
 import { unavailableState } from "../shared/lib/protection";
 import { notify } from "./ui/Notifications";
 import { formatUsageSearch, type UsageFilters } from "./pages/usage-search";
-import { errorText, serviceText, t } from "./i18n";
+import { errorText, t } from "./i18n";
 import { deviceChoice } from "./device-choice";
 import { bringForward, type Place } from "./settings-window";
 
@@ -20,7 +20,15 @@ export const pages: readonly Page[] = appPages;
 /** The page to open with beside Chat, empty until one was chosen. Who uses only the proxy is not sent to a new chat each time. */
 export const lastPage = deviceChoice("page", ["", "chat", "overview", "agents", "usage", "models", "settings"]);
 /** The part of the settings to open them with, where they have parts. */
-export const settingsPane = deviceChoice("settings-pane", ["general", "chat", "connections", "advanced"]);
+const settingsPanes = ["general", "account", "chat", "data", "connections", "advanced"] as const;
+export type SettingsPane = typeof settingsPanes[number];
+export const settingsPane = deviceChoice("settings-pane", settingsPanes);
+/** In a narrow window, whether the list of the parts is there in place of the open one. */
+export const settingsListed = signal(false);
+export function openPane(name: SettingsPane) {
+  settingsPane.set(name);
+  settingsListed.set(false);
+}
 /** Whether the sidebar shows the pages of Protection. At first the chats have the room. */
 export const protectionPages = deviceChoice("protection-pages", ["hidden", "shown"]);
 /** Where the user was. The entry calls it before the app is mounted. */
@@ -307,7 +315,7 @@ export function initialize() {
     end = session?.onEnded((message) => {
       connectionStatus.set("signIn");
       disconnect();
-      notify(serviceText(message), "neutral");
+      notify(message, "neutral");
     });
     await connect();
   }

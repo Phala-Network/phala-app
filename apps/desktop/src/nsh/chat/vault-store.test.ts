@@ -98,7 +98,7 @@ const SECOND = "01941a00-0000-7000-8000-000000000002";
 
 /** A device that keeps what is written, and a service whose answers the test gives one by one. */
 async function byHand() {
-  const keyOf = (vault: string) => holdKey(newAccountKey(), { vault, version: 1 });
+  const keyOf = (vault: string, version = 1) => holdKey(newAccountKey(), { vault, version });
   let kept: AccountKey | undefined = await keyOf(FIRST);
   const opened: string[] = [];
   /** What the user says when asked about the loss, and what was kept at each question. */
@@ -147,8 +147,8 @@ async function byHand() {
   return {
     store, leave, until, next, list, opened, asked, answers, questions, otherTab, vault: vaultNow,
     /** Returns how to write the same key once more. */
-    async write(vault: string) {
-      const key = await keyOf(vault);
+    async write(vault: string, version?: number) {
+      const key = await keyOf(vault, version);
       const again = () => { kept = key; };
       again();
       return again;
@@ -238,6 +238,7 @@ test("the key to a copy is replaced by that of other chats only when the user sa
   const unlock = async (answer: "replace" | "read" | undefined) => {
     answers.push(answer);
     const done = store.unlockWithCode(code);
+    (await next("/v1/vaults"))(200, others);
     (await next("/v1/vault"))(200, { id: SECOND });
     await done;
   };
@@ -271,6 +272,89 @@ test("the key to a copy is replaced by that of other chats only when the user sa
   expect([store.state().state, vault(), questions.slice(5)]).toEqual(["locked", THIRD, [FIRST, THIRD]]);
   await unlock("replace");
   expect([store.state().state, vault(), questions.slice(7)]).toEqual(["open", SECOND, [THIRD]]);
+  end();
+});
+
+test("a device whose key was replaced knows it, and when if the service says so", async () => {
+  const { store, next, until, end } = await byHand();
+  const wrap = { id: SECOND, kind: "recovery", wrapped: "{}", removal_verifier: "" };
+  const listed = (key_version: number, day: object) =>
+    ({ more: false, vaults: [{ id: FIRST, created_on: "2026-12-01", used_on: "2026-12-31", key_version, wraps: [{ ...wrap, ...day }] }] });
+  const told = [];
+  for (const [version, day] of [[1, {}], [2, {}], [2, { created_at: "2027-01-01T03:00:00Z" }]] as const) {
+    (await next("/v1/vaults"))(200, listed(version, day));
+    (await next("/v1/vault"))(403, LOCKED);
+    await until(() => store.state().state === "locked");
+    const state = store.state();
+    told.push(state.state === "locked" && state.replaced && (state.replaced.at ?? "no time"));
+    store.retry();
+  }
+  expect(told).toEqual([undefined, "no time", Date.UTC(2027, 0, 1, 3)]);
+  end();
+});
+
+/** The list once the first vault has its second key. */
+const REPLACED = { more: false, vaults: [{ id: FIRST, created_on: "2026-12-01", used_on: "2026-12-31", key_version: 2, wraps: [] }] };
+
+test("a tab opens by itself with the key that another tab made, and asks for no code if it comes at once", async () => {
+  for (const isLate of [false, true]) {
+    const { store, next, write, until, opened, end } = await byHand();
+    (await next("/v1/vaults"))(200, REPLACED);
+    (await next("/v1/vault"))(403, LOCKED);
+    if (isLate) await until(() => store.state().state === "locked");
+    else await pause();
+    expect(store.state().state).toBe(isLate ? "locked" : "checking");
+    await write(FIRST, 2);
+    (await next("/v1/vaults"))(200, REPLACED);
+    (await next("/v1/vault"))(200, { id: FIRST });
+    await until(() => store.state().state === "open");
+    expect(opened).toEqual([FIRST]);
+    end();
+  }
+});
+
+const CHANGES = "/v1/changes?after=0&summaries=true";
+const NO_CHANGES = { cursor: 0, more: false, chats: [], records: [] };
+
+test("when a new code was made is told once the service gives it, and nothing waits for it", async () => {
+  const { store, next, list, until, end } = await byHand();
+  const madeAt = () => {
+    const state = store.state();
+    return state.state === "open" ? state.vaults[0]?.codeMadeAt : undefined;
+  };
+  (await next("/v1/vaults"))(200, list(FIRST));
+  (await next("/v1/vault"))(200, { id: FIRST });
+  await until(() => store.state().state === "open");
+  store.replaceCode();
+  const saved = store.codeSaved();
+  (await next(CHANGES))(200, NO_CHANGES);
+  (await next("/v1/keys/2"))(200, {});
+  await saved;
+  expect([store.busy(), store.wayBack(), madeAt()]).toEqual([false, "code", undefined]);
+  const wraps = [{ id: SECOND, kind: "recovery", wrapped: "{}", removal_verifier: "", created_at: "2027-01-01T03:00:00Z" }];
+  (await next("/v1/vaults"))(200, { ...REPLACED, vaults: [{ ...REPLACED.vaults[0], wraps }] });
+  await until(() => madeAt() === Date.UTC(2027, 0, 1, 3));
+  end();
+});
+
+test("a new code whose answer was lost is asked for after another try, as one that was made", async () => {
+  const { store, next, list, until, end } = await byHand();
+  (await next("/v1/vaults"))(200, list(FIRST));
+  (await next("/v1/vault"))(200, { id: FIRST });
+  await until(() => store.state().state === "open");
+  store.replaceCode();
+  void store.codeSaved();
+  (await next(CHANGES))(200, NO_CHANGES);
+  (await next("/v1/keys/2"))(500, { error: { kind: "internal", message: "Lost." } });
+  await until(() => store.error() === "failed");
+  void store.codeSaved();
+  (await next(CHANGES))(200, NO_CHANGES);
+  (await next("/v1/keys/2"))(403, LOCKED);
+  (await next("/v1/vaults"))(200, REPLACED);
+  (await next("/v1/vault"))(403, LOCKED);
+  await until(() => store.state().state === "locked");
+  expect(store.state()).toMatchObject({ replaced: {} });
+  await until(() => !store.busy());
   end();
 });
 

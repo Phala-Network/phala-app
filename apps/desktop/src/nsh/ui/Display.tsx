@@ -29,10 +29,10 @@ export function StateLabel(props: { tone: Tone; text: string }): JSX.Element {
   );
 }
 
-/** The original outline `Badge` beside a name, such as "Uncensored". */
+/** A mark beside a name, such as "Uncensored". Its ground is see-through, so that it stands out on a lit row too. */
 export function Badge(props: { text: string; tone?: Tone }): JSX.Element {
   return (
-    <View class="h-5 shrink-0 flex-row items-center rounded-(--radius-tag) bg-accent px-2">
+    <View class="h-5 shrink-0 flex-row items-center rounded-(--radius-tag) bg-foreground/10 px-2">
       <Text class={`text-xs font-medium ${props.tone ? TONE_TEXT[props.tone] : "text-foreground"}`}>{props.text}</Text>
     </View>
   );

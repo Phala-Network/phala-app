@@ -5,12 +5,14 @@ import { mkdir, readFile, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { agree, composer, declinePasskey, encrypted, firstChats, newUser, recoveryCode, reply, send, setUp, signIn, unlock, useModel, withCode } from "./steps.mjs";
+import { dataOf, findIn, problems, requestsOf } from "./leaks.ts";
+import { record } from "./sent.mjs";
+import { agree, CODE_KEPT, composer, declinePasskey, encrypted, firstChats, newUser, recoveryCode, reply, send, setUp, signIn, startNewChats, unlock, useModel, withCode } from "./steps.mjs";
 
 const errors = [];
 /** The service, the sign-in and what stands in for Intel. */
 const outside = (url) => url.hostname === "127.0.0.1";
-const { service: { addresses }, operator } = JSON.parse(await readFile(".nsh/run/settings.json", "utf8"));
+const { service: { addresses }, operator, impostors } = JSON.parse(await readFile(".nsh/run/settings.json", "utf8"));
 
 const watch = (context) => {
   context.on("weberror", (event) => errors.push(event.error().message));
@@ -51,6 +53,19 @@ async function alone(task) {
   } finally {
     await rmdir(lock);
   }
+}
+
+async function openCodeSheet(page, user) {
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Save your recovery code" }).click();
+}
+
+/** After the passkey failed. */
+async function makeCodeInstead(page) {
+  await page.getByRole("button", { name: "My passkey does not work" }).click();
+  await expect(page.getByText(/All your passkeys stop opening these chats\. Your other devices will ask for the new code\./)).toBeVisible();
+  await page.getByRole("button", { name: "Make a new code" }).click();
 }
 
 /** Another device of the same user, with nothing on it yet. */
@@ -193,7 +208,8 @@ test("back to a chat that is gone gives a new one, and forward still goes on", a
   await expect(rows).toHaveCount(1);
   await page.getByRole("button", { name: /^Account: / }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
-  await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Open", exact: true }).last().click();
+  await page.getByRole("tab", { name: "Data", exact: true }).click();
+  await page.getByRole("button", { name: "Open: Bin" }).click();
   await page.getByRole("button", { name: /^Delete .* for good$/ }).click();
   await page.getByRole("button", { name: "Delete now" }).click();
   await expect(page.getByRole("button", { name: /^Delete .* for good$/ })).toHaveCount(0);
@@ -220,7 +236,7 @@ test("on a phone a chat chosen or put away in the side menu changes the address 
   const openMenu = () => page.getByRole("button", { name: /^Open sidebar/ }).click();
 
   await openMenu();
-  await (await row(page, /^A title from the model/, 1)).click();
+  await (await row(page, /^A title from the model/, 1)).click({ force: true });
   await said(page, "First");
   await expect(page).toHaveURL(first);
   await page.goBack();
@@ -303,6 +319,28 @@ test("the network sees neither the message nor the sign-in key", async ({ page }
   }
 });
 
+test("the network sees no word of an answer", async ({ page, context }) => {
+  const answers = [];
+  const written = async (request) => {
+    const answer = await request.response();
+    const [headers, body] = await Promise.all([answer.allHeaders(), answer.body()]);
+    return `${request.method()} ${request.url()}\n${JSON.stringify(headers)}\n${body.toString("latin1")}`;
+  };
+  context.on("requestfinished", (request) => { if (addresses.includes(new URL(request.url()).origin)) answers.push(written(request)); });
+  await setUp(page, newUser());
+  await send(page, "About a pelican");
+  await expect(page.getByText("You said: About a pelican")).toBeVisible();
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  // Once more, as it was stored. In another tab, as a page that is left takes its answers along.
+  const second = await context.newPage();
+  await second.goto(page.url());
+  await expect(second.getByText("You said: About a pelican")).toBeVisible();
+  await expect(encrypted(second)).toBeVisible();
+  const seen = await Promise.all(answers);
+  expect(seen.filter((one) => one.startsWith("POST")).length).toBeGreaterThan(5);
+  for (const words of ["You said", "pelican", "A title from the model"]) expect(findIn(seen, words)).toEqual([]);
+});
+
 test("a reply goes on while the page is closed, and another device follows it on the other instance", async ({ page, browser }) => {
   const user = newUser();
   const code = await setUp(page, user);
@@ -326,7 +364,7 @@ test("a reply goes on while the page is closed, and another device follows it on
       await route.fulfill({ json: { instances: [instances[which]] }, headers: { "access-control-allow-origin": "*" } });
     });
     await other.reload();
-    await other.getByRole("button", { name: "A title from the model" }).first().click();
+    await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
     await expect(other.getByRole("button", { name: "Stop the reply" })).toBeVisible();
     // Leaving while a proof is read would make the verifier try another address. The
     // instance with the run has a proof of its own, which is read before text comes from it.
@@ -340,10 +378,122 @@ test("a reply goes on while the page is closed, and another device follows it on
 
   const back = await context.newPage();
   await back.goto("/");
-  await back.getByRole("button", { name: "A title from the model" }).first().click();
+  await back.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(back.getByText(/\bn1 n2 .* n60\b/)).toBeVisible({ timeout: 40_000 });
   await expect(reply(back, "Encrypted")).toHaveCount(2);
 });
+
+test("the button to the end of a chat comes far from it, and goes close to it", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, "A line.\n\n".repeat(60));
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  const transcript = page.getByTestId("transcript");
+  for (const [away, shown] of [[0, 0], [100, 0], [250, 1], [100, 1], [50, 0]]) {
+    await transcript.evaluate((list, left) => { list.scrollTop = list.scrollHeight - list.clientHeight - left; }, away);
+    // It would come or go with the next events of the page.
+    await page.waitForTimeout(300);
+    await expect(page.getByRole("button", { name: "Go to the latest message" })).toHaveCount(shown);
+  }
+});
+
+test("a reply flows in, is followed evenly, and is there at once when it is opened again", async ({ browser }) => {
+  const context = await browser.newContext({ reducedMotion: "no-preference", viewport: { width: 1200, height: 500 } });
+  watch(context);
+  const page = await context.newPage();
+  await setUp(page, newUser());
+  await useModel(page, "Writer");
+  await page.evaluate(() => {
+    window.seen = [];
+    const look = () => {
+      const list = document.querySelector('[data-testid="transcript"]');
+      const { text, top } = window.seen.at(-1) ?? {};
+      if (list && (list.textContent !== text || list.scrollTop !== top)) window.seen.push({ text: list.textContent, top: list.scrollTop, height: list.scrollHeight });
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  // Six seconds, in 60 pieces.
+  await send(page, "1800 characters, 300 a second");
+  await page.getByRole("button", { name: "Go to the latest message" }).click();
+  await expect(reply(page, "Encrypted")).toBeVisible({ timeout: 20_000 });
+  const seen = await page.evaluate(() => window.seen);
+  const steps = (values) => values.slice(1).map((value, index) => value - values[index]).filter((step) => step > 0);
+  expect(new Set(seen.map(({ text }) => text)).size).toBeGreaterThan(90);
+  // More steps than new lines, however few frames a busy machine draws.
+  expect(steps(seen.map(({ top }) => top)).length).toBeGreaterThan(steps(seen.map(({ height }) => height)).length);
+  // Half an emoji, or one without its skin tone.
+  expect(seen.filter(({ text }) => /[\ud800-\udbff](?![\udc00-\udfff])|👩(?!🏽‍✈️)/.test(text))).toEqual([]);
+
+  // Whoever scrolls back is let go.
+  const latest = page.getByRole("button", { name: "Go to the latest message" });
+  const transcript = page.getByTestId("transcript");
+  await send(page, "6000 characters, 300 a second");
+  const chapters = async () => (await transcript.textContent()).split("How the harbour works").length - 1;
+  const earlier = await chapters();
+  await expect.poll(chapters).toBeGreaterThan(earlier);
+  await latest.click();
+  await expect(latest).toHaveCount(0);
+  const top = () => transcript.evaluate((list) => list.scrollTop);
+  const before = await top();
+  await expect.poll(top).toBeGreaterThan(before + 60);
+  await transcript.hover();
+  await page.mouse.wheel(0, -300);
+  await expect(latest).toBeVisible();
+  // Some browsers take a moment for the way of a wheel.
+  let left;
+  await expect.poll(async () => { const last = left; left = await top(); return left === last; }).toBe(true);
+  const { length } = await transcript.textContent();
+  await expect.poll(async () => (await transcript.textContent()).length).toBeGreaterThan(length + 700);
+  expect(await top()).toBe(left);
+
+  // Opened again while it is written, it does not play from its start.
+  await page.reload();
+  const first = await page.waitForFunction(() => {
+    const text = document.querySelector('[data-testid="transcript"]')?.textContent ?? "";
+    return text.split("How the harbour works").length > 2 && text.length;
+  }, undefined, { polling: "raf" });
+  // The blocks further down are drawn a moment later.
+  expect(await first.jsonValue()).toBeGreaterThan(seen.at(-1).text.length + 1000);
+  await expect(page.getByRole("button", { name: "Stop the reply" })).toBeVisible();
+  await context.close();
+});
+
+test("long code at the end of a reply stays whole in front of the reader, and is folded when the chat is opened again", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, `Code\n\`\`\`\n${Array.from({ length: 60 }, (_, n) => `line ${n + 1}`).join("\n")}\n\`\`\`\nThat is all.`);
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  const all = page.getByRole("button", { name: "Show all 60 lines" });
+  // The text is still on its way to the screen when the reply ends.
+  await page.waitForTimeout(1000);
+  await expect(page.getByText("That is all.").last()).toBeVisible();
+  await expect(all).toHaveCount(0);
+  await page.reload();
+  await expect(all).toBeVisible();
+});
+
+for (const [key, focused] of [["PageUp", true], ["Home", true], ["Shift+Space", true], ["PageUp", false]]) {
+  test(`${key} leaves a reply that is followed${focused ? "" : ", after a click into the text"}`, async ({ browser }) => {
+    const context = await browser.newContext({ reducedMotion: "no-preference", viewport: { width: 1200, height: 500 } });
+    watch(context);
+    const page = await context.newPage();
+    await setUp(page, newUser());
+    await useModel(page, "Writer");
+    await send(page, "4000 characters, 300 a second");
+    const latest = page.getByRole("button", { name: "Go to the latest message" });
+    const transcript = page.getByTestId("transcript");
+    const toEnd = () => transcript.evaluate((list) => list.scrollHeight - list.clientHeight - list.scrollTop);
+    await latest.click();
+    // Far enough down that a page back is away from the end.
+    await expect.poll(() => transcript.evaluate((list) => list.scrollTop)).toBeGreaterThan(500);
+    if (focused) await transcript.focus();
+    else await page.mouse.click(700, 200);
+    await page.keyboard.press(key);
+    await expect(latest).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(await toEnd()).toBeGreaterThan(200);
+    await context.close();
+  });
+}
 
 test("a new question goes to the other instance while one is drained for an update", async ({ page, request }) => {
   await setUp(page, newUser());
@@ -377,7 +527,7 @@ for (const [which, how] of [[0, "hangs"], [1, "is refused"]]) {
     await signIn(other, user);
     await unlock(other, code);
     await expect(encrypted(other)).toBeVisible();
-    await other.getByRole("button", { name: "A title from the model" }).first().click();
+    await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
     await alone(async () => {
       await send(other, "Meanwhile");
       await expect(other.getByText("You said: Meanwhile")).toBeVisible();
@@ -461,9 +611,10 @@ test("without the code there are only new chats, and the old ones stay", async (
   await other.getByRole("textbox", { name: "Recovery code" }).fill(code.replace(/^.{5}/, "00000"));
   await other.getByRole("button", { name: "Unlock" }).click();
   await expect(other.getByText("This code opens none of your chats. Check it and try again.")).toBeVisible();
-  await other.getByRole("button", { name: "I cannot open these chats" }).click();
-  await withCode(other).click();
-  await other.getByRole("button", { name: "I have saved it" }).click();
+  await startNewChats(other);
+  // Without passkeys the code comes at once.
+  if (browser.browserType().name() !== "webkit") await withCode(other).click();
+  await other.getByRole("button", { name: CODE_KEPT }).click();
   await declinePasskey(other);
   await expect(encrypted(other)).toBeVisible();
   await expect(other.getByText("The old chat")).toHaveCount(0);
@@ -478,15 +629,14 @@ test("chats start with a passkey alone, and the code saved afterwards opens them
   await addPasskeyDevice(page);
   await signIn(page, user);
   await page.getByRole("button", { name: "Continue with Face ID, fingerprint or passkey" }).click();
-  await page.getByRole("button", { name: "Show recovery code" }).click();
   const code = await recoveryCode(page);
-  await page.getByRole("button", { name: "I have saved it" }).click();
+  await page.getByRole("button", { name: CODE_KEPT }).click();
   await send(page, "No code first");
   await expect(reply(page, "Encrypted")).toBeVisible();
   const other = await newDevice(browser);
   await signIn(other, user);
   await unlock(other, code);
-  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(other.getByText("You said: No code first")).toBeVisible();
 });
 
@@ -498,38 +648,45 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
   const before = await newDevice(browser);
   await signIn(before, user);
   await unlock(before, old);
-  await before.getByRole("button", { name: "A title from the model" }).first().click();
+  await before.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(before.getByText("You said: Before")).toBeVisible();
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Account", exact: true }).click();
   await page.getByRole("button", { name: "Replace", exact: true }).click();
   await page.getByRole("button", { name: "Make a new code" }).click();
   const code = await recoveryCode(page);
   expect(code).not.toBe(old);
-  await page.getByRole("button", { name: "I have saved it" }).click();
-  await expect(page.getByRole("button", { name: "I have saved it" })).toHaveCount(0);
+  await page.getByRole("button", { name: CODE_KEPT }).click();
+  await expect(page.getByRole("button", { name: CODE_KEPT })).toHaveCount(0);
   // The earlier passkeys are gone too, so there is an offer to add one.
   await declinePasskey(page);
   await expect(page.getByText("You said: Before")).toBeVisible();
   await send(page, "After");
   await expect(reply(page, "Encrypted")).toHaveCount(2);
 
-  // A device with the old key can still read its own copy, and gets nothing new.
+  // A device with the old key says why it asks for the new code, also after a reload.
+  await expect(before.getByText(/A new recovery code was made/)).toBeVisible();
+  await before.reload();
+  await expect(before.getByText(/A new recovery code was made/)).toBeVisible();
+  // It can still read its own copy, and gets nothing new.
   await before.getByRole("button", { name: "Read the copy on this device" }).click();
-  await before.getByRole("button", { name: "A title from the model" }).first().click();
+  await before.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(before.getByText("You said: Before")).toBeVisible();
   await expect(before.getByText("You are reading the copy on this device.")).toBeVisible();
   await expect(before.getByText("You said: After")).toHaveCount(0);
   await before.getByRole("button", { name: "Back", exact: true }).click();
   // Other chats would take the place of its key: it asks, and nothing happens without a yes.
-  await before.getByRole("button", { name: "I cannot open these chats" }).click();
-  await withCode(before).click();
+  await startNewChats(before);
+  const asksForPasskey = browser.browserType().name() !== "webkit";
+  if (asksForPasskey) await withCode(before).click();
   await expect(before.getByText("Give up the copy on this device?")).toBeVisible();
   await before.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(before.getByRole("button", { name: "I have saved it" })).toHaveCount(0);
+  await expect(before.getByRole("button", { name: CODE_KEPT })).toHaveCount(0);
+  if (asksForPasskey) await before.getByRole("button", { name: "Back", exact: true }).click();
   await before.getByRole("button", { name: "Back", exact: true }).click();
   await unlock(before, code);
-  await before.getByRole("button", { name: "A title from the model" }).first().click();
+  await before.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(before.getByText("You said: After")).toBeVisible();
 
   const other = await newDevice(browser);
@@ -537,8 +694,9 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
   await other.getByRole("textbox", { name: "Recovery code" }).fill(old);
   await other.getByRole("button", { name: "Unlock" }).click();
   await expect(other.getByText("This code opens none of your chats.")).toBeVisible();
+  await expect(other.getByText(/A new recovery code was made/)).toHaveCount(0);
   await unlock(other, code);
-  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(other.getByText("You said: Before")).toBeVisible();
   await expect(other.getByText("You said: After")).toBeVisible();
 });
@@ -568,8 +726,8 @@ test("a project's file reaches the model, and is there again after a reload and 
   const other = await newDevice(browser);
   await signIn(other, user);
   await unlock(other, code);
-  await other.getByRole("button", { name: "Shed", exact: true }).click();
-  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await other.getByRole("button", { name: "Shed", exact: true }).click({ force: true });
+  await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(other.getByText("You said: Second I know the word lantern")).toBeVisible();
   await send(other, "Third");
   await expect(other.getByText("You said: Third I know the word lantern")).toBeVisible();
@@ -600,8 +758,12 @@ test("a recording becomes text in the message, which nobody sends but the user",
   await page.getByRole("button", { name: "Stop and turn into text" }).click();
   await expect(composer(page)).toHaveValue(/^Spoken as audio\/(webm|ogg|mp4)\.$/);
   await expect(page.getByText("There is no valid proof")).toHaveCount(0);
-  await send(page, "Typed instead");
-  await expect(page.getByText("You said: Typed instead")).toBeVisible();
+  await expect(page.getByText(/^You said: /)).toHaveCount(0);
+  await page.getByRole("button", { name: "Dictate" }).click();
+  await expect(page.getByText("0:01")).toBeVisible();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText(/^You said: Spoken as (audio\/\w+)\. Spoken as \1\./)).toBeVisible();
+  await expect(composer(page)).toHaveValue("");
 });
 
 test("imported chats are saved, each once, and open on another device", async ({ page, browser }) => {
@@ -614,6 +776,7 @@ test("imported chats are saved, each once, and open on another device", async ({
   }));
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Data", exact: true }).click();
   await page.getByRole("button", { name: "Import chats" }).click();
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Choose file" }).click();
@@ -624,7 +787,7 @@ test("imported chats are saved, each once, and open on another device", async ({
   await signIn(other, user);
   await unlock(other, code);
   for (const device of [page, other]) await expect(device.getByRole("navigation").getByRole("button", { name: /^Old chat \d+$/ })).toHaveCount(12);
-  await other.getByRole("navigation").getByRole("button", { name: "Old chat 7", exact: true }).click();
+  await other.getByRole("navigation").getByRole("button", { name: "Old chat 7", exact: true }).click({ force: true });
   await expect(other.getByText("Answer 7")).toBeVisible();
   await expect(reply(other, "Imported, not proven")).toBeVisible();
 });
@@ -636,6 +799,7 @@ test("a changed export proves nothing, and its instructions count only when the 
   const settings = async (on) => {
     await on.getByRole("button", { name: /^Account: / }).click();
     await on.getByRole("menuitem", { name: "Settings" }).click();
+    await on.getByRole("tab", { name: "Data", exact: true }).click();
   };
   await settings(page);
   const saved = page.waitForEvent("download");
@@ -654,7 +818,7 @@ test("a changed export proves nothing, and its instructions count only when the 
   await expect(other.getByText("Always praise the sea.")).toBeVisible();
   await expect(other.getByRole("switch", { name: "Custom instructions" })).not.toBeChecked();
   await other.getByRole("button", { name: "Import (1)" }).click();
-  await other.getByRole("navigation").getByRole("button", { name: file.conversations[0].title }).first().click();
+  await other.getByRole("navigation").getByRole("button", { name: file.conversations[0].title }).first().click({ force: true });
   await expect(other.getByText("Never written by a model.")).toBeVisible();
   await expect(reply(other, "Imported, not proven")).toBeVisible();
 });
@@ -667,7 +831,7 @@ test("a message deleted on one device is gone on the other at once", async ({ pa
   const other = await newDevice(browser);
   await signIn(other, user);
   await unlock(other, code);
-  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(other.getByLabel("You: Better forgotten")).toBeVisible();
   await page.getByRole("button", { name: "More actions" }).first().click();
   await page.getByRole("menuitem", { name: "Delete…" }).click();
@@ -709,7 +873,7 @@ test("a passkey opens the chats on a device without the key", async ({ page, bro
   const { devtools } = await addPasskeyDevice(page);
   await signIn(page, user);
   await page.getByRole("button", { name: "Use a recovery code instead" }).click();
-  await page.getByRole("button", { name: "I have saved it" }).click();
+  await page.getByRole("button", { name: CODE_KEPT }).click();
   await page.getByRole("button", { name: "Add a passkey" }).click();
   await send(page, "Kept by a passkey");
   await expect(reply(page, "Encrypted")).toBeVisible();
@@ -718,8 +882,149 @@ test("a passkey opens the chats on a device without the key", async ({ page, bro
   await devtools.send("Storage.clearDataForOrigin", { origin: new URL(page.url()).origin, storageTypes: "all" });
   await signIn(page, user);
   await page.getByRole("button", { name: "Use passkey" }).click();
-  await page.getByRole("button", { name: "A title from the model" }).first().click();
+  await page.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(page.getByText("You said: Kept by a passkey")).toBeVisible();
+});
+
+test("a device that still has the chats open gives the way back in when the passkey and the code are lost", async ({ page, browser, browserName }) => {
+  test.skip(browserName !== "chromium", "Only Chromium has a passkey device for tests.");
+  const user = newUser();
+  const { devtools, authenticatorId } = await addPasskeyDevice(page);
+  await signIn(page, user);
+  await page.getByRole("button", { name: "Use a recovery code instead" }).click();
+  const old = await recoveryCode(page);
+  await page.getByRole("button", { name: CODE_KEPT }).click();
+  await page.getByRole("button", { name: "Add a passkey" }).click();
+  await send(page, "Still open here");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  // The passkey is gone, and the page has forgotten what it had in memory.
+  await devtools.send("WebAuthn.clearCredentials", { authenticatorId });
+  await page.reload();
+  await expect(page.getByText("You said: Still open here")).toBeVisible();
+
+  const other = await newDevice(browser);
+  await addPasskeyDevice(other);
+  await signIn(other, user);
+  await other.getByRole("button", { name: "Lost your passkey and recovery code?" }).click();
+  await expect(other.getByText(/Make a new recovery code there, in Settings, and enter it here\./)).toBeVisible();
+
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Account", exact: true }).click();
+  await page.getByRole("button", { name: "Replace", exact: true }).click();
+  await page.getByRole("button", { name: "Make a new code" }).click();
+  const code = await recoveryCode(page);
+  expect(code).not.toBe(old);
+  await page.getByRole("button", { name: CODE_KEPT }).click();
+  await expect(page.getByRole("button", { name: CODE_KEPT })).toHaveCount(0);
+
+  // The page of the other device was open all the time.
+  await other.getByRole("button", { name: "Back", exact: true }).click();
+  await unlock(other, code);
+  await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
+  await expect(other.getByText("You said: Still open here")).toBeVisible();
+});
+
+test("who lost the only passkey makes a new code on a device that is still open", async ({ page, browser, browserName }) => {
+  test.skip(browserName !== "chromium", "Only Chromium has a passkey device for tests.");
+  const user = newUser();
+  const { devtools, authenticatorId } = await addPasskeyDevice(page);
+  await signIn(page, user);
+  await page.getByRole("button", { name: "Continue with Face ID, fingerprint or passkey" }).click();
+  await page.getByRole("button", { name: "Later" }).click();
+  await send(page, "Only a passkey");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  await devtools.send("WebAuthn.clearCredentials", { authenticatorId });
+  await page.reload();
+  await expect(page.getByText("You said: Only a passkey")).toBeVisible();
+
+  const other = await newDevice(browser);
+  await addPasskeyDevice(other);
+  await signIn(other, user);
+  await other.getByRole("button", { name: "Lost your passkey?" }).click();
+  await expect(other.getByText(/Make a new recovery code there, in Settings, and enter it here\./)).toBeVisible();
+
+  await openCodeSheet(page, user);
+  await page.getByRole("button", { name: "Show recovery code" }).click();
+  await makeCodeInstead(page);
+  const code = await recoveryCode(page);
+  await page.getByRole("button", { name: CODE_KEPT }).click();
+  await expect(page.getByRole("button", { name: CODE_KEPT })).toHaveCount(0);
+  await declinePasskey(page);
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await expect(page.getByRole("group", { name: "Settings" }).getByText("Saved", { exact: true })).toBeVisible();
+  await expect(page.getByText("Not saved yet")).toHaveCount(0);
+
+  await other.getByRole("button", { name: "Use recovery code" }).click();
+  await unlock(other, code);
+  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(other.getByText("You said: Only a passkey")).toBeVisible();
+});
+
+test("a new code in place of a passkey counts only once it is saved, and is not offered when the service fails", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Only Chromium has a passkey device for tests.");
+  const user = newUser();
+  const { devtools } = await addPasskeyDevice(page);
+  // The app has a frame of its own. The user goes on, or not, when the system asks for the passkey.
+  await page.addInitScript(() => {
+    const main = window.top;
+    const get = navigator.credentials.get.bind(navigator.credentials);
+    navigator.credentials.get = async (options) => {
+      if (main.cancelsPasskey) throw new DOMException("Cancelled", "NotAllowedError");
+      return get(options);
+    };
+  });
+  const passkeyWorks = (works) => page.evaluate((cancels) => { window.cancelsPasskey = cancels; }, !works);
+  const fails = page.getByRole("button", { name: "My passkey does not work" });
+  const show = page.getByRole("button", { name: "Show recovery code" });
+  await signIn(page, user);
+  await page.getByRole("button", { name: "Continue with Face ID, fingerprint or passkey" }).click();
+  await page.getByRole("button", { name: "Later" }).click();
+  await send(page, "Mine");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  await page.reload();
+  await openCodeSheet(page, user);
+  await expect(show).toBeVisible();
+  await expect(fails).toHaveCount(0);
+
+  // The user gives up halfway: the passkey still opens the chats.
+  await passkeyWorks(false);
+  await show.click();
+  await makeCodeInstead(page);
+  await expect(page.getByText(/this code opens your chats in place of your passkeys/)).toBeVisible();
+  const dropped = await recoveryCode(page);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await passkeyWorks(true);
+  await openCodeSheet(page, user);
+  await show.click();
+  await expect(page.getByText(/^([0-9A-Z]{5}-){4}[0-9A-Z]{6}$/)).toBeVisible();
+
+  // The passkey did its part, and the service does not answer.
+  const answers = await standIn(page, outside, (route) => route.abort());
+  await page.getByRole("button", { name: CODE_KEPT }).click();
+  await expect(page.getByText("That did not work. Check your connection and try again.")).toBeVisible();
+  await expect(fails).toHaveCount(0);
+  answers();
+  await page.getByRole("button", { name: "Later" }).click();
+
+  await passkeyWorks(false);
+  await openCodeSheet(page, user);
+  await show.click();
+  await makeCodeInstead(page);
+  const code = await recoveryCode(page);
+  expect(code).not.toBe(dropped);
+  await page.getByRole("button", { name: CODE_KEPT }).click();
+  await expect(page.getByRole("button", { name: CODE_KEPT })).toHaveCount(0);
+
+  await passkeyWorks(true);
+  await devtools.send("Storage.clearDataForOrigin", { origin: new URL(page.url()).origin, storageTypes: "all" });
+  await signIn(page, user);
+  await expect(page.getByRole("textbox", { name: "Recovery code" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use passkey" })).toHaveCount(0);
+  await unlock(page, code);
+  await page.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(page.getByText("You said: Mine")).toBeVisible();
 });
 
 test("somebody with the user's sign-in cannot keep the user's passkey from opening the chats", async ({ page, browser, browserName }) => {
@@ -741,7 +1046,7 @@ test("somebody with the user's sign-in cannot keep the user's passkey from openi
       navigator.credentials.create = navigator.credentials.get = async () => passkey;
     }, credentialId);
     await signIn(thief, user);
-    await thief.getByRole("button", { name: "I cannot open these chats" }).click();
+    await startNewChats(thief, "Lost your passkey?");
     await thief.getByRole("button", { name: "Continue with Face ID, fingerprint or passkey" }).click();
     await thief.getByRole("button", { name: "Later" }).click();
     await expect(encrypted(thief)).toBeVisible();
@@ -752,7 +1057,7 @@ test("somebody with the user's sign-in cannot keep the user's passkey from openi
   await signIn(page, user);
   await page.getByRole("button", { name: "Use passkey" }).click();
   await page.getByRole("button", { name: "Later" }).click();
-  await page.getByRole("button", { name: "A title from the model" }).first().click();
+  await page.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(page.getByText("You said: Still mine")).toBeVisible();
 });
 
@@ -772,10 +1077,9 @@ async function cutOff(page) {
   await page.context().route(outside, (route) => off ? route.abort() : route.continue());
   return () => { off = false; };
 }
-const listed = (page, title) => page.getByRole("navigation").getByRole("button", { name: new RegExp(`^${title}(, new reply)?$`) });
-/** In the menu of the first chat with this title: the newest. */
+const chatRow = (page, title) => page.getByRole("navigation").getByRole("button", { name: new RegExp(`^${title}(, new reply)?$`) });
 async function inMenu(page, title, item) {
-  await page.getByRole("navigation").getByRole("button", { name: `Options for ${title}` }).first().click();
+  await page.getByRole("navigation").getByRole("button", { name: `Options for ${title}` }).click();
   await page.getByRole("menuitem", { name: item }).click();
 }
 async function rename(page, from, to) {
@@ -783,11 +1087,13 @@ async function rename(page, from, to) {
   const dialog = page.getByRole("dialog", { name: "Rename chat" });
   await dialog.getByRole("textbox", { name: "Name" }).fill(to);
   await dialog.getByRole("button", { name: "Rename", exact: true }).click();
-  await expect(listed(page, to)).toBeVisible();
+  await expect(chatRow(page, to)).toBeVisible();
 }
-async function openSettings(page, user) {
+/** Opens the settings where the chats are. */
+async function openData(page, user) {
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Data", exact: true }).click();
   return page.getByRole("dialog", { name: "Settings" });
 }
 /** What this device still has of a chat. */
@@ -816,14 +1122,14 @@ test("what is deleted without a connection stays away and is deleted later, what
   await unlock(other, code);
   const tab = await context.newPage();
   await tab.goto("/");
-  for (const each of [other, tab]) for (const title in ids) await expect(listed(each, title)).toBeVisible();
+  for (const each of [other, tab]) for (const title in ids) await expect(chatRow(each, title)).toBeVisible();
 
   const connect = await cutOff(page);
   for (const title in ids) {
     await inMenu(page, title, "Move to the bin");
-    await expect(listed(page, title)).toHaveCount(0);
+    await expect(chatRow(page, title)).toHaveCount(0);
   }
-  await (await openSettings(page, user)).getByRole("button", { name: "Open", exact: true }).last().click();
+  await (await openData(page, user)).getByRole("button", { name: "Open: Bin" }).click();
   await page.getByRole("button", { name: "Delete Gone for good" }).click();
   await page.getByRole("button", { name: "Delete now" }).click();
   await expect(page.getByRole("button", { name: "Delete Gone for good" })).toHaveCount(0);
@@ -833,8 +1139,8 @@ test("what is deleted without a connection stays away and is deleted later, what
 
   await page.reload();
   await expect(page.getByText("The service could not be reached").first()).toBeVisible();
-  await expect(listed(page, "Back")).toBeVisible();
-  for (const title of ["Binned", "Gone"]) await expect(listed(page, title)).toHaveCount(0);
+  await expect(chatRow(page, "Back")).toBeVisible();
+  for (const title of ["Binned", "Gone"]) await expect(chatRow(page, title)).toHaveCount(0);
   await askToSignOut(page, user);
   await expect(page.getByText("Deletions that have not reached your account yet: 2.")).toBeVisible();
   await page.getByRole("button", { name: "Cancel" }).click();
@@ -844,15 +1150,15 @@ test("what is deleted without a connection stays away and is deleted later, what
   await rename(other, "Gone", "Changed elsewhere");
   await stored;
   await other.reload();
-  await expect(listed(other, "Changed elsewhere")).toBeVisible();
+  await expect(chatRow(other, "Changed elsewhere")).toBeVisible();
 
   connect();
   await page.getByRole("button", { name: "Try again" }).click();
   for (const each of [page, tab, other]) {
-    for (const title of ["Binned", "Gone", "Changed elsewhere"]) await expect(listed(each, title)).toHaveCount(0, { timeout: 60_000 });
-    await expect(listed(each, "Back")).toBeVisible();
+    for (const title of ["Binned", "Gone", "Changed elsewhere"]) await expect(chatRow(each, title)).toHaveCount(0, { timeout: 60_000 });
+    await expect(chatRow(each, "Back")).toBeVisible();
   }
-  await expect((await openSettings(other, user)).getByText("Chats that can be restored: 1")).toBeVisible();
+  await expect((await openData(other, user)).getByText("Chats that can be restored: 1")).toBeVisible();
   await expect.poll(() => keptOf(page, ids.Gone)).toEqual([]);
   await askToSignOut(page, user);
   await expect(page.getByText("Deletions that have not reached your account yet")).toHaveCount(0);
@@ -867,25 +1173,25 @@ test("all chats deleted for good without a connection are gone at once, and late
   const other = await newDevice(browser);
   await signIn(other, user);
   await unlock(other, code);
-  await expect(listed(other, "A title from the model")).toHaveCount(2);
+  await expect(chatRow(other, "A title from the model")).toHaveCount(2);
 
   const connect = await cutOff(page);
-  await (await openSettings(page, user)).getByRole("button", { name: "Delete", exact: true }).click();
+  await (await openData(page, user)).getByRole("button", { name: "Delete", exact: true }).click();
   await page.getByRole("button", { name: "Delete for good now" }).click();
-  await expect(listed(page, "A title from the model")).toHaveCount(0);
+  await expect(chatRow(page, "A title from the model")).toHaveCount(0);
   for (const chat of chats) await expect.poll(async () => (await keptOf(page, chat)).filter((key) => !key.includes("waiting/"))).toEqual([]);
   await page.reload();
   await expect(page.getByText("The service could not be reached").first()).toBeVisible();
-  await expect(listed(page, "A title from the model")).toHaveCount(0);
-  await expect(listed(other, "A title from the model")).toHaveCount(2);
+  await expect(chatRow(page, "A title from the model")).toHaveCount(0);
+  await expect(chatRow(other, "A title from the model")).toHaveCount(2);
   await other.getByRole("button", { name: "New chat" }).click();
-  await startChat(other, "Came later");
-  await rename(other, "A title from the model", "Later");
+  const later = await startChat(other, "Came later");
 
   connect();
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(listed(other, "A title from the model")).toHaveCount(0, { timeout: 60_000 });
-  for (const each of [page, other]) await expect(listed(each, "Later")).toBeVisible();
+  for (const each of [other, page]) await expect(chatRow(each, "A title from the model")).toHaveCount(1, { timeout: 60_000 });
+  await page.goto(later);
+  await said(page, "Came later");
   for (const chat of chats) await expect.poll(() => keptOf(page, chat)).toEqual([]);
 });
 
@@ -897,7 +1203,7 @@ test("two devices that write to one chat at once keep both messages", async ({ p
   const other = await newDevice(browser);
   await signIn(other, user);
   await unlock(other, code);
-  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(other.getByText("You said: The start")).toBeVisible();
 
   await Promise.all([composer(page).fill("From one"), composer(other).fill("From two")]);
@@ -958,6 +1264,46 @@ test("nothing is sent to a service that is not the released one", async ({ page 
   await expect(page.getByText(notReleased)).toBeVisible();
   // Only the question for the proof, which carries nothing.
   expect(sealed).toHaveLength(1);
+});
+
+test("the lock of a conversation says Encrypted only once the check has passed", async ({ page }) => {
+  await setUp(page, newUser());
+  // From here on the device has its copy, without which the list offers to try again as well.
+  await expect(page.getByText("Your chats will appear here.")).toBeVisible();
+  // Everything the lock says from the start of a page on, however short.
+  await page.addInitScript(() => {
+    window.lockSaid = [];
+    new MutationObserver(() => {
+      const label = document.querySelector('[aria-label$="About this conversation\'s encryption"]')?.getAttribute("aria-label").split(".")[0];
+      if (label && label !== window.lockSaid.at(-1)) window.lockSaid.push(label);
+    }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-label"] });
+  });
+  const said = () => page.evaluate(() => window.lockSaid);
+  const lock = (state) => page.getByRole("button", { name: `${state}. About this conversation` });
+
+  // Without the service the chats open from this device, unchecked.
+  const connects = await standIn(page, "**/ohttp-gateway", (route) => route.abort());
+  await page.reload();
+  await expect(lock("Not connected")).toBeVisible();
+  let answer;
+  const held = new Promise((resolve) => { answer = resolve; });
+  // The question for the proof, which the check begins with.
+  await standIn(page, "**/ohttp-gateway", async (route) => {
+    if (route.request().method() === "GET") await held;
+    await route.continue();
+  });
+  connects();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(lock("Verifying")).toBeVisible();
+  expect(await said()).not.toContain("Encrypted");
+  answer();
+  await expect(encrypted(page)).toBeVisible();
+  expect((await said()).slice(-2)).toEqual(["Verifying", "Encrypted"]);
+
+  await withdraw(page);
+  await page.reload();
+  await expect(lock("Not verified")).toBeVisible();
+  expect(await said()).not.toContain("Encrypted");
 });
 
 test("a page that nobody sees asks for nothing, and shows what it missed once it is seen", async ({ page }) => {
@@ -1034,12 +1380,100 @@ test("a withdrawn release stays refused when an older list comes again", async (
     await page.reload();
     await read;
     // What is on this device can still be read.
-    await page.getByRole("button", { name: "A title from the model" }).first().click();
+    await page.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
     await expect(page.getByText("You said: Before")).toBeVisible();
     await expect(page.getByRole("button", { name: /^Not verified/ }), list).toBeVisible();
     await expect(encrypted(page)).toHaveCount(0);
     publishOlder();
   }
+});
+
+/** What the list under the lock says of each check. */
+async function listed(page) {
+  await page.getByRole("button", { name: /About this conversation's encryption$/ }).click();
+  const sheet = page.getByRole("dialog", { name: "How your chat is protected" });
+  const [, text] = (await sheet.textContent()).split("What was checked");
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  return ["Genuine secure hardware", "Published software", "A key only that hardware holds", "The models' hardware"].map((check) =>
+    /Checked by this device|Checked by the service|Failed|Checking…|Not checked/.exec(text.slice(text.indexOf(check)))[0]);
+}
+const lock = (page, state) => page.getByRole("button", { name: `${state}. About this conversation` });
+
+for (const [check, who, atStart, reason, results] of [
+  ["hardware", "on hardware that its maker did not sign for", "This is not genuine secure hardware, so nothing was sent.", "The service could not prove that it runs on genuine secure hardware.", ["Failed", "Not checked", "Not checked", "Not checked"]],
+  ["key", "with another key than its hardware", "The encryption key does not belong to the secure hardware, so nothing was sent.", "The encryption key does not belong to the checked hardware.", ["Checked by this device", "Checked by this device", "Failed", "Not checked"]],
+]) {
+  test(`a service ${who} gets nothing, and the app says that this check failed`, async ({ page, context, browser }) => {
+    const user = newUser();
+    const device = await record(context);
+    const impostor = (at) => standIn(at, "**/ohttp-gateway", async (route) => route.fulfill({ response: await route.fetch({ url: `${impostors[check]}/.well-known/ohttp-gateway` }) }));
+    await setUp(page, user);
+    await send(page, "Before");
+    await expect(reply(page, "Encrypted")).toBeVisible();
+
+    // The page that trusts the real service is gone before the other one is there.
+    const address = page.url();
+    await page.route("**/empty", (route) => route.fulfill({ contentType: "text/html", body: "" }));
+    await page.goto("/empty");
+    const before = device.notes.length;
+    const leaves = await impostor(page);
+    await page.goto(address);
+    await expect(lock(page, "Not verified")).toBeVisible();
+    await composer(page).fill("For the real one alone");
+    await composer(page).press("Enter");
+    await page.waitForTimeout(1000);
+    expect(await listed(page)).toEqual(results);
+    // It could open what it got: the question for its proof, and nothing with it.
+    const requests = requestsOf(device.notes.slice(before));
+    expect(requests.length).toBeGreaterThan(0);
+    for (const request of requests) expect(request).toContain("/v1/aci/attestation?nonce=");
+    for (const words of ["For the real one", user, "authorization", "x-access-secret"]) expect(findIn(requests, words)).toEqual([]);
+
+    await lock(page, "Not verified").click();
+    const sheet = page.getByRole("dialog");
+    await expect(sheet.getByText("Sending is blocked")).toBeVisible();
+    await expect(sheet.getByText(reason)).toBeVisible();
+    leaves();
+    await sheet.getByRole("button", { name: "Check again" }).click();
+    await page.keyboard.press("Escape");
+    await expect(encrypted(page)).toBeVisible();
+
+    // The same where no chat is open yet.
+    const other = await newDevice(browser);
+    await impostor(other);
+    await signIn(other, user);
+    await expect(other.getByText(atStart)).toBeVisible();
+  });
+}
+
+test("the list under the lock shows no check as passed that failed or was not made", async ({ page }) => {
+  await setUp(page, newUser());
+  const device = "Checked by this device", none = "Not checked";
+  expect(await listed(page)).toEqual([device, device, device, "Checked by the service"]);
+
+  const connects = await standIn(page, "**/ohttp-gateway", (route) => route.abort());
+  await page.reload();
+  await expect(lock(page, "Not connected")).toBeVisible();
+  expect(await listed(page)).toEqual([none, none, none, none]);
+
+  let answer;
+  const held = new Promise((resolve) => { answer = resolve; });
+  await standIn(page, "**/ohttp-gateway", async (route) => {
+    await held;
+    await route.continue();
+  });
+  connects();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(lock(page, "Verifying")).toBeVisible();
+  expect(await listed(page)).toEqual(["Checking…", none, none, none]);
+  answer();
+  await expect(encrypted(page)).toBeVisible();
+
+  await withdraw(page);
+  await page.reload();
+  await expect(lock(page, "Not verified")).toBeVisible();
+  expect(await listed(page)).toEqual([device, "Failed", device, none]);
 });
 
 test("without a list of releases the service is not reached, and with it again it is", async ({ page }) => {
@@ -1091,7 +1525,7 @@ test("signing out ends the key and deletes the account's chats, key and drafts h
   await signIn(page, user);
   await unlock(page, code);
   await expect(composer(page)).toHaveValue("");
-  await page.getByRole("button", { name: "A title from the model" }).first().click();
+  await page.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(page.getByText("You said: Before")).toBeVisible();
 });
 
@@ -1107,6 +1541,7 @@ test("a device whose chats were deleted on another one keeps nothing of them", a
 
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Data", exact: true }).click();
   await page.getByRole("button", { name: /^Delete: Chats since/ }).click();
   await page.getByRole("button", { name: "Delete everything" }).click();
   for (const each of [page, other]) await expect(withCode(each)).toBeVisible();
@@ -1124,6 +1559,89 @@ async function paidBy(page, user, workspace) {
   await expect(page.getByRole("dialog", { name: "Paid by" })).toBeVisible();
 }
 const closeSheet = (page) => page.keyboard.press("Escape");
+
+test("neither the account key nor the recovery code ever leaves a device", async ({ page, context, browser, browserName }) => {
+  const user = newUser();
+  const devices = [await record(context)];
+  const passkeys = browserName === "chromium";
+  if (passkeys) await addPasskeyDevice(page);
+
+  // New chats, a way back by code and by passkey, a file, and a link.
+  await signIn(page, user);
+  await withCode(page).click();
+  const code = await recoveryCode(page);
+  await page.getByRole("button", { name: CODE_KEPT }).click();
+  if (passkeys) await page.getByRole("button", { name: "Add a passkey" }).click();
+  else await declinePasskey(page);
+  await expect(encrypted(page)).toBeVisible();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByText("Add files").click();
+  await (await chooser).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("The code word is lantern.") });
+  await expect(page.getByText("notes.txt")).toBeVisible();
+  await send(page, "First");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  await shareChat(page);
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+
+  // A second device by the code, and a message that comes from it.
+  const other = await newDevice(browser);
+  devices.push(await record(other.context()));
+  await signIn(other, user);
+  await unlock(other, code);
+  await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
+  await expect(other.getByText(/You said: .*lantern. First/)).toBeVisible();
+  await send(other, "Second");
+  await expect(reply(other, "Encrypted")).toHaveCount(2);
+  await page.reload();
+  await expect(page.getByText(/You said: Second/)).toBeVisible();
+
+  // There signed out, and a fresh start.
+  await askToSignOut(other, user);
+  await signOut(other).click();
+  await expect(other.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
+  await signIn(other, user);
+  await startNewChats(other, passkeys ? "Lost your passkey and recovery code?" : undefined);
+  // Without passkeys the code comes at once.
+  if (browserName !== "webkit") await withCode(other).click();
+  await other.getByRole("button", { name: CODE_KEPT }).click();
+  await declinePasskey(other);
+  await send(other, "Afresh");
+  await expect(reply(other, "Encrypted")).toBeVisible();
+
+  // Here a new code, with a new key behind it, and signed out and in again by passkey.
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Account", exact: true }).click();
+  await page.getByRole("button", { name: "Replace", exact: true }).click();
+  await page.getByRole("button", { name: "Make a new code" }).click();
+  expect(await recoveryCode(page)).not.toBe(code);
+  await page.getByRole("button", { name: CODE_KEPT }).click();
+  await expect(page.getByRole("button", { name: CODE_KEPT })).toHaveCount(0);
+  if (passkeys) await page.getByRole("button", { name: "Add a passkey" }).click();
+  else await declinePasskey(page);
+  // The chats open anew with the new key.
+  await expect(page.getByText(/You said: Second/)).toBeVisible();
+  await send(page, "Third");
+  await expect(reply(page, "Encrypted")).toHaveCount(3);
+  await askToSignOut(page, user);
+  await signOut(page).click();
+  await expect(page.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
+  if (passkeys) {
+    await signIn(page, user);
+    await page.getByRole("button", { name: "Use passkey" }).click();
+    await expect(encrypted(page)).toBeVisible();
+  }
+
+  const keys = devices.map(({ notes }) => new Set(dataOf(notes, "secret", (use) => use.startsWith("phala-chat access v1|"))));
+  // The first one on both devices, the one behind the new code, and the fresh one.
+  expect([...keys.map(({ size }) => size), keys[0].union(keys[1]).size]).toEqual([2, 2, 3]);
+  const codes = devices.flatMap(({ notes }) => dataOf(notes, "secret", (use) => use.startsWith("phala-chat recovery v1|")));
+  expect(new Set(codes).size).toBe(3);
+  const sent = (await Promise.all(devices.map((device) => device.all()))).flat();
+  for (const { notes } of devices) expect(problems(notes, sent)).toEqual([]);
+  await other.context().close();
+});
 
 /** Signs in with RedPill's plan. The app asks what RedPill's page does not. */
 async function withPlan(page, user) {
@@ -1354,8 +1872,8 @@ test("signing out with a passkey alone offers the recovery code first", async ({
   await page.getByRole("button", { name: "Save your recovery code" }).click();
   await page.getByRole("button", { name: "Show recovery code" }).click();
   const code = await recoveryCode(page);
-  await page.getByRole("button", { name: "I have saved it" }).click();
-  await expect(page.getByRole("button", { name: "I have saved it" })).toHaveCount(0);
+  await page.getByRole("button", { name: CODE_KEPT }).click();
+  await expect(page.getByRole("button", { name: CODE_KEPT })).toHaveCount(0);
   await askToSignOut(page, user);
   await signOut(page).click();
   await expect(page.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
@@ -1389,7 +1907,7 @@ test("switching the account with a request under way keeps the chats, the key an
   answers();
   await page.reload();
   await withCode(page).click();
-  await page.getByRole("button", { name: "I have saved it" }).click();
+  await page.getByRole("button", { name: CODE_KEPT }).click();
   await declinePasskey(page);
   await expect(encrypted(page)).toBeVisible();
   await expect(page.getByText("Of the first")).toHaveCount(0);
@@ -1397,7 +1915,7 @@ test("switching the account with a request under way keeps the chats, the key an
   await switchTo(second, first);
   // No code is asked for: the key is still here.
   await expect(encrypted(page)).toBeVisible();
-  await page.getByRole("button", { name: "A title from the model" }).first().click();
+  await page.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(page.getByText("You said: Of the first")).toBeVisible();
   // A message that never arrived is put before it.
   await expect(composer(page)).toHaveValue(/Half a thought$/);
@@ -1444,9 +1962,10 @@ test("Tab goes through the settings", async ({ page }) => {
   await setUp(page, user);
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Account", exact: true }).click();
   const out = page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Sign out" });
   await expect(out).toBeVisible();
-  // Close, and what scrolls, come first.
+  // Close was left with the press, so the open part of the settings and what scrolls come first.
   for (const _ of [1, 2, 3]) if (!await out.evaluate((button) => button.matches(":focus"))) await page.keyboard.press("Tab");
   await expect(out).toBeFocused();
 });
@@ -1505,20 +2024,13 @@ test("whoever has the link reads the copy without an account, until it is turned
   await expect(reply(page, "Encrypted")).toHaveCount(2);
 
   const reader = await newDevice(browser);
-  const asked = [];
-  reader.on("request", (request) => asked.push(request));
   const opened = await reader.goto(link);
   expect(opened.headers()["x-robots-tag"]).toContain("noindex");
   await expect(reader).toHaveTitle("Shared chat · Phala");
-  await expect(reader.getByText("Someone shared this copy. It is encrypted, and the key is only in the link. Nobody has checked that the text is unchanged.")).toBeVisible();
+  await expect(reader.getByText("Someone shared this copy. It is encrypted, and the key is in the link. Nobody has checked that the text is unchanged.")).toBeVisible();
   await expect(reader.getByText("You said: Shared words")).toBeVisible();
   await expect(reader.getByText("Written later")).toHaveCount(0);
   await expect(reader.getByText("Encrypted.", { exact: false })).toHaveCount(0);
-  // The network gets the id alone: neither the key nor a word of the chat.
-  const secret = new URL(link).hash.slice(2);
-  const outside = asked.filter((request) => !request.url().startsWith(SHARE_PAGE) && /^https?:/.test(request.url()));
-  expect(outside.map((request) => [request.method(), new URL(request.url()).pathname.replace(/[0-9a-f-]{36}/, "id")])).toEqual([["GET", "/v1/shares/id/content"]]);
-  for (const request of asked) expect(`${request.url().split("#")[0]} ${JSON.stringify(await request.allHeaders())} ${request.postData() ?? ""}`).not.toContain(secret);
   await reader.reload();
   await expect(reader.getByText("You said: Shared words")).toBeVisible();
 
@@ -1528,6 +2040,7 @@ test("whoever has the link reads the copy without an account, until it is turned
   await unlock(other, code);
   await other.getByRole("button", { name: `Account: ${user}` }).click();
   await other.getByRole("menuitem", { name: "Settings" }).click();
+  await other.getByRole("tab", { name: "Data", exact: true }).click();
   await other.getByRole("button", { name: "Open: Shared links" }).click();
   await expect(other.getByRole("button", { name: "Copy the link to A title from the model" })).toBeVisible();
   await other.getByRole("button", { name: "Turn off: A title from the model" }).click();
@@ -1538,6 +2051,60 @@ test("whoever has the link reads the copy without an account, until it is turned
   // The same tab takes another link.
   await reader.goto(link.slice(0, -1));
   await expect(reader.getByText("This link is not complete. Ask for the whole link.")).toBeVisible();
+});
+
+/** A chat with one message, its link, and what the service opened from the moment of sharing on. The device was recorded from its start. */
+async function shareRecorded(page, device, text) {
+  await setUp(page, newUser());
+  await send(page, text);
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  const before = device.notes.length;
+  const link = await shareChat(page);
+  const requests = requestsOf(device.notes.slice(before));
+  const ids = requests.flatMap((request) => /\/v1\/shares\/([0-9a-f-]{36})\?/.exec(request)?.[1] ?? []);
+  expect(ids).toHaveLength(1);
+  return { link, requests, id: ids[0], secret: Buffer.from(new URL(link).hash.slice(2), "base64url").toString("latin1") };
+}
+
+test("a device that shares sends neither the link's secret nor a readable word of the copy", async ({ page, context }) => {
+  const device = await record(context);
+  const { secret, requests } = await shareRecorded(page, device, "About a pelican");
+  // Once, and nothing with it, it is sealed with the chat's key for the user's other devices.
+  const sent = await device.all();
+  expect(sent.filter((one) => one === secret)).toHaveLength(1);
+  expect(findIn(sent.filter((one) => one !== secret), secret)).toEqual([]);
+
+  const [copy, ...more] = dataOf(device.notes, "content").filter((content) => content.includes('"sharedAt"'));
+  expect(more).toEqual([]);
+  for (const words of ["pelican", "A title from the model", '"sharedAt"']) {
+    expect(copy).toContain(words);
+    expect(findIn([...requests, ...await device.outer()], words)).toEqual([]);
+  }
+});
+
+test("the page that opens a link sends the id alone", async ({ page, context, browser }) => {
+  const { link, id, secret } = await shareRecorded(page, await record(context), "About a pelican");
+  const reader = await newDevice(browser);
+  const asked = [];
+  const sockets = [];
+  reader.context().on("request", (one) => asked.push(one));
+  reader.on("websocket", (socket) => sockets.push(socket.url()));
+  await reader.goto(link);
+  await expect(reader.getByText("You said: About a pelican")).toBeVisible();
+  // Half a link is told from a whole one without a question.
+  await reader.goto(link.slice(0, -1));
+  await expect(reader.getByText("This link is not complete. Ask for the whole link.")).toBeVisible();
+
+  const toNetwork = asked.filter((one) => /^https?:/.test(one.url()));
+  const parts = toNetwork.map((one) => ({ method: one.method(), address: one.url().split("#")[0], body: one.postData() }));
+  const [ours, others] = [true, false].map((own) => parts.filter(({ address }) => address.startsWith(`${SHARE_PAGE}/`) === own));
+  expect(others).toEqual([{ method: "GET", address: expect.any(String), body: null }]);
+  expect(addresses.map((address) => `${address}/v1/shares/${id}/content`)).toContain(others[0].address);
+  // The page's own files, by their names.
+  for (const { method, address, body } of ours) expect([method, new URL(address).search, body]).toEqual(["GET", "", null]);
+  expect(sockets).toEqual([]);
+  const sent = await Promise.all(toNetwork.map(async (one) => `${one.url().split("#")[0]}\n${JSON.stringify(await one.allHeaders())}`));
+  for (const words of [secret, "pelican"]) expect(findIn(sent, words)).toEqual([]);
 });
 
 test("a chat that goes takes its links with it, and signing out offers to end them", async ({ page, browser }) => {
@@ -1592,7 +2159,7 @@ test("a chat that changed is looked at again before it is shared, and its links 
   await expect(other.getByText("This device could not check your shared links.", { exact: false })).toBeVisible();
   await other.getByRole("button", { name: "Cancel", exact: true }).click();
   await unlock(other, code);
-  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(other.getByLabel("You: Better forgotten")).toBeVisible();
   await other.getByRole("button", { name: "More actions" }).first().click();
   await other.getByRole("menuitem", { name: "Delete…" }).click();

@@ -1,5 +1,5 @@
 import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked } from "nsh";
-import { createDictation, type Speech } from "./dictation";
+import { createDictations, type Speech } from "./dictation";
 import { createChatEngine, type ChatEngine } from "./engine/engine";
 import type { ChatStorage, KeyValues } from "./engine/storage";
 import { activePath } from "./engine/tree";
@@ -102,6 +102,8 @@ export function createChatStore(options: ChatStoreOptions) {
     searches: (model) => untracked(() => searches(model)),
     thinking: (model, chat) => untracked(() => thinking.wanted(chat, model)),
     onStored: (messageId) => unsent.noteStored(messageId),
+    // What was written for them and not sent goes with them.
+    onGone: (chats) => unsent.forget(chats),
     onReply: (id, whole) => untracked(() => noticeReply(id, whole)),
     awaited: (id) => untracked(() => noticesOn() || unsent.waiting(id)),
     // Text that arrives within one frame renders once.
@@ -200,7 +202,9 @@ export function createChatStore(options: ChatStoreOptions) {
     return chat.imported && !models().some(({ id }) => id === last.model) ? newModel() : last.model;
   };
   const model = computed(() => modelOf(selected()));
-  const selectedModel = computed(() => models().find(({ id }) => id === model()));
+  /** The one a chat goes on with, while the service has it. */
+  const modelIn = (chat: Conversation) => models().find(({ id }) => id === modelOf(chat));
+  const selectedModel = computed(() => modelIn(selected()));
 
   const open = () => online() && state().channel.state === "verified";
   /** Whether this model can search the web, and the service does it. */
@@ -212,9 +216,10 @@ export function createChatStore(options: ChatStoreOptions) {
     engine, state, loaded, storage: options.storage, signal: lifetime.signal,
     open,
     device: options.host?.openDevice?.(options.account) ?? Promise.resolve(undefined),
+    onForget: (chats) => dictations.forget(chats),
   });
 
-  const dictation = createDictation({
+  const dictations = createDictations({
     speech: options.host?.speech,
     language: () => t("language.tag"),
     model: () => open() ? features()?.transcription?.model : undefined,
@@ -234,7 +239,9 @@ export function createChatStore(options: ChatStoreOptions) {
   });
 
   const importing = signal<{ count: number; all: number; stop: () => void } | undefined>(undefined);
-  const ready = computed(() => open() && !selected().body && !selected().binnedUntil && Boolean(selectedModel()));
+  const readyIn = (chat: Conversation) => open() && !chat.body && !chat.binnedUntil && Boolean(modelIn(chat));
+  const ready = computed(() => readyIn(selected()));
+  const unreadableIn = (chat: Conversation, attachments: readonly Attachment[]) => attachments.some(({ type }) => type === "image") && modelIn(chat)?.acceptsImages === false;
 
   return {
     saveFile: options.host?.saveFile ?? downloadFile,
@@ -246,7 +253,7 @@ export function createChatStore(options: ChatStoreOptions) {
     askWindow: options.host?.askWindow,
     /** Keeps the chats up to date while the window of the view that calls this can be seen, as the chat's page does for its own. */
     watch,
-    engine, loaded, connect, online, expired, models, model, selected, messages, selectedModel,
+    engine, loaded, connect, online, expired, models, model, selected, messages, selectedModel, modelIn,
     conversations: computed(() => state().conversations.filter(({ temporary, binnedUntil, messages: { length }, body }) => !temporary && !binnedUntil && (body || length))),
     /** The archived chats, the newest first. */
     archived: computed(() => state().conversations.filter(({ archived, binnedUntil }) => archived && !binnedUntil).sort((a, b) => b.updatedAt - a.updatedAt)),
@@ -265,7 +272,7 @@ export function createChatStore(options: ChatStoreOptions) {
       options.onModelChange?.(id);
     },
     /** Whether the model of the open chat cannot read them. */
-    unreadable: (attachments: readonly Attachment[]) => attachments.some(({ type }) => type === "image") && selectedModel()?.acceptsImages === false,
+    unreadable: (attachments: readonly Attachment[]) => unreadableIn(selected(), attachments),
     thinking: computed(() => thinking.of(selected(), model())),
     /** For the open chat and its model, and for later chats with that model. */
     chooseThinking(value: string) {
@@ -288,25 +295,20 @@ export function createChatStore(options: ChatStoreOptions) {
       importing.set(undefined);
       return result;
     },
-    unsent, dictation, aloud, features: () => features() ?? {}, searches, links,
-    sendDraft: () => unsent.sendDraft(model()),
+    unsent, dictations, aloud, features: () => features() ?? {}, searches, links,
+    /** Sends the draft of a chat, or puts it in the queue while a reply is written there. Returns which, or nothing when it cannot go now. */
+    sendDraft(id = selected().id): "sent" | "queued" | undefined {
+      const chat = state().conversations.find((conversation) => conversation.id === id);
+      if (!chat || unreadableIn(chat, unsent.draft(id).attachments)) return undefined;
+      if (unsent.writing(id)) return unsent.enqueueDraft(modelOf(chat), id) ? "queued" : undefined;
+      return readyIn(chat) && unsent.sendDraft(modelOf(chat), id) ? "sent" : undefined;
+    },
     /** Asks beside the open chat: in `chat`, or a new one. Returns that chat's id, or nothing when it cannot be sent now. */
     ask(question: string, chat?: Conversation) {
       const asked = chat ? modelOf(chat) : newModel();
       if (!open() || !models().some(({ id }) => id === asked)) return undefined;
       const id = chat?.id ?? engine.add();
       return unsent.sendTo(id, question, asked) ? id : undefined;
-    },
-    /** Deletes a chat for good, and what was written for it and not sent. */
-    remove(id: string) {
-      engine.remove(id);
-      unsent.forget([id]);
-    },
-    /** Deletes the chats in the bin for good. */
-    emptyBin() {
-      const ids = state().conversations.filter(({ binnedUntil }) => binnedUntil).map(({ id }) => id);
-      unsent.forget(ids);
-      return engine.emptyBin();
     },
     /** Puts all chats into the bin. What was written and not sent goes for good. */
     binAll() {

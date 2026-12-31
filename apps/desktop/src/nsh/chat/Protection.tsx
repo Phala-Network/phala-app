@@ -27,6 +27,8 @@ export function ProtectionSheet(props: { store: ChatStore; sample?: string; onCl
   const proof = () => channel().proof;
   const made = (id: typeof CHANNEL_CHECKS[number]) => proof()?.checks.find((check) => check.id === id);
   const result = (id: typeof CHANNEL_CHECKS[number]): Result => {
+    // Without genuine hardware, nothing else in its report counts.
+    if (id !== "hardware" && made("hardware")?.passed === false) return "none";
     const check = made(id);
     if (check) return check.passed ? "device" : "failed";
     // The first one without a result is the one going on.

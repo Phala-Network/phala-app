@@ -1,6 +1,6 @@
-import { type ClipboardItem, computed, effect, type InputRef, signal, Text, View, type ViewRef } from "nsh";
+import { type ClipboardItem, computed, effect, type InputRef, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { TextView } from "nsh/base";
-import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, PressTarget, toneColor, type IconSource, WRITING } from "../ui";
+import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
@@ -19,6 +19,7 @@ import type { PreviewItem } from "./preview/find";
 import { PreviewCards } from "./preview/Preview";
 import type { ReadAloud } from "./read-aloud";
 import type { SaveFile } from "./save-file";
+import { smoothText } from "./smooth-text";
 import type { ThinkingLevel } from "./thinking";
 import { WebSearch } from "./WebSearch";
 
@@ -66,11 +67,14 @@ function Action(props: { ref?: (button: ViewRef) => void; label: string; icon: I
 function ActionsButton(props: { label: string; icon: IconSource; sections: readonly ActionSection[] }) {
   return (
     <ActionMenu label={props.label} sections={props.sections}
-      class="size-(--height-icon) pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+      class={`size-(--height-icon) pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) ${LIT_QUIET} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-foreground/8`}>
       <Icon source={props.icon} />
     </ActionMenu>
   );
 }
+
+/** What can be done with a message, where a pointer or the keyboard is at it. Its place stays. */
+const REVEALED = "opacity-0 group-hover/message:opacity-100 group-focus-within/message:opacity-100 pointer-coarse:opacity-100";
 
 /** The message last copied, shown by a check for a moment. List cells are reused, so it is kept by id. */
 const copied = signal("");
@@ -168,7 +172,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
     requestAnimationFrame(() => back ? back() : pencil?.focus());
   };
   return (
-    <View class="items-end gap-1 py-2">
+    <View class="group/message items-end gap-1 py-2">
       <If when={attachmentsOf(props.message).length}>
         <View class="max-w-full flex-row flex-wrap items-end justify-end gap-2">
           <Each of={attachmentsOf(props.message)} key={({ id }) => id}>{(item) => <AttachmentChip attachment={item()} />}</Each>
@@ -192,7 +196,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
           </Each>
         </View>
       </If>
-      <View class="-mr-2 flex-row items-center">
+      <View class={`-mr-2 flex-row items-center ${REVEALED}`}>
         <Versions message={props.message} version={props.version} actions={props.actions} />
         <If when={text()}>
           <Action label={copied() === props.message.id ? t("common.copied") : t("message.copy")} icon={copied() === props.message.id ? icons.check : icons.copy}
@@ -250,6 +254,9 @@ export function createUnfolded() {
 /** Whether its earlier messages are being summarised. */
 export const makingRoom = (chat?: Conversation) => Boolean(chat?.compactions?.some(({ status }) => status === "streaming"));
 
+/** A reply shown so soon after it was asked for was asked for here. */
+const NEW = 2000;
+
 export function Reply(props: {
   message: AssistantMessage;
   version: Version;
@@ -285,6 +292,13 @@ export function Reply(props: {
   const reading = () => props.aloud.isReading(props.message.id);
   const parts = () => props.message.parts;
   const sources = computed(() => sourcesOf(props.message));
+  let there: { id: string; parts: number } | undefined;
+  /** Whether a part begins in front of the reader: any of a new reply, and of another one those that were not there from the start. */
+  const fresh = (index: number) => untracked(() => {
+    const { id, createdAt } = props.message;
+    if (there?.id !== id) there = { id, parts: Date.now() - createdAt < NEW ? 0 : parts().length };
+    return index >= there.parts;
+  });
   /** The model has yet to write its first words, or reads what a search found. */
   const thinking = () => {
     const last = parts().at(-1);
@@ -297,17 +311,30 @@ export function Reply(props: {
     : props.message.status === "interrupted" ? props.temporary
       ? t("message.temporaryLost")
       : t("message.interrupted") : undefined;
+  /** What the check has found. While the reply is written there is only a failure to tell, of the part it goes on from. */
+  const proof = () => {
+    const found = proofOf(props.message);
+    return streaming() && found?.state !== "failed" ? undefined : found;
+  };
+  /** The reply whose check has yet to end. */
+  const unchecked = computed(() => proof()?.state === "verifying" ? props.message.id : undefined);
+  /** The check takes long enough to say so. Until then its place stays empty, as a word that shows for a moment only flickers. */
+  const slow = signal(false);
+  effect(() => {
+    slow.set(false);
+    if (!unchecked()) return;
+    const timer = setTimeout(() => slow.set(true), 500);
+    return () => clearTimeout(timer);
+  });
+  /** The last reply shows what can be done with it, one that is read aloud how to stop that, and one without a proof that it lacks it. */
+  const revealed = () => props.last || reading() || (proof() && proof()?.state !== "verified") ? "" : REVEALED;
   return (
-    <View class="gap-2 py-2">
-      <View class="min-h-8 flex-row flex-wrap items-center gap-x-3 gap-y-1">
-        <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="min-w-0 shrink truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
-        <If when={proofOf(props.message)}>
-          {/* Its own margin goes, so that it lines up with the name when it stands below it. */}
-          {(verification) => <View class="-ml-2"><ReplyLock message={props.message} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} onPress={props.onProof} /></View>}
-        </If>
+    <View class="group/message gap-2 py-2">
+      <View class="min-h-8 justify-center">
+        <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
       </View>
       <Each of={parts().map((_, index) => index)}>
-        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} found={props.found?.(index())} />}
+        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} found={props.found?.(index())} />}
       </Each>
       <If when={props.actions}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
       <If when={streaming() && !stopping() && thinking()}><View class="h-6 justify-center"><Caret /></View></If>
@@ -344,19 +371,28 @@ export function Reply(props: {
           </View>
         )}
       </If>
-      <If when={!streaming()}>
-        <View class="-ml-2 flex-row items-center">
-          <If when={props.actions}>{(actions) => <Versions message={props.message} version={props.version} actions={actions()} />}</If>
-          <If when={text()}>
-            <Action label={copied() === props.message.id ? t("common.copied") : t("message.copyReply")} icon={copied() === props.message.id ? icons.check : icons.copy}
-              onPress={() => void copyReply(props.message)} />
+      <If when={!streaming() || proof()}>
+        <View class={`-ml-2 flex-row flex-wrap items-center ${revealed()}`}>
+          <If when={!streaming()}>
+            <If when={props.actions}>{(actions) => <Versions message={props.message} version={props.version} actions={actions()} />}</If>
+            <If when={text()}>
+              <Action label={copied() === props.message.id ? t("common.copied") : t("message.copyReply")} icon={copied() === props.message.id ? icons.check : icons.copy}
+                onPress={() => void copyReply(props.message)} />
+            </If>
+            <If when={reading() || (text() && props.aloud.available(props.message))}>
+              <Action label={t(reading() ? "aloud.stop" : "aloud.start")} icon={reading() ? icons.circleStop : icons.volume}
+                onPress={() => { if (reading()) props.aloud.stop(); else props.aloud.start(props.message, props.shown); }} />
+            </If>
+            <If when={!props.message.error && props.asked ? props.actions : undefined}>{(actions) => <Again message={props.message} actions={actions()} />}</If>
+            <If when={props.actions}>{(actions) => <More message={props.message} actions={actions()} />}</If>
           </If>
-          <If when={reading() || (text() && props.aloud.available(props.message))}>
-            <Action label={t(reading() ? "aloud.stop" : "aloud.start")} icon={reading() ? icons.circleStop : icons.volume}
-              onPress={() => { if (reading()) props.aloud.stop(); else props.aloud.start(props.message, props.shown); }} />
+          <If when={proof()}>
+            {(verification) => (
+              <View classList={{ invisible: verification().state === "verifying" && !slow() }}>
+                <ReplyLock message={props.message} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} onPress={props.onProof} />
+              </View>
+            )}
           </If>
-          <If when={!props.message.error && props.asked ? props.actions : undefined}>{(actions) => <Again message={props.message} actions={actions()} />}</If>
-          <If when={props.actions}>{(actions) => <More message={props.message} actions={actions()} />}</If>
         </View>
       </If>
     </View>
@@ -393,13 +429,14 @@ function Again(props: { message: AssistantMessage; actions: MessageActions }) {
 }
 
 /** One piece of a reply, at its place. Kinds without a look of their own are left out. */
-function Part(props: { part?: MessagePart; sources: readonly Source[]; active: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; found?: Found }) {
+function Part(props: { part?: MessagePart; sources: readonly Source[]; active: boolean; /** Whether it begins in front of the reader. */ fresh: boolean; /** Whether its stream is lost for now. */ lost: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; found?: Found }) {
   const reasoning = () => props.part?.type === "reasoning" ? props.part : undefined;
   const text = () => props.part?.type === "text" ? props.part.text : undefined;
   const search = () => props.part?.type === "search" ? props.part : undefined;
+  const smooth = smoothText({ text: () => text() ?? reasoning()?.text ?? "", live: () => props.active, fresh: untracked(() => props.fresh), lost: () => props.lost });
   return (
-    <If when={reasoning()} else={<If when={text()} else={<If when={search()}>{(part) => <WebSearch part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>}>{(value) => <Markdown text={value()} sources={props.sources} streaming={props.active} folds={props.folds} saveFile={props.saveFile} found={props.found} />}</If>}>
-      {(part) => <Reasoning part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}
+    <If when={reasoning()} else={<If when={text()} else={<If when={search()}>{(part) => <WebSearch part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>}>{(value) => <Markdown text={props.found ? value() : smooth.text()} sources={props.sources} streaming={smooth.flowing()} folds={props.folds} saveFile={props.saveFile} found={props.found} />}</If>}>
+      {(part) => <Reasoning part={part()} text={smooth.text()} active={props.active} open={props.open} onToggle={props.onToggle} />}
     </If>
   );
 }
@@ -408,7 +445,7 @@ function Note(props: { text: string }) {
   return <Text class="text-xs text-muted-foreground">{props.text}</Text>;
 }
 
-function Reasoning(props: { part: ReasoningPart; active: boolean; open: boolean; onToggle: () => void }) {
+function Reasoning(props: { part: ReasoningPart; /** As much of it as shows now. */ text: string; active: boolean; open: boolean; onToggle: () => void }) {
   const label = () => {
     const { ms } = props.part;
     return props.active ? t("message.thinking") : ms ? t("message.thought", { seconds: Math.max(1, Math.round(ms / 1000)) }) : t("message.thoughts");
@@ -416,13 +453,13 @@ function Reasoning(props: { part: ReasoningPart; active: boolean; open: boolean;
   return (
     <View class="gap-2">
       <PressTarget accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-        class="min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-1 self-start rounded-(--radius-control)">
+        class={`-ml-2 min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-1 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
         <Text class="text-sm text-muted-foreground">{label()}</Text>
         <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted />
       </PressTarget>
       <If when={props.open}>
         <View class="border-l-2 border-border pl-3">
-          <Text class="select-text text-sm leading-6 text-muted-foreground">{props.part.text}</Text>
+          <Text class="select-text text-sm leading-6 text-muted-foreground">{props.text}</Text>
         </View>
       </If>
     </View>

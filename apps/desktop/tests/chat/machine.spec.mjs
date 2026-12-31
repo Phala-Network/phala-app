@@ -3,7 +3,7 @@
 // hardware proves that one, so the app must say so of each reply.
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { declinePasskey, encrypted, newUser, recoveryCode, send, setUp, signIn, unlock, useModel, withCode } from "./steps.mjs";
+import { CODE_KEPT, declinePasskey, encrypted, newUser, recoveryCode, send, setUp, signIn, unlock, useModel, withCode } from "./steps.mjs";
 
 const { releases } = JSON.parse(await readFile(process.env.CHAT_SETTINGS, "utf8"));
 
@@ -20,7 +20,7 @@ test("sign in, talk, leave, come back, and go on with a second device", async ({
   await withCode(page).click();
   const code = await recoveryCode(page);
   await timed("the first chats made", async () => {
-    await page.getByRole("button", { name: "I have saved it" }).click();
+    await page.getByRole("button", { name: CODE_KEPT }).click();
     await declinePasskey(page);
     await expect(encrypted(page)).toBeVisible();
   });
@@ -40,7 +40,7 @@ test("sign in, talk, leave, come back, and go on with a second device", async ({
   const back = await context.newPage();
   await timed("opened again, to the reply that went on", async () => {
     await back.goto("/");
-    await back.getByRole("button", { name: "A title from the model" }).first().click();
+    await back.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
     await expect(back.getByText(/\bn3\b/).first()).toBeVisible();
   });
   await expect(back.getByText(/\bn1 n2 .* n60\b/)).toBeVisible();
@@ -50,7 +50,7 @@ test("sign in, talk, leave, come back, and go on with a second device", async ({
   await expect(second.getByRole("textbox", { name: "Recovery code" })).toBeVisible();
   await timed("a second device, to its chats", async () => {
     await unlock(second, code);
-    await second.getByRole("button", { name: "A title from the model" }).first().click();
+    await second.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
     await expect(second.getByText("You said: Hello machine")).toBeVisible();
   });
   await expect(second.getByText(/\bn1 n2 .* n60\b/)).toBeVisible();
@@ -71,7 +71,7 @@ test("a reply of four minutes arrives over one connection, and over a lost one",
   await expect(page.getByText(/\bn1\b/).first()).toBeVisible();
   await signIn(second, user);
   await unlock(second, code);
-  await second.getByRole("button", { name: "A title from the model" }).first().click();
+  await second.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(second.getByText(/\bn5\b/).first()).toBeVisible();
   const before = followed;
 

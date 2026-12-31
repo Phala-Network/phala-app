@@ -24,6 +24,8 @@ interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "awaite
   onChange: (state: ChatState) => void;
   /** Called once a message the user sent is stored in its chat. */
   onStored?: (messageId: string) => void;
+  /** Called once chats were deleted for good, here or on another device. */
+  onGone?: (chats: readonly string[]) => void;
   /** The pause before a lost stream is opened again, after this many attempts in a row. */
   retryDelay?: (attempts: number) => number;
   /** How long the service may say nothing at all before its stream counts as lost. */
@@ -217,6 +219,7 @@ export function createChatEngine(options: EngineOptions) {
     const rest = state().conversations.filter(({ id }) => !ids.includes(id));
     const next = ids.includes(state().selectedId) ? empty() : undefined;
     publish({ ...state(), conversations: next ? [next, ...rest] : rest, selectedId: next?.id ?? state().selectedId });
+    options.onGone?.(ids);
   };
   /** Those of the chats that are stored, or about to be. */
   const kept = (chats: readonly Conversation[]) => chats.filter(({ temporary, body, messages }) => !temporary && (body || messages.length)).map(({ id }) => id);

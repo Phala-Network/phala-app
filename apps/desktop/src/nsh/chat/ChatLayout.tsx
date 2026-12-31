@@ -95,7 +95,7 @@ export function ChatLayout(props: {
   const insets = safeAreaInsets();
   const away = () => props.wide && props.navigation.hidden();
   const title = () => props.page?.title() ?? props.title;
-  const heading = () => <If when={props.page} else={props.heading()}>{(page) => <BarTitle text={page().title()} />}</If>;
+  const heading = () => <If when={props.page} else={props.heading()}>{(page) => <>{page().heading?.() ?? <BarTitle text={page().title()} />}</>}</If>;
   const trailing = () => <If when={props.page} else={props.trailing()}>{(page) => <>{page().trailing(() => props.wide && !away())}</>}</If>;
   const content = () => <If when={props.page} else={props.chat()}>{(page) => <>{page().view()}</>}</If>;
   const toggle = () => (

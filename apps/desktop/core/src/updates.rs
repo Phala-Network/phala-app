@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     config::{self, UpdateChannel},
     distribution,
+    text::{Message, Text},
 };
 
 mod install;
@@ -823,7 +824,7 @@ pub async fn check(
     channel: UpdateChannel,
     current_version: &str,
     installation: Installation,
-) -> Result<UpdateNotice, String> {
+) -> Result<UpdateNotice, Message> {
     let channel = if installation.aur_package().is_some() || installation == Installation::Winget {
         UpdateChannel::Stable
     } else {
@@ -875,14 +876,14 @@ async fn published_version(
     client: &reqwest::Client,
     url: url::Url,
     feed: UpdateChannel,
-) -> Result<semver::Version, String> {
+) -> Result<semver::Version, Message> {
     let response = client
         .get(url)
         .send()
         .await
-        .map_err(|_| "Could not check for updates. Try again later.")?;
+        .map_err(|_| Text::UpdateCheckFailed)?;
     if !response.status().is_success() {
-        return Err("Could not check for updates. Try again later.".into());
+        return Err(Text::UpdateCheckFailed.into());
     }
     let manifest: Manifest = response
         .json()
@@ -897,7 +898,7 @@ async fn published_version(
 }
 
 /// Checks the release feeds for the running executable's installation.
-pub async fn check_installation() -> Result<UpdateNotice, String> {
+pub async fn check_installation() -> Result<UpdateNotice, Message> {
     let configured = RELEASE_FEED.ok_or("Update checks are unavailable in this build")?;
     let version = crate::protocol::BUILD_VERSION;
     let (channel, installation) =

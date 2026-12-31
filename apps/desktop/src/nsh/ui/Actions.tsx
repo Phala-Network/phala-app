@@ -75,6 +75,8 @@ export function ActionMenu(props: {
   sections: Sections;
   placement?: "top" | "bottom";
   align?: "start" | "end";
+  /** A `Hint`, where the children are only an icon. */
+  tooltip?: JSX.Element;
   class?: string;
   children?: JSX.Element;
 }): JSX.Element {
@@ -88,14 +90,14 @@ export function ActionMenu(props: {
   if (hasSystemMenu) {
     const menu = createSystemMenu(() => desktopItems(props.sections));
     return (
-      <View ref={menu.ref} role="button" focusable accessibilityLabel={props.label} accessibilityState={{ expanded: menu.open() }} onPress={() => void menu.show()} class={props.class}>
+      <View ref={menu.ref} role="button" focusable accessibilityLabel={props.label} tooltip={props.tooltip} accessibilityState={{ expanded: menu.open() }} onPress={() => void menu.show()} class={props.class}>
         {props.children}
       </View>
     );
   }
   return (
     <Menu placement={props.placement} align={props.align} trigger={
-      <View role="button" focusable accessibilityLabel={props.label} class={props.class}>{props.children}</View>
+      <View role="button" focusable accessibilityLabel={props.label} tooltip={props.tooltip} class={props.class}>{props.children}</View>
     }>
       <Items sections={props.sections} />
     </Menu>

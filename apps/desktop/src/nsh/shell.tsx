@@ -150,8 +150,8 @@ function Workspace(props: { focus?: () => void; chat?: Chat }) {
   const usageCache: UsageCache = {};
   const { request, resume, registerPageSheet } = createMenuNavigation();
   effect(resume);
-  if (isWeb) keymap.bind("mod+,", () => request("settings"));
   if (props.focus) DesktopMenus(props.focus, request, props.chat);
+  else keymap.bind("mod+,", () => request("settings"));
   return (
     <View class="flex-1">
       <Head title={`${titleOf(page())} · Phala`} />

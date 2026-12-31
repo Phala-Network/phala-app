@@ -1,5 +1,5 @@
 import { Image, Text, View, windowSize } from "nsh";
-import { Icon, IconButton, icons, PressTarget } from "../ui";
+import { Hint, Icon, IconButton, icons, LIT_QUIET, PressTarget } from "../ui";
 import { formatBytes } from "./attachments";
 import type { Attachment, FilePart } from "./engine/types";
 import { t } from "./i18n";
@@ -42,9 +42,9 @@ export function AttachmentChip(props: { attachment: Attachment; onRemove?: () =>
         <Image src={props.attachment.type === "image" ? props.attachment.dataUrl : ""} role="image" accessibilityLabel={props.attachment.name} style={{ ...size(), objectFit: "cover" }} />
         <If when={props.onRemove}>{(remove) => (
           // Small to the eye, so that the picture is seen, and with room for a finger.
-          <PressTarget accessibilityLabel={t("attach.remove", { name: props.attachment.name })} tooltip={t("attach.remove", { name: props.attachment.name })} onPress={() => remove()()}
-            class="group absolute right-0 top-0 size-8 pointer-coarse:size-(--touch) items-end rounded-(--radius-chip) p-1">
-            <View class="size-[22px] items-center justify-center rounded-full border border-border bg-card group-hover:bg-accent"><Icon source={icons.x} size={12} /></View>
+          <PressTarget accessibilityLabel={t("attach.remove", { name: props.attachment.name })} tooltip={<Hint label={t("attach.remove", { name: props.attachment.name })} />} onPress={() => remove()()}
+            class="group absolute right-1 top-1 pointer-coarse:right-0 pointer-coarse:top-0 pointer-coarse:size-(--touch) items-end rounded-full pointer-coarse:p-1">
+            <View class="size-6 items-center justify-center rounded-full border border-border bg-card group-hover:bg-accent group-active:bg-accent-active"><Icon source={icons.x} size={12} /></View>
           </PressTarget>
         )}</If>
       </View>
@@ -57,7 +57,7 @@ export function AttachmentChip(props: { attachment: Attachment; onRemove?: () =>
             <If when={props.onInsert && item().mediaType === "text/plain" && !item().extent} else={
               <Text class="text-xs" classList={{ "text-muted-foreground": !incomplete(item()), "text-warning": incomplete(item()) }}>{extentOf(item())}</Text>
             }>
-              <PressTarget onPress={() => props.onInsert?.(item().text)} hitSlop={8} class="self-start rounded-sm">
+              <PressTarget onPress={() => props.onInsert?.(item().text)} class={`-my-1 -ml-1.5 h-6 pointer-coarse:-my-[calc(var(--touch-over)+4px)] pointer-coarse:h-(--touch) justify-center self-start rounded-(--radius-tag) px-1.5 ${LIT_QUIET}`}>
                 <Text class="text-xs font-medium text-foreground underline">{t("paste.insert")}</Text>
               </PressTarget>
             </If>

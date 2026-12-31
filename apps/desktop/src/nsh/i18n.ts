@@ -1,10 +1,15 @@
 // The words of the proxy pages in each language. The chat has its own, so that
 // phones do not carry these.
 import { addTranslations, t as translate } from "nsh/i18n";
-import { errorMessage } from "../shared/lib/error-message";
+import { SERVICE_TEXTS, type TextCode } from "../shared/contracts";
+import { AuthoredError, ServiceError } from "../shared/lib/error-message";
 import { countText as countedText } from "./count-text";
-import en from "./locales/en.json" with { type: "json" };
+import english from "./locales/en.json" with { type: "json" };
 import zh from "./locales/zh.json" with { type: "json" };
+
+/** The background service's texts have their English in its own list; only their translations are here. */
+const serviceTexts = Object.fromEntries(Object.entries(SERVICE_TEXTS).map(([code, text]) => [`service.${code}`, text])) as Record<`service.${keyof typeof SERVICE_TEXTS}`, string>;
+export const en = { ...english, ...serviceTexts };
 
 export type TextKey = keyof typeof en;
 type Values = Readonly<Record<string, string | number>>;
@@ -26,10 +31,19 @@ type CountKey = TextKey extends infer Key ? Key extends `${infer Name}.other` ? 
 export const countText = (key: CountKey, count: number, values?: Values): string =>
   countedText(translate, PREFIX + key, count, values);
 
-/** Fixed sentences of the background service, which writes English. One without a translation stays as it is. */
-export function serviceText(text: string): string {
-  const key = `service.${text}`;
-  return isKey(key) ? t(key) : text;
+/** A text of the background service: translated by its code, or its English where this app does not know the code. */
+export function serviceText(text: string, code: TextCode | undefined): string {
+  const key = `service.${code?.code}`;
+  return isKey(key) ? t(key, code?.values) : text;
 }
 
-export const errorText = (error: unknown): string => serviceText(errorMessage(error));
+/** Why something failed, as the background service says it. English of its own stands under a translated introduction. */
+export function serviceReason(text: string, code: TextCode | undefined): string {
+  return code && isKey(`service.${code.code}`) ? serviceText(text, code) : t("error.fromService", { text });
+}
+
+/** What a failed call says; only a message written for the user is shown. */
+export function errorText(error: unknown): string {
+  if (!(error instanceof AuthoredError) || !error.message) return t("error.unexplained");
+  return error instanceof ServiceError ? serviceReason(error.message, error.code) : error.message;
+}

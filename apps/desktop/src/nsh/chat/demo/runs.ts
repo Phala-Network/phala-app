@@ -116,11 +116,11 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
     features: async () => ({ search: { provider: t("demo.provider"), perDay: 100 }, transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {} }),
 
-    async transcribe(_recording, signal) {
+    async transcribe({ data }, signal) {
       if (state() === "offline") throw new ChatError("network", "You are offline.");
       await wait(pace * 40, signal);
       if (state() === "outOfCredit") throw new ChatError("quota", "Your credit is used up.");
-      return { text: t("demo.dictated"), receipt: { valid: state() !== "unverified" } };
+      return { text: data.length ? t("demo.dictated") : "", receipt: { valid: state() !== "unverified" } };
     },
 
     async start(turn, signal) {

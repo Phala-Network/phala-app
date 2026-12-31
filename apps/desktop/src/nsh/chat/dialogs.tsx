@@ -76,7 +76,7 @@ export function archiveConversations(store: ChatStore, chats: readonly Conversat
 export async function deleteForGood(store: ChatStore, { id, title }: Conversation, onLeave: () => void) {
   if (!await confirmed({ title: t("delete.oneTitle"), description: sentences(t("delete.one", { title }), t("delete.how")), confirm: t("bin.deleteNow"), cancel: t("common.cancel") })) return;
   onLeave();
-  store.remove(id);
+  store.engine.remove(id);
 }
 
 /** Asks whether the messages after it go too, if there are any. Tells whether it was deleted. */
@@ -118,7 +118,7 @@ export async function keepDraftsAgain(store: ChatStore) {
 
 export async function emptyBin(store: ChatStore) {
   if (!await confirmed({ title: t("bin.emptyTitle"), description: sentences(t("bin.emptyAbout"), t("delete.how")), confirm: t("bin.empty"), cancel: t("common.cancel") })) return;
-  if (!await store.emptyBin()) notify(t("vault.error.failed"), "danger");
+  if (!await store.engine.emptyBin()) notify(t("vault.error.failed"), "danger");
 }
 
 /** Asks which of the two: who deletes for privacy must not take the bin for the end of it. */

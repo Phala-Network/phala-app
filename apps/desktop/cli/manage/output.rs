@@ -1198,6 +1198,7 @@ fn label(key: &str) -> String {
 mod tests {
     use super::*;
     use desktop_core::contracts::{AppState, AppStateWire, VerificationCheck, VerificationStatus};
+    use desktop_core::text::Text;
 
     #[test]
     fn delegated_update_prints_every_command_in_order() {
@@ -1303,8 +1304,8 @@ mod tests {
             session_active: true,
             reconnecting: true,
             verification_failed: true,
-            progress: Some("Starting the verifier".into()),
-            error: Some("Service verification failed: id-6 … protection stays off.".into()),
+            progress: Text::StartingVerifier.into(),
+            error: "Service verification failed: id-6 … protection stays off.".into(),
             ..AppState::default()
         };
         state.checks.push(VerificationCheck {
@@ -1363,7 +1364,7 @@ mod tests {
                 status: VerificationStatus::Error,
                 reconnecting,
                 verification_failed: true,
-                error: Some("Service verification failed; protection stays off.".into()),
+                error: "Service verification failed; protection stays off.".into(),
                 ..AppState::default()
             };
             let rendered = status(&serde_json::json!({"gateway": AppStateWire::from(state)}));
@@ -1384,7 +1385,7 @@ mod tests {
             let state = AppState {
                 status: VerificationStatus::Verifying,
                 reconnecting,
-                progress: Some("Starting the verifier".into()),
+                progress: Text::StartingVerifier.into(),
                 ..AppState::default()
             };
             let rendered = status(&serde_json::json!({"gateway": AppStateWire::from(state)}));

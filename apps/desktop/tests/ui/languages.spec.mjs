@@ -6,7 +6,7 @@ import { AGENTS } from "../../src/shared/contracts.generated.ts";
 
 /** What the sample data brings, and what has one name in every language. */
 const NAMES = [
-  "Phala", "Ctrl+K", "JavaScript · Python · cURL", "TEE", "GitHub", "Alex Chen", "AC", "Personal", "RedPill", "Pro", ...AGENTS.map(({ name }) => name),
+  "Phala", "Ctrl+K", "JavaScript · Python · cURL", "TEE", "GitHub", "Alex Chen", "AC", "Personal", "RedPill", "Pro", "· Pro", ...AGENTS.map(({ name }) => name),
   "Launch announcement", "Tip calculator", "Why the orders query is slow", "Action items from Monday's meeting", "The quadratic formula", "Flat sourdough", "Water cycle diagram", "Database for an online shop",
 ];
 const plainTexts = (page) => page.evaluate((names) => {
@@ -53,7 +53,7 @@ for (const width of [1052, 390]) {
       });
     };
     // On a phone the sidebar is a menu.
-    const open = async (name) => { if (width < 720) await button(/^\[Öpéñ šíðéb/).click(); await button(name).click(); };
+    const open = async (name) => { if (width < 720) await button(/^\[Öpéñ šíðéb/).click(); await button(name).click({ force: true }); }; // The row around a button may be what takes the click.
     await expect(button(/^\[Ñéŵ|^\[Öpéñ šíðéb/)).toBeVisible();
     await looksRight("home");
     await open(/^\[Pŕöţéçţíöñ: /);

@@ -1,7 +1,7 @@
 import { announce, cleanup, computed, type JSX, signal, Text, View, type ViewRef, windowSize } from "nsh";
 import { Command, HoverCard, Popover } from "nsh/base";
 import { formatCompact, shortCurrency } from "../../shared/lib/intl";
-import { CONTROL_TEXT, Icon, IconButton, icons, isPhone, ModelMark, popup, Segmented, SheetFrame, Switch, TEE, TeeMark } from "../ui";
+import { CONTROL_TEXT, Hint, Icon, IconButton, icons, isPhone, Layer, ModelMark, popup, Segmented, SheetFrame, Switch, TEE, TeeMark } from "../ui";
 import { t } from "./i18n";
 import type { ChatModel } from "./engine/types";
 import { asksForVariant, type ListedModel, listModels, modelName, plainName, remarksOn, rowOf } from "./models";
@@ -67,6 +67,7 @@ export function ModelPicker(props: { store: ChatStore; /** The message box aroun
       {...popup("max-w-full overflow-hidden rounded-(--radius-popup) border border-border bg-popover shadow-lg")}
       trigger={button()}
     >
+      <Layer />
       <View class="min-h-0 w-88 max-w-full shrink">{list(windowSize().width >= WIDE)}</View>
     </Popover>
     {sheet}
@@ -77,7 +78,7 @@ export function ModelPicker(props: { store: ChatStore; /** The message box aroun
 function Uncensored(props: { on: boolean; explained: boolean; onToggle: (on: boolean) => void }) {
   return (
     <View class="shrink-0 border-t border-border px-4 py-2">
-      <View tooltip={props.explained ? undefined : t("models.about.uncensored")} class="min-h-(--height-button) flex-row items-center justify-between gap-3">
+      <View tooltip={props.explained ? undefined : <Hint label={t("models.about.uncensored")} />} class="min-h-(--height-button) flex-row items-center justify-between gap-3">
         <Text class="text-sm text-foreground">{t("models.uncensored")}</Text>
         <Switch small label={`${t("models.uncensored")}. ${t("models.about.uncensored")}`} checked={props.on} onToggle={props.onToggle} />
       </View>
@@ -216,7 +217,7 @@ export function ModelList(props: {
                 <If when={below() ? undefined : note()}>{(short) => <Text class="shrink-0 text-xs text-muted-foreground">{t(short())}</Text>}</If>
                 <If when={choice()?.id === chosen()}><Icon source={icons.check} /></If>
                 {/* Nothing hovers on a touch screen, however wide it is. */}
-                <View accessibilityElementsHidden testID={`about-${entry.id}`} tooltip={t("models.details", { name: item()?.model.name ?? "" })}
+                <View accessibilityElementsHidden testID={`about-${entry.id}`} tooltip={<Hint label={t("models.details", { name: item()?.model.name ?? "" })} />}
                   onPress={() => toggle(entry.id)}
                   class={`size-(--height-button) pointer-coarse:size-(--touch) -my-1 -mr-2 pointer-coarse:-ml-2 shrink-0 items-center justify-center rounded-(--radius-control) hover:bg-muted pointer-coarse:hover:bg-transparent ${props.beside ? "hidden pointer-coarse:flex" : ""}`}><Icon source={icons.info} muted /></View>
               </View>

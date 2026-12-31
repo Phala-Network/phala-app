@@ -1,7 +1,7 @@
 // What pays for the chat: the ways the user approved on this device, and adding another.
 import { signal, Text, View } from "nsh";
 import { Radio, RadioGroup } from "nsh/base";
-import { Button, Icon, IconButton, icons, Sheet } from "../ui";
+import { Button, Icon, IconButton, icons, LIT, Sheet } from "../ui";
 import { confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
 import { type Account, type AccountStore, type Payer, payerOf } from "./account-store";
@@ -17,7 +17,7 @@ function PayerText(props: { workspace: string; about: string }) {
   );
 }
 
-const ROW = "min-h-(--height-row) min-w-0 flex-1 flex-row items-center gap-3 rounded-(--radius-item) px-3 py-2.5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring";
+const ROW = `min-h-(--height-row) min-w-0 flex-1 flex-row items-center gap-3 rounded-(--radius-item) px-3 py-2.5 ${LIT} focus-visible:ring-2 focus-visible:ring-ring`;
 
 export function PayerSheet(props: { store: AccountStore; account: Account; onClose: () => void }) {
   const { store } = props;
@@ -63,7 +63,7 @@ export function PayerSheet(props: { store: AccountStore; account: Account; onClo
         <If when={store.waiting()} else={<View class="flex-row px-3 pt-2"><Button label={t("payer.add")} icon={icons.plus} onPress={() => void add()} /></View>}>
           <View role="status" class="flex-row flex-wrap items-center gap-3 px-3 pt-2">
             <Text class="min-w-0 flex-1 basis-48 text-sm text-muted-foreground">{t("payer.browser")}</Text>
-            <Button label={t("signIn.cancel")} onPress={store.cancel} />
+            <Button label={t("common.cancel")} onPress={store.cancel} />
           </View>
         </If>
         <If when={store.error()}>{(error) => <Text role="alert" class="px-3 pt-2 text-sm text-destructive">{t(error())}</Text>}</If>

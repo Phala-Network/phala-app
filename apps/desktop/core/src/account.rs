@@ -4,7 +4,10 @@
 use serde::{Deserialize, Serialize};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
-use crate::contracts::ServiceProvider;
+use crate::{
+    contracts::ServiceProvider,
+    text::{Message, Text},
+};
 
 /// Approved remote image origins for account avatars in the web UI.
 pub const IMAGE_SOURCES: [&str; 3] = [
@@ -37,7 +40,7 @@ pub fn subscription_reset_at(value: &str) -> Option<&str> {
     .then_some(value)
 }
 
-pub fn top_up_url(provider: &ServiceProvider, scope_slug: Option<&str>) -> Result<String, String> {
+pub fn top_up_url(provider: &ServiceProvider, scope_slug: Option<&str>) -> Result<String, Message> {
     let slug = validated_scope_slug(scope_slug)?;
     let (base, page) = match provider {
         ServiceProvider::Phala => ("https://cloud.phala.com", "billing"),
@@ -58,12 +61,12 @@ pub const fn api_key_page(provider: ServiceProvider) -> Option<&'static str> {
     }
 }
 
-pub fn organization_url(organization_slug: Option<&str>) -> Result<String, String> {
+pub fn organization_url(organization_slug: Option<&str>) -> Result<String, Message> {
     let slug = validated_scope_slug(organization_slug)?;
     Ok(crate::endpoint("https://redpill.ai/orgs", &[slug])?.into())
 }
 
-fn validated_scope_slug(slug: Option<&str>) -> Result<&str, String> {
+fn validated_scope_slug(slug: Option<&str>) -> Result<&str, Text> {
     slug.filter(|slug| {
         !slug.is_empty()
             && slug.len() <= 255
@@ -74,5 +77,5 @@ fn validated_scope_slug(slug: Option<&str>) -> Result<&str, String> {
                         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
             })
     })
-    .ok_or("Refresh account details or sign in again to open billing.".into())
+    .ok_or(Text::AccountBillingUnknown)
 }

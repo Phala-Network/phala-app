@@ -83,7 +83,7 @@ pub struct SealedValues {
 
 #[derive(Default)]
 struct State {
-    /// Opened with the first use, and again after a failure.
+    /// Opened with the first use, and again when there was none or it lost its connection.
     store: Option<Arc<CredentialStore>>,
     /// The keys of the accounts opened so far.
     ciphers: HashMap<String, XChaCha20Poly1305>,
@@ -170,10 +170,14 @@ impl SealedValues {
         self.dir.join(digest(account))
     }
 
-    fn entry(&self, state: &mut State, account: &str) -> Option<Entry> {
+    fn store(&self, state: &mut State) -> Option<Arc<CredentialStore>> {
         if state.store.is_none() {
             state.store = (self.open_store)();
         }
+        state.store.clone()
+    }
+
+    fn entry(&self, state: &mut State, account: &str) -> Option<Entry> {
         // In no backup and on no other device.
         #[cfg(target_os = "ios")]
         let modifiers = HashMap::from([("access-policy", "after-first-unlock-this-device-only")]);
@@ -181,20 +185,46 @@ impl SealedValues {
         let modifiers = Some(&modifiers);
         #[cfg(not(target_os = "ios"))]
         let modifiers = None;
-        let store = state.store.as_ref()?;
+        let store = self.store(state)?;
         store.build(KEY_SERVICE, &digest(account), modifiers).ok()
     }
 
+    /// Opens a store that lost its connection again, once. Without a key from it, the store
+    /// and its error stay as they were, and the next call tries again: a service that is gone
+    /// or just started must not look like one that lost the key.
     fn cipher(
         &self,
         state: &mut State,
         account: &str,
         first_use: bool,
     ) -> Result<XChaCha20Poly1305, KeyError> {
+        let was_open = state.store.is_some();
+        let before = self.store(state);
+        let mut cipher = self.read_cipher(state, account, first_use);
+        if was_open && state.store.is_none() {
+            cipher = self.read_cipher(state, account, first_use).or(cipher);
+        }
+        if cipher.is_err() {
+            state.store = before;
+        }
+        cipher
+    }
+
+    fn read_cipher(
+        &self,
+        state: &mut State,
+        account: &str,
+        first_use: bool,
+    ) -> Result<XChaCha20Poly1305, KeyError> {
         let entry = self.entry(state, account).ok_or(KeyError::Unavailable)?;
-        let unavailable = |error: KeyringError| {
+        let mut failed = |error: KeyringError, kind| {
             tracing::warn!("Cannot use the system's credential store: {error}");
-            KeyError::Unavailable
+            // Only the Secret Service has a connection to lose. macOS reports a
+            // refusal in the same way, and would ask the user again.
+            if cfg!(target_os = "linux") && matches!(error, KeyringError::PlatformFailure(_)) {
+                state.store = None;
+            }
+            kind
         };
         // Kept as text: KDE Wallet holds no binary secrets.
         let secret = match entry.get_password() {
@@ -208,9 +238,14 @@ impl SealedValues {
             Ok(secret) => secret,
             Err(KeyringError::NoEntry) if first_use => {
                 let secret = hex::encode(Key::generate());
-                entry.set_password(&secret).map_err(unavailable)?;
+                entry
+                    .set_password(&secret)
+                    .map_err(|error| failed(error, KeyError::Unavailable))?;
                 // A store that does not keep the key would lose every chat.
-                if entry.get_password().map_err(unavailable)? != secret {
+                let kept = entry
+                    .get_password()
+                    .map_err(|error| failed(error, KeyError::Unavailable))?;
+                if kept != secret {
                     return Err(KeyError::Unavailable);
                 }
                 secret
@@ -223,10 +258,7 @@ impl SealedValues {
             ) => return Err(KeyError::Missing),
             // Not only `NoStorageAccess`: a locked macOS keychain is reported
             // as a failure of the platform.
-            Err(error) => {
-                tracing::warn!("Cannot read the key of the sealed values: {error}");
-                return Err(KeyError::Locked);
-            }
+            Err(error) => return Err(failed(error, KeyError::Locked)),
         };
         let mut key = Key::default();
         hex::decode_to_slice(secret, &mut key).map_err(|_| KeyError::Missing)?;
@@ -495,6 +527,66 @@ mod tests {
             values(temp.path(), &keys).open("alice").unwrap(),
             ready(&[("one", "text")], 0)
         );
+    }
+
+    /// Linux's Secret Service forgets its sessions when it restarts.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_store_that_lost_its_connection_is_opened_again_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let keys = store();
+        let fail = |error| {
+            let entry = keys.build(KEY_SERVICE, &digest("alice"), None).unwrap();
+            let credential: &mock::Cred = entry.as_any().downcast_ref().unwrap();
+            credential.set_error(error);
+        };
+        let lost = || KeyringError::PlatformFailure("no session".into());
+        // What each opening gives, the last one first.
+        let stores = Arc::new(Mutex::new(vec![
+            Some(keys.clone()),
+            None,
+            None,
+            Some(store()),
+            Some(keys.clone()),
+            Some(keys.clone()),
+        ]));
+        let openings = stores.clone();
+        let values = SealedValues::new(temp.path().join("chats"), move || {
+            openings.lock().unwrap().pop().unwrap()
+        });
+        let left = || stores.lock().unwrap().len();
+        values.open("alice").unwrap();
+        values.set("alice", "one", "text").unwrap();
+        assert_eq!(left(), 5);
+
+        fail(lost());
+        assert_eq!(values.open("alice").unwrap(), ready(&[("one", "text")], 0));
+        assert_eq!(left(), 4);
+
+        // The user refused, or it is locked: asking again would not help.
+        fail(KeyringError::NoStorageAccess("locked".into()));
+        assert_eq!(values.open("alice").unwrap(), Opened::Locked);
+        assert_eq!(left(), 4);
+
+        // A service that is not ready yet has no key, one that stays gone gives no store.
+        // Neither means that the key is lost or that there never was a store.
+        for openings_left in [3, 2, 1] {
+            fail(lost());
+            assert_eq!(values.open("alice").unwrap(), Opened::Locked);
+            assert_eq!(left(), openings_left);
+        }
+        fail(lost());
+        assert_eq!(values.open("alice").unwrap(), ready(&[("one", "text")], 0));
+        assert_eq!(left(), 0);
+
+        // Nor when it was gone from the first read on.
+        *stores.lock().unwrap() = vec![None, Some(keys.clone())];
+        values.lock().store = None;
+        for openings_left in [1, 0] {
+            fail(lost());
+            assert_eq!(values.open("alice").unwrap(), Opened::Locked);
+            assert_eq!(left(), openings_left);
+        }
     }
 
     #[test]

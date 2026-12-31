@@ -50,7 +50,7 @@ impl SessionManager {
                 retired_task = runtime.task.take();
                 runtime.service = None;
                 runtime.lose_verification();
-                runtime.state.error = Some(reason);
+                runtime.state.error = Message::from(reason).into();
                 runtime.failure = None;
             }
             VerifierEvent::Fatal {
@@ -60,7 +60,7 @@ impl SessionManager {
                 runtime.lose_verification();
                 runtime.state.verification_failed = verification.is_some();
                 runtime.state.checks = parse_checks(verification.as_ref());
-                runtime.state.error = Some(error.to_string());
+                runtime.state.error = Message::from(error.clone()).into();
                 runtime.failure = Some(error);
             }
             VerifierEvent::Terminated { error } => {

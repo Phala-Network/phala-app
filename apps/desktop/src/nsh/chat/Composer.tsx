@@ -156,6 +156,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   const { store } = props;
   cleanup(() => problems.set([]));
   let input: InputRef | undefined;
+  let chooseModel: (() => void) | undefined;
   const box = signal<ViewRef | undefined>(undefined);
 
   const text = () => props.editing ? props.editing.text : store.unsent.draft().text;
@@ -291,7 +292,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   return (
     <View class="w-full max-w-3xl gap-2 self-center px-3 pt-1" classList={{ "pb-3": !cramped() }}>
       <If when={!cramped()}>
-        <Blocker store={store} attachments={attachments()} onSignIn={props.onSignIn} onUnlock={props.onUnlock} usedUp={props.usedUp} onDone={refocus} />
+        <Blocker store={store} attachments={attachments()} onSignIn={props.onSignIn} onUnlock={props.onUnlock} usedUp={props.usedUp} onChooseModel={() => chooseModel?.()} onDone={() => { /* The list of models has the focus then. */ if (store.selectedModel() || !store.models().length) refocus(); }} />
         <Queue store={store} />
       </If>
       {/* Its empty places belong to the field. */}
@@ -370,7 +371,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               <If when={windowSize().width >= 480}><Text class="text-sm font-medium text-success">{t("webSearch.on")}</Text></If>
             </PressTarget>
           </If>
-          <View class={`min-w-0 flex-1 ${isPhone ? "items-start" : "items-end"}`}><ModelPicker store={store} box={box()} /></View>
+          <View class={`min-w-0 flex-1 ${isPhone ? "items-start" : "items-end"}`}><ModelPicker store={store} box={box()} onReady={(open) => { chooseModel = open; }} /></View>
           <DictateButton dictations={store.dictations} onPress={dictate} />
           {sending()}
         </View>
@@ -388,7 +389,7 @@ interface UsedUp {
 }
 
 /** Why nothing can be sent now, or soon, when the reason is not in the composer itself. */
-function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; onSignIn: () => void; onUnlock?: () => void; usedUp?: UsedUp; onDone: () => void }) {
+function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; onSignIn: () => void; onUnlock?: () => void; usedUp?: UsedUp; onChooseModel: () => void; onDone: () => void }) {
   const { store } = props;
   // Said until it was read once on this device, and always in the settings.
   const told = signal(true);
@@ -405,7 +406,7 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; 
     if (state === "verified" && store.expired()) return { tone: "warning", icon: icons.triangleAlert, text: t("error.unauthorized"), retry: t("account.again"), act: props.onSignIn };
     if (state === "verified" && props.usedUp) return { tone: "warning", icon: icons.creditCard, text: props.usedUp.text, retry: props.usedUp.label, act: props.usedUp.use };
     if (state === "verified" && store.models().length && !store.selectedModel()) {
-      return { tone: "warning", icon: icons.triangleAlert, text: t("composer.modelGone") };
+      return { tone: "warning", icon: icons.triangleAlert, text: t("composer.modelGone"), retry: t("composer.chooseModel"), act: props.onChooseModel };
     }
     if (state === "verified" && tooLong(store, props.attachments, selected)) {
       return { tone: "warning", icon: icons.triangleAlert, text: t("composer.filesTooLong") };

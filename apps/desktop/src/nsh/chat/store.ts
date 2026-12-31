@@ -100,6 +100,7 @@ export function createChatStore(options: ChatStoreOptions) {
     contextLength: (model) => untracked(() => models().find(({ id }) => id === model)?.contextLength),
     onChange: (state) => publish(state),
     searches: (model) => untracked(() => searches(model)),
+    nameOf: (model) => untracked(() => models().find(({ id }) => id === model)?.name),
     thinking: (model, chat) => untracked(() => thinking.wanted(chat, model)),
     onStored: (messageId) => unsent.noteStored(messageId),
     // What was written for them and not sent goes with them.

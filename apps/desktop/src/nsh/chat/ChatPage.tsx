@@ -207,8 +207,8 @@ export function ChatPage(props: {
 
   /** Two sheets on top of each other are one too many: the side menu goes first. */
   const instead = <T extends unknown[]>(open: (...chosen: T) => void) => (...chosen: T) => { navigation.menu.set(false); open(...chosen); };
-  const list = () => <>
-    <ConversationList store={store} wide={wide()} elsewhere={Boolean(around?.page())} places={around && (() => around.places(() => navigation.menu.set(false)))} onRename={rename} onMove={instead(moving.set)} onShare={instead(sharing.set)} onProject={instead((chosen) => project.set({ project: chosen }))}
+  const list = (top?: () => JSX.Element) => <>
+    <ConversationList store={store} top={top} wide={wide()} elsewhere={Boolean(around?.page())} places={around && (() => around.places(() => navigation.menu.set(false)))} onRename={rename} onMove={instead(moving.set)} onShare={instead(sharing.set)} onProject={instead((chosen) => project.set({ project: chosen }))}
       onSearch={instead(() => searching.set(true))} onChosen={() => { if (!around?.page()) endEditing(); navigation.openChat(); }} />
     {around?.foot()}
     <AccountMenu store={props.accounts} account={props.account} onSettings={instead(around?.onSettings ?? (() => settings.set(true)))} onSignOut={instead(() => signOut())}
@@ -316,7 +316,7 @@ export function ChatPage(props: {
   return (
     <View class="flex-1">
       <WithPreview item={preview()} messages={store.messages()} saveFile={store.saveFile} onItem={opened.set} onClose={() => { opened.set(undefined); backToMessage(); }}>
-        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} onCreate={create} onSkip={focusMessage} list={list} settings={() => settingsPage()} onSettingsClose={() => settings.set(false)} chat={chat} heading={heading} trailing={trailing} />
+        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} trouble={store.history().state === "failed" ? t("list.failed") : store.history().unsaved ? t("list.unsaved") : undefined} onCreate={create} onSkip={focusMessage} list={list} settings={() => settingsPage()} onSettingsClose={() => settings.set(false)} chat={chat} heading={heading} trailing={trailing} />
       </WithPreview>
       <If when={signingIn()}>
         <SignInSheet account={props.accounts} title={t("account.again")} description={t("account.againAbout")} onClose={() => { signingIn.set(false); void store.connect(); }} />

@@ -657,6 +657,153 @@ for (const { width, height } of [{ width: 1280, height: 800 }, { width: 400, hei
   });
 }
 
+for (const { width, height } of [{ width: 844, height: 390 }, { width: 640, height: 400 }]) {
+  test(`with little height a sheet has the whole screen, and its buttons stay in view, at ${width} by ${height} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page);
+    await page.getByRole("button", { name: /^Model: / }).click();
+    const models = page.getByRole("dialog", { name: "Models" });
+    await expect.poll(() => models.boundingBox()).toEqual({ x: 0, y: 0, width, height });
+    // The keys bring each row into view, though the search scrolls with the list.
+    const rows = models.getByRole("option");
+    for (let step = 1; step < await rows.count(); step++) await page.keyboard.press("ArrowDown");
+    const last = await rows.last().getAttribute("id");
+    await expect(models.locator(`[aria-activedescendant="${last}"]`)).toHaveCount(1);
+    await expect(rows.last()).toBeInViewport({ ratio: 0.95 });
+    await expect(models.getByRole("button", { name: "Close" })).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
+    await expect(models).toHaveCount(0);
+  });
+}
+
+test("a chat whose model is gone says its name, and offers the list of models", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Demo" }).click();
+  await page.getByText("Model unavailable", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "Model: Qwen4 35B A3B" })).toBeVisible();
+  await page.getByRole("button", { name: "Choose a model", exact: true }).click();
+  await expect(page.getByRole("option").first()).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Model: DeepSeek V4.1 Flash, TEE" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Choose a model", exact: true })).toHaveCount(0);
+});
+
+test("on a phone held sideways the chats scroll with what stands above them, and keep their place when it is turned", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 360 });
+  await open(page);
+  await page.getByRole("button", { name: "Open sidebar" }).click();
+  const list = page.getByRole("dialog", { name: "Chats" });
+  const [create, last] = [list.getByRole("button", { name: "New chat", exact: true }), list.getByRole("button", { name: "Why the orders query is slow", exact: true })];
+  await expect(create).toBeInViewport();
+  const fold = list.getByRole("button", { name: "Chats of Home renovation" });
+  await fold.press("Enter");
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  await page.mouse.move(100, 200);
+  await page.mouse.wheel(0, 200);
+  await expect(create).not.toBeInViewport();
+  await expect(last).toBeInViewport();
+  await page.setViewportSize({ width: 360, height: 640 });
+  await expect(create).toBeInViewport();
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+});
+
+test("a notice shows once, in the sheet on top, when the settings open over the chats of a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const list = page.getByRole("dialog", { name: "Chats" });
+  await page.getByRole("button", { name: "Open sidebar" }).click();
+  await list.getByRole("button", { name: "Options for Flat sourdough" }).click();
+  await page.getByRole("menuitem", { name: "Archive" }).click();
+  const notice = page.getByRole("status", { name: /is archived/ });
+  await expect(list.getByRole("status", { name: /is archived/ })).toBeVisible();
+  // Looked at in every frame: the side menu still slides out while the settings are there.
+  await page.evaluate(() => {
+    window.most = 0;
+    const look = () => { window.most = Math.max(window.most, document.querySelectorAll('[role="status"][aria-label*="is archived"]').length); requestAnimationFrame(look); };
+    look();
+  });
+  await page.keyboard.press("Control+,");
+  await expect(page.getByRole("dialog", { name: "Settings" }).getByRole("status", { name: /is archived/ })).toBeVisible();
+  await expect(notice).toHaveCount(1);
+  expect(await page.evaluate(() => window.most)).toBe(1);
+});
+
+test("shared links offer to end them all only while there are some", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const data = async () => { await page.keyboard.press("Control+,"); await page.getByRole("tab", { name: "Data", exact: true }).click(); };
+  await data();
+  await expect(page.getByRole("button", { name: "Open: Shared links" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Options for Flat sourdough" }).click();
+  await page.getByRole("menuitem", { name: "Share…" }).click();
+  await page.getByRole("button", { name: "Create link" }).click();
+  await page.getByRole("button", { name: "Shared links", exact: true }).click();
+  const links = page.getByRole("dialog", { name: "Shared links" });
+  await links.getByRole("button", { name: "Turn off all links" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Turn off all links" }).click();
+  await expect(links.getByText("No links are active.")).toBeVisible();
+  await expect(links.getByRole("button", { name: "Turn off all links" })).toHaveCount(0);
+  // The keys still reach the sheet, though the button that had the focus is gone.
+  await page.keyboard.press("Escape");
+  await expect(links).toHaveCount(0);
+});
+
+for (const [width, lines] of [[1280, [4]], [250, [2, 2]]]) {
+  test(`the four steps of thinking stand in ${lines.length} line(s) at ${width} px, none alone`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page);
+    await page.getByRole("button", { name: /^Model: / }).click();
+    const steps = page.getByRole("radio", { name: /^(Off|Quick|Standard|Longest)$/ });
+    await expect(steps).toHaveCount(4);
+    await expect.poll(() => steps.evaluateAll((radios) => Object.values(Object.groupBy(radios, (radio) => Math.round(radio.getBoundingClientRect().top))).map((line) => line.length))).toEqual(lines);
+    const cut = await steps.evaluateAll((radios) => radios.filter((radio) => { const [box, text] = [radio, radio.firstElementChild].map((node) => node.getBoundingClientRect()); return text.left < box.left + 6 || text.right > box.right - 6; }).length);
+    expect(cut).toBe(0);
+    await page.getByRole("radio", { name: "Standard" }).focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("radio", { name: "Longest" })).toBeChecked();
+  });
+}
+
+test("what could not be saved is said beside the button, on a low screen too", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 400 });
+  await open(page);
+  await page.getByRole("button", { name: "Demo" }).click();
+  await page.getByText("Nothing can be saved", { exact: true }).click();
+  const list = page.getByRole("dialog", { name: "Chats" });
+  await page.getByRole("button", { name: "Open sidebar" }).click();
+  await list.getByRole("button", { name: "New project", exact: true }).click();
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("The garden");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "The project could not be saved." })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("The garden");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.getByRole("button", { name: "Open sidebar" }).click();
+  await list.getByRole("button", { name: "Options for Launch announcement" }).click();
+  await page.getByRole("menuitem", { name: "Share…" }).click();
+  await page.getByRole("button", { name: "Create link" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "The link could not be made." })).toBeInViewport({ ratio: 1 });
+});
+
+test("chats that cannot be read are not said to be none", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await page.getByRole("button", { name: "Demo" }).click();
+  await page.getByText("Chats cannot be read", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "Open sidebar. Your saved chats could not be read." })).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("dialog").getByText("Your saved chats could not be read.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Data", exact: true }).click();
+  await expect(settings.getByText("Your saved chats could not be read.")).toHaveCount(2);
+  for (const none of ["No links are active.", "No chats are archived.", "The bin is empty."]) await expect(settings.getByText(none)).toHaveCount(0);
+  // Real ones may be hidden, so the way to them stays.
+  await settings.getByRole("button", { name: "Open: Shared links" }).click();
+  await expect(page.getByRole("dialog", { name: "Shared links" }).getByText("Your links could not be read.")).toBeVisible();
+});
+
 test("a file that is added to a full row comes into view, also when it is read later, and an opened draft stays at its start", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   // Files are read one after another: a PDF whose reader still loads keeps the next ones waiting.
@@ -977,9 +1124,8 @@ test("how long a model thinks is chosen below the models, and remembered for tha
   const level = (name) => page.getByRole("radio", { name, exact: true });
   await expect(level("Standard")).toBeChecked();
   await expectAccessible(page, "the levels of thinking", POPUP);
-  // From the search field by the keyboard, past the list, which scrolls.
+  // From the search field by the keyboard: in a window this high, the list and what is below it scroll as one.
   await page.getByRole("textbox", { name: "Search models" }).or(page.getByRole("combobox", { name: "Search models" })).focus();
-  await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await expect(page.getByRole("switch", { name: /^Uncensored/ })).toBeFocused();
   await page.keyboard.press("Tab");

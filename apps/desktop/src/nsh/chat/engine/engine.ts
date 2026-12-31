@@ -15,7 +15,7 @@ import {
   type Message, type MessagePart, type Project, type ProjectFile, type UserMessage, type WholeProject,
 } from "./types";
 
-interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "thinking"> {
+interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "thinking" | "nameOf"> {
   transport: ChatTransport;
   storage: ChatStorage;
   /** The account's id at the service, under which the settings are stored. */
@@ -89,7 +89,7 @@ export function createChatEngine(options: EngineOptions) {
   const { followers, cancelling, follow, close, noteEnd, reconnect, cancel, stopping, stop, discard } = runs;
   const asking = createAsking({
     transport, chats, records, now, newId, answered, follow, reconnect,
-    contextLength: options.contextLength, searches: options.searches, thinking: options.thinking,
+    contextLength: options.contextLength, searches: options.searches, thinking: options.thinking, nameOf: options.nameOf,
   });
   const { wishes, setMemory, answer, run, free } = asking;
 
@@ -607,7 +607,7 @@ export function createChatEngine(options: EngineOptions) {
       });
       const compactions = (conversation.compactions ?? []).filter((compaction) => isUsable(compaction) && copies.has(compaction.parentId!))
         .map((compaction) => ({ ...compaction, id: newId(), parentId: copies.get(compaction.parentId!)! }));
-      const next = { ...empty({ project: conversation.project }), title, messages, compactions, thinking: conversation.thinking };
+      const next = { ...empty({ project: conversation.project }), title, messages, compactions, thinking: conversation.thinking, names: conversation.names };
       show([next, ...state().conversations], next.id);
       save(next.id);
       renewDates();

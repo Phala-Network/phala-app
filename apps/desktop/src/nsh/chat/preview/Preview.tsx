@@ -3,7 +3,7 @@
 import { colorScheme, Scroll, signal, Text, View, windowSize, type JSX, type ViewRef } from "nsh";
 import { TextView } from "nsh/base";
 import { titleBar } from "nsh/desktop";
-import { Button, Icon, IconButton, icons, LIT, PressTarget, Segmented, SheetFrame, type IconSource } from "../../ui";
+import { Button, Icon, IconButton, icons, isLow, LIT, PressTarget, Segmented, SheetFrame, type IconSource } from "../../ui";
 import { notify } from "../../ui/Notifications";
 import { copyItem } from "../clipboard";
 import type { Message } from "../engine/types";
@@ -66,6 +66,7 @@ interface PreviewProps {
 export function WithPreview(props: Omit<PreviewProps, "item"> & { item?: PreviewItem; children: JSX.Element }) {
   const beside = () => windowSize().width >= BESIDE;
   const narrow = () => windowSize().width < NARROW;
+  const fills = () => narrow() || isLow();
   return (
     <View class="min-h-0 flex-1 flex-row">
       <View class="min-w-0 flex-1">{props.children}</View>
@@ -73,7 +74,7 @@ export function WithPreview(props: Omit<PreviewProps, "item"> & { item?: Preview
         {(item) => (
           <If when={beside()} else={
             <SheetFrame open full={narrow()} title={headingOf(item())} heading={nameOf(item())} mark={<Icon source={ICON[item().kind]} muted />} actions={<Actions item={item()} saveFile={props.saveFile} />} onClose={props.onClose}>
-              <View class="min-h-0" classList={{ "flex-1": narrow(), shrink: !narrow() }} style={{ height: narrow() ? undefined : Math.round(windowSize().height * 0.75) }}>
+              <View class="min-h-0" classList={{ "flex-1": fills(), shrink: !fills() }} style={{ height: fills() ? undefined : Math.round(windowSize().height * 0.75) }}>
                 <Body {...props} item={item()} />
               </View>
             </SheetFrame>

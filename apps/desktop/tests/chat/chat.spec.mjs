@@ -2174,6 +2174,9 @@ test("whoever has the link reads the copy without an account, until it is turned
   const user = newUser();
   const code = await setUp(page, user);
   await expect(page.getByRole("button", { name: "Share…" })).toHaveCount(0);
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
   await send(page, "Shared **words**");
   await expect(reply(page, "Encrypted")).toBeVisible();
   const link = await shareChat(page);
@@ -2192,10 +2195,7 @@ test("whoever has the link reads the copy without an account, until it is turned
   await reader.reload();
   await expect(reader.getByText("You said: Shared words")).toBeVisible();
 
-  // Another of the owner's devices has the link too, and ends it.
-  const other = await newDevice(browser);
-  await signIn(other, user);
-  await unlock(other, code);
+  // Another of the owner's devices, which was open before the link was made, has it too, and ends it.
   await other.getByRole("button", { name: `Account: ${user}` }).click();
   await other.getByRole("menuitem", { name: "Settings" }).click();
   await other.getByRole("tab", { name: "Data", exact: true }).click();

@@ -1,7 +1,7 @@
 import { announce, computed, effect, keymap, List, Scroll, signal, Text, token, untracked, View, type JSX, type ViewRef } from "nsh";
 import { Checkbox, Toolbar } from "nsh/base";
 import { inLanguage } from "../../shared/lib/intl";
-import { ActionArea, ActionMenu, Button, createRows, FoldButton, Hint, Icon, IconButton, icons, LIT_PLACE, Muted, pressRow, PressTarget, type IconSource } from "../ui";
+import { ActionArea, ActionMenu, Button, createRows, FoldButton, Hint, Icon, IconButton, icons, isLow, LIT_PLACE, Muted, pressRow, PressTarget, type IconSource } from "../ui";
 import { conversationActions, ConversationMenu, MORE } from "./ConversationMenu";
 import { archiveConversations, binConversations, binning } from "./dialogs";
 import { groupConversations } from "./engine/history";
@@ -30,6 +30,8 @@ export function ConversationList(props: {
   wide: boolean;
   /** Another page shows in place of the chat, so none of these is where the user is. */
   elsewhere?: boolean;
+  /** Whose app this is, above all. */
+  top?: () => JSX.Element;
   /** Other places of the app, under New chat and Search. */
   places?: () => JSX.Element;
   onSearch: () => void;
@@ -92,8 +94,18 @@ export function ConversationList(props: {
       <View class="gap-0.5"><Heading text={group.title} />{chats(() => group.chats)}</View>
     </If>
   );
+  const starts = () => (
+    <View class="gap-0.5 pb-2 pt-1">
+      <Entry label={t("page.newChat")} icon={icons.squarePen} selected={starting()} onPress={() => create()} />
+      {/* It is in no list, so the way back to it is here. */}
+      <If when={!props.wide && store.selected().temporary}><Entry label={t("page.temporary")} icon={icons.messageCircleDashed} onPress={() => props.onChosen?.()} /></If>
+      <Entry label={t("list.search")} icon={icons.search} hint={props.wide ? keymap.label("mod+k") : undefined} onPress={props.onSearch} />
+      {props.places?.()}
+    </View>
+  );
   return (
     <View class="min-h-0 flex-1">
+      <If when={!isLow()}>{props.top?.()}</If>
       <If when={!chosen()} else={
         <View role="toolbar" accessibilityLabel={t("select.start")} class="gap-1 px-2 pb-2 pt-3">
           <View class="flex-row items-center gap-1 pl-3">
@@ -107,15 +119,14 @@ export function ConversationList(props: {
           </View>
         </View>
       }>
-      <View class="gap-0.5 px-2 pb-2 pt-1">
-        <Entry label={t("page.newChat")} icon={icons.squarePen} selected={starting()} onPress={() => create()} />
-        {/* It is in no list, so the way back to it is here. */}
-        <If when={!props.wide && store.selected().temporary}><Entry label={t("page.temporary")} icon={icons.messageCircleDashed} onPress={() => props.onChosen?.()} /></If>
-        <Entry label={t("list.search")} icon={icons.search} hint={props.wide ? keymap.label("mod+k") : undefined} onPress={props.onSearch} />
-        {props.places?.()}
-      </View>
+        <If when={!isLow()}><View class="px-2">{starts()}</View></If>
       </If>
       <Scroll class="min-h-0 flex-1" contentClass="px-2 pb-3">
+        {/* Else they would leave room for a chat or two. */}
+        <If when={isLow()}>
+          <View class="-mx-2">{props.top?.()}</View>
+          <If when={!chosen()}>{starts()}</If>
+        </If>
         <If when={history().state === "loading"}><Skeleton /></If>
         <If when={history().state === "failed"}>
           <View class="items-start gap-2 px-3 py-2">

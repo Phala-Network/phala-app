@@ -768,6 +768,7 @@
   "vault.deleteAbout": "所有聊天、回收站、分享的链接和设置都将被永久删除，恢复码和通行密钥也会失效。",
   "vault.deleteConfirm": "全部删除",
   "vault.error.wrongCode": "这个恢复码无法打开你的任何聊天。请检查后重试。",
+  "vault.error.malformedCode": "这不是恢复码。恢复码共有 26 个字母和数字，且不含字母 U。",
   "vault.error.noPasskey": "此设备上没有能打开这些聊天的通行密钥。请换用有该密钥的设备。",
   "vault.error.passkeyRefused": "没有使用通行密钥。你可以重试。",
   "vault.error.passkeyUnfit": "这个通行密钥无法保护你的聊天。请换一个，或使用恢复码。",

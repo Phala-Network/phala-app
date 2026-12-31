@@ -1,5 +1,5 @@
 // Between the sign-in and the chats: making the key to them, or getting it onto this device.
-import { batch, type Signal, signal, Text, View, type JSX } from "nsh";
+import { batch, effect, type InputRef, type Signal, signal, Text, View, type JSX } from "nsh";
 import { Button, Disclosure, Field, Icon, icons, type IconSource, Value } from "../ui";
 import type { AccountStore } from "./account-store";
 import { SignInSheet } from "./Account";
@@ -11,7 +11,7 @@ import { downloadFile } from "./save-file";
 import type { ChatHost } from "./store";
 import { CodeBox } from "./RecoveryCode";
 import type { VaultState, VaultStore } from "./vault-store";
-import { VaultError } from "./VaultError";
+import { codeError, VaultError } from "./VaultError";
 import { ChatSets, lastDay, madeOn } from "./VaultSettings";
 
 type Shown<State extends VaultState["state"]> = Extract<VaultState, { state: State }>;
@@ -208,9 +208,12 @@ function Locked(props: { vault: VaultStore; state: Shown<"locked">; place: Signa
 function CodeForm(props: { vault: VaultStore }) {
   const { vault } = props;
   const code = signal("");
+  let field: InputRef | undefined;
+  const type = (text: string) => batch(() => { vault.error.set(undefined); code.set(text); });
+  effect(() => { if (codeError(vault)) requestAnimationFrame(() => field?.focus()); });
   const unlock = () => { if (code().trim()) void vault.unlockWithCode(code()); };
   return <>
-    <Field label={t("vault.codeLabel")} value={code()} onChange={code.set} onSubmit={unlock} disabled={vault.busy()} />
+    <Field label={t("vault.codeLabel")} value={code()} mono ref={(node) => { field = node; }} error={codeError(vault)} onChange={type} onSubmit={unlock} />
     <Button wide size="md" variant="primary" label={t("vault.unlock")} loading={vault.busy()} disabled={!code().trim()} onPress={unlock} />
   </>;
 }

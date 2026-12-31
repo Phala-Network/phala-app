@@ -2,6 +2,7 @@
 import { batch, signal } from "nsh";
 import type { ChatSession, ChatSet, VaultState, VaultStore, VaultTrouble } from "../vault-store";
 import { t } from "../i18n";
+import { hasCodeForm } from "../service/recovery";
 import { wait } from "./runs";
 
 const CODE = "SAMP1-ECODE-N0TRE-A1234-56789A";
@@ -68,7 +69,7 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
     replaceCode: () => amend({ code: CODE }),
     back: () => state().state === "open" ? amend({ code: undefined }) : state.set(locked()),
     unlockWithCode: (text) => act(() => {
-      if (text.trim().toUpperCase() !== CODE) return "wrongCode";
+      if (text.trim().toUpperCase() !== CODE) return hasCodeForm(text) ? "wrongCode" : "malformedCode";
       state.set(open("sample-new", { canAddPasskey: true }));
     }),
     unlockWithPasskey: () => act(() => state.set(open("sample-new", { canAddPasskey: false }))),

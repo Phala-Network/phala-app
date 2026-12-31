@@ -241,7 +241,7 @@ async function cuttable({ kept, chats, tabs }: { kept: ChatStorage; chats: ChatS
   const { transport } = fakeService({ chats, answer: () => ({}) });
   const store = createChatStore({
     account: "account", device: memoryValues(), online: () => true, storage: { ...chats, write: connected(chats.write) },
-    transport: { ...transport, start: connected(transport.start), listModels: async () => models }, host: { openDevice: async () => kept, tabs },
+    transport: { ...transport, start: connected(transport.start), listModels: async () => models.map((model) => ({ ...model, acceptsImages: true })) }, host: { openDevice: async () => kept, tabs },
   });
   await settle();
   const send = async (text: string) => {
@@ -316,6 +316,23 @@ test("a message is not called deleted while this device still has it", async () 
   full = false;
   await store.engine.erase(question("Rolls"), true);
   expect(await onDevice(kept)).not.toContain("Rolls");
+});
+
+test("what else was written stays on the device when a message with a picture could not be deleted", async () => {
+  const [kept, chats] = [memoryStorage(), memoryStorage()];
+  let full = false;
+  const disk: ChatStorage = { ...kept, write: async (record) => { if (full) throw new Error("No room."); return kept.write(record); } };
+  const { store, send, editInVain, question } = await cuttable({ kept: disk, chats });
+  store.unsent.writeDraft((draft) => ({ ...draft, attachments: [{ type: "image", id: "one", name: "one.png", dataUrl: "data:image/png;base64,AAAA" }] }));
+  await send("Bread");
+  await editInVain("Bread", "Rolls");
+  store.unsent.writeDraft((draft) => ({ ...draft, text: "Butter" }));
+  await store.unsent.flush();
+  full = true;
+  expect(await store.engine.erase(question("Rolls"), true).then(() => "deleted", () => "failed")).toBe("failed");
+  full = false;
+  await store.unsent.flush();
+  expect(await onDevice(kept)).toContain("Butter");
 });
 
 test("what is deleted in one tab goes from the edits and drafts of another", async () => {

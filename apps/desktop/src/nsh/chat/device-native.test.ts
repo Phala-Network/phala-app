@@ -27,7 +27,7 @@ test("drafts go to the sealed files of their account and come back after a resta
   drafts.keep("chat", kept("a plan"));
   await drafts.flush();
   const found = await (await start("alice")).load();
-  expect(found.get("chat")).toEqual({ text: "a plan", attachments: kept("").attachments, queue: [] });
+  expect(found.get("chat")).toEqual({ text: "a plan", attachments: kept("").attachments, queue: [], edits: [], joined: [] });
   expect((await (await start("bob")).load()).size).toBe(0);
   drafts.keep("chat", { text: "", attachments: [], sending: [], queue: [] });
   await drafts.flush();

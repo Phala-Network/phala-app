@@ -42,8 +42,10 @@ export function ProjectSheet(props: { store: ChatStore; project?: Project; onSav
   const add = async () => {
     problems.set([]);
     const problem = (text: string) => problems.update((all) => [...all, text]);
-    const sources = await pickFiles(MAX_FILES - files().length).catch(() => { problem(t("attach.unread")); return []; });
-    for (const source of sources) {
+    const room = MAX_FILES - files().length;
+    const sources = await pickFiles(room).catch(() => { problem(t("attach.unread")); return []; });
+    if (sources.length > room) problem(t("project.tooMany", { count: MAX_FILES }));
+    for (const source of sources.slice(0, room)) {
       const abort = new AbortController();
       const mark = { id: crypto.randomUUID(), name: source.name, cancel: () => abort.abort() };
       reading.set(mark);

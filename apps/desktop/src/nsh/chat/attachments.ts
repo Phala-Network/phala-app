@@ -7,6 +7,7 @@ import { toBase64 } from "./service/bytes";
 import type { Attachment, ChatModel, ImagePart } from "./engine/types";
 import { t } from "./i18n";
 import { isHeic, withoutMetadata } from "./image-metadata";
+import { isMobileApp } from "../ui";
 
 export const MAX_ATTACHMENTS = 8;
 const MAX_IMAGE = 10 * 1024 * 1024;
@@ -59,14 +60,18 @@ export async function takeOne(take: TakePhoto): Promise<Source[]> {
   return photo ? [sourceOf(photo)] : [];
 }
 
-/** Opens the platform's photo picker. */
+/**
+ * Opens the platform's photo picker. In a phone's own nobody can choose more than
+ * the limit. Any other leaves out the rest without a word, so it may give one more.
+ */
 export async function pickImages(limit: number): Promise<Source[]> {
-  const picked = await Picker.pickImages({ multiple: true, limit, ...PICTURE });
+  const picked = await Picker.pickImages({ multiple: true, limit: isMobileApp ? limit : limit + 1, ...PICTURE });
   return picked.map(({ file }) => sourceOf(file));
 }
 
+/** Gives one more than the limit when the user chose too many. */
 export async function pickFiles(limit: number): Promise<Source[]> {
-  const picked = await Picker.pickFiles({ multiple: true, limit, maxSize: MAX_FILE });
+  const picked = await Picker.pickFiles({ multiple: true, limit: limit + 1, maxSize: MAX_FILE });
   return picked.map((file: PickedFile): Source => file.file ? sourceOf(file.file)
     : { name: file.name, type: file.type, size: file.size, read: async () => new Uint8Array() });
 }

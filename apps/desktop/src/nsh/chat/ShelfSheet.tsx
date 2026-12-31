@@ -3,7 +3,7 @@ import { Button, createRows, IconButton, icons, LIT, Muted, PressTarget, Sheet }
 import { labels } from "../ui/labels";
 import { binDate, deleteForGood, emptyBin, endOffer, restore } from "./dialogs";
 import type { Conversation } from "./engine/types";
-import { sentences, t } from "./i18n";
+import { t } from "./i18n";
 import type { ChatStore } from "./store";
 
 interface ShelfProps {
@@ -16,7 +16,7 @@ interface ShelfProps {
 export function BinSheet(props: ShelfProps) {
   const { store } = props;
   return (
-    <Shelf {...props} title={t("bin.title")} about={sentences(t("bin.about"), t("delete.how"))} none={t("bin.none")} chats={store.bin()}
+    <Shelf {...props} title={t("bin.title")} about={t("bin.about")} none={t("bin.none")} chats={store.bin()}
       detail={(chat) => t("bin.until", { date: binDate(chat) })} back={t("bin.restore")} backLabel={({ title }) => t("bin.restoreChat", { title })} onBack={({ id }) => void restore(store, id)}
       action={(chat, onLeave) => <IconButton ghost label={t("bin.deleteChat", { title: chat.title })} icon={icons.trash} onPress={() => void deleteForGood(store, chat, onLeave)} />}
       footer={<>
@@ -50,6 +50,8 @@ function Shelf(props: ShelfProps & {
   footer?: JSX.Element;
 }) {
   const rows = createRows(() => props.chats.map(({ id }) => id));
+  // Here is where they can be brought back, so the offer to undo has done its work.
+  for (const { id } of props.chats) endOffer(id);
   const open = ({ id }: Conversation) => { props.onChosen(); props.store.engine.select(id); props.onClose(); };
   return (
     <Sheet open title={props.title} onClose={props.onClose} footer={props.footer}>

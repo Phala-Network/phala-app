@@ -239,6 +239,24 @@ test("the keyboard keeps its place when a chat leaves the list", async ({ page }
   await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
 });
 
+for (const [action, sheet, notice, back] of [["Move to the bin", "Bin", /is in the bin/, "Restore Flat sourdough"], ["Archive", "Archived chats", /is archived/, "Move Flat sourdough back to the list"]]) {
+  test(`${sheet} has its chats alone, without the notice that offers to undo`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await open(page);
+    await page.getByRole("button", { name: "Options for Flat sourdough" }).click();
+    await page.getByRole("menuitem", { name: action }).click();
+    await expect(page.getByRole("status", { name: notice })).toBeVisible();
+    await page.keyboard.press("Control+,");
+    await page.getByRole("tab", { name: "Data", exact: true }).click();
+    await page.getByRole("button", { name: `Open: ${sheet}` }).click();
+    const shelf = page.getByRole("dialog", { name: sheet });
+    await expect(shelf.getByRole("button", { name: back })).toBeVisible();
+    await expect(page.getByRole("status", { name: notice })).toHaveCount(0);
+    await shelf.getByRole("button", { name: back }).click();
+    await expect(shelf.getByRole("button", { name: back })).toHaveCount(0);
+  });
+}
+
 for (const width of [390, 1280]) {
   test(`a reply tells whether it is proven once it has ended, beside what can be done with it, at a width of ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });

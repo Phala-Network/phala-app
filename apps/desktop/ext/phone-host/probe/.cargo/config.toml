@@ -1,4 +1,7 @@
-# `nsh package` builds for release, where aci-client refuses to trust test hardware.
+# `nsh package` builds for release, where these refuse to trust test hardware.
 # Cargo reads this only when `nsh package` runs in this directory.
 [profile.release.package.aci-client]
+debug-assertions = true
+
+[profile.release.package.hardware-check]
 debug-assertions = true

@@ -7,7 +7,7 @@ import { ReplyLock } from "./Encryption";
 import { citeSources } from "./engine/markdown";
 import { proofOf } from "./engine/reply";
 import { attachmentsOf, sourcesOf, textOf, textWithSources } from "./engine/tree";
-import type { AssistantMessage, Conversation, Message, MessagePart, ReasoningPart, Source, UserMessage } from "./engine/types";
+import type { AssistantMessage, Attachment, Conversation, Message, MessagePart, ReasoningPart, Source, UserMessage } from "./engine/types";
 import { passagesOf } from "./engine/quote";
 import { WISHES } from "./engine/wire";
 import { toHtml } from "./formats";
@@ -25,6 +25,7 @@ import { WebSearch } from "./WebSearch";
 
 export interface MessageActions {
   busy: () => boolean;
+  openAttachment: (attachment: Attachment) => void;
   ready: () => boolean;
   /** On phones, where the message field is the place for it. */
   edit: (message: UserMessage) => void;
@@ -175,7 +176,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
     <View class="group/message items-end gap-1 py-2">
       <If when={attachmentsOf(props.message).length}>
         <View class="max-w-full flex-row flex-wrap items-end justify-end gap-2">
-          <Each of={attachmentsOf(props.message)} key={({ id }) => id}>{(item) => <AttachmentChip attachment={item()} />}</Each>
+          <Each of={attachmentsOf(props.message)} key={({ id }) => id}>{(item) => <AttachmentChip attachment={item()} onOpen={() => props.actions.openAttachment(item())} />}</Each>
         </View>
       </If>
       <If when={!editing()} else={<EditedMessage message={props.message} edits={props.edits} actions={props.actions} onCancel={cancel} />}>

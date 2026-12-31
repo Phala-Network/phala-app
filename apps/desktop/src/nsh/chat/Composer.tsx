@@ -123,7 +123,7 @@ export interface MessageField {
 }
 
 /** Writes a new message, or changes `editing`. */
-export function Composer(props: { store: ChatStore; /** The sign-in has expired. */ onSignIn: () => void; /** Only the device's copy is open. */ onUnlock?: () => void; /** The plan is, and the balance pays only if the user says so. */ usedUp?: UsedUp; editing?: Editing; onEditEnd: () => void; /** From the keyboard, unless something is being edited here. */ onEditLast: () => void; onRegenerate: () => void; /** Hands out what the page does with the field. */ onField?: (field: MessageField) => void }) {
+export function Composer(props: { store: ChatStore; /** The sign-in has expired. */ onSignIn: () => void; /** Shows a picture or file as a whole. */ onOpen: (attachment: Attachment) => void; /** Only the device's copy is open. */ onUnlock?: () => void; /** The plan is, and the balance pays only if the user says so. */ usedUp?: UsedUp; editing?: Editing; onEditEnd: () => void; /** From the keyboard, unless something is being edited here. */ onEditLast: () => void; onRegenerate: () => void; /** Hands out what the page does with the field. */ onField?: (field: MessageField) => void }) {
   const { store } = props;
   cleanup(() => problems.set([]));
   let input: InputRef | undefined;
@@ -269,7 +269,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
             <Each of={attachments()} key={({ id }) => id}>
               {(item) => (
                 <View ref={(view: ViewRef) => showAdded(item().id, view)}>
-                  <AttachmentChip attachment={item()} onRemove={props.editing ? undefined : () => { remove(item().id); refocus(); }}
+                  <AttachmentChip attachment={item()} onOpen={() => props.onOpen(item())} onRemove={props.editing ? undefined : () => { remove(item().id); refocus(); }}
                     onInsert={props.editing ? undefined : (text) => { remove(item().id); input?.focus(); input?.insertText(text); }} />
                 </View>
               )}

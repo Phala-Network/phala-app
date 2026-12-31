@@ -506,6 +506,8 @@
   "extent.slide.first": "Only slides 1–%{read} of %{of}",
   "extent.sheet.first": "Only sheets 1–%{read} of %{of}",
   "extent.percent.first": "Only the first %{read}%",
+  "attach.text": "The text the model gets",
+  "attach.copyText": "Copy text",
   "attach.tooLarge": "%{name} is larger than %{limit}.",
   "attach.notText": "%{name} is not an image, a document or a text file.",
   "attach.empty": "%{name} is empty.",

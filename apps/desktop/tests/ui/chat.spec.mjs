@@ -642,6 +642,44 @@ test("a sent picture rests in view above its reply, and an empty rest of the pag
   await expect(page.getByRole("button", { name: "Go to the latest message" })).toHaveCount(0);
 });
 
+test("a picture and a file open as a whole, in the box and above the sent message, and a file's text only as text", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const elsewhere = [];
+  page.on("request", (request) => { if (!/^(https:\/\/chat\.test\/|blob:|data:)/.test(request.url())) elsewhere.push(request.url()); });
+  const add = async (item, file) => {
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("menuitem", { name: item }).click();
+    await (await chooser).setFiles(file);
+    await expect(page.getByRole("button", { name: `Remove ${file.name}` })).toBeVisible();
+  };
+  const text = "<img src=\"https://example.com/a.png\" onerror=\"document.title='ran'\">\n  **two** [link](https://example.com)";
+  await add("Add images", { name: "Photo.png", mimeType: "image/png", buffer: await page.screenshot() });
+  await add("Add files", { name: "page.html", mimeType: "text/html", buffer: Buffer.from(text) });
+  const look = async () => {
+    await page.getByRole("button", { name: "Open Photo.png" }).click();
+    const picture = page.getByRole("dialog", { name: "Photo.png" });
+    // Whole: the page's own picture, higher than wide, in the room that the sheet has.
+    await expect.poll(async () => (await picture.getByRole("img", { name: "Photo.png" }).boundingBox())?.height ?? 0).toBeGreaterThan(400);
+    await page.keyboard.press("Escape");
+    await expect(picture).toHaveCount(0);
+    await page.getByRole("button", { name: "Open page.html" }).click({ force: true });
+    const file = page.getByRole("dialog", { name: "page.html" });
+    for (const line of text.split("\n")) await expect(file.getByText(line)).toBeVisible();
+    await expect(file.getByRole("link")).toHaveCount(0);
+    await expect(file.getByRole("img")).toHaveCount(0);
+  };
+  await look();
+  await expectAccessible(page, "a file's text", POPUP);
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Regenerate" })).toBeVisible({ timeout: 20_000 });
+  await look();
+  expect(elsewhere).toEqual([]);
+  expect(await page.title()).not.toBe("ran");
+});
+
 test("the details beside the models are all of the model that the pointer or the keys rest on", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);

@@ -506,6 +506,8 @@
   "extent.slide.first": "仅第 1–%{read} 张，共 %{of} 张",
   "extent.sheet.first": "仅前 %{read} 个工作表，共 %{of} 个",
   "extent.percent.first": "仅前 %{read}%",
+  "attach.text": "模型收到的文字",
+  "attach.copyText": "复制文字",
   "attach.tooLarge": "%{name} 超过 %{limit}。",
   "attach.notText": "%{name} 不是图片、文档或文本文件。",
   "attach.empty": "%{name} 是空文件。",

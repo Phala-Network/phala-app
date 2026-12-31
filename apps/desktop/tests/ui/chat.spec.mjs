@@ -570,6 +570,50 @@ test("a file that is added to a full row comes into view, also when it is read l
   await expect(card("last.txt")).not.toBeInViewport();
 });
 
+test("a message waits for the file it is sent with, and stays when the file is taken off", async ({ page }) => {
+  // Reads one page of any PDF, when the test says so.
+  let read;
+  const held = new Promise((resolve) => { read = resolve; });
+  await page.route(/pdf-thread/, async (route) => {
+    await held;
+    await route.fulfill({ contentType: "text/javascript", body: 'onmessage = () => { postMessage({ of: 1, text: "The contract" }); postMessage({ trouble: undefined }); };' }).catch(() => {});
+  });
+  await open(page);
+  const field = page.getByRole("textbox", { name: "Message", exact: true });
+  // It is announced too, and that stays outside the page.
+  const line = page.getByRole("region").getByText("Sends as soon as your files are read.");
+  const add = async () => {
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("menuitem", { name: "Add files" }).click();
+    await (await chooser).setFiles({ name: "contract.pdf", mimeType: "application/pdf", buffer: Buffer.from("PDF") });
+    await expect(page.getByRole("button", { name: "Remove contract.pdf" })).toBeVisible();
+  };
+  await add();
+  await field.fill("Sum it up");
+  await field.press("Enter");
+  await expect(line).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+  // Enter once more changes nothing, and the next key holds it back.
+  await field.press("Enter");
+  await expect(line).toBeVisible();
+  await field.press("End");
+  await page.keyboard.type("!");
+  await expect(line).toHaveCount(0);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(line).toBeVisible();
+  await page.getByRole("button", { name: "Remove contract.pdf" }).click();
+  await expect(line).toHaveCount(0);
+  await expect(field).toHaveValue("Sum it up!");
+
+  await add();
+  await field.press("Enter");
+  await expect(line).toBeVisible();
+  read();
+  await expect(page.getByText("I received contract.pdf.")).toBeVisible({ timeout: 15_000 });
+  await expect(field).toHaveValue("");
+});
+
 test("a sent picture rests in view above its reply, and an empty rest of the page is nothing to go to", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);

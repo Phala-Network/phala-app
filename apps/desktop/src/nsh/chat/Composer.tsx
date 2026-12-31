@@ -60,6 +60,9 @@ const countOf = ({ attachments, reading }: ComposerDraft) => attachments.length 
 async function addAttachments(store: ChatStore, choose: (limit: number) => Promise<Source[]>) {
   problems.set([]);
   const add = (problem: string) => problems.update((all) => [...all, problem]);
+  const { id: chat } = store.selected();
+  /** As it is by now. One that was never written in is gone once the user left it, and its draft belongs to the new chat. */
+  const conversation = () => store.engine.state().conversations.find(({ id }) => id === chat) ?? store.selected();
   try {
     // Marked before anything is awaited: the user may open another chat while a dialog is up.
     const limit = MAX_ATTACHMENTS - countOf(store.unsent.draft());
@@ -68,17 +71,24 @@ async function addAttachments(store: ChatStore, choose: (limit: number) => Promi
     for (const source of sources.slice(0, limit)) {
       const id = crypto.randomUUID();
       const abort = new AbortController();
-      const end = () => store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.filter((item) => item.id !== id) }));
+      // The message was to have this file too.
+      const end = () => store.unsent.writeReading(id, (draft) => ({ ...draft, goesTo: undefined, reading: draft.reading.filter((item) => item.id !== id) }));
       added.add(id);
       store.unsent.writeDraft((draft) => ({ ...draft, reading: [...draft.reading, { id, name: source.name, cancel: () => { abort.abort(); end(); } }] }));
       queue = queue.then(async () => {
         if (abort.signal.aborted) return;
         const result = await readSource(source, {
-          signal: abort.signal, room: roomFor(store.unsent.draft().attachments, store.selectedModel(), projectSize(store)), readPdf: store.readPdf,
+          signal: abort.signal, room: roomFor(store.unsent.draft(chat).attachments, store.modelIn(conversation()), projectSize(store, conversation())), readPdf: store.readPdf,
           onPage: (read, of) => store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.map((item) => item.id === id ? { ...item, pages: { read, of } } : item) })),
         });
-        if (typeof result === "string") { end(); add(result); return; }
-        if (store.unsent.draft().reading.some((item) => item.id === id)) added.add(result.id);
+        const isOpen = store.unsent.draft().reading.some((item) => item.id === id);
+        if (typeof result === "string") {
+          end();
+          if (isOpen) add(result);
+          else notify(result, "neutral");
+          return;
+        }
+        if (isOpen) added.add(result.id);
         // It takes the place of its own mark.
         store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.filter((item) => item.id !== id), attachments: [...draft.attachments, result] }));
       }).catch(() => {});
@@ -141,10 +151,13 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     store.unsent.writeDraft((draft) => ({ ...draft, attachments: draft.attachments.filter((item) => item.id !== id) }));
   };
   const wrongModel = () => store.unreadable(attachments());
-  const written = () => !wrongModel() && Boolean(text().trim() || attachments().length);
+  const reading = () => props.editing ? [] : store.unsent.draft().reading;
+  const written = () => !wrongModel() && Boolean(text().trim() || attachments().length || reading().length);
+  /** It was sent, and goes once its files are read. */
+  const waits = () => !props.editing && Boolean(store.unsent.draft().goesTo);
   /** The message waits for the reply being written. */
   const queues = () => !props.editing && store.unsent.writing();
-  const canSend = () => written() && (props.editing?.queued || queues() || store.ready());
+  const canSend = () => written() && !waits() && (props.editing?.queued || queues() || store.ready());
 
   /** For what is said here: the open chat, or the message that is changed instead, which goes with this field. */
   const field: DictationField = props.editing ? Symbol("editing") : store.selected().id;
@@ -170,8 +183,14 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     if (!canSend() || (props.editing && !props.editing.queued && store.streaming())) return;
     if (props.editing) props.editing.save(text());
     else {
+      // What an input method is still composing would change the message while it waits.
+      if (reading().length) input?.commitComposition();
       const gone = store.sendDraft();
       if (!gone) return;
+      if (gone === "waits") {
+        announce(t("composer.waits"));
+        return refocus();
+      }
       if (gone === "queued") announce(t("queue.added"));
     }
     problems.set([]);
@@ -187,7 +206,9 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     for (let number = 2; names.includes(name); number++) name = `${t("paste.name")} ${number}.txt`;
     return name;
   };
+  const holdBack = () => { store.unsent.holdBack(store.unsent.draft().goesTo!); refocus(); };
   const dictate = () => {
+    if (waits()) holdBack();
     // The microphone would hear it.
     store.aloud.stop();
     void store.dictations.start(field, land);
@@ -205,16 +226,16 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
       store.unsent.writeDraft((draft) => ({ ...draft, text: withSpoken(draft.text, spoken) }), field);
       const gone = wanted && proven && canGo(field) && store.sendDraft(field);
       if (gone === "queued") announce(t("queue.added"));
+      if (gone === "waits") announce(t("composer.waits"));
       if (gone) return problems.set([]);
     }
     announce(t("dictation.added"));
     if (!proven) notify(t("dictation.unproven"), "neutral");
     else if (full) notify(t("dictation.full"), "neutral");
-    else if (wanted) notify(t("dictation.unsent"), "neutral");
+    else if (wanted) notify(t("composer.unsent"), "neutral");
   };
   const canSearch = () => store.searches(store.model());
   const searches = () => Boolean(store.selected().search) && canSearch();
-  const reading = () => props.editing ? [] : store.unsent.draft().reading;
   /** A phone on its side with the keyboard up has room for one row: a line of the field, and sending. The rest is back when the keyboard goes. */
   const cramped = () => keyboardFrame().height > 0 && windowSize().height - keyboardFrame().height < ROOMY;
   const full = () => countOf(store.unsent.draft()) >= MAX_ATTACHMENTS;
@@ -268,7 +289,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               value={text()}
               onChange={setText}
               onSubmit={send}
-              onEscape={dictation() ? dictation()!.cancel : props.editing ? props.onEditEnd : store.streaming() && !store.stopping() ? store.engine.stop : undefined}
+              onEscape={dictation() ? dictation()!.cancel : props.editing ? props.onEditEnd : waits() ? holdBack : store.streaming() && !store.stopping() ? store.engine.stop : undefined}
               keys={props.editing || text() || dictation() ? undefined : { [EDIT_LAST_KEYS]: props.onEditLast, [REGENERATE_KEYS]: props.onRegenerate }}
               onPaste={({ text: pasted, files, uris }) => {
                 if (!files.length && !uris.length) {
@@ -284,6 +305,12 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
         <Each of={cramped() ? [] : wrongModel() ? [...problems(), t("composer.textOnly")] : problems()}>
           {(problem) => <Text role="alert" class="px-3 text-xs leading-4 text-destructive">{problem}</Text>}
         </Each>
+        <If when={waits() && !cramped()}>
+          <View class="flex-row items-center gap-2 pl-3 pr-1">
+            <Text class="min-w-0 flex-1 text-sm leading-5 text-muted-foreground">{t("composer.waits")}</Text>
+            <Button size="xs" label={t("common.cancel")} onPress={holdBack} />
+          </View>
+        </If>
         <If when={!dictation()} else={<DictationBar dictation={dictation()!} sends={!props.editing} />}>
         <If when={!cramped()}>
         <View class="cursor-default flex-row items-center gap-1" style={dictated ? createMotion({ enter: SWAP }).style : undefined}>

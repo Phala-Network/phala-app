@@ -97,3 +97,71 @@ test("what is written for a chat goes with it when another device deletes it", a
   await settle();
   expect([store.selected().id === id, store.unsent.any()]).toEqual([false, false]);
 });
+
+/** A store with a chat that has one message, and how to put a draft with a file being read into the open chat. */
+async function withFiles() {
+  const turns: Turn[] = [];
+  const storage = memoryStorage();
+  const store = createChatStore({
+    account: "account", storage, device: memoryValues(), online: () => true,
+    transport: { ...fakeService({ chats: storage, answer: (turn) => { turns.push(turn); return {}; } }).transport, listModels: async () => models, features: async () => ({}) },
+  });
+  await settle();
+  store.engine.send({ text: "Hi" }, "m");
+  await settle();
+  const write = (text: string) => {
+    const id = crypto.randomUUID();
+    const take = (more: object) => store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.filter((item) => item.id !== id), ...more }));
+    store.unsent.writeDraft((draft) => ({ ...draft, text, reading: [{ id, name: "a.txt", cancel: () => take({ goesTo: undefined }) }] }));
+    return {
+      end: () => take({ attachments: [{ type: "file" as const, id, name: "a.txt", mediaType: "text/plain", size: 4, text: "File" }] }),
+      cancel: () => store.unsent.draft().reading[0]!.cancel(),
+    };
+  };
+  const written = (id: string) => store.engine.state().conversations.find((chat) => chat.id === id)?.messages.filter(({ role }) => role === "user").map(({ parts }) => parts.map(({ type }) => type).join()) ?? [];
+  return { store, write, written, first: store.selected().id };
+}
+
+test("a message sent while its file is read goes with the file, to the chat it was sent in", async () => {
+  const { store, write, written, first } = await withFiles();
+  const file = write("Sum it up");
+  expect(store.sendDraft()).toBe("waits");
+  await settle();
+  expect(written(first)).toEqual(["text"]);
+  store.engine.create();
+  store.unsent.writeDraft((draft) => ({ ...draft, text: "Another" }));
+  file.end();
+  await settle();
+  expect(written(first)).toEqual(["text", "file,text"]);
+  expect([store.unsent.draft(first).text, store.unsent.draft().text, store.messages().length]).toEqual(["", "Another", 0]);
+});
+
+test("a message that waits for its file stays when the file is taken off, the user changes it, or holds it back", async () => {
+  const { store, write, written, first } = await withFiles();
+  for (const change of [
+    (file: ReturnType<typeof write>) => file.cancel(),
+    () => store.unsent.writeDraft((draft) => ({ ...draft, text: `${draft.text}!` })),
+    () => store.unsent.holdBack(first),
+  ]) {
+    const file = write("Sum it up");
+    expect(store.sendDraft()).toBe("waits");
+    change(file);
+    file.end();
+    await settle();
+    expect(written(first)).toEqual(["text"]);
+    expect(store.unsent.draft().text).toContain("Sum it up");
+    store.unsent.writeDraft((draft) => ({ ...draft, attachments: [] }));
+  }
+});
+
+test("a message that waits in a new chat goes nowhere once the user leaves that chat", async () => {
+  const { store, write, written, first } = await withFiles();
+  store.engine.create();
+  const file = write("Sum it up");
+  expect(store.sendDraft()).toBe("waits");
+  store.engine.select(first);
+  store.engine.create();
+  file.end();
+  await settle();
+  expect([written(first), store.messages().length, store.unsent.draft().text, store.unsent.draft().attachments.length]).toEqual([["text"], 0, "Sum it up", 1]);
+});

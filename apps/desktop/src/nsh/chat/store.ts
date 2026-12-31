@@ -243,6 +243,25 @@ export function createChatStore(options: ChatStoreOptions) {
   const ready = computed(() => readyIn(selected()));
   const unreadableIn = (chat: Conversation, attachments: readonly Attachment[]) => attachments.some(({ type }) => type === "image") && modelIn(chat)?.acceptsImages === false;
 
+  const sendDraft = (id = selected().id): "sent" | "queued" | "waits" | undefined => {
+    const chat = state().conversations.find((conversation) => conversation.id === id);
+    if (!chat || unreadableIn(chat, unsent.draft(id).attachments)) return undefined;
+    const queues = unsent.writing(id);
+    if (!queues && !readyIn(chat)) return undefined;
+    if (unsent.draft(id).reading.length) {
+      unsent.sendWhenRead(id);
+      return "waits";
+    }
+    if (queues) return unsent.enqueueDraft(modelOf(chat), id) ? "queued" : undefined;
+    return unsent.sendDraft(modelOf(chat), id) ? "sent" : undefined;
+  };
+  effect(() => {
+    for (const chat of unsent.whole()) untracked(() => {
+      unsent.holdBack(chat);
+      if (!sendDraft(chat)) notify(t("composer.unsent"), "neutral");
+    });
+  });
+
   return {
     saveFile: options.host?.saveFile ?? downloadFile,
     projects,
@@ -296,13 +315,8 @@ export function createChatStore(options: ChatStoreOptions) {
       return result;
     },
     unsent, dictations, aloud, features: () => features() ?? {}, searches, links,
-    /** Sends the draft of a chat, or puts it in the queue while a reply is written there. Returns which, or nothing when it cannot go now. */
-    sendDraft(id = selected().id): "sent" | "queued" | undefined {
-      const chat = state().conversations.find((conversation) => conversation.id === id);
-      if (!chat || unreadableIn(chat, unsent.draft(id).attachments)) return undefined;
-      if (unsent.writing(id)) return unsent.enqueueDraft(modelOf(chat), id) ? "queued" : undefined;
-      return readyIn(chat) && unsent.sendDraft(modelOf(chat), id) ? "sent" : undefined;
-    },
+    /** Sends the draft of a chat, or puts it in the queue while a reply is written there. While its files are being read it waits for them. Returns which, or nothing when it cannot go now. */
+    sendDraft,
     /** Asks beside the open chat: in `chat`, or a new one. Returns that chat's id, or nothing when it cannot be sent now. */
     ask(question: string, chat?: Conversation) {
       const asked = chat ? modelOf(chat) : newModel();

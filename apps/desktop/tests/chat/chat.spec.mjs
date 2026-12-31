@@ -519,8 +519,8 @@ test("code with comments is shown, also when the chat is opened again, in the pr
   await expect(page.getByRole("region", { name: "Preview: Sum" })).toContainText("return 1", { timeout: 1000 });
 });
 
-for (const [key, focused] of [["PageUp", true], ["Home", true], ["Shift+Space", true], ["PageUp", false]]) {
-  test(`${key} leaves a reply that is followed${focused ? "" : ", after a click into the text"}`, async ({ browser }) => {
+for (const [key, before] of [["PageUp", "the focus on the text"], ["Home", "the focus on the text"], ["Shift+Space", "the focus on the text"], ["PageUp", "a click into the text"], ["PageUp", "nothing but the button that follows it"]]) {
+  test(`${key} leaves a reply that is followed, after ${before}`, async ({ browser }) => {
     const context = await browser.newContext({ reducedMotion: "no-preference", viewport: { width: 1200, height: 500 } });
     watch(context);
     const page = await context.newPage();
@@ -533,8 +533,8 @@ for (const [key, focused] of [["PageUp", true], ["Home", true], ["Shift+Space", 
     await latest.click();
     // Far enough down that a page back is away from the end.
     await expect.poll(() => transcript.evaluate((list) => list.scrollTop)).toBeGreaterThan(500);
-    if (focused) await transcript.focus();
-    else await page.mouse.click(700, 200);
+    if (before === "the focus on the text") await transcript.focus();
+    if (before === "a click into the text") await page.mouse.click(700, 200);
     await page.keyboard.press(key);
     await expect(latest).toBeVisible();
     await page.waitForTimeout(500);
@@ -572,6 +572,8 @@ for (const [which, how] of [[0, "hangs"], [1, "is refused"]]) {
     // What a restart looks like from outside.
     const other = await newDevice(browser);
     await other.route(`${addresses[which]}/**`, (route) => which ? route.abort("connectionrefused") : undefined);
+    // The app waits 5 s for the one that hangs before it asks the other.
+    if (which === 0) other.setDefaultTimeout(30_000);
     await signIn(other, user);
     await unlock(other, code);
     await expect(encrypted(other)).toBeVisible();

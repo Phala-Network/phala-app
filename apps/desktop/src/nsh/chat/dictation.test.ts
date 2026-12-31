@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { createDictation, type Speech, type SpeechEvents, type Take } from "./dictation";
+import { createDictations, type Dictated, type Speech, type SpeechEvents, type Take } from "./dictation";
 import { ChatError, type Recording, type Transcript } from "./engine/types";
 
 const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -17,82 +17,105 @@ function setup(options: { offered?: boolean; local?: "ready" | "missing" | "unav
     },
   };
   const answers = options.answers ?? [{ text: " said there ", receipt: {} }];
-  const landed: [string, boolean][] = [];
-  const dictation = createDictation({
+  const landed: Dictated[] = [];
+  const dictations = createDictations({
     speech, language: () => "en", model: () => options.offered ?? true ? "speech" : undefined, now: () => time,
     transcribe: async () => { log.push("send"); const answer = answers.shift()!; if (answer instanceof Error) throw answer; return answer; },
     check: async () => ({ state: "verified" }),
   });
-  return { dictation, log, landed, start: () => dictation.start((...spoken) => landed.push(spoken)), pass: (ms: number) => { time += ms; events!.level(0.5); }, events: () => events! };
+  const dictation = () => dictations.of((field) => field === "chat");
+  return { dictations, dictation, log, landed, start: (field = "chat") => dictations.start(field, (spoken) => landed.push(spoken)), pass: (ms: number) => { time += ms; events!.level(0.5); }, events: () => events! };
 }
 
-test("a recording becomes text by the service, with its proof", async () => {
-  const { dictation, landed, start, pass } = setup();
-  await start();
-  pass(65_000);
-  expect(dictation.state()).toEqual({ step: "recording", seconds: 65, levels: [0.5] });
-  expect(dictation.local()).toBe(false);
-  await dictation.stop();
-  expect(landed).toEqual([["said there", true]]);
-  expect(dictation.state()).toBeUndefined();
+const said = (text: string, send = false, proven = true): Dictated => ({ text, proven, send });
+
+test("a recording becomes text by the service, with its proof, and says whether it is to be sent", async () => {
+  for (const send of [false, true]) {
+    const { dictation, landed, start, pass } = setup();
+    await start();
+    pass(250);
+    // One level for each tenth of a second, also where none came.
+    expect(dictation()!.state()).toEqual({ step: "recording", began: 0, levels: [0.5, 0.5, 0.5] });
+    expect(dictation()!.local()).toBe(false);
+    dictation()!.finish(send);
+    // A second press does nothing.
+    dictation()!.finish(!send);
+    await turn();
+    expect(landed).toEqual([said("said there", send)]);
+    expect(dictation()).toBeUndefined();
+  }
 });
 
-test("where the device can do it, nothing is sent", async () => {
+test("where the device can do it, nothing is sent to the service", async () => {
   const { dictation, landed, log, start } = setup({ local: "ready" });
   await start();
-  expect(dictation.local()).toBe(true);
-  await dictation.stop();
-  expect(landed).toEqual([["said here", true]]);
+  expect(dictation()!.local()).toBe(true);
+  dictation()!.finish(false);
+  await turn();
+  expect(landed).toEqual([said("said here")]);
   expect(log).not.toContain("send");
 });
 
 test("a language the device lacks is fetched, and the service helps meanwhile if it can", async () => {
   const helped = setup({ local: "missing" });
   await helped.start();
-  expect([helped.dictation.local(), helped.log]).toEqual([false, ["prepare"]]);
+  expect([helped.dictation()!.local(), helped.log]).toEqual([false, ["prepare"]]);
   const alone = setup({ local: "missing", offered: false });
   await alone.start();
-  expect([alone.dictation.local(), alone.log]).toEqual([true, ["prepare"]]);
+  expect([alone.dictation()!.local(), alone.log]).toEqual([true, ["prepare"]]);
 });
 
-test("a cancelled recording is forgotten, also one that only starts after that", async () => {
-  let begin = (_take: Take<Recording>) => {};
-  const { dictation, landed, log, start } = setup({ record: () => new Promise((resolve) => { begin = resolve; }) });
-  const started = start();
-  await turn();
-  dictation.cancel();
-  begin({ stop: async () => { throw new Error("stopped"); }, cancel: () => { log.push("cancelled late"); } });
-  await started;
-  expect([dictation.state(), landed, log]).toEqual([undefined, [], ["cancelled late"]]);
+test("a recording that is cancelled, or left before it started, is forgotten, also one that only starts after that", async () => {
+  for (const end of ["cancel", "leave"] as const) {
+    let begin = (_take: Take<Recording>) => {};
+    const { dictation, landed, log, start } = setup({ record: () => new Promise((resolve) => { begin = resolve; }) });
+    const started = start();
+    await turn();
+    dictation()![end]();
+    begin({ stop: async () => { throw new Error("stopped"); }, cancel: () => { log.push("cancelled late"); } });
+    await started;
+    expect([dictation(), landed, log]).toEqual([undefined, [], ["cancelled late"]]);
+  }
 });
 
-test("after an error the recording is still there to send again", async () => {
-  const { dictation, landed, log, start } = setup({ answers: [new ChatError("network", "Gone."), { text: "at last" }] });
+test("while the text is made it can still be discarded", async () => {
+  const { dictation, landed, start } = setup();
   await start();
-  await dictation.stop();
-  const failed = dictation.state();
+  dictation()!.finish(true);
+  dictation()!.cancel();
+  await turn();
+  expect([dictation(), landed]).toEqual([undefined, []]);
+});
+
+test("after an error the recording is still there, beside another one, and is not sent any more", async () => {
+  const { dictations, dictation, landed, log, start } = setup({ answers: [new ChatError("network", "Gone."), { text: "at last" }] });
+  await start();
+  dictation()!.finish(true);
+  await turn();
+  const failed = dictation()!.state();
   expect(failed).toMatchObject({ step: "failed", reason: "network" });
-  if (failed?.step === "failed") failed.again!();
+  await start("other");
+  expect(dictations.busy()).toBe(true);
+  if (failed.step === "failed") failed.again!();
   await turn();
   // Nothing proves this one.
-  expect(landed).toEqual([["at last", false]]);
+  expect(landed).toEqual([said("at last", false, false)]);
   expect(log.filter((entry) => entry === "stop recording").length).toBe(1);
 });
 
-test("it ends by itself after five minutes, and when the microphone goes, with what was said", async () => {
-  const long = setup();
-  await long.start();
-  long.pass(300_000);
-  await turn();
-  const cut = setup();
-  await cut.start();
-  cut.events().ended();
-  await turn();
-  expect([long.landed, cut.landed]).toEqual([[["said there", true]], [["said there", true]]]);
+test("it ends by itself after five minutes, when the microphone goes and when its field does, with what was said", async () => {
+  const ends = [({ pass }: ReturnType<typeof setup>) => pass(300_000), ({ events }: ReturnType<typeof setup>) => events().ended(), ({ dictation }: ReturnType<typeof setup>) => dictation()!.leave()];
+  for (const end of ends) {
+    const recording = setup();
+    await recording.start();
+    end(recording);
+    await turn();
+    expect(recording.landed).toEqual([said("said there")]);
+  }
 });
 
 test("says why there is no recording", async () => {
   const { dictation, start } = setup({ record: async () => { throw Object.assign(new Error("No."), { code: "denied" }); } });
   await start();
-  expect(dictation.state()).toMatchObject({ step: "failed", reason: "denied" });
+  expect(dictation()!.state()).toMatchObject({ step: "failed", reason: "denied" });
 });

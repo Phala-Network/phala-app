@@ -751,3 +751,30 @@ test("a memory that a reply adds while the list is being edited is still there a
   await openList();
   await expect(list).toHaveValue("Has a dog.\nLives in Lisbon.");
 });
+
+test("the message box keeps its size while somebody dictates, and the keys discard, stop and send", async ({ page }) => {
+  await open(page);
+  /** The smallest element around the field and its buttons. */
+  const box = () => page.getByRole("textbox", { name: "Message" }).locator("xpath=ancestor::*[.//*[@aria-label='Send']][1]").boundingBox();
+  const before = await box();
+  const dictate = async () => {
+    await page.getByRole("button", { name: "Dictate" }).click();
+    await expect(page.getByText("0:01")).toBeVisible();
+  };
+  await dictate();
+  expect(await box()).toEqual(before);
+  await expectAccessible(page, "a recording");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("");
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
+  await dictate();
+  await page.keyboard.press("Space");
+  await expect(page.getByText("Turning into text…")).toBeVisible();
+  expect(await box()).toEqual(before);
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue(/^This is sample text/);
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
+  await dictate();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("This is a sample reply.")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("");
+});

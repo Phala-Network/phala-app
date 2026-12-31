@@ -11,7 +11,7 @@ export { icons, type IconSource } from "./icons";
 export { applyPlatform, isMobileApp, isPhone } from "./platform";
 export { LeadText } from "./LeadText";
 export { Menu, MenuItem, MenuSeparator, MenuText } from "./Menu";
-export { popup } from "./motion";
+export { popup, SWAP } from "./motion";
 export { createRows } from "./rows";
 export { PICKER, PICKER_LIST, PickerItem, Segmented, Select } from "./Selection";
 export { Rise, StartMark } from "./Start";

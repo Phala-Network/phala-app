@@ -5,7 +5,7 @@ import { mkdir, readFile, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { agree, composer, declinePasskey, encrypted, firstChats, newUser, recoveryCode, reply, send, setUp, signIn, startNewChats, unlock, useModel, withCode } from "./steps.mjs";
+import { agree, CODE_KEPT, composer, declinePasskey, encrypted, firstChats, newUser, recoveryCode, reply, send, setUp, signIn, startNewChats, unlock, useModel, withCode } from "./steps.mjs";
 
 const errors = [];
 /** The service, the sign-in and what stands in for Intel. */
@@ -450,7 +450,7 @@ test("without the code there are only new chats, and the old ones stay", async (
   await startNewChats(other);
   // Without passkeys the code comes at once.
   if (browser.browserType().name() !== "webkit") await withCode(other).click();
-  await other.getByRole("button", { name: "I have saved it" }).click();
+  await other.getByRole("button", { name: CODE_KEPT }).click();
   await declinePasskey(other);
   await expect(encrypted(other)).toBeVisible();
   await expect(other.getByText("The old chat")).toHaveCount(0);
@@ -465,9 +465,8 @@ test("chats start with a passkey alone, and the code saved afterwards opens them
   await addPasskeyDevice(page);
   await signIn(page, user);
   await page.getByRole("button", { name: "Continue with Face ID, fingerprint or passkey" }).click();
-  await page.getByRole("button", { name: "Show recovery code" }).click();
   const code = await recoveryCode(page);
-  await page.getByRole("button", { name: "I have saved it" }).click();
+  await page.getByRole("button", { name: CODE_KEPT }).click();
   await send(page, "No code first");
   await expect(reply(page, "Encrypted")).toBeVisible();
   const other = await newDevice(browser);
@@ -493,8 +492,8 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
   await page.getByRole("button", { name: "Make a new code" }).click();
   const code = await recoveryCode(page);
   expect(code).not.toBe(old);
-  await page.getByRole("button", { name: "I have saved it" }).click();
-  await expect(page.getByRole("button", { name: "I have saved it" })).toHaveCount(0);
+  await page.getByRole("button", { name: CODE_KEPT }).click();
+  await expect(page.getByRole("button", { name: CODE_KEPT })).toHaveCount(0);
   // The earlier passkeys are gone too, so there is an offer to add one.
   await declinePasskey(page);
   await expect(page.getByText("You said: Before")).toBeVisible();
@@ -514,7 +513,7 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
   if (asksForPasskey) await withCode(before).click();
   await expect(before.getByText("Give up the copy on this device?")).toBeVisible();
   await before.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(before.getByRole("button", { name: "I have saved it" })).toHaveCount(0);
+  await expect(before.getByRole("button", { name: CODE_KEPT })).toHaveCount(0);
   if (asksForPasskey) await before.getByRole("button", { name: "Back", exact: true }).click();
   await before.getByRole("button", { name: "Back", exact: true }).click();
   await unlock(before, code);
@@ -698,7 +697,7 @@ test("a passkey opens the chats on a device without the key", async ({ page, bro
   const { devtools } = await addPasskeyDevice(page);
   await signIn(page, user);
   await page.getByRole("button", { name: "Use a recovery code instead" }).click();
-  await page.getByRole("button", { name: "I have saved it" }).click();
+  await page.getByRole("button", { name: CODE_KEPT }).click();
   await page.getByRole("button", { name: "Add a passkey" }).click();
   await send(page, "Kept by a passkey");
   await expect(reply(page, "Encrypted")).toBeVisible();
@@ -718,7 +717,7 @@ test("a device that still has the chats open gives the way back in when the pass
   await signIn(page, user);
   await page.getByRole("button", { name: "Use a recovery code instead" }).click();
   const old = await recoveryCode(page);
-  await page.getByRole("button", { name: "I have saved it" }).click();
+  await page.getByRole("button", { name: CODE_KEPT }).click();
   await page.getByRole("button", { name: "Add a passkey" }).click();
   await send(page, "Still open here");
   await expect(reply(page, "Encrypted")).toBeVisible();
@@ -739,8 +738,8 @@ test("a device that still has the chats open gives the way back in when the pass
   await page.getByRole("button", { name: "Make a new code" }).click();
   const code = await recoveryCode(page);
   expect(code).not.toBe(old);
-  await page.getByRole("button", { name: "I have saved it" }).click();
-  await expect(page.getByRole("button", { name: "I have saved it" })).toHaveCount(0);
+  await page.getByRole("button", { name: CODE_KEPT }).click();
+  await expect(page.getByRole("button", { name: CODE_KEPT })).toHaveCount(0);
 
   // The page of the other device was open all the time.
   await other.getByRole("button", { name: "Back", exact: true }).click();
@@ -1258,8 +1257,8 @@ test("signing out with a passkey alone offers the recovery code first", async ({
   await page.getByRole("button", { name: "Save your recovery code" }).click();
   await page.getByRole("button", { name: "Show recovery code" }).click();
   const code = await recoveryCode(page);
-  await page.getByRole("button", { name: "I have saved it" }).click();
-  await expect(page.getByRole("button", { name: "I have saved it" })).toHaveCount(0);
+  await page.getByRole("button", { name: CODE_KEPT }).click();
+  await expect(page.getByRole("button", { name: CODE_KEPT })).toHaveCount(0);
   await askToSignOut(page, user);
   await signOut(page).click();
   await expect(page.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
@@ -1293,7 +1292,7 @@ test("switching the account with a request under way keeps the chats, the key an
   answers();
   await page.reload();
   await withCode(page).click();
-  await page.getByRole("button", { name: "I have saved it" }).click();
+  await page.getByRole("button", { name: CODE_KEPT }).click();
   await declinePasskey(page);
   await expect(encrypted(page)).toBeVisible();
   await expect(page.getByText("Of the first")).toHaveCount(0);

@@ -25,6 +25,9 @@ export async function signIn(page, user, provider = "RedPill", choice = undefine
 export const withCode = (page) => page.getByRole("button", { name: /^(Use a recovery code instead|Create recovery code)$/ });
 export const recoveryCode = (page) => page.getByText(/^([0-9A-Z]{5}-){4}[0-9A-Z]{6}$/).textContent();
 
+/** Ends the step of the code: the words change once it was copied or saved. */
+export const CODE_KEPT = /^(I wrote it down|Continue)$/;
+
 /** Playwright's WebKit has no passkeys, so there the app must not offer one. */
 export async function declinePasskey(page) {
   if (page.context().browser().browserType().name() !== "webkit") return page.getByRole("button", { name: "Not now" }).click();
@@ -41,7 +44,7 @@ export async function setUp(page, user, provider, choice) {
 export async function firstChats(page) {
   await withCode(page).click();
   const code = await recoveryCode(page);
-  await page.getByRole("button", { name: "I have saved it" }).click();
+  await page.getByRole("button", { name: CODE_KEPT }).click();
   await declinePasskey(page);
   await expect(encrypted(page)).toBeVisible();
   return code;

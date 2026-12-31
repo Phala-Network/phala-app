@@ -79,8 +79,8 @@ export interface AccountService {
     use(id: string): Promise<Account>;
     /** Not the one that pays. */
     remove(id: string): Promise<Account>;
-    /** Ends given-up keys at the provider, those that no reply can be using. One that cannot be ended is tried again
-        with the next start, and told the first time. */
+    /** Ends given-up keys at the provider, those that no reply can be using. One that cannot be ended is told once, and tried
+        again with the next start while somebody is signed in. */
     end(tell: TellKeysLeft): Promise<void>;
     /** Asks the provider what is left. */
     refresh(): Promise<Account | undefined>;

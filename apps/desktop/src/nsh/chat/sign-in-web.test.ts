@@ -192,10 +192,28 @@ test("a page that goes away while it signs out leaves the keys to the next start
   await again.payers!.end((keys) => { kept = saved; expect(keys).toEqual([{ provider: "redpill", account: "Alex" }]); });
   // The name was still there while it was told.
   expect(kept).toContain("Alex");
-  refuse = false;
-  provider = async () => Response.json({});
-  expect(await left(start().payers!.end)).toEqual([]);
+  // Nobody is signed in who could sign out later, so nothing stays.
   expect(saved).toBeUndefined();
+});
+
+test("a key that another tab uses again is not forgotten by the sign-out before", async () => {
+  const service = start();
+  await service.restore();
+  const state = JSON.parse(saved!);
+  const { request } = navigator.locks as unknown as { request: (...all: unknown[]) => Promise<unknown> };
+  (navigator.locks as unknown as { request: unknown }).request = async (...all: unknown[]) => {
+    // The other tab got the first key again before the keys are ended.
+    if (all[0] === "chat.keys") saved = JSON.stringify({ kept: { ...state.kept, held: [held("1")] }, dropped: JSON.parse(saved!).dropped.slice(1) });
+    return request(...all);
+  };
+  provider = async () => {
+    // And gives it up while the second one ends.
+    saved = JSON.stringify({ dropped: [...JSON.parse(saved!).dropped, { provider: "redpill", account: "Alex", key: "sk-1", after: 0 }] });
+    return Response.json({});
+  };
+  expect(await left(service.signOut)).toEqual([]);
+  expect(ended).toEqual(["Bearer sk-2"]);
+  expect(JSON.parse(saved!).dropped.map(({ key }: { key: string }) => key)).toEqual(["sk-1"]);
 });
 
 test("on a device without room, or with what it kept damaged, signing out still takes the keys away", async () => {

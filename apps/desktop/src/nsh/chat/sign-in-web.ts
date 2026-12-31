@@ -364,7 +364,8 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
         const ended = new Map(await Promise.all(due.map(async (one) => [one.key, await revoke(one)] as const)));
         tell(placesOf(due.filter(({ key, told }) => !told && !ended.get(key))));
         await change((state) => ({
-          ...state, dropped: state.dropped.flatMap((one) => ended.get(one.key) ? [] : [ended.has(one.key) ? { ...one, told: true as const } : one]),
+          // Once nobody is signed in, no sign-out would ever take them away.
+          ...state, dropped: state.dropped.flatMap((one) => ended.get(one.key) || !state.kept && ended.has(one.key) ? [] : [ended.has(one.key) ? { ...one, told: true as const } : one]),
         })).catch(console.error);
       }),
       async refresh() {
@@ -398,7 +399,7 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
         const due = all.filter(({ key }) => !again?.held.some((held) => held.key === key));
         const ended = await Promise.all(due.map(revoke));
         tell(placesOf(due.filter((_, index) => !ended[index])));
-        await change((state) => ({ ...state, dropped: state.dropped.filter(({ key }) => !all.some((one) => one.key === key)) }));
+        await change((state) => ({ ...state, dropped: state.dropped.filter(({ key }) => !due.some((one) => one.key === key)) }));
       });
     },
     leave() { kept = undefined; facts.clear(); },

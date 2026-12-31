@@ -167,7 +167,13 @@ fn sign_in() -> Result<Kept, SignIn> {
 fn keep(mut next: Kept) -> Result<(), String> {
     // A provider can give a key again. In use it is not given up any more.
     let dropped = std::mem::take(&mut next.dropped).into_iter();
-    next.dropped = dropped.filter(|one| !next.holds(&one.key.credential)).collect();
+    next.dropped = dropped
+        .filter(|one| !next.holds(&one.key.credential))
+        .collect();
+    if next.held.is_empty() && next.dropped.is_empty() {
+        hold(None);
+        return clear();
+    }
     save(&next)?;
     hold(Some(next));
     Ok(())
@@ -308,7 +314,8 @@ pub fn keys_to_end() -> Vec<GivenUp> {
 }
 
 /// Forgets a given-up key that its provider has deleted. Of another one it tells
-/// whether the user does not know yet that it is left.
+/// whether the user does not know yet that it is left. Once nobody is signed in it is
+/// forgotten too, as no sign-out would ever take it away.
 pub fn key_ended(key: &Credential, ended: bool) -> Result<bool, String> {
     let this = |one: &Dropped| *one.key.credential.token == *key.token;
     let mut news = false;
@@ -326,6 +333,9 @@ pub fn key_ended(key: &Credential, ended: bool) -> Result<bool, String> {
         drop(unread);
         change(|kept| {
             update(&mut kept.dropped);
+            if kept.held.is_empty() {
+                kept.dropped.retain(|one| !this(one));
+            }
             Ok(())
         })?;
     }
@@ -366,10 +376,6 @@ pub fn forget_keys(keys: &[GivenUp]) -> Result<(), String> {
         let mut keys = keys.iter();
         !keys.any(|key| *key.credential.token == *one.key.credential.token)
     });
-    if kept.held.is_empty() && kept.dropped.is_empty() {
-        hold(None);
-        return clear();
-    }
     keep(kept)
 }
 
@@ -405,7 +411,13 @@ mod tests {
         };
         let add = |account: &str, payer: &str, token: &str| {
             let name = Some(format!("Name of {account}"));
-            keep_sign_in(account.to_owned(), name, payer.to_owned(), credential(token)).unwrap();
+            keep_sign_in(
+                account.to_owned(),
+                name,
+                payer.to_owned(),
+                credential(token),
+            )
+            .unwrap();
         };
         let made = |token: &str| GivenUp {
             credential: credential(token),
@@ -523,7 +535,12 @@ mod tests {
         add("one", "plan", "first");
         crate::keep_values_with(|| Err("The disk is full.".to_owned()));
         let before = token("one");
-        let kept = keep_sign_in("one".to_owned(), None, "plan".to_owned(), credential("seventh"));
+        let kept = keep_sign_in(
+            "one".to_owned(),
+            None,
+            "plan".to_owned(),
+            credential("seventh"),
+        );
         assert!(kept.is_err());
         assert_eq!(token("one"), before);
 

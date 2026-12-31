@@ -162,7 +162,7 @@ pub(crate) async fn balance(
 }
 
 /// Ends the given-up keys that no reply can be using. What fails is tried again
-/// with the next start, and comes back the first time.
+/// with the next start while somebody is signed in, and comes back the first time.
 pub(crate) async fn end_keys(client: &impl Backend) -> Result<Vec<KeyLeft>, CallError> {
     let mut left = Vec::new();
     for key in blocking(|| Ok::<_, Message>(chat_host::keys_to_end())).await? {
@@ -345,8 +345,9 @@ mod tests {
         cancel_login(&runtime, &late).await.unwrap();
         assert_eq!(end_keys(&away).await.unwrap(), [phala.clone()]);
         assert_eq!(json!(phala), json!({ "provider": "phala" }));
+        // Nobody is signed in who could sign out later, so it does not stay.
         assert!(end_keys(&runtime).await.unwrap().is_empty());
-        assert_eq!(ended(), ["fifth"]);
+        assert!(ended().is_empty());
         assert!(payers().await.unwrap().is_empty());
 
         // One account after another at the same provider, and none of their keys can be ended.

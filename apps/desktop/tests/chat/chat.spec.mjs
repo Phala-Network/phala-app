@@ -584,6 +584,22 @@ test("the build says what its server has to send", async ({ page }) => {
   expect((await page.request.get(SHARE_PAGE)).headers()["content-security-policy"]).toContain("frame-src 'none';");
   const list = await page.request.get("/list/metadata/timestamp.json");
   expect(list.headers()["cache-control"]).toBe("no-store");
+  // The check of the hardware runs in a worker. Only a file of the app can be one, whatever scripts may do.
+  expect(headers["content-security-policy"]).toContain("worker-src 'self';");
+  expect(errors).toEqual([]);
+  const ran = await page.evaluate((elsewhere) => Promise.all([
+    URL.createObjectURL(new Blob(["postMessage(1)"], { type: "text/javascript" })), "data:text/javascript,postMessage(1)", elsewhere,
+  ].map((address) => new Promise((resolve) => {
+    try {
+      const worker = new Worker(address, { type: "module" });
+      worker.onmessage = () => resolve("ran");
+      worker.onerror = () => resolve("refused");
+    } catch {
+      resolve("refused");
+    }
+  }))), new URL("/worker.js", SHARE_PAGE).href);
+  expect(ran).toEqual(["refused", "refused", "refused"]);
+  errors.length = 0;
 });
 
 test("a lost connection does not stop the reply, Stop does", async ({ page }) => {
@@ -1385,17 +1401,19 @@ test("the lock of a conversation says Encrypted only once the check has passed",
   expect(await said()).not.toContain("Encrypted");
 });
 
+/** Tells the page whether somebody sees it. The app's own code runs in a frame of it. */
+const see = (page, state) => Promise.all(page.frames().map((frame) => frame.evaluate((value) => {
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => value });
+  Object.defineProperty(document, "hidden", { configurable: true, get: () => value === "hidden" });
+  document.dispatchEvent(new Event("visibilitychange"));
+}, state)));
+
 test("a page that nobody sees asks for nothing, and shows what it missed once it is seen", async ({ page }) => {
   await setUp(page, newUser());
   await useModel(page, "Slow");
   await send(page, "Count");
   await expect(page.getByText(/\bn3\b/).first()).toBeVisible();
-  const see = (state) => page.evaluate((value) => {
-    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => value });
-    Object.defineProperty(document, "hidden", { configurable: true, get: () => value === "hidden" });
-    document.dispatchEvent(new Event("visibilitychange"));
-  }, state);
-  await see("hidden");
+  await see(page, "hidden");
   await page.waitForTimeout(1000);
   const text = await page.getByTestId("transcript").textContent();
   let asked = 0;
@@ -1404,9 +1422,24 @@ test("a page that nobody sees asks for nothing, and shows what it missed once it
   await page.waitForTimeout(13_000);
   expect(asked).toBe(0);
   expect(await page.getByTestId("transcript").textContent()).toBe(text);
-  await see("visible");
+  await see(page, "visible");
   await expect(page.getByText(/\bn1 n2 .* n60\b/)).toBeVisible();
   await expect(reply(page, "Encrypted")).toBeVisible();
+});
+
+test("a check of the hardware that a sleeping phone took away starts anew when the page is seen", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, "Before");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  await see(page, "hidden");
+  // Without a word to the page.
+  const [worker] = page.workers();
+  await worker.evaluate(() => self.close());
+  await see(page, "visible");
+  await send(page, "After");
+  // Not only after the minute that a check may take.
+  await expect(reply(page, "Encrypted")).toHaveCount(2, { timeout: 20_000 });
+  expect(page.workers()).not.toContain(worker);
 });
 
 test("the service proves itself once at a start, and again before anything goes to another key", async ({ page }) => {
@@ -1467,6 +1500,22 @@ test("a withdrawn release stays refused when an older list comes again", async (
   }
 });
 
+test("a reply whose hardware could not be checked is not called encrypted, and is checked again", async ({ page }) => {
+  await setUp(page, newUser());
+  // The maker's certificates, which every check fetches.
+  let asked = 0;
+  const certificates = (answer) => standIn(page, "**/certification/**", (route) => { asked++; return answer(route); });
+  const back = await certificates((route) => route.abort());
+  await send(page, "Without certificates");
+  await expect(reply(page, "Not checked yet")).toBeVisible();
+  await expect(reply(page, "Encrypted")).toHaveCount(0);
+  expect(asked).toBeGreaterThan(0);
+  back();
+  await page.context().setOffline(true);
+  await page.context().setOffline(false);
+  await expect(reply(page, "Encrypted")).toBeVisible();
+});
+
 /** What the list under the lock says of each check. */
 async function listed(page) {
   await page.getByRole("button", { name: /About this conversation's encryption$/ }).click();
@@ -1523,6 +1572,36 @@ for (const [check, who, atStart, reason, results] of [
     await impostor(other);
     await signIn(other, user);
     await expect(other.getByText(atStart)).toBeVisible();
+  });
+}
+
+for (const [what, answer] of [
+  ["cannot be loaded", (route) => route.fulfill({ status: 404 })],
+  ["is of another build", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()).replace(/(build:")[0-9a-f]{64}"/, `$1${"0".repeat(64)}"`) });
+  }],
+]) {
+  test(`a page whose check of the hardware ${what} sends nothing, and says to reload`, async ({ page, context }) => {
+    await setUp(page, newUser());
+    await send(page, "Before");
+    await expect(reply(page, "Encrypted")).toBeVisible();
+    const device = await record(context);
+    let asked = 0;
+    const works = await standIn(page, "**/report.*.js", (route) => { asked++; return answer(route); });
+    await page.reload();
+    await expect(lock(page, "Not verified")).toBeVisible();
+    expect(asked).toBeGreaterThan(0);
+    await composer(page).fill("For a checked one alone");
+    await composer(page).press("Enter");
+    await page.waitForTimeout(1000);
+    for (const request of requestsOf(device.notes)) expect(request).toContain("/v1/aci/attestation?nonce=");
+    await lock(page, "Not verified").click();
+    await expect(page.getByRole("dialog").getByText("If checking again does not help, reload the page.")).toBeVisible();
+    errors.length = 0;
+    works();
+    await page.reload();
+    await expect(encrypted(page)).toBeVisible();
   });
 }
 

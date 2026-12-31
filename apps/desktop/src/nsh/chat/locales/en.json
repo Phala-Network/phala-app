@@ -669,6 +669,7 @@
   "protect.why.release": "The service runs software that is not on the list of published releases.",
   "protect.why.key": "The encryption key does not belong to the checked hardware.",
   "protect.why.unknown": "This device could not verify the service.",
+  "protect.why.unknownPage": "This device could not verify the service. If checking again does not help, reload the page.",
   "protect.checks": "What was checked",
   "protect.hardware": "Genuine secure hardware",
   "protect.hardwareText": "The service runs in a protected machine on a genuine processor, built to keep even its operator out.",

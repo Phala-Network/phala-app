@@ -34,7 +34,7 @@ export function ProtectionSheet(props: { store: ChatStore; sample?: string; onCl
     // The first one without a result is the one going on.
     return channel().state === "verifying" && CHANNEL_CHECKS.find((other) => !made(other)) === id ? "waiting" : "none";
   };
-  const why = () => t(`protect.why.${proof()?.checks.find(({ passed }) => !passed)?.id ?? "unknown"}`);
+  const why = () => t(`protect.why.${proof()?.checks.find(({ passed }) => !passed)?.id ?? (platform.os === "web" ? "unknownPage" : "unknown")}`);
   return (
     <Sheet open title={t("protect.title")} onClose={props.onClose}>
       <View class="gap-6">

@@ -34,6 +34,30 @@ async function open(page) {
   await expect(page.locator('.nsh-empty[aria-label="Chats"]')).toHaveCount(0);
 }
 
+test("a source number says its page and address to the pointer and the keyboard, and asks no other server", async ({ page }) => {
+  const elsewhere = [];
+  page.on("request", (request) => { if (!/^(https:\/\/chat\.test\/|blob:|data:)/.test(request.url())) elsewhere.push(request.url()); });
+  await open(page);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByText("Search the web", { exact: true }).click();
+  await page.getByRole("button", { name: "Turn on", exact: true }).click();
+  await message.fill("What is new?");
+  await message.press("Enter");
+  const [title, address] = [page.getByText("Example Domain", { exact: true }), page.getByText("https://example.com/", { exact: true })];
+  await page.getByRole("link", { name: "[1]" }).hover();
+  await expect(title).toBeVisible();
+  await expect(address).toBeVisible();
+  await page.mouse.move(1, 1);
+  await expect(title).toHaveCount(0);
+  await page.getByRole("link", { name: "[2]" }).focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("link", { name: "[1]" })).toBeFocused();
+  await expect(title).toBeVisible();
+  await expect(address).toBeVisible();
+  expect(elsewhere).toEqual([]);
+});
+
 test("tabs opened at the same moment on a first visit all show the sample chats", async ({ context }) => {
   const tabs = await Promise.all([1, 2, 3].map(() => context.newPage()));
   await Promise.all(tabs.map(route));

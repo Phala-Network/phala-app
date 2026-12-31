@@ -78,7 +78,8 @@ export function ChatLayout(props: {
   unread: boolean;
   /** Something in the sidebar needs the user, which has to show where it is away. */
   attention?: boolean;
-  list: () => JSX.Element;
+  /** Takes what stands above it, which goes with the list where little height is left. */
+  list: (top?: () => JSX.Element) => JSX.Element;
   chat: () => JSX.Element;
   /** The settings as a page of their own, on phones. */
   settings: () => JSX.Element;
@@ -131,8 +132,7 @@ export function ChatLayout(props: {
           <View class="min-h-0 flex-1" style={{ paddingTop: insets().top, paddingBottom: insets().bottom }}>
             <HistoryStep />
             <Notifications inSheet />
-            <SidebarTop />
-            {props.list()}
+            {props.list(() => <SidebarTop />)}
           </View>
         </Sheet>
       </>}>

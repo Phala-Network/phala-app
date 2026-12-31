@@ -589,6 +589,25 @@ test("a chat whose model is gone says its name, and offers the list of models", 
   await expect(page.getByRole("button", { name: "Choose a model", exact: true })).toHaveCount(0);
 });
 
+test("on a phone held sideways the chats scroll with what stands above them, and keep their place when it is turned", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 360 });
+  await open(page);
+  await page.getByRole("button", { name: "Open sidebar" }).click();
+  const list = page.getByRole("dialog", { name: "Chats" });
+  const [create, last] = [list.getByRole("button", { name: "New chat", exact: true }), list.getByRole("button", { name: "Why the orders query is slow", exact: true })];
+  await expect(create).toBeInViewport();
+  const fold = list.getByRole("button", { name: "Chats of Home renovation" });
+  await fold.press("Enter");
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  await page.mouse.move(100, 200);
+  await page.mouse.wheel(0, 200);
+  await expect(create).not.toBeInViewport();
+  await expect(last).toBeInViewport();
+  await page.setViewportSize({ width: 360, height: 640 });
+  await expect(create).toBeInViewport();
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+});
+
 test("a file that is added to a full row comes into view, also when it is read later, and an opened draft stays at its start", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   // Files are read one after another: a PDF whose reader still loads keeps the next ones waiting.

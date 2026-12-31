@@ -4,7 +4,7 @@ import { fontScale, keyboardFrame, safeArea, windowSize } from "nsh";
 const ENOUGH = 480;
 
 /** The height that is really left: a keyboard takes some, and the zoom of a browser makes the window smaller. */
-const heightLeft = () => windowSize().height - safeArea().top - Math.max(safeArea().bottom, keyboardFrame().height);
+export const heightLeft = () => windowSize().height - safeArea().top - Math.max(safeArea().bottom, keyboardFrame().height);
 
 /** Whether a place this high is too low to keep anything but the most needed in view. Larger text needs more. The one rule for all sheets, lists and the sidebar. */
 export const isLow = (height = heightLeft()) => height < ENOUGH * fontScale();

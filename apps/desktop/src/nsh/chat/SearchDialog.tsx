@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, signal, Text, untracked, View, windowSize } from "nsh";
 import { Command } from "nsh/base";
-import { Dialog, Icon, IconButton, icons } from "../ui";
+import { Dialog, heightLeft, Icon, IconButton, icons, isLow } from "../ui";
 import { searchConversations, type SearchResult } from "./engine/history";
 import type { Message } from "./engine/types";
 import { t } from "./i18n";
@@ -31,7 +31,7 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
   });
   return (
     <Dialog open accessibilityLabel={t("list.search")} onOpenChange={({ open }) => { if (!open) props.onClose(); }}
-      class="mx-auto mt-12 md:mt-24 w-[94%] max-w-xl overflow-hidden rounded-(--radius-dialog) border border-border bg-popover shadow-lg">
+      class={`mx-auto ${isLow() ? "mt-2" : "mt-12 md:mt-24"} w-[94%] max-w-xl overflow-hidden rounded-(--radius-dialog) border border-border bg-popover shadow-lg`}>
       <Command
         autoFocus
         filterable={false}
@@ -58,7 +58,7 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
         searchClass="h-12 min-w-0 flex-1 text-sm pointer-coarse:text-base text-foreground placeholder:text-muted-foreground"
         listClass="p-2"
         // The field and the room around the dialog stay.
-        listStyle={{ maxHeight: Math.min(384, windowSize().height * 0.88 - 144) }}
+        listStyle={{ maxHeight: Math.min(384, isLow() ? heightLeft() - 72 : windowSize().height * 0.88 - 144) }}
         groupClass="px-3 py-1.5 text-xs font-medium text-muted-foreground"
         itemClass="min-h-10 pointer-coarse:min-h-(--touch) justify-center rounded-(--radius-item) px-3 py-2 hover:bg-popover-accent focus:bg-popover-accent active:bg-accent-active"
         renderItem={(entry) => {

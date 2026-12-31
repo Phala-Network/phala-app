@@ -262,7 +262,7 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
               <If when={paged()}>
                 <View class="flex-row items-center gap-1">
                   <IconButton ghost label={t("usage.previousPage")} icon={icons.chevronLeft} disabled={loading() || pageIndex() === 0} onPress={() => cursors.update((stack) => stack.slice(0, -1))} />
-                  <IconButton ghost label={t("usage.nextPage")} icon={icons.chevronRight} disabled={loading() || !records()?.nextCursor} onPress={() => {
+                  <IconButton ghost label={t("usage.nextPage")} icon={icons.chevronRight} disabled={loading() || records()?.index !== pageIndex() || !records()?.nextCursor} onPress={() => {
                     const next = records()?.nextCursor;
                     if (next) cursors.update((stack) => [...stack, next]);
                   }} />

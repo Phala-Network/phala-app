@@ -602,10 +602,12 @@ test("later Usage pages ask for their records alone and keep their numbers while
     await route.fulfill({ contentType: "text/event-stream", body: "retry: 50\ndata: " + JSON.stringify({ event: STATE_EVENT, payload: state }) + "\n\n" });
   });
   const asked = [];
+  let failing = false;
   await page.route("**/api/rpc/query_usage", (route) => {
+    if (failing) return route.abort();
     const { query } = route.request().postDataJSON();
     asked.push(`${query.cursor ?? "first"}${query.itemsOnly ? " alone" : ""}`);
-    const newest = query.cursor ? Number(query.cursor) - 1 : count;
+    const newest = Math.min(count, query.cursor ? Number(query.cursor) - 1 : count);
     const items = Array.from({ length: Math.max(0, Math.min(query.limit, newest)) }, (_, at) => ({ id: String(newest - at), at: 1700000000 + newest - at, agent: "codex", model: `model-${newest - at}`, status: 200 }));
     const last = items.at(-1)?.id;
     return route.fulfill({ json: { result: {
@@ -619,7 +621,14 @@ test("later Usage pages ask for their records alone and keep their numbers while
   const next = page.getByRole("button", { name: "Next usage page" });
   const previous = page.getByRole("button", { name: "Previous usage page" });
   await expect(foot).toHaveText("1–20 of 45");
+  // After a turn that fails, the records in view are still those before it: there is nothing to go on from.
+  failing = true;
   await next.click();
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  await expect(foot).toHaveText("1–20 of 45");
+  await expect(next).toBeDisabled();
+  failing = false;
+  await page.getByRole("button", { name: "Retry" }).click();
   await expect(foot).toHaveText("21–40 of 45");
   await expect(receipts.first()).toHaveAccessibleName(/model-25/);
   expect(asked).toEqual(["first", "26 alone"]);
@@ -642,7 +651,6 @@ test("later Usage pages ask for their records alone and keep their numbers while
 
   // Without a history a later page has nothing left to show.
   count = 0;
-  await page.unroute("**/api/rpc/query_usage");
   change.resolve();
   await expect(page.getByText("0 records · kept on this device")).toBeVisible();
 });

@@ -97,7 +97,6 @@
   "menus.help": "帮助",
   "menus.appHelp": "%{app} 帮助",
   "menus.linkFailed": "无法打开链接",
-  "settings.panes": "设置分类",
   "settings.chatSignedOut": "登录聊天后才能更改聊天设置。",
   "settings.chatClosed": "打开聊天记录后才能更改聊天设置。",
   "settings.openChat": "打开聊天",

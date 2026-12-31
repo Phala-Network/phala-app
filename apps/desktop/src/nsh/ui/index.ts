@@ -15,5 +15,6 @@ export { popup } from "./motion";
 export { createRows } from "./rows";
 export { PICKER, PICKER_LIST, PickerItem, Segmented, Select } from "./Selection";
 export { Rise, StartMark } from "./Start";
-export { Sheet, SheetFrame, SheetContent } from "./Sheet";
+export { type Pane, Panes, PANES, panesFit } from "./Panes";
+export { Sheet, SheetFrame, SheetContent, SheetFooter, SheetScroll } from "./Sheet";
 export { Switch } from "./Switch";

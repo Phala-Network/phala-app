@@ -25,7 +25,7 @@ import { followNotices } from "./reply-notice";
 import { offerCodeInTime } from "./RecoveryCode";
 import { SearchDialog } from "./SearchDialog";
 import { SettingsPage, SettingsPartSheet } from "./SettingsPage";
-import { type AppearanceSetting, type SettingsPart, type SettingsPlace, SettingsSheet } from "./SettingsSheet";
+import { type AppearanceSetting, type ChatPane, type SettingsPart, type SettingsPlace, SettingsSheet } from "./SettingsSheet";
 import { ShareSheet } from "./share/ShareSheet";
 import { askSignOut } from "./sign-out";
 import { bindShortcuts, hasKeyboard, ShortcutsSheet } from "./shortcuts";
@@ -161,7 +161,7 @@ export function ChatPage(props: {
   };
   /** Where the settings were left for a list, to come back there. */
   const place: SettingsPlace = { offset: 0 };
-  const forgetPlace = () => { place.offset = 0; place.list = undefined; };
+  const forgetPlace = () => { place.pane = undefined; place.offset = 0; place.list = undefined; };
   const closeSettings = () => { forgetPlace(); settings.set(false); };
   const openPart = (chosen: SettingsPart) => {
     settings.set(false);
@@ -174,8 +174,8 @@ export function ChatPage(props: {
   const closePart = () => { part.set(undefined); if (place.list) settings.set(true); };
   const signOut = (saveCode = () => savingCode.set(true)) => void askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any(), links: store.links, onSaveCode: saveCode });
   /** The settings where they are not in a dialog: a page on phones, and a part of the settings of an app around the chat. */
-  const settingsPage = () => (
-    <SettingsPage store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} inApp={Boolean(around)} onSignOut={signOut}
+  const settingsPage = (pane?: ChatPane) => (
+    <SettingsPage store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} inApp={Boolean(around)} pane={pane} onSignOut={signOut}
       onChosen={() => { settings.set(false); openChosen(); props.show?.(); }} />
   );
   if (around) cleanup(around.opened({ settings: settingsPage }));
@@ -293,7 +293,7 @@ export function ChatPage(props: {
   return (
     <View class="flex-1">
       <WithPreview item={preview()} messages={store.messages()} saveFile={store.saveFile} onItem={opened.set} onClose={() => { opened.set(undefined); backToMessage(); }}>
-        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} onCreate={create} list={list} settings={settingsPage} onSettingsClose={() => settings.set(false)} chat={chat} heading={heading} trailing={trailing} />
+        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} onCreate={create} list={list} settings={() => settingsPage()} onSettingsClose={() => settings.set(false)} chat={chat} heading={heading} trailing={trailing} />
       </WithPreview>
       <If when={signingIn()}>
         <SignInSheet account={props.accounts} title={t("account.again")} description={t("account.againAbout")} onClose={() => { signingIn.set(false); void store.connect(); }} />

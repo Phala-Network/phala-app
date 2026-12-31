@@ -18,12 +18,14 @@ interface FrameProps {
   title: string;
   description?: string;
   mark?: JSX.Element;
+  /** For a column beside its content: wider, and as high as it may be whatever it shows. */
+  wide?: boolean;
   onClose: () => void;
   children?: JSX.Element;
 }
 
 /** The sheet itself: the system's on iPhone, from the bottom on Android, and a panel in the middle elsewhere. */
-function Panel(props: { open: boolean; title: string; onClose: () => void; children?: JSX.Element }): JSX.Element {
+function Panel(props: { open: boolean; title: string; wide?: boolean; onClose: () => void; children?: JSX.Element }): JSX.Element {
   const onOpenChange = ({ open }: { open: boolean }) => { if (!open) props.onClose(); };
   if (platform.os === "ios") {
     return (
@@ -47,7 +49,7 @@ function Panel(props: { open: boolean; title: string; onClose: () => void; child
       open={props.open}
       accessibilityLabel={props.title}
       onOpenChange={onOpenChange}
-      class="m-auto max-h-[88%] w-[94%] max-w-xl shrink overflow-hidden rounded-(--radius-dialog) border border-border bg-popover shadow-md"
+      class={`m-auto max-h-[88%] w-[94%] ${props.wide ? "h-160 max-w-3xl" : "max-w-xl"} shrink overflow-hidden rounded-(--radius-dialog) border border-border bg-popover shadow-md`}
     >
       {props.children}
     </Dialog>
@@ -59,7 +61,7 @@ export function SheetFrame(props: FrameProps): JSX.Element {
   const register = PageSheets();
   if (register) cleanup(register());
   return (
-    <Panel open={props.open} title={props.title} onClose={props.onClose}>
+    <Panel open={props.open} title={props.title} wide={props.wide} onClose={props.onClose}>
       <View class="gap-1 border-b border-border px-4 py-3 md:px-5">
         <View class="flex-row items-center justify-between gap-2">
           {props.mark}
@@ -79,17 +81,30 @@ export function SheetFrame(props: FrameProps): JSX.Element {
 /** How far a sheet is scrolled, for one that comes back where it was. */
 type Place = { offset: number };
 
-export function SheetContent(props: { children?: JSX.Element; footer: JSX.Element; place?: Place }): JSX.Element {
+/** What scrolls in a sheet. */
+export function SheetScroll(props: { children?: JSX.Element; place?: Place }): JSX.Element {
   const { place } = props;
   const title = Title();
-  return <>
-    {/* A Tab stop wherever there is a Tab key: Firefox makes it one anyway, and from one that NSH 0.10.0 does not know, Tab goes back to the first control. On a phone it could hide the text inside from TalkBack. */}
+  return (
+    // A Tab stop wherever there is a Tab key: Firefox makes it one anyway, and from one that NSH 0.10.0 does not know, Tab goes back to the first control. On a phone it could hide the text inside from TalkBack.
     <Scroll focusable={!isMobileApp} role={isMobileApp ? undefined : "group"} accessibilityLabel={isMobileApp ? undefined : title()} class="min-h-0 shrink focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" contentOffset={place && { y: place.offset }} onScroll={place && (({ offset }) => { place.offset = offset.y; })}>
       <View class="px-4 py-4 md:px-5">{props.children}</View>
     </Scroll>
+  );
+}
+
+export function SheetFooter(props: { children?: JSX.Element }): JSX.Element {
+  return (
     <View class="flex-row flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3 md:px-5">
-      {props.footer}
+      {props.children}
     </View>
+  );
+}
+
+export function SheetContent(props: { children?: JSX.Element; footer: JSX.Element; place?: Place }): JSX.Element {
+  return <>
+    <SheetScroll place={props.place}>{props.children}</SheetScroll>
+    <SheetFooter>{props.footer}</SheetFooter>
   </>;
 }
 

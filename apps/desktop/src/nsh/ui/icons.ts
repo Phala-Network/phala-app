@@ -20,6 +20,7 @@ import chevronRight from "./icons/chevron-right.svg";
 import chevronUp from "./icons/chevron-up.svg";
 import chevronsUpDown from "./icons/chevrons-up-down.svg";
 import circleStop from "./icons/circle-stop.svg";
+import circleUser from "./icons/circle-user.svg";
 import copy from "./icons/copy.svg";
 import creditCard from "./icons/credit-card.svg";
 import database from "./icons/database.svg";
@@ -101,6 +102,7 @@ export const icons = {
   chevronUp,
   chevronsUpDown,
   circleStop,
+  circleUser,
   copy,
   creditCard,
   database,

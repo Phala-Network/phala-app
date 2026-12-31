@@ -377,7 +377,12 @@ test("the settings are one page in parts, open with the last one, and lists open
   const part = (name) => page.getByRole("tab", { name, exact: true });
   await openSettings();
   await expect(part("General")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab")).toHaveText(["General", "Account", "Chat", "Data", "Connections", "Advanced"]);
+  // Beside Chat, what a preview shows may be the user's own.
+  const sample = page.getByRole("region", { name: "Settings" }).getByText("Sample data");
+  await expect(sample).toBeVisible();
   await part("Chat").click();
+  await expect(sample).toHaveCount(0);
   await page.getByRole("textbox", { name: "Custom instructions" }).fill("Be brief.");
   await button(page, "Open: What is remembered").click();
   await expect(page.getByRole("dialog", { name: "What is remembered" })).toBeVisible();

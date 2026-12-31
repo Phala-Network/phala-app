@@ -23,7 +23,7 @@ const KMS_CA: &str = "aa";
 pub struct Machine {
     vendor: Vendor,
     compose: String,
-    events: Vec<(&'static str, Vec<u8>)>,
+    events: Vec<(String, Vec<u8>)>,
 }
 
 impl Machine {
@@ -32,14 +32,21 @@ impl Machine {
         Self {
             vendor: vendor.clone(),
             compose: compose.into(),
-            events: vec![
+            events: [
                 ("app-id", APP_ID.into()),
                 ("compose-hash", Sha256::digest(compose).to_vec()),
                 ("os-image-hash", IMAGE_HASH.into()),
                 ("key-provider", kms.into()),
                 ("system-ready", Vec::new()),
-            ],
+            ]
+            .map(|(name, payload)| (name.into(), payload))
+            .into(),
         }
+    }
+
+    /// Writes another entry into its log.
+    pub fn extend(&mut self, event: &str, payload: &[u8]) {
+        self.events.push((event.into(), payload.into()));
     }
 
     /// Its release, as published: with the hash of each hostname's TLS key, or

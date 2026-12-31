@@ -7,7 +7,7 @@ import { pickFiles, readSource, roomFor } from "./attachments";
 import { sizeOf } from "./documents/document";
 import type { ProjectDraft } from "./engine/engine";
 import { type Conversation, MAX_INSTRUCTIONS, type Project } from "./engine/types";
-import { sentences, t } from "./i18n";
+import { t } from "./i18n";
 import type { ChatStore } from "./store";
 import type { Reading } from "./unsent";
 
@@ -29,7 +29,7 @@ export const projectActions = (store: ChatStore, project: Project, { onCreate, o
 ];
 
 async function removeProject(store: ChatStore, { id, name }: Project) {
-  if (await confirmed({ title: t("project.deleteTitle", { name }), description: sentences(t("project.deleteAbout"), t("delete.how")), confirm: t("project.delete"), cancel: t("common.cancel") })) store.engine.removeProject(id);
+  if (await confirmed({ title: t("project.deleteTitle", { name }), description: t("project.deleteAbout"), note: t("delete.how"), confirm: t("project.delete"), cancel: t("common.cancel") })) store.engine.removeProject(id);
 }
 
 /** Makes a project, or changes one. Nothing is stored before the user saves. */

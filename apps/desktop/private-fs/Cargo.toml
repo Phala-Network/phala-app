@@ -1,6 +1,6 @@
 [package]
 name = "private-fs"
-version.workspace = true
+version = "0.0.0"
 description = "Files that only their owner can read, replaced in one step"
 license = "Apache-2.0"
 edition = "2021"

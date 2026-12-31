@@ -1,7 +1,7 @@
 import { Text, View, type JSX } from "nsh";
 import { Divider, Empty, Section } from "./ui";
 import { backendUnavailable } from "./session";
-import { agentsView } from "./pages/agents";
+import { agentsView, working } from "./pages/agents";
 import { AccessNotice, AgentRow } from "./pages/agent-row";
 import { t } from "./i18n";
 
@@ -15,7 +15,7 @@ export function Agents(): JSX.Element {
   const missing = () => agentsView.agents().filter((agent) => !agent.installed);
   // Before the first result nothing is known to be missing, so only the loading state shows.
   const listed = () => !label() && !agentsView.detecting();
-  const connected = () => installed().filter((agent) => agent.connected).length;
+  const connected = () => installed().filter(working).length;
   return (
     <View class="gap-5" classList={{ hidden: backendUnavailable() }}>
       <AccessNotice />

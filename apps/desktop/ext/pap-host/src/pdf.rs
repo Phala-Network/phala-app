@@ -9,7 +9,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::{Child, Command},
+    process::{Child, ChildStdout, Command},
 };
 
 const MAX_FILE: usize = 50 * 1024 * 1024;
@@ -37,18 +37,11 @@ async fn run_picture(
     side: u32,
     time: Duration,
 ) -> Result<Vec<u8>, String> {
-    let mut child = start(program, &["picture", &side.to_string()], &file)?;
-    let (Some(mut input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
-        return Err(NOT_STARTED.into());
-    };
+    let (mut child, output) = start(program, &["picture", &side.to_string()], file)?;
     let work = async {
-        let write = async {
-            let _ = input.write_all(&file).await;
-            drop(input);
-        };
         let mut made = Vec::new();
         let mut output = output.take(MAX_PICTURE);
-        let (_, read) = tokio::join!(write, output.read_to_end(&mut made));
+        let read = output.read_to_end(&mut made).await;
         // At the limit there may be more, for which the program would wait.
         let whole = read.is_ok() && output.limit() > 0;
         (whole && child.wait().await.is_ok_and(|status| status.success())).then_some(made)
@@ -78,8 +71,12 @@ fn program() -> Option<PathBuf> {
     Some(bundled)
 }
 
-/// The program, waiting for the file, with these arguments and nothing of the app.
-fn start(program: &Path, arguments: &[&str], file: &[u8]) -> Result<Child, String> {
+/// The program with these arguments and nothing of the app. It gets the file while its output is read.
+fn start(
+    program: &Path,
+    arguments: &[&str],
+    file: Vec<u8>,
+) -> Result<(Child, ChildStdout), String> {
     if file.len() > MAX_FILE {
         return Err("The file is too large".into());
     }
@@ -98,32 +95,27 @@ fn start(program: &Path, arguments: &[&str], file: &[u8]) -> Result<Child, Strin
         // CREATE_NO_WINDOW
         command.creation_flags(0x0800_0000);
     }
-    command.spawn().map_err(|_| NOT_STARTED.into())
+    let mut child = command.spawn().map_err(|_| NOT_STARTED)?;
+    let (Some(mut input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+        return Err(NOT_STARTED.into());
+    };
+    // A program that stops early closes its input: its output says why.
+    tokio::spawn(async move { input.write_all(&file).await });
+    Ok((child, output))
 }
 
 /// The program's lines as a JSON array. What it wrote before it failed or ran out of time counts.
 async fn run(program: &Path, file: Vec<u8>, room: u32, time: Duration) -> Result<String, String> {
-    let mut child = start(program, &[&room.to_string()], &file)?;
-    let (Some(mut input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
-        return Err(NOT_STARTED.into());
-    };
+    let (mut child, output) = start(program, &[&room.to_string()], file)?;
     let mut lines = BufReader::new(output.take(u64::from(room) * 2 + MAX_LAST_PAGE)).lines();
     let mut reports = Vec::new();
     let reading = async {
-        // A program that stops early closes its input: its lines say why.
-        let write = async {
-            let _ = input.write_all(&file).await;
-            drop(input);
-        };
-        let read = async {
-            while let Ok(Some(line)) = lines.next_line().await {
-                // The rest of a line that was cut is no report.
-                if serde_json::from_str::<serde::de::IgnoredAny>(&line).is_ok() {
-                    reports.push(line);
-                }
+        while let Ok(Some(line)) = lines.next_line().await {
+            // The rest of a line that was cut is no report.
+            if serde_json::from_str::<serde::de::IgnoredAny>(&line).is_ok() {
+                reports.push(line);
             }
-        };
-        tokio::join!(write, read);
+        }
     };
     if tokio::time::timeout(time, reading).await.is_err() {
         reports.push(r#"{"trouble":"tooSlow"}"#.into());
@@ -135,14 +127,25 @@ async fn run(program: &Path, file: Vec<u8>, room: u32, time: Duration) -> Result
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+
+    /// A shell writes it. If this process did, a child that another test starts meanwhile
+    /// could still have it open for writing, and nothing starts a program that is.
+    fn program(script: &str) -> tempfile::TempPath {
+        let write = |path: &Path| {
+            let status = std::process::Command::new("/bin/sh")
+                .args(["-c", r#"printf '%s' "$1" >"$0" && chmod 700 "$0""#])
+                .arg(path)
+                .arg(format!("#!/bin/sh\n{script}"))
+                .status()?;
+            assert!(status.success());
+            Ok(())
+        };
+        let file = tempfile::Builder::new().make(write).unwrap();
+        file.into_temp_path()
+    }
 
     async fn with(script: &str, time: Duration) -> String {
-        let directory = tempfile::tempdir().unwrap();
-        let program = directory.path().join("reader");
-        std::fs::write(&program, format!("#!/bin/sh\n{script}")).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        run(&program, vec![b'x'; 1024 * 1024], 100, time)
+        run(&program(script), vec![b'x'; 1024 * 1024], 100, time)
             .await
             .unwrap()
     }
@@ -171,12 +174,8 @@ mod tests {
     #[tokio::test]
     async fn a_picture_counts_only_when_the_program_ends_well_and_in_time() {
         let shrink = async |script: &str| {
-            let directory = tempfile::tempdir().unwrap();
-            let program = directory.path().join("reader");
-            std::fs::write(&program, format!("#!/bin/sh\n{script}")).unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
             let file = vec![b'x'; 1024 * 1024];
-            run_picture(&program, file, 2048, Duration::from_secs(2)).await
+            run_picture(&program(script), file, 2048, Duration::from_secs(2)).await
         };
         let made = shrink(r#"/usr/bin/wc -c >/dev/null; printf '%s' "$1 $2""#).await;
         assert_eq!(made.unwrap(), b"picture 2048");

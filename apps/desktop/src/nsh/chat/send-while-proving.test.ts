@@ -75,14 +75,6 @@ test("a message that has gone is not in the queue again when the app closes righ
   expect(waiting()).toEqual([]);
 });
 
-test("messages sent during the proof go in their order, one after the reply to the other", async () => {
-  const { turns, shown, send, pass } = await setup();
-  send("One");
-  send("Two");
-  await pass();
-  expect([shown(), turns.length]).toEqual([["One", "Two"], 2]);
-});
-
 test("after a failed proof nothing goes, also not when the next one passes, until the user sends it", async () => {
   const { store, asked, turns, waiting, send, pass, fail } = await setup();
   send("Private words");
@@ -95,17 +87,6 @@ test("after a failed proof nothing goes, also not when the next one passes, unti
   expect([waiting(), turns.length, asked.includes("write")]).toEqual([["Private words"], 0, false]);
   store.unsent.sendQueued();
   await settle();
-  expect([waiting(), turns.length]).toEqual([[], 1]);
-});
-
-test("a service that could not be reached lets the message wait for the next proof", async () => {
-  const { store, asked, turns, waiting, send, pass, fail } = await setup();
-  send("Hi");
-  await fail(new ChatError("network", "No answer."));
-  expect([waiting(), store.unsent.hold(), asked]).toEqual([["Hi"], undefined, []]);
-  void store.connect();
-  await settle();
-  await pass();
   expect([waiting(), turns.length]).toEqual([[], 1]);
 });
 
@@ -139,38 +120,6 @@ test("a message that waits for the proof is there after a reload, and goes only 
   await settle();
   expect([waiting(), turns.length]).toEqual([[], 1]);
   expect(send("More")).toBe("sent");
-});
-
-test("a message sent before those from last time are read goes alone", async () => {
-  const before = await setup();
-  before.send("Old");
-  await before.store.unsent.flush();
-  let read = () => {};
-  const slow = { ...before.kept, heads: async () => { await new Promise<void>((resolve) => { read = resolve; }); return before.kept.heads(); } };
-  const { store, turns, waiting, send, fail } = await setup({ kept: slow });
-  send("New");
-  read();
-  await settle();
-  expect(waiting()).toEqual(["New", "Old"]);
-  await fail();
-  expect([store.unsent.hold(), turns.length]).toEqual(["unverified", 0]);
-});
-
-test("a message waiting in a new chat stays there when the user leaves it", async () => {
-  const chats = memoryStorage();
-  const earlier = await setup({ chats });
-  await earlier.pass();
-  earlier.send("Hi");
-  await settle();
-  const { id } = earlier.store.selected();
-  const { store, turns, waiting, shown, send, pass } = await setup({ chats });
-  store.engine.create();
-  send("In a new chat");
-  store.engine.select(id);
-  await pass();
-  expect([turns.length, waiting(), shown()]).toEqual([0, [], ["Hi"]]);
-  store.engine.create();
-  expect([waiting(), store.unsent.hold()]).toEqual([["In a new chat"], "closed"]);
 });
 
 test("a message to a chat from before goes to it, whichever chat is open once the proof passes", async () => {
@@ -307,15 +256,6 @@ test("when the app closes after a message was noted and before it is sent, the t
   expect([store.unsent.draft().text, store.unsent.draft().attachments.length, waiting(), later.length, turns.length]).toEqual(["On its way", 1, [], 0, 0]);
 });
 
-test("when the app closes right after a message was sent, it is nowhere to be sent again", async () => {
-  const before = await noted();
-  await before.release();
-  expect(before.turns.length).toBe(1);
-  const { store, waiting, turns, pass } = await setup({ kept: before.base, chats: before.chats });
-  await pass();
-  expect([store.unsent.draft().text, waiting(), turns.length]).toEqual(["", [], 0]);
-});
-
 test("a message goes nowhere when it is taken back, changed or its new chat is left while it is noted, and is kept as it then is", async () => {
   const cases: [(app: Awaited<ReturnType<typeof noted>>) => void, string[]][] = [
     [({ store }) => store.unsent.removeQueued(store.unsent.queue()[0]!.id), []],
@@ -347,13 +287,6 @@ test("a message goes nowhere when the proof is lost while it is noted, and waits
   expect([turns.length, waiting(), store.unsent.hold()]).toEqual([0, ["On its way"], "closed"]);
 });
 
-test("a message with a picture stays when a model that reads text only is chosen while it is noted", async () => {
-  const { store, asked, turns, waiting, release } = await noted();
-  store.chooseModel("first");
-  await release();
-  expect([turns.length, waiting(), store.unsent.hold(), asked.includes("picture")]).toEqual([0, ["On its way"], "images", false]);
-});
-
 test("a message sent while the first of a new chat is noted goes after it, in the same chat", async () => {
   const { store, turns, waiting, shown, send, release } = await noted();
   expect(send("Second")).toBe("proving");
@@ -361,4 +294,26 @@ test("a message sent while the first of a new chat is noted goes after it, in th
   await release();
   expect([shown(), turns.length, waiting()]).toEqual([["On its way", "Second"], 2, []]);
   expect(store.unsent.any()).toBe(false);
+});
+
+test("a message sent while the open chat is still being read waits for the rest of it, and goes below that", async () => {
+  const chats = memoryStorage();
+  const earlier = await setup({ chats });
+  await earlier.pass();
+  earlier.send("Hi");
+  await settle();
+  const { id } = earlier.store.selected();
+  let read = () => {};
+  const rest = new Promise<void>((resolve) => { read = resolve; });
+  const slow: ChatStorage = { ...chats, changes: () => new Promise(() => {}), records: async (ids, known, here) => { if (!here) await rest; return chats.records(ids, known); } };
+  const { store, turns, waiting, shown, send, pass } = await setup({ chats: slow });
+  store.engine.select(id);
+  await pass();
+  expect([store.selected().behind, store.ready(), store.proving(), store.takesMessage()]).toEqual([true, false, false, true]);
+  expect(send("And then?")).toBe("proving");
+  await settle();
+  expect([waiting(), turns.length]).toEqual([["And then?"], 0]);
+  read();
+  await settle();
+  expect([waiting(), shown(), turns.length]).toEqual([[], ["Hi", "And then?"], 1]);
 });

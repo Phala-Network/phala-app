@@ -1,6 +1,6 @@
 [package]
 name = "chat-recorder"
-version.workspace = true
+version = "0.0.0"
 description = "Records the microphone for the chat's dictation, on every system but the web"
 license = "Apache-2.0"
 edition = "2021"

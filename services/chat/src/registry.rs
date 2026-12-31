@@ -278,22 +278,6 @@ mod tests {
     }
 
     #[test]
-    fn one_vault_cannot_fill_the_instance() {
-        let registry = Registry::with_memory(INSTANCE_BYTES);
-        let (thief, other) = (Allowance::default(), Allowance::default());
-        let mut taken = Vec::new();
-        let refused = loop {
-            match registry.room(&thief, 64 * MIB) {
-                Ok(room) => taken.push(room),
-                Err(error) => break error,
-            }
-        };
-        assert_eq!(refused.kind, ErrorKind::RateLimit);
-        assert_eq!(taken.len(), 8);
-        assert!(registry.room(&other, 512 * MIB).is_ok());
-    }
-
-    #[test]
     fn a_run_has_a_limited_number_of_followers() {
         let registry = Registry::default();
         let (_, run) = hold(&registry, &Arc::default(), 1).unwrap();

@@ -16,7 +16,7 @@ impl Microphone {
                 return Err(chat_recorder::DENIED.to_owned());
             }
         }
-        aside(chat_recorder::start).await
+        recorder(chat_recorder::start).await
     }
 
     /// How loud it was since the last call, from 0 to 1, or null once the recording has ended.
@@ -26,12 +26,12 @@ impl Microphone {
 
     /// Ends the recording and returns it as a WAV file.
     pub async fn stop() -> Result<Vec<u8>, String> {
-        Ok(chat_recorder::wav(&aside(chat_recorder::stop).await?))
+        Ok(chat_recorder::wav(&recorder(chat_recorder::stop).await?))
     }
 
     /// Forgets the recording.
     pub async fn cancel() -> Result<(), String> {
-        aside(|| {
+        recorder(|| {
             chat_recorder::cancel();
             Ok(())
         })
@@ -57,7 +57,7 @@ impl LocalSpeech {
 
     /// Ends the recording of `Microphone` and returns its text.
     pub async fn stop(language: String) -> Result<String, String> {
-        let samples = aside(chat_recorder::stop).await?;
+        let samples = recorder(chat_recorder::stop).await?;
         system::transcribe(language, samples).await
     }
 }
@@ -107,13 +107,10 @@ mod system {
     }
 }
 
-/// The system may take its time with the microphone, so the window does not wait for it.
-async fn aside<T: Send + 'static>(
+async fn recorder<T: Send + 'static>(
     work: fn() -> Result<T, chat_recorder::Trouble>,
 ) -> Result<T, String> {
-    let done = chat_channel::on_network(async move { tokio::task::spawn_blocking(work).await });
-    match done.await {
-        Ok(Ok(result)) => result.map_err(str::to_owned),
-        _ => Err(chat_recorder::FAILED.to_owned()),
-    }
+    let done = crate::aside(work).await;
+    done.unwrap_or(Err(chat_recorder::FAILED))
+        .map_err(str::to_owned)
 }

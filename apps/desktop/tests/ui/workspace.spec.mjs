@@ -44,7 +44,7 @@ test("workspace dialogs retain the originating page and its filters", async ({ p
   await button("Privacy verification").click();
   await expect(dialog).toHaveAccessibleName("Privacy verification");
   await expect(page).toHaveURL("https://pap.test/?section=privacy");
-  await button("Done").click();
+  await button("Close").click();
   await expect(dialog).toHaveCount(0);
   await expect(page).toHaveURL("https://pap.test/");
   await button("Local API settings").click();
@@ -817,7 +817,6 @@ test("profile editing uses one sheet with its own title and actions", async ({ p
   await button("Edit Work").click();
   await expect(sheet).toHaveAccessibleName("Edit profile");
   await expect(sheet.getByRole("heading")).toHaveCount(1);
-  await expect(button("Done")).toHaveCount(0);
   await expect(button("Save")).toBeInViewport({ ratio: 1 });
   await expect(sheet.getByRole("radio", { name: "Phala" })).toBeChecked();
   await button("Cancel").click();
@@ -1230,16 +1229,15 @@ test("listener edits keep one action row and revert validation errors", async ({
   const sheet = page.getByRole("dialog");
   const button = (name) => sheet.getByRole("button", { name, exact: true });
   const port = sheet.getByRole("textbox", { name: "Port" });
-  await expect(button("Done")).toBeVisible();
+  await expect(button("Save")).toHaveCount(0);
   await port.fill("1");
-  await expect(button("Done")).toHaveCount(0);
   await expect(button("Save")).toBeInViewport({ ratio: 1 });
   await button("Save").click();
   await expect(sheet.getByRole("alert")).toContainText("Enter a port");
   await button("Revert").click();
   await expect(sheet.getByRole("alert")).toHaveCount(0);
   await expect(port).toHaveValue(String(LOADING_STATE.localApi.port));
-  await button("Done").click();
+  await button("Close").click();
   await expect(sheet).toHaveCount(0);
 });
 
@@ -1259,7 +1257,7 @@ test("token rotation invalidates the underlying Overview even without a state ev
   await button("Rotate").click();
   await button("Rotate Token").click();
   await expect(page.getByRole("dialog").getByText("after-rotation", { exact: true })).toBeVisible();
-  await button("Done").click();
+  await button("Close").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByText("before-rotation", { exact: true })).toHaveCount(0);
   await expect(page.getByText("after-rotation", { exact: true })).toHaveCount(0);
@@ -1352,7 +1350,7 @@ test("a narrow window keeps the profile, protection and agent actions separate",
   await expect(profile).toBeInViewport({ ratio: 1 });
   await expect(profile.getByText(/^Production/)).toBeInViewport({ ratio: 1 });
   await button("Privacy verification").click();
-  await button("Done").click();
+  await button("Close").click();
   await button("Agents").click();
   await expect(button("Edit Profile…")).toBeInViewport({ ratio: 1 });
   const website = await button("DeepSeek Harness website").boundingBox();
@@ -1427,7 +1425,7 @@ test("the Web UI shows an unambiguous IPv6 listener and confirms a network chang
   expect(saved).toHaveLength(0);
   await button("Save").click();
   await button("Allow and Save").click();
-  await expect(button("Done")).toBeVisible();
+  await expect(button("Save")).toHaveCount(0);
   expect(saved).toEqual([{ enabled: true, listenAddress: "2001:db8::2", allowNetworkAccess: true, port: 4182 }]);
 });
 

@@ -33,7 +33,7 @@ export function notify(message: string, tone: NoticeTone = "success", action?: N
 
 // Shown once, in the window in use: over the page, or in the open sheet, where a backdrop does not
 // cover it, and only in the one on top. There it is a row like any other, so that it covers nothing itself.
-export function Notifications(props: { inSheet?: boolean; /** The page shown has no message field. */ noField?: boolean }) {
+export function Notifications(props: { inSheet?: boolean; /** Over the foot of what it is in, where the rows are pressed one after another and must not move. */ over?: boolean; /** The page shown has no message field. */ noField?: boolean }) {
   const place = NoticeWindow();
   const sheet = props.inSheet ? { place } : undefined;
   if (sheet) {
@@ -66,7 +66,7 @@ export function Notifications(props: { inSheet?: boolean; /** The page shown has
             // On iPhone the label would make it one element, which hides its buttons.
             accessible={platform.os === "ios" ? false : undefined}
             accessibilityLabel={item().message} onDismissRequest={dismiss}
-            class={`flex-row items-center gap-2 rounded-(--radius-toast) border border-border py-2 pl-4 pr-2 ${isBelow() ? "flex-wrap" : ""} ${props.inSheet ? "bg-muted" : "bg-popover shadow-lg"}`}>
+            class={`flex-row items-center gap-2 rounded-(--radius-toast) border border-border py-2 pl-4 pr-2 ${isBelow() ? "flex-wrap" : ""} ${props.inSheet && !props.over ? "bg-muted" : "bg-popover shadow-lg"}`}>
             <Icon source={marks[item().tone]} color={toneColor(item().tone)} />
             <Scroll class="min-w-0 flex-1 max-h-40">
               <Text class="text-sm text-foreground">{item().message}</Text>
@@ -79,6 +79,7 @@ export function Notifications(props: { inSheet?: boolean; /** The page shown has
       </If>
     </ToastStack>
   );
+  if (props.over) return <If when={current()}><View class="absolute inset-x-0 bottom-0 px-3 pb-2" style={{ pointerEvents: "box-none" }}>{stack()}</View></If>;
   if (props.inSheet) return <If when={current()}><View class="px-4 pt-3 md:px-5">{stack()}</View></If>;
   return (
     <Overlay class="inset-x-0 bottom-0 items-end px-4" style={{ pointerEvents: "box-none", paddingBottom: safeArea().bottom + 16 + (props.noField ? 0 : noticeAbove()) }}>

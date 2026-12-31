@@ -3,7 +3,7 @@ import { Clipboard } from "nsh";
 import { createDesktopApi, type Backend, type UiPlatform, type UiTransport } from "../../../shared/backends/create-api";
 import {
   AGENTS, LOADING_STATE, SERVICE_TEXTS, SETTINGS_RESET_EVENT, STATE_EVENT, UNAVAILABLE_STATE,
-  type AccountBalance, type AgentStatus, type AppState, type ConfidentialProfile, type ModelSummary, type Protection, type RequestActivity, type UiMethod, type UiRequests, type UiResponses,
+  type AccountBalance, type AgentStatus, type AppState, type ConfidentialProfile, type ModelSummary, type Protection, type RequestActivity, type TextCode, type UiMethod, type UiRequests, type UiResponses,
 } from "../../../shared/contracts";
 import { AuthoredError } from "../../../shared/lib/error-message";
 import { t } from "../../i18n";
@@ -52,7 +52,7 @@ const OTHERS: Partial<Record<string, Protection>> = Object.fromEntries([
   phase("verifyingConfiguration", "verifyingConfiguration", "neutral", "start", "startProtection"),
   phase("configurationVerified", "configurationVerified", "neutral", "start", "startProtection"),
   phase("apiKeyRequired", "apiKeyNeeded", "warning", "stop", "stopProtection"),
-  phase("interrupted", "protectionInterrupted", "danger", "stop", "stopProtection"),
+  phase("interrupted", "protectionInterrupted", "danger", "start", "startProtection"),
   phase("appUpdated", "restartRequired", "warning", "stop", "stopProtection"),
   phase("localApiUnavailable", "localApiUnavailable", "danger", "stop", "stopProtection"),
   { ...LOADING_STATE.protection },
@@ -115,13 +115,28 @@ function stateOf(chosen: Scene): AppState {
   }, protection);
 }
 
+/** What the service says is wrong, with its values. */
+const PROBLEMS = {
+  appUpdated: { code: "appUpdated" }, serviceStopped: { code: "serviceStopped" },
+  hostUnreachable: { code: "hostUnreachable", values: { host: "rapid.api.redpill.ai" } },
+  addressInUse: { code: "addressInUse", values: { address: "127.0.0.1:4180", reason: "Address already in use" } },
+} satisfies Partial<Record<Text, TextCode>>;
+
 /** Everything that follows from the state of protection, as the service would send it. */
 function withProtection(state: AppState, protection: Protection): AppState {
   const on = protection.phase === "protected";
   const failed = protection.phase === "verificationFailed";
+  const updated = protection.phase === "appUpdated";
+  const interrupted = protection.phase === "interrupted";
+  const [error, endpointError]: (keyof typeof PROBLEMS | undefined)[] = [
+    updated ? "appUpdated" : interrupted ? "hostUnreachable" : undefined,
+    updated ? "serviceStopped" : protection.phase === "localApiUnavailable" ? "addressInUse" : undefined,
+  ];
   return {
     ...state, protection, sequence: state.sequence + 1, sessionActive: on || failed, verificationFailed: failed,
-    status: on ? "verified" : failed ? "error" : protection.phase === "verifying" ? "verifying" : "stopped",
+    backendConnected: !updated, appOutdated: updated,
+    error: error && SERVICE_TEXTS[error], errorCode: error && PROBLEMS[error], endpointError: endpointError && SERVICE_TEXTS[endpointError], endpointErrorCode: endpointError && PROBLEMS[endpointError],
+    status: on ? "verified" : failed || updated || interrupted ? "error" : protection.phase === "verifying" ? "verifying" : "stopped",
     protectedSince: on ? opened - SESSION : undefined, proxyUrl: on || failed ? "http://127.0.0.1:4180/v1" : undefined,
     activity: on ? HISTORY.slice(0, 12) : [],
     sessionUsage: on ? summaryOf(HISTORY.slice(0, IN_SESSION)) : LOADING_STATE.sessionUsage,
@@ -221,7 +236,7 @@ const platform: UiPlatform = {
   prepareUpdate: async () => ({ enabled: true, systemManaged: false, packageManagerChannel: false, currentVersion: VERSION, channel: "stable", version: null, upgradeCommands: [] }),
   restartToUpdate: elsewhere, takeSupervisionNotice: async () => null, setCliRegistration: elsewhere,
   getCliRegistration: async () => ({ command: "phala-ai", executable: "", commandPath: "/usr/local/bin/phala-ai", installed: true, onPath: true, systemManaged: false }),
-  stopAllAndQuit: async () => undefined, closeWindow: undefined, quit: undefined, relaunch: undefined,
+  stopAllAndQuit: async () => undefined, closeWindow: undefined, quit: undefined, relaunch: elsewhere,
   copyText: async (text) => void await Clipboard.writeText(text),
   selectProfileBackup: elsewhere, saveProfileExport: elsewhere, saveDiagnosticsExport: elsewhere, saveFile: undefined, readPdf: undefined, shrinkPicture: undefined, chatSignIn: undefined,
   requestNotificationPermission: async () => ({ permission: "granted", alertsEnabled: true }), openNotificationSettings: async () => undefined, revealSettingsFile: elsewhere,

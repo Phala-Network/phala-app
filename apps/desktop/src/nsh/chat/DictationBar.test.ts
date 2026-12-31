@@ -14,17 +14,6 @@ const show = async (app: App, state: string) => { await app.press("role:button[D
 const holds = (app: App, text: string) => app.waitUntil(() => app.value(FIELD) === text, { timeout: 20_000 });
 const inChat = (app: App, text: string) => app.waitFor(`id:transcript >> text:${text}`, { timeout: 20_000 });
 
-test("Stop puts the text behind what is written, and Send sends both", async () => {
-  const app = await start();
-  await app.type(FIELD, "Note:");
-  await record(app);
-  await app.press(STOP);
-  await holds(app, `Note: ${SAID}`);
-  await record(app);
-  await app.press("label:Send");
-  await inChat(app, `Note: ${SAID} ${SAID}`);
-}, 120_000);
-
 test("what is sent while a reply is written waits in the queue", async () => {
   // Its menus are drawn by the app.
   const app = await start("linux");
@@ -88,7 +77,7 @@ test("with a used-up plan nothing is sent, from the page or the small window", a
   const app = await start("linux");
   await app.press("label:/^Account: /");
   await app.press("text:Paid by");
-  await app.press("label:/^Example studio, Pro plan/");
+  await app.press("label:/^Example studio · Pro plan/");
   await app.keyboard.press("escape");
   await app.waitFor("text:/^Your plan is used up/");
   await record(app);

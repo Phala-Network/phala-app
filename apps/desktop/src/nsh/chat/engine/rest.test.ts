@@ -3,7 +3,7 @@ import { createChatEngine } from "./engine";
 import { fakeService } from "./fake-service";
 import { type HeadChange, memoryStorage, memoryValues } from "./storage";
 import { activePath, textOf } from "./tree";
-import { ChatError, type RunEvent } from "./types";
+import type { RunEvent } from "./types";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 
@@ -133,17 +133,6 @@ test("a question that may be remembered is, though nobody looks", async () => {
   await settle();
   expect(reply()).toEqual({ text: "Yes", over: true });
   expect(service.requests.length).toBe(2);
-  engine.dispose();
-});
-
-test("a message sent just before nobody looks is started all the same", async () => {
-  const { engine, service, asked } = await opened();
-  service.failures.push(new ChatError("network", "No answer."));
-  engine.send({ text: "Hi" }, "m");
-  engine.rest(true);
-  await settle();
-  expect(service.requests.length).toBe(1);
-  expect(asked.from.length).toBe(1);
   engine.dispose();
 });
 

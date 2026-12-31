@@ -1,7 +1,8 @@
 // A quoted passage is part of the text a user sends, marked as in mail and
 // Markdown, so that every model and every version of the app reads it.
 
-export const quoted = (text: string) => text.trim().split(/\r?\n/).map((line) => line.trim() ? `> ${line}` : ">").join("\n");
+/** A single line of a list goes without its bullet, which the view puts before the text that is marked. */
+export const quoted = (text: string) => text.trim().replace(/^[•◦▪]\s+(.*)$/, "$1").split(/\r?\n/).map((line) => line.trim() ? `> ${line}` : ">").join("\n");
 
 /** Puts a quote at the end of what is written, with room for the words about it. */
 export const withQuote = (text: string, passage: string) => `${text.trim() ? `${text.trimEnd()}\n\n` : ""}${quoted(passage)}\n\n`;

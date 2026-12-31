@@ -17,7 +17,6 @@ mod vaults;
 
 use std::time::Duration;
 
-use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgPool, Postgres, Transaction};
 use tokio::time::{Instant, sleep};
@@ -36,31 +35,6 @@ pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
 
 /// The channel on which instances tell each other which vault changed.
 pub const CHANGED: &str = "chat_vault_changed";
-
-/// Tells who knows a vault that it changed. Every user of the database can listen, and
-/// must not learn which one it was, or that it is the same as before.
-#[derive(Clone)]
-pub struct Change(String);
-
-impl Change {
-    fn new(vault: Uuid) -> Self {
-        Self::salted(&Uuid::new_v4().to_string(), vault)
-    }
-
-    fn salted(salt: &str, vault: Uuid) -> Self {
-        let hash = Sha256::new().chain_update(salt).chain_update(vault);
-        Self(format!("{salt} {}", hex::encode(hash.finalize())))
-    }
-
-    pub fn heard(payload: &str) -> Self {
-        Self(payload.to_owned())
-    }
-
-    pub fn is_of(&self, vault: Uuid) -> bool {
-        let salt = self.0.split_once(' ').map_or("", |(salt, _)| salt);
-        Self::salted(salt, vault).0 == self.0
-    }
-}
 
 /// How long to wait for a vault that somebody else changes, and how often to look.
 const LOCK_TIME: Duration = Duration::from_secs(5);
@@ -228,7 +202,7 @@ impl Writer {
         // Every instance is told once this commits.
         sqlx::query("select pg_notify($1, $2)")
             .bind(CHANGED)
-            .bind(Change::new(self.vault).0)
+            .bind(self.vault.to_string())
             .execute(&mut *self.tx)
             .await?;
         self.tx.commit().await?;
@@ -377,15 +351,5 @@ mod tests {
             // No two restores are in the same moment.
             sleep(std::time::Duration::from_millis(10)).await;
         }
-    }
-
-    #[test]
-    fn only_who_knows_a_vault_learns_that_it_changed() {
-        let vault = Uuid::new_v4();
-        let (one, other) = (Change::new(vault), Change::new(vault));
-        assert_ne!(one.0, other.0);
-        assert!(Change::heard(&one.0).is_of(vault) && other.is_of(vault));
-        assert!(!one.is_of(Uuid::new_v4()));
-        assert!(!Change::heard("").is_of(vault));
     }
 }

@@ -113,7 +113,7 @@ export interface AccountService {
 export const LAST_REPLY = 31 * 60_000;
 
 /** What a device keeps for an account, as far as signing out needs it. */
-export interface AccountDevice {
+interface AccountDevice {
   /** Deletes everything of the account, or of every account. */
   forget(account: string, everyone?: boolean): Promise<void>;
   /** `forget` deletes the copies of the other accounts' chats too. They are read from the service again. */

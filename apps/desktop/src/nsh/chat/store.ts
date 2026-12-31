@@ -263,6 +263,8 @@ export function createChatStore(options: ChatStoreOptions) {
   const ready = computed(() => readyIn(selected()));
   /** The connection is being proven, or the models are being read. What is sent now waits on this device for that. */
   const proving = () => online() && !selected().binnedUntil && (state().channel.state === "verifying" || (open() && !models().length && listings() > 0));
+  /** The rest of a chat is still being read. What is sent to it now waits on this device for that. */
+  const readingIn = (chat: Conversation) => open() && !chat.binnedUntil && chat.body !== "failed" && Boolean(chat.body || chat.behind);
   const unreadableIn = (chat: Conversation, attachments: readonly Attachment[]) => attachments.some(({ type }) => type === "image") && modelIn(chat)?.acceptsImages === false;
 
   const sendDraft = (id = selected().id): "sent" | "queued" | "proving" | "waits" | undefined => {
@@ -270,7 +272,7 @@ export function createChatStore(options: ChatStoreOptions) {
     if (!chat || chat.binnedUntil || unreadableIn(chat, unsent.draft(id).attachments)) return undefined;
     const queues = unsent.writing(id);
     const canGo = readyIn(chat);
-    if (!queues && !canGo && !proving()) return undefined;
+    if (!queues && !canGo && !proving() && !readingIn(chat)) return undefined;
     // One that overtook the first message of a new chat would leave that behind.
     const waits = !queues && (!canGo || unsent.going(id));
     if (unsent.draft(id).reading.length) {
@@ -353,8 +355,10 @@ export function createChatStore(options: ChatStoreOptions) {
       return result;
     },
     unsent, dictations, aloud, features: () => features() ?? {}, searches, usesComputer, computer: () => state().computer, computerWaits: () => state().computerWaits, links,
-    /** Sends the draft of a chat, or puts it in the queue while a reply is written there or the connection is being proven. While its files are being read it waits for them. Returns which, or nothing when it cannot go now. */
+    /** Sends the draft of a chat, or puts it in the queue while a reply is written there, the connection is being proven or the chat is being read. While its files are being read it waits for them. Returns which, or nothing when it cannot go now. */
     sendDraft, proving,
+    /** Whether a message to the open chat goes, or waits to go by itself. */
+    takesMessage: () => ready() || proving() || readingIn(selected()),
     /** Asks beside the open chat: in `chat`, or a new one. Returns that chat's id, or nothing when it cannot be sent now. */
     ask(question: string, chat?: Conversation) {
       const asked = chat ? modelOf(chat) : newModel();

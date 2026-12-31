@@ -17,7 +17,7 @@ impl ChatRecords {
         content: Vec<u8>,
     ) -> Result<Vec<u8>, String> {
         let place = record_place(&vault, &chat, &record, revision)?;
-        aside(move || seal(&key, place, &content)).await
+        sealing(move || seal(&key, place, &content)).await
     }
 
     pub async fn open_record(
@@ -29,7 +29,7 @@ impl ChatRecords {
         sealed: Vec<u8>,
     ) -> Result<Vec<u8>, String> {
         let place = record_place(&vault, &chat, &record, revision)?;
-        aside(move || open(&key, place, &sealed).map(|content| content.to_vec())).await
+        sealing(move || open(&key, place, &sealed).map(|content| content.to_vec())).await
     }
 
     pub async fn seal_blob(
@@ -40,7 +40,7 @@ impl ChatRecords {
         content: Vec<u8>,
     ) -> Result<Vec<u8>, String> {
         let place = Place::blob(id(&vault)?, id(&chat)?, id(&blob)?);
-        aside(move || seal(&key, place, &content)).await
+        sealing(move || seal(&key, place, &content)).await
     }
 
     pub async fn open_blob(
@@ -51,7 +51,7 @@ impl ChatRecords {
         sealed: Vec<u8>,
     ) -> Result<Vec<u8>, String> {
         let place = Place::blob(id(&vault)?, id(&chat)?, id(&blob)?);
-        aside(move || open(&key, place, &sealed).map(|content| content.to_vec())).await
+        sealing(move || open(&key, place, &sealed).map(|content| content.to_vec())).await
     }
 }
 
@@ -63,13 +63,9 @@ fn id(id: &str) -> Result<Uuid, String> {
     id.parse().map_err(|_| SealError.to_string())
 }
 
-/// Not on the UI's thread: an image takes a while.
-async fn aside<T: Send + 'static>(
+async fn sealing<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, SealError> + Send + 'static,
 ) -> Result<T, String> {
-    let done = chat_channel::on_network(async { tokio::task::spawn_blocking(work).await });
-    match done.await {
-        Ok(Ok(result)) => result.map_err(|error| error.to_string()),
-        _ => Err("The encryption stopped.".to_owned()),
-    }
+    let done = crate::aside(work).await.ok_or("The encryption stopped.")?;
+    done.map_err(|error| error.to_string())
 }

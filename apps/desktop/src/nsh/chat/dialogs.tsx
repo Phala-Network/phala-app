@@ -6,9 +6,9 @@ import { notify } from "../ui/Notifications";
 import { deleteDate, overdue } from "./engine/auto-delete";
 import { fileName, toJson, toMarkdown } from "./engine/history";
 import { BIN } from "./engine/storage";
-import { withFollowing } from "./engine/tree";
+import { attachmentsOf, withFollowing } from "./engine/tree";
 import type { Conversation, Message } from "./engine/types";
-import { sentences, t } from "./i18n";
+import { countText, sentences, t } from "./i18n";
 import { modelName } from "./models";
 import { savedName } from "./save-file";
 import type { ChatStore } from "./store";
@@ -50,7 +50,7 @@ export async function binConversations(store: ChatStore, chats: readonly Convers
     notify(t("bin.moving"), "neutral");
     const ends = await store.links.ending(ids);
     notify("");
-    if (ends && !await confirmed({ title: t("share.binTitle"), description: ends, confirm: t("delete.allConfirm"), cancel: t("common.cancel") })) return;
+    if (ends && !await confirmed({ title: t("share.binTitle"), description: ends, confirm: t("bin.move"), cancel: t("common.cancel") })) return;
   } finally {
     binning.set(false);
   }
@@ -75,22 +75,31 @@ export function archiveConversations(store: ChatStore, chats: readonly Conversat
   });
 }
 
-export async function deleteForGood(store: ChatStore, { id, title }: Conversation, onLeave: () => void) {
-  if (!await confirmed({ title: t("delete.oneTitle"), description: sentences(t("delete.one", { title }), t("delete.how")), confirm: t("bin.deleteNow"), cancel: t("common.cancel") })) return;
+/** Said before chats, or only these messages of one, are deleted for good, if the computer may have files that were attached there. */
+export const computerKeeps = (store: ChatStore, chats: readonly Conversation[], messages?: readonly Message[]) =>
+  Boolean(store.features().computer && store.computer()) && chats.some((chat) => chat.body
+    || (chat.computer || chat.messages.some(({ parts }) => parts.some(({ type }) => type === "tool"))) && (messages ?? chat.messages).some((message) => attachmentsOf(message).length))
+  && t("computer.keeps");
+
+export async function deleteForGood(store: ChatStore, chat: Conversation, onLeave: () => void) {
+  const { id, title } = chat;
+  if (!await confirmed({ title: t("delete.oneTitle"), description: sentences(t("delete.one", { title }), computerKeeps(store, [chat])), note: t("delete.how"), confirm: t("bin.deleteNow"), cancel: t("common.cancel") })) return;
   onLeave();
   await store.remove(id).catch(() => notify(t("delete.allLeft"), "danger"));
 }
 
 /** Asks whether the messages after it go too, if there are any. Tells whether it was deleted. */
 export async function deleteMessage(store: ChatStore, message: Message) {
-  const { id: chat, messages, temporary } = store.selected();
-  const { length: count } = withFollowing(messages, message.id).filter(({ erased }) => !erased);
+  const conversation = store.selected();
+  const { id: chat, messages, temporary } = conversation;
+  const leaving = withFollowing(messages, message.id).filter(({ erased }) => !erased);
+  const { length: count } = leaving;
   const following = count > 1;
   const only = messages.every(({ id, erased }) => erased || id === message.id);
   if (!temporary) await store.links.fresh();
-  const about = temporary ? t("erase.temporary") : sentences(t("erase.about"), store.links.warning([chat]), t("delete.how"));
+  const about = temporary ? t("erase.temporary") : sentences(t("erase.about"), store.links.warning([chat]), computerKeeps(store, [conversation], leaving));
   const answer = await choose({
-    title: t("erase.title"), description: sentences(about, only ? t("erase.chat") : following && t("erase.mention")), cancel: t("common.cancel"),
+    title: t("erase.title"), description: sentences(about, only ? t("erase.chat") : following && t("erase.mention")), note: temporary ? undefined : t("delete.how"), cancel: t("common.cancel"),
     answers: [
       { id: "one", label: following ? t("erase.one") : t("common.delete"), destructive: true },
       ...following ? [{ id: "following" as const, label: t("erase.following", { count }), destructive: true }] : [],
@@ -131,7 +140,7 @@ async function toAll(store: ChatStore, task: "binAll" | "removeAll" | "emptyBin"
 }
 
 export async function emptyBin(store: ChatStore) {
-  if (!await confirmed({ title: t("bin.emptyTitle"), description: sentences(t("bin.emptyAbout"), t("delete.how")), confirm: t("bin.empty"), cancel: t("common.cancel") })) return;
+  if (!await confirmed({ title: t("bin.emptyTitle"), description: sentences(t("bin.emptyAbout"), computerKeeps(store, store.bin())), note: t("delete.how"), confirm: t("bin.empty"), cancel: t("common.cancel") })) return;
   await toAll(store, "emptyBin", emptyBin);
 }
 
@@ -139,8 +148,8 @@ export async function emptyBin(store: ChatStore) {
 export async function binAll(store: ChatStore) {
   const ends = await store.links.ending() ?? store.links.maybe();
   const answer = await choose({
-    title: t("delete.allTitle"), description: sentences(t("delete.all", { date: dayOf(Date.now() + BIN) }), ends, t("delete.how")), cancel: t("common.cancel"),
-    answers: [{ id: "bin", label: t("delete.allConfirm") }, { id: "now", label: t("delete.allNow"), destructive: true }],
+    title: t("delete.allTitle"), description: sentences(t("delete.all", { date: dayOf(Date.now() + BIN) }), ends, computerKeeps(store, [...store.conversations(), ...store.bin()])), note: t("delete.how"), cancel: t("common.cancel"),
+    answers: [{ id: "bin", label: t("bin.move") }, { id: "now", label: t("delete.allNow"), destructive: true }],
   });
   if (answer) await toAll(store, answer === "bin" ? "binAll" : "removeAll", binAll);
 }
@@ -151,7 +160,7 @@ export async function setAutoDelete(store: ChatStore, days: number | undefined) 
   if (days) await store.links.fresh();
   const soon = days ? store.conversations().filter((chat) => overdue(chat, days, now)) : [];
   if (soon.length && !await confirmed({
-    title: t("auto.confirmTitle", { count: soon.length }), description: sentences(t("auto.confirmAbout", { days: days!, date: dayOf(deleteDate(soon[0]!, days, now)!) }), store.links.warning(soon.map(({ id }) => id)), t("delete.how")),
+    title: countText("auto.confirmTitle", soon.length), description: sentences(t("auto.confirmAbout", { days: days!, date: dayOf(deleteDate(soon[0]!, days, now)!) }), store.links.warning(soon.map(({ id }) => id)), computerKeeps(store, soon)), note: t("delete.how"),
     confirm: t("auto.confirm"), cancel: t("common.cancel"),
   })) return;
   try {

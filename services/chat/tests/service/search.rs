@@ -141,8 +141,7 @@ async fn only_a_run_that_may_search_does(pool: PgPool) {
     let (upstream, _home, device) = setup(&pool).await;
     let chat = ChatOnDevice::new(&device);
     let (run, reply, mut start) = chat.first_run("curious", "tides");
-    device.put_run(run, &start).await;
-    device.ended(run).await;
+    device.run(run, &start).await;
     assert_eq!(text_of(&chat.read(&device, reply).await), words(5));
 
     // It can be stopped while the provider is silent, and its query is on record.

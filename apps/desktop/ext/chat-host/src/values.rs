@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 use nsh_core::prelude::*;
 
-use crate::{failure, sealed_values::SealedValues, sign_in};
+use crate::{aside, failure, sealed_values::SealedValues, sign_in};
 
 type OpenValues = fn() -> Result<SealedValues, String>;
 
@@ -64,21 +64,18 @@ async fn with_values<T: Send + 'static>(
     if [sign_in::PLACE, sign_in::WAITING].contains(&account.as_str()) {
         return Err(not_kept());
     }
-    let done = chat_channel::on_network(async move {
-        tokio::task::spawn_blocking(move || {
-            let values = values()?.ok_or("This app keeps no values.")?;
-            work(values, &account).map_err(|error| error.to_string())
-        })
-        .await
+    let done = aside(move || {
+        let values = values()?.ok_or("This app keeps no values.")?;
+        work(values, &account).map_err(|error| error.to_string())
     });
     match done.await {
-        Ok(Ok(Ok(value))) => Ok(value),
-        Ok(Ok(Err(error))) => {
+        Some(Ok(value)) => Ok(value),
+        Some(Err(error)) => {
             // The message may have the path, which stays here.
             tracing::warn!("Sealed values: {error}");
             Err(not_kept())
         }
-        _ => Err(not_kept()),
+        None => Err(not_kept()),
     }
 }
 

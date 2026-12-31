@@ -33,7 +33,7 @@ export function webUiSummary(status: WebUiStatus): string {
  * The service-hosted browser UI. Browsers never see the password; the
  * desktop app and the CLI manage it.
  */
-export function WebUi(props: { onClose: () => void }): JSX.Element {
+export function WebUi(): JSX.Element {
   const draft = listenerForm(() => webUiConfig(state().webUi));
   /** The saved password; `null` while only an earlier version's hash is kept. */
   const savedPassword = signal<string | null | undefined>(undefined);
@@ -95,7 +95,7 @@ export function WebUi(props: { onClose: () => void }): JSX.Element {
   return <SheetContent footer={
     <>
       <Button label={t("common.useDefault")} disabled={saving.busy()} onPress={() => draft.set({ ...listenerDraft(DEFAULT_WEB_UI_CONFIG), enabled: draft().enabled })} />
-      <If when={changed() || saving.busy()} else={<Button label={t("common.done")} onPress={props.onClose} />}>
+      <If when={changed() || saving.busy()}>
         <Button label={t("common.revert")} disabled={busy()} onPress={() => { draft.set(listenerDraft(webUiConfig(state().webUi))); passwordDraft.set(undefined); saving.clear(); }} />
         <Button label={saving.busy() ? t("common.saving") : t("common.save")} variant="primary" loading={saving.busy()} disabled={busy()} onPress={() => void save()} />
       </If>

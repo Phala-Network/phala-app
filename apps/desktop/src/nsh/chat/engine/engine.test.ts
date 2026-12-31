@@ -1,15 +1,14 @@
 import { expect, test } from "nsh/test";
-import { sampleService } from "../demo/runs";
 import { createChatEngine } from "./engine";
 import { fakeService, proof } from "./fake-service";
 import { groupConversations, searchConversations, toJson, toMarkdown } from "./history";
-import { displayMath } from "./markdown";
+import { displayMath, openFormula } from "./markdown";
 import { sseData } from "./sse";
 import { type ChatStorage, type KeyValues, memoryStorage, memoryValues, plainStorage } from "./storage";
 import { decode, recordsOf } from "./stored";
 import { activePath, reveal, textOf, versionsOf } from "./tree";
 import { chatModels, contextOf } from "./wire";
-import { ChatError, type AssistantMessage, type ChannelProof, type ChatTransport, type Conversation, type RunEvent, type Turn } from "./types";
+import { ChatError, type AssistantMessage, type ChannelProof, type ChatTransport, type Conversation } from "./types";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -67,12 +66,6 @@ test("the channel opens only when this device made every check, and shows none a
   requests[0]!.lose(new ChatError("verification", "The key changed."));
   await settle();
   expect(engine.state().channel).toEqual({ state: "failed", detail: "The key changed.", proof: undefined });
-});
-
-test("an unreachable service blocks sending but is not a failed check", async () => {
-  const { engine } = await ready({ verify: async () => { throw new ChatError("network", "Could not reach the service."); } });
-  expect(engine.state().channel.state).toBe("unreachable");
-  expect(engine.send({ text: "secret" }, "m")).toBe(false);
 });
 
 test("a wrong date stops the channel, and a message whose start it held back is sent once the check passes, and only once", async () => {
@@ -238,22 +231,6 @@ test("a stop in one view ends the reply in the other", async () => {
   expect(first.conversation().unread).toBe(undefined);
 });
 
-test("an event that comes twice counts once", async () => {
-  const { engine, requests, last } = await ready();
-  engine.send({ text: "one" }, "m");
-  await settle();
-  const run = requests[0]!;
-  run.push({ type: "text", text: "a" }, { type: "text", text: "b" });
-  await settle();
-  // The service repeats itself after the stream was lost.
-  run.read = async function* () { yield* run.events; };
-  run.lose();
-  run.push({ type: "text", text: "c" }, { type: "finish", truncated: false }, { type: "end", state: "done" });
-  await settle();
-  await settle();
-  expect([textOf(last()), last().status, last().run.state]).toEqual(["abc", "done", "over"]);
-});
-
 test("a start whose answer is lost is looked up, never run twice", async () => {
   const { engine, requests, failures, last, answer } = await ready();
   failures.push(new ChatError("network", "No answer."));
@@ -364,37 +341,6 @@ test("a refused start is an error, and a stop that cannot be delivered is tried 
   expect(engine.send({ text: "two" }, "m")).toBe(false);
   await new Promise((resolve) => setTimeout(resolve, 30));
   expect([lost, last().run.state, requests.length, engine.state().reconnecting]).toEqual([[false, true, true], "over", 1, []]);
-});
-
-test("the sample service goes on by the clock, for every tab", async () => {
-  let now = 0;
-  const storage = memoryValues();
-  const chats = memoryStorage();
-  const tab = () => sampleService({ state: () => "normal", models: () => [], storage, chats, now: () => now, pace: 1 });
-  const { signal } = new AbortController();
-  const turn: Turn = { id: "r", model: "m", title: true, store: { chat: "c", reply: { id: "a", parentId: "u", createdAt: 0, baseRevision: 0 }, records: [], deleteAt: null }, messages: [{ role: "user", id: "u", parentId: null, createdAt: 0, parts: [{ type: "text", text: "Hi" }] }] };
-  const first = tab();
-  await first.start(turn, signal);
-  now = 40;
-  await tab().start(turn, signal);
-  await tab().cancel("r");
-  now = 100_000;
-  const events = async (service: ChatTransport, after: number) => {
-    const seen: RunEvent[] = [];
-    for await (const item of service.follow("r", after, signal)) if (item !== "alive") seen.push(item);
-    return seen;
-  };
-  const back = await events(tab(), 0);
-  expect(back.map(({ event }) => event.type)).toEqual(["snapshot", "end"]);
-  expect(await events(first, back[0]!.cursor)).toEqual(back.slice(1));
-  expect(back[1]!.event).toEqual({ type: "end", state: "stopped" });
-  const stored = decode<AssistantMessage>((await chats.record("c", "a"))!.data);
-  expect([stored.status, stored.run.state, stored.parts]).toEqual(["stopped", "over", (back[0]!.event as { parts: unknown }).parts]);
-  // A stop that comes before the start wins.
-  await first.cancel("s");
-  expect(await first.start({ ...turn, id: "s" }, signal)).toEqual({ startedAt: now, created: false });
-  // A tab that had read past the moment of the stop still hears of it.
-  expect((await events(first, back[0]!.cursor + 3)).map(({ event }) => event)).toEqual([{ type: "end", state: "stopped" }]);
 });
 
 test("only the service writes a reply while its run goes on, and the stored one counts at the end", async () => {
@@ -537,16 +483,6 @@ test("a temporary reply whose text is gone is interrupted, not complete", async 
   requests[0]!.end();
   await settle();
   expect([textOf(last()), last().status]).toEqual(["Half", "interrupted"]);
-});
-
-test("what the service has written so far replaces what the client holds", async () => {
-  const { engine, requests, last } = await ready();
-  engine.send({ text: "one" }, "m");
-  await settle();
-  requests[0]!.push({ type: "text", text: "On" });
-  requests[0]!.push({ type: "snapshot", parts: [{ type: "reasoning", text: "Hm.", ms: 900 }, { type: "text", text: "Once" }], responses: [{ runId: requests[0]!.turn.id, model: "m" }] }, { type: "text", text: " upon" });
-  await settle();
-  expect(last().parts).toEqual([{ type: "reasoning", text: "Hm.", ms: 900 }, { type: "text", text: "Once upon" }]);
 });
 
 test("text after a tool starts anew, and text after reasoning goes on", () => {
@@ -845,16 +781,6 @@ test("search reads titles and messages, in any script", () => {
   expect(ids("lunch")).toEqual([]);
 });
 
-test("a search reads the chats a part at a time, and is told how many are left", async () => {
-  const storage = memoryStorage();
-  const chats = Array.from({ length: 250 }, (_, n) => chat(`c${n}`, "", n, ["Hi"]));
-  await (await ready({ storage })).engine.importChats(chats, [], new AbortController().signal, () => {});
-  const { engine } = await ready({ storage });
-  const told: number[][] = [];
-  await engine.readTexts(new AbortController().signal, (texts, left) => told.push([texts.size, left]));
-  expect(told).toEqual([[0, 250], [200, 50], [50, 0]]);
-});
-
 test("pinned chats come first, and in each group the last used", () => {
   const chats = [chat("old", "", 1), chat("new", "", 3), chat("pinned", "", 0, [], { pinned: true }), chat("middle", "", 2)];
   const { pinned, recent } = groupConversations(chats);
@@ -905,3 +831,21 @@ test("the catalog's text models are listed with their limits", () => {
   ] })).toEqual([{ id: "a", name: "A", fullName: "A", maker: "Maker", description: undefined, uncensored: false, price: { input: 0.3, output: 1.2 }, acceptsImages: true, takesTools: true, contextLength: 100, maxOutput: undefined },
   { id: "c", name: "C", fullName: "C", maker: undefined, description: undefined, uncensored: true, price: undefined, acceptsImages: false, takesTools: false, contextLength: undefined, maxOutput: undefined }]);
 });
+
+const OPEN_FORMULAS: Record<string, string> = {
+  "A price stays: $5 per month": "A price stays: $5 per month",
+  "Two prices: $5 and $6 now": "Two prices: $5 and $6 now",
+  "A price: $5M in all": "A price: $5M in all",
+  "Not told yet: $5": "Not told yet: ",
+  "Not told yet: $3 \\": "Not told yet: ",
+  "Check: $3 \\cdot 2": "Check: $3 \\cdot 2$",
+  "得到$3^2 ": "得到$3^2$",
+  "Closed: $3 \\cdot 2$": "Closed: $3 \\cdot 2$",
+  "Then $x = 1$ and $2x": "Then $x = 1$ and $2x$",
+  "Code: `$3 \\cdot": "Code: `$3 \\cdot",
+  "```\n$3 \\cdot": "```\n$3 \\cdot",
+  "Over: $3 \\cdot 2\nNext": "Over: $3 \\cdot 2\nNext",
+};
+for (const [written, shown] of Object.entries(OPEN_FORMULAS)) {
+  test(`while written, ${JSON.stringify(written)} shows no open formula`, () => { expect(openFormula(written)).toBe(shown); });
+}

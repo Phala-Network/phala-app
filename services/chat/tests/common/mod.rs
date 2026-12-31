@@ -1,9 +1,10 @@
-//! Stand-ins for the tests and the local example: a gateway with both issuers,
-//! instances of the service, and a client that seals every request.
+//! Stand-ins for the tests: a gateway with both issuers, instances of the
+//! service, and a client that seals every request.
 #![allow(dead_code, reason = "each user needs a part of it")]
 
 pub mod computer;
-pub mod machine;
+#[path = "../../../../apps/desktop/tests/chat/src/guest.rs"]
+pub mod guest;
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -30,7 +31,7 @@ use chat_service::{
     Config, GatewayRelease, IssuerKind, QuoteCheck, ReleaseSource, SearchConfig, SourceProvenance,
     Timing,
 };
-use futures_util::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
+use futures_util::io::{AllowStdIo, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use futures_util::{StreamExt, TryStreamExt};
 use hkdf::Hkdf;
 use rcgen::PublicKeyData;
@@ -38,11 +39,25 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use sqlx::postgres::PgConnectOptions;
-use tokio::net::{TcpListener, TcpStream};
+use test_hardware::{Machine, Vendor};
+use tokio::net::{TcpListener, TcpStream, UnixListener};
 use tokio_rustls::{TlsAcceptor, rustls::ServerConfig, server::TlsStream};
 use uuid::Uuid;
 
-use machine::Machine;
+// --- The machines ---
+
+/// A machine whose quotes only this vendor's root vouches for.
+pub fn machine(compose: &str) -> Machine {
+    static VENDOR: LazyLock<Vendor> = LazyLock::new(Vendor::new);
+    Machine::running(&VENDOR, compose)
+}
+
+/// Starts the guest agent of a machine for the service, and returns the socket.
+pub fn guest_agent() -> String {
+    let path = std::env::temp_dir().join(format!("{}.sock", Uuid::new_v4()));
+    guest::serve(machine("chat"), UnixListener::bind(&path).unwrap());
+    path.to_str().unwrap().into()
+}
 
 // --- The gateway and the issuers ---
 
@@ -87,9 +102,9 @@ pub struct Shown {
 }
 
 impl Shown {
-    pub fn new(machine: Machine) -> Self {
+    pub fn by(program: &str) -> Self {
         Self {
-            machine,
+            machine: machine(program),
             key: 0,
             names: 0,
             not_after: u64::MAX >> 11,
@@ -102,9 +117,14 @@ impl Shown {
 
     fn report(&self, nonce: &str) -> Value {
         let nonce = self.nonce.as_deref().unwrap_or(nonce);
-        let mut report = self
-            .machine
-            .report(nonce, &KEYS[self.names].1, self.not_after);
+        let keyset = json!({
+            "subject": null,
+            "not_after": self.not_after,
+            "receipt_signing_keys": [],
+            "e2ee_public_keys": [],
+            "tls_public_keys": [{ "spki_sha256": KEYS[self.names].1 }],
+        });
+        let mut report = self.machine.report(nonce, keyset);
         report["service_capabilities"]["supported_multipart_constraint_endpoints"] =
             json!(self.obeys_header_at);
         report
@@ -116,7 +136,8 @@ static KEYS: LazyLock<[(TlsAcceptor, String); 3]> = LazyLock::new(|| [(); 3].map
 
 /// The `measurements.json` of the gateway's release with this one of its keys.
 pub fn measurements(key: usize) -> Vec<u8> {
-    let measured = Machine::running("gateway").measurements(&KEYS[key].1);
+    let tls = json!({ "127.0.0.1": KEYS[key].1 });
+    let measured = machine("gateway").measurements(Some(tls));
     measured.to_string().into()
 }
 
@@ -136,17 +157,16 @@ pub fn tls_key() -> (TlsAcceptor, String) {
 }
 
 /// The gateway's port: TLS with the key it has at the time.
-struct Port(TcpListener, Arc<Mutex<Shown>>);
+struct Port<F>(TcpListener, F);
 
-impl axum::serve::Listener for Port {
+impl<F: Fn() -> TlsAcceptor + Send + 'static> axum::serve::Listener for Port<F> {
     type Io = TlsStream<TcpStream>;
     type Addr = SocketAddr;
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
         loop {
             let (stream, address) = self.0.accept().await.unwrap();
-            let tls = KEYS[self.1.lock().unwrap().key].0.clone();
-            if let Ok(stream) = tls.accept(stream).await {
+            if let Ok(stream) = (self.1)().accept(stream).await {
                 return (stream, address);
             }
         }
@@ -180,7 +200,7 @@ pub async fn upstream() -> Upstream {
     let upstream = Upstream {
         address: issuers.local_addr().unwrap(),
         gateway: gateway.local_addr().unwrap(),
-        shown: Arc::new(Mutex::new(Shown::new(Machine::running("gateway")))),
+        shown: Arc::new(Mutex::new(Shown::by("gateway"))),
         calls: Arc::default(),
     };
     let router = Router::new()
@@ -225,7 +245,8 @@ pub async fn upstream() -> Upstream {
         .route("/v1/accepted-releases", get(accepted_releases))
         .layer(DefaultBodyLimit::disable())
         .with_state(upstream.clone());
-    let port = Port(gateway, upstream.shown.clone());
+    let shown = upstream.shown.clone();
+    let port = Port(gateway, move || KEYS[shown.lock().unwrap().key].0.clone());
     tokio::spawn(async move { axum::serve(port, router).await });
     upstream
 }
@@ -322,6 +343,15 @@ impl Drop for Watch {
 }
 
 impl Upstream {
+    /// An answer with its receipt.
+    fn proven(&self, model: &str, sent: &Bytes, answer: &Value) -> Response {
+        let id = Uuid::new_v4().to_string();
+        let answer = answer.to_string();
+        let hashes = (Sha256::digest(sent), Sha256::digest(&answer));
+        self.issue_receipt(id.clone(), model, hashes.0, hashes.1);
+        ([("x-receipt-id", id)], answer).into_response()
+    }
+
     /// Of `strayed` it says that another model answered.
     fn issue_receipt(
         &self,
@@ -380,15 +410,7 @@ async fn transcriptions(
     assert!(fields.is_empty(), "the file comes last");
     let answer =
         json!({ "text": "A planted sentence.", "usage": { "type": "duration", "seconds": 3 } });
-    let answer = answer.to_string();
-    let id = Uuid::new_v4().to_string();
-    upstream.issue_receipt(
-        id.clone(),
-        &model,
-        Sha256::digest(&body),
-        Sha256::digest(&answer),
-    );
-    ([("x-receipt-id", id)], answer).into_response()
+    upstream.proven(&model, &body, &answer)
 }
 
 /// The call of a model that wants to search for the last message of the user, in
@@ -473,14 +495,10 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
     let model = request["model"].as_str().unwrap().to_owned();
     if request["stream"] != true {
         let answer = json!({ "choices": [{ "message": { "content": "\nA planted title\n" } }] });
-        let answer = answer.to_string();
         if model == "untitled" {
-            return answer.into_response();
+            return Json(answer).into_response();
         }
-        let id = Uuid::new_v4().to_string();
-        let hashes = (Sha256::digest(&body), Sha256::digest(&answer));
-        upstream.issue_receipt(id.clone(), &model, hashes.0, hashes.1);
-        return ([("x-receipt-id", id)], answer).into_response();
+        return upstream.proven(&model, &body, &answer);
     }
     upstream.calls.lock().unwrap().replies.push(request.clone());
     if model == "poor" {
@@ -598,7 +616,7 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
     Config {
         instance: format!("http://{address}"),
         instances: vec![format!("http://{address}")],
-        guest: Machine::running("chat").guest(),
+        guest: guest_agent(),
         source: SourceProvenance {
             repo_url: Some("https://example.com/chat".into()),
             repo_commit: Some("00".into()),
@@ -711,6 +729,11 @@ impl Answer {
 
     pub async fn json(self) -> Value {
         serde_json::from_slice(&self.bytes().await).unwrap()
+    }
+
+    /// The kind of a refusal.
+    pub async fn kind(self) -> Value {
+        self.json().await["error"]["kind"].take()
     }
 
     /// The next piece of content; none at its end.
@@ -830,7 +853,7 @@ impl Device {
         path: &str,
         body: &[u8],
         date: SystemTime,
-    ) -> (Vec<u8>, ohttp::stream::ClientRequest<Written>) {
+    ) -> (Vec<u8>, Sealed) {
         self.seal_message(&self.message(method, path, body, date))
             .await
     }
@@ -872,10 +895,7 @@ impl Device {
         Self::open(self.post(sealed).await, &request).await
     }
 
-    pub async fn seal_message(
-        &self,
-        message: &bhttp::Message,
-    ) -> (Vec<u8>, ohttp::stream::ClientRequest<Written>) {
+    pub async fn seal_message(&self, message: &bhttp::Message) -> (Vec<u8>, Sealed) {
         let mut plain = Vec::new();
         message
             .write_bhttp(bhttp::Mode::KnownLength, &mut plain)
@@ -883,14 +903,11 @@ impl Device {
         self.seal_plain(&plain).await
     }
 
-    pub async fn seal_plain(
-        &self,
-        plain: &[u8],
-    ) -> (Vec<u8>, ohttp::stream::ClientRequest<Written>) {
+    pub async fn seal_plain(&self, plain: &[u8]) -> (Vec<u8>, Sealed) {
         let written = Written::default();
         let mut request = ohttp::ClientRequest::from_encoded_config(&self.config)
             .unwrap()
-            .encapsulate_stream(written.clone())
+            .encapsulate_stream(AllowStdIo::new(written.clone()))
             .unwrap();
         request.write_all(plain).await.unwrap();
         request.close().await.unwrap();
@@ -909,10 +926,7 @@ impl Device {
             .unwrap()
     }
 
-    pub async fn open(
-        response: reqwest::Response,
-        request: &ohttp::stream::ClientRequest<Written>,
-    ) -> Answer {
+    pub async fn open(response: reqwest::Response, request: &Sealed) -> Answer {
         assert_eq!(response.status(), 200);
         let bytes = response
             .bytes_stream()
@@ -959,6 +973,20 @@ impl Device {
 
     pub async fn put(&self, path: &str, body: &Value) -> Answer {
         self.send("PUT", path, body.to_string().as_bytes()).await
+    }
+
+    pub async fn post_json(&self, path: &str, body: &Value) -> Answer {
+        self.send("POST", path, body.to_string().as_bytes()).await
+    }
+
+    pub async fn delete(&self, path: &str) -> Answer {
+        self.send("DELETE", path, b"").await
+    }
+
+    /// Starts a run and waits until it is over.
+    pub async fn run(&self, run: Uuid, start: &Value) -> Value {
+        self.put_run(run, start).await;
+        self.ended(run).await
     }
 
     /// Starts a run, or asks for one that was started.
@@ -1051,34 +1079,23 @@ impl Device {
     }
 }
 
-/// Collects what is sealed.
+/// Collects what is written.
 #[derive(Clone, Default)]
-pub struct Written(Arc<Mutex<Vec<u8>>>);
+pub struct Written(pub Arc<Mutex<Vec<u8>>>);
 
-impl futures_util::io::AsyncWrite for Written {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        _: &mut std::task::Context<'_>,
-        bytes: &[u8],
-    ) -> std::task::Poll<io::Result<usize>> {
+impl io::Write for Written {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.0.lock().unwrap().extend_from_slice(bytes);
-        std::task::Poll::Ready(Ok(bytes.len()))
+        Ok(bytes.len())
     }
 
-    fn poll_flush(
-        self: Pin<&mut Self>,
-        _: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<io::Result<()>> {
-        std::task::Poll::Ready(Ok(()))
-    }
-
-    fn poll_close(
-        self: Pin<&mut Self>,
-        _: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<io::Result<()>> {
-        std::task::Poll::Ready(Ok(()))
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
+
+/// Opens the answer to one request.
+type Sealed = ohttp::stream::ClientRequest<AllowStdIo<Written>>;
 
 fn gateway_url(instance: &str) -> String {
     format!("{instance}/.well-known/ohttp-gateway")
@@ -1110,6 +1127,18 @@ impl ChatOnDevice {
             id: Uuid::now_v7(),
             key,
         }
+    }
+
+    /// Makes the chat without a run.
+    pub async fn made(device: &Device) -> Self {
+        let chat = Self::new(device);
+        let made = device.put(&chat.path(), &chat.created()).await;
+        assert_eq!(made.status, 204);
+        chat
+    }
+
+    pub fn path(&self) -> String {
+        format!("/v1/chats/{}", self.id)
     }
 
     pub fn created(&self) -> Value {

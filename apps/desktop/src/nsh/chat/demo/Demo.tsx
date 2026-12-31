@@ -18,20 +18,18 @@ import { samples } from "./samples";
 import { type SampleVaultState, sampleVault } from "./vault";
 
 const MODEL = "chat.model";
-/** The sample chat with enough questions to summarise. */
-const LONG = "sample-house";
 
 const STATES: readonly DemoState[] = [
-  "normal", "checking", "checkFailed", "unreachable", "offline", "outOfCredit", "summarised", "tooLong",
-  "modelGone", "unverified", "cutOff", "lost", "loading", "empty", "long", "unread", "unsaved",
+  "normal", "checkFailed", "unreachable", "offline", "outOfCredit", "modelGone", "unverified", "cutOff",
+  "loading", "long", "unread", "unsaved",
 ];
 
-const VAULT_STATES: readonly SampleVaultState[] = ["new", "locked", "failed", "tampered", "stopped"];
+const VAULT_STATES: readonly SampleVaultState[] = ["new", "locked"];
 
 /** These show in a reply, so choosing one asks a question. */
-const IN_REPLY: readonly DemoState[] = ["outOfCredit", "summarised", "tooLong", "unverified", "cutOff", "lost"];
+const IN_REPLY: readonly DemoState[] = ["outOfCredit", "unverified", "cutOff"];
 /** These change what is stored, so the page starts over. */
-const IN_STORAGE: readonly DemoState[] = ["loading", "empty", "long", "unread"];
+const IN_STORAGE: readonly DemoState[] = ["loading", "long", "unread"];
 
 function DemoMenu(props: { state?: DemoState; onChange?: (state: DemoState) => void; onVault?: (state: SampleVaultState) => void; onSignOut?: () => void; onRestart?: () => void }) {
   return (
@@ -69,6 +67,7 @@ function Chat(props: {
   active?: () => boolean;
   show?: () => void;
   host: ChatHost;
+  computer?: boolean;
 }) {
   const stored = sampleStorage(props.account, props.state, Storage, Date.now());
   /** Fails while the state says so, else does what it should. */
@@ -76,7 +75,7 @@ function Chat(props: {
   const storage = { ...stored, write: kept(stored.write), writeBlob: kept(stored.writeBlob) };
   const saveFile = props.host.saveFile ?? downloadFile;
   const transport = sampleService({
-    state: () => props.state, storage: Storage, chats: storage,
+    state: () => props.state, storage: Storage, chats: storage, computer: props.computer,
     models: () => MODELS.filter(({ id }) => props.state !== "modelGone" || id !== GONE),
   });
   const asked = askedChat();
@@ -112,10 +111,7 @@ function Chat(props: {
     if (IN_REPLY.includes(state)) {
       // Coming from "Offline", the page checks the hardware by itself as well.
       while (store.channel().state === "verifying") await wait(50, new AbortController().signal);
-      if (state === "summarised" || state === "tooLong") {
-        store.engine.select(LONG);
-        await store.engine.readAll([LONG]);
-      } else store.engine.create();
+      store.engine.create();
       store.engine.send({ text: samples.quadratic.prompt }, store.model());
     } else if (state === "modelGone") store.engine.select("sample-kyoto");
   };
@@ -147,7 +143,7 @@ function Chat(props: {
 /** What this device remembers of the demo. */
 export const readChoices = async () => ({ model: await Storage.getItem(MODEL) ?? "" });
 
-export function ChatDemo(props: { model: string; /** Whether somebody is signed in when it opens. */ signedIn?: boolean; appearance: AppearanceSetting; active?: () => boolean; show?: () => void; host: ChatHost }) {
+export function ChatDemo(props: { model: string; /** Whether somebody is signed in when it opens. */ signedIn?: boolean; appearance: AppearanceSetting; active?: () => boolean; show?: () => void; host: ChatHost; /** False: the service has no computers. */ computer?: boolean }) {
   const accounts = createAccountStore(mockAccounts(() => notify(t("demo.billing"), "neutral"), props.signedIn), {
     async forget(account) {
       const drafts = await props.host.openDevice?.(account);
@@ -171,7 +167,7 @@ export function ChatDemo(props: { model: string; /** Whether somebody is signed 
             }}
             onRestart={() => { state.set("normal"); round.set(round() + 1); }}
             model={model()} onModel={(id) => { model.set(id); void Storage.setItem(MODEL, id).catch(() => {}); }}
-            appearance={props.appearance} active={props.active} show={props.show} host={props.host} />
+            appearance={props.appearance} active={props.active} show={props.show} host={props.host} computer={props.computer} />
         )}
       </Each>
     </If>

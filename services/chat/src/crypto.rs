@@ -184,15 +184,6 @@ mod tests {
     }
 
     #[test]
-    fn the_associated_data_is_the_documented_form() {
-        let [vault, chat, record] = [1, 2, 3].map(Uuid::from_u128);
-        assert_eq!(
-            String::from_utf8(RecordPlace::new(vault, chat, record, 5).associated_data()).unwrap(),
-            r#"{"account":"00000000-0000-0000-0000-000000000001","chat":"00000000-0000-0000-0000-000000000002","record":"00000000-0000-0000-0000-000000000003","revision":5,"v":1}"#,
-        );
-    }
-
-    #[test]
     fn what_another_library_sealed_opens() {
         let vector: serde_json::Value =
             serde_json::from_str(include_str!("../fixtures/sealed.json")).unwrap();

@@ -2,8 +2,7 @@
 //!
 //! `cargo run --example check -- <https://instance> <compose hash> <file>`
 //! verifies its report up to Intel's root, sees that a wrong nonce and a wrong
-//! release are refused, times its quotes, and writes the sealing key to the
-//! file. After a restart, `--restarted` as a fourth argument sees that the key is
+//! release are refused, and writes the sealing key to the file. After a restart, `--restarted` as a fourth argument sees that the key is
 //! not the one in the file any more, and that the old one opens nothing.
 //!
 //! With the key of a RedPill sign-in on standard input (not an API key) it also
@@ -15,7 +14,7 @@ mod common;
 use std::io::{IsTerminal, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use aci_client::aci::types::AttestationReport;
 use aci_client::aci::verifier::{
@@ -23,7 +22,6 @@ use aci_client::aci::verifier::{
     appraise_report,
 };
 use common::{ChatOnDevice, Device};
-use futures_util::future::try_join_all;
 use serde_json::Value;
 
 type Failure = Box<dyn std::error::Error>;
@@ -48,12 +46,10 @@ struct Instance {
 }
 
 impl Instance {
-    /// A report, and how long it took.
-    async fn report(&self, nonce: &str) -> Result<(Value, Duration), Failure> {
-        let began = Instant::now();
+    async fn report(&self, nonce: &str) -> Result<Value, Failure> {
         let url = format!("{}/v1/aci/attestation?nonce={nonce}", self.url);
         let answer = self.http.get(url).send().await?.error_for_status()?;
-        Ok((answer.json().await?, began.elapsed()))
+        Ok(answer.json().await?)
     }
 
     async fn sealing_key(&self) -> Result<Vec<u8>, Failure> {
@@ -123,7 +119,7 @@ async fn main() -> Result<(), Failure> {
 
     println!("1. The report");
     let asked = nonce()?;
-    let (report, _) = instance.report(&asked).await?;
+    let report = instance.report(&asked).await?;
     std::fs::write(
         file.with_extension("report.json"),
         serde_json::to_vec(&serde_json::json!({ "nonce": asked, "report": report }))?,
@@ -151,22 +147,7 @@ async fn main() -> Result<(), Failure> {
     let (passed, _) = verify(&report, &asked, &"00".repeat(32), false).await?;
     expect("another release", !passed.contains(&CheckId::Provenance));
 
-    println!("3. The time of quotes, the way to the instance included");
-    for at_once in [1, 4, 12] {
-        let nonces = (0..at_once)
-            .map(|_| nonce())
-            .collect::<Result<Vec<_>, _>>()?;
-        let reports = try_join_all(nonces.iter().map(|nonce| instance.report(nonce))).await?;
-        let mut times: Vec<_> = reports.into_iter().map(|(_, time)| time).collect();
-        times.sort_unstable();
-        println!(
-            "       {at_once:2} at once: {:?} to {:?}",
-            times[0],
-            times[at_once - 1]
-        );
-    }
-
-    println!("4. A restart");
+    println!("3. A restart");
     if restarted {
         let old = std::fs::read(file)?;
         expect("the sealing key is new", old != key);
@@ -187,7 +168,7 @@ async fn main() -> Result<(), Failure> {
         std::io::stdin().read_to_string(&mut credential)?;
     }
     if !credential.trim().is_empty() {
-        println!("5. A reply");
+        println!("4. A reply");
         reply(&instance.url, credential.trim()).await?;
     }
     match FAILED.load(Ordering::Relaxed) {

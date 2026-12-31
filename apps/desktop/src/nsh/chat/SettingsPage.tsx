@@ -31,8 +31,7 @@ export function SettingsPage(props: Omit<ChatSettingsProps, "onOpen" | "onSignOu
   const part = signal<SettingsPart | undefined>(undefined);
   const leaving = signal<Leaving | undefined>(undefined);
   return <>
-    <ChatSettings store={props.store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} inApp={props.inApp} pane={props.pane}
-      onOpen={part.set} onSignOut={() => void props.askLeaving(() => part.set("code")).then(leaving.set)} />
+    <ChatSettings {...props} onOpen={part.set} onSignOut={() => void props.askLeaving(() => part.set("code")).then(leaving.set)} />
     <SettingsPartSheet part={part()} store={props.store} accounts={props.accounts} account={props.account} vault={props.vault} onChosen={props.onChosen} onClose={() => part.set(undefined)} />
     <If when={leaving()}>{(question) => <SignOutSheet leaving={question()} onClose={() => leaving.set(undefined)} />}</If>
   </>;

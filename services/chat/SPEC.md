@@ -88,13 +88,13 @@ Four rules stand behind the table:
 | Memory for it | 36 MiB of the run's memory: a piece of a save four times, and the text of the steps | Run | `rateLimit`, `service` | None |
 | Recordings at the model | They are requests at work, so 3, each for 2 min and with its memory still counted as a request's | Vault | `rateLimit`, `timeout` | None for the time |
 | Time of a run | 30 min | Run | Ends as failed, `timeout` | None |
-| Memory of runs and followers | 512 MiB, or as much as is left for all others | Vault | `rateLimit`, `service` | `registry.rs`: `one_vault_cannot_fill_the_instance`, `allowances.rs`: `whoever_holds_most_is_refused_first` |
+| Memory of runs and followers | 512 MiB, or as much as is left for all others | Vault | `rateLimit`, `service` | `allowances.rs`: `whoever_holds_most_is_refused_first` |
 | | 2 GiB. It is taken before anything is built, and finished runs give way, the oldest first | Instance | `service` | `registry.rs`: `finished_runs_give_way_and_running_ones_do_not`, `request.rs`: `memory_is_taken_before_a_reply_is_built` |
 | Memory of finished runs | 16 MiB, for 10 min | Vault | The oldest go | `registry.rs`: `a_vault_keeps_its_newest_finished_runs` |
 | Reply that a run continues | 16 MiB in memory, 64 KiB free in its record | Run | `tooLarge` | `request.rs`: `memory_is_taken_before_a_reply_is_built` |
 | Followers | 16 | Run | `rateLimit` | `registry.rs`: `a_run_has_a_limited_number_of_followers` |
 | Bodies from gateway and issuer | 1 MiB, or less | Response | The call fails | `an_event_without_an_end_is_not_collected` |
-| **Answers being sent**, beyond 64 KiB. What is large in the database is counted before it is read | 128 MiB, or as much as is left for all others | Vault | `rateLimit`, `service` | `answers_that_nobody_reads_are_counted` |
+| **Answers being sent**, beyond 64 KiB. What is large in the database is counted before it is read | 128 MiB, or as much as is left for all others | Vault | `rateLimit`, `service` | `who_stole_a_sign_in_key_keeps_its_owner_from_nothing` |
 | | 1 GiB, each for 5 min | Instance | `service` | `answer.rs`: `an_answer_is_counted_until_it_is_sent` |
 | Page of changes, of vaults | 8 MiB or 500 changes; 10 vaults | Request | `more` | For vaults, `store/vaults.rs`: `a_small_vault_grows_when_a_large_one_is_gone` |
 | Wait for changes | 50 s, without a turn or a connection to the database | Request | An empty page | `two_devices_converge` |
@@ -216,11 +216,10 @@ shares   (id, vault_id, chat_id, sealed_link, ciphertext, created_at, expires_at
 share_ids(id)
 runs     (vault_id, id, kind, chat_id, record_id, instance, state, error, lease_until, created_at, ended_at)
 draining (instance, unfinished, seen_at)
-computers(address, vault_id, run_id, used_at)
-pool_machines, pool_days (of the program that makes the computers)
+computers(address, vault_id, run_id)
 ```
 
-Titles, models, receipts and settings are ciphertext. openapi.yaml defines the content of each record (`StoredRecord`); [fixtures](fixtures/README.md) hold examples that client and service both replay. Temporary runs store only the run row, without chat or record. `draining` names the instances that an operator wants to empty, and how many runs each still has. `computers` has the machines for agents (§5): a row without a vault is a blank one. It shows which vault has which machine, and since when.
+Titles, models, receipts and settings are ciphertext. openapi.yaml defines the content of each record (`StoredRecord`); [fixtures](fixtures/README.md) hold examples that client and service both replay. Temporary runs store only the run row, without chat or record. `draining` names the instances that an operator wants to empty, and how many runs each still has. `computers` has the machines for agents (§5): a row without a vault is a blank one. It shows which vault has which machine.
 
 - **Sync:** writes take the next `vaults.seq` under a row lock; clients read changes after a cursor. Each answer is one consistent state of the database, and its cursor belongs to that state.
 - **No vault waits for another.** A transaction locks one vault, or one person to make a vault or count a search, and whoever waits for either holds no connection meanwhile. A statement that changes rows of several vaults is short and passes over what is locked: renewing leases, ending the runs of an earlier process, removing old runs and people. The rest of the upkeep takes one vault at a time, and leaves a busy one for the next hour.
@@ -268,7 +267,7 @@ The database is a managed Postgres, version 17 or later, near the instances, wit
 - The compose keeps dstack's `secure_time` on, with dstack OS 0.6.7 or later. The machine then gets no keys before time servers that authenticate themselves (NTS) agree on the time, and the clock runs on a counter that the host cannot move.
 - The compose has no pre-launch script, no init script and no SSH access, and runs on the production OS.
 - **Who signs a release reads its settings first.** `test_machine` is not there. `gateway_releases` is the `list` of this section, with the root that the holders made. `gateway` is the TEE-only hostname, `origins` has only our own pages, `share_page` is the origin of our page for shared chats and not among them, and `source` names the commit from which the holder built the same image digest. No other container of the machine can reach the guest agent's socket. The rules of the list's README that do not name the gateway hold too.
-- `computer` in the settings names the one release of the machines for agents. [services/computer-pool](../computer-pool/README.md) makes blank machines and deletes them. It runs apart from the service, which has neither its key nor any trust in what it makes.
+- `computer` in the settings names the one release of the machines for agents. The service neither makes machines nor deletes them: whoever runs it adds blank ones, and it trusts none that does not prove itself.
 - Logs are an allow-list: time, route, status, duration, random request id. Metrics are totals only. Every hour one line counts the people with more than 4 vaults and those who can make no more for now: many of either may mean stolen sign-ins. Another gives the hours that the release list has left; the alert levels are in its README.
 
 **Release list (launch requirement).** A TUF repository, for standard expiry, rollback protection and key rotation. Clients use `sigstore-tuf` (Rust) and `tuf-browser` (web). A gateway entry is its `measurements.json`: compose hash, app-id, KMS, OS image, boot registers, VM shape and TLS keys, which must all match one entry. An entry of this service is `sealed-service-measurements/v1`: the same without TLS keys. It matches only a report that lists a sealing key and no TLS key, so neither kind passes for the other. A computer for agents has `computer-measurements/v1`: without TLS keys too, it matches only a report with one TLS key that belongs to no name, and no other key. It is in the settings, not yet in the list.
@@ -340,16 +339,6 @@ Rust, in `services/chat`: axum, tokio, sqlx, `ohttp`, RustCrypto, `sigstore-tuf`
 
 Web and desktop with text, images and everything above; not Web Push, phones or agent mode.
 
-| PR | Accepted when |
-| --- | --- |
-| 1. `aci-ohttp`, `aci-client` | Gateway and desktop tests pass unchanged |
-| 2. Attested skeleton, sign-in | Web and desktop verify a test CVM; a wrong release hash is refused |
-| 3. Storage, sync, keys | Two devices converge; swapped or edited ciphertext fails; deletion leaves no content |
-| 4. Runs | Client leaves, reply completes; double start on two instances makes one model call; a killed instance shows "interrupted" |
-| 5. Release list | Expired, rolled-back and under-signed lists are refused |
-| 6. Client unlock, real transport | Real passkeys on the §2 matrix; recovery on every client |
-| 7. Production | An update after draining loses no reply, however long; on SIGTERM replies of up to 75 s finish; log scan finds no planted text; image rebuild matches |
-
 Needed from outside:
 
 - DNS for `chat.phala.com`. It is one configuration value; changing it later invalidates every passkey.
@@ -361,7 +350,7 @@ Needed from outside:
 - The hosts of the web app and of the page for shared chats send what the build says: `_headers` and `404.html` in the served folder. No setting of the zone may change `Cache-Control` ("Browser Cache TTL" respects existing headers). To check at the real address: `/` has `no-cache`; `/app.<hash>.js` has `immutable`; `/nsh.<hash>.wasm` (10 MB) comes compressed (`content-encoding`), or else with a `content-length`, as tabs opened together in a private window of Chromium can fail to load it otherwise; `/list/metadata/timestamp.json` and the preview's frames have `no-store`; a name that does not exist answers 404 with `no-store`; three tabs opened at once all load, also in a private window of Chromium. The host of the release list, whichever it is, must answer 404 for a missing `<n>.root.json`: with a page instead, the web app cannot read the list and nobody can sign in.
 - Privacy and terms text.
 
-For computers, before `computer` is set in production: every client in use at least one that leaves entries of an unknown `kind` alone (an older one shows the computer as an empty chat); a run of the program that makes and removes machines under real load, with a spending alert or a quota on its workspace, as its own limit does not stop somebody who has its key; addresses that only the service can reach; and terms and privacy text.
+For computers, before `computer` is set in production: every client in use at least one that leaves entries of an unknown `kind` alone (an older one shows the computer as an empty chat); a program that makes and removes the machines, which is not part of this repository now, tried under real load, with a spending alert or a quota on its workspace; addresses that only the service can reach; and terms and privacy text.
 
 For sharing, before `share_page` is set in production:
 
@@ -373,7 +362,7 @@ For sharing, before `share_page` is set in production:
 Rollout and rollback:
 
 - Set `share_page` only when every instance runs a version with sharing. Instances of an older one do not have the routes.
-- A version from before migration 0002 does not start on a database that has it. So a rollback is a new release that goes forward with the fault repaired; without `share_page` it offers no sharing. The same holds for migration 0003, with `computer`. The other way is to restore the database to a moment before the migration (§4), which loses every chat and change since then. The steps are those of every restore ([deploy/README.md](deploy/README.md#restoring-the-database)).
+- A version from before migration 0002 does not start on a database that has it. So a rollback is a new release that goes forward with the fault repaired; without `share_page` it offers no sharing. The same holds for migration 0003, which every release with the computer's code applies, whether `computer` is set or not: an older service does not start on that database afterwards. The other way is to restore the database to a moment before the migration (§4), which loses every chat and change since then. The steps are those of every restore ([deploy/README.md](deploy/README.md#restoring-the-database)).
 
 Open: whether and how one person can be kept from sharing. This version removes single copies.
 
@@ -384,7 +373,7 @@ Public text may use a sentence only when its row says "enforced" and the release
 - **Web:** `tests/chat/chat.spec.mjs`, in CI, in Chromium, Firefox and WebKit. The machines and the gateway are stand-ins, and passkeys come from Chromium's test device alone.
 - **Channel:** `chat-channel/tests`, in CI: how the desktop app sends, with a stand-in for the service.
 - **App:** `src/nsh/chat`, in CI: the code that all clients share, with a stand-in for the service and no window.
-- **Linux:** `tests/chat/native`, the app's own pages against the service. They are run by hand, not in CI. Nothing like them runs on macOS, on Windows or on phones.
+- **Linux:** `tests/chat/native`, in CI: the app's own pages against the service. Nothing like them runs on macOS, on Windows or on phones.
 - **Machine:** `tests/chat/machine.spec.mjs`, the web app against a service on real hardware, by hand. The gateway is a stand-in there.
 
 Those of the gateway are in its own repository, at the revision that `Cargo.toml` names.
@@ -396,7 +385,7 @@ Those of the gateway are in its own repository, at the revision that `Cargo.toml
 | Who controls the database cannot read your chats | Records are sealed; what is in memory is given out only for what the request proves (§7) | `who_controls_the_database_reads_no_run_in_memory`, `no_content_reaches_the_logs_or_the_database` | Enforced |
 | Temporary chats are never saved | A run without `store` writes only its run row | `no_content_reaches_the_logs_or_the_database` | Enforced |
 | We do not store your sign-in key | It is held in memory, and cached only as a hash | `no_content_reaches_the_logs_or_the_database` | Enforced |
-| Deleting a chat removes its content, from backups after 7 days | One transaction removes the key, stops runs and hides the content, which is then removed; backup expiry is a database setting | `a_large_deletion_leaves_the_vault_usable_and_may_break_off`, `nothing_of_a_deleted_chat_can_be_followed`, `deleting_a_chat_stops_its_run_on_another_instance` | Not yet: backups |
+| Deleting a chat removes its content, from backups after 7 days | One transaction removes the key, stops runs and hides the content, which is then removed; backup expiry is a database setting | `a_large_deletion_leaves_the_vault_usable_and_may_break_off`, `nothing_of_a_deleted_chat_can_be_followed` | Not yet: backups |
 | The gateway is checked before anything is sent | §3, five checks, nothing sent otherwise | `nothing_is_sent_to_a_gateway_that_does_not_prove_itself`, `a_quote_that_no_hardware_signed_is_refused`, `a_gateway_with_a_new_key_proves_itself_again`, `only_releases_on_a_list_that_holds_are_accepted` | Not yet: a list signed by the real holders, real hardware |
 | A prompt goes only to a model whose releases are on a signed list | §3, the gateway's list | `only_a_model_that_the_gateway_holds_to_its_list_gets_a_prompt`, `nothing_is_sent_to_a_gateway_that_does_not_prove_itself` | Not yet: a listed gateway release |
 | Messages are encrypted on your device | The service takes only sealed requests; clients must seal | `a_sealed_request_is_served_once_and_nothing_is_served_unsealed`. Web: `the network sees neither the message nor the sign-in key`. Channel: `a_request_is_signed_in_inside_the_seal_of_a_verified_service` | Web proven. Not yet: the whole desktop app in CI, and on macOS and Windows at all; phones |
@@ -410,6 +399,6 @@ Those of the gateway are in its own repository, at the revision that `Cargo.toml
 | A new device needs your passkey or recovery code | Key wraps (§2) | `keys_rotate_as_a_whole` covers storage only. Web: `a chat is there again after a reload, and on a second device with the recovery code`, `without the code there are only new chats, and the old ones stay`, `a new recovery code takes the place of the old one`, `a passkey opens the chats on a device without the key`. Linux: the two of the row above, the second with a stand-in for the passkey | Web proven with the recovery code. Not yet: real passkeys on the §2 matrix; the Linux tests in CI, and macOS and Windows at all; phones |
 | A leaked sign-in key can neither read, change nor hide your chats, nor delete them while you use them | The access secret (§2) on every route but four; vaults do not affect each other | `a_sign_in_key_alone_reads_and_destroys_nothing`, `vaults_leave_each_other_alone`, `a_vault_is_deleted_without_its_key_only_if_nobody_uses_it` | Enforced |
 | A shared copy is encrypted on your device. The key is in the link, and the page does not send it to us | The client seals it (§2); the part after `#` never leaves the browser, and the page asks for the id alone. The user's own devices also keep the link's secret with us, sealed with the chat's key, to show the link again | Web: `a device that shares sends neither the link's secret nor a readable word of the copy`, `the page that opens a link sends the id alone`. Linux: `a chat made in the native app opens in another one with the recovery code, and no key leaves either`, for the link's secret alone | Web proven. Not yet: the Linux tests in CI, and macOS and Windows at all; a copy from the desktop app opened on the page; phones |
-| Turning off a link stops new opens | One transaction ends it; every read asks the database | `a_stranger_reads_a_copy_until_its_link_ends`, `a_link_ends_with_what_it_was_made_of` | Enforced |
+| Turning off a link stops new opens | One transaction ends it; every read asks the database | `a_stranger_reads_a_copy_until_its_link_ends`, `a_link_ends_for_good_with_the_bin_and_an_erasure`, `an_address_is_used_once` | Enforced |
 
 Of a shared chat we never say: "only the person you send it to", "verified chat", "anonymous", "deleted everywhere", "nobody else can read it", nor that we cannot read it: whoever gives us the link lets us.

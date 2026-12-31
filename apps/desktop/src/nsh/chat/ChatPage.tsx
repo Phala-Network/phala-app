@@ -1,7 +1,7 @@
 import { announce, cleanup, computed, effect, keyboardFrame, platform, safeAreaInsets, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
 import { Button, fetchIcons, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame } from "../ui";
 import { hasMenu } from "../ui/Layer";
-import { noticeAbove, noticeField } from "../ui/Notifications";
+import { noticeAbove, noticeField, Notifications } from "../ui/Notifications";
 import { AccountMenu, SignInSheet } from "./Account";
 import { announceReply } from "./announce-reply";
 import { type Account, type AccountStore, payerOf } from "./account-store";
@@ -53,7 +53,6 @@ export function ChatPage(props: {
   vault?: VaultStore;
   /** Says that everything shown is sample data, beside each encryption state. */
   sample?: string;
-  /** Prompts a new chat offers. */
   /** Shown at the top right. */
   corner?: JSX.Element;
   /** Whether the page is the one shown, where there are others. */
@@ -138,6 +137,8 @@ export function ChatPage(props: {
   effect(() => { if (around?.page()) navigation.menu.set(false); });
   cleanup(store.incoming?.(({ text, files }) => {
     endEditing();
+    // A chat in the bin has no message box.
+    if (selected().binnedUntil) store.engine.create();
     navigation.openChat();
     if (text) store.unsent.writeDraft((draft) => ({ ...draft, text: draft.text ? `${draft.text}\n\n${text}` : text }));
     void receive(store, { files: [...files], uris: [] });
@@ -244,8 +245,12 @@ export function ChatPage(props: {
     if (open) untracked(open);
   });
   const list = (top?: () => JSX.Element) => <>
-    <ConversationList store={store} top={top} toldFailed={unread()} wide={wide()} elsewhere={Boolean(around?.page())} places={around && (() => around.places(() => navigation.menu.set(false)))} onRename={rename} onMove={instead(moving.set)} onShare={instead(sharing.set)} onProject={instead((chosen) => project.set({ project: chosen }))}
-      onSearch={instead(() => searching.set(true))} onChosen={() => { if (!around?.page()) endEditing(); navigation.openChat(); }} />
+    <View class="min-h-0 flex-1">
+      <ConversationList store={store} top={top} toldFailed={unread()} wide={wide()} elsewhere={Boolean(around?.page())} places={around && (() => around.places(() => navigation.menu.set(false)))} onRename={rename} onMove={instead(moving.set)} onShare={instead(sharing.set)} onProject={instead((chosen) => project.set({ project: chosen }))}
+        onSearch={instead(() => searching.set(true))} onChosen={() => { if (!around?.page()) endEditing(); navigation.openChat(); }} />
+      {/* `top` is there in the sheet of a small screen alone. */}
+      <If when={top}><Notifications inSheet over /></If>
+    </View>
     {around?.foot()}
     <AccountMenu store={props.accounts} account={props.account} onSettings={instead(around?.onSettings ?? (() => settings.set(true)))} onSignOut={instead(signOut)}
       onShortcuts={hasKeyboard() ? instead(() => shortcuts.set(true)) : undefined} />
@@ -259,9 +264,11 @@ export function ChatPage(props: {
         <If when={wide() && written()}><Text class="max-w-40 shrink-0 truncate text-sm text-muted-foreground">{current().name}</Text><Icon source={icons.chevronRight} size={12} muted /></If>
       </>}</If>
       <Text role="header" accessibilityLevel={1} class="min-w-0 shrink truncate text-sm font-semibold text-foreground">{title()}</Text>
-      {isMobileApp && !wide() ? undefined : options()}
+      {optionsLast() ? undefined : options()}
     </View>
   );
+  /** On a phone they are at the end of the bar, where its apps have them. */
+  const optionsLast = () => (isMobileApp || isPhone) && !wide();
   const options = () => (
     <If when={written() && !selected().temporary && !selected().binnedUntil}>
       <ConversationMenu store={store} conversation={selected()} onRename={rename} onMove={moving.set} onShare={sharing.set} onFind={() => find?.()} />
@@ -273,7 +280,7 @@ export function ChatPage(props: {
     <If when={wide() && canShare(store, selected())}><Button variant="ghost" label={t("share.action")} icon={icons.link} onPress={() => sharing.set(selected())} /></If>
     <ChannelLock compact={!wide()} store={store} sample={props.sample} />
     <If when={!wide() && written()}><IconButton ghost label={t("page.newChat")} icon={icons.squarePen} onPress={create} /></If>
-    {isMobileApp && !wide() ? options() : undefined}
+    {optionsLast() ? options() : undefined}
     <If when={selected().temporary} else={
       <If when={!written()}>
         <IconButton ghost label={t("page.startTemporary")} icon={icons.messageCircleDashed} onPress={() => store.engine.create({ temporary: true })} />
@@ -294,8 +301,8 @@ export function ChatPage(props: {
   effect(() => { if (!atFoot()) noticeAbove.set(0); });
   const chat = () => (
     <View class="min-h-0 flex-1" style={{ paddingBottom: Math.max(keyboardFrame().height, insets().bottom) }}
-      onFileDragEnter={() => dropping.set(true)} onFileDragLeave={() => dropping.set(false)}
-      onFileDrop={({ files, uris }) => { dropping.set(false); if (!change()) void receive(store, { files: (files ?? []).flatMap(({ file }) => file ?? []), uris }); }}>
+      onFileDragEnter={() => dropping.set(!selected().binnedUntil)} onFileDragLeave={() => dropping.set(false)}
+      onFileDrop={({ files, uris }) => { dropping.set(false); if (!change() && !selected().binnedUntil) void receive(store, { files: (files ?? []).flatMap(({ file }) => file ?? []), uris }); }}>
       <Each of={[selected().id]}>
         {() => (
           <If when={written()} else={
@@ -321,7 +328,7 @@ export function ChatPage(props: {
               sayWish: (reply) => { endEditing(); wishing.set(reply); },
               resume: (reply) => { store.engine.resume(reply.id); backToMessage(); },
               switchVersion: (message, step) => { endEditing(); store.engine.switchVersion(message.id, step); },
-              quote: (passage) => field?.quote(passage),
+              quote: selected().binnedUntil ? undefined : (passage) => field?.quote(passage),
               remembered: (id) => store.settings().memories?.flatMap((kept) => kept.from === id ? kept.text : []) ?? [],
               openMemory: () => part.set("memory"),
               preview: opened.set,

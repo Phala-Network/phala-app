@@ -9,4 +9,7 @@
 **/target
 **/tests
 **/fixtures
+# Cargo reads every member of the workspace. This one is not built.
+!apps/desktop/tests/chat/Cargo.toml
+!apps/desktop/tests/chat/src
 !services/chat/migrations

@@ -1,6 +1,6 @@
 import { cleanup, computed, context, keyboardFrame, platform, safeArea, Scroll, type Signal, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import { Dialog as SystemSheet, Sheet as BottomSheet } from "nsh/base";
-import { Button, IconButton } from "./Button";
+import { IconButton } from "./Button";
 import { Dialog } from "./Dialog";
 import { icons } from "./icons";
 import { labels } from "./labels";
@@ -58,7 +58,8 @@ function Panel(props: { open: boolean; title: string; wide?: boolean; full?: boo
       <SystemSheet open={props.open} presentation={props.full ? "fullScreen" : "pageSheet"} detents={fills() || props.tall ? ["large"] : ["medium", "large"]} grabber={!props.full} accessibilityLabel={props.title} onOpenChange={onOpenChange}
         class={`flex-1 bg-popover ${SIDES} pb-[env(safe-area-inset-bottom)] ${props.full ? "pt-[env(safe-area-inset-top)]" : "pt-3"}`}>
         <Layer />
-        <View class="min-h-0 grow shrink">{props.children}</View>
+        {/* The system lets the keyboard cover the foot of a sheet. */}
+        <View class="min-h-0 grow shrink" style={{ paddingBottom: Math.max(0, keyboardFrame().height - safeArea().bottom) }}>{props.children}</View>
       </SystemSheet>
     );
   }
@@ -98,7 +99,7 @@ export function SheetFrame(props: FrameProps): JSX.Element {
     <View class="gap-1 border-b border-border px-4 md:px-5" classList={{ "py-3": !isLow(), "py-1": isLow() }}>
       <View class="flex-row items-center justify-between gap-2">
         {props.mark}
-        <Text role="header" class="min-w-0 flex-1 text-base font-medium text-foreground" style={{ numberOfLines: isCramped() ? 1 : undefined }}>{props.heading ?? props.title}</Text>
+        <Text role="header" class="min-w-0 flex-1 text-base font-semibold text-foreground" style={{ numberOfLines: isCramped() ? 1 : undefined }}>{props.heading ?? props.title}</Text>
         <View class="-mr-2 pointer-coarse:mr-[calc(-4px-var(--touch-over))] flex-row items-center gap-1 pointer-coarse:gap-0">{props.actions}<IconButton ref={focusClose} ghost size="sm" label={labels.close()} icon={icons.x} onPress={props.onClose} /></View>
       </View>
       <If when={isCramped() && keyboardFrame().height ? undefined : props.description}>
@@ -157,10 +158,9 @@ export function SheetContent(props: { children?: JSX.Element; footer?: JSX.Eleme
   </>;
 }
 
-export function Sheet(props: FrameProps & { /** A button that closes it, unless given. None with `null`, where everything takes effect at once. */ footer?: JSX.Element | null; /** Why its main button did not do it. */ problem?: string; place?: Place }): JSX.Element {
-  const footer = computed(() => { const own = props.footer; return own === undefined ? <Button label={labels.done()} onPress={props.onClose} /> : own; });
+export function Sheet(props: FrameProps & { /** What there is to do or to refuse. Where everything takes effect at once there is none: the head has the button that closes it. */ footer?: JSX.Element; /** Why its main button did not do it. */ problem?: string; place?: Place }): JSX.Element {
   return <SheetFrame open={props.open} title={props.title} description={props.description} mark={props.mark} tall={props.tall} onClose={props.onClose}>
-    <SheetContent place={props.place} problem={props.problem} footer={footer()}>
+    <SheetContent place={props.place} problem={props.problem} footer={props.footer}>
       {props.children}
     </SheetContent>
   </SheetFrame>;

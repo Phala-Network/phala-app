@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "account-login"
-version = "0.17.0"
+version = "0.0.0"
 dependencies = [
  "account-types",
  "httpdate",
@@ -24,7 +24,7 @@ dependencies = [
 
 [[package]]
 name = "account-types"
-version = "0.17.0"
+version = "0.0.0"
 dependencies = [
  "serde",
  "time",
@@ -33,7 +33,7 @@ dependencies = [
 
 [[package]]
 name = "aci-client"
-version = "0.17.0"
+version = "0.0.0"
 dependencies = [
  "aci-protocol 0.1.0 (git+https://github.com/Dstack-TEE/private-ai-gateway?rev=401472efcf1a779a29a129383a9fd3eee6c750c2)",
  "aci-verify",
@@ -894,7 +894,7 @@ dependencies = [
 
 [[package]]
 name = "chat-channel"
-version = "0.17.0"
+version = "0.0.0"
 dependencies = [
  "aci-client",
  "bhttp 0.9.0",
@@ -938,7 +938,7 @@ dependencies = [
 
 [[package]]
 name = "chat-records"
-version = "0.17.0"
+version = "0.0.0"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.4.4",
@@ -2259,7 +2259,7 @@ dependencies = [
 
 [[package]]
 name = "hardware-check"
-version = "0.17.0"
+version = "0.0.0"
 dependencies = [
  "anyhow",
  "dcap-qvl",
@@ -4602,7 +4602,7 @@ dependencies = [
 
 [[package]]
 name = "private-fs"
-version = "0.17.0"
+version = "0.0.0"
 dependencies = [
  "backon",
  "libc",
@@ -6170,7 +6170,7 @@ dependencies = [
 
 [[package]]
 name = "test-hardware"
-version = "0.17.0"
+version = "0.0.0"
 dependencies = [
  "aci-protocol 0.1.0 (git+https://github.com/Dstack-TEE/private-ai-gateway?rev=401472efcf1a779a29a129383a9fd3eee6c750c2)",
  "aws-lc-rs",

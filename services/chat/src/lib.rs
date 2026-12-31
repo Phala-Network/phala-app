@@ -2,7 +2,7 @@
 //! their chats as ciphertext. `SPEC.md` has the design, `openapi.yaml` the API.
 //!
 //! An instance starts only on hardware that can prove itself, and sends nothing
-//! to a gateway that did not. `examples/local.rs` runs it against stand-ins.
+//! to a gateway that did not.
 
 #[cfg(all(feature = "stand-ins", not(debug_assertions)))]
 compile_error!("`stand-ins` skips a check of the hardware: it is for tests only");
@@ -51,6 +51,7 @@ use sqlx::postgres::{PgConnectOptions, PgListener};
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
 use tokio::time::{MissedTickBehavior, interval, sleep};
+use uuid::Uuid;
 use zeroize::Zeroizing;
 
 pub use guest::GuestError;
@@ -108,7 +109,6 @@ pub struct Timing {
     pub save_every: Duration,
     /// How long a run waits for a blank computer.
     pub computer_within: Duration,
-    pub run_limit: Duration,
     /// How long a run's events stay after its end.
     pub log_kept: Duration,
     /// How long an instance that is asked to end lets its runs go on.
@@ -122,7 +122,6 @@ impl Default for Timing {
             renew_every: Duration::from_secs(8),
             save_every: Duration::from_secs(5),
             computer_within: Duration::from_secs(10),
-            run_limit: Duration::from_secs(30 * 60),
             log_kept: Duration::from_secs(10 * 60),
             // dstack's machine gives all containers together 90 s.
             stop_within: Duration::from_secs(75),
@@ -174,7 +173,7 @@ struct State {
     share_page: Option<HeaderValue>,
     readers: shares::Readers,
     /// Vaults that changed, on any instance.
-    changed: broadcast::Sender<store::Change>,
+    changed: broadcast::Sender<Uuid>,
     stage: Mutex<Stage>,
 }
 
@@ -322,16 +321,16 @@ async fn pass_on_changes(app: App, mut listener: PgListener) {
     loop {
         match listener.recv().await {
             Ok(note) => {
-                let change = store::Change::heard(note.payload());
-                let mut held = app.registry.held();
-                held.retain(|(vault, _)| change.is_of(*vault));
-                // Nobody may be waiting.
-                let _ = app.changed.send(change);
-                if !held.is_empty() {
-                    let app = app.clone();
-                    // A failure is logged where it happens. The next
-                    // renewal of the leases looks again.
-                    tokio::spawn(async move { runs::drop_deleted(&app, &held).await });
+                if let Ok(vault) = note.payload().parse() {
+                    // Nobody may be waiting.
+                    let _ = app.changed.send(vault);
+                    let held = app.registry.held_by(vault);
+                    if !held.is_empty() {
+                        let app = app.clone();
+                        // A failure is logged where it happens. The next
+                        // renewal of the leases looks again.
+                        tokio::spawn(async move { runs::drop_deleted(&app, &held).await });
+                    }
                 }
             }
             // The listener connects again by itself. Who waits looks again soon.

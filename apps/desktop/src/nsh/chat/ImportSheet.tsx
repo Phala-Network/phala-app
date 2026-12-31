@@ -6,7 +6,7 @@ import { notify } from "../ui/Notifications";
 import { type ImportedChats, originOf } from "./engine/import";
 import { MAX_MEMORIES } from "./engine/memory";
 import type { Conversation, WholeProject } from "./engine/types";
-import { t } from "./i18n";
+import { countText, t } from "./i18n";
 import { readExportFile } from "./import-file";
 import { SettingRow } from "./SettingRow";
 import { SettingsState } from "./SettingsSheet";
@@ -75,7 +75,7 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
     const { imported, refused, whole } = await store.importChats(fresh, projects.map((project) =>
       instructed.includes(project) && !withProjects().has(project.id) ? { ...project, instructions: "" } : project));
     notify([
-      ...fresh.length ? [whole ? t("import.done", { count: imported }) : t("import.part", { count: imported, all: fresh.length })] : [],
+      ...fresh.length ? [whole ? countText("import.done", imported) : t("import.part", { count: imported, all: fresh.length })] : [],
       ...settings ? [t("import.settingsDone")] : [],
       ...refused.map(({ title, kind }) => t(kind === "tooLarge" ? "import.leftOutLarge" : "import.leftOut", { title })),
     ].join("\n"), whole && !refused.length ? "success" : "neutral");
@@ -119,7 +119,7 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
                 </If>
                 <If when={unknown().length}>
                   <SettingRow title={t("memory.title")} last={!chats().instructed.length}
-                    description={paragraphs(newMemories().length < unknown().length ? t("import.memoriesFull", { count: newMemories().length, all: unknown().length }) : t("import.memories", { count: unknown().length }), ...newMemories().map(({ text }) => text))}>
+                    description={paragraphs(newMemories().length < unknown().length ? t("import.memoriesFull", { count: newMemories().length, all: unknown().length }) : countText("import.memories", unknown().length), ...newMemories().map(({ text }) => text))}>
                     <Switch label={t("memory.title")} disabled={!settingsKnown() || !newMemories().length} checked={takesMemories()} onToggle={withMemories.set} />
                   </SettingRow>
                 </If>
@@ -154,16 +154,16 @@ function Preview(props: { found: Found; days?: number; children?: JSX.Element })
   const { found } = props;
   const { fresh } = found;
   const lines = () => [
-    found.chats.length > fresh.length ? t("import.here", { count: found.chats.length - fresh.length }) : undefined,
-    found.files ? t("import.files", { count: found.files }) : undefined,
-    found.documents ? t("import.documents", { count: found.documents }) : undefined,
-    found.unreadable ? t("import.unreadable", { count: found.unreadable }) : undefined,
+    found.chats.length > fresh.length ? countText("import.here", found.chats.length - fresh.length) : undefined,
+    found.files ? countText("import.files", found.files) : undefined,
+    found.documents ? countText("import.documents", found.documents) : undefined,
+    found.unreadable ? countText("import.unreadable", found.unreadable) : undefined,
     fresh.length && props.days ? t("import.deleted", { count: props.days }) : undefined,
   ].filter((line) => line !== undefined);
   return (
     <View class="gap-4">
       <Text role="status" class="text-sm font-medium text-foreground">
-        {t("import.found", { source: found.source, count: fresh.length })}
+        {countText("import.found", fresh.length, { source: found.source })}
       </Text>
       <If when={lines().length}>
         <View class="gap-1"><Each of={lines()}>{(line) => <Muted text={line()} />}</Each></View>
@@ -178,7 +178,7 @@ function Preview(props: { found: Found; days?: number; children?: JSX.Element })
               </View>
             )}
           </Each>
-          <If when={fresh.length > SHOWN}><View class="pt-2"><Muted text={t("import.more", { count: fresh.length - SHOWN })} /></View></If>
+          <If when={fresh.length > SHOWN}><View class="pt-2"><Muted text={countText("import.more", fresh.length - SHOWN)} /></View></If>
         </View>
       </If>
       {props.children}

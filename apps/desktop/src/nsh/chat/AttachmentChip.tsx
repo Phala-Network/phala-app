@@ -2,7 +2,7 @@ import { computed, Text, View, windowSize } from "nsh";
 import { Hint, Icon, IconButton, icons, LIT_QUIET, pressRow, PressTarget } from "../ui";
 import { formatBytes } from "./attachments";
 import type { Attachment, FilePart } from "./engine/types";
-import { t } from "./i18n";
+import { countText, t } from "./i18n";
 import { canShow } from "./image-metadata";
 import { Picture } from "./Picture";
 import type { Reading } from "./unsent";
@@ -14,7 +14,7 @@ export function extentOf(file: FilePart): string {
   const { extent, size } = file;
   if (!extent) return formatBytes(size);
   const { unit, read, of } = extent;
-  return incomplete(file) ? t(`extent.${unit}.first`, { read, of }) : unit === "percent" ? formatBytes(size) : t(`extent.${unit}`, { count: of });
+  return incomplete(file) ? t(`extent.${unit}.first`, { read, of }) : unit === "percent" ? formatBytes(size) : countText(`extent.${unit}`, of);
 }
 
 /** Files are wide in the composer of a narrow window, so that the next one is always cut: the row scrolls. */
@@ -46,9 +46,9 @@ export function AttachmentChip(props: { attachment: Attachment; onOpen?: () => v
       <View>
         <Picture source={props.attachment.type === "image" ? props.attachment.dataUrl : ""} name={props.attachment.name} small={Boolean(props.onRemove)} onOpen={props.onOpen} />
         <If when={props.onRemove}>{(remove) => (
-          // Small to the eye, so that the picture is seen, and with room for a finger.
+          // Small to the eye, so that the picture is seen. For a finger it reaches over the edge, not to the middle, which opens the picture.
           <PressTarget accessibilityLabel={t("attach.remove", { name: props.attachment.name })} tooltip={<Hint label={t("attach.remove", { name: props.attachment.name })} />} onPress={() => remove()()}
-            class="group absolute right-1 top-1 pointer-coarse:right-0 pointer-coarse:top-0 pointer-coarse:size-(--touch) items-end rounded-full pointer-coarse:p-1">
+            class="group absolute right-1 top-1 pointer-coarse:-right-2 pointer-coarse:-top-2 rounded-full pointer-coarse:p-3 pointer-coarse:pb-0 pointer-coarse:pl-0">
             <View class="size-6 items-center justify-center rounded-full border border-border bg-card group-hover:bg-accent group-active:bg-accent-active"><Icon source={icons.x} size={12} /></View>
           </PressTarget>
         )}</If>

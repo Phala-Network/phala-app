@@ -4,7 +4,7 @@
 import { host, Image, mount, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Window } from "nsh/desktop";
 import { Head } from "nsh/web";
-import { applyPlatform, Button, Icon, icons } from "../../../ui";
+import { applyPlatform, Button, Icon, icons, type IconSource } from "../../../ui";
 import { choose } from "../../../ui/alert";
 import { Choices } from "../../../ui/Choices";
 import { Notifications } from "../../../ui/Notifications";
@@ -14,6 +14,7 @@ import { workerColors } from "../../code-colors-web";
 import { t } from "../../i18n";
 import { askBeforeOpening, openNow } from "../../open-link";
 import { PictureSheet } from "../../Picture";
+import { Step } from "../../StartPage";
 import type { SharedChat } from "../copy";
 import { SharedChatView } from "../SharedChatView";
 import { type Reading, readLink, textOfTrouble, type Trouble } from "./read";
@@ -94,18 +95,20 @@ function Top(props: { children?: JSX.Element }) {
   );
 }
 
+const ICONS: Readonly<Record<Trouble, IconSource>> = { incomplete: icons.link, gone: icons.link, damaged: icons.triangleAlert, newer: icons.rotateCw, busy: icons.link, unreachable: icons.wifiOff };
+
 function Without(props: { trouble?: Trouble; onRetry: () => void }) {
   return (
-    <Scroll class="flex-1" contentClass="min-h-full items-center justify-center gap-5 px-4 pb-24 pt-6">
+    <Scroll class="flex-1" contentClass="min-h-full items-center justify-center px-4 pb-24 pt-6">
       <If when={props.trouble} else={<Text role="status" class="text-center text-sm leading-5 text-muted-foreground">{t("share.page.opening")}</Text>}>
         {(trouble) => (
-          <View role="alert" class="max-w-md items-center gap-2">
-            <Text role="header" accessibilityLevel={1} class="text-pretty text-center text-2xl font-semibold text-foreground">{t(textOfTrouble(trouble()).title)}</Text>
-            <Text class="text-pretty text-center text-base leading-6 text-muted-foreground">{t(textOfTrouble(trouble()).about)}</Text>
+          <View class="w-full max-w-sm">
+            <Step icon={ICONS[trouble()]} title={t(textOfTrouble(trouble()).title)} text={t(textOfTrouble(trouble()).about)}>
+              <If when={trouble() === "unreachable" || trouble() === "busy"}><Button wide size="md" variant="primary" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={props.onRetry} /></If>
+            </Step>
           </View>
         )}
       </If>
-      <If when={props.trouble === "unreachable" || props.trouble === "busy"}><Button label={t("common.tryAgain")} icon={icons.rotateCw} onPress={props.onRetry} /></If>
     </Scroll>
   );
 }

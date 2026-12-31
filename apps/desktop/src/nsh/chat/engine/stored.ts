@@ -44,6 +44,8 @@ export interface StoredComputer {
   uploads?: readonly { blob: string; name: string }[];
   /** The last save. */
   files?: { size: number; savedAt: number };
+  /** Blobs of a save that is under way or broke off. */
+  pending?: readonly string[];
 }
 
 export const isComputer = (stored: Entry): stored is StoredComputer => "kind" in stored && stored.kind === "computer";

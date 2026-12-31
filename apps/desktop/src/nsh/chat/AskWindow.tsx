@@ -1,5 +1,5 @@
 // A small window that takes a question from anywhere on the desktop and shows the answer, in a chat of its own.
-import { cleanup, computed, effect, type JSX, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, type InputRef, type JSX, Scroll, signal, Text, untracked, View } from "nsh";
 import { currentWindow, GlobalShortcut, type MenuItem, Window } from "nsh/desktop";
 import { Button, IconButton, icons, WRITING } from "../ui";
 import { announceReply } from "./announce-reply";
@@ -87,6 +87,7 @@ function Ask(props: Page & { show: () => void }) {
   const asked = () => { const last = messages().at(-2); return last && textOf(last); };
   const writing = () => reply()?.status === "streaming";
   const unfolded = createUnfolded();
+  let field: InputRef | undefined;
   const refused = signal<"ask.notSent" | "dictation.empty" | "dictation.unproven" | "dictation.full" | undefined>(undefined);
   const open = signal(true);
   cleanup(() => open.set(false));
@@ -97,6 +98,8 @@ function Ask(props: Page & { show: () => void }) {
     refused.set(id ? undefined : "ask.notSent");
     if (!id) return;
     question.set("");
+    // As in the list of what is remembered: the word an input method is composing would stay in the field.
+    field?.commitComposition();
     chat.set(id);
   };
   const dictation = () => store.dictations.of((field) => field === FIELD);
@@ -132,7 +135,7 @@ function Ask(props: Page & { show: () => void }) {
       <If when={!dictation()} else={<View class="min-h-[42px] justify-center"><DictationBar dictation={dictation()!} sends={!writing()} /></View>}>
       <View class="flex-row items-end gap-1">
         <View class="min-w-0 flex-1">
-          <MessageInput autoFocus label={t(conversation() ? "ask.more" : "ask.title")} value={question()} onChange={(text) => { question.set(text); refused.set(undefined); }} onSubmit={send} />
+          <MessageInput ref={(input) => { field = input; }} autoFocus label={t(conversation() ? "ask.more" : "ask.title")} value={question()} onChange={(text) => { question.set(text); refused.set(undefined); }} onSubmit={send} />
         </View>
         <DictateButton dictations={store.dictations} onPress={dictate} />
         <If when={writing()} else={<IconButton primary label={t("composer.send")} icon={icons.arrowUp} disabled={!question().trim()} onPress={send} />}>

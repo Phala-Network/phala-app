@@ -21,12 +21,10 @@ use axum::routing::{get, post};
 use axum::{Json, Router, extract::DefaultBodyLimit};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
-use tokio_rustls::{TlsAcceptor, server::TlsStream};
 
-use super::machine::Machine;
-use super::now;
+use super::{Port, guest, machine, now};
 
 /// How its proof is not that of a good computer.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -68,26 +66,6 @@ pub struct Computer {
     runtime: Arc<Mutex<Option<Runtime>>>,
 }
 
-struct Port(TcpListener, TlsAcceptor);
-
-impl axum::serve::Listener for Port {
-    type Io = TlsStream<TcpStream>;
-    type Addr = SocketAddr;
-
-    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        loop {
-            let (stream, address) = self.0.accept().await.unwrap();
-            if let Ok(stream) = self.1.accept(stream).await {
-                return (stream, address);
-            }
-        }
-    }
-
-    fn local_addr(&self) -> io::Result<SocketAddr> {
-        self.0.local_addr()
-    }
-}
-
 type Lines = futures_util::stream::BoxStream<'static, Result<Bytes, io::Error>>;
 
 impl Computer {
@@ -119,13 +97,15 @@ impl Computer {
             .layer(DefaultBodyLimit::disable())
             .layer(middleware::from_fn_with_state(computer.clone(), hear))
             .with_state(computer.clone());
-        runtime.spawn(async move { axum::serve(Port(listener, tls), router).await });
+        runtime
+            .spawn(async move { axum::serve(Port(listener, move || tls.clone()), router).await });
         *computer.runtime.lock().unwrap() = Some(runtime);
         computer
     }
 
     pub fn measurements() -> Vec<u8> {
-        let measured = Machine::running("computer").computer_measurements();
+        let mut measured = machine("computer").measurements(None);
+        measured["schema"] = "computer-measurements/v1".into();
         measured.to_string().into()
     }
 
@@ -151,10 +131,11 @@ impl Computer {
     }
 
     fn proof(&self, owner: &[u8], nonce: &str) -> Value {
-        let mut machine = Machine::running(match self.fault {
+        let program = match self.fault {
             Fault::OtherRelease => "other",
             _ => "computer",
-        });
+        };
+        let mut machine = machine(program);
         let mut names = vec![owner.to_vec()];
         match self.fault {
             Fault::NoOwner => names.clear(),
@@ -165,9 +146,6 @@ impl Computer {
         }
         for name in names {
             machine.extend("sandbox-owner", &name);
-        }
-        if self.fault == Fault::EditedLog {
-            machine = machine.with_edited_log();
         }
         let old = "00".repeat(32);
         let nonce = if self.fault == Fault::OldNonce {
@@ -188,11 +166,16 @@ impl Computer {
         });
         let digest = workload_keyset_digest(&keyset).unwrap();
         let statement = attestation_statement(&digest, Some(nonce)).unwrap();
-        let attestation = machine.attestation(report_data_slot(report_data(&statement)));
+        let data = report_data_slot(report_data(&statement));
+        let mut quoted = machine.clone();
+        if self.fault == Fault::EditedLog {
+            quoted.extend("other", owner);
+        }
+        let attestation = guest::attestation(&machine, quoted.quote(data), data);
         json!({
             "keyset": keyset,
             "attestation": hex::encode(attestation),
-            "app_compose": machine.compose(),
+            "app_compose": program,
         })
     }
 }
@@ -259,10 +242,6 @@ async fn command(State(computer): State<Computer>, Json(asked): Json<Value>) -> 
         let rest = words.next().unwrap_or_default().to_owned();
         let mut code = 0;
         match word {
-            "ls" => {
-                let count = computer.inside.lock().unwrap().files.len();
-                yield output(&format!("{count}\n"));
-            }
             "say" => yield output(&command[4..]),
             "put" => {
                 computer.inside.lock().unwrap().files.insert(first.into(), rest.into());

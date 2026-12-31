@@ -7,7 +7,6 @@ import { titleBar } from "nsh/desktop";
 import phala from "../assets/service-phala.svg";
 import { Button, IconButton, icons, isMobileApp, isTiny } from "../ui";
 import { Layer } from "../ui/Layer";
-import { Notifications } from "../ui/Notifications";
 import { windowMaterial } from "../ui/platform";
 import { UnreadDot } from "./ConversationList";
 import { t } from "./i18n";
@@ -57,7 +56,7 @@ export function BarTitle(props: { text: string }) {
 }
 
 /** Something needs the user. The label beside it says so in words. */
-export const AttentionDot = (props: { class?: string }) => <View accessibilityElementsHidden class={`size-2 rounded-full bg-warning ${props.class ?? ""}`} />;
+const AttentionDot = (props: { class?: string }) => <View accessibilityElementsHidden class={`size-2 rounded-full bg-warning ${props.class ?? ""}`} />;
 
 /** Above a sidebar: whose app this is, after the buttons of the window, and what puts the sidebar away. */
 export function SidebarTop(props: { children?: JSX.Element }) {
@@ -149,7 +148,6 @@ export function ChatLayout(props: {
           popupClass="w-80 max-w-[85%] bg-background" backdropClass="bg-neutral-950/40">
           <View class="min-h-0 flex-1" style={{ paddingTop: insets().top, paddingBottom: insets().bottom }}>
             <Layer menu />
-            <Notifications inSheet />
             {props.list(() => <SidebarTop />)}
           </View>
         </Sheet>

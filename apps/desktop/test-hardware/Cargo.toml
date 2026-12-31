@@ -1,6 +1,6 @@
 [package]
 name = "test-hardware"
-version.workspace = true
+version = "0.0.0"
 description = "Machines for tests: recorded TDX evidence, signed again under a root certificate made for the test"
 license = "Apache-2.0"
 edition = "2024"

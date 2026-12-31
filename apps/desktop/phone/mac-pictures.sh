@@ -15,15 +15,6 @@ trap 'kill $app' EXIT
 # The first start builds its native module.
 until grep -q "Built AppWithChat" "$log"; do kill -0 $app; sleep 5; done
 
-# The owner, layer and size of every window there is.
-windows() {
-  swift - <<'SWIFT'
-import CoreGraphics
-for window in CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as! [[String: Any]] {
-  print(window["kCGWindowOwnerName"] ?? "", window["kCGWindowLayer"] ?? "", window["kCGWindowIsOnscreen"] ?? "hidden", window["kCGWindowBounds"] ?? "")
-}
-SWIFT
-}
 # The app's window, once there is one.
 window() {
   swift - <<'SWIFT'
@@ -43,14 +34,7 @@ until id=$(window); [ -n "$id" ] || [ $tries = 0 ]; do
   sleep 10
 done
 if [ -z "$id" ]; then
-  echo "no window of the app; all windows:"
-  windows
   screencapture -x "$shots/no-window.png"
-  # What the app waits for.
-  ps -axo pid,ppid,etime,comm | grep -iE "phala|nsh" || true
-  for process in $(pgrep -if "phala|nsh"); do
-    sample "$process" 1 -file "$shots/process-$process.txt" > /dev/null 2>&1 || true
-  done
   exit 1
 fi
 

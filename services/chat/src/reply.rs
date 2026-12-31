@@ -34,6 +34,7 @@ pub const ENTRY: usize = size_of::<String>() + size_of::<Value>() + 16;
 const EVENTS_KEPT: usize = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(rename_all = "snake_case")]
 pub enum EndState {
     Done,
@@ -59,6 +60,7 @@ impl From<ErrorKind> for ReplyError {
 
 /// What a search found.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(rename_all = "snake_case")]
 pub enum Found {
     Sources(Vec<Source>),
@@ -66,6 +68,7 @@ pub enum Found {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 pub struct Source {
     pub n: usize,
     pub url: String,
@@ -75,6 +78,7 @@ pub struct Source {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(rename_all = "snake_case")]
 pub enum SearchError {
     /// The person's searches of today are used up.
@@ -98,6 +102,7 @@ pub enum Killed {
 
 /// Why a step on the computer failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub enum ToolError {
     /// The model's call was not understood.
@@ -125,6 +130,7 @@ pub enum ToolError {
 
 /// A file from the computer, sealed as a blob of the chat.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 pub struct GivenFile {
     pub blob: Uuid,
     pub name: String,
@@ -133,6 +139,7 @@ pub struct GivenFile {
 
 /// How a step on the computer went.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 pub struct ToolResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit: Option<i32>,
@@ -148,6 +155,7 @@ pub struct ToolResult {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     Snapshot {
@@ -163,7 +171,7 @@ pub enum Event {
     /// The model asked for this search, and its call is over.
     Search {
         query: String,
-        #[serde(skip_serializing_if = "is_false")]
+        #[serde(default, skip_serializing_if = "is_false")]
         shortened: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         usage: Option<Usage>,
@@ -179,7 +187,7 @@ pub enum Event {
         name: String,
         input: Value,
         /// The reply has less than the whole input.
-        #[serde(skip_serializing_if = "is_false")]
+        #[serde(default, skip_serializing_if = "is_false")]
         shortened: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         usage: Option<Usage>,
@@ -220,6 +228,7 @@ pub enum Event {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
 pub struct RunEvent {
     pub cursor: usize,
     /// Unix milliseconds.
@@ -864,86 +873,11 @@ mod tests {
         assert_eq!((log.room, log.weight), before);
     }
 
-    /// Reads an event of the fixtures; the service itself never needs to.
-    fn event(value: &Value) -> Event {
-        let text = |name: &str| value[name].as_str().unwrap().to_owned();
-        let usage = |value: &Value| serde_json::from_value(value["usage"].clone()).ok();
-        match value["type"].as_str().unwrap() {
-            "search" => Event::Search {
-                query: text("query"),
-                shortened: value["shortened"] == true,
-                usage: usage(value),
-            },
-            "sources" => Event::Sources {
-                found: match value["sources"].as_array() {
-                    Some(sources) => Found::Sources(
-                        sources
-                            .iter()
-                            .map(|source| Source {
-                                n: source["n"].as_u64().unwrap() as usize,
-                                url: source["url"].as_str().unwrap().into(),
-                                title: source["title"].as_str().unwrap().into(),
-                                published: source["published"].as_str().map(str::to_owned),
-                            })
-                            .collect(),
-                    ),
-                    None => Found::Error(SearchError::Unreachable),
-                },
-            },
-            "tool" => Event::Tool {
-                call_id: text("call_id"),
-                name: text("name"),
-                input: value["input"].clone(),
-                shortened: value["shortened"] == true,
-                usage: usage(value),
-            },
-            "tool_output" => Event::ToolOutput { text: text("text") },
-            "tool_result" => Event::ToolResult {
-                result: ToolResult {
-                    exit: value["exit"].as_i64().map(|code| code as i32),
-                    killed: serde_json::from_value(value["killed"].clone()).ok(),
-                    length: value["length"].as_u64().map(|length| length as usize),
-                    file: value["file"].is_object().then(|| GivenFile {
-                        blob: value["file"]["blob"].as_str().unwrap().parse().unwrap(),
-                        name: value["file"]["name"].as_str().unwrap().into(),
-                        size: value["file"]["size"].as_u64().unwrap() as usize,
-                    }),
-                    error: value["error"].as_str().map(|error| match error {
-                        "refused" => ToolError::Refused,
-                        "lost" => ToolError::Lost,
-                        other => panic!("no fixture has the error {other}"),
-                    }),
-                },
-            },
-            "unsaved" => Event::Unsaved {
-                reason: ErrorKind::from_name(text("reason")),
-            },
-            "text" => Event::Text { text: text("text") },
-            "reasoning" => Event::Reasoning { text: text("text") },
-            "finish" => Event::Finish {
-                truncated: value["truncated"].as_bool().unwrap(),
-                reason: value["reason"].as_str().map(str::to_owned),
-            },
-            "receipt" => Event::Receipt {
-                receipt: value["receipt"].clone(),
-            },
-            "title" => Event::Title {
-                title: text("title"),
-            },
-            "end" => Event::End {
-                state: match value["state"].as_str().unwrap() {
-                    "done" => EndState::Done,
-                    "stopped" => EndState::Stopped,
-                    "failed" => EndState::Failed,
-                    other => panic!("no fixture ends as {other}"),
-                },
-                error: value["error"]["kind"]
-                    .as_str()
-                    .map(|kind| ErrorKind::from_name(kind.into()).into()),
-                revision: value["revision"].as_i64(),
-                usage: usage(value),
-            },
-            other => panic!("unknown event {other}"),
+    impl<'de> Deserialize<'de> for ReplyError {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            let error = Value::deserialize(deserializer)?;
+            let kind = error["kind"].as_str().unwrap().to_owned();
+            Ok(ErrorKind::from_name(kind).into())
         }
     }
 
@@ -975,8 +909,7 @@ mod tests {
                     .unwrap();
             }
             for item in run["events"].as_array().unwrap() {
-                let at = item["at"].as_i64().unwrap();
-                let event = event(&item["event"]);
+                let RunEvent { at, event, .. } = serde_json::from_value(item.clone()).unwrap();
                 if let Event::Search {
                     usage: Some(usage), ..
                 }

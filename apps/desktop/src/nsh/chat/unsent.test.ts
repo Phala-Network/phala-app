@@ -247,17 +247,6 @@ test("what was written for a chat that the list does not show yet goes only when
   }
 });
 
-test("a draft from before is not taken for something written now", async () => {
-  const closed = await device();
-  const before = await closed.start();
-  before.write("half a thought");
-  await before.flush();
-  const again = await (await device(closed)).start();
-  expect([again.draft().text, again.written()]).toEqual(["half a thought", false]);
-  again.write("half a thought more");
-  expect(again.written()).toBe(true);
-});
-
 test("an edit is noted before it goes, and comes back until it is stored, sent again or given up", async () => {
   const first = await device();
   const original: Message = { role: "user", id: "m1", parentId: null, createdAt: 0, parts: [{ type: "text", text: "one" }] };

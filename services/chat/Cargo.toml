@@ -1,3 +1,7 @@
+# With the stand-ins of the browser run, for one lock file. The service ships none of them.
+[workspace]
+members = ["../../apps/desktop/tests/chat"]
+
 [package]
 name = "phala-chat-service"
 version = "0.1.0"
@@ -11,8 +15,8 @@ publish = false
 name = "chat_service"
 
 [features]
-# For the tests and the local example alone: a gateway whose quote no hardware
-# signed. Cannot be built without debug assertions.
+# For the tests alone: a gateway whose quote no hardware signed.
+# Cannot be built without debug assertions.
 stand-ins = []
 
 [dependencies]
@@ -66,6 +70,7 @@ phala-chat-service = { path = ".", features = ["stand-ins"] }
 ed25519-dalek = "3"
 jiff = { version = "1", default-features = false, features = ["std"] }
 sigstore-tuf = { version = "0.18", default-features = false, features = ["aws-lc-rs"] }
+test-hardware = { path = "../../apps/desktop/test-hardware" }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 bhttp = "0.8"

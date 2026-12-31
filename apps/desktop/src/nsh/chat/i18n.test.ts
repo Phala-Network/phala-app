@@ -20,10 +20,10 @@ test("every Chinese reads Chinese, and any other language English", () => {
 });
 
 test("counts and sentences follow the language", () => {
-  const texts = () => [countText("list.unreadable", 1), countText("list.unreadable", 2048), t("bin.count", { count: 2048 }), sentences(t("bin.emptyAbout"), undefined, t("erase.temporary"))];
+  const texts = () => [countText("list.unreadable", 1), countText("list.unreadable", 2048), countText("webSearch.done", 2048, { query: "tides" }), sentences(t("bin.emptyAbout"), undefined, t("erase.temporary"))];
   setLocale("en");
   expect(texts()).toEqual([
-    "1 chat was saved by another version of this app and cannot be shown.", "2,048 chats were saved by another version of this app and cannot be shown.", "Chats that can be restored: 2,048",
+    "1 chat was saved by another version of this app and cannot be shown.", "2,048 chats were saved by another version of this app and cannot be shown.", "Searched for “tides” · 2,048 sources",
     "Every chat in the bin is deleted for good. It is deleted at once. This cannot be undone.",
   ]);
   setLocale("zh-CN");

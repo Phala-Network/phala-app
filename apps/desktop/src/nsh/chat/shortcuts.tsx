@@ -1,11 +1,11 @@
 // Keyboard shortcuts.
 import { cleanup, effect, keymap, platform, signal, Text, untracked, View } from "nsh";
 import type { MenuItem } from "nsh/desktop";
-import { Sheet } from "../ui";
+import { Section, Sheet } from "../ui";
 import { t, type TextKey } from "./i18n";
 import { enterSends } from "./preferences";
 
-export interface Commands {
+interface Commands {
   search: () => void;
   /** Finds text in the open chat. */
   find: () => void;
@@ -72,37 +72,51 @@ export const hasKeyboard = () => platform.desktop;
 /** For who has Enter add a line. */
 export const SEND_KEYS = "mod+enter";
 
-const ROWS: readonly { keys: string; text: TextKey }[] = [
-  { keys: "escape", text: "keys.stop" },
-  { keys: KEYS.focusMessage, text: "keys.focus" },
-  { keys: EDIT_LAST_KEYS, text: "keys.editLast" },
-  { keys: REGENERATE_KEYS, text: "keys.regenerate" },
-  { keys: KEYS.copyReply, text: "keys.copyReply" },
-  { keys: QUOTE_KEYS, text: "keys.quote" },
-  { keys: KEYS.create, text: "page.newChat" },
-  { keys: KEYS.search, text: "list.search" },
-  { keys: "right", text: "keys.chatMenu" },
-  { keys: KEYS.find, text: "find.title" },
-  { keys: KEYS.sidebar, text: "keys.sidebar" },
-  { keys: KEYS.settings, text: "common.settings" },
-  { keys: KEYS.shortcuts, text: "keys.title" },
+interface Row {
+  keys: string;
+  text: TextKey;
+}
+
+const GROUPS: readonly { title: TextKey; rows: () => readonly Row[] }[] = [
+  { title: "keys.group.message", rows: () => [
+    { keys: enterSends() ? "enter" : SEND_KEYS, text: "keys.send" },
+    { keys: enterSends() ? "shift+enter" : "enter", text: "keys.newLine" },
+    { keys: "escape", text: "keys.stop" },
+    { keys: KEYS.focusMessage, text: "keys.focus" },
+    { keys: EDIT_LAST_KEYS, text: "keys.editLast" },
+    { keys: REGENERATE_KEYS, text: "keys.regenerate" },
+    { keys: KEYS.copyReply, text: "keys.copyReply" },
+    { keys: QUOTE_KEYS, text: "keys.quote" },
+  ] },
+  { title: "keys.group.chats", rows: () => [
+    { keys: KEYS.create, text: "page.newChat" },
+    { keys: KEYS.search, text: "list.search" },
+    { keys: KEYS.find, text: "find.title" },
+    { keys: "right", text: "keys.chatMenu" },
+  ] },
+  { title: "keys.group.app", rows: () => [
+    { keys: KEYS.sidebar, text: "page.sidebar" },
+    { keys: KEYS.settings, text: "common.settings" },
+    { keys: KEYS.shortcuts, text: "keys.title" },
+  ] },
 ];
 
 export function ShortcutsSheet(props: { onClose: () => void }) {
-  const rows = () => [
-    { keys: enterSends() ? "enter" : SEND_KEYS, text: "keys.send" as const },
-    { keys: enterSends() ? "shift+enter" : "enter", text: "keys.newLine" as const },
-    ...ROWS,
-  ];
   return (
     <Sheet open title={t("keys.title")} onClose={props.onClose}>
-      <View>
-        <Each of={rows()} key={({ keys }) => keys}>
-          {(row, index) => (
-            <View class="min-h-11 flex-row items-center gap-3 py-2" classList={{ "border-b border-border": index() < rows().length - 1 }}>
-              <Text class="min-w-0 flex-1 text-sm text-foreground">{t(row().text)}</Text>
-              <Text class="rounded-md border border-border bg-muted px-2 py-0.5 text-xs font-medium text-foreground">{keymap.label(row().keys)}</Text>
-            </View>
+      <View class="gap-6">
+        <Each of={GROUPS}>
+          {(group) => (
+            <Section title={t(group().title)}>
+              <Each of={group().rows()} key={({ keys }) => keys}>
+                {(row, index) => (
+                  <View class="min-h-11 flex-row items-center gap-3 py-2" classList={{ "border-b border-border": index() < group().rows().length - 1 }}>
+                    <Text class="min-w-0 flex-1 text-sm text-foreground">{t(row().text)}</Text>
+                    <Text class="rounded-md border border-border bg-muted px-2 py-0.5 text-xs font-medium text-foreground">{keymap.label(row().keys)}</Text>
+                  </View>
+                )}
+              </Each>
+            </Section>
           )}
         </Each>
       </View>

@@ -175,6 +175,10 @@ impl SignIn {
         })
     }
 
+    fn user(&self) -> (&'static str, &Arc<str>) {
+        (self.issuer, &self.subject)
+    }
+
     fn issuer<'a>(app: &'a App, headers: &HeaderMap) -> Option<&'a Issuer> {
         let name = headers.get("x-issuer")?.to_str().ok()?;
         app.issuers.iter().find(|issuer| issuer.name() == name)
@@ -241,7 +245,7 @@ impl FromRequestParts<App> for Member {
         // counts for itself.
         let allowance = sign_in.allowance(parts, app, Some(&secret));
         let turn = Some(allowance.turn().await?);
-        let (issuer, subject) = (sign_in.issuer, &sign_in.subject);
+        let (issuer, subject) = sign_in.user();
         let requests = &app.database.requests;
         let vault = store::unlock(requests, issuer, subject, &secret).await?;
         store::note_use(requests, &vault).await?;
@@ -347,9 +351,7 @@ async fn vaults(
     caller: Caller,
     Asked(query): Asked<VaultsQuery>,
 ) -> Result<Json<Value>> {
-    let SignIn {
-        issuer, subject, ..
-    } = &caller.sign_in;
+    let (issuer, subject) = caller.sign_in.user();
     let requests = &app.database.requests;
     let (vaults, more) = store::vaults(requests, issuer, subject, query.after).await?;
     let sharing = app.share_page.is_some();
@@ -380,9 +382,7 @@ async fn create_vault(
         wraps: &body.wraps,
         seen: &body.seen,
     };
-    let SignIn {
-        issuer, subject, ..
-    } = &caller.sign_in;
+    let (issuer, subject) = caller.sign_in.user();
     store::create_vault(&app.database.requests, issuer, subject, new).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -392,9 +392,7 @@ async fn ask_deletion(
     caller: Caller,
     Params(id): Params<Uuid>,
 ) -> Result<Json<Value>> {
-    let SignIn {
-        issuer, subject, ..
-    } = &caller.sign_in;
+    let (issuer, subject) = caller.sign_in.user();
     let day = store::ask_deletion(&app.database.requests, issuer, subject, id).await?;
     Ok(Json(json!({ "deletes_on": day })))
 }
@@ -606,7 +604,7 @@ async fn changes(
         let _ = tokio::time::timeout_at(until, async {
             loop {
                 match changed.recv().await {
-                    Ok(change) if !change.is_of(member.vault.id) => {}
+                    Ok(vault) if vault != member.vault.id => {}
                     // Something may have been missed: look.
                     Ok(_) | Err(RecvError::Lagged(_)) => return,
                     Err(RecvError::Closed) => std::future::pending().await,

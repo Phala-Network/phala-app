@@ -1,5 +1,5 @@
-import { type ClipboardItem, computed, effect, type InputRef, signal, Text, untracked, View, type ViewRef, type JSX } from "nsh";
-import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, toneColor, type IconSource, WRITING } from "../ui";
+import { type ClipboardItem, computed, effect, type InputRef, linkedSignal, signal, Text, untracked, View, type ViewRef, type JSX } from "nsh";
+import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isMobileApp, isPhone, LIT_QUIET, PressTarget, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
@@ -45,7 +45,8 @@ export interface MessageActions {
   /** Starts a new chat with everything up to a reply. A temporary chat has no such copy. */
   branch?: (message: AssistantMessage) => void;
   remove: (message: Message) => void;
-  quote: (passage: string) => void;
+  /** Absent where nothing can be written. */
+  quote?: (passage: string) => void;
   /** What was kept for later chats of the message with this id. */
   remembered: (id: string) => readonly string[];
   openMemory: () => void;
@@ -111,14 +112,19 @@ function Versions(props: { message: Message; version: Version; actions: MessageA
 }
 
 /** Actions that are rarely needed. */
-function More(props: { message: Message; actions: MessageActions }) {
+function More(props: { message: Message; actions: MessageActions; /** Begins to read it aloud, where that has no button of its own. */ onAloud?: () => void }) {
   const sections = (): ActionSection[] => {
-    const { message, actions: { branch, remove, busy } } = props;
+    const { message, actions: { branch, quote, remove, busy }, onAloud } = props;
+    const text = textOf(message);
     const disabled = busy();
+    const further = [
+      ...onAloud ? [{ label: t("aloud.start"), icon: icons.volume, symbol: "speaker.wave.2", onSelect: onAloud }] : [],
+      // Elsewhere what is marked can be quoted. In these apps the menu of a selection is the system's.
+      ...isMobileApp && text && quote ? [{ label: t("message.quote"), icon: icons.textQuote, symbol: "text.quote", onSelect: () => quote(text) }] : [],
+      ...message.role === "assistant" && text && branch ? [{ label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", disabled, onSelect: () => branch(message) }] : [],
+    ];
     return [
-      ...(message.role === "assistant" && textOf(message) && branch ? [{ actions: [
-        { label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", disabled, onSelect: () => branch(message) },
-      ] }] : []),
+      ...further.length ? [{ actions: further }] : [],
       { actions: [{ label: t("message.delete"), icon: icons.trash, symbol: "trash", destructive: true, disabled, onSelect: () => remove(message) }] },
     ];
   };
@@ -185,7 +191,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
   return (
     <View class="group/message items-end gap-1 py-2">
       <If when={attachmentsOf(props.message).length}>
-        <View class="max-w-full flex-row flex-wrap items-end justify-end gap-2">
+        <View class="mb-1 max-w-full flex-row flex-wrap items-end justify-end gap-2">
           <Each of={attachmentsOf(props.message)} key={({ id }) => id}>{(item) => <AttachmentChip attachment={item()} onOpen={() => props.actions.openAttachment(item())} />}</Each>
         </View>
       </If>
@@ -243,7 +249,7 @@ function EditedMessage(props: { message: UserMessage; edits: Edits; actions: Mes
   return (
     <View class={`w-full gap-1 rounded-(--radius-composer) ${WRITING} p-1.5`}>
       <MessageInput ref={field} label={t("message.edit")} testID="edited" maxLines={12} value={text()} onChange={(value) => props.edits.write(props.message.id, value)} onSubmit={send} onEscape={props.onCancel} />
-      <If when={unreadable()}><Text role="alert" class="px-3 text-xs leading-4 text-destructive">{t("composer.textOnly")}</Text></If>
+      <If when={unreadable()}><Text role="alert" class="px-3 text-sm leading-5 text-destructive">{t("composer.textOnly")}</Text></If>
       <View class="flex-row justify-end gap-2">
         <Button label={t("common.cancel")} onPress={props.onCancel} />
         <Button variant="primary" label={t("composer.send")} disabled={!canSend()} onPress={send} />
@@ -305,6 +311,12 @@ export function Reply(props: {
   const waiting = () => props.last && props.makingRoom && props.message.error?.kind === "contextTooLong";
   const text = () => textOf(props.message);
   const reading = () => props.aloud.isReading(props.message.id);
+  const canRead = () => Boolean(text()) && props.aloud.available(props.message);
+  const read = () => props.aloud.start(props.message, props.shown);
+  /** On a phone the row has no room for another button. */
+  const more = (actions: MessageActions) => <More message={props.message} actions={actions} onAloud={isPhone && canRead() && !reading() ? read : undefined} />;
+  /** Then it is beside what can be done about the error. */
+  const moreAtError = () => Boolean(props.message.error) && props.message.error?.kind !== "verification" && !waiting();
   const parts = () => props.message.parts;
   const sources = computed(() => sourcesOf(props.message));
   let there: { id: string; parts: number } | undefined;
@@ -332,9 +344,8 @@ export function Reply(props: {
   /** The reply whose check has yet to end. */
   const unchecked = computed(() => proof()?.state === "verifying" ? props.message.id : undefined);
   /** The check takes long enough to say so. Until then its place stays empty, as a word that shows for a moment only flickers. */
-  const slow = signal(false);
+  const slow = linkedSignal(() => { unchecked(); return false; });
   effect(() => {
-    slow.set(false);
     if (!unchecked()) return;
     const timer = setTimeout(() => slow.set(true), 500);
     return () => clearTimeout(timer);
@@ -377,6 +388,7 @@ export function Reply(props: {
                     <If when={error().kind === "quota"}><Button size="xs" label={t("common.billing")} icon={icons.creditCard} onPress={actions().openBilling} /></If>
                     <If when={error().kind === "unauthorized"}><Button size="xs" label={t("account.again")} onPress={actions().signIn} /></If>
                     <If when={props.asked}><Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} disabled={actions().busy() || !actions().ready()} onPress={() => actions().retry(props.message)} /></If>
+                    {more(actions())}
                   </View>
                 )}
               </If>
@@ -392,12 +404,12 @@ export function Reply(props: {
               <Action label={copied() === props.message.id ? t("common.copied") : t("message.copyReply")} icon={copied() === props.message.id ? icons.check : icons.copy}
                 onPress={() => void copyReply(props.message)} />
             </If>
-            <If when={reading() || (text() && props.aloud.available(props.message))}>
+            <If when={reading() || (canRead() && !(isPhone && props.actions))}>
               <Action label={t(reading() ? "aloud.stop" : "aloud.start")} about={reading() ? undefined : t("aloud.about")} icon={reading() ? icons.stop : icons.volume}
-                onPress={() => { if (reading()) props.aloud.stop(); else props.aloud.start(props.message, props.shown); }} />
+                onPress={() => { if (reading()) props.aloud.stop(); else read(); }} />
             </If>
             <If when={!props.message.error && props.asked ? props.actions : undefined}>{(actions) => <Again message={props.message} actions={actions()} />}</If>
-            <If when={props.actions}>{(actions) => <More message={props.message} actions={actions()} />}</If>
+            <If when={moreAtError() ? undefined : props.actions}>{(actions) => more(actions())}</If>
           </If>
           <If when={proof()}>
             {(verification) => (

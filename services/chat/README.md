@@ -6,12 +6,11 @@ The service proves its hardware to clients and checks the gateway's before it se
 
 ## Develop
 
-Both commands need a Postgres that they may write to:
+The tests need a Postgres that they may write to:
 
 ```sh
 export DATABASE_URL=postgres://postgres:test@localhost/postgres
 cargo test                      # each test makes a database of its own
-cargo run --example local       # send, leave, come back, read
 ```
 
-The gateway, the issuers and the machine are stand-ins in `tests/common`. The machine's quote is a recorded one with other contents, so no hardware signed it. The feature `stand-ins` lets tests skip that signature, and only that; a release build refuses the feature.
+The gateway, the issuers and the machine are stand-ins in `tests/common`, on machines of `apps/desktop/test-hardware`, whose quotes no hardware signed. The feature `stand-ins` lets tests skip that signature, and only that; a release build refuses the feature.

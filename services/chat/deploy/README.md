@@ -8,10 +8,8 @@
   - The database is elsewhere, **never on this machine's disk**: the next start would delete every chat.
   - Each start pulls the images again. If their registry cannot be reached then, the service does not start, so restart one machine at a time. The host of the release list must be reachable too: until the service has read the list, it sends nothing.
 - **No connection pooler in front of Postgres.** The database's address must lead straight to it. One that shares connections between transactions, like PgBouncer in its transaction mode, breaks `LISTEN`, with which the instances tell each other of changes. The service has pools of its own (SPEC §1).
-- **A public image and no scripts:** the machine pulls the image without a login. SPEC §6 allows no pre-launch script, which a private image would need. Phala Cloud adds scripts of its own unless it is asked not to: `phala deploy --no-pre-launch-script`, and `init_scripts: []` in a request to its API.
-- **Images only by digest:** each `image:` of the compose ends with `@sha256:…`. The proof covers the compose, not what a name leads to: an image that is replaced under its name runs another program with the same fingerprint, while `source` still names the commit of the old one. So a new program is always a new compose and a new release, and never a new image under an old name. [check-compose.sh](../release-list/check-compose.sh) refuses a release with an image that has no digest, and with any setting that ours do not use.
+- **What a release must hold to** is in SPEC §6, and [check-compose.sh](../release-list/check-compose.sh) refuses one that does not: among others no scripts and every image by its digest. So the image has to be public, and Phala Cloud must be asked not to add scripts of its own: `phala deploy --no-pre-launch-script`, and `init_scripts: []` in a request to its API.
 - **Planned update:** drain the instance first (SPEC §1), then update, check it, remove the mark, and only then turn to the next one. No reply is lost, however long it is. While old and new instances run side by side, a client may learn of a new feature from a new one (`GET /v1/features`) and use it at an old one, which refuses what it does not know with `invalidRequest`, before anything is started or stored. The same start works once all are new.
-- **The release that hides vault ids in the notices of changes** (migration 0004): its instances and older ones do not understand each other's notices. While both run, another device may see a change up to 50 s later, when its waiting request ends, or at once after a reload. If a chat is deleted while a reply is under way at an instance of the other kind, that reply ends at the next renewal of the leases, within about 8 s. Nothing is lost, and it ends when all are new.
 - **Another instance, or a new address:** publish the clients with it first. Their settings name every instance (`addresses`, a list), and the web app can reach no others. Clients pass over an instance that does not answer as long as another one does, so a restart of one is not noticed by a page that is opened meanwhile.
 - **Stopping:** only by the platform's graceful shutdown or by an update. Both ask the service to end, and it has 75 s for the replies under way; a longer one is kept up to its last save and marked as interrupted. A hard stop cuts the power: every reply under way breaks off, and what came after its last save is lost.
 
@@ -78,9 +76,7 @@ Without `computer` in the settings nothing of this exists. With it, `"computer":
 
 **Computers are updated first**, or together with the chat service, never after it: a computer that does not know a request of a newer chat service answers with an error, which ends the step as `lost`.
 
-The service makes no machines. [services/computer-pool](../../computer-pool/README.md) does, on another machine and with its own key: it adds each blank one, and deletes it when it is used up or no good. **A spending alert or a quota on the workspace is a condition for switching it on:** its own limit does not stop somebody who has its key.
-
-For a test, add a machine by its address:
+The service makes no machines, and deletes none. Add a machine by its address:
 
 ```sql
 insert into computers (address) values ('<host>:<port>');
@@ -116,6 +112,6 @@ For a throwaway machine that is deleted afterwards. No production secret, no rea
    cargo run --example check -- https://<host> <compose hash> sealing-key --restarted
    ```
 
-   It verifies the report up to Intel's root, sees that a wrong nonce and a wrong release are refused, times 1, 4 and 12 quotes at once, and after the restart sees a new sealing key and the old one refused. The report is kept as `sealing-key.report.json`.
+   It verifies the report up to Intel's root, sees that a wrong nonce and a wrong release are refused, and after the restart sees a new sealing key and the old one refused. The report is kept as `sealing-key.report.json`.
 6. Optionally, let one real reply be made. Pipe the key of a sign-in to a RedPill test account into the same command: `… sealing-key < key.txt`. It must come from the app's own sign-in: the service answers 401 to a plain API key, which may not read its account. It spends that account's credit, and the gateway must run a release from the settings.
 7. Delete the machine.

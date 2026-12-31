@@ -9,12 +9,7 @@
         "id": "01941a00-0000-7000-8000-000000000005",
         "parentId": "01941a00-0000-7000-8000-000000000004",
         "createdAt": 1767100000005,
-        "parts": [
-          {
-            "type": "text",
-            "text": "How do I get there?"
-          }
-        ]
+        "parts": [{ "type": "text", "text": "How do I get there?" }]
       },
       {
         "role": "assistant",
@@ -23,50 +18,26 @@
         "createdAt": 1767100000006,
         "model": "sample/model",
         "status": "done",
-        "parts": [
-          {
-            "type": "text",
-            "text": "By bus."
-          }
-        ],
+        "parts": [{ "type": "text", "text": "By bus." }],
         "responses": [],
-        "run": {
-          "id": "01941a00-0000-7000-8000-000000000026",
-          "cursor": 3,
-          "at": 1767100000006,
-          "state": "over"
-        }
+        "run": { "id": "01941a00-0000-7000-8000-000000000026", "cursor": 3, "at": 1767100000006, "state": "over" }
       },
       {
         "role": "user",
         "id": "01941a00-0000-7000-8000-000000000007",
         "parentId": "01941a00-0000-7000-8000-000000000006",
         "createdAt": 1767100000007,
-        "parts": [
-          {
-            "type": "text",
-            "text": "And back?"
-          }
-        ]
+        "parts": [{ "type": "text", "text": "And back?" }]
       }
     ],
     "messages": [
-      {
-        "role": "system",
-        "content": "Answer briefly."
-      },
+      { "role": "system", "content": "Answer briefly." },
       {
         "role": "user",
         "content": "Summary of the earlier conversation:\n\nThe user asked for the tide, and heard that it is at noon.\n\nThe conversation goes on with this message:\n\nHow do I get there?"
       },
-      {
-        "role": "assistant",
-        "content": "By bus."
-      },
-      {
-        "role": "user",
-        "content": "And back?"
-      }
+      { "role": "assistant", "content": "By bus." },
+      { "role": "user", "content": "And back?" }
     ]
   },
   {
@@ -88,46 +59,22 @@
         "createdAt": 1767100000006,
         "model": "sample/model",
         "status": "done",
-        "parts": [
-          {
-            "type": "text",
-            "text": "By bus."
-          }
-        ],
+        "parts": [{ "type": "text", "text": "By bus." }],
         "responses": [],
-        "run": {
-          "id": "01941a00-0000-7000-8000-000000000026",
-          "cursor": 3,
-          "at": 1767100000006,
-          "state": "over"
-        }
+        "run": { "id": "01941a00-0000-7000-8000-000000000026", "cursor": 3, "at": 1767100000006, "state": "over" }
       },
       {
         "role": "user",
         "id": "01941a00-0000-7000-8000-000000000007",
         "parentId": "01941a00-0000-7000-8000-000000000006",
         "createdAt": 1767100000007,
-        "parts": [
-          {
-            "type": "text",
-            "text": "And back?"
-          }
-        ]
+        "parts": [{ "type": "text", "text": "And back?" }]
       }
     ],
     "messages": [
-      {
-        "role": "user",
-        "content": "Summary of the earlier conversation:\n\nThe user asked for the tide, and heard that it is at noon."
-      },
-      {
-        "role": "assistant",
-        "content": "By bus."
-      },
-      {
-        "role": "user",
-        "content": "And back?"
-      }
+      { "role": "user", "content": "Summary of the earlier conversation:\n\nThe user asked for the tide, and heard that it is at noon." },
+      { "role": "assistant", "content": "By bus." },
+      { "role": "user", "content": "And back?" }
     ]
   },
   {
@@ -154,12 +101,7 @@
         "id": "01941a00-0000-7000-8000-000000000007",
         "parentId": "01941a00-0000-7000-8000-000000000006",
         "createdAt": 1767100000007,
-        "parts": [
-          {
-            "type": "text",
-            "text": "And back?"
-          }
-        ]
+        "parts": [{ "type": "text", "text": "And back?" }]
       }
     ],
     "messages": [

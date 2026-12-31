@@ -1,4 +1,4 @@
-import { type ActionSection, ActionMenu, Icon, icons, LIT_QUIET } from "../ui";
+import { type ActionSection, ActionMenu, Icon, icons, isMobileApp, isPhone, LIT_QUIET } from "../ui";
 import { archiveConversations, binConversations, exportConversation } from "./dialogs";
 import { activePath } from "./engine/tree";
 import type { Conversation } from "./engine/types";
@@ -26,7 +26,8 @@ export function conversationActions(store: ChatStore, conversation: Conversation
   const pinned = Boolean(conversation.pinned);
   const archived = Boolean(conversation.archived);
   return [
-    { actions: [
+    // At the bottom of a phone, the menu is far from the chat it is about.
+    { title: isPhone && !isMobileApp ? conversation.title : undefined, actions: [
       ...(onFind ? [{ label: t("find.title"), icon: icons.search, symbol: "magnifyingglass", onSelect: onFind }] : []),
       { label: t("common.rename"), icon: icons.pencil, symbol: "pencil", onSelect: () => onRename(conversation) },
       ...(archived ? [] : [{ label: pinned ? t("list.unpin") : t("list.pin"), icon: pinned ? icons.pinOff : icons.pin, symbol: pinned ? "pin.slash" : "pin", onSelect: () => { onLeave?.(); store.engine.pin(conversation.id, !pinned); } }]),

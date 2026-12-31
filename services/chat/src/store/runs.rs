@@ -3,9 +3,10 @@
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool};
 use time::OffsetDateTime;
+use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
-use super::Writer;
+use super::{LOCK_PAUSE, LOCK_TIME, Writer};
 use crate::error::{ErrorKind, Result};
 use crate::reply::EndState;
 
@@ -119,17 +120,31 @@ pub async fn reply_revision(pool: &PgPool, vault: Uuid, run: &Run) -> Result<Opt
     .await?)
 }
 
-/// Ends the runs that an earlier process at this address left behind.
+/// Ends the runs that this instance, or an earlier process at its address, leaves
+/// behind.
 pub async fn interrupt_instance(pool: &PgPool, instance: &str) -> Result<()> {
-    // Of one that is locked the lease runs out.
-    sqlx::query(
-        "update runs set state = 'interrupted', ended_at = now() where (vault_id, id) in (
-           select vault_id, id from runs where instance = $1 and state = 'running' for update skip locked)",
-    )
+    let until = Instant::now() + LOCK_TIME;
+    loop {
+        sqlx::query(
+            "update runs set state = 'interrupted', ended_at = now() where (vault_id, id) in (
+               select vault_id, id from runs where instance = $1 and state = 'running' for update skip locked)",
+        )
         .bind(instance)
         .execute(pool)
         .await?;
-    Ok(())
+        let left: bool = sqlx::query_scalar(
+            "select exists (select from runs where instance = $1 and state = 'running')",
+        )
+        .bind(instance)
+        .fetch_one(pool)
+        .await?;
+        // One that is being saved is locked for a moment. If it stays so, its lease
+        // runs out.
+        if !left || Instant::now() >= until {
+            return Ok(());
+        }
+        sleep(LOCK_PAUSE).await;
+    }
 }
 
 /// Renews the leases of these runs and returns those that are lost: ended, or with
@@ -304,6 +319,7 @@ impl Writer {
 mod tests {
     use super::*;
     use crate::store::a_vault;
+    use std::time::Duration;
 
     #[sqlx::test]
     async fn a_lease_that_runs_out_during_a_save_ends_it(pool: PgPool) {
@@ -330,5 +346,32 @@ mod tests {
             let set = writer.set_run_state(id, state, None).await;
             assert_eq!(set.unwrap(), Err(RunState::Interrupted), "{state:?}");
         }
+    }
+
+    #[sqlx::test]
+    async fn a_run_that_is_being_saved_is_interrupted_too(pool: PgPool) {
+        let vault = a_vault(&pool).await;
+        let id = Uuid::now_v7();
+        let mut writer = Writer::begin(&pool, vault).await.unwrap();
+        let run = NewRun {
+            id,
+            kind: RunKind::Reply,
+            reply: None,
+            instance: "here",
+            state: RunState::Running,
+            lease_seconds: 60.0,
+        };
+        writer.insert_run(run).await.unwrap();
+        writer.commit().await.unwrap();
+        let mut saving = Writer::begin(&pool, vault).await.unwrap();
+        let set = saving.set_run_state(id, RunState::Running, None).await;
+        assert_eq!(set.unwrap(), Ok(()));
+        let (interrupted, ()) = tokio::join!(interrupt_instance(&pool, "here"), async {
+            sleep(Duration::from_millis(200)).await;
+            saving.commit().await.unwrap();
+        });
+        interrupted.unwrap();
+        let run = find_run(&pool, vault, id).await.unwrap().unwrap();
+        assert_eq!(run.state, RunState::Interrupted);
     }
 }

@@ -22,11 +22,6 @@ async fn chat_of(device: &Device, chat: Uuid) -> Value {
     device.changes(&format!("chat={chat}")).await["chats"][0].clone()
 }
 
-async fn kind_of(answer: Answer) -> String {
-    let answer = answer.json().await;
-    answer["error"]["kind"].as_str().unwrap().to_owned()
-}
-
 #[sqlx::test(migrations = false)]
 async fn a_chat_in_the_bin_keeps_everything_and_takes_nothing(pool: PgPool) {
     let (_, _home, device) = setup(&pool).await;
@@ -52,17 +47,17 @@ async fn a_chat_in_the_bin_keeps_everything_and_takes_nothing(pool: PgPool) {
     let write =
         json!({ "revision": revision, "ciphertext": chat.seal(reply, revision, &json!({})) });
     let record = format!("/v1/chats/{}/records/{reply}", chat.id);
-    assert_eq!(kind_of(device.put(&record, &write).await).await, "binned");
+    assert_eq!(device.put(&record, &write).await.kind().await, "binned");
     let blob = format!("/v1/chats/{}/blobs/{}", chat.id, Uuid::now_v7());
     assert_eq!(
-        kind_of(device.send("PUT", &blob, b"image").await).await,
+        device.send("PUT", &blob, b"image").await.kind().await,
         "binned"
     );
     let (next, _, start) = chat.first_run("quick", "Hello");
     let next = format!("/v1/runs/{next}");
-    assert_eq!(kind_of(device.put(&next, &start).await).await, "binned");
+    assert_eq!(device.put(&next, &start).await.kind().await, "binned");
 
-    let restored = device.send("DELETE", &bin, b"").await;
+    let restored = device.delete(&bin).await;
     assert_eq!(restored.status, 200);
     assert_eq!(restored.json().await.get("binned_until"), None);
     assert_eq!(device.put(&record, &write).await.status, 204);
@@ -71,11 +66,11 @@ async fn a_chat_in_the_bin_keeps_everything_and_takes_nothing(pool: PgPool) {
     let settings = format!("/v1/chats/{}", device.vault);
     device.put(&settings, &chat.created()).await;
     let refused = device.send("PUT", &format!("{settings}/bin"), b"").await;
-    assert_eq!(kind_of(refused).await, "invalidRequest");
-    let path = format!("/v1/chats/{}", chat.id);
+    assert_eq!(refused.kind().await, "invalidRequest");
+    let path = chat.path();
     assert_eq!(device.send("PUT", &bin, b"").await.status, 200);
-    assert_eq!(device.send("DELETE", &path, b"").await.status, 204);
-    assert_eq!(device.send("DELETE", &bin, b"").await.status, 404);
+    assert_eq!(device.delete(&path).await.status, 204);
+    assert_eq!(device.delete(&bin).await.status, 404);
     assert_eq!(device.send("PUT", &bin, b"").await.status, 404);
 }
 
@@ -85,8 +80,7 @@ async fn a_chat_has_a_date_at_least_a_day_ahead(pool: PgPool) {
     let chat = ChatOnDevice::new(&device);
     let (run, _, mut start) = chat.first_run("quick", "Hello");
     start["store"]["delete_at"] = in_hours(100).into();
-    device.put_run(run, &start).await;
-    device.ended(run).await;
+    device.run(run, &start).await;
     let date = async || chat_of(&device, chat.id).await["delete_at"].clone();
     assert_eq!(hours_ahead(&date().await), 100);
     // A run that names no date leaves it.
@@ -96,14 +90,10 @@ async fn a_chat_has_a_date_at_least_a_day_ahead(pool: PgPool) {
     assert_eq!(hours_ahead(&date().await), 100);
 
     let other = ChatOnDevice::new(&device);
-    device
-        .put(&format!("/v1/chats/{}", other.id), &other.created())
-        .await;
+    device.put(&other.path(), &other.created()).await;
     let set = async |dates: Value| {
-        let body = json!({ "chats": dates }).to_string();
-        device
-            .send("POST", "/v1/chats/delete-at", body.as_bytes())
-            .await
+        let body = json!({ "chats": dates });
+        device.post_json("/v1/chats/delete-at", &body).await
     };
     let dates = json!([
         { "id": chat.id, "delete_at": null },
@@ -129,9 +119,9 @@ async fn a_chat_has_a_date_at_least_a_day_ahead(pool: PgPool) {
     );
 
     let settings = json!([{ "id": device.vault, "delete_at": in_hours(50) }]);
-    assert_eq!(kind_of(set(settings).await).await, "invalidRequest");
+    assert_eq!(set(settings).await.kind().await, "invalidRequest");
     let many = vec![json!({ "id": Uuid::nil(), "delete_at": null }); 1001];
-    assert_eq!(kind_of(set(many.into()).await).await, "tooLarge");
+    assert_eq!(set(many.into()).await.kind().await, "tooLarge");
 }
 
 /// An erasure of the question of a chat, with a form of it that holds nothing.
@@ -146,9 +136,7 @@ fn erasure(answered: &Answered, read_to: i64) -> Value {
 
 async fn erase(device: &Device, chat: &ChatOnDevice, erasure: &Value) -> Answer {
     let path = format!("/v1/chats/{}/erase", chat.id);
-    device
-        .send("POST", &path, erasure.to_string().as_bytes())
-        .await
+    device.post_json(&path, erasure).await
 }
 
 #[sqlx::test(migrations = false)]
@@ -159,8 +147,7 @@ async fn an_erased_message_leaves_nothing_behind(pool: PgPool) {
     let image = format!("/v1/chats/{}/blobs/{}", chat.id, Uuid::now_v7());
     assert_eq!(device.send("PUT", &image, b"image").await.status, 204);
     let (run, summary, start) = answered.compaction("quick");
-    device.put_run(run, &start).await;
-    device.ended(run).await;
+    device.run(run, &start).await;
     let stored = async || device.get("/v1/vault").await.json().await["stored_bytes"].as_i64();
     let before = stored().await.unwrap();
 
@@ -174,13 +161,13 @@ async fn an_erased_message_leaves_nothing_behind(pool: PgPool) {
     let mut mistaken = wanted.clone();
     mistaken["compactions"] = json!([answered.reply]);
     assert_eq!(
-        kind_of(erase(&device, chat, &mistaken).await).await,
+        erase(&device, chat, &mistaken).await.kind().await,
         "invalidRequest"
     );
     let mut mistaken = wanted.clone();
     mistaken["messages"][0]["id"] = json!(summary);
     assert_eq!(
-        kind_of(erase(&device, chat, &mistaken).await).await,
+        erase(&device, chat, &mistaken).await.kind().await,
         "invalidRequest"
     );
     // All or nothing: one message was changed meanwhile.
@@ -229,7 +216,7 @@ async fn an_erased_message_leaves_nothing_behind(pool: PgPool) {
     assert_eq!(refused["current"]["deleted"], true);
     let (run, _, mut start) = answered.compaction("quick");
     let path = format!("/v1/runs/{run}");
-    assert_eq!(kind_of(device.put(&path, &start).await).await, "conflict");
+    assert_eq!(device.put(&path, &start).await.kind().await, "conflict");
     start["store"]["read_to"] = cursor(&device).await.into();
     assert_eq!(device.put(&path, &start).await.status, 201);
 }
@@ -262,10 +249,7 @@ async fn erasing_stops_a_summary_in_progress_on_another_instance(pool: PgPool) {
     let rest = tokio::time::timeout(PATIENCE, follower.events());
     let last = rest.await.expect("the follower ends").pop().unwrap();
     assert_eq!(last["event"]["type"], "end");
-    until("the model stops", || {
-        upstream.calls.lock().unwrap().abandoned == 1
-    })
-    .await;
+    until_stopped(&upstream).await;
     assert_eq!(
         device.get(&format!("/v1/runs/{run}")).await.json().await["state"],
         "stopped"
@@ -286,39 +270,14 @@ async fn a_message_in_progress_is_not_erased(pool: PgPool) {
     let mut wanted = erasure(&answered, 0);
     wanted["messages"][0]["id"] = json!(reply);
     assert_eq!(
-        kind_of(erase(&device, &answered.chat, &wanted).await).await,
+        erase(&device, &answered.chat, &wanted).await.kind().await,
         "busy"
     );
     wanted["messages"] = json!([]);
     assert_eq!(
-        kind_of(erase(&device, &answered.chat, &wanted).await).await,
+        erase(&device, &answered.chat, &wanted).await.kind().await,
         "invalidRequest"
     );
-}
-
-#[sqlx::test(migrations = false)]
-async fn deleting_a_chat_stops_its_run_on_another_instance(pool: PgPool) {
-    let (upstream, _home, device) = setup(&pool).await;
-    let elsewhere = Instance::start(&upstream, &pool).await;
-    let other = device.at(elsewhere.address).await;
-    let chat = ChatOnDevice::new(&device);
-    let (run, _, start) = chat.first_run("endless", "Hello");
-    device.put_run(run, &start).await;
-    // The model is being called.
-    device.follow(run, 0).await.event().await.unwrap();
-    let deleted = other
-        .send("DELETE", &format!("/v1/chats/{}", chat.id), b"")
-        .await;
-    assert_eq!(deleted.status, 204);
-    until("the model stops", || {
-        upstream.calls.lock().unwrap().abandoned == 1
-    })
-    .await;
-    let records: i64 = sqlx::query_scalar("select count(*) from records")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(records, 0);
 }
 
 #[sqlx::test(migrations = false)]
@@ -336,8 +295,8 @@ async fn nothing_of_a_deleted_chat_can_be_followed(pool: PgPool) {
         let mut follower = device.follow(run, 0).await;
         let first = follower.event().await.unwrap();
         assert_ne!(first["event"]["type"], "end");
-        let path = format!("/v1/chats/{}", chat.id);
-        assert_eq!(other.send("DELETE", &path, b"").await.status, 204);
+        let path = chat.path();
+        assert_eq!(other.delete(&path).await.status, 204);
         // At once, whether or not the instance has heard of it.
         let events = device.follow(run, 0).await.events().await;
         assert_eq!(events.len(), 1, "{model}: {events:?}");
@@ -347,6 +306,12 @@ async fn nothing_of_a_deleted_chat_can_be_followed(pool: PgPool) {
         let last = rest.await.expect("the follower ends").pop().unwrap();
         assert_eq!(last["event"]["type"], "end");
     }
+    until_stopped(&upstream).await;
+    let records: i64 = sqlx::query_scalar("select count(*) from records")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(records, 0);
 }
 
 #[sqlx::test(migrations = false)]
@@ -354,10 +319,9 @@ async fn deleting_a_vault_tells_every_instance(pool: PgPool) {
     let (_upstream, _home, device) = setup(&pool).await;
     let mut listener = PgListener::connect_with(&pool).await.unwrap();
     listener.listen("chat_vault_changed").await.unwrap();
-    let deleted = device.send("DELETE", "/v1/vault", b"").await;
+    let deleted = device.delete("/v1/vault").await;
     assert_eq!(deleted.status, 204);
     let told = tokio::time::timeout(PATIENCE, listener.recv()).await;
     let told = told.expect("the instances are told").unwrap();
-    // Others can listen too. They do not learn whose vault it is.
-    assert!(!told.payload().contains(&device.vault.to_string()));
+    assert_eq!(told.payload(), device.vault.to_string());
 }

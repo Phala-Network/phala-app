@@ -3,7 +3,8 @@ import type { AccountBalance, AppState, ConfidentialProfile, VerificationCheck }
 import { api, startBackend, startingBackend, capabilities, navigate, report, setPanel, state } from "./session";
 import { Button, providerMark, CardHeader, Divider, Empty, Icon, IconButton, icons, Muted, StateLabel, SURFACE, PressTarget } from "./ui";
 import { clientKeyView } from "./client-key";
-import { formatCount, maskClientKey } from "../shared/lib/format";
+import { maskClientKey } from "../shared/lib/format";
+import { formatCount } from "../shared/lib/intl";
 import { useCopy } from "./pages/use-copy";
 import { followBalance, weeklyUsage } from "./pages/account-balance";
 import { agentsView } from "./pages/agents";

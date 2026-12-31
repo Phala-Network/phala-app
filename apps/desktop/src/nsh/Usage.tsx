@@ -3,7 +3,8 @@ import { Calendar, Popover, type CalendarEntry, type CalendarValue } from "nsh/b
 import type { UsagePage, UsageQuery } from "../shared/contracts";
 import { api, desktopUsageFilters, isWeb, state, webAddress } from "./session";
 import { AgentMark, Button, Card, CardHeader, Empty, Icon, IconButton, icons, ModelMark, Segmented, Select, Stat, SURFACE } from "./ui";
-import { formatCount, inLanguage, protectedShare, type UsageMetric } from "../shared/lib/format";
+import { protectedShare, type UsageMetric } from "../shared/lib/format";
+import { formatCount, inLanguage } from "../shared/lib/intl";
 import { agentName, formatMediaUsage, formatMoney, formatTokens } from "./pages/format";
 import { agentsView } from "./pages/agents";
 import { receiptSheet, UsageList } from "./pages/receipt";

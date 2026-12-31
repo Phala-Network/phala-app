@@ -9,7 +9,8 @@ import {
   type ConfidentialProfileInput, type LoginPresentation, type ServiceProvider,
 } from "../../shared/contracts";
 import { AuthoredError } from "../../shared/lib/error-message";
-import { formatMoney, serviceHost } from "../../shared/lib/format";
+import { serviceHost } from "../../shared/lib/format";
+import { formatMoney } from "../../shared/lib/intl";
 import { activeProfile, profileIsAvailable } from "../../shared/lib/protection";
 import { followBalance, weeklyUsage } from "../pages/account-balance";
 import { openAllowed } from "../web-links";

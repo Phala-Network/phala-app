@@ -1,7 +1,7 @@
 import { effect, lifecycle, type ResourceControls } from "nsh";
 import type { AccountBalance } from "../../shared/contracts";
 import { t } from "../i18n";
-import { inLanguage } from "../../shared/lib/format";
+import { formatNearDay, inLanguage } from "../../shared/lib/intl";
 
 const resetDate = inLanguage((language) => new Intl.DateTimeFormat(language, {
   month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
@@ -16,14 +16,11 @@ export function weeklyUsage(balance: AccountBalance): string | undefined {
   return Number.isFinite(reset) ? `${usage}\n${t("balance.resets", { date: resetDate().format(reset) })}` : usage;
 }
 
-const resetDay = inLanguage((language) => new Intl.DateTimeFormat(language, { weekday: "long" }));
-const resetLater = inLanguage((language) => new Intl.DateTimeFormat(language, { month: "short", day: "numeric" }));
-
-/** When the allowance is full again: its weekday, and its date once a weekday says too little. */
+/** The day the allowance is full again. */
 export function resetsOn(balance: AccountBalance): string | undefined {
   const reset = balance.resetsAt ? Date.parse(balance.resetsAt) : NaN;
   if (!Number.isFinite(reset)) return undefined;
-  return t("home.resets", { date: (reset - Date.now() < 6 * 86_400_000 ? resetDay() : resetLater()).format(reset) });
+  return t("home.resets", { date: formatNearDay(reset) });
 }
 
 /** Refresh after returning from billing and once a minute while the account is visible. */

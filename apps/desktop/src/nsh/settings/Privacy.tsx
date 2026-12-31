@@ -4,7 +4,8 @@ import { navigate, state } from "../session";
 import { Button, Icon, icons, Section } from "../ui";
 import type { AppState, VerificationCheck } from "../../shared/contracts";
 import { checkTitle, detailWithoutWarning, hasLiveVerification } from "../../shared/lib/protection";
-import { formatTimestamp, hardwareName, shorten, trustName } from "../../shared/lib/format";
+import { hardwareName, shorten, trustName } from "../../shared/lib/format";
+import { formatTimestamp } from "../../shared/lib/intl";
 import { Notice, Row } from "./controls";
 import { serviceText, t } from "../i18n";
 

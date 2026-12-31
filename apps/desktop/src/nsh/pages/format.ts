@@ -1,8 +1,8 @@
 import { AGENTS, type RequestActivity, type Tone } from "../../shared/contracts";
 
-import { formatCompact, formatCount } from "../../shared/lib/format";
+import { formatCompact, formatCount } from "../../shared/lib/intl";
 import { t } from "../i18n";
-export { currency, formatCalendarDate, formatCompact, formatCount, formatDay, formatMoney, formatTimestamp } from "../../shared/lib/format";
+export { currency, formatCalendarDate, formatCompact, formatCount, formatDay, formatMoney, formatTimestamp } from "../../shared/lib/intl";
 
 export function formatTokens(tokens: number): string {
   return formatCompact(tokens);

@@ -6,7 +6,7 @@ import { agentName, currency, formatAudioDuration, formatDay, formatMoney, forma
 import { AgentMark, Detail, Icon, IconButton, icons, ModelMark, Sheet, StateLabel, TONE_TEXT, toneColor, Value, PressTarget } from "../ui";
 import { dayKey } from "./usage-data";
 import { displayName } from "./models";
-import { formatCount } from "../../shared/lib/format";
+import { formatCount } from "../../shared/lib/intl";
 import { useCopy } from "./use-copy";
 import { t } from "../i18n";
 

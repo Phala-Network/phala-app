@@ -1,5 +1,5 @@
 // NSH handles input, focus and accessibility. The theme supplies the visuals.
-import { Text, token, View, type ImageAsset, type JSX, type ViewRef } from "nsh";
+import { inputModality, signal, Text, token, View, type ImageAsset, type JSX, type ViewRef } from "nsh";
 import { Button as BaseButton, type ButtonProps } from "nsh/base";
 import { BrandMark } from "./Marks";
 import { Icon } from "./Icon";
@@ -9,6 +9,39 @@ export type ButtonVariant = "primary" | "danger" | "outline" | "link" | "ghost";
 export type ButtonSize = "xs" | "sm" | "md";
 
 const FOCUS = "focus-visible:border-ring-gap focus-visible:ring-(length:--ring-width) focus-visible:ring-ring-control";
+
+/** How a row lights up under the pointer and while it is pressed, the same in every list. */
+export const LIT = "hover:bg-accent active:bg-accent-active";
+/** For places to go to: the one that is open has the ground of `LIT`, so the pointer's is lighter. */
+export const LIT_PLACE = "hover:bg-muted active:bg-accent-active";
+/** For a quiet button. See-through, so that it shows on a lit row too. */
+export const LIT_QUIET = "hover:bg-foreground/8 active:bg-foreground/15";
+
+/**
+ * A row that is pressed anywhere, with buttons of their own in it. The row
+ * (`area` and `look`) answers the pointer; `Target`, somewhere in it, is its one
+ * button for the keyboard and for screen readers. It knows of its own presses,
+ * as in a browser `active:` also holds for a press on a button in it.
+ */
+export function pressRow(row: { label: () => string; onPress: () => void; state?: () => ButtonProps["accessibilityState"]; disabled?: () => boolean; /** For a place to go to, or one choice of several: whether it is the one. */ current?: () => boolean }) {
+  const focused = signal(false);
+  const pressed = signal(false);
+  const press = () => { if (!row.disabled?.()) row.onPress(); };
+  return {
+    area: { onPress: press, onPressDown: () => pressed.set(!row.disabled?.()), onPressUp: () => pressed.set(false), focusable: false, accessible: false } as const,
+    look: () => ({
+      "ring-2 ring-inset ring-ring": focused() && inputModality() === "keyboard",
+      "bg-accent-active": pressed(),
+      "bg-accent": !pressed() && !!row.current?.(),
+      "hover:bg-accent": !pressed() && !row.current,
+      "hover:bg-muted": !pressed() && !!row.current && !row.current(),
+    }),
+    Target: (): JSX.Element => (
+      <BaseButton accessibilityLabel={row.label()} accessibilityState={row.state?.()} disabled={row.disabled?.()} onPress={press} class="pointer-events-none absolute inset-0"
+        onFocusIn={() => focused.set(true)} onFocusOut={() => focused.set(false)} />
+    ),
+  };
+}
 
 /** For clickable rows whose content and layout are owned by the page. */
 export function PressTarget(props: ButtonProps) {
@@ -20,7 +53,7 @@ const VARIANT: Record<ButtonVariant, string> = {
   danger: "bg-destructive/10 hover:bg-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30",
   outline: "border-control-border bg-control hover:bg-control-hover active:bg-accent-active shadow-xs shadow-shadow-control",
   link: "",
-  ghost: "hover:bg-muted dark:hover:bg-muted/50 active:bg-accent-active",
+  ghost: LIT_QUIET,
 };
 
 const LABEL: Record<ButtonVariant, string> = {
@@ -35,7 +68,7 @@ const ICON_COLOR = { primary: "brand-foreground", danger: "destructive", outline
 
 // A finger needs the room of `--touch`, a pointer much less.
 const SIZE: Record<ButtonSize, string> = {
-  xs: "h-6 gap-1 px-2.5 pointer-coarse:h-9",
+  xs: "h-6 gap-1 px-2.5 pointer-coarse:h-(--touch)",
   sm: "h-(--height-button) gap-1 px-3 pointer-coarse:h-(--touch)",
   md: "h-(--height-button-lg) gap-1.5 px-3 pointer-coarse:h-(--touch)",
 };
@@ -87,7 +120,8 @@ export function Button(props: {
   );
 }
 
-const ICON_BUTTON_SIZE = { default: "size-(--height-composer) pointer-coarse:size-(--touch)", sm: "size-(--height-icon) pointer-coarse:size-(--touch)", xs: "size-6 pointer-coarse:size-9" } as const;
+// The smallest one takes a finger beyond the room it has in its line.
+const ICON_BUTTON_SIZE = { default: "size-(--height-composer) pointer-coarse:size-(--touch)", sm: "size-(--height-icon) pointer-coarse:size-(--touch)", xs: "size-6 pointer-coarse:size-(--touch) pointer-coarse:-m-2.5" } as const;
 
 /** A round outline (or `ghost` or `primary`) button with only an icon; its label names it and is its tooltip. A `primary` one is grey until there is something to do. */
 export function IconButton(props: { label: string; icon: IconSource; size?: keyof typeof ICON_BUTTON_SIZE; ghost?: boolean; primary?: boolean; disabled?: boolean; ref?: (node: ViewRef) => void; onPress: () => void }): JSX.Element {

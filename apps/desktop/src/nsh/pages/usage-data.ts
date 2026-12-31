@@ -57,7 +57,7 @@ export type ChartRow = { period: string } & Record<string, number | string>;
  * series and the rest are Other; colors follow the sorted model names, so a
  * model keeps its color across filters.
  */
-export function modelChartData(page: Pick<UsagePage, "modelSeries" | "series" | "models">, metric: UsageMetric, bounds: { start?: Date; end?: Date }): { rows: ChartRow[]; series: ChartSeries[]; monthly: boolean } {
+export function modelChartData(page: Pick<UsagePage, "modelSeries" | "series" | "models">, metric: UsageMetric, bounds: { start?: Date; end?: Date }, nameOf = (model: string) => model): { rows: ChartRow[]; series: ChartSeries[]; monthly: boolean } {
   const amount = (point: UsagePage["modelSeries"][number]) => metric === "cost" ? point.costUsd : metric === "tokens" ? point.tokens : point.requests;
   const totals = new Map<string | null, number>();
   for (const point of page.modelSeries) totals.set(point.model, (totals.get(point.model) ?? 0) + amount(point));
@@ -68,7 +68,7 @@ export function modelChartData(page: Pick<UsagePage, "modelSeries" | "series" | 
   const colorDomain = [...new Set([...page.models, ...models.filter((model): model is string => model !== null)])].sort();
   const series: ChartSeries[] = models.slice(0, 10).map((model, index) => ({
     key: `model${index}`,
-    label: model ?? t("usage.unknownModel"),
+    label: model === null ? t("usage.unknownModel") : nameOf(model),
     color: model === null ? OTHER_COLOR : SERIES_COLORS[colorDomain.indexOf(model) % SERIES_COLORS.length],
   }));
   if (models.length > 10) series.push({ key: "other", label: t("usage.other"), color: OTHER_COLOR });

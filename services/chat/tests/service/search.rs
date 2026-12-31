@@ -111,6 +111,13 @@ async fn a_search_that_is_not_made_ends_no_run(pool: PgPool) {
     assert_eq!(searches(), 0);
     let (_, reply) = ask(&device, "offline").await;
     assert_eq!(errors(&reply), [Some("unreachable"); 3]);
+    // The model tells the user, and does not take it for a search without results.
+    let calls = upstream.calls.lock().unwrap().replies.clone();
+    let result = &calls.last().unwrap()["messages"][2]["content"];
+    assert_eq!(
+        result,
+        "The search did not work. Answer without, and say so."
+    );
     assert!(text_of(&reply).ends_with(&words(5)));
 
     // A person has so many a day, whatever vault they use.

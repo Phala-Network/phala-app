@@ -53,7 +53,7 @@ for (const width of [1052, 390]) {
       });
     };
     // On a phone the sidebar is a menu.
-    const open = async (name) => { if (width < 720) await button(/^\[Öpéñ šíðéb/).click(); await button(name).click(); };
+    const open = async (name) => { if (width < 720) await button(/^\[Öpéñ šíðéb/).click(); await button(name).click({ force: true }); }; // The row around a button may be what takes the click.
     await expect(button(/^\[Ñéŵ|^\[Öpéñ šíðéb/)).toBeVisible();
     await looksRight("home");
     await open(/^\[Pŕöţéçţíöñ: /);

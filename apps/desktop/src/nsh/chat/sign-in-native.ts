@@ -1,7 +1,8 @@
 // Sign-in in the desktop app: the browser flow of its profiles, with keys of the
 // chat's own. No key ever comes here: `ext/chat-host/src/account.rs`.
 import { type AccountBalance, type AccountLoginDetails, type ConfidentialProfileInput, type DesktopApi, SERVICE_PROVIDERS } from "../../shared/contracts";
-import type { Account, AccountService, Funding, PayerFacts, PayerPlace } from "./account-store";
+import { ServiceError } from "../../shared/lib/error-message";
+import { type Account, type AccountService, AnswerLost, type Funding, type PayerFacts, type PayerPlace } from "./account-store";
 import type { SealedValues } from "./device-native";
 import { choosePayer, payerId } from "./payer-choice";
 
@@ -121,6 +122,7 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
         await save({ account: { ...person, payers: [...others, payer], paying: payer.id }, billing: { ...same?.billing, ...slug && { [payer.id]: slug } } });
       } catch (error) {
         await cancel();
+        if (error instanceof ServiceError && error.code?.code === "accountAnswerLost") throw new AnswerLost(error.message);
         throw error;
       } finally {
         signal.removeEventListener("abort", cancel);

@@ -30,6 +30,7 @@
   "signIn.finish": "请在打开的页面中完成 %{provider} 登录。",
   "signIn.unread": "无法读取你的账号，请重新登录。",
   "signIn.failed": "登录没有完成，请重试。",
+  "signIn.answerLost": "登录已获批准，但没有收到结果。请先在 Phala 控制台删除最新的未使用密钥，然后重新登录。",
   "signIn.notKept": "此浏览器无法保存你的登录信息。如果这是无痕窗口，请改用普通窗口；否则请先释放本设备的存储空间，然后重试。",
   "account.label": "账号：%{name}",
   "account.switch": "切换账号",

@@ -63,6 +63,9 @@ export interface Adding {
   funding?: Funding;
 }
 
+/** Phala made a key that this device never got, so only the user can delete it. */
+export class AnswerLost extends Error {}
+
 export interface AccountService {
   /** The account of the last session, if it is still signed in. */
   restore(): Promise<Account | undefined>;
@@ -192,10 +195,10 @@ export function createAccountStore(service: AccountService, device: AccountDevic
         account.set(next);
         void refresh();
         return true;
-      } catch {
+      } catch (failure) {
         if (!signal.aborted) {
           waiting.set(undefined);
-          error.set("signIn.failed");
+          error.set(failure instanceof AnswerLost ? "signIn.answerLost" : "signIn.failed");
         }
         return false;
       } finally {

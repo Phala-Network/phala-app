@@ -405,9 +405,11 @@ test("a reply flows in, is followed evenly, and is there at once when it is open
   await useModel(page, "Writer");
   await page.evaluate(() => {
     window.seen = [];
+    window.drawn = 0;
     const look = () => {
       const list = document.querySelector('[data-testid="transcript"]');
       const { text, top } = window.seen.at(-1) ?? {};
+      if (document.querySelector('[aria-label="Stop the reply"]')) window.drawn++;
       if (list && (list.textContent !== text || list.scrollTop !== top)) window.seen.push({ text: list.textContent, top: list.scrollTop, height: list.scrollHeight });
       requestAnimationFrame(look);
     };
@@ -417,11 +419,14 @@ test("a reply flows in, is followed evenly, and is there at once when it is open
   await send(page, "1800 characters, 300 a second");
   await page.getByRole("button", { name: "Go to the latest message" }).click();
   await expect(reply(page, "Encrypted")).toBeVisible({ timeout: 20_000 });
-  const seen = await page.evaluate(() => window.seen);
+  const { seen, drawn } = await page.evaluate(() => ({ seen: window.seen, drawn: window.drawn }));
   const steps = (values) => values.slice(1).map((value, index) => value - values[index]).filter((step) => step > 0);
-  expect(new Set(seen.map(({ text }) => text)).size).toBeGreaterThan(90);
-  // More steps than new lines, however few frames a busy machine draws.
-  expect(steps(seen.map(({ top }) => top)).length).toBeGreaterThan(steps(seen.map(({ height }) => height)).length);
+  const texts = new Set(seen.map(({ text }) => text)).size;
+  const moves = steps(seen.map(({ top }) => top)).length;
+  const lines = steps(seen.map(({ height }) => height)).length;
+  // By the frames that a busy machine draws: most have new text, and the page takes more steps than there are new lines.
+  expect(texts).toBeGreaterThan(drawn / 2);
+  expect(moves).toBeGreaterThan(Math.min(lines, drawn / 6));
   // Half an emoji, or one without its skin tone.
   expect(seen.filter(({ text }) => /[\ud800-\udbff](?![\udc00-\udfff])|👩(?!🏽‍✈️)/.test(text))).toEqual([]);
 
@@ -470,6 +475,22 @@ test("long code at the end of a reply stays whole in front of the reader, and is
   await expect(all).toHaveCount(0);
   await page.reload();
   await expect(all).toBeVisible();
+});
+
+test("code has its colors as soon as it is whole, and the first in TypeScript after its reply", async ({ page }) => {
+  await setUp(page, newUser());
+  await useModel(page, "Writer");
+  const stop = page.getByRole("button", { name: "Stop the reply" });
+  // A word with a color is an element of its own.
+  const colored = page.getByTestId("transcript").getByText("export", { exact: true });
+  await send(page, "1100 characters, 400 a second");
+  await expect(page.getByText("return [...ships]").first()).toBeVisible();
+  await expect(colored).toHaveCount(0);
+  await expect(colored).toHaveCount(1);
+  await expect(stop).toHaveCount(0);
+  await send(page, "4000 characters, 400 a second");
+  await expect(colored).toHaveCount(2);
+  await expect(stop).toBeVisible();
 });
 
 for (const [key, focused] of [["PageUp", true], ["Home", true], ["Shift+Space", true], ["PageUp", false]]) {

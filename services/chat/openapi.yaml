@@ -1503,6 +1503,7 @@ components:
         pinned: {type: boolean}
         archived: {type: boolean, description: Listed apart from the other chats.}
         search: {type: boolean, description: The user turned web search on for this chat. Absent when it is off.}
+        thinking: {type: object, additionalProperties: {type: string}, description: "How long each model thinks in this chat, by the model's id: a value of its `reasoning.supported_efforts`, or `on` or `off` for a model without that list. Empty for the model's default."}
         project: {$ref: "#/components/schemas/Id", description: The project the chat is in. An unknown id counts as none.}
         imported:
           type: object

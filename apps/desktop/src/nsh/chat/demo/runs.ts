@@ -113,7 +113,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
     listModels: async () => [...options.models()],
 
-    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100 }, transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 } }),
+    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100 }, transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {} }),
 
     async transcribe(_recording, signal) {
       if (state() === "offline") throw new ChatError("network", "You are offline.");
@@ -211,9 +211,16 @@ function record(turn: Turn, state: DemoState, pace: number, startedAt: number): 
     usage: { inputTokens: state === "summarised" ? 250_000 : 400, outputTokens: 200 },
     title: turn.title ? sample.title : undefined,
     search: turn.search && !turn.resume ? searchSample.search : undefined,
-    reasoning: turn.resume ? "" : sample.reasoning ?? "",
+    reasoning: turn.resume ? "" : thoughts(sample.reasoning ?? "", turn.thinking),
     text: sample.text.slice(turn.resume ? textOf(turn.messages.at(-1)!).length : 0, truncated ? Math.min(420, sample.text.length - 40) : undefined),
   };
+}
+
+/** Longer thinking says more, and so takes longer. */
+function thoughts(usual: string, level: string | undefined) {
+  if (level === "none" || level === "off") return "";
+  if (level === "low" || level === "minimal") return /^.*?[.。]/.exec(usual)?.[0] ?? "";
+  return level === "max" || level === "xhigh" ? [usual, t("demo.thinking")].filter(Boolean).join("\n\n") : usual;
 }
 
 /** Everything a run ever says and when: the same on each visit. */

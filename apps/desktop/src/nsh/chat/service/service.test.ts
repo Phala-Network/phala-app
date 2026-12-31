@@ -2,8 +2,10 @@
 import { expect, test } from "nsh/test";
 import { ChatError } from "../engine/types";
 import { type SealedReply, type ServicePlatform, Unanswered } from "./channel";
+import type { VaultChats } from "./chats";
 import { newAccountKey, holdKey } from "./keys";
-import { createService, type Service } from "./service";
+import { createService, inVault, type Service, type VaultService } from "./service";
+import { serviceTransport } from "./transport";
 import { deleteVault } from "./vaults";
 
 const instance = "https://chat.example";
@@ -81,4 +83,24 @@ test("a vault is deleted only when that is certain", async () => {
   expect(await remove(lost(), locked())).toEqual({ result: false, requests: 2 });
   expect(await remove(lost(), deleted("another"))).toEqual({ result: false, requests: 2 });
   expect(await remove(lost(), lost())).toEqual({ result: false, requests: 2 });
+});
+
+test("a message goes out without its level of thinking when an instance does not know that yet, and any other refusal stands", async () => {
+  const refused = (kind: string): SealedReply => ({ status: 400, body: new Response(JSON.stringify({ error: { kind, message: kind } })).body! });
+  const begun = (): SealedReply => ({ status: 201, body: new Response(JSON.stringify({ instance, started_at: 5 })).body! });
+  const start = async (thinking: string | undefined, ...answers: SealedReply[]) => {
+    const asked: unknown[] = [];
+    const vault = inVault(answering(...answers).service, Promise.resolve("secret"), () => {});
+    const transport = serviceTransport({
+      service: {} as Service, chats: {} as VaultChats, platform: {} as ServicePlatform,
+      inVault: { ...vault, open: (ask) => { asked.push((ask.body as { reasoning?: unknown }).reasoning); return vault.open({ ...ask, instance }); } } as VaultService,
+    });
+    const result = await transport.start({ id: "run", model: "m", messages: [], thinking }, new AbortController().signal).catch((error: ChatError) => error.kind);
+    return { result, asked };
+  };
+  const started = { startedAt: 5, created: true };
+  expect(await start("max", begun())).toEqual({ result: started, asked: [{ effort: "max" }] });
+  expect(await start("off", refused("invalidRequest"), begun())).toEqual({ result: started, asked: [{ enabled: false }, undefined] });
+  expect(await start("max", refused("reasoningUnsupported"))).toEqual({ result: "reasoningUnsupported", asked: [{ effort: "max" }] });
+  expect(await start(undefined, refused("invalidRequest"))).toEqual({ result: "invalidRequest", asked: [undefined] });
 });

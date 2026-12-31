@@ -1,29 +1,39 @@
-import { type ClipboardItem, computed, signal, Text, View, type ViewRef } from "nsh";
+import { type ClipboardItem, computed, type InputRef, signal, Text, View, type ViewRef } from "nsh";
 import { TextView } from "nsh/base";
-import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, PressTarget, toneColor, type IconSource } from "../ui";
+import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
 import { citeSources } from "./engine/markdown";
 import { proofOf } from "./engine/reply";
 import { attachmentsOf, sourcesOf, textOf, textWithSources } from "./engine/tree";
-import type { AssistantMessage, ChatModel, Conversation, Message, MessagePart, ReasoningPart, Source, UserMessage } from "./engine/types";
+import type { AssistantMessage, Conversation, Message, MessagePart, ReasoningPart, Source, UserMessage } from "./engine/types";
 import { passagesOf } from "./engine/quote";
 import { WISHES } from "./engine/wire";
 import { toHtml } from "./formats";
 import { errorText, t } from "./i18n";
 import { asDocument, type Found } from "./find";
 import { Caret, type CodeFolds, FoundText, Markdown } from "./Markdown";
+import { MessageInput } from "./MessageInput";
 import type { ReadAloud } from "./read-aloud";
 import type { SaveFile } from "./save-file";
+import type { ThinkingLevel } from "./thinking";
 import { WebSearch } from "./WebSearch";
 
 export interface MessageActions {
   busy: () => boolean;
   ready: () => boolean;
+  /** On phones, where the message field is the place for it. */
   edit: (message: UserMessage) => void;
+  /** Sends a message again with another text. */
+  sendEdited: (message: UserMessage, text: string) => void;
+  /** Whether the chosen model cannot read what is attached. */
+  unreadable: (message: UserMessage) => boolean;
   /** Asks for another version, with what should be different if anything. */
   retry: (message: AssistantMessage, wish?: string) => void;
+  /** Other levels of thinking for another version. */
+  thinking: () => readonly ThinkingLevel[];
+  rethink: (message: AssistantMessage, level: string) => void;
   chooseModel: (message: AssistantMessage) => void;
   sayWish: (message: AssistantMessage) => void;
   resume: (message: AssistantMessage) => void;
@@ -117,8 +127,36 @@ export function DeletedMessage(props: { message: Message; version: Version; acti
   );
 }
 
-export function SentMessage(props: { message: UserMessage; version: Version; found: (place: number) => Found | undefined; actions: MessageActions }) {
+export type Edits = ReturnType<typeof createEdits>;
+
+/** The messages being edited in their place, by id, in all chats: they stay while another one is open. */
+export function createEdits() {
+  const edits = signal<Readonly<Record<string, { before: string; text: string }>>>({});
+  return {
+    text: (id: string) => edits()[id]?.text,
+    begin: (id: string, text: string) => edits.update((all) => ({ ...all, [id]: { before: text, text } })),
+    write: (id: string, text: string) => edits.update((all) => all[id] ? { ...all, [id]: { ...all[id], text } } : all),
+    end: (id: string) => edits.update(({ [id]: _, ...others }) => others),
+    /** Whether something is written that was not sent. */
+    any: () => Object.values(edits()).some(({ before, text }) => text !== before),
+  };
+}
+
+export function SentMessage(props: { message: UserMessage; version: Version; found: (place: number) => Found | undefined; edits: Edits; actions: MessageActions }) {
   const text = () => textOf(props.message);
+  const editing = () => props.edits.text(props.message.id) !== undefined;
+  let field: InputRef | undefined;
+  let pencil: ViewRef | undefined;
+  const edit = () => {
+    if (isPhone) return props.actions.edit(props.message);
+    props.edits.begin(props.message.id, text());
+    // Not by `autoFocus`: scrolled back into view, the field would take the focus again.
+    requestAnimationFrame(() => { field?.focus(); field?.setSelection(text().length); });
+  };
+  const cancel = () => {
+    props.edits.end(props.message.id);
+    requestAnimationFrame(() => pencil?.focus());
+  };
   return (
     <View class="items-end gap-1 py-2">
       <If when={attachmentsOf(props.message).length}>
@@ -126,6 +164,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
           <Each of={attachmentsOf(props.message)} key={({ id }) => id}>{(item) => <AttachmentChip attachment={item()} />}</Each>
         </View>
       </If>
+      <If when={!editing()} else={<EditedMessage ref={(input) => { field = input; }} message={props.message} edits={props.edits} actions={props.actions} onCancel={cancel} />}>
       <If when={text()}>
         <View class="max-w-[85%] gap-2 rounded-2xl bg-muted px-4 py-2.5">
           <Each of={passagesOf(text())}>
@@ -149,8 +188,32 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
           <Action label={copied() === props.message.id ? t("common.copied") : t("message.copy")} icon={copied() === props.message.id ? icons.check : icons.copy}
             onPress={() => void copy(props.message.id, { text: text() })} />
         </If>
-        <Action label={t("message.edit")} icon={icons.pencil} disabled={props.actions.busy() || !props.actions.ready()} onPress={() => props.actions.edit(props.message)} />
+        <Action ref={(button) => { pencil = button; }} label={t("message.edit")} icon={icons.pencil} disabled={props.actions.busy() || !props.actions.ready()} onPress={edit} />
         <More message={props.message} actions={props.actions} />
+      </View>
+      </If>
+    </View>
+  );
+}
+
+/** The field in the place of a message. */
+function EditedMessage(props: { ref: (input: InputRef) => void; message: UserMessage; edits: Edits; actions: MessageActions; onCancel: () => void }) {
+  const text = () => props.edits.text(props.message.id) ?? "";
+  const unreadable = () => props.actions.unreadable(props.message);
+  const canSend = () => !props.actions.busy() && props.actions.ready() && !unreadable() && Boolean(text().trim() || attachmentsOf(props.message).length);
+  const send = () => {
+    if (!canSend()) return;
+    const edited = text();
+    props.edits.end(props.message.id);
+    props.actions.sendEdited(props.message, edited);
+  };
+  return (
+    <View class="w-full gap-1 rounded-2xl border border-input bg-card p-1.5 shadow-xs">
+      <MessageInput ref={props.ref} label={t("message.edit")} testID="edited" maxLines={12} value={text()} onChange={(value) => props.edits.write(props.message.id, value)} onSubmit={send} onEscape={props.onCancel} />
+      <If when={unreadable()}><Text role="alert" class="px-3 text-xs leading-4 text-destructive">{t("composer.textOnly")}</Text></If>
+      <View class="flex-row justify-end gap-2">
+        <Button label={t("common.cancel")} onPress={props.onCancel} />
+        <Button variant="primary" label={t("composer.send")} disabled={!canSend()} onPress={send} />
       </View>
     </View>
   );
@@ -167,8 +230,6 @@ export function createUnfolded() {
     toggle: (message: string, index = 0) => keys.update((all) => ({ ...all, [key(message, index)]: !all[key(message, index)] })),
   };
 }
-
-export const modelName = (models: readonly ChatModel[], id: string) => models.find((model) => model.id === id)?.name ?? id.slice(id.indexOf("/") + 1);
 
 /** Whether its earlier messages are being summarised. */
 export const makingRoom = (chat?: Conversation) => Boolean(chat?.compactions?.some(({ status }) => status === "streaming"));
@@ -222,10 +283,11 @@ export function Reply(props: {
       : t("message.interrupted") : undefined;
   return (
     <View class="gap-2 py-2">
-      <View class="min-h-8 flex-row flex-wrap items-center gap-1">
+      <View class="min-h-8 flex-row flex-wrap items-center gap-x-3 gap-y-1">
         <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="min-w-0 shrink truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
         <If when={proofOf(props.message)}>
-          {(verification) => <ReplyLock message={props.message} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} onPress={props.onProof} />}
+          {/* Its own margin goes, so that it lines up with the name when it stands below it. */}
+          {(verification) => <View class="-ml-2"><ReplyLock message={props.message} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} onPress={props.onProof} /></View>}
         </If>
       </View>
       <Each of={parts().map((_, index) => index)}>
@@ -303,6 +365,7 @@ function Again(props: { message: AssistantMessage; actions: MessageActions }) {
         { label: t("again.model"), icon: icons.bot, symbol: "cpu", onSelect: () => actions.chooseModel(message) },
         ...written ? [{ label: t("again.say"), icon: icons.pencil, symbol: "pencil", onSelect: () => actions.sayWish(message) }] : [],
       ] },
+      ...actions.thinking().length ? [{ title: t("thinking.title"), actions: actions.thinking().map(({ value, name }) => ({ label: t(name), onSelect: () => actions.rethink(message, value) })) }] : [],
     ];
   };
   return (

@@ -1,7 +1,7 @@
 // The engine's transport, over the chat service.
 import { sseData } from "../engine/sse";
 import { ChatError, type ChatTransport, type Receipt, type RunEvent } from "../engine/types";
-import { chatModels, contextOf } from "../engine/wire";
+import { chatModels, contextOf, reasoningOf } from "../engine/wire";
 import { fromUtf8, readAll } from "./bytes";
 import type { GatewayReport, SealedReply, ServicePlatform } from "./channel";
 import type { VaultChats } from "./chats";
@@ -59,15 +59,22 @@ export function serviceTransport({ service, inVault, chats, platform }: {
     transcribe: ({ type, data }, signal) => inVault.ask({ method: "POST", path: "/v1/transcriptions", body: data, type, once: true, signal }),
     async start(turn, signal) {
       const store = turn.store && await chats.sealTurn(turn.store, turn.resume ?? false);
+      let { thinking } = turn;
       const start = () => askRun(turn.id, {
         method: "PUT", signal,
         body: {
           kind: turn.compaction ? "compaction" : undefined, model: turn.model, messages: contextOf(turn), title: turn.title, search: turn.search, store,
+          reasoning: thinking && reasoningOf(thinking),
           parts: turn.resume && !store ? turn.messages.at(-1)!.parts : undefined,
         },
       });
       const reply = await start().catch(async (error) => {
         if (refusedWith(error, "service") && await service.leaveDraining()) return start();
+        // While the service is updated, an older instance may not know the setting. The message matters more.
+        if (thinking && refusedWith(error, "invalidRequest")) {
+          thinking = undefined;
+          return start();
+        }
         throw error;
       });
       const run: WireRun = JSON.parse(fromUtf8(await readAll(reply.body)));

@@ -34,7 +34,7 @@ export function Choices(): JSX.Element {
             {/* All of it: on a low screen the buttons alone may take more than there is. */}
             <Scroll class="min-h-0 shrink" contentClass="gap-4 p-5">
               <View class="gap-2">
-                <Text role="header" class="text-base font-medium text-foreground">{asked().title}</Text>
+                <Text role="header" class="text-base font-semibold text-foreground">{asked().title}</Text>
                 <Text class="text-sm leading-5 text-muted-foreground">{asked().description}</Text>
               </View>
               <If when={asked().actions.length < 2} else={

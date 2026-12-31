@@ -99,7 +99,7 @@ export function SheetFrame(props: FrameProps): JSX.Element {
     <View class="gap-1 border-b border-border px-4 md:px-5" classList={{ "py-3": !isLow(), "py-1": isLow() }}>
       <View class="flex-row items-center justify-between gap-2">
         {props.mark}
-        <Text role="header" class="min-w-0 flex-1 text-base font-medium text-foreground" style={{ numberOfLines: isCramped() ? 1 : undefined }}>{props.heading ?? props.title}</Text>
+        <Text role="header" class="min-w-0 flex-1 text-base font-semibold text-foreground" style={{ numberOfLines: isCramped() ? 1 : undefined }}>{props.heading ?? props.title}</Text>
         <View class="-mr-2 pointer-coarse:mr-[calc(-4px-var(--touch-over))] flex-row items-center gap-1 pointer-coarse:gap-0">{props.actions}<IconButton ref={focusClose} ghost size="sm" label={labels.close()} icon={icons.x} onPress={props.onClose} /></View>
       </View>
       <If when={isCramped() && keyboardFrame().height ? undefined : props.description}>

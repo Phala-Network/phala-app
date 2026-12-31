@@ -6,6 +6,7 @@ import { copyItem } from "./clipboard";
 import { citeSources, displayMath, openCode } from "./engine/markdown";
 import type { Source } from "./engine/types";
 import type { Found } from "./find";
+import { Formula } from "./Formula";
 import { tableHtml, toCsv, toTsv } from "./formats";
 import { t } from "./i18n";
 import { openLink } from "./open-link";
@@ -17,6 +18,9 @@ const BEFORE = 5;
 const COLORED = 200;
 /** The least width of a table's column. NSH takes half of the longest text, so that one column can fill a phone. */
 const COLUMN = 136;
+/** What a formula stands between: `$`, `\(`, `\[`, or the fence of a block of code. With more of them, words for all formulas could take too long. */
+const MATH_MARKS = /\$|\\[()[\]]|```|~~~/g;
+const MOST_MATH_MARKS = 300;
 
 /**
  * NSH colors a block in one go when it first shows, for 10 to 20 ms with a dozen
@@ -98,10 +102,13 @@ interface MarkdownProps {
 }
 
 function Written(props: MarkdownProps & { caret: boolean }) {
+  const inWords = computed(() => !props.streaming && (props.text.match(MATH_MARKS)?.length ?? 0) <= MOST_MATH_MARKS);
+  const width = signal(Infinity);
   return (
     <FoundText
       found={props.found}
       selectable
+      onLayout={({ bounds }) => width.set(bounds.size.width)}
       renderCodeBlock={(block) => <CodeBlock block={block} flowing={props.streaming} writing={props.streaming && props.text.trimEnd().endsWith(block.code)} folds={props.folds} />}
       // NSH 0.10 cannot hand out a table with a match in it ("Inline::SearchMatch cannot be serialized"). The room of the menu stays.
       renderTableActions={props.found ? undefined : (table) => <TableMenu table={table} saveFile={props.saveFile} />}
@@ -109,6 +116,7 @@ function Written(props: MarkdownProps & { caret: boolean }) {
       markdown={citeSources(displayMath(props.text), props.sources ?? [])}
       options={{ streaming: props.streaming }}
       streamingCaret={props.caret ? <Caret /> : undefined}
+      renderMath={(formula) => <Formula formula={formula} inWords={inWords()} width={width()} />}
       renderImage={(image) => <ImageLink source={image.src} alt={image.alt} />}
       class="gap-3 text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground"
       classes={{

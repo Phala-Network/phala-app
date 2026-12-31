@@ -4,6 +4,7 @@ import { encode, recordsOf, type StoredProject } from "../engine/stored";
 import type { AssistantMessage, Attachment, Conversation, Message, UserMessage } from "../engine/types";
 import { chatModels } from "../engine/wire";
 import { t } from "../i18n";
+import { modelName } from "../models";
 import type { SharedLink, Shares } from "../service/shares";
 import { newSecret, shareId } from "../share/link";
 import catalog from "./models.json";
@@ -69,7 +70,7 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
 /** Raise the number when the records change: a demo keeps no old ones. */
-const CHATS = "demo.chats5.";
+const CHATS = "demo.chats6.";
 const SEEDED = "demo.seeded.";
 
 /**
@@ -166,7 +167,8 @@ function conversation(id: string, at: number, turns: readonly Sample[], extra: {
       replied(`${id}-${turn}-reply`, `${id}-${turn}`, at, sample, extra.model ?? QWEN),
     ];
   });
-  return { id: `sample-${id}`, title: extra.title ?? turns[0]!.title, createdAt: at, updatedAt: at, messages, chosen: {} };
+  const model = extra.model ?? QWEN;
+  return { id: `sample-${id}`, title: extra.title ?? turns[0]!.title, createdAt: at, updatedAt: at, messages, chosen: {}, names: { [model]: modelName(MODELS, model) } };
 }
 
 /** A pinned chat whose first message was edited, and answered twice after that. */

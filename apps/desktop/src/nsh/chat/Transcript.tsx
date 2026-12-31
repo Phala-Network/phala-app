@@ -320,7 +320,7 @@ export function Transcript(props: {
                       makingRoom={makingRoom(props.conversation)}
                       last={props.messages.at(-1)?.id === message().id}
                       reconnecting={props.reconnecting.includes(message().id)}
-                      modelName={modelName(props.models, (message() as AssistantMessage).model)}
+                      modelName={modelName(props.models, (message() as AssistantMessage).model, props.conversation.names)}
                       temporary={Boolean(props.conversation.temporary)}
                       sample={props.sample}
                       saveFile={props.saveFile}
@@ -341,7 +341,7 @@ export function Transcript(props: {
                 </If>
                 <If when={compactionBelow(props.conversation, message().id)}>
                   {(compaction) => (
-                    <Summary compaction={compaction()} modelName={modelName(props.models, compaction().model)} sample={props.sample} saveFile={props.saveFile}
+                    <Summary compaction={compaction()} modelName={modelName(props.models, compaction().model, props.conversation.names)} sample={props.sample} saveFile={props.saveFile}
                       open={unfolded.has(compaction().id)} onToggle={() => unfolded.toggle(compaction().id)} />
                   )}
                 </If>

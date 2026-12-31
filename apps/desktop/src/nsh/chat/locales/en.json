@@ -441,6 +441,7 @@
   "composer.checkAgain": "Check again",
   "composer.reading": "You are reading the copy on this device. Nothing can be sent or changed while your chats are locked.",
   "composer.unreachable": "The service could not be reached.",
+  "composer.chooseModel": "Choose a model",
   "composer.modelGone": "This chat's model is not available any more. Choose another model to go on.",
   "composer.filesTooLong": "These files may be longer than this model reads. Choose a model that reads more, or remove a file.",
   "queue.title": "Queued messages",

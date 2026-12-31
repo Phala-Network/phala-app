@@ -577,6 +577,18 @@ for (const { width, height } of [{ width: 844, height: 390 }, { width: 640, heig
   });
 }
 
+test("a chat whose model is gone says its name, and offers the list of models", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Demo" }).click();
+  await page.getByText("Model unavailable", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "Model: Qwen4 35B A3B" })).toBeVisible();
+  await page.getByRole("button", { name: "Choose a model", exact: true }).click();
+  await expect(page.getByRole("option").first()).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Model: DeepSeek V4.1 Flash, TEE" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Choose a model", exact: true })).toHaveCount(0);
+});
+
 test("a file that is added to a full row comes into view, also when it is read later, and an opened draft stays at its start", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   // Files are read one after another: a PDF whose reader still loads keeps the next ones waiting.

@@ -40,7 +40,7 @@ export function ShareSheet(props: { store: ChatStore; conversation: Conversation
     frozen.set(readable && { title: readable.title, messages: activePath(readable) });
   };
   void store.engine.refresh(id).catch(() => {}).then(preview);
-  const shared = (messages: readonly Message[] = []) => sharedMessages(messages, { pictures: pictures(), files: files(), modelName: (model) => modelName(store.models(), model) });
+  const shared = (messages: readonly Message[] = []) => sharedMessages(messages, { pictures: pictures(), files: files(), modelName: (model) => modelName(store.models(), model, current()?.names) });
   const messages = () => shared(frozen()?.messages);
   /** Whether the chat still begins with what the preview shows. More may have been written since. */
   const unchanged = () => {

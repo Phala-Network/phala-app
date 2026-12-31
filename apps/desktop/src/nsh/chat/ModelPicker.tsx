@@ -12,7 +12,7 @@ const WIDE = 720;
 /** The least height the list is of use in: the search, a few models and how long they think. */
 const LEAST = 300;
 
-export function ModelPicker(props: { store: ChatStore; /** The message box around it. The list opens beside it, so that the text stays in view. */ box?: ViewRef; }) {
+export function ModelPicker(props: { store: ChatStore; /** The message box around it. The list opens beside it, so that the text stays in view. */ box?: ViewRef; /** Hands out what opens the list, for a button elsewhere. */ onReady?: (open: () => void) => void }) {
   const { store } = props;
   const open = signal(false);
   /** The height beside the message box. */
@@ -20,7 +20,7 @@ export function ModelPicker(props: { store: ChatStore; /** The message box aroun
   const inSheet = signal(isPhone);
   const row = computed(() => rowOf(listModels(store.models()), store.model()));
   const uncensored = () => store.selectedModel()?.uncensored ? t("models.uncensored") : undefined;
-  const label = () => store.models().length ? modelName(store.models(), store.model()) : t(store.channel().state === "verifying" || store.listing() ? "models.loading" : "models.none");
+  const label = () => store.models().length ? modelName(store.models(), store.model(), store.selected().names) : t(store.channel().state === "verifying" || store.listing() ? "models.loading" : "models.none");
   /** Said only when it is not the usual one. */
   const thinking = () => {
     const level = store.thinking()?.levels.find(({ value }) => value === store.thinking()?.chosen);
@@ -36,6 +36,7 @@ export function ModelPicker(props: { store: ChatStore; /** The message box aroun
     inSheet.set(Math.max(above, below) < LEAST);
     open.set(true);
   };
+  props.onReady?.(() => void show(true));
   const button = (onPress?: () => void) => (
     <View role="button" focusable accessibilityLabel={[t("models.label", { name: label() }), store.selectedModel() && TEE, thinking() && t("thinking.label", { level: thinking()! })].filter(Boolean).join(", ")} onPress={onPress}
       class="min-h-(--height-input) pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 rounded-(--radius-control) px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">

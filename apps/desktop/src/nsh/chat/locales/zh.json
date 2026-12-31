@@ -441,6 +441,7 @@
   "composer.checkAgain": "重新检查",
   "composer.reading": "你正在阅读本设备上的副本。聊天锁定期间，无法发送或更改内容。",
   "composer.unreachable": "无法连接服务。",
+  "composer.chooseModel": "选择模型",
   "composer.modelGone": "这个聊天使用的模型已不可用。请选择其他模型继续。",
   "composer.filesTooLong": "这些文件可能超出此模型能读取的长度。请换一个能读取更多内容的模型，或移除一个文件。",
   "queue.title": "排队的消息",

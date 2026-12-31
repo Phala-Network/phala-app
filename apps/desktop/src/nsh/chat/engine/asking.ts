@@ -18,6 +18,8 @@ export interface AskingOptions {
   searches?: (model: string) => boolean;
   /** How long the user wants this model to think in this chat, empty for as usual. Without it, or without an answer, that cannot be chosen. */
   thinking?: (model: string, conversation: Conversation) => string | undefined;
+  /** What a model is called, while the catalog has it. */
+  nameOf?: (model: string) => string | undefined;
   chats: Chats;
   records: Records;
   now: () => number;
@@ -147,6 +149,8 @@ export function createAsking(options: AskingOptions) {
     // Kept with the chat, so that it goes on in the same way later and on other devices.
     const level = options.thinking?.(model, find(id)!);
     if (level !== undefined && find(id)!.thinking?.[model] === undefined) change(id, (conversation) => ({ ...conversation, thinking: { ...conversation.thinking, [model]: level } }));
+    const name = options.nameOf?.(model);
+    if (name && find(id)!.names?.[model] !== name) change(id, (conversation) => ({ ...conversation, names: { ...conversation.names, [model]: name } }));
     change(id, (conversation) => ({ ...append(conversation, reply), updatedAt: now(), archived: undefined }));
     if (again) wishes.set(reply.id, again);
     run(id, reply, { again });

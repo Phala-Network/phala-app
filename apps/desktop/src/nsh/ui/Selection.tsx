@@ -3,6 +3,7 @@ import { Radio, RadioGroup, Select as BaseSelect } from "nsh/base";
 import { LIT_QUIET } from "./Button";
 import { CONTROL, CONTROL_TEXT } from "./Field";
 import { BrandMark } from "./Marks";
+import { Hint } from "./Hint";
 import { Icon } from "./Icon";
 import { icons, type IconSource } from "./icons";
 import { popup } from "./motion";
@@ -33,7 +34,7 @@ export function Segmented<T extends string>(props: SelectionProps<T> & { iconOnl
         {(option) => (
           <Radio
             accessibilityLabel={option().label}
-            tooltip={props.iconOnly ? option().label : option().hint}
+            tooltip={props.iconOnly || option().hint ? <Hint label={option().hint ?? option().label} /> : undefined}
             checked={props.value === option().value}
             disabled={props.disabled}
             onChange={() => {

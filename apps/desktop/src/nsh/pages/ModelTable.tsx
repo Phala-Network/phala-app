@@ -1,7 +1,7 @@
 import { Text, View, type JSX } from "nsh";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "nsh/base";
 import type { ModelSummary } from "../../shared/contracts";
-import { Badge, ModelMark, IconButton, icons, pressRow, StateLabel, TeeMark } from "../ui";
+import { Badge, Hint, ModelMark, IconButton, icons, pressRow, StateLabel, TeeMark } from "../ui";
 import { formatCalendarDate } from "./format";
 import { displayName, modelLifecycle, type ModelColumn } from "./models";
 import { t } from "../i18n";
@@ -69,17 +69,17 @@ function ModelRow(props: { model: ModelSummary; columns: ModelColumn[]; copied: 
           <ModelMark id={props.model.id} />
           <View class="@container/identity min-w-0 flex-1">
             <View class="flex-row items-center gap-x-1.5 gap-y-1 @max-[320px]/identity:flex-wrap">
-              <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground @max-[320px]/identity:w-full" tooltip={displayName(props.model)}>{title()}</Text>
+              <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground @max-[320px]/identity:w-full">{title()}</Text>
               <If when={props.model.isTee}><TeeMark /></If>
               <If when={props.model.uncensored}><Badge text={t("models.uncensored")} /></If>
               <If when={lifecycle()}>
                 {(state) => state().status === "deprecated"
                   ? <StateLabel tone="danger" text={t("modelTable.deprecated")} />
-                  : <View tooltip={t("models.deprecatesOn", { date: formatCalendarDate(state().date) })}><StateLabel tone="warning" text={t("modelTable.deprecating")} /></View>}
+                  : <View tooltip={<Hint label={t("models.deprecatesOn", { date: formatCalendarDate(state().date) })} />}><StateLabel tone="warning" text={t("modelTable.deprecating")} /></View>}
               </If>
             </View>
             <View class="flex-row items-center gap-1">
-              <Text class="min-w-0 shrink truncate font-mono text-xs text-muted-foreground" tooltip={props.model.id}>{props.model.id}</Text>
+              <Text class="min-w-0 shrink truncate font-mono text-xs text-muted-foreground">{props.model.id}</Text>
               <IconButton ghost size="xs" label={t("modelTable.copy", { id: props.model.id })} icon={props.copied ? icons.check : icons.copy} onPress={props.onCopy} />
             </View>
           </View>

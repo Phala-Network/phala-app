@@ -200,6 +200,8 @@ test("a screen reader finds the question as a heading, and hears the formulas in
   await expect(page.getByRole("heading", { name: "You: Show me the quadratic formula with an example", level: 2 })).toBeVisible();
   await expect(page.getByRole("img", { name: "a, x, squared, plus, b, x, plus, c, equals, 0", exact: true })).toBeVisible();
   await expect(page.getByRole("img", { name: /start fraction, minus, b, plus minus, square root of/ })).toBeVisible();
+  // A screen reader that finds something within the picture reads that instead of its name.
+  await expect(page.getByRole("img", { name: /^a, x, squared/ }).locator("> *")).toHaveAttribute("aria-hidden", "true");
   // What is copied off the page still has the formula in its place.
   const { x, y } = await page.getByText("The quadratic formula solves").boundingBox();
   await page.mouse.click(x + 5, y + 8, { clickCount: 3 });

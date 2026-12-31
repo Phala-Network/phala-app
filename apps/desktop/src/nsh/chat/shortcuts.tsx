@@ -86,10 +86,10 @@ export function ShortcutsSheet(props: { settings: boolean; onClose: () => void }
   ];
   return (
     <Sheet open title={t("keys.title")} onClose={props.onClose}>
-      <View class="overflow-hidden rounded-(--radius-group) border border-border">
+      <View class="overflow-hidden border-y border-border">
         <Each of={rows()} key={({ keys }) => keys}>
           {(row, index) => (
-            <View class="min-h-11 flex-row items-center gap-3 px-4 py-2" classList={{ "border-b border-border": index() < rows().length - 1 }}>
+            <View class="min-h-11 flex-row items-center gap-3 py-2" classList={{ "border-b border-border": index() < rows().length - 1 }}>
               <Text class="min-w-0 flex-1 text-sm text-foreground">{t(row().text)}</Text>
               <Text class="rounded-md border border-border bg-muted px-2 py-0.5 text-xs font-medium text-foreground">{keymap.label(row().keys)}</Text>
             </View>

@@ -33,8 +33,10 @@ async function ask(page) {
   await page.keyboard.press("Enter");
 }
 
-async function expectAccessible(page, screen) {
-  const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+/** With `popup` only that is looked at for the size of its targets: it may cover a part of one below it. */
+async function expectAccessible(page, screen, popup) {
+  const builder = popup ? new AxeBuilder({ page }).include(popup) : new AxeBuilder({ page });
+  const { violations } = await builder.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     // Experimental: it joins the lines of a label without a space, so a name with the same words does not count.
     .disableRules(["label-content-name-mismatch"]).analyze();
   const found = violations.flatMap(({ id, help, nodes }) => nodes
@@ -64,10 +66,11 @@ for (const colorScheme of ["light", "dark"]) {
       await page.keyboard.press("Escape");
       await expect(page.getByRole(role, { name })).toBeHidden();
     }
+    const POPUP = '[role="dialog"], [role="menu"], [role="listbox"]';
     for (const button of [/^Model: /, "Encrypted. About this conversation's encryption", /^Account: /, "Options for Flat sourdough"]) {
       await page.getByRole("button", { name: button }).click();
       await expect(page.getByRole("dialog").or(page.getByRole("menu")).or(page.getByRole("listbox")).first()).toBeVisible();
-      await expectAccessible(page, String(button));
+      await expectAccessible(page, String(button), POPUP);
       await page.keyboard.press("Escape");
     }
   });

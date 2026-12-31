@@ -121,14 +121,40 @@ test("who never set the proxy up sees no offer in a new chat, and the first step
   await expect(page.getByRole("button", { name: /Add Profile/ }).first()).toBeVisible();
 });
 
-test("a proxy user who is not signed in to Chat reaches everything", async ({ page }) => {
+test("who updates from the app without Chat lands on Protection and needs no chat account", async ({ page }) => {
   await open(page, { scene: "old" });
-  await place(page).click();
   await expect(main(page)).toBeChecked();
+  await expect(page.getByRole("switch", { name: /Claude Code/ })).toBeEnabled();
   await button(page, "Usage").click();
   await expect(page.getByRole("region", { name: "Usage" })).toContainText("Usage history");
   await button(page, "Settings").first().click();
   await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+  // Chat is one press away, and stays the choice.
+  await button(page, "New chat").click();
+  await expect(page.getByRole("button", { name: /RedPill/ })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("button", { name: /RedPill/ })).toBeVisible();
+  await place(page).click();
+  await expect(main(page)).toBeChecked();
+});
+
+test("a fresh install starts with the sign-in page, and Protection works without it", async ({ page }) => {
+  await open(page, { scene: "first" });
+  await expect(page.getByRole("button", { name: /RedPill/ })).toBeVisible();
+  await expect(main(page)).toBeHidden();
+  await place(page).click();
+  await expect(page.getByRole("button", { name: /Add Profile/ }).first()).toBeEnabled();
+});
+
+test("signing out of Chat leaves the sidebar and Protection", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: /Alex Chen/ }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: /RedPill/ })).toBeVisible();
+  await place(page).click();
+  await main(page).click();
+  await expect(main(page)).not.toBeChecked();
 });
 
 test("on a phone the list is a menu, which Escape closes", async ({ page }) => {

@@ -347,7 +347,7 @@ export function SessionSummary(): JSX.Element {
       <View class="gap-3 @max-[340px]/session:flex-row @max-[340px]/session:items-center @max-[340px]/session:justify-between">
         <View class="min-h-8 shrink flex-row items-center gap-2">
           <View class="@max-[256px]/session:hidden"><Icon source={icons.chartNoAxesColumn} size={18} muted /></View>
-          <Text class="shrink text-base font-semibold text-foreground">{t("overview.session")}</Text>
+          <Text class="shrink text-base font-medium text-foreground">{t("overview.session")}</Text>
         </View>
         <If when={state().protection.phase === "protected" ? state().protectedSince : undefined}>
           {(since) => <SessionTime since={since()} prominent />}
@@ -371,7 +371,7 @@ function SessionFigure(props: { label: string; value: string }) {
   return (
     <View class="min-w-0 justify-end gap-1 @max-[340px]/session:flex-row @max-[340px]/session:items-center @max-[340px]/session:justify-between">
       <Text class="text-xs text-muted-foreground">{props.label}</Text>
-      <Text class="shrink text-2xl font-semibold text-foreground @max-[388px]/session:text-xl @max-[340px]/session:text-base" style={{ fontVariant: ["tabular-nums"] }}>{props.value}</Text>
+      <Text class="shrink text-2xl font-semibold tracking-tight text-foreground @max-[388px]/session:text-xl @max-[340px]/session:text-base" style={{ fontVariant: ["tabular-nums"] }}>{props.value}</Text>
     </View>
   );
 }

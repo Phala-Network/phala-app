@@ -23,7 +23,7 @@ function Panel(props: { open: boolean; title: string; onClose: () => void; child
   if (platform.os === "ios") {
     return (
       <Dialog open={props.open} presentation="pageSheet" detents={["medium", "large"]} grabber accessibilityLabel={props.title} onOpenChange={onOpenChange}
-        class="flex-1 bg-card pt-3 pb-[env(safe-area-inset-bottom)]">
+        class="flex-1 bg-popover pt-3 pb-[env(safe-area-inset-bottom)]">
         {props.children}
       </Dialog>
     );
@@ -32,7 +32,7 @@ function Panel(props: { open: boolean; title: string; onClose: () => void; child
     return (
       <BottomSheet open={props.open} closeOnSwipe grabber accessibilityLabel={props.title} onOpenChange={onOpenChange}
         grabberClass="mt-3 h-1 w-8 self-center rounded-full bg-muted-foreground"
-        popupClass="max-h-[92%] rounded-t-(--radius-sheet) bg-card pb-[env(safe-area-inset-bottom)]" backdropClass="bg-neutral-950/40">
+        popupClass="max-h-[92%] rounded-t-(--radius-sheet) bg-popover pb-[env(safe-area-inset-bottom)]" backdropClass="bg-neutral-950/40">
         {props.children}
       </BottomSheet>
     );
@@ -43,7 +43,7 @@ function Panel(props: { open: boolean; title: string; onClose: () => void; child
       presentation="formSheet"
       accessibilityLabel={props.title}
       onOpenChange={onOpenChange}
-      class="m-auto max-h-[88%] w-[94%] max-w-xl shrink overflow-hidden rounded-(--radius-dialog) border border-border bg-card shadow-md"
+      class="m-auto max-h-[88%] w-[94%] max-w-xl shrink overflow-hidden rounded-(--radius-dialog) border border-border bg-popover shadow-md"
       backdropClass="bg-neutral-950/40"
     >
       {props.children}
@@ -60,7 +60,7 @@ export function SheetFrame(props: FrameProps): JSX.Element {
       <View class="gap-1 border-b border-border px-4 py-3 md:px-5">
         <View class="flex-row items-center justify-between gap-2">
           {props.mark}
-          <Text role="header" class="min-w-0 flex-1 text-base font-semibold text-foreground">{props.title}</Text>
+          <Text role="header" class="min-w-0 flex-1 text-base font-medium text-foreground">{props.title}</Text>
           <IconButton ghost size="sm" label={labels.close()} icon={icons.x} onPress={props.onClose} />
         </View>
         <If when={props.description}>

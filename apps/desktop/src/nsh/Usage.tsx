@@ -158,7 +158,7 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
             }}
             onPosition={({ available }) => calendarHeight.set(available.height)}
             popupStyle={{ maxHeight: calendarHeight() }}
-            popupClass="w-[312px] rounded-(--radius-group) border border-border bg-card p-3 shadow-lg md:w-[560px]"
+            popupClass="w-[312px] rounded-(--radius-group) border border-border bg-popover p-3 shadow-lg md:w-[560px]"
             trigger={<View class="h-(--height-input) flex-row items-center gap-2 rounded-(--radius-control) border border-input bg-muted px-3 hover:bg-border" accessibilityLabel={t("usage.dateRange", { range: usageDateLabel(range()) })}>
               <Icon source={icons.calendarRange} />
               <Text class="min-w-0 shrink truncate text-sm text-foreground">{usageDateLabel(range())}</Text>
@@ -193,7 +193,7 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
       <If when={page()?.summary.requests || restoringChart()}>
         <Card>
           <View class="flex-row flex-wrap items-center justify-between gap-3">
-            <Text role="header" class="text-base font-semibold text-foreground">{t("usage.byModel")}</Text>
+            <Text role="header" class="text-base font-medium text-foreground">{t("usage.byModel")}</Text>
             <Segmented<UsageMetric>
               label={t("usage.metric")}
               value={metric()}

@@ -127,7 +127,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
         </View>
       </If>
       <If when={text()}>
-        <View class="max-w-[85%] gap-2 rounded-(--radius-bubble) bg-muted px-4 py-2.5">
+        <View class="max-w-[85%] gap-2 rounded-(--radius-bubble) bg-accent px-4 py-2.5">
           <Each of={passagesOf(text())}>
             {(passage, index) => (
               <View classList={{ "border-l-2 border-input pl-3": passage().quote }}>

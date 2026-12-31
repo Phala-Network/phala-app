@@ -1,5 +1,5 @@
 // The desktop app with sample data, in a browser: scripts/stage-home.mjs makes an app of it.
-// Its address chooses what it shows: ?scene=off&theme=dark&lang=zh. The language en-XA is made up, see pseudo.ts.
+// Its address chooses what it shows: ?scene=off&theme=dark&lang=zh. &page=agents opens a page, an empty &page= opens it as if for the first time. The language en-XA is made up, see pseudo.ts.
 import { host, View, windowSize } from "nsh";
 import { ChatDemo, readChoices } from "../../chat/demo/Demo";
 import { restorePreferences } from "../../chat/preferences";
@@ -24,6 +24,8 @@ async function preview() {
   const lang = (["en", "zh"] as const).find((known) => known === searchParams.get("lang"));
   if (lang) language.set(lang); else await language.restore();
   const [{ model }] = await Promise.all([readChoices(), restorePreferences(), lastPage.restore()]);
+  const asked = searchParams.get("page");
+  if (asked !== null) lastPage.set(asked);
   if (searchParams.get("lang") === "en-XA") showPseudo();
   setScene(chosen, theme);
   start({

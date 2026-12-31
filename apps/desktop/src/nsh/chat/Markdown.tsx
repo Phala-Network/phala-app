@@ -84,7 +84,7 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
         heading2: "text-lg leading-7",
         heading3: "text-base leading-6",
         link: "text-success",
-        codeBlock: "rounded-(--radius-code)",
+        codeBlock: "rounded-(--radius-code) border border-border",
         codeBlockHeader: "rounded-md focus-within:ring-2 focus-within:ring-ring",
         table: props.found ? "pt-7 pointer-coarse:pt-(--touch)" : undefined,
       }}
@@ -116,7 +116,7 @@ function CodeBlock(props: { block: TextViewCodeBlock; folds: CodeFolds }) {
     <View class="gap-2">
       <TextView
         selectable
-        classes={{ codeBlock: "rounded-(--radius-code)" }}
+        classes={{ codeBlock: "rounded-(--radius-code) border border-border" }}
         document={{ blocks: [{
           type: "codeBlock", ...props.block, code: long && !open() ? lines.slice(from(), from() + FOLDED).join("\n") : code,
           language: !colored() || (lines.length > COLORED && open()) ? undefined : props.block.language,

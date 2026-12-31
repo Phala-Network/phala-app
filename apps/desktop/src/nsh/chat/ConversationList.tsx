@@ -118,15 +118,14 @@ export function ConversationList(props: {
     <View class="min-h-0 flex-1">
       <If when={!isLow()}>{props.top?.()}</If>
       <If when={!chosen()} else={
-        <View role="toolbar" accessibilityLabel={t("select.start")} class="gap-1 px-2 pb-2 pt-3">
-          <View class="flex-row items-center gap-1 pl-3">
+        <View role="toolbar" accessibilityLabel={t("select.start")} class="px-2 pb-2 pt-3">
+          {/* One row, as over the messages chosen in Gmail: the names are in the tips. */}
+          <View class="flex-row items-center gap-1 pointer-coarse:gap-0 pl-3">
             <Text accessibilityLiveRegion="polite" class="min-w-0 flex-1 text-sm font-medium text-foreground">{t("select.count", { count: chosenChats().length })}</Text>
+            <IconButton ghost size="sm" label={t("select.all")} icon={icons.listChecks} disabled={chosenChats().length === listed().length} onPress={() => chosen.set(new Set(listed().map(({ id }) => id)))} />
+            <IconButton ghost size="sm" label={t("archive.move")} icon={icons.archive} disabled={!chosenChats().length} onPress={() => archive()} />
+            <IconButton ghost size="sm" label={t("bin.move")} icon={icons.trash} disabled={binning() || !chosenChats().length} onPress={() => void binConversations(store, chosenChats(), endChoice)} />
             <IconButton ghost size="sm" label={t("common.cancel")} icon={icons.x} onPress={endChoice} />
-          </View>
-          <View class="flex-row flex-wrap gap-1.5 px-1">
-            <Button size="sm" label={t("archive.move")} icon={icons.archive} disabled={!chosenChats().length} onPress={() => archive()} />
-            <Button size="sm" variant="danger" label={t("bin.move")} icon={icons.trash} loading={binning()} disabled={!chosenChats().length} onPress={() => void binConversations(store, chosenChats(), endChoice)} />
-            <Button size="sm" variant="ghost" label={t("select.all")} disabled={chosenChats().length === listed().length} onPress={() => chosen.set(new Set(listed().map(({ id }) => id)))} />
           </View>
         </View>
       }>

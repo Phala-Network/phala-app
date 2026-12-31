@@ -199,7 +199,7 @@ export function ChatPage(props: {
 
   const shown = (id: string) => store.messages().some((message) => message.id === id && !message.erased);
   cleanup(store.aloud.stop);
-  announceReply(() => selected().id, () => store.messages().at(-1));
+  announceReply(() => selected().id, () => store.messages().at(-1), () => Boolean(selected().temporary));
 
   /** Two sheets on top of each other are one too many: the side menu goes first. */
   const instead = <T extends unknown[]>(open: (...chosen: T) => void) => (...chosen: T) => { navigation.menu.set(false); open(...chosen); };

@@ -170,6 +170,28 @@ for (const [width, height, place] of [[1280, 800, "region"], [360, 760, "dialog"
   });
 }
 
+test("a screen reader hears how a reply ended, in the words that stand under it", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    window.heard = [];
+    new MutationObserver(([{ target }]) => window.heard.push(target.textContent)).observe(document.querySelector(".nsh-live"), { childList: true, characterData: true, subtree: true });
+  });
+  const heard = () => page.evaluate(() => window.heard.join(" "));
+  const copy = page.getByRole("button", { name: "Copy reply" });
+  await ask(page);
+  await expect.poll(heard).toContain("The reply is being written.");
+  await expect.poll(heard).toContain("The reply is finished.");
+  await expect(copy).toBeVisible();
+  for (const [state, words] of [["Reply cut off", "The reply reached the model's length limit."], ["Reply not verified", "Not verified"]]) {
+    await page.evaluate(() => { window.heard = []; });
+    await page.getByRole("button", { name: "Demo" }).click();
+    await page.getByRole("menuitemradio", { name: state }).click();
+    await expect.poll(heard, { timeout: 10_000 }).toContain(words);
+    if (state === "Reply cut off") expect(await heard()).not.toContain("finished");
+    await expect(copy).toBeVisible();
+  }
+});
+
 test("a row of the list and the message box are pressed anywhere, but not through a button in them", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);

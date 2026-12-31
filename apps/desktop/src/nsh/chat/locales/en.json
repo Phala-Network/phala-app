@@ -692,7 +692,6 @@
   "message.from": "Reply by %{model}",
   "announce.writing": "The reply is being written.",
   "announce.done": "The reply is finished.",
-  "announce.ended": "The reply ended early.",
   "menu.title": "Chat",
   "menu.create": "New Chat",
   "menu.search": "Search Chats…",

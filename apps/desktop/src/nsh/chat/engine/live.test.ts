@@ -107,6 +107,33 @@ test("a chat that is opened shows what this device has of it, takes in what is n
   }
 });
 
+test("a list from this device is called behind until the service is heard, or cannot be", async () => {
+  for (const reached of [true, false]) {
+    const shared = plainStorage(memoryValues());
+    for (const record of recordsOf(chat)) await shared.write(record);
+    let answer = () => {};
+    const slow = new Promise<void>((resolve) => { answer = resolve; });
+    let asked = 0;
+    const storage: ChatStorage = { ...shared, async changes() {
+      if (asked++ && reached) return new Promise(() => {});
+      await slow;
+      if (!reached) throw new Error("Not reached.");
+      return (await shared.heads()).map((head) => ({ chat: head.chat, head }));
+    } };
+    const engine = createChatEngine({ transport: fakeService({ chats: storage, answer: () => ({}) }).transport, storage, account: "account", device: memoryValues(), onChange: () => {}, retryDelay: () => 1 });
+    await engine.load();
+    // The channel is still checked: nothing is known yet.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(engine.state().history.behind).toBe(true);
+    await engine.verify();
+    await until(() => asked > 0);
+    expect(engine.state().history.behind).toBe(true);
+    answer();
+    await until(() => !engine.state().history.behind);
+    engine.dispose();
+  }
+});
+
 test("a list that this device cannot open is read from the service, and nothing of it is called unreadable", async () => {
   const storage = plainStorage(memoryValues());
   for (const record of recordsOf(chat)) await storage.write(record);

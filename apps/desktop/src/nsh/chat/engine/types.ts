@@ -355,6 +355,8 @@ export interface ChatState {
     state: "loading" | "ready" | "failed";
     /** Saved chats that this version cannot read. They are left as they are. */
     unreadable: number;
+    /** The list is the one this device had, and the service was not heard yet: a chat that is not in it may be there. */
+    behind?: boolean;
     /** The last change could not be saved. */
     unsaved?: boolean;
   };

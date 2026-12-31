@@ -5,7 +5,7 @@ import { mkdir, readFile, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { dataOf, problems } from "./leaks.ts";
+import { dataOf, findIn, problems, requestsOf } from "./leaks.ts";
 import { record } from "./sent.mjs";
 import { agree, composer, declinePasskey, encrypted, firstChats, newUser, recoveryCode, reply, send, setUp, signIn, unlock, useModel, withCode } from "./steps.mjs";
 
@@ -1451,20 +1451,13 @@ test("whoever has the link reads the copy without an account, until it is turned
   await expect(reply(page, "Encrypted")).toHaveCount(2);
 
   const reader = await newDevice(browser);
-  const asked = [];
-  reader.on("request", (request) => asked.push(request));
   const opened = await reader.goto(link);
   expect(opened.headers()["x-robots-tag"]).toContain("noindex");
   await expect(reader).toHaveTitle("Shared chat · Phala");
-  await expect(reader.getByText("Someone shared this copy. It is encrypted, and the key is only in the link. Nobody has checked that the text is unchanged.")).toBeVisible();
+  await expect(reader.getByText("Someone shared this copy. It is encrypted, and the key is in the link. Nobody has checked that the text is unchanged.")).toBeVisible();
   await expect(reader.getByText("You said: Shared words")).toBeVisible();
   await expect(reader.getByText("Written later")).toHaveCount(0);
   await expect(reader.getByText("Encrypted.", { exact: false })).toHaveCount(0);
-  // The network gets the id alone: neither the key nor a word of the chat.
-  const secret = new URL(link).hash.slice(2);
-  const outside = asked.filter((request) => !request.url().startsWith(SHARE_PAGE) && /^https?:/.test(request.url()));
-  expect(outside.map((request) => [request.method(), new URL(request.url()).pathname.replace(/[0-9a-f-]{36}/, "id")])).toEqual([["GET", "/v1/shares/id/content"]]);
-  for (const request of asked) expect(`${request.url().split("#")[0]} ${JSON.stringify(await request.allHeaders())} ${request.postData() ?? ""}`).not.toContain(secret);
   await reader.reload();
   await expect(reader.getByText("You said: Shared words")).toBeVisible();
 
@@ -1484,6 +1477,60 @@ test("whoever has the link reads the copy without an account, until it is turned
   // The same tab takes another link.
   await reader.goto(link.slice(0, -1));
   await expect(reader.getByText("This link is not complete. Ask for the whole link.")).toBeVisible();
+});
+
+/** A chat with one message, its link, and what the service opened from the moment of sharing on. The device was recorded from its start. */
+async function shareRecorded(page, device, text) {
+  await setUp(page, newUser());
+  await send(page, text);
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  const before = device.notes.length;
+  const link = await shareChat(page);
+  const requests = requestsOf(device.notes.slice(before));
+  const ids = requests.flatMap((request) => /\/v1\/shares\/([0-9a-f-]{36})\?/.exec(request)?.[1] ?? []);
+  expect(ids).toHaveLength(1);
+  return { link, requests, id: ids[0], secret: Buffer.from(new URL(link).hash.slice(2), "base64url").toString("latin1") };
+}
+
+test("a device that shares sends neither the link's secret nor a readable word of the copy", async ({ page, context }) => {
+  const device = await record(context);
+  const { secret, requests } = await shareRecorded(page, device, "About a pelican");
+  // Once, and nothing with it, it is sealed with the chat's key for the user's other devices.
+  const sent = await device.all();
+  expect(sent.filter((one) => one === secret)).toHaveLength(1);
+  expect(findIn(sent.filter((one) => one !== secret), secret)).toEqual([]);
+
+  const [copy, ...more] = dataOf(device.notes, "content").filter((content) => content.includes('"sharedAt"'));
+  expect(more).toEqual([]);
+  for (const words of ["pelican", "A title from the model", '"sharedAt"']) {
+    expect(copy).toContain(words);
+    expect(findIn([...requests, ...await device.outer()], words)).toEqual([]);
+  }
+});
+
+test("the page that opens a link sends the id alone", async ({ page, context, browser }) => {
+  const { link, id, secret } = await shareRecorded(page, await record(context), "About a pelican");
+  const reader = await newDevice(browser);
+  const asked = [];
+  const sockets = [];
+  reader.context().on("request", (one) => asked.push(one));
+  reader.on("websocket", (socket) => sockets.push(socket.url()));
+  await reader.goto(link);
+  await expect(reader.getByText("You said: About a pelican")).toBeVisible();
+  // Half a link is told from a whole one without a question.
+  await reader.goto(link.slice(0, -1));
+  await expect(reader.getByText("This link is not complete. Ask for the whole link.")).toBeVisible();
+
+  const toNetwork = asked.filter((one) => /^https?:/.test(one.url()));
+  const parts = toNetwork.map((one) => ({ method: one.method(), address: one.url().split("#")[0], body: one.postData() }));
+  const [ours, others] = [true, false].map((own) => parts.filter(({ address }) => address.startsWith(`${SHARE_PAGE}/`) === own));
+  expect(others).toEqual([{ method: "GET", address: expect.any(String), body: null }]);
+  expect(addresses.map((address) => `${address}/v1/shares/${id}/content`)).toContain(others[0].address);
+  // The page's own files, by their names.
+  for (const { method, address, body } of ours) expect([method, new URL(address).search, body]).toEqual(["GET", "", null]);
+  expect(sockets).toEqual([]);
+  const sent = await Promise.all(toNetwork.map(async (one) => `${one.url().split("#")[0]}\n${JSON.stringify(await one.allHeaders())}`));
+  for (const words of [secret, "pelican"]) expect(findIn(sent, words)).toEqual([]);
 });
 
 test("a chat that goes takes its links with it, and signing out offers to end them", async ({ page, browser }) => {

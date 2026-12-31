@@ -6,9 +6,9 @@ import { t } from "./i18n";
 export function SignInCode(props: { account: AccountStore }) {
   return (
     <If when={props.account.code()}>{(code) => (
-      <View class="flex-row flex-wrap items-center gap-x-2">
+      <View class="items-center gap-1">
         <Text class="text-sm text-muted-foreground">{t("signIn.code")}</Text>
-        <Text class="select-text font-mono text-sm font-medium text-foreground">{code()}</Text>
+        <Text class="select-text font-mono text-base leading-6 text-foreground">{code()}</Text>
       </View>
     )}</If>
   );

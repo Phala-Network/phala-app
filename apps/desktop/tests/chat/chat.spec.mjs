@@ -549,14 +549,18 @@ test("a long chat is summarised, and the next question carries the summary", asy
     await expect(read("Question 1")).toHaveCount(number);
     await expect(reply(page, "Encrypted")).toHaveCount(number);
   }
-  await expect(page.getByRole("button", { name: "Earlier messages summarised" })).toBeVisible();
+  const summaries = page.getByRole("button", { name: "Earlier messages summarised" });
+  await expect(summaries).toHaveCount(1);
   await send(page, "Question 5: and now?");
   await expect(read("Summary of the earlier conversation")).toBeVisible();
-  // Leaving while a proof is read would make the verifier try another address.
-  await expect(reply(page, "Encrypted")).toHaveCount(5);
+  // The chat is still long, so the next part is summarised too. Leaving while a proof
+  // is read would make the verifier try another address, and a summary has one as well.
+  await expect(summaries).toHaveCount(2);
+  await summaries.last().click();
+  await expect(reply(page, "Encrypted")).toHaveCount(6);
 
   await page.reload();
-  await expect(page.getByRole("button", { name: "Earlier messages summarised" })).toBeVisible();
+  await expect(summaries).toHaveCount(2);
   await expect(read("Summary of the earlier conversation")).toBeVisible();
 });
 

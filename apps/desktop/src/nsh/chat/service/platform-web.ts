@@ -3,7 +3,7 @@
 import { host } from "nsh";
 import type { ChannelCheckId, ChannelProof } from "../engine/types";
 import type { KeyValues } from "../engine/storage";
-import { answerTime, channelError, type ReleaseList, type Releases, type SealedChannel, type ServicePlatform, unreadableList } from "./channel";
+import { answerTime, channelError, dated, type ReleaseList, type Releases, type SealedChannel, type ServicePlatform, unreadableList } from "./channel";
 import { type AcceptedReleases, fixedReleases, listedChannel, listedReleases, refuted } from "./releases";
 import type { Transcript } from "./web/verifier.js";
 import wasm from "./web/records.wasm?url";
@@ -24,10 +24,10 @@ const records = () => sealing ??= import("./web/records.js").then(async (module)
 /** Which of the verifier's lines each check stands for. */
 const LINES: Record<ChannelCheckId, readonly string[]> = { hardware: ["id-1", "id-2", "id-3"], release: ["id-4"], key: ["id-6"] };
 
-function proofOf({ lines, composeHash, verification, report, nonce }: Transcript): ChannelProof {
+function proofOf({ lines, composeHash, verification, report, nonce }: Transcript, at = Date.now()): ChannelProof {
   const facts = [["Compose hash", composeHash], ["Keyset digest", verification.workloadKeysetDigest]];
   return {
-    at: Date.now(),
+    at,
     checks: (["hardware", "release", "key"] as const).map((id) => {
       const made = LINES[id].map((line) => lines.find((found) => found.id === line));
       const bad = made.find((line) => line?.status !== "pass");
@@ -51,6 +51,7 @@ async function inTime(address: RequestInfo | URL, init: RequestInit = {}): Promi
 
 function openChannel(origin: string, releases: Releases, credential: () => Credential): SealedChannel {
   const client = verifier().then(({ createOhttpFetch }) => createOhttpFetch({ gateway: origin, acceptedReleases: releases.service, fetch: inTime }));
+  const proven = dated(async () => (await (await client).confirm()).transcript);
   const explained = async (error: unknown, report?: (proof: ChannelProof) => void): Promise<never> => {
     const { OhttpError } = await verifier();
     if (!(error instanceof OhttpError)) throw channelError({ message: "" });
@@ -60,12 +61,13 @@ function openChannel(origin: string, releases: Releases, credential: () => Crede
   };
   return {
     async confirm(_signal, report) {
-      const { transcript } = await client.then((ready) => ready.confirm()).catch((error) => explained(error, report));
-      report(proofOf(transcript));
+      const { proof, at } = await proven().catch((error) => explained(error, report));
+      report(proofOf(proof, at));
     },
     async send({ method, path, headers, body }, signal) {
       const { issuer, token } = credential();
-      const response = await client.then((ready) => ready.fetch(`${origin}${path}`, {
+      // It would check the key itself, but then nobody knew when.
+      const response = await proven().then(() => client).then((ready) => ready.fetch(`${origin}${path}`, {
         method, signal, body: body as Uint8Array<ArrayBuffer>, headers: { ...headers, authorization: `Bearer ${token}`, "x-issuer": issuer },
       })).catch((error) => explained(error));
       return { status: response.status, body: response.body ?? new ReadableStream({ start: (controller) => controller.close() }) };

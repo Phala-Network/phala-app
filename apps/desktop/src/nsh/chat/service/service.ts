@@ -61,6 +61,8 @@ export type Service = ReturnType<typeof createService>;
 export function createService(platform: ServicePlatform, address: string, account: string) {
   const channels = new Map<string, SealedChannel>();
   let home: Promise<string> | undefined;
+  /** A machine did not answer since the last check. */
+  let lost = false;
 
   /** The list is not trusted: whichever instance is used proves itself first. */
   const list = (origin: string): Promise<{ url: string; accepting: boolean }[]> => twice(async () => {
@@ -104,7 +106,10 @@ export function createService(platform: ServicePlatform, address: string, accoun
       }, signal ?? AbortSignal.timeout(TIME_LIMIT + answerTime(content?.length)));
     } catch (error) {
       // The next request may find another instance.
-      if (!other && error instanceof ChatError && error.kind === "network") home = undefined;
+      if (error instanceof ChatError && error.kind === "network") {
+        lost = true;
+        if (!other) home = undefined;
+      }
       throw error;
     }
     if (reply.status < 400) return reply;
@@ -135,12 +140,15 @@ export function createService(platform: ServicePlatform, address: string, accoun
       if (next) home = Promise.resolve(next);
       return Boolean(next);
     },
-    /** Checks the service anew, even if it passed before. */
-    async verify(signal: AbortSignal, report: (proof: ChannelProof) => void) {
+    /** Checks the service, with `again` even if it passed before. Else the channel in use says whether its proof still holds. */
+    async verify(signal: AbortSignal, report: (proof: ChannelProof) => void, again: boolean) {
+      let anew = again || lost;
+      lost = false;
       await twice(async () => {
-        home = undefined;
+        if (anew) home = undefined;
         const origin = await instance();
-        channels.delete(origin);
+        if (anew) channels.delete(origin);
+        anew = true;
         await channelTo(origin).confirm(signal, report);
       }, signal);
     },

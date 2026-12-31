@@ -256,7 +256,8 @@ export function createChatEngine(options: EngineOptions) {
     prove(id);
   };
 
-  const verify = async () => {
+  /** Without `again` a proof counts that was just made, as at the start. */
+  const verify = async (again = true) => {
     check?.abort();
     const { signal } = (check = new AbortController());
     let proof: ChannelProof | undefined;
@@ -264,7 +265,7 @@ export function createChatEngine(options: EngineOptions) {
     try {
       await transport.verify(signal, (found) => {
         if (!signal.aborted) publish({ ...state, channel: { state: "verifying", proof: (proof = found) } });
-      });
+      }, again);
       if (signal.aborted) return;
       // A transport that forgets a check must not open the channel.
       const { checks } = proof ?? { checks: [] };

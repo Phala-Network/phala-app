@@ -30,9 +30,10 @@ export interface VaultDevice {
   /** What was written there and not sent. */
   openDrafts(account: string, vault: string): Promise<ChatStorage>;
   /** Deletes all of these, for every vault of the account, with the keys. What was opened before can write nothing any more. */
-  forget(account: string): Promise<void>;
+  forget(account: string, everyone?: boolean): Promise<void>;
   /** `forget` deletes the copies of all accounts, not only of this one. */
   clearsAllCopies?: boolean;
+  keepsOthers?(account: string): Promise<boolean>;
   /** Calls back when another tab did that. Returns how to end it. */
   onForgotten?(notice: (account: string) => void): () => void;
 }

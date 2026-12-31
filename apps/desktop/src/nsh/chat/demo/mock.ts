@@ -58,9 +58,9 @@ export function mockAccounts(onBilling: () => void, signedIn = true): AccountSer
       use: async (paying) => changed(() => ({ paying })),
       remove: async (id) => changed(({ payers }) => ({ payers: payers.filter((payer) => payer.id !== id) })),
       refresh: async () => current && accounts[current],
-      end: async () => [],
+      end: async () => {},
     },
-    async signOut() { current = undefined; return []; },
+    async signOut() { current = undefined; },
     openKeys: async () => {},
     async openBilling() { onBilling(); },
   };

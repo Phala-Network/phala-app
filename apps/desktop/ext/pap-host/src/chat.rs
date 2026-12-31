@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use chat_host::{Credential, SealedValues};
+use chat_host::{Credential, GivenUp, SealedValues};
 use desktop_core::{
     client::CallError,
     contracts::{AccountBalance, ServiceProvider},
@@ -12,6 +12,7 @@ use desktop_core::{
     ui_api::{self, blocking, Backend},
 };
 use keyring_core::CredentialStore;
+use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::RwLock;
 
@@ -44,6 +45,25 @@ fn credential_store() -> Option<Arc<CredentialStore>> {
     }
 }
 
+/// Where a key may still work.
+#[derive(Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Debug))]
+pub(crate) struct KeyLeft {
+    provider: ServiceProvider,
+    /// The account's name, where it is known. Only for the page, never for a log.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    account: Option<String>,
+}
+
+impl KeyLeft {
+    fn of(key: &GivenUp) -> Self {
+        Self {
+            provider: provider(&key.credential.issuer),
+            account: key.name.clone(),
+        }
+    }
+}
+
 /// A sign-in goes alone: a provider can give the key again that it is just asked to end.
 static KEYS: RwLock<()> = RwLock::const_new(());
 /// The sign-in that the user cancelled last.
@@ -61,6 +81,7 @@ pub(crate) async fn finish_login(client: &impl Backend, params: &Value) -> Resul
     let id = request.id.clone();
     let account: String = field(params, "account")?;
     let payer = field(params, "payer")?;
+    let name: Option<String> = field(params, "name")?;
     let issuer = issuer(request.profile.provider)?.to_owned();
     let _alone = KEYS.write().await;
     let made = ui_api::call(client, request).await?;
@@ -77,12 +98,12 @@ pub(crate) async fn finish_login(client: &impl Backend, params: &Value) -> Resul
         } else if *CANCELLED.lock().unwrap_or_else(PoisonError::into_inner) == id {
             Ok(false)
         } else {
-            chat_host::keep_sign_in(account, payer, credential.clone())
+            chat_host::keep_sign_in(account, name.clone(), payer, credential.clone())
                 .map(|()| true)
                 .map_err(Message::from)
         };
         if used != Ok(true) {
-            chat_host::give_up_key(credential)?;
+            chat_host::give_up_key(GivenUp { credential, name })?;
         }
         used
     });
@@ -101,7 +122,11 @@ pub(crate) async fn cancel_login(client: &impl Backend, params: &Value) -> Resul
             issuer: issuer(provider)?.to_owned(),
             token: key.into(),
         };
-        blocking(move || chat_host::give_up_key(credential)).await?;
+        let key = GivenUp {
+            credential,
+            name: None,
+        };
+        blocking(move || chat_host::give_up_key(key)).await?;
     }
     Ok(())
 }
@@ -137,17 +162,17 @@ pub(crate) async fn balance(
 }
 
 /// Ends the given-up keys that no reply can be using. What fails is tried again
-/// with the next start, and its provider comes back the first time.
-pub(crate) async fn end_keys(client: &impl Backend) -> Result<Vec<ServiceProvider>, CallError> {
+/// with the next start while somebody is signed in, and comes back the first time.
+pub(crate) async fn end_keys(client: &impl Backend) -> Result<Vec<KeyLeft>, CallError> {
     let mut left = Vec::new();
-    for credential in blocking(|| Ok::<_, Message>(chat_host::keys_to_end())).await? {
+    for key in blocking(|| Ok::<_, Message>(chat_host::keys_to_end())).await? {
         let _keys = KEYS.read().await;
-        let provider = provider(&credential.issuer);
-        let ended = end_key(client, &credential).await;
-        if blocking(move || chat_host::key_ended(&credential, ended)).await?
-            && !left.contains(&provider)
+        let place = KeyLeft::of(&key);
+        let ended = end_key(client, &key.credential).await;
+        if blocking(move || chat_host::key_ended(&key.credential, ended)).await?
+            && !left.contains(&place)
         {
-            left.push(provider);
+            left.push(place);
         }
     }
     Ok(left)
@@ -169,21 +194,26 @@ async fn end_key(client: &impl Backend, credential: &Credential) -> bool {
     ended.is_ok()
 }
 
-/// The user is out in any case. Tells the providers where a key may still work.
-pub(crate) async fn sign_out(client: &impl Backend) -> Result<Vec<ServiceProvider>, CallError> {
+/// The user is out in any case. Tells where a key may still work.
+pub(crate) async fn sign_out(client: &impl Backend) -> Result<Vec<KeyLeft>, CallError> {
     let mut ending = tokio::task::JoinSet::new();
-    let left = blocking(chat_host::forget_sign_in).await?;
+    let keys = blocking(chat_host::forget_sign_in).await?;
     let _keys = KEYS.read().await;
-    for credential in left {
+    for key in keys.clone() {
         let client = client.clone();
         ending.spawn(async move {
-            let ended = end_key(&client, &credential).await;
-            (!ended).then(|| provider(&credential.issuer))
+            let ended = end_key(&client, &key.credential).await;
+            (!ended).then(|| KeyLeft::of(&key))
         });
     }
     let mut left: Vec<_> = ending.join_all().await.into_iter().flatten().collect();
-    left.sort_by_key(|provider| *provider as u8);
+    left.sort_by(|one, other| {
+        let order = |key: &KeyLeft| (key.provider as u8, key.account.clone());
+        order(one).cmp(&order(other))
+    });
     left.dedup();
+    // Not before the providers have answered: the app may end until then.
+    blocking(move || chat_host::forget_keys(&keys)).await?;
     Ok(left)
 }
 
@@ -256,7 +286,7 @@ mod tests {
     async fn sign_ins() {
         let login = |provider: &str, id: &str, payer: &str| {
             json!({
-                "id": id, "account": format!("{provider}-1"), "payer": payer,
+                "id": id, "account": format!("{provider}-1"), "name": "Alex", "payer": payer,
                 "profile": { "id": "chat", "name": "", "provider": provider, "remoteUrl": "" },
             })
         };
@@ -294,7 +324,11 @@ mod tests {
             refuses: true,
             ..runtime.clone()
         };
-        let both = [ServiceProvider::Redpill, ServiceProvider::Phala];
+        let left = |provider| KeyLeft {
+            provider,
+            account: Some("Alex".to_owned()),
+        };
+        let both = [left(ServiceProvider::Redpill), left(ServiceProvider::Phala)];
         assert_eq!(end_keys(&away).await.unwrap(), both);
         assert!(end_keys(&away).await.unwrap().is_empty());
         assert!(end_keys(&runtime).await.unwrap().is_empty());
@@ -305,10 +339,26 @@ mod tests {
         // A sign-in was still open, and its key comes after the sign-out.
         let late = json!({ "id": "late:fifth" });
         cancel_login(&runtime, &late).await.unwrap();
-        assert_eq!(end_keys(&away).await.unwrap(), [ServiceProvider::Phala]);
+        let nameless = json!(end_keys(&away).await.unwrap());
+        assert_eq!(nameless, json!([{ "provider": "phala" }]));
+        // Nobody is signed in who could sign out later, so it does not stay.
         assert!(end_keys(&runtime).await.unwrap().is_empty());
-        assert_eq!(ended(), ["fifth"]);
+        assert!(ended().is_empty());
         assert!(payers().await.unwrap().is_empty());
+
+        // One account after another at the same provider, and none of their keys can be ended.
+        assert!(finish_login(&runtime, &first).await.unwrap());
+        let mut second = login("redpill", "sixth:2", "1/credits");
+        second["account"] = json!("redpill-2");
+        second["name"] = json!("Sam");
+        assert!(finish_login(&runtime, &second).await.unwrap());
+        let names = json!(sign_out(&away).await.unwrap());
+        assert_eq!(
+            names,
+            json!([{ "provider": "redpill", "account": "Alex" }, { "provider": "redpill", "account": "Sam" }])
+        );
+        assert!(end_keys(&runtime).await.unwrap().is_empty());
+        assert!(ended().is_empty());
     }
 
     /// The system's own store, with a throwaway account that is gone after it:

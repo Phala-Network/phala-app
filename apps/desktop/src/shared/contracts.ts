@@ -30,6 +30,12 @@ export * from "./contracts.generated";
 /** What the UI method `M` answers, as the Rust contracts declare it. */
 type UiResult<M extends UiMethod> = Promise<UiResponses[M]>;
 
+/** Where a key of the chat may still work, and the account's name where it is known. */
+export interface ChatKeyLeft {
+  provider: Exclude<ServiceProvider, "custom">;
+  account?: string;
+}
+
 export interface DesktopApi {
   startBackendService(): UiResult<"start_backend_service">;
   getAppearance(): UiResult<"get_appearance">;
@@ -85,7 +91,7 @@ export interface DesktopApi {
   chatSignIn: {
     /** Takes the key of an account login that was authorized into use, for the requests of this account alone.
         False when the login was cancelled first: then nothing has changed. */
-    finish(login: { id: string; account: string; payer: string; profile: ConfidentialProfileInput; workspaceId?: number; funding?: AccountFunding }): Promise<boolean>;
+    finish(login: { id: string; account: string; /** As the user knows it. */ name?: string; payer: string; profile: ConfidentialProfileInput; workspaceId?: number; funding?: AccountFunding }): Promise<boolean>;
     /** Cancels an account login, until its key is in use. A key that was made ends with `endKeys`. */
     cancel(id: string): Promise<void>;
     /** Those that have a key, and first the one that pays. */
@@ -94,10 +100,10 @@ export interface DesktopApi {
     /** Not the one that pays. */
     removePayer(payer: string): Promise<void>;
     balance(payer: string): Promise<AccountBalance | null>;
-    /** Ends the given-up keys that no reply can be using, and tells the providers that could not, the first time. */
-    endKeys(): Promise<Exclude<ServiceProvider, "custom">[]>;
-    /** Tells the providers where a key may still work. */
-    signOut(): Promise<Exclude<ServiceProvider, "custom">[]>;
+    /** Ends the given-up keys that no reply can be using, and tells which could not be, the first time. */
+    endKeys(): Promise<ChatKeyLeft[]>;
+    /** Tells which keys may still work. */
+    signOut(): Promise<ChatKeyLeft[]>;
   } | undefined;
   importProfiles(backup: ProfileBackup): UiResult<"import_profiles">;
   saveNotificationSettings(config: NotificationPreferences): UiResult<"save_notification_settings">;

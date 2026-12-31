@@ -4,7 +4,7 @@
 // for each way to pay that the user approved.
 import { host } from "nsh";
 import { API_KEY_PAGES } from "../../shared/contracts";
-import { type Account, type AccountProvider, type AccountService, type Adding, type ChoosePayer, type Funding, LAST_REPLY, type PayerFacts, type PayerPlace } from "./account-store";
+import { type Account, type AccountProvider, type AccountService, type Adding, type ChoosePayer, type Funding, type KeyLeft, LAST_REPLY, type PayerFacts, type PayerPlace } from "./account-store";
 import { type ChatStorage, NotKept } from "./engine/storage";
 import { ChatError } from "./engine/types";
 import { choosePayer, payerId } from "./payer-choice";
@@ -62,8 +62,7 @@ interface Kept {
 }
 
 /** A key that is not used any more, until the provider has deleted it. */
-interface Dropped {
-  provider: AccountProvider;
+interface Dropped extends KeyLeft {
   key: string;
   /** When no reply can be using it any more. */
   after: number;
@@ -102,7 +101,8 @@ async function ask(address: string, init: RequestInit): Promise<Response> {
 
 const answer = async (address: string, init: RequestInit): Promise<any> => (await ask(address, init)).json();
 
-const providersOf = (keys: readonly Dropped[]) => [...new Set(keys.map(({ provider }) => provider))];
+const placesOf = (keys: readonly Dropped[]): KeyLeft[] =>
+  keys.filter((key, at) => keys.findIndex(({ provider, account }) => provider === key.provider && account === key.account) === at).map(({ provider, account }) => ({ provider, account }));
 
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
@@ -200,8 +200,8 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
   /** Those that could not even be written down. */
   const unsaved: Dropped[] = [];
   /** For a key that was made, and then something went wrong. */
-  const giveUp = async (provider: AccountProvider, key: string) => {
-    const one: Dropped = { provider, key, after: 0 };
+  const giveUp = async (provider: AccountProvider, key: string, account?: string) => {
+    const one: Dropped = { provider, account, key, after: 0 };
     try {
       await change((state) => [...state.kept?.held ?? [], ...state.dropped].some((other) => other.key === key) ? state : { ...state, dropped: [...state.dropped, one] });
     } catch {
@@ -209,8 +209,8 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
       if (provider === "phala") unsaved.push(one);
     }
   };
-  const drop = (provider: AccountProvider, held: readonly Held[], paying: string): Dropped[] =>
-    held.map(({ id, key, until }) => ({ provider, key, after: id === paying ? Date.now() + LAST_REPLY : until ?? 0 }));
+  const drop = ({ provider, name }: Person, held: readonly Held[], paying: string): Dropped[] =>
+    held.map(({ id, key, until }) => ({ provider, account: name, key, after: id === paying ? Date.now() + LAST_REPLY : until ?? 0 }));
   /** The one that paid until now may still pay for a reply. */
   const resting = (held: readonly Held[], paying: string) => held.map((one) => one.id === paying ? { ...one, until: Date.now() + LAST_REPLY } : one);
 
@@ -222,7 +222,7 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
       const left = before?.held.filter((one) => !others.includes(one)) ?? [];
       return {
         kept: { person, held: [...resting(others, before?.paying ?? ""), held], paying: held.id },
-        dropped: [...dropped, ...before ? drop(before.person.provider, left, before.paying) : []],
+        dropped: [...dropped, ...before ? drop(before.person, left, before.paying) : []],
       };
     });
     facts.delete(held.id);
@@ -311,7 +311,7 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
         try {
           await take(made.person, held);
         } catch (failure) {
-          await giveUp(provider, held.key);
+          await giveUp(provider, held.key, made.person.name);
           throw failure;
         }
         return held;
@@ -353,19 +353,20 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
         await change((state) => {
           if (!state.kept || state.kept.paying === id) return state;
           const { person, held } = state.kept;
-          return { kept: { ...state.kept, held: held.filter((one) => one.id !== id) }, dropped: [...state.dropped, ...drop(person.provider, held.filter((one) => one.id === id), "")] };
+          return { kept: { ...state.kept, held: held.filter((one) => one.id !== id) }, dropped: [...state.dropped, ...drop(person, held.filter((one) => one.id === id), "")] };
         });
         return signedIn();
       },
-      end: () => navigator.locks.request(KEYS, { mode: "shared" }, async () => {
+      end: (tell) => navigator.locks.request(KEYS, { mode: "shared" }, async () => {
         const { dropped } = await read();
         const due = [...dropped.filter(({ after }) => after <= Date.now()), ...unsaved.splice(0)];
-        if (!due.length) return [];
+        if (!due.length) return;
         const ended = new Map(await Promise.all(due.map(async (one) => [one.key, await revoke(one)] as const)));
+        tell(placesOf(due.filter(({ key, told }) => !told && !ended.get(key))));
         await change((state) => ({
-          ...state, dropped: state.dropped.flatMap((one) => ended.get(one.key) ? [] : [ended.has(one.key) ? { ...one, told: true as const } : one]),
+          // Once nobody is signed in, no sign-out would ever take them away.
+          ...state, dropped: state.dropped.flatMap((one) => ended.get(one.key) || !state.kept && ended.has(one.key) ? [] : [ended.has(one.key) ? { ...one, told: true as const } : one]),
         })).catch(console.error);
-        return providersOf(due.filter(({ key, told }) => !told && !ended.get(key)));
       }),
       async refresh() {
         if (!kept) return undefined;
@@ -382,20 +383,23 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
         return shown();
       },
     },
-    async signOut() {
+    async signOut(tell) {
       kept = undefined;
       facts.clear();
-      let all = unsaved.splice(0);
+      const early = unsaved.splice(0);
+      let all: readonly Dropped[] = [];
       await change(({ kept: left, dropped }) => {
-        all = [...all, ...dropped, ...left ? drop(left.person.provider, left.held, left.paying) : []];
-        return { dropped: [] };
-      });
-      return navigator.locks.request(KEYS, { mode: "shared" }, async () => {
+        all = [...early, ...dropped, ...left ? drop(left.person, left.held, left.paying) : []].map(({ told: _, ...one }) => ({ ...one, after: 0 }));
+        return { dropped: all };
+        // Without room for that they go at once.
+      }).catch(() => change(() => ({ dropped: [] })));
+      await navigator.locks.request(KEYS, { mode: "shared" }, async () => {
         // Another tab may have signed in again since.
         const { kept: again } = await read();
         const due = all.filter(({ key }) => !again?.held.some((held) => held.key === key));
         const ended = await Promise.all(due.map(revoke));
-        return providersOf(due.filter((_, index) => !ended[index]));
+        tell(placesOf(due.filter((_, index) => !ended[index])));
+        await change((state) => ({ ...state, dropped: state.dropped.filter(({ key }) => !due.some((one) => one.key === key)) }));
       });
     },
     leave() { kept = undefined; facts.clear(); },

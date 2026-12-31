@@ -6,6 +6,16 @@ import type { TextKey } from "./i18n";
 
 export type AccountProvider = Exclude<ServiceProvider, "custom">;
 
+/** Where a key may still work. */
+export interface KeyLeft {
+  provider: AccountProvider;
+  /** The account's name, where it is known. Only to be shown. */
+  account?: string;
+}
+
+/** Shows which keys the providers could not delete, if any. Only then may they be forgotten. */
+export type TellKeysLeft = (keys: readonly KeyLeft[]) => void;
+
 /** The plan, or the balance. */
 export type Funding = "subscription" | "credits";
 
@@ -69,14 +79,14 @@ export interface AccountService {
     use(id: string): Promise<Account>;
     /** Not the one that pays. */
     remove(id: string): Promise<Account>;
-    /** Ends given-up keys at the provider, those that no reply can be using. One that cannot be ended is tried again
-        with the next start, and its provider comes back the first time. */
-    end(): Promise<readonly AccountProvider[]>;
+    /** Ends given-up keys at the provider, those that no reply can be using. One that cannot be ended is told once, and tried
+        again with the next start while somebody is signed in. */
+    end(tell: TellKeysLeft): Promise<void>;
     /** Asks the provider what is left. */
     refresh(): Promise<Account | undefined>;
   };
-  /** Forgets the sign-in here, then ends it at the providers: those come back where a key may still work. */
-  signOut(): Promise<readonly AccountProvider[]>;
+  /** Forgets the sign-in here, then ends it at the providers. Where the page goes away meanwhile, the next start does it, and tells. */
+  signOut(tell: TellKeysLeft): Promise<void>;
   /** Another tab signed out: forgets it here too, and nothing else. */
   leave?(): void;
   /** Opens the provider's page for adding credit. */
@@ -90,14 +100,16 @@ export const LAST_REPLY = 31 * 60_000;
 
 /** What a device keeps for an account, as far as signing out needs it. */
 export interface AccountDevice {
-  /** Deletes everything of the account. */
-  forget(account: string): Promise<void>;
+  /** Deletes everything of the account, or of every account. */
+  forget(account: string, everyone?: boolean): Promise<void>;
   /** `forget` deletes the copies of the other accounts' chats too. They are read from the service again. */
   clearsAllCopies?: boolean;
+  /** Whether chats and keys of other accounts are kept here, where `forget` leaves them unless told otherwise. */
+  keepsOthers?(account: string): Promise<boolean>;
   /** Calls back when another tab did that. Returns how to end it. */
   onForgotten?(notice: (account: string) => void): () => void;
-  /** These could not delete a key that this device gave up. There is at least one. */
-  onKeysLeft?(providers: readonly AccountProvider[]): void;
+  /** Keys that this device gave up and the providers could not delete. There is at least one. */
+  onKeysLeft?: TellKeysLeft;
 }
 
 export type AccountStore = ReturnType<typeof createAccountStore>;
@@ -129,10 +141,8 @@ export function createAccountStore(service: AccountService, device: AccountDevic
   const update = (next: Account | undefined) => { if (next && next.id === account()?.id && !leaving()) account.set(next); };
   const refresh = async () => update(await service.payers?.refresh().catch(() => undefined));
 
-  const endKeys = async () => {
-    const left = await service.payers?.end().catch((failure) => { console.error(failure); return undefined; });
-    if (left?.length) device.onKeysLeft?.(left);
-  };
+  const tell: TellKeysLeft = (keys) => { if (keys.length) device.onKeysLeft?.(keys); };
+  const endKeys = async () => { await service.payers?.end(tell).catch(console.error); };
   let ending: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => clearTimeout(ending));
   /** One that has just paid ends later. */
@@ -202,16 +212,19 @@ export function createAccountStore(service: AccountService, device: AccountDevic
       gaveUpKeys();
     },
 
-    /** An expired sign-in is none: only this deletes what the device keeps. */
-    async signOut() {
+    /** Whether chats of other accounts stay here when this one signs out. */
+    async keepsOthers() { const id = account()?.id; return Boolean(id && await device.keepsOthers?.(id).catch(() => false)); },
+
+    /** An expired sign-in is none: only this deletes what the device keeps. With `everyone` that of all accounts. */
+    async signOut(everyone = false) {
       const left = account();
       if (!left || leaving()) return;
       cancel();
       // Takes the chats off the page first, so that nothing is written meanwhile.
       batch(() => { leaving.set(true); error.set(undefined); });
       const failed = (failure: unknown) => { console.error(failure); return true; };
-      const kept = await device.forget(left.id).then(() => false, failed);
-      const signedIn = await service.signOut().then((providers) => { if (providers.length) device.onKeysLeft?.(providers); return false; }, failed);
+      const kept = await device.forget(left.id, everyone).then(() => false, failed);
+      const signedIn = await service.signOut(tell).then(() => false, failed);
       batch(() => {
         account.set(undefined);
         leaving.set(false);

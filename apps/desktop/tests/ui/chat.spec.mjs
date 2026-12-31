@@ -400,6 +400,21 @@ test("what can be done with an older message shows with the pointer or the keybo
   expect(await opacity(older)).toBe(1);
 });
 
+test("a short chat is in the document in its order after it is opened anew", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const copies = page.getByRole("button", { name: "Copy reply" });
+  for (const count of [1, 2]) {
+    await ask(page);
+    await expect(copies).toHaveCount(count, { timeout: 20_000 });
+  }
+  await page.reload();
+  await expect(copies).toHaveCount(2);
+  // Firefox and Safari go through it with Tab in this order.
+  const tops = await copies.evaluateAll((all) => all.map((each) => each.getBoundingClientRect().top));
+  expect(tops[0]).toBeLessThan(tops[1]);
+});
+
 test("code stands under its language and a button that copies it", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.setViewportSize({ width: 1280, height: 800 });

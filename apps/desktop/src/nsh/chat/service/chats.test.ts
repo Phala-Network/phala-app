@@ -570,6 +570,23 @@ test("a step reads what it wrote, writes all of it at once at its end with the l
   expect([await values.getItem("cursor/"), written.length]).toEqual(["3", 1]);
 });
 
+test("the list shows as this device has it while the service is slow, and what is newer comes with the first look for changes", async () => {
+  const { tab, connection } = await devices([100, 102]);
+  const copy = unshared(memoryValues());
+  await tab(copy).heads();
+  await tab().write({ chat: id(104), id: id(104), revision: 1, data: "head" });
+  let answer = () => {};
+  const slow = new Promise<void>((resolve) => { answer = resolve; });
+  const paths: string[] = [];
+  connection.answer = (_, path) => { paths.push(path); return slow; };
+  const chats = tab(copy);
+  expect((await chats.heads(true)).map(({ chat }) => chat)).toEqual([id(100), id(102)]);
+  const news = chats.changes!();
+  answer();
+  expect((await news).map(({ chat }) => chat)).toEqual([id(104)]);
+  expect(paths.length).toBe(1);
+});
+
 test("a page of many chats is kept with one write, and the list and a search read them with a few", async () => {
   const { tab } = await devices(Array.from({ length: 40 }, (_, n) => 100 + 2 * n));
   const count = { reads: 0, writes: 0 };

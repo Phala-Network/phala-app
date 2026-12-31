@@ -352,13 +352,14 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       return news;
     }),
 
-    /** The list and the settings. No message is read. */
+    /** The list and the settings, as this device has them from before if it does: `take` brings what is newer. No message is read. */
     async load() {
       const conversations: Conversation[] = [];
       const unfinished: string[] = [];
       const found: Project[] = [];
       let unreadable = 0;
-      for (const record of await storage.heads()) {
+      const here = await storage.heads(true);
+      for (const record of here.length ? here : await storage.heads()) {
         try {
           known(record);
           if (record.chat === account) {

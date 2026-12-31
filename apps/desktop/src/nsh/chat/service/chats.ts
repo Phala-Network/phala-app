@@ -47,6 +47,10 @@ export const deletionsWaiting = async (copy: ManyValues): Promise<number> => (aw
 
 /** In place of a chat's id, all chats with all their records. */
 const ALL = "all";
+// Its keys have letters, digits, `-` and `/` alone: apps keep it as files.
+const cursorAt = (chat = "") => `cursor/${chat}`;
+/** Whether the list was read into this copy before, so that it can be shown from there. */
+export const hasList = async (copy: ManyValues): Promise<boolean> => (await copy.getItems([cursorAt(), cursorAt(ALL)])).some((cursor) => cursor !== null);
 /** How many deletions are sent at the same time. */
 const DELIVERIES = 4;
 /** How many dates the service takes at once. */
@@ -109,8 +113,6 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   const { send, ask } = service;
 
   // --- The copy ---
-  // Its keys have letters, digits, `-` and `/` alone: apps keep it as files.
-  const cursorAt = (chat = "") => `cursor/${chat}`;
   const chatAt = (chat: string) => `chat/${chat}`;
   const recordAt = (chat: string, id = "") => `record/${chat}/${id}`;
   const blobAt = (chat: string, id = "") => `blob/${chat}/${id}`;
@@ -248,10 +250,12 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       from = after;
     }
   };
+  /** Whether this tab has read the list at the service. */
+  let asked = false;
   /** One after another, as each writes the copy. */
   let pulls = Promise.resolve();
   const sync = (chat?: string) => {
-    const pulled = pulls.then(() => pull(chat));
+    const pulled = pulls.then(() => pull(chat)).then(() => { asked ||= !chat || chat === ALL; });
     pulls = pulled.catch(() => {});
     return pulled;
   };
@@ -475,6 +479,11 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       void deliverAll().catch(() => {});
       const here = (await cursors()).length ? await news() : [];
       if (here.length) return here;
+      if (!asked) {
+        // The list was shown as this device had it. What is newer is not waited for.
+        await sync();
+        return news();
+      }
       // The answer only says that there is something. Other requests may have brought newer data meanwhile.
       const after = await readTo();
       await send({ method: "GET", path: `${changesAfter(after)}&wait=${WAIT}` }).catch((error) => {

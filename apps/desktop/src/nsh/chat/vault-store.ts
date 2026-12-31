@@ -415,6 +415,8 @@ export function createVaultStore({ account, name, addresses, platform, device, p
       if (!atHand) return "noPasskey";
       amend({ code: newRecoveryCode() });
     }),
+    /** Whether `offerCode` has the key already, and so asks for no passkey. */
+    codeAtHand: () => Boolean(atHand),
     /** Goes on to the end once called, also when `back` closes what shows the code meanwhile. */
     codeSaved: () => act(async () => {
       const current = state();

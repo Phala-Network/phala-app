@@ -1,7 +1,8 @@
 // The recovery code: shown at the first start, or offered later when a passkey made the key.
-import { effect, type Signal, signal, Storage, Text, View } from "nsh";
+import { effect, lifecycle, type Signal, signal, Storage, Text, View } from "nsh";
 import { Button, icons, Section, Sheet } from "../ui";
 import { confirmed } from "../ui/alert";
+import { isMobileApp } from "../ui/platform";
 import { notify } from "../ui/Notifications";
 import { copySecret } from "./clipboard";
 import { t } from "./i18n";
@@ -30,10 +31,13 @@ export function CodeBox(props: { code: string; kept: Signal<boolean> } & Pick<Ch
       notify(t("export.failed"), "danger");
     }
   };
+  /** Left out of the picture that a phone keeps for its app switcher. */
+  const hidden = () => isMobileApp && lifecycle() !== "active";
+  const shown = () => hidden() ? props.code.replace(/[^-]/g, "•") : props.code;
   return (
     <View class="gap-3">
       <View class="items-center rounded-(--radius-group) border border-border bg-card px-3 py-4">
-        <Text accessibilityLabel={t("common.pair", { name: t("vault.codeLabel"), value: props.code })} class="select-text text-center font-mono text-base leading-6 text-foreground">{props.code}</Text>
+        <Text accessibilityLabel={t("common.pair", { name: t("vault.codeLabel"), value: shown() })} class="select-text text-center font-mono text-base leading-6 text-foreground">{shown()}</Text>
       </View>
       <View class="flex-row justify-center gap-2">
         <Button size="md" variant={props.kept() ? "outline" : "primary"} label={t("vault.copy")} icon={icons.copy} onPress={() => void copy()} />
@@ -59,6 +63,8 @@ export function RecoveryCodeSheet(props: Pick<ChatHost, "saveFile" | "copySecret
   /** The code shown takes the place of another. */
   const replaces = () => Boolean(code()) && !open(vault)?.codeMissing;
   effect(() => { if (!open(vault)?.codeMissing && !code()) props.onClose(); });
+  // Right after the passkey was made nothing more is asked for, so the code is there at once.
+  effect(() => { if (!vault.busy() && open(vault)?.codeMissing && !code() && vault.codeAtHand()) void vault.offerCode(); });
   return (
     <Sheet open title={t("vault.code")} onClose={later} footer={<>
       <Button size="md" variant="ghost" label={t(replaces() ? "common.cancel" : "vault.later")} disabled={vault.busy()} onPress={later} />

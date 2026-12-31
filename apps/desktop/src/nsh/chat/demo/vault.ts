@@ -33,6 +33,8 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
     const current = state();
     if (current.state === "open") state.set({ ...current, ...change });
   };
+  /** New chats have just begun with a passkey. */
+  let begun = false;
   const skipPasskey = () => amend({ canAddPasskey: false });
   /** Makes another set, and opens it. */
   const begin = (extra: Parameters<typeof open>[1]) => {
@@ -59,7 +61,8 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
     readCopy: async () => {},
     onlyHere: () => false,
     create: make, startNew: make,
-    createWithPasskey: () => act(() => begin({ canAddPasskey: false, codeMissing: true })),
+    createWithPasskey: () => act(() => { begun = true; begin({ canAddPasskey: false, codeMissing: true }); }),
+    codeAtHand: () => begun,
     offerCode: () => act(() => amend({ code: CODE })),
     codeSaved: () => act(() => {
       const current = state();
@@ -67,7 +70,11 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
       else begin({ canAddPasskey: true });
     }),
     replaceCode: () => amend({ code: CODE }),
-    back: () => state().state === "open" ? amend({ code: undefined }) : state.set(locked()),
+    back() {
+      begun = false;
+      if (state().state === "open") amend({ code: undefined });
+      else state.set(locked());
+    },
     unlockWithCode: (text) => act(() => {
       if (text.trim().toUpperCase() !== CODE) return hasCodeForm(text) ? "wrongCode" : "malformedCode";
       state.set(open("sample-new", { canAddPasskey: true }));

@@ -141,7 +141,7 @@
   "models.noMatch": "没有匹配的模型。",
   "models.group.recommended": "推荐",
   "models.group.more": "更多模型",
-  "models.group.uncensored": "无审查",
+  "models.uncensored": "无审查",
   "models.why.fast": "快速",
   "models.why.best": "回答最好",
   "models.why.cheap": "价格低",

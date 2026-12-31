@@ -313,7 +313,7 @@ export function ChatPage(props: {
       <If when={choosing()}>
         {(reply) => (
           <SheetFrame open title={t("again.modelTitle")} onClose={() => choosing.set(undefined)}>
-            <ModelList store={store} current={reply().model} images={store.messages().some((message) => attachmentsOf(message).some(({ type }) => type === "image"))}
+            <ModelList store={store} variants current={reply().model} images={store.messages().some((message) => attachmentsOf(message).some(({ type }) => type === "image"))}
               onCancel={() => choosing.set(undefined)} onSelect={(id) => { const { id: replyId } = reply(); choosing.set(undefined); endEditing(); store.engine.retry(replyId, id); }} />
           </SheetFrame>
         )}

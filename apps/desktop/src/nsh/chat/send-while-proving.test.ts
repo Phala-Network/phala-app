@@ -11,13 +11,13 @@ const MODELS = chatModels({ data: [{ id: "first" }, { id: "second" }] }).map((mo
 const image: Attachment = { type: "image", id: "picture", name: "a.png", dataUrl: "data:image/png;base64,AA==" };
 
 /** The app on one device. The test ends each proof, and the reading of the models. */
-async function setup({ kept = memoryStorage(), chats = memoryStorage() }: { kept?: ChatStorage; chats?: ChatStorage } = {}) {
+async function setup({ kept = memoryStorage(), chats = memoryStorage(), answers = true }: { kept?: ChatStorage; chats?: ChatStorage; /** Else the test ends each reply. */ answers?: boolean } = {}) {
   /** All that was asked of the service, but the proof. */
   const asked: string[] = [];
   const turns: Turn[] = [];
   const proofs: { pass: () => void; fail: (error: ChatError) => void }[] = [];
   const lists: (() => void)[] = [];
-  const service = fakeService({ chats, answer: (turn) => { turns.push(turn); return {}; } });
+  const service = fakeService({ chats, answer: answers ? (turn) => { turns.push(turn); return {}; } : undefined });
   const noted = <T extends unknown[], R>(name: string, call: (...given: T) => R) => (...given: T) => { asked.push(name); return call(...given); };
   const { transport } = service;
   const store = createChatStore({
@@ -42,7 +42,7 @@ async function setup({ kept = memoryStorage(), chats = memoryStorage() }: { kept
   const pass = async () => { proofs.at(-1)!.pass(); await settle(); lists.at(-1)?.(); await settle(); };
   const fail = async (error = new ChatError("verification", "Not genuine.")) => { proofs.at(-1)!.fail(error); await settle(); };
   const send = (text: string, attachments?: readonly Attachment[]) => { write(text, attachments); return store.sendDraft(); };
-  return { store, asked, turns, proofs, lists, kept, chats, write, waiting, shown, pass, fail, send };
+  return { store, service, asked, turns, proofs, lists, kept, chats, write, waiting, shown, pass, fail, send };
 }
 
 test("a message sent during the proof waits here with its picture, and goes once the proof has passed and the models are known", async () => {
@@ -187,4 +187,88 @@ test("a message to a chat from before goes to it, whichever chat is open once th
   store.engine.create();
   await pass();
   expect([turns.map(({ store: stored }) => stored?.chat), waiting(), shown()]).toEqual([[id], [], []]);
+});
+
+test("only the message that was sent may go: one from before a reload stays when that is taken back, or moved behind it", async () => {
+  for (const change of ["remove", "move"]) {
+    const before = await setup();
+    before.send("Old");
+    await before.store.unsent.flush();
+    const { store, turns, waiting, shown, send, pass } = await setup({ kept: before.kept });
+    send("New");
+    const [sent, old] = store.unsent.queue();
+    if (change === "remove") store.unsent.removeQueued(sent!.id);
+    else {
+      store.unsent.moveQueued(old!.id, -1);
+      expect(waiting()).toEqual(["Old", "New"]);
+    }
+    expect(store.unsent.hold()).toBe(change === "remove" ? "closed" : undefined);
+    await pass();
+    expect([shown(), turns.length]).toEqual(change === "remove" ? [[], 0] : [["New", "Old"], 2]);
+    if (change === "remove") expect(waiting()).toEqual(["Old"]);
+  }
+});
+
+test("a message taken back during the proof leaves nothing that sends another one after Stop", async () => {
+  const { store, service, waiting, send, pass } = await setup({ answers: false });
+  await pass();
+  send("One");
+  await settle();
+  service.requests[0]!.end();
+  await settle();
+  void store.connect();
+  await settle();
+  expect(send("Away")).toBe("proving");
+  store.unsent.removeQueued(store.unsent.queue()[0]!.id);
+  await pass();
+  expect(send("Two")).toBe("sent");
+  await settle();
+  expect(send("Three")).toBe("queued");
+  store.engine.stop();
+  await settle();
+  expect([waiting(), store.unsent.hold(), service.requests.length]).toEqual([["Three"], "stopped", 2]);
+});
+
+test("Stop also holds what was sent during the proof behind the message before it", async () => {
+  const { store, service, waiting, send, pass } = await setup({ answers: false });
+  send("One");
+  send("Two");
+  await pass();
+  store.engine.stop();
+  await settle();
+  expect([waiting(), store.unsent.hold(), service.requests.length]).toEqual([["Two"], "stopped", 1]);
+});
+
+test("a message that waits for its file stays in the field once the proof has failed, also when the next one passes", async () => {
+  const { store, turns, pass, fail } = await setup();
+  store.unsent.writeDraft((draft) => ({ ...draft, text: "Sum it up", reading: [{ id: "file", name: "a.txt", cancel: () => {} }] }));
+  expect(store.sendDraft()).toBe("waits");
+  await fail();
+  expect(store.unsent.draft().goesTo).toBe(undefined);
+  void store.connect();
+  await settle();
+  await pass();
+  const file: Attachment = { type: "file", id: "file", name: "a.txt", mediaType: "text/plain", size: 4, text: "File" };
+  store.unsent.writeReading("file", (draft) => ({ ...draft, reading: [], attachments: [file] }));
+  await settle();
+  expect([turns.length, store.unsent.draft().text, store.unsent.draft().attachments.length]).toEqual([0, "Sum it up", 1]);
+});
+
+test("a message waiting in a chat that goes into the bin does not go when the chat is restored", async () => {
+  const chats = memoryStorage();
+  const earlier = await setup({ chats });
+  await earlier.pass();
+  earlier.send("Hi");
+  await settle();
+  const { id } = earlier.store.selected();
+  const { store, turns, waiting, send, pass } = await setup({ chats });
+  store.engine.select(id);
+  await settle();
+  send("And then?");
+  await store.engine.bin(id);
+  await pass();
+  await store.engine.restore(id);
+  store.engine.select(id);
+  await settle();
+  expect([turns.length, waiting(), store.unsent.hold()]).toEqual([0, ["And then?"], "closed"]);
 });

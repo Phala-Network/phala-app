@@ -196,8 +196,12 @@ once per backend version.
   stopped, failed or cut off, or that ended while the app was closed, the queue
   waits for the user. What is sent while the connection is being proven waits in the
   same queue: it goes by itself once the proof has passed and the models are known, to the
-  model shown by then. Until that nothing of it leaves the device. After a failed proof, a
-  reload, or when the user leaves the new chat it was written in, it waits for the user.
+  model shown by then. Until that nothing of it leaves the device. This permission belongs to
+  the single message and is never stored. It ends when a proof fails, when a reply is stopped,
+  at a reload, when its chat goes into the bin, or when the user leaves the new chat it was
+  written in. Then the message waits for the user. One written while a reply runs is different:
+  if a proof fails and a later one passes before that reply ends, it goes after the reply
+  without being asked for again, but never without a proof that passed.
 - Deleting a chat puts it into the bin (`ChatStorage.bin`), which any device can
   undo for 30 days. The service deletes it then, not the client. A chat in the
   bin can be read, and saves nothing until it is restored.

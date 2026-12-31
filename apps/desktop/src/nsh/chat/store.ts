@@ -222,6 +222,7 @@ export function createChatStore(options: ChatStoreOptions) {
     modelFor: (id) => { const chat = conversationOf(id); return chat && modelIn(chat)?.id; },
     takes: (id, attachments) => { const chat = conversationOf(id); return !chat || Boolean(chat.body) || !unreadableIn(chat, attachments); },
     onLeft: () => notify(t("queue.left"), "neutral"),
+    onHeld: () => notify(t("composer.unsent"), "neutral"),
     device: options.host?.openDevice?.(options.account) ?? Promise.resolve(undefined),
     onForget: (chats) => dictations.forget(chats),
   });

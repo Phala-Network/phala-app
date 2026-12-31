@@ -796,7 +796,7 @@
   "service.accountSignInUnavailable": "账号：此服务商未启用账号登录。",
   "service.accountDeclined": "账号：授权被拒绝。",
   "service.accountExpired": "账号：授权已过期，请重新登录。",
-  "service.accountAnswerLost": "账号：登录已获批准，但没有收到结果。请重新登录，并在 Phala 控制台删除最新的未使用密钥“private-ai-proxy”。",
+  "service.accountAnswerLost": "账号：登录已获批准，但没有收到结果。请先在 Phala 控制台删除最新的未使用密钥“private-ai-proxy”，然后重新登录。",
   "service.accountUnread": "账号：登录已获批准，但无法读取你的账号。请重新登录。",
   "service.accountRejected": "账号：服务拒绝了请求（HTTP %{status}）。请重试或联系支持。",
   "service.accountBusy": "账号：一项账号操作正在进行。请先完成它再重新登录。",

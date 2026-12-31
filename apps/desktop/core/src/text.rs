@@ -299,7 +299,7 @@ texts! {
     AccountSignInUnavailable "accountSignInUnavailable" "Account: Account sign-in is not enabled for this provider.",
     AccountDeclined "accountDeclined" "Account: Authorization was declined.",
     AccountExpired "accountExpired" "Account: Authorization expired; sign in again.",
-    AccountAnswerLost "accountAnswerLost" "Account: Sign-in was approved, but the answer was lost. Sign in again, and delete the newest unused key \"private-ai-proxy\" in the Phala console.",
+    AccountAnswerLost "accountAnswerLost" "Account: Sign-in was approved, but the answer was lost. Delete the newest unused key \"private-ai-proxy\" in the Phala console, then sign in again.",
     AccountUnread "accountUnread" "Account: Sign-in was approved, but your account could not be read. Sign in again.",
     AccountRejected { status } "accountRejected" "Account: Service rejected the request (HTTP %{status}). Retry or contact support.",
     AccountBusy "accountBusy" "Account: An account operation is in progress. Finish it before signing in again.",

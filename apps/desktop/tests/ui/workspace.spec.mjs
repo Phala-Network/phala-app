@@ -161,6 +161,17 @@ test("service recovery actions appear on failure and stay hidden during startup"
   await expect.poll(() => updateChecks).toBe(1);
 });
 
+test("a service that stops while Protection reconnects is said to have stopped", async ({ page }) => {
+  await serveApp(page, { ...UNAVAILABLE_STATE, reconnecting: true, protection: { ...UNAVAILABLE_STATE.protection, phase: "reconnecting", title: "Reconnecting", titleCode: { code: "reconnecting" } } });
+  await page.goto("https://pap.test/");
+  for (const name of ["Models", "Overview"]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(page.getByRole("button", { name: "Start Background Service" })).toBeVisible();
+    await expect(page.getByText("Background service stopped", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("Reconnecting", { exact: true })).toHaveCount(0);
+  }
+});
+
 test("Settings shows the saved launch switch directly on each visit", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await serveApp(page);

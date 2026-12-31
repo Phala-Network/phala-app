@@ -1,7 +1,7 @@
 import { Scroll, View, windowSize, type JSX } from "nsh";
-import { backendUnavailable, state } from "../session";
+import { backendUnavailable } from "../session";
 import { Card } from "../ui";
-import { serviceText } from "../i18n";
+import { protectionTitle } from "./protection";
 import { ServiceDownButton, ServiceDownReason } from "./service-down";
 
 /** Keeps a page and its heading on the same 960-point column beside a sidebar this wide. */
@@ -16,7 +16,7 @@ export function PageContent(props: { inset: number; status?: boolean; children: 
     <Scroll class="flex-1">
       <View class="gap-4 py-4" style={{ paddingLeft: props.inset, paddingRight: props.inset }}>
         <If when={!props.status && backendUnavailable()}>
-          <Card title={serviceText(state().protection.title, state().protection.titleCode)}>
+          <Card title={protectionTitle()}>
             <ServiceDownReason />
             <View class="flex-row"><ServiceDownButton /></View>
           </Card>

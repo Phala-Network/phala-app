@@ -29,6 +29,9 @@ const setup = () => state().protection.action.operation === "setUpProfile" && st
 /** Protection as the user has to take it. Without the background service nothing it said before holds. */
 export const standing = () => backendUnavailable() ? "stuck" : standingOf(state().protection.phase);
 
+/** The service's words for it. It cannot tell that it has stopped itself, and the last it said may have been that it reconnects. */
+export const protectionTitle = () => backendUnavailable() && !state().appOutdated ? t("service.serviceStoppedTitle") : serviceText(state().protection.title, state().protection.titleCode);
+
 /** The one switch of Protection, wherever it stands. It is green only while protected, also where it is on to be stopped. */
 export function ProtectionSwitch(props: { small?: boolean }) {
   const action = () => state().protection.action;
@@ -54,13 +57,13 @@ export function ProtectionStatus(props: { card?: boolean }) {
         <View class={props.card ? "min-h-8 flex-row items-center gap-2" : "flex-row items-center gap-1.5"}>
           <Icon source={statusIcon()} size={props.card ? 18 : 14} color={toneColor(protection().tone)} />
           <If when={props.card} else={
-            <Text accessibilityLiveRegion="polite" class={`min-w-0 shrink text-xs font-semibold ${TONE_TEXT[protection().tone]}`}>{serviceText(protection().title, protection().titleCode)}</Text>
+            <Text accessibilityLiveRegion="polite" class={`min-w-0 shrink text-xs font-semibold ${TONE_TEXT[protection().tone]}`}>{protectionTitle()}</Text>
           }>
             <Text class="text-base font-semibold text-foreground">{t("common.status")}</Text>
           </If>
         </View>
         <If when={props.card}>
-          <Text accessibilityLiveRegion="polite" class={`text-2xl font-semibold tracking-tight ${TONE_TEXT[protection().tone]}`}>{serviceText(protection().title, protection().titleCode)}</Text>
+          <Text accessibilityLiveRegion="polite" class={`text-2xl font-semibold tracking-tight ${TONE_TEXT[protection().tone]}`}>{protectionTitle()}</Text>
         </If>
         <If when={props.card && protection().phase === "verificationFailed" && state().reconnecting}><Muted text={t("protection.retrying")} /></If>
         <If when={props.card && verifying() && state().progress}><Muted text={`${serviceText(state().progress ?? "", state().progressCode)}…`} /></If>

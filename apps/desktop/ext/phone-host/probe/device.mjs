@@ -65,7 +65,10 @@ function android(app) {
       }, "the lock's screen stays");
     },
     /** Shows the notifications that came. */
-    notifications: () => shell("cmd statusbar expand-notifications"),
+    async openNotification(text) {
+      shell("cmd statusbar expand-notifications");
+      await this.press(text);
+    },
     addPhoto(file) {
       adb("push", file, "/sdcard/Pictures/sample.png");
       shell("content call --uri content://media --method scan_volume --arg external_primary");
@@ -161,11 +164,11 @@ function ios(app) {
    * waits for it. The system's pickers and sheets run in processes of their own,
    * which the tree of the app in front leaves out: they answer only at a point.
    */
-  async function reach(label, columns, { from = 0.1, to = 0.96, touch = true, seconds = 90 } = {}) {
+  async function reach(label, columns, { from = 0.1, to = 0.96, step = 36, touch = true, seconds = 90 } = {}) {
     const { width, height } = JSON.parse(axe("describe-ui"))[0].frame;
     const seen = new Set();
     return until(() => {
-      for (let y = height * from; y <= height * to; y += 36) {
+      for (let y = height * from; y <= height * to; y += step) {
         for (const x of columns.map((column) => width * column)) {
           let found;
           // There may be nothing at that point.
@@ -230,15 +233,18 @@ function ios(app) {
       this.launch();
       await sleep(1000);
     },
-    /** The banner shows by itself. */
-    notifications() {},
+    /** The banner shows by itself, for a few seconds. */
+    openNotification: (text) => reach(text, [0.5], { from: 0.07, to: 0.16, step: 20, seconds: 30 }),
     /** The first use of the simulator's photo library can hang. */
     addPhoto: (file) => until(() => { try { simctl("addmedia", udid, file); return true; } catch { return false; } }, "no photo library", 300),
+    /** By their places: the picker tells nothing of its photos, even at a point. */
     async choosePhoto(shot) {
-      await reach(/^(Photo|Screenshot|Image)\b/, [0.17], { from: 0.4, touch: false });
+      await sleep(5000);
       await shot();
-      await reach(/^(Photo|Screenshot|Image)\b/, [0.17], { from: 0.4 });
-      await reach(/^(Add|Done)\b/, [0.9], { to: 0.25 });
+      const { width, height } = this.nodes()[0];
+      this.tapAt(width * 0.17, height * 0.48);
+      await sleep(1500);
+      this.tapAt(width * 0.9, height * 0.17);
     },
     allow: "Allow",
     /** Into the storage that the file picker calls On My iPhone. */
@@ -248,12 +254,12 @@ function ios(app) {
       copyFileSync(file, path.join(folder, path.basename(file)));
     },
     async chooseFile(name) {
-      const file = `${path.parse(name).name}\\b`, columns = [0.17, 0.5, 0.83];
+      const file = `${path.parse(name).name}\\b`, columns = [0.175, 0.3, 0.5], area = { from: 0.2, to: 0.45, step: 14 };
       await reach(/^Browse$/, [0.71], { from: 0.92 });
       await sleep(1000);
-      if (await reach(new RegExp(`^(${file}|On My iPhone)`), columns) === "On My iPhone") {
+      if (await reach(new RegExp(`^(${file}|On My iPhone)`), columns, area) === "On My iPhone") {
         await sleep(1000);
-        await reach(new RegExp(`^${file}`), columns);
+        await reach(new RegExp(`^${file}`), columns, area);
       }
       await sleep(2000);
       if (!this.find(/^Remove /)) await reach(/^Open$/, [0.7, 0.9], { to: 0.25 });

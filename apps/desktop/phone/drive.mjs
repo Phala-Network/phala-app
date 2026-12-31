@@ -93,12 +93,13 @@ await test("the list is one step back, and its menu moves a chat to the bin and 
   await shot("list-dark");
   phone.dark(false);
   await sleep(1000);
-  await hold(CHAT);
+  const binned = "The quadratic formula";
+  await hold(binned);
   await shot("chat-menu");
   await press("Move to the bin");
   // At once: the offer goes away after a few seconds, which a picture can take.
   await press("Undo");
-  await see(CHAT);
+  await see(binned);
   await hold("Action items from Monday's meeting");
   await press("Move to the bin");
   await see("Undo");
@@ -136,6 +137,7 @@ await test("the sheets for protection and settings", async () => {
 });
 
 await test("each button of the top bar reacts to a touch", async () => {
+  const silent = [];
   for (const [name, button, shown] of [
     ["demo", "Demo", /^Demo with sample replies/],
     ["lock", /About this conversation's encryption$/, "How your chat is protected"],
@@ -146,10 +148,12 @@ await test("each button of the top bar reacts to a touch", async () => {
     await see(button, 60);
     // The page may still move as the app starts.
     await sleep(1000);
+    const { x, y, width, height } = await see(button);
     await press(button);
-    await see(shown);
     await shot(`top-bar-${name}`);
+    if (!find(shown)) silent.push({ name, x, y, width, height });
   }
+  assert.deepEqual(silent, []);
 });
 
 await test("a picture is attached from the phone's own picker", async () => {
@@ -285,6 +289,7 @@ await test("landscape", async () => {
     await see("Message");
     await shot("landscape");
     await press("Message");
+    await shot("landscape-pressed");
     const top = await until(() => phone.keyboardTop(), "no keyboard");
     for (const draft of ["empty", "filled"]) {
       if (draft === "filled") phone.type("A draft that is much longer than one line of a phone on its side, so the field would grow if there were room for more lines than one, which there is not above this keyboard");

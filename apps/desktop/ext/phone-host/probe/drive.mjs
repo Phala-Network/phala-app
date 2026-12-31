@@ -129,8 +129,7 @@ try {
     await phone.press("Allow");
     const { permission, shown } = await step("notified");
     assert.deepEqual([permission, shown], ["granted", true]);
-    phone.notifications();
-    await phone.press(/Your reply is ready/);
+    await phone.openNotification(/Your reply is ready/);
     assert.equal((await step("pressed")).id, "chat:1");
 
     assert.equal((await step("badName")).ok, false);

@@ -45,7 +45,11 @@ const colorNext = (resting: () => boolean) => {
  * for these, and seconds on a slow phone. So the first code in one of them gets its
  * colors once its reply has ended, and all other code as soon as it is whole.
  */
-const SLOW_FIRST = new Set(platform.os === "web" ? ["js", "javascript", "mjs", "cjs", "jsx", "ts", "typescript", "mts", "cts", "tsx"] : []);
+const SLOW_FIRST = new Set(platform.os === "web" ? [
+  "js", "javascript", "mjs", "cjs", "jsx", "ts", "typescript", "mts", "cts", "tsx",
+  // They contain other languages.
+  "html", "htm", "vue", "svelte", "md", "markdown",
+] : []);
 /** How long after the end of a reply, in ms. */
 const RESTED = 400;
 
@@ -174,7 +178,7 @@ function CodeBlock(props: { block: TextViewCodeBlock; /** Whether its reply is b
   if (!untracked(colored)) {
     const color = () => {
       colored.set(true);
-      SLOW_FIRST.delete(language?.toLowerCase() ?? "");
+      if (untracked(shown)) SLOW_FIRST.delete(language?.toLowerCase() ?? "");
     };
     uncolored.add(color);
     cleanup(() => uncolored.delete(color));

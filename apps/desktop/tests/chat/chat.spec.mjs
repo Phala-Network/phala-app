@@ -374,6 +374,7 @@ test("a reply flows in, is followed evenly, and is there at once when it is open
   const moves = steps(seen.map(({ top }) => top)).length;
   const lines = steps(seen.map(({ height }) => height)).length;
   // By the frames that a busy machine draws: most have new text, and the page takes more steps than there are new lines.
+  expect(drawn).toBeGreaterThan(30);
   expect(texts).toBeGreaterThan(drawn / 2);
   expect(moves).toBeGreaterThan(Math.min(lines, drawn / 6));
   // Half an emoji, or one without its skin tone.

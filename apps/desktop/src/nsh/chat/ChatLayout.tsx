@@ -1,7 +1,7 @@
 // The list of chats and the open chat: side by side where there is room, else
 // the chat with the list in a side menu, as in other chat apps. iOS and Android
 // draw the header of the page; elsewhere the page brings its own.
-import { Image, platform, safeAreaInsets, signal, Storage, Text, View, type JSX } from "nsh";
+import { Image, platform, safeAreaInsets, Scroll, signal, Storage, Text, untracked, View, type JSX } from "nsh";
 import { createNavStack, NavPage, NavStack, Sheet } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import phala from "../assets/service-phala.svg";
@@ -20,8 +20,14 @@ export function createChatNavigation(onChat?: () => void) {
   /** Whether the user put the sidebar away, where it stands beside the chat. */
   const hidden = signal(false);
   void Storage.getItem(HIDDEN).then((value) => hidden.set(value === "1"), () => {});
+  const stack = createNavStack<"chat" | "settings">(["chat"]);
   return {
-    stack: createNavStack<"chat">(["chat"]),
+    stack,
+    /** The user's way back takes the page away by itself. */
+    showSettings(shown: boolean) {
+      if (shown === untracked(stack.routes).includes("settings")) return;
+      if (shown) stack.push("settings"); else stack.remove("settings");
+    },
     menu,
     hidden: () => hidden(),
     toggleSidebar() {
@@ -74,6 +80,9 @@ export function ChatLayout(props: {
   attention?: boolean;
   list: () => JSX.Element;
   chat: () => JSX.Element;
+  /** The settings as a page of their own, on phones. */
+  settings: () => JSX.Element;
+  onSettingsClose: () => void;
   onCreate: () => void;
   /** Another page of the app around the chat, in its place. */
   page?: AppPage;
@@ -105,7 +114,11 @@ export function ChatLayout(props: {
     <View class="flex-1" classList={{ "bg-background": !(props.wide && windowMaterial()) }} style={{ paddingTop: isMobileApp && !props.wide ? 0 : insets().top }}>
       <If when={props.wide} else={<>
         <NavStack state={stack} class="min-h-0 flex-1">
-          {() => (
+          {(route) => route === "settings" ? (
+            <NavPage title={t("common.settings")} headerClass={HEADER} onDismiss={props.onSettingsClose} class="flex-1 bg-background">
+              <Scroll class="flex-1"><View class="px-4 pt-4" style={{ paddingBottom: insets().bottom + 16 }}>{props.settings()}</View></Scroll>
+            </NavPage>
+          ) : (
             <NavPage title={title()} headerClass={HEADER} headerLeft={<View class={HEADER_ITEM}>{opener()}</View>} headerRight={<View class={HEADER_ITEM}>{trailing()}</View>}
               header={<Bar edge>{opener()}{heading()}{trailing()}</Bar>} class="flex-1 bg-background">
               {content()}

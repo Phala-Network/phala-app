@@ -25,7 +25,7 @@ pub(crate) use server::{routes, Gate};
 pub use throttle::Throttle;
 
 use crate::local_state::LocalState;
-use desktop_core::listen::ResolvedListen;
+use desktop_core::{listen::ResolvedListen, text::Message};
 
 pub struct WebUi {
     auth: Arc<Auth>,
@@ -78,7 +78,7 @@ impl WebUi {
         &self,
         runtime: Arc<crate::controller::DesktopRuntime>,
         mut listen: ResolvedListen,
-    ) -> Result<ResolvedListen, String> {
+    ) -> Result<ResolvedListen, Message> {
         let shutdown = CancellationToken::new();
         let server = server::start(
             runtime,
@@ -99,7 +99,7 @@ impl WebUi {
         &self,
         _runtime: Arc<crate::controller::DesktopRuntime>,
         _listen: ResolvedListen,
-    ) -> Result<ResolvedListen, String> {
+    ) -> Result<ResolvedListen, Message> {
         Err("The web UI is not included in this build".into())
     }
 

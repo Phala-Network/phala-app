@@ -3,6 +3,7 @@
 
 pub use crate::agents::{AgentPreview, AgentStatus, ConnectOptions};
 pub use crate::protection::{Protection, VerificationStatus};
+use crate::text::{EndpointErrorField, ErrorField, Message, ProgressField, Text};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -279,8 +280,13 @@ impl From<ServiceProvider> for ServiceProviderInfo {
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum AccountSaveResult {
     Running,
-    Complete { state: Box<AppStateWire> },
-    Failed { error: String },
+    Complete {
+        state: Box<AppStateWire>,
+    },
+    Failed {
+        #[serde(flatten)]
+        error: ErrorField,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -457,16 +463,16 @@ pub struct AppState {
     /// opening the forwarding session or turning protection on.
     pub configuration_verification: bool,
     /// What the gateway is doing while `verifying`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub progress: Option<String>,
+    #[serde(flatten)]
+    pub progress: ProgressField,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote_url: Option<String>,
     /// The stable local endpoint agents use; present only while it is bound.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proxy_url: Option<String>,
     /// Why the local endpoint could not be bound; blocks starting and connecting.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub endpoint_error: Option<String>,
+    #[serde(flatten)]
+    pub endpoint_error: EndpointErrorField,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identity: Option<ServiceIdentity>,
     pub checks: Vec<VerificationCheck>,
@@ -491,8 +497,8 @@ pub struct AppState {
     /// Changes only when persisted usage changes; renderer queries can depend
     /// on this instead of the bounded activity preview.
     pub usage_revision: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    #[serde(flatten)]
+    pub error: ErrorField,
     /// The configuration the next start (window or tray toggle) will use.
     pub config: StartConfig,
     pub profiles: Vec<ConfidentialProfile>,
@@ -566,8 +572,8 @@ pub struct WebUiStatus {
     /// Present only while the listener is bound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    #[serde(flatten)]
+    pub error: ErrorField,
 }
 
 impl From<&crate::config::WebUiConfig> for WebUiStatus {
@@ -579,7 +585,7 @@ impl From<&crate::config::WebUiConfig> for WebUiStatus {
             port: config.port,
             client_host: config.client_host.clone(),
             url: None,
-            error: None,
+            error: ErrorField::default(),
         }
     }
 }
@@ -590,15 +596,15 @@ impl AppState {
     }
 
     /// The state a client shows once the backend stopped answering.
-    pub fn disconnect(&mut self, error: String) {
+    pub fn disconnect(&mut self, error: Message) {
         self.status = VerificationStatus::Error;
         self.backend_connected = Some(false);
         self.identity = None;
         self.proxy_url = None;
-        self.error = Some(error);
+        self.error = error.into();
         // Every desktop distribution, the App Store one included, offers to
         // start the service again; not every one has the CLI.
-        self.endpoint_error = Some("The background service stopped.".into());
+        self.endpoint_error = Text::ServiceStopped.into();
     }
 
     pub fn is_protected(&self) -> bool {
@@ -634,10 +640,10 @@ impl Default for AppState {
             client_key_available: None,
             wake_monitor_available: None,
             configuration_verification: false,
-            progress: None,
+            progress: ProgressField::default(),
             remote_url: None,
             proxy_url: None,
-            endpoint_error: None,
+            endpoint_error: EndpointErrorField::default(),
             identity: None,
             checks: Vec::new(),
             activity: Vec::new(),
@@ -648,7 +654,7 @@ impl Default for AppState {
             session_active: false,
             session_usage: UsageSummary::default(),
             usage_revision: 0,
-            error: None,
+            error: ErrorField::default(),
             config: StartConfig::default(),
             profiles: Vec::new(),
             active_profile_id: String::new(),
@@ -923,6 +929,7 @@ mod typescript {
         );
         for declaration in declarations!(
             &config,
+            crate::text::TextCode,
             AppStateWire,
             VerificationStatus,
             Protection,
@@ -1109,6 +1116,15 @@ mod typescript {
             "ServiceProvider",
             ServiceProvider::DEFAULT,
         ));
+        output.push_str("/** The texts with a code, in English (`core/src/text.rs`). */\n");
+        let texts: serde_json::Map<_, _> = Text::ALL
+            .iter()
+            .map(|(code, english)| ((*code).to_owned(), (*english).into()))
+            .collect();
+        output.push_str(&format!(
+            "export const SERVICE_TEXTS = {};\n",
+            serde_json::to_string_pretty(&texts).unwrap()
+        ));
         output.push_str(&constant("TAGLINE", "string", crate::brand::TAGLINE));
         // Before the window has read the state it shows the backend starting,
         // so nothing offers an action the real state may not have.
@@ -1122,7 +1138,7 @@ mod typescript {
             AppStateWire::from(loading),
         ));
         let mut unavailable = AppState::default();
-        unavailable.disconnect("The background service is unavailable.".into());
+        unavailable.disconnect(Text::ServiceUnavailable.into());
         output.push_str(&constant(
             "UNAVAILABLE_STATE",
             "AppState",
@@ -1203,7 +1219,7 @@ mod tests {
         let changes: [fn(&mut AppState); 4] = [
             |_| {},
             |state| state.status = VerificationStatus::Stopped,
-            |state| state.endpoint_error = Some("Port in use".into()),
+            |state| state.endpoint_error = "Port in use".into(),
             |state| state.disconnect("Connection closed".into()),
         ];
         for change in changes {

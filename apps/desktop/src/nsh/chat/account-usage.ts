@@ -12,6 +12,9 @@ export function whatIsLeft(payer: Payer): string | undefined {
   return used === undefined ? undefined : t("account.left", { percent: Math.max(0, 100 - used) });
 }
 
+/** What pays, in a word or two: the plan by its name, or whose balance it is. Empty where neither is known. */
+export const planOrPlace = ({ funding, plan, workspace }: Payer) => (funding === "subscription" && plan?.name) || workspace;
+
 /** What pays there, before the provider has said more. Empty where that is not known. */
 export const fundingLabel = ({ funding }: PayerPlace) => funding ? t(funding === "subscription" ? "payer.planNameless" : "payer.balance") : "";
 

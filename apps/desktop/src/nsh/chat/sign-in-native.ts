@@ -1,6 +1,5 @@
 // Sign-in in the desktop app: the browser flow of its profiles, with keys of the
 // chat's own. No key ever comes here: `ext/pap-host/src/chat.rs`.
-import { AuthoredError } from "../../shared/lib/error-message";
 import { type AccountBalance, type AccountLoginDetails, type ConfidentialProfileInput, type DesktopApi, SERVICE_PROVIDERS } from "../../shared/contracts";
 import type { Account, AccountService, Funding, PayerFacts, PayerPlace } from "./account-store";
 import type { SealedValues } from "./device-native";
@@ -94,7 +93,7 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
         }
         signal.throwIfAborted();
         const { auth, workspaces } = details;
-        if (auth.kind !== "oauth") throw new AuthoredError("The sign-in gave no account.");
+        if (auth.kind !== "oauth") throw new Error("The sign-in gave no account.");
         const person = { id: `${provider}-${auth.accountId}`, provider, name: auth.accountName ?? label };
         const same = kept?.account.id === person.id ? kept : undefined;
         let payer: PayerPlace;

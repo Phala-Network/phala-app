@@ -83,9 +83,7 @@ pub(super) fn issued_funding(
         .transpose()
         .map_err(|_| "Invalid funding in the account response")?;
     if requested.is_some_and(|requested| funding.unwrap_or(AccountFunding::Credits) != requested) {
-        return Err(
-            "RedPill returned a key with an unexpected billing method. Sign in again.".into(),
-        );
+        return Err(Error::refused(Text::AccountBillingMismatch));
     }
     Ok(funding)
 }
@@ -120,7 +118,7 @@ pub(super) async fn transition_at(
         .bearer_auth(key)
         .send()
         .await
-        .map_err(|_| Error::account("Account: Credential update failed; retry the operation."))?;
+        .map_err(|_| Error::account(Text::AccountKeyUpdateFailed))?;
     if matches!(
         response.status(),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
@@ -128,9 +126,7 @@ pub(super) async fn transition_at(
         return Ok(CredentialTransition::Unavailable);
     }
     if !response.status().is_success() {
-        return Err(Error::account(
-            "Account: Credential update failed; retry or manage the key in your provider console.",
-        ));
+        return Err(Error::account(Text::AccountKeyUpdateRefused));
     }
     Ok(CredentialTransition::Applied)
 }
@@ -310,7 +306,7 @@ pub(super) fn parse_workspaces(account: &Value) -> Result<Vec<AccountWorkspace>,
 pub(super) fn validate_workspaces(workspaces: &[AccountWorkspace]) -> Result<(), Error> {
     let mut ids = std::collections::HashSet::new();
     if workspaces.is_empty() {
-        return Err("No accessible workspace is available".into());
+        return Err(Error::refused(Text::AccountWithoutWorkspace));
     }
     for workspace in workspaces {
         if workspace.id <= 0

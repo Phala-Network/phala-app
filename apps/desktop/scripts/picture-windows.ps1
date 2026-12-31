@@ -45,9 +45,11 @@ try {
     Start-Sleep 5
     Picture "chat-$(if ($light) { 'light' } else { 'dark' })"
   }
-  Press 'Account: Alex Chen'
+  Press 'Account: Alex Chen, Pro, Personal'
   Press 'Settings'
   Picture 'settings'
+  Press 'Chat'
+  Picture 'settings-chat'
 } catch {
   # What ran and which windows were open, for whoever looks into it.
   Get-Process | Where-Object StartTime -ge $app.StartTime | Format-Table Id, ProcessName, Responding, MainWindowTitle | Out-Host

@@ -25,6 +25,7 @@ pub mod protocol;
 pub mod serve;
 pub mod sse;
 pub mod supervisor;
+pub mod text;
 pub mod transport;
 pub mod ui_api;
 mod ui_methods;

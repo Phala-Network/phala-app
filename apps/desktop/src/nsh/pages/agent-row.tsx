@@ -2,7 +2,7 @@ import { signal, Text, View, windowSize, type JSX } from "nsh";
 import { AgentMark, Button, Icon, IconButton, icons, LeadText, Sheet, StateLabel, Switch, PressTarget } from "../ui";
 import type { AgentStatus } from "../../shared/contracts";
 import { agentsView, openWebsite, presence, requestAccess, setConnection } from "./agents";
-import { serviceText, t } from "../i18n";
+import { serviceReason, t } from "../i18n";
 
 function AgentAttention(props: { agent: AgentStatus; message: string; disabled: boolean }) {
   const open = signal(false);
@@ -35,11 +35,17 @@ function AgentAttention(props: { agent: AgentStatus; message: string; disabled: 
             </If>
           </>
         }>
-          <Text class="select-text text-sm text-muted-foreground">{serviceText(props.message)}</Text>
+          <Text class="select-text text-sm text-muted-foreground">{props.message}</Text>
         </Sheet>
       </If>
     </View>
   );
+}
+
+/** What the user should know about the agent first. */
+function agentNote(agent: AgentStatus): string | undefined {
+  if (agent.attention) return serviceReason(agent.attention, agent.attentionCode);
+  return agent.error ? serviceReason(agent.error, agent.errorCode) : undefined;
 }
 
 /**
@@ -52,7 +58,7 @@ export function AgentRow(props: { agent: AgentStatus; disabled: boolean; detecti
   // Saved or asked for: the switch shows the connection it will have.
   const on = () => change() ?? props.agent.recorded;
   const actionable = () => on() || !props.agent.error;
-  const note = () => change() === undefined && !props.detectionLabel ? props.agent.attention ?? props.agent.error : undefined;
+  const note = () => change() === undefined && !props.detectionLabel ? agentNote(props.agent) : undefined;
   const state = () => presence(props.agent, props.detectionLabel);
   const locked = () => props.disabled || Boolean(props.detectionLabel) || !actionable() || change() !== undefined;
   return (

@@ -152,7 +152,7 @@ impl DesktopRuntime {
                     Ok(crate::account_login::CredentialTransition::Unavailable)
                         if record.action == "activate" =>
                     {
-                        self.report_error("Account: This device authorization is no longer active. Sign in again.");
+                        self.report_error(Text::AccountDeviceEnded);
                     }
                     _ => {}
                 }

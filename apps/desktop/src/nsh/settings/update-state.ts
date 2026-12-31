@@ -3,8 +3,8 @@ import { capabilities } from "../session";
 import type { DesktopApi, UpdateChannel, UpdateInfo } from "../../shared/contracts";
 import { AuthoredError } from "../../shared/lib/error-message";
 import { trackDownload } from "../../shared/lib/download-progress";
-import { activityLabel, offersRestart, type UpdateActivity } from "../../shared/lib/update-status";
-import { errorText, serviceText, t } from "../i18n";
+import { offersRestart, type UpdateActivity } from "../../shared/lib/update-status";
+import { errorText, t } from "../i18n";
 
 const CHECK_INTERVAL = 6 * 60 * 60_000;
 
@@ -115,14 +115,18 @@ export function statusLabel(): string {
   const info = store.info();
   const error = store.checkError();
   const downloaded = store.downloaded();
-  if (store.activity() === "checking" && typeof downloaded === "number") return t("updates.downloading", { percent: downloaded });
-  const doing = activityLabel(store.activity(), downloaded);
-  return doing ? serviceText(doing) : (!checks() ? t("updates.appStore")
+  switch (store.activity()) {
+    case "changing": return t("updates.savingChannel");
+    case "restarting": return t("updates.restarting");
+    // The size of a download can be unknown.
+    case "checking": return downloaded === undefined ? t("updates.checking") : downloaded === null ? t("updates.downloadingSome") : t("updates.downloading", { percent: downloaded });
+  }
+  return !checks() ? t("updates.appStore")
     : error ? error
     : !info ? t("updates.unknown")
     : !info.enabled && !info.systemManaged ? t("updates.notAutomatic")
     : info.version ? t("updates.available", { version: info.version })
-    : t("updates.latest"));
+    : t("updates.latest");
 }
 
 /** Installs the prepared release the user confirmed; the shell refuses a replaced one. */

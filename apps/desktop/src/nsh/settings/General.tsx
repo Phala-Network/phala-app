@@ -1,15 +1,17 @@
 import { cleanup, effect, signal, View } from "nsh";
 import type { JSX } from "nsh";
 import { api, appearance, backendConnected, capabilities, report, resettingSettings, saveAppearance, setPanel } from "../session";
+import { placeHere } from "../settings-window";
 import { agentsView } from "../pages/agents";
 import type { Appearance, LaunchPreference, LaunchPreferences } from "../../shared/contracts";
 import { icons, Segmented, Select, type IconSource } from "../ui";
-import { confirm, Link, List, Notice, operation, Row, SectionTitle, Toggle } from "./controls";
+import { confirm, Link, List, Notice, operation, Row, Toggle } from "./controls";
 import { t } from "../i18n";
 import { language, languageOptions } from "../language";
 
 /** Launch at login, background service and protect on launch. */
-export function General(): JSX.Element {
+export function General(props: { bare?: boolean }): JSX.Element {
+  const place = placeHere();
   const preferences = signal<LaunchPreferences | undefined>(undefined);
   const saving = operation();
   effect(() => {
@@ -41,8 +43,7 @@ export function General(): JSX.Element {
   const unavailable = () => !preferences() || saving.busy() || resettingSettings();
 
   return <View>
-    <SectionTitle title={t("general.title")} />
-    <List>
+    <List bare={props.bare}>
       <If when={capabilities.launchAtLogin}>
         <Toggle title={t("general.open")} description={t("general.openAbout")} checked={preferences()?.openAtLogin} disabled={unavailable()} onToggle={() => void change("openAtLogin", !preferences()?.openAtLogin)} />
       </If>
@@ -53,7 +54,7 @@ export function General(): JSX.Element {
       <LanguageRow />
       <AppearanceRow />
       <If when={capabilities.notifications}>
-        <Link title={t("common.notifications")} onPress={() => setPanel("notifications")} />
+        <Link title={t("common.notifications")} onPress={() => setPanel("notifications", place)} />
       </If>
     </List>
     <Notice text={saving.error() && t("general.failed", { error: saving.error() ?? "" })} />

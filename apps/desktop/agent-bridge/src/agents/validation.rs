@@ -14,9 +14,6 @@ pub(super) enum Recovery {
     ClaudeSwitchDrift,
 }
 
-const CLAUDE_SWITCH_DRIFT: &str =
-    "Claude Code's provider switch changed outside the app. Access is paused. Reconnect to restore Phala routing.";
-
 impl Projector {
     fn active_helper(&self) -> &Path {
         if cfg!(windows) {
@@ -519,8 +516,8 @@ impl Projector {
             connected: false,
             recorded: record.is_some_and(|record| !record.disconnected()),
             authorized: false,
-            attention: None,
-            error: environment_error,
+            attention: AttentionField::default(),
+            error: environment_error.map(Message::from).into(),
             repair_action: None,
         };
         if !valid_environment {
@@ -533,9 +530,9 @@ impl Projector {
             return (status, Recovery::None);
         }
         if let Err(error) = self.require_helper() {
-            status.error = Some(error.to_string());
+            status.error = error.message().into();
             if agent == Agent::OpenClaw {
-                status.attention = Some(error.to_string());
+                status.attention = error.message().into();
                 return (status, Recovery::None);
             }
         }
@@ -543,7 +540,7 @@ impl Projector {
             let valid = openclaw::validate_host(&self.home, &self.tool_env)
                 .and_then(|()| self.openclaw_helper());
             if let Err(attention) = valid {
-                status.attention = Some(attention);
+                status.attention = Message::from(attention).into();
                 return (status, Recovery::None);
             }
         }
@@ -552,7 +549,7 @@ impl Projector {
             if let Some(path) = record.map(|record| &record.config_path) {
                 status.config_path = path.display().to_string();
             }
-            status.attention = Some(attention.clone());
+            status.attention = Message::from(attention.clone()).into();
             return (status, Recovery::None);
         }
         // A broken config is reported, never hidden behind "not connected";
@@ -560,13 +557,13 @@ impl Projector {
         let (text, read_error) = self.config_text_at(&current_path);
         let doc = match read_error {
             Some(error) => {
-                status.error = Some(error);
+                status.error = Message::from(error).into();
                 None
             }
             None => match self.parse_config(agent, text.as_deref()) {
                 Ok(doc) => Some(doc),
                 Err(error) => {
-                    status.error = Some(error.to_string());
+                    status.error = error.message().into();
                     None
                 }
             },
@@ -584,22 +581,17 @@ impl Projector {
         // A suspended connection's configuration is restored: it stays
         // recorded, to resume with protection, but is not connected.
         if record.suspended && !record.cleanup_pending {
-            status.attention = record.attention.clone().or_else(|| {
-                (!installed).then(|| {
-                    "The agent's configuration folder was not found; its configuration stays \
-                     restored until the agent is set up again"
-                        .to_string()
-                })
-            });
+            status.attention = if record.attention.is_none() && !installed {
+                Text::AgentFolderMissing.into()
+            } else {
+                record.attention.clone()
+            };
             if status.attention.is_some() && installed && status.error.is_none() {
                 status.repair_action = Some(AgentRepairAction::Reconnect);
             }
             if !record.restored() {
                 status.repair_action = Some(AgentRepairAction::Disconnect);
-                status.attention = Some(
-                    "Configuration restoration is incomplete; retry stopping protection"
-                        .to_string(),
-                );
+                status.attention = Text::AgentRestoreIncomplete.into();
             }
             return (status, Recovery::None);
         }
@@ -639,47 +631,32 @@ impl Projector {
         let mut recovery = Recovery::None;
         if record.cleanup_pending {
             status.repair_action = Some(AgentRepairAction::Disconnect);
-            status.attention = Some(
-                "Disconnect did not complete; this agent's access is disabled until Disconnect \
-                 is retried"
-                    .to_string(),
-            );
+            status.attention = Text::AgentDisconnectIncomplete.into();
         } else if record.disabled {
             status.repair_action = Some(AgentRepairAction::Disconnect);
-            status.attention =
-                Some("This connection is disabled; Disconnect to restore your config".to_string());
+            status.attention = Text::AgentConnectionDisabled.into();
         } else if claude_switch_drift {
             recovery = Recovery::ClaudeSwitchDrift;
             status.repair_action = Some(AgentRepairAction::Reconnect);
-            status.attention = Some(CLAUDE_SWITCH_DRIFT.into());
+            status.attention = Text::AgentProviderSwitched.into();
         } else if helper_stale {
             recovery = Recovery::Reproject;
             status.repair_action = Some(AgentRepairAction::Reconnect);
             status.connected = false;
             status.authorized = false;
-            status.attention = Some(
-                "The configuration settings changed or this connection uses an outdated credential helper path or command. Disconnect, then Connect again to update it."
-                    .to_string(),
-            );
+            status.attention = Text::AgentConnectionOutdated.into();
         } else if legacy_claude {
             recovery = Recovery::Reproject;
             status.repair_action = Some(AgentRepairAction::Reconnect);
-            status.attention = Some("Legacy Claude Code provider-switch settings require migration; reconnecting will remove them and preserve their originals.".into());
+            status.attention = Text::AgentMigrationNeeded.into();
         } else if !managed {
             if status.error.is_none() {
                 status.repair_action = Some(AgentRepairAction::Reconnect);
             }
-            status.attention = Some(
-                "The gateway endpoint or authentication settings changed outside the app. \
-                 Access is paused. Reconnect this agent in the app, then restart its CLI to reload the configuration."
-                    .to_string(),
-            );
+            status.attention = Text::AgentRoutingChanged.into();
         } else if !token {
             status.repair_action = Some(AgentRepairAction::Disconnect);
-            status.attention = Some(
-                "This agent's access is revoked; retry Disconnect to restore its config"
-                    .to_string(),
-            );
+            status.attention = Text::AgentAccessRevoked.into();
         } else if status.connected {
             if agent == Agent::OpenClaw
                 && openclaw::entry_models(doc.as_ref().unwrap())
@@ -687,9 +664,7 @@ impl Projector {
                     .any(|model| !model.starts_with("private-ai-proxy/"))
             {
                 status.connected = false;
-                status.attention = Some(
-                    "An OpenClaw agent entry selects another provider, so that agent is not routed through Phala. Choose a private-ai-proxy model for the entry.".to_string(),
-                );
+                status.attention = Text::AgentEntryUnprotected.into();
             } else if let (Some(catalog), Some(model)) =
                 (catalog, selected_model(agent, doc.as_ref()))
             {
@@ -697,9 +672,7 @@ impl Projector {
                     .get(&model)
                     .is_none_or(|entry| !agent.can_use(catalog, entry))
                 {
-                    status.attention = Some(format!(
-                        "`{model}` is not available from the current profile. Choose an available model in the agent; the connection does not need to be recreated."
-                    ));
+                    status.attention = Text::AgentModelUnavailable { model }.into();
                 }
             }
         }
@@ -712,11 +685,7 @@ impl Projector {
                     Err(reason) => refusal = Some(reason),
                     Ok(Some(provider)) if provider != "private-ai-proxy" => {
                         status.connected = false;
-                        status.attention = Some(
-                            "OpenCode's selected model uses another provider, so this agent is not \
-                             routed through Phala. Choose a private-ai-proxy model to \
-                             use the connection.".to_string(),
-                        );
+                        status.attention = Text::AgentModelUnprotected.into();
                     }
                     Ok(_) => {}
                 }
@@ -729,7 +698,7 @@ impl Projector {
                     &record.options,
                     catalog.filter(|_| agent == Agent::OhMyPi),
                 ) {
-                    Ok(Some(attention)) => status.attention = Some(attention),
+                    Ok(Some(attention)) => status.attention = Message::from(attention).into(),
                     Ok(None) => {}
                     Err(error) => refusal = Some(error.to_string()),
                 }
@@ -757,7 +726,7 @@ impl Projector {
             if let Some(attention) = refusal {
                 status.connected = false;
                 status.authorized = false;
-                status.attention = Some(attention);
+                status.attention = Message::from(attention).into();
                 status.repair_action = repair.or(status.repair_action);
             }
         }

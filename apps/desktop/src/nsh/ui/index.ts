@@ -2,6 +2,7 @@ export { type Action, ActionArea, ActionMenu, type ActionSection } from "./Actio
 export { Button, IconButton, PressTarget } from "./Button";
 export { Card, CardHeader, Section, SECTION_TITLE, SURFACE } from "./Card";
 export { Badge, Detail, Divider, Empty, Label, Muted, StateLabel, Stat, TONE_TEXT, toneColor, Value } from "./Display";
+export { Dialog } from "./Dialog";
 export { Disclosure } from "./Disclosure";
 export { CONTROL, CONTROL_TEXT, Field, TextArea } from "./Field";
 export { AgentMark, BrandMark, ModelMark, providerMark } from "./Marks";
@@ -10,6 +11,7 @@ export { icons, type IconSource } from "./icons";
 export { applyPlatform, isMobileApp, isPhone } from "./platform";
 export { LeadText } from "./LeadText";
 export { Menu, MenuItem, MenuSeparator, MenuText } from "./Menu";
+export { popup } from "./motion";
 export { createRows } from "./rows";
 export { PICKER, PICKER_LIST, PickerItem, Segmented, Select } from "./Selection";
 export { Rise, StartMark } from "./Start";

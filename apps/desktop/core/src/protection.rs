@@ -4,7 +4,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::contracts::AppState;
+use crate::{
+    contracts::AppState,
+    text::{Message, Text, TextCode},
+};
 
 /// The verifier's state. `Verifying` lasts until the service identity and
 /// the catalog are both in.
@@ -76,6 +79,9 @@ pub enum ProtectionOperation {
 pub struct ProtectionAction {
     pub operation: ProtectionOperation,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub label_code: Option<TextCode>,
     pub enabled: bool,
 }
 
@@ -84,6 +90,9 @@ pub struct ProtectionAction {
 pub struct Protection {
     pub phase: ProtectionPhase,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title_code: Option<TextCode>,
     pub tone: Tone,
     pub action: ProtectionAction,
 }
@@ -92,53 +101,58 @@ impl Protection {
     pub fn of(state: &AppState) -> Self {
         let phase = phase(state);
         let (title, tone) = match phase {
-            ProtectionPhase::Starting => ("Starting…", Tone::Neutral),
-            ProtectionPhase::Reconnecting => ("Reconnecting…", Tone::Neutral),
-            ProtectionPhase::AppUpdated => ("Restart required", Tone::Warning),
+            ProtectionPhase::Starting => (Text::Starting, Tone::Neutral),
+            ProtectionPhase::Reconnecting => (Text::Reconnecting, Tone::Neutral),
+            ProtectionPhase::AppUpdated => (Text::RestartRequired, Tone::Warning),
             // The Local API is down because its service is: lead with the cause.
             ProtectionPhase::LocalApiUnavailable if state.backend_connected == Some(false) => {
-                ("Background service stopped", Tone::Danger)
+                (Text::ServiceStoppedTitle, Tone::Danger)
             }
-            ProtectionPhase::LocalApiUnavailable => ("Local API unavailable", Tone::Danger),
-            ProtectionPhase::VerifyingConfiguration => ("Verifying configuration…", Tone::Neutral),
-            ProtectionPhase::Verifying => ("Verifying…", Tone::Neutral),
-            ProtectionPhase::VerificationFailed => ("Verification failed", Tone::Danger),
-            ProtectionPhase::Interrupted => ("Protection interrupted", Tone::Danger),
+            ProtectionPhase::LocalApiUnavailable => (Text::LocalApiUnavailable, Tone::Danger),
+            ProtectionPhase::VerifyingConfiguration => {
+                (Text::VerifyingConfiguration, Tone::Neutral)
+            }
+            ProtectionPhase::Verifying => (Text::Verifying, Tone::Neutral),
+            ProtectionPhase::VerificationFailed => (Text::VerificationFailed, Tone::Danger),
+            ProtectionPhase::Interrupted => (Text::ProtectionInterrupted, Tone::Danger),
             ProtectionPhase::ProfileRequired | ProtectionPhase::NotProtected => {
-                ("Not protected", Tone::Neutral)
+                (Text::NotProtected, Tone::Neutral)
             }
-            ProtectionPhase::ConfigurationVerified => ("Configuration verified", Tone::Neutral),
-            ProtectionPhase::ApiKeyRequired => ("API key needed", Tone::Warning),
-            ProtectionPhase::Protected => ("Protected", Tone::Success),
+            ProtectionPhase::ConfigurationVerified => (Text::ConfigurationVerified, Tone::Neutral),
+            ProtectionPhase::ApiKeyRequired => (Text::ApiKeyNeeded, Tone::Warning),
+            ProtectionPhase::Protected => (Text::Protected, Tone::Success),
         };
         let verifying =
             state.status == VerificationStatus::Verifying && !state.configuration_verification;
         let (operation, label) = if state.should_stop_protection() {
             let label = if state.reconnecting {
-                "Cancel Reconnection"
+                Text::CancelReconnection
             } else if verifying {
-                "Cancel Verification"
+                Text::CancelVerification
             } else {
-                "Stop Protection"
+                Text::StopProtection
             };
             (ProtectionOperation::Stop, label)
         } else if active_profile_ready(state) {
-            (ProtectionOperation::Start, "Start Protection")
+            (ProtectionOperation::Start, Text::StartProtection)
         } else if state.profiles.is_empty() {
-            (ProtectionOperation::SetUpProfile, "Add Profile…")
+            (ProtectionOperation::SetUpProfile, Text::AddProfile)
         } else {
-            (ProtectionOperation::SetUpProfile, "Edit Profile…")
+            (ProtectionOperation::SetUpProfile, Text::EditProfile)
         };
         let enabled = phase != ProtectionPhase::Starting
             && !(state.status == VerificationStatus::Verifying && state.configuration_verification)
             && (operation == ProtectionOperation::Stop || state.endpoint_error.is_none());
+        let (title, label) = (Message::from(title), Message::from(label));
         Self {
             phase,
-            title: title.into(),
+            title: title.text,
+            title_code: title.code,
             tone,
             action: ProtectionAction {
                 operation,
-                label: label.into(),
+                label: label.text,
+                label_code: label.code,
                 enabled,
             },
         }
@@ -250,7 +264,7 @@ mod tests {
         assert_eq!(Protection::of(&starting).phase, ProtectionPhase::Starting);
         assert!(!action(&starting).enabled);
         let failed = AppState {
-            error: Some("Background service exited during startup".into()),
+            error: "Background service exited during startup".into(),
             ..starting
         };
         assert_ne!(Protection::of(&failed).phase, ProtectionPhase::Starting);
@@ -337,7 +351,7 @@ mod tests {
     #[test]
     fn verification_can_be_cancelled_while_the_local_api_is_down() {
         let mut state = state(VerificationStatus::Verifying, true);
-        state.endpoint_error = Some("Port in use".into());
+        state.endpoint_error = "Port in use".into();
         let protection = Protection::of(&state);
         assert_eq!(protection.phase, ProtectionPhase::LocalApiUnavailable);
         assert_eq!(protection.action.label, "Cancel Verification");

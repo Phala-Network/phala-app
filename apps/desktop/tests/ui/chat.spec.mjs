@@ -139,6 +139,25 @@ test("the keyboard keeps its place when a chat leaves the list", async ({ page }
   await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
 });
 
+for (const width of [390, 1280]) {
+  test(`a reply tells whether it is proven once it has ended, beside what can be done with it, at a width of ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await open(page);
+    const mark = page.getByRole("button", { name: /About this reply/ });
+    const copy = page.getByRole("button", { name: "Copy reply" });
+    await ask(page);
+    await expect(page.getByRole("heading", { name: /^Reply by/ })).toBeVisible();
+    await expect(mark).toHaveCount(0);
+    await expect(copy).toBeVisible({ timeout: 20_000 });
+    // It has its place from the start, so nothing moves when it shows.
+    const before = await copy.boundingBox();
+    await expect(mark).toHaveAccessibleName("Encrypted. About this reply's encryption");
+    const [after, place] = [await copy.boundingBox(), await mark.boundingBox()];
+    expect(after).toEqual(before);
+    expect([place.x > after.x, Math.round(place.y + place.height / 2), place.x + place.width < width]).toEqual([true, Math.round(after.y + after.height / 2), true]);
+  });
+}
+
 test("a list opened from the settings goes back to the same place in them", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
@@ -307,7 +326,7 @@ for (const { width, height } of [{ width: 1280, height: 800 }, { width: 400, hei
   });
 }
 
-test("a file that is added to a full row comes into view, also when it is read later", async ({ page }) => {
+test("a file that is added to a full row comes into view, also when it is read later, and an opened draft stays at its start", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   // Files are read one after another: a PDF whose reader still loads keeps the next ones waiting.
   await page.route(/pdf-thread/, () => {});
@@ -332,8 +351,14 @@ test("a file that is added to a full row comes into view, also when it is read l
   await card("slow.pdf").click();
   await expect(page.getByText("Reading…")).toHaveCount(0);
   await expect(card("last.txt")).toBeInViewport({ ratio: 0.95 });
+  // A draft that is opened again is at its start. It is stored a moment after a change.
+  await page.waitForTimeout(1000);
+  await page.reload();
+  await expect(card("last.txt")).toBeAttached();
+  await page.waitForTimeout(300);
+  await expect(card("Photo.png")).toBeInViewport({ ratio: 0.95 });
+  await expect(card("last.txt")).not.toBeInViewport();
   // Taking one away does not move the row to its end.
-  await card("Photo.png").scrollIntoViewIfNeeded();
   await card("Photo.png").click();
   await expect(card("Photo.png")).toHaveCount(0);
   await page.waitForTimeout(300);
@@ -544,3 +569,31 @@ for (const width of [360, 1280]) {
     await expect(page.getByRole("button", { name: "Model: GLM 5.3" })).toBeVisible();
   });
 }
+
+test("a memory that a reply adds while the list is being edited is still there after saving", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const openSettings = async () => {
+    await page.getByRole("button", { name: /^Account: / }).click();
+    await page.getByRole("menuitem", { name: "Settings" }).click();
+  };
+  const openList = () => page.getByRole("button", { name: "Open: What is remembered" }).click();
+  const list = page.getByRole("textbox", { name: "What is remembered" });
+  await openSettings();
+  await page.getByRole("switch", { name: "Remember things across chats" }).click();
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("textbox", { name: "Message" }).fill("I live in Lisbon. Where can I swim?");
+  await page.keyboard.press("Enter");
+  await openSettings();
+  await openList();
+  await expect(list).toHaveValue("");
+  await list.fill("Has a dog.");
+  // Below the reply, behind the sheet.
+  await expect(page.getByText("Remembered: Lives in Lisbon.")).toBeAttached({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  // The sheet that closes is there for a moment more, with what was written in it.
+  await expect(list).toHaveCount(0);
+  await openList();
+  await expect(list).toHaveValue("Has a dog.\nLives in Lisbon.");
+});

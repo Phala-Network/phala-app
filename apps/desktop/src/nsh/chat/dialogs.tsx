@@ -118,7 +118,8 @@ export async function keepDraftsAgain(store: ChatStore) {
 }
 
 export async function emptyBin(store: ChatStore) {
-  if (await confirmed({ title: t("bin.emptyTitle"), description: sentences(t("bin.emptyAbout"), t("delete.how")), confirm: t("bin.empty"), cancel: t("common.cancel") })) store.emptyBin();
+  if (!await confirmed({ title: t("bin.emptyTitle"), description: sentences(t("bin.emptyAbout"), t("delete.how")), confirm: t("bin.empty"), cancel: t("common.cancel") })) return;
+  if (!await store.emptyBin()) notify(t("vault.error.failed"), "danger");
 }
 
 /** Asks which of the two: who deletes for privacy must not take the bin for the end of it. */
@@ -128,8 +129,7 @@ export async function binAll(store: ChatStore) {
     title: t("delete.allTitle"), description: sentences(t("delete.all", { date: dayOf(Date.now() + BIN) }), store.links.warning(), t("delete.how")), cancel: t("common.cancel"),
     answers: [{ id: "bin", label: t("delete.allConfirm") }, { id: "now", label: t("delete.allNow"), destructive: true }],
   });
-  if (answer === "bin") store.binAll();
-  else if (answer === "now") store.removeAll();
+  if (answer && !await (answer === "bin" ? store.binAll() : store.removeAll())) notify(t("vault.error.failed"), "danger");
 }
 
 /** Asks first when that deletes chats soon. */

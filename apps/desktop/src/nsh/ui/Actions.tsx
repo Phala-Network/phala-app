@@ -1,13 +1,16 @@
 // Menus as data, so that each platform shows its own: the system's menus of iOS
-// and Android, and for a right click those of the desktops. A browser gives an
-// app no menu, so there, and at a button of the desktops, the shared one shows.
+// and Android, that of a Mac, and for a right click those of the other desktops.
+// A browser gives an app no menu, so there, and at a button of Windows and
+// Linux, the shared one shows.
 import { View, type JSX } from "nsh";
 import { ContextMenu, MenuButton, type MenuButtonItem } from "nsh/base";
 import { isAvailable as isDesktopApp, Menu as DesktopMenu, type MenuItem as DesktopItem } from "nsh/desktop";
 import { HistoryStep } from "./HistoryStep";
 import type { IconSource } from "./icons";
 import { Menu, MenuItem, MenuSeparator, MenuText } from "./Menu";
+import { popup } from "./motion";
 import { isMobileApp } from "./platform";
+import { createSystemMenu, hasSystemMenu } from "./system-menu";
 
 export interface Action {
   label: string;
@@ -45,8 +48,9 @@ function choose(sections: Sections, id: string) {
   sections[section!]?.actions[index!]?.onSelect();
 }
 
-const desktopItems = (sections: Sections): DesktopItem[] => sections.flatMap(({ actions }, section) => [
+const desktopItems = (sections: Sections): DesktopItem[] => sections.flatMap(({ title, detail, actions }, section) => [
   ...(section ? [{ type: "separator" as const }] : []),
+  ...(title ? [{ label: [title, detail].filter(Boolean).join(" · "), disabled: true }] : []),
   ...actions.map((action) => ({ label: wordsOf(action), checked: action.checked, destructive: action.destructive, disabled: action.disabled, onSelect: action.onSelect })),
 ]);
 
@@ -81,6 +85,14 @@ export function ActionMenu(props: {
       </MenuButton>
     );
   }
+  if (hasSystemMenu) {
+    const menu = createSystemMenu(() => desktopItems(props.sections));
+    return (
+      <View ref={menu.ref} role="button" focusable accessibilityLabel={props.label} accessibilityState={{ expanded: menu.open() }} onPress={() => void menu.show()} class={props.class}>
+        {props.children}
+      </View>
+    );
+  }
   return (
     <Menu placement={props.placement} align={props.align} trigger={
       <View role="button" focusable accessibilityLabel={props.label} class={props.class}>{props.children}</View>
@@ -97,7 +109,7 @@ export function ActionArea(props: { sections: Sections; children: JSX.Element })
   }
   return (
     <ContextMenu items={systemItems(props.sections)} onSelect={({ id }) => choose(props.sections, id)} trigger={props.children}
-      popupClass="min-w-52 gap-0.5 rounded-(--radius-popup) border border-border bg-popover p-1 shadow-lg" backdropClass="bg-neutral-950/40">
+      {...popup("min-w-52 gap-0.5 rounded-(--radius-popup) border border-border bg-popover p-1 shadow-lg")} backdropClass="bg-neutral-950/40">
       <HistoryStep />
       <Items sections={props.sections} />
     </ContextMenu>

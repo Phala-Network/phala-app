@@ -5,7 +5,7 @@ import idleIcon from "../../assets/tray/unprotected.svg";
 import protectedLinuxIcon from "../../assets/tray/protected-linux.png";
 import idleLinuxIcon from "../../assets/tray/unprotected-linux.png";
 import { AuthoredError } from "../shared/lib/error-message";
-import { api, applyState, capabilities, notify, pages, protectionPending, state, titleOf, toggleProtection, type Destination, type Page } from "./session";
+import { api, applyState, capabilities, notify, pages, protectionPending, settingsApart, settingsPane, state, titleOf, toggleProtection, type Destination, type Page } from "./session";
 import { ask } from "./confirm";
 import type { Chat } from "./shell";
 import { agentsView, setConnection } from "./pages/agents";
@@ -54,7 +54,8 @@ export function DesktopMenus(focus: () => void, request: (target: Destination | 
   }
 
   function show(target: Destination | Page) {
-    focus();
+    // The settings bring their own window forward.
+    if (target !== "settings" || !settingsApart()) focus();
     request(target);
   }
   const openAtLogin = signal<boolean | undefined>(undefined);
@@ -73,7 +74,7 @@ export function DesktopMenus(focus: () => void, request: (target: Destination | 
   const protectionItem = (): MenuItem => {
     const { action } = state().protection;
     return {
-      label: serviceText(action.label),
+      label: serviceText(action.label, action.labelCode),
       disabled: protectionPending() || !action.enabled,
       onSelect: () => {
         if (action.operation === "setUpProfile") show("profile-setup");
@@ -118,13 +119,13 @@ export function DesktopMenus(focus: () => void, request: (target: Destination | 
     const update = restart();
     Tray.set({
       icon: trayIcon(protectedShown),
-      tooltip: `${PRODUCT} – ${serviceText(protection.title)}`,
+      tooltip: `${PRODUCT} – ${serviceText(protection.title, protection.titleCode)}`,
       // Windows opens a notification area app's window on a left click; macOS and Linux show the menu.
       ...(platform.os === "windows" ? { onClick: focus } : {}),
       menu: [
         update,
         update && { type: "separator" },
-        { label: serviceText(protection.title), disabled: true },
+        { label: serviceText(protection.title, protection.titleCode), disabled: true },
         protectionItem(),
         { type: "separator" },
         chatEntry?.(),
@@ -192,7 +193,7 @@ export function DesktopMenus(focus: () => void, request: (target: Destination | 
         label: PRODUCT,
         submenu: [
           { role: "about" },
-          checks() && { label: t("menus.checkUpdates"), onSelect: () => { show("settings"); void checkForUpdates(); } },
+          checks() && { label: t("menus.checkUpdates"), onSelect: () => { settingsPane.set("advanced"); show("settings"); void checkForUpdates(); } },
           { type: "separator" },
           { label: t("menus.settings"), shortcut: "mod+,", onSelect: () => show("settings") },
           { type: "separator" },

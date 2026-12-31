@@ -1,4 +1,4 @@
-import { type ClipboardItem, computed, type InputRef, signal, Text, View, type ViewRef } from "nsh";
+import { type ClipboardItem, computed, effect, type InputRef, signal, Text, View, type ViewRef } from "nsh";
 import { TextView } from "nsh/base";
 import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, PressTarget, toneColor, type IconSource } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
@@ -285,14 +285,20 @@ export function Reply(props: {
     : props.message.status === "interrupted" ? props.temporary
       ? t("message.temporaryLost")
       : t("message.interrupted") : undefined;
+  /** The reply whose check has yet to end. */
+  const unchecked = computed(() => !streaming() && proofOf(props.message)?.state === "verifying" ? props.message.id : undefined);
+  /** The check takes long enough to say so. Until then its place stays empty, as a word that shows for a moment only flickers. */
+  const slow = signal(false);
+  effect(() => {
+    slow.set(false);
+    if (!unchecked()) return;
+    const timer = setTimeout(() => slow.set(true), 500);
+    return () => clearTimeout(timer);
+  });
   return (
     <View class="gap-2 py-2">
-      <View class="min-h-8 flex-row flex-wrap items-center gap-x-3 gap-y-1">
-        <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="min-w-0 shrink truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
-        <If when={proofOf(props.message)}>
-          {/* Its own margin goes, so that it lines up with the name when it stands below it. */}
-          {(verification) => <View class="-ml-2"><ReplyLock message={props.message} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} onPress={props.onProof} /></View>}
-        </If>
+      <View class="min-h-8 justify-center">
+        <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
       </View>
       <Each of={parts().map((_, index) => index)}>
         {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} found={props.found?.(index())} />}
@@ -333,7 +339,7 @@ export function Reply(props: {
         )}
       </If>
       <If when={!streaming()}>
-        <View class="-ml-2 flex-row items-center">
+        <View class="-ml-2 flex-row flex-wrap items-center">
           <If when={props.actions}>{(actions) => <Versions message={props.message} version={props.version} actions={actions()} />}</If>
           <If when={text()}>
             <Action label={copied() === props.message.id ? t("common.copied") : t("message.copyReply")} icon={copied() === props.message.id ? icons.check : icons.copy}
@@ -345,6 +351,13 @@ export function Reply(props: {
           </If>
           <If when={!props.message.error && props.asked ? props.actions : undefined}>{(actions) => <Again message={props.message} actions={actions()} />}</If>
           <If when={props.actions}>{(actions) => <More message={props.message} actions={actions()} />}</If>
+          <If when={proofOf(props.message)}>
+            {(verification) => (
+              <View classList={{ invisible: verification().state === "verifying" && !slow() }}>
+                <ReplyLock message={props.message} verification={verification()} modelName={props.modelName} sample={props.sample} saveFile={props.saveFile} onPress={props.onProof} />
+              </View>
+            )}
+          </If>
         </View>
       </If>
     </View>

@@ -8,7 +8,7 @@ async function serveApp(page, overrides = {}, origin = "https://pap.test") {
   const site = resolve(import.meta.dirname, "../../runtime/web-dist");
   const state = {
     ...LOADING_STATE, backendConnected: true,
-    protection: { ...LOADING_STATE.protection, phase: "stopped", title: "Not protected",
+    protection: { ...LOADING_STATE.protection, phase: "stopped", title: "Not protected", titleCode: { code: "notProtected" },
       action: { ...LOADING_STATE.protection.action, enabled: true } },
     ...overrides,
   };
@@ -517,7 +517,7 @@ test("Usage keeps the selected metric but hides records after a history revision
     await change.promise;
     state.usageRevision++;
     state.sequence++;
-    state.protection = { ...state.protection, title: "Updated" };
+    state.protection = { ...state.protection, title: "Updated", titleCode: undefined };
     await route.fulfill({ contentType: "text/event-stream", body: "retry: 60000\ndata: " + JSON.stringify({ event: STATE_EVENT, payload: state }) + "\n\n" });
   });
   await page.route("**/api/rpc/query_usage", async (route) => {

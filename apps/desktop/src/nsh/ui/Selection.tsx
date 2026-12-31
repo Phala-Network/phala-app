@@ -4,6 +4,8 @@ import { CONTROL, CONTROL_TEXT } from "./Field";
 import { BrandMark } from "./Marks";
 import { Icon } from "./Icon";
 import { icons, type IconSource } from "./icons";
+import { popup } from "./motion";
+import { createSystemMenu, hasSystemMenu } from "./system-menu";
 
 interface Option<T extends string> {
   value: T;
@@ -63,7 +65,7 @@ export const PICKER = `${CONTROL} flex-row items-center gap-2 rounded-(--radius-
 /** The list of a select, which looks as a `Menu` does: a popup at its field, or a sheet from the bottom on phones. */
 export const PICKER_LIST = {
   offset: 4,
-  popupClass: "rounded-(--radius-popup) border border-border bg-popover pb-[env(safe-area-inset-bottom)] shadow-lg",
+  ...popup("rounded-(--radius-popup) border border-border bg-popover pb-[env(safe-area-inset-bottom)] shadow-lg"),
   backdropClass: "bg-neutral-950/40",
   searchClass: `${CONTROL} ${CONTROL_TEXT} border-b border-border px-3 text-popover-foreground placeholder:text-muted-foreground`,
   listClass: "p-1",
@@ -90,6 +92,28 @@ interface SelectProps extends SelectionProps<string> {
 
 export function Select(props: SelectProps): JSX.Element {
   const selected = () => props.options.find((option) => option.value === props.value);
+  const searchable = () => props.searchable ?? props.options.length > 8;
+  const trigger = () => (
+    // The arrow of a compact one is at the row's end, as switches and buttons are.
+    <View class={props.compact ? `${CONTROL} -mr-3 flex-row items-center gap-2 rounded-(--radius-control) px-3 hover:bg-muted` : PICKER} classList={{ "opacity-50": !!props.disabled }}>
+      <If when={props.value}>{(value) => props.renderMark?.(value)}</If>
+      <Text class="min-w-0 shrink truncate text-sm text-foreground" classList={{ "flex-1 pointer-coarse:text-base": !props.compact }}>{selected()?.label ?? props.placeholder ?? props.value ?? ""}</Text>
+      <Icon source={icons.chevronDown} muted />
+    </View>
+  );
+  // One to search in, or with pictures of its own, is more than that menu can do.
+  if (hasSystemMenu && !searchable() && !props.renderMark) {
+    const menu = createSystemMenu(() => props.options.map(({ value, label }) => ({ label, checked: value === props.value, onSelect: () => props.onChange(value) })));
+    return (
+      <View class="min-w-0 gap-3">
+        <If when={!props.compact}><Text class="text-sm font-medium text-foreground">{props.label}</Text></If>
+        <View ref={menu.ref} role="button" focusable disabled={props.disabled} accessibilityLabel={props.label} accessibilityValue={{ text: selected()?.label }} accessibilityState={{ expanded: menu.open() }}
+          onPress={() => void menu.show()} class="rounded-(--radius-control) focus-visible:ring-2 focus-visible:ring-ring">
+          {trigger()}
+        </View>
+      </View>
+    );
+  }
   return (
     <View class="min-w-0 gap-3">
       <If when={!props.compact}><Text class="text-sm font-medium text-foreground">{props.label}</Text></If>
@@ -98,19 +122,12 @@ export function Select(props: SelectProps): JSX.Element {
         items={props.options.map((option) => ({ value: option.value, title: option.label }))}
         value={props.value}
         disabled={props.disabled}
-        searchable={props.searchable ?? props.options.length > 8}
+        searchable={searchable()}
         onChange={({ value }) => props.onChange(value ?? "")}
         {...PICKER_LIST}
         align={props.compact ? "end" : "start"}
         popupClass={`min-w-40 ${PICKER_LIST.popupClass}`}
-        trigger={
-          // The arrow of a compact one is at the row's end, as switches and buttons are.
-          <View class={props.compact ? `${CONTROL} -mr-3 flex-row items-center gap-2 rounded-(--radius-control) px-3 hover:bg-muted` : PICKER} classList={{ "opacity-50": !!props.disabled }}>
-            <If when={props.value}>{(value) => props.renderMark?.(value)}</If>
-            <Text class="min-w-0 shrink truncate text-sm text-foreground" classList={{ "flex-1 pointer-coarse:text-base": !props.compact }}>{selected()?.label ?? props.placeholder ?? props.value ?? ""}</Text>
-            <Icon source={icons.chevronDown} muted />
-          </View>
-        }
+        trigger={trigger()}
         renderItem={(item) => <PickerItem title={item.title} mark={item.value ? props.renderMark?.(() => item.value) : undefined} />}
       />
     </View>

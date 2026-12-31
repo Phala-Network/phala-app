@@ -11,13 +11,3 @@ export type UpdateActivity = "changing" | "restarting" | "checking" | undefined;
 export function offersRestart(ready: boolean, activity: UpdateActivity): boolean {
   return ready && activity !== "changing" && activity !== "restarting";
 }
-
-/** The status text of an operation under way; `downloaded` is the percent of a download, `null` when its size is unknown. */
-export function activityLabel(activity: UpdateActivity, downloaded: number | null | undefined): string | undefined {
-  switch (activity) {
-    case "changing": return "Saving update channel…";
-    case "restarting": return "Restarting to update…";
-    case "checking": return downloaded === undefined ? "Checking for updates…" : downloaded === null ? "Downloading…" : `Downloading… ${downloaded}%`;
-    default: return undefined;
-  }
-}

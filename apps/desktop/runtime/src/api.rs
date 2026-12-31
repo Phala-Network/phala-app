@@ -375,7 +375,7 @@ mod tests {
                 "get_state" => Ok(serde_json::to_value(AppState::default()).unwrap()),
                 "export_usage" => Err(CallError::Api(protocol::Error::new(
                     protocol::ErrorCode::Busy,
-                    "Another export is in progress.",
+                    desktop_core::text::Text::ExportBusy,
                 ))),
                 _ => Ok(Value::Null),
             }

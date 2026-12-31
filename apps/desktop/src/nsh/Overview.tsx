@@ -21,7 +21,7 @@ function activeProfile(current: AppState): ConfidentialProfile | undefined {
 
 function checkSubject(check: VerificationCheck): string {
   const key = `overview.check.${check.id}`;
-  return isKey(key) ? t(key) : serviceText(check.title);
+  return isKey(key) ? t(key) : check.title;
 }
 
 // Reserve the space for a wrapping balance and media totals before they arrive.
@@ -149,7 +149,7 @@ function StatusCard(): JSX.Element {
       <If when={backendDown() && state().error}>
         <If when={appUpdated()} else={
           <View class="gap-0.5">
-            <Text class="select-text text-xs text-muted-foreground">{t("overview.details", { text: serviceText(state().error ?? "") })}</Text>
+            <Text class="select-text text-xs text-muted-foreground">{t("overview.details", { text: serviceText(state().error ?? "", state().errorCode) })}</Text>
             <Muted text={t("overview.serviceStopped")} />
           </View>
         }>

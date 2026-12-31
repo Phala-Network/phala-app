@@ -6,6 +6,7 @@ import type { Records } from "./records";
 import { beginRun } from "./reply";
 import type { Start } from "./runs";
 import type { Chats } from "./state";
+import { mergeItems } from "./stored";
 import { activePath, append, textOf, versionsOf } from "./tree";
 import type { AssistantMessage, ChatSettings, ChatTransport, Conversation, FilePart, Memory, Turn } from "./types";
 
@@ -53,9 +54,12 @@ export function createAsking(options: AskingOptions) {
   const instructionsFor = (conversation: Conversation) =>
     [state().settings.instructions, projectOf(conversation)?.instructions, state().settings.remember && !conversation.temporary && memoryText(state().settings.memories ?? [])].filter(Boolean).join("\n\n") || undefined;
 
-  const setMemory = (change: Pick<ChatSettings, "remember" | "memories">) => {
+  /** `seen` is the list that was edited, when that took a while: what changed since stays changed. */
+  const setMemory = (change: Pick<ChatSettings, "remember" | "memories">, seen?: readonly Memory[]) => {
+    if (seen && change.memories) change = { ...change, memories: mergeItems(seen, change.memories, state().settings.memories ?? []) };
+    const before = state().settings.memories;
     publish({ ...state(), settings: { ...state().settings, ...change } });
-    records.saveSettings(change, ({ memories }) => { if (change.memories && change.memories === state().settings.memories) publish({ ...state(), settings: { ...state().settings, memories } }); });
+    records.saveSettings(change, before, ({ memories }) => { if (change.memories && change.memories === state().settings.memories) publish({ ...state(), settings: { ...state().settings, memories } }); });
   };
 
   /** Asks what to keep of the question, once for each. Nobody waits for it, and a failure keeps nothing. */

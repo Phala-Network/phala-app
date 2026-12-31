@@ -11,6 +11,7 @@ use agent_bridge::proxy::{
 use axum::body::{to_bytes, Body};
 use axum::http::StatusCode;
 use desktop_core::protocol::{self, ErrorCode};
+use desktop_core::text::Text;
 use desktop_runtime::verifier_session::{
     VerifierConfig, VerifierEvent, VerifierEventSink, VerifierLauncher, VerifierTask,
 };
@@ -170,7 +171,7 @@ impl VerifierLauncher for InProcessVerifierLauncher {
                         VerifyError::Service(error) => (
                             protocol::Error::new(
                                 ErrorCode::ServiceConnectionFailed,
-                                error.to_string(),
+                                Text::from(error),
                             )
                             .into(),
                             None,

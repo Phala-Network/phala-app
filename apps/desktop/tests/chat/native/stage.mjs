@@ -10,7 +10,7 @@ const [service] = process.argv.slice(2);
 execFileSync("node", [path.join(root, "scripts/stage-chat.mjs"), "--service", service]);
 await rm(app, { recursive: true, force: true });
 await rename(path.join(root, ".nsh/chat"), app);
-for (const file of ["App.tsx", "Keys.tsx", "native.test.ts"]) await cp(path.join(import.meta.dirname, file), path.join(app, file));
+for (const file of ["App.tsx", "Keys.tsx", "Sent.ts", "../leaks.ts", "native.test.ts"]) await cp(path.join(import.meta.dirname, file), path.join(app, path.basename(file)));
 await cp(service, path.join(app, "service.json"));
 // The web's own parts need what only a page has.
 for (const file of ["app/App.tsx", "service/platform-web.ts", "sign-in-web.ts"]) await rm(path.join(app, "src/nsh/chat", file));

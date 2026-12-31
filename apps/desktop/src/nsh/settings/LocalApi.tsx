@@ -5,10 +5,10 @@ import { clientKeyView } from "../client-key";
 import { Button, SheetContent } from "../ui";
 import { DEFAULT_LOCAL_API_CONFIG } from "../../shared/contracts";
 import { maskClientKey } from "../../shared/lib/format";
-import { listenerDraft, listenerPort, localAddressKind } from "../../shared/lib/local-api-config";
+import { listenerDraft, localAddressKind } from "../../shared/lib/local-api-config";
 import { confirm, failure, Notice, SectionTitle, operation, ValueRow } from "./controls";
-import { ListenerFields, listenerAddress, listenerChanged, listenerForm } from "./Listener";
-import { serviceText, t } from "../i18n";
+import { ListenerFields, listenerAddress, listenerChanged, listenerForm, portToSave } from "./Listener";
+import { serviceReason, t } from "../i18n";
 
 const LOCAL_API_MIN_PORT = 1024;
 
@@ -39,7 +39,7 @@ export function LocalApi(props: { onClose: () => void }): JSX.Element {
   });
   const save = () => saving.run(async () => {
     const current = draft();
-    const port = listenerPort(current, LOCAL_API_MIN_PORT);
+    const port = portToSave(current, LOCAL_API_MIN_PORT);
     const kind = localAddressKind(current.listenAddress);
     const networkAccess = Boolean(kind && kind !== "loopback");
     if (networkAccess && !await confirm({
@@ -64,7 +64,7 @@ export function LocalApi(props: { onClose: () => void }): JSX.Element {
     </>
   }>
     <View>
-      <ValueRow title={t("common.endpoint")} description={state().endpointError ? serviceText(state().endpointError ?? "") : state().proxyUrl ? undefined : t("localApi.notListening")} value={state().proxyUrl}>
+      <ValueRow title={t("common.endpoint")} description={state().endpointError ? serviceReason(state().endpointError ?? "", state().endpointErrorCode) : state().proxyUrl ? undefined : t("localApi.notListening")} value={state().proxyUrl}>
         <Button label={t("common.copy")} disabled={!state().proxyUrl} onPress={() => copy("endpoint", state().proxyUrl)} />
       </ValueRow>
       <ValueRow title={t("common.apiToken")} description={tokenHint()} value={visible() ? clientKey() : clientKey() && maskClientKey(clientKey() ?? "")}>

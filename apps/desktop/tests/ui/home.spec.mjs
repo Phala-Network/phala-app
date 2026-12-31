@@ -96,6 +96,45 @@ test("the pages of Protection unfold under it, and are put away by the arrow", a
   await expect(arrow).toHaveAttribute("aria-expanded", "false");
 });
 
+test("a model's row is one press area with one highlight, up to its edges", async ({ page }) => {
+  await open(page, { theme: "dark" });
+  await place(page).click();
+  await button(page, "Models").click();
+  const row = page.getByRole("table").getByRole("row").filter({ hasText: "GLM 5.3" });
+  await expect(row.getByRole("button")).toHaveCount(2); // The details and the copy, neither inside another.
+  const { x, y, width, height } = await row.boundingBox();
+  const colours = () => row.locator("*").evaluateAll((all) => all.map((one) => getComputedStyle(one).backgroundColor));
+  const widths = await row.locator("*").evaluateAll((all) => all.map((one) => one.getBoundingClientRect().width));
+  await page.mouse.move(0, 0);
+  const plain = await colours();
+  for (const [across, down] of [[2, 3], [width / 2, height / 2], [width - 3, height - 3], [60, 18]]) {
+    await page.mouse.move(x + across, y + down);
+    await page.mouse.down();
+    await expect.poll(async () => (await colours()).flatMap((colour, index) => colour === plain[index] ? [] : [widths[index]])).toEqual([width]);
+    await page.mouse.up();
+    await expect(page.getByRole("dialog", { name: "GLM 5.3" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.mouse.move(0, 0);
+  }
+});
+
+test("the pages of the usage count what the summary counts", async ({ page }) => {
+  await open(page);
+  await place(page).click();
+  await button(page, "Usage").click();
+  const foot = page.getByRole("status").filter({ hasText: /^\d+–\d+ of \d+$/ });
+  const receipts = page.getByRole("button", { name: /View receipt/ });
+  await expect(foot).toHaveText(/^1–20 of /);
+  const total = (await foot.textContent()).split(" of ")[1];
+  await expect(page.getByText(`${total} records`)).toBeVisible();
+  await expect(receipts).toHaveCount(20);
+  await expect(button(page, "Previous usage page")).toBeDisabled();
+  await button(page, "Next usage page").click();
+  await expect(foot).toHaveText(`21–40 of ${total}`);
+  await expect(receipts).toHaveCount(20);
+});
+
 test("the switch in the sidebar turns Protection off and on, and leaves the page and the menu as they are", async ({ page }) => {
   await open(page);
   await expect(beside(page)).toBeChecked();
@@ -288,6 +327,10 @@ test("who updates from the app without Chat lands on Protection and needs no cha
   await expect(page.getByRole("region", { name: "Usage" })).toContainText("Usage history");
   await button(page, "Settings").first().click();
   await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
+  await expect(page.getByText("Sign in to Chat to change its settings.")).toBeVisible();
+  await page.getByRole("tab", { name: "Connections" }).click();
+  await expect(button(page, "Profiles")).toBeVisible();
   // Chat is one press away, and stays the choice.
   await button(page, "New chat").click();
   await expect(page.getByRole("button", { name: /RedPill/ })).toBeVisible();
@@ -295,6 +338,29 @@ test("who updates from the app without Chat lands on Protection and needs no cha
   await expect(page.getByRole("button", { name: /RedPill/ })).toBeVisible();
   await place(page).click();
   await expect(main(page)).toBeChecked();
+});
+
+test("the settings are one page in parts, open with the last one, and lists open over it", async ({ page }) => {
+  await open(page);
+  const openSettings = async () => {
+    await page.getByRole("button", { name: /^Account: / }).click();
+    await page.getByRole("menuitem", { name: "Settings" }).click();
+  };
+  const part = (name) => page.getByRole("tab", { name, exact: true });
+  await openSettings();
+  await expect(part("General")).toHaveAttribute("aria-selected", "true");
+  await part("Chat").click();
+  await page.getByRole("textbox", { name: "Custom instructions" }).fill("Be brief.");
+  await button(page, "Open: What is remembered").click();
+  await expect(page.getByRole("dialog", { name: "What is remembered" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Custom instructions" })).toHaveValue("Be brief.");
+  // Kept when the field is left, though the page stays.
+  await button(page, "New chat").click();
+  await openSettings();
+  await expect(part("Chat")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("textbox", { name: "Custom instructions" })).toHaveValue("Be brief.");
 });
 
 test("a fresh install starts with the sign-in page, and Protection works without it", async ({ page }) => {

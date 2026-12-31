@@ -1,6 +1,7 @@
 import { cleanup, context, platform, Scroll, Text, View, type JSX } from "nsh";
-import { Dialog, Sheet as BottomSheet } from "nsh/base";
+import { Dialog as SystemSheet, Sheet as BottomSheet } from "nsh/base";
 import { Button, IconButton } from "./Button";
+import { Dialog } from "./Dialog";
 import { icons } from "./icons";
 import { labels } from "./labels";
 import { Notifications } from "./Notifications";
@@ -26,10 +27,10 @@ function Panel(props: { open: boolean; title: string; onClose: () => void; child
   const onOpenChange = ({ open }: { open: boolean }) => { if (!open) props.onClose(); };
   if (platform.os === "ios") {
     return (
-      <Dialog open={props.open} presentation="pageSheet" detents={["medium", "large"]} grabber accessibilityLabel={props.title} onOpenChange={onOpenChange}
+      <SystemSheet open={props.open} presentation="pageSheet" detents={["medium", "large"]} grabber accessibilityLabel={props.title} onOpenChange={onOpenChange}
         class="flex-1 bg-popover pt-3 pb-[env(safe-area-inset-bottom)]">
         {props.children}
-      </Dialog>
+      </SystemSheet>
     );
   }
   if (platform.os === "android") {
@@ -44,11 +45,9 @@ function Panel(props: { open: boolean; title: string; onClose: () => void; child
   return (
     <Dialog
       open={props.open}
-      presentation="formSheet"
       accessibilityLabel={props.title}
       onOpenChange={onOpenChange}
       class="m-auto max-h-[88%] w-[94%] max-w-xl shrink overflow-hidden rounded-(--radius-dialog) border border-border bg-popover shadow-md"
-      backdropClass="bg-neutral-950/40"
     >
       {props.children}
     </Dialog>

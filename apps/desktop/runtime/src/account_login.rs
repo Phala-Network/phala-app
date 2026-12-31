@@ -14,10 +14,10 @@ use redpill::*;
 
 use std::{
     sync::{Arc, OnceLock},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use reqwest::Client;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -38,6 +38,7 @@ use desktop_core::contracts::{
     AccountBalance, AccountFunding, AccountImages, AccountLoginDetails, AccountScope,
     AccountWorkspace, ConfidentialProfileInput, ProfileAuth, ServiceProvider,
 };
+use desktop_core::text::Text;
 
 const REDPILL_CLIENT_ID: &str = "cGrHCOWG3S91oa0A";
 const ISSUER: &str = "https://clerk.redpill.ai";
@@ -101,17 +102,17 @@ impl Authorization {
                         _ => (None, None, None),
                     };
                     if saved_workspace != workspace_id {
-                        return Err("Sign in to RedPill again to change workspace.".into());
+                        return Err(Error::refused(Text::AccountWorkspaceChanged));
                     }
                     if funding.is_some_and(|funding| {
                         funding != saved_funding.unwrap_or(AccountFunding::Credits)
                     }) {
-                        return Err("Sign in to RedPill again to change billing method.".into());
+                        return Err(Error::refused(Text::AccountBillingChanged));
                     }
                     if overflow_to_credits
                         .is_some_and(|overflow| overflow != saved_overflow.unwrap_or(false))
                     {
-                        return Err("Sign in to RedPill again to change balance use.".into());
+                        return Err(Error::refused(Text::AccountBalanceUseChanged));
                     }
                 }
                 Ok(key.clone())
@@ -122,7 +123,7 @@ impl Authorization {
             } => {
                 let selected = workspace_id
                     .filter(|id| details.workspaces.iter().any(|w| w.id == *id))
-                    .ok_or("Choose a workspace before saving")?;
+                    .ok_or(Error::refused(Text::AccountWorkspaceMissing))?;
                 let client = client()?;
                 let request = KeyRequest {
                     installation_id: installation_id(installation)?.to_string(),
@@ -204,6 +205,15 @@ struct Making {
     stop: CancellationToken,
 }
 
+impl Making {
+    async fn pause(&self, pause: Duration) -> Result<(), Error> {
+        tokio::select! {
+            () = self.stop.cancelled() => Err("The sign-in was cancelled.".into()),
+            () = tokio::time::sleep(pause) => Ok(()),
+        }
+    }
+}
+
 pub(crate) struct PendingLogin {
     pub presentation: LoginPresentation,
     profile: ConfidentialProfileInput,
@@ -238,10 +248,10 @@ impl PendingLogin {
 
     fn validate(&self, id: &str) -> Result<(), Error> {
         if self.presentation.id != id {
-            return Err("Account sign-in is no longer active.".into());
+            return Err(Error::refused(Text::AccountSignInEnded));
         }
         if self.deadline <= Instant::now() {
-            return Err("Account authorization expired; sign in again.".into());
+            return Err(Error::refused(Text::AccountExpired));
         }
         Ok(())
     }
@@ -254,7 +264,7 @@ impl PendingLogin {
             self.state = match task.await {
                 Ok(Ok(authorization)) => LoginState::Authorized(Box::new(authorization)),
                 Ok(Err(error)) => LoginState::Failed(error),
-                Err(_) => LoginState::Failed("Account sign-in stopped.".into()),
+                Err(_) => LoginState::Failed(Error::refused(Text::AccountSignInEnded)),
             };
         }
         match &mut self.state {
@@ -282,14 +292,18 @@ impl PendingLogin {
         overflow_to_credits: Option<bool>,
     ) -> Result<Credential, Error> {
         self.validate(id)?;
-        let candidate = desktop_core::config::resolve_profile(profile.clone(), None)?;
+        let candidate =
+            desktop_core::config::resolve_profile(profile.clone(), None).map_err(Error::refused)?;
         if candidate.id != self.profile.id
             || candidate.provider != self.profile.provider
             || candidate.remote_url != self.profile.remote_url
         {
-            return Err("Sign in to the selected provider again.".into());
+            return Err(Error::refused(Text::AccountServiceChanged));
         }
-        let authorization = self.resolve().await?.ok_or("Finish signing in first.")?;
+        let authorization = self
+            .resolve()
+            .await?
+            .ok_or(Error::refused(Text::AccountSignInUnfinished))?;
         if candidate.provider != ServiceProvider::Redpill && funding.is_some() {
             return Err("Billing method selection is only available for RedPill".into());
         }
@@ -319,7 +333,7 @@ impl PendingLogin {
         let secret = self
             .resolve()
             .await?
-            .ok_or("Finish signing in first.")?
+            .ok_or(Error::refused(Text::AccountSignInUnfinished))?
             .balance_secret()
             .to_owned();
         Ok((provider, secret))
@@ -385,9 +399,7 @@ pub(crate) enum CredentialTransition {
 pub(crate) async fn keep_key(provider: ServiceProvider, key: &str) -> Result<(), Error> {
     match transition_credential(&provider, key, "activate").await? {
         CredentialTransition::Applied => Ok(()),
-        CredentialTransition::Unavailable => {
-            Err("This sign-in is no longer active. Sign in again.".into())
-        }
+        CredentialTransition::Unavailable => Err(Error::refused(Text::AccountSignInEnded)),
     }
 }
 
@@ -416,7 +428,7 @@ pub(crate) async fn end_key(
     };
     timeout(Duration::from_secs(5), end_at(revoke, account))
         .await
-        .map_err(|_| "The provider did not answer in time.")?
+        .map_err(|_| Error::refused(Text::AccountTimedOut))?
 }
 
 /// `account` is refused once the key has ended. Without it the answer itself tells.
@@ -437,12 +449,15 @@ async fn end_at(
 }
 
 pub(crate) async fn begin(mut profile: ConfidentialProfileInput) -> Result<PendingLogin, Error> {
-    profile.remote_url = desktop_core::config::resolve_profile(profile.clone(), None)?.remote_url;
+    profile.remote_url = desktop_core::config::resolve_profile(profile.clone(), None)
+        .map_err(Error::refused)?
+        .remote_url;
     let client = client()?;
     let id = Uuid::new_v4().to_string();
     let making = Making::default();
     let (url, user_code, worker) = match profile.provider {
         ServiceProvider::Phala => {
+            let requested = SystemTime::now();
             let data = response(
                 client
                     .post(desktop_core::endpoint(
@@ -460,17 +475,13 @@ pub(crate) async fn begin(mut profile: ConfidentialProfileInput) -> Result<Pendi
                 .or_else(|| data.get("verification_uri").and_then(Value::as_str))
                 .ok_or("Missing verification URL")?;
             let url = trusted_url(url, "https://cloud.phala.com")?.to_string();
-            let expires = seconds(&data, "expires_in", 900)?;
+            let expires = requested + Duration::from_secs(seconds(&data, "expires_in", 900)?);
             let interval = seconds(&data, "interval", 30)?;
             let making = making.clone();
             let worker = tokio::spawn(async move {
-                timeout(
-                    Duration::from_secs(expires),
-                    phala(client, device, interval, &making),
-                )
-                .await
-                .map_err(|_| "Authorization expired; sign in again.".to_string())?
-                .map(Authorization::Inference)
+                phala(client, device, interval, expires, &making, PHALA_API)
+                    .await
+                    .map(Authorization::Inference)
             });
             (url, Some(code), worker)
         }

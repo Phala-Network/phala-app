@@ -24,7 +24,7 @@ export interface Surround {
   /** Chat shows its sign-in page. Returns how to say that it is gone. */
   signIn: () => () => void;
   /** The chat page is there, and brings the sidebar. Returns how to say that it is gone. */
-  opened: (chat: { settings: () => void }) => () => void;
+  opened: (chat: { settings: () => JSX.Element }) => () => void;
 }
 
 /** Absent on the web and on phones, where Chat is the whole app. */

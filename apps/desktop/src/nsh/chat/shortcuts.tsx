@@ -56,6 +56,8 @@ export function bindShortcuts(commands: Commands, active: () => boolean) {
       const run = commands[name];
       if (run && (shown || EVERYWHERE.includes(name)) && !(menuShown() && (IN_MENU as readonly string[]).includes(name))) keymap.bind(KEYS[name], run, { when: "always" });
     }
+    // The keys of GNOME for it, beside those of ChatGPT.
+    if (shown && platform.os === "linux") keymap.bind("ctrl+shift+/", commands.shortcuts, { when: "always" });
   });
 }
 

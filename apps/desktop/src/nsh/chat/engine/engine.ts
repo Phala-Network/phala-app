@@ -68,7 +68,7 @@ export function createChatEngine(options: EngineOptions) {
   const { lifetime, state, publish, find, change, replyOf, messageOf, open, streaming, empty } = chats;
 
   const records = createRecords({
-    storage, account: options.account, find, update: change, onStored: options.onStored, shown: () => state().selectedId,
+    storage, account: options.account, find, update: change, onStored: options.onStored, shown: () => state().selectedId, retryDelay, signal: lifetime.signal,
     onUnsaved: (unsaved) => {
       if (Boolean(state().history.unsaved) !== unsaved) publish({ ...state(), history: { ...state().history, unsaved: unsaved || undefined } });
     },
@@ -218,6 +218,12 @@ export function createChatEngine(options: EngineOptions) {
     const next = ids.includes(state().selectedId) ? empty() : undefined;
     publish({ ...state(), conversations: next ? [next, ...rest] : rest, selectedId: next?.id ?? state().selectedId });
   };
+  /** Lists again those of the chats that could not be deleted. They are read when they are opened. Tells whether none was left. */
+  const putBack = (chats: readonly Conversation[], left: ReadonlySet<string> | undefined) => {
+    const back = chats.filter(({ id }) => left?.has(id) && !find(id));
+    publish({ ...state(), conversations: [...state().conversations, ...back.map((chat): Conversation => ({ ...chat, messages: [], compactions: undefined, body: "absent" }))] });
+    return !left;
+  };
 
   return {
     state,
@@ -305,15 +311,16 @@ export function createChatEngine(options: EngineOptions) {
       save(id);
     },
 
-    /** Changes a project, or makes one without an id. Rejects when it could not be stored. */
-    async saveProject({ files, ...draft }: ProjectDraft, id?: string): Promise<Project> {
+    /** Makes a project, or changes `seen`, as it was when the user began: what changed since stays changed. Rejects when it could not be stored. */
+    async saveProject({ files, ...draft }: ProjectDraft, seen?: Project): Promise<Project> {
+      if (seen && !state().projects.some(({ id }) => id === seen.id)) throw new ChatError("notFound", "The project was deleted.");
       const added = new Map(files.flatMap((file) => file.text === undefined ? [] : [[file.id, file.text] as const]));
-      const project = await records.saveProject({
-        createdAt: now(), ...state().projects.find((project) => project.id === id), id: id ?? newId(), name: draft.name.trim(), instructions: draft.instructions.trim(),
+      const saved = await records.saveProject({
+        id: newId(), createdAt: now(), ...seen, name: draft.name.trim(), instructions: draft.instructions.trim(),
         files: files.map(({ text: _, ...file }) => file),
-      }, added);
-      publish({ ...state(), projects: [...state().projects.filter((other) => other.id !== project.id), project] });
-      return project;
+      }, added, seen);
+      publish({ ...state(), projects: [...state().projects.filter(({ id }) => id !== saved.id), saved] });
+      return saved;
     },
 
     /** Deletes a project for good, with its instructions and files. Its chats stay. */
@@ -407,14 +414,23 @@ export function createChatEngine(options: EngineOptions) {
       return records.bin(id);
     },
 
-    /** Puts every chat into the bin, those this version cannot read included. */
-    binAll() {
+    /** Puts every chat into the bin, those this version cannot read included. Those that could not go there are back in the list. Tells whether all went. */
+    async binAll() {
+      const before = new Set(state().conversations.filter(({ binnedUntil }) => !binnedUntil).map(({ id }) => id));
+      const { unreadable } = state().history;
       publish({
         ...state(), history: { ...state().history, unreadable: 0 },
         conversations: state().conversations.map((conversation) => conversation.binnedUntil || conversation.temporary ? conversation : { ...conversation, binnedUntil: now() + BIN }),
       });
       leave();
-      records.binAll();
+      const left = await records.binAll();
+      if (left) {
+        publish({
+          ...state(), history: { ...state().history, unreadable },
+          conversations: state().conversations.map((conversation) => left.has(conversation.id) && before.has(conversation.id) ? { ...conversation, binnedUntil: undefined } : conversation),
+        });
+      }
+      return !left;
     },
 
     /** Takes a chat out of the bin. `gone`: it was deleted for good meanwhile. */
@@ -431,10 +447,11 @@ export function createChatEngine(options: EngineOptions) {
       return result;
     },
 
-    /** Deletes the chats in the bin for good. */
-    emptyBin() {
-      drop(state().conversations.filter(({ binnedUntil }) => binnedUntil).map(({ id }) => id));
-      records.emptyBin();
+    /** Deletes the chats in the bin for good. Those that could not be deleted are back in it. Tells whether all were. */
+    async emptyBin() {
+      const chats = state().conversations.filter(({ binnedUntil }) => binnedUntil);
+      drop(chats.map(({ id }) => id));
+      return putBack(chats, await records.emptyBin());
     },
 
     /** Deletes a chat for good, from the bin or not. */
@@ -444,12 +461,15 @@ export function createChatEngine(options: EngineOptions) {
       records.remove(id);
     },
 
-    /** Deletes every conversation, those this version cannot read included. Settings stay. */
-    removeAll() {
-      for (const { id } of state().conversations) discard(id);
+    /** Deletes every conversation, those this version cannot read included. Settings stay. Those that could not be deleted are back. Tells whether all were. */
+    async removeAll() {
+      const { conversations: chats, history: { unreadable } } = state();
+      for (const { id } of chats) discard(id);
       const next = empty();
       publish({ ...state(), conversations: [next], selectedId: next.id, history: { ...state().history, unreadable: 0 } });
-      records.removeAll();
+      const left = await records.removeAll();
+      if (left) publish({ ...state(), history: { ...state().history, unreadable } });
+      return putBack(chats, left);
     },
 
     setInstructions(instructions: string) {

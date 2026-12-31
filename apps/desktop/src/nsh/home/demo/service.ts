@@ -2,10 +2,12 @@
 import { Clipboard } from "nsh";
 import { createDesktopApi, type Backend, type UiPlatform, type UiTransport } from "../../../shared/backends/create-api";
 import {
-  AGENTS, LOADING_STATE, SETTINGS_RESET_EVENT, STATE_EVENT, UNAVAILABLE_STATE,
+  AGENTS, LOADING_STATE, SERVICE_TEXTS, SETTINGS_RESET_EVENT, STATE_EVENT, UNAVAILABLE_STATE,
   type AccountBalance, type AgentStatus, type AppState, type ConfidentialProfile, type ModelSummary, type Protection, type RequestActivity, type UiMethod, type UiRequests, type UiResponses,
 } from "../../../shared/contracts";
 import { AuthoredError } from "../../../shared/lib/error-message";
+import { t } from "../../i18n";
+import { dayKey } from "../../pages/usage-data";
 
 export const SCENES = ["home", "off", "fault", "tool", "stopped", "idle", "chat", "first", "old"] as const;
 /** `idle`: an account, and no tool yet. `chat`: somebody who only chats. `old`: who used the proxy before there was Chat. `first`: nobody and nothing yet. */
@@ -35,24 +37,27 @@ const pick = <T>(list: readonly T[], index: number): T => {
   return found;
 };
 
-const phase = (name: Protection["phase"], title: string, tone: Protection["tone"], operation: Protection["action"]["operation"], label: string): Protection =>
-  ({ phase: name, title, tone, action: { operation, label, enabled: true } });
-const PROTECTED = phase("protected", "Protected", "success", "stop", "Stop Protection");
-const STOPPED = phase("notProtected", "Not protected", "neutral", "start", "Start Protection");
-const VERIFYING = phase("verifying", "Verifying…", "neutral", "stop", "Cancel Verification");
-const FAILED = phase("verificationFailed", "Verification failed", "danger", "stop", "Stop Protection");
+type Text = keyof typeof SERVICE_TEXTS;
+const phase = (name: Protection["phase"], title: Text, tone: Protection["tone"], operation: Protection["action"]["operation"], label: Text): Protection => ({
+  phase: name, title: SERVICE_TEXTS[title], titleCode: { code: title }, tone,
+  action: { operation, label: SERVICE_TEXTS[label], labelCode: { code: label }, enabled: true },
+});
+const PROTECTED = phase("protected", "protected", "success", "stop", "stopProtection");
+const STOPPED = phase("notProtected", "notProtected", "neutral", "start", "startProtection");
+const VERIFYING = phase("verifying", "verifying", "neutral", "stop", "cancelVerification");
+const FAILED = phase("verificationFailed", "verificationFailed", "danger", "stop", "stopProtection");
 /** The others, with the words of `Protection::of` in core/src/protection.rs. */
 const OTHERS: Partial<Record<string, Protection>> = Object.fromEntries([
-  phase("reconnecting", "Reconnecting…", "neutral", "stop", "Cancel Reconnection"),
-  phase("verifyingConfiguration", "Verifying configuration…", "neutral", "start", "Start Protection"),
-  phase("configurationVerified", "Configuration verified", "neutral", "start", "Start Protection"),
-  phase("apiKeyRequired", "API key needed", "warning", "stop", "Stop Protection"),
-  phase("interrupted", "Protection interrupted", "danger", "stop", "Stop Protection"),
-  phase("appUpdated", "Restart required", "warning", "stop", "Stop Protection"),
-  phase("localApiUnavailable", "Local API unavailable", "danger", "stop", "Stop Protection"),
+  phase("reconnecting", "reconnecting", "neutral", "stop", "cancelReconnection"),
+  phase("verifyingConfiguration", "verifyingConfiguration", "neutral", "start", "startProtection"),
+  phase("configurationVerified", "configurationVerified", "neutral", "start", "startProtection"),
+  phase("apiKeyRequired", "apiKeyNeeded", "warning", "stop", "stopProtection"),
+  phase("interrupted", "protectionInterrupted", "danger", "stop", "stopProtection"),
+  phase("appUpdated", "restartRequired", "warning", "stop", "stopProtection"),
+  phase("localApiUnavailable", "localApiUnavailable", "danger", "stop", "stopProtection"),
   { ...LOADING_STATE.protection },
 ].map((protection) => [protection.phase, protection]));
-const NEW = phase("profileRequired", "Not protected", "neutral", "setUpProfile", "Add Profile…");
+const NEW = phase("profileRequired", "notProtected", "neutral", "setUpProfile", "addProfile");
 
 const CHECKS = ["Hardware attestation is genuine", "Attestation is bound to this session", "Service keys are current", "Published service configuration matches the attestation", "Private key stays inside the enclave", "Connection uses the attested key"]
   .map((title, index) => ({ id: `id-${index + 1}`, section: "identity", title, status: "pass" as const, detail: "" }));
@@ -74,15 +79,30 @@ const toolsOf = (chosen: Scene): AgentStatus[] => AGENTS.map(({ id, name }) => {
   const attention = chosen === "tool" && id === "codex";
   return {
     id, name, configPath: FOLDERS[id] ?? `~/.${id}`, installed: id in FOLDERS, recorded, connected: recorded && !attention, authorized: recorded && !attention,
-    ...(attention && { attention: "Configuration changed outside the app; reconnect to apply it again", repairAction: "reconnect" as const }),
+    ...(attention && { attention: SERVICE_TEXTS.agentRoutingChanged, attentionCode: { code: "agentRoutingChanged" }, repairAction: "reconnect" as const }),
   };
 });
 
-const requests = (count: number): RequestActivity[] => Array.from({ length: count }, (_, index) => ({
-  id: `request-${index}`, sessionId: "sample", method: "POST", path: "/v1/chat/completions", model: pick(MODELS, index % 3).id, status: 200, streamed: true, receiptId: `rcpt-sample-${index}`,
-  verified: true, detail: "", at: now() - 90 - index * 1370, agent: index % 3 === 2 ? "codex" : "claude-code", leftDevice: true,
-  inputTokens: 4200 + index * 713, outputTokens: 380 + index * 57, costUsd: 0.012 + index * 0.003,
-}));
+/** In the session that is on, and before it. */
+const IN_SESSION = 42;
+const opened = now();
+const SESSION = 4320;
+/** All requests, the newest first. The pages, the totals and the chart count these. */
+const HISTORY: RequestActivity[] = Array.from({ length: 372 }, (_, index) => {
+  const { id: model, inputPricePerMillion = 0, outputPricePerMillion = 0 } = pick(MODELS, [0, 1, 0, 2, 1][index % 5] ?? 0);
+  const inputTokens = 1800 + (index * 713) % 7400;
+  const outputTokens = 240 + (index * 157) % 900;
+  return {
+    id: `request-${index}`, sessionId: "sample", method: "POST", path: "/v1/chat/completions", model, status: 200, streamed: true, receiptId: `rcpt-sample-${index}`,
+    verified: true, detail: "", at: opened - 90 - (index < IN_SESSION ? index * 100 : SESSION + (index - IN_SESSION) * 6900), agent: index % 3 === 2 ? "codex" : "claude-code", leftDevice: true,
+    inputTokens, outputTokens, costUsd: (inputTokens * inputPricePerMillion + outputTokens * outputPricePerMillion) / 1e6,
+  };
+});
+const sum = (items: readonly RequestActivity[], of: (item: RequestActivity) => number | undefined) => items.reduce((total, item) => total + (of(item) ?? 0), 0);
+const summaryOf = (items: readonly RequestActivity[]) => ({
+  ...LOADING_STATE.sessionUsage, requests: items.length, protected: items.length,
+  inputTokens: sum(items, (item) => item.inputTokens), outputTokens: sum(items, (item) => item.outputTokens), costUsd: sum(items, (item) => item.costUsd),
+});
 
 function stateOf(chosen: Scene): AppState {
   const fresh = isNew(chosen);
@@ -102,16 +122,16 @@ function withProtection(state: AppState, protection: Protection): AppState {
   return {
     ...state, protection, sequence: state.sequence + 1, sessionActive: on || failed, verificationFailed: failed,
     status: on ? "verified" : failed ? "error" : protection.phase === "verifying" ? "verifying" : "stopped",
-    protectedSince: on ? now() - 4320 : undefined, proxyUrl: on || failed ? "http://127.0.0.1:4180/v1" : undefined,
-    activity: on ? requests(12) : [],
-    sessionUsage: on ? { ...LOADING_STATE.sessionUsage, requests: 42, inputTokens: 184_000, outputTokens: 23_400, costUsd: 0.84, protected: 42 } : LOADING_STATE.sessionUsage,
+    protectedSince: on ? opened - SESSION : undefined, proxyUrl: on || failed ? "http://127.0.0.1:4180/v1" : undefined,
+    activity: on ? HISTORY.slice(0, 12) : [],
+    sessionUsage: on ? summaryOf(HISTORY.slice(0, IN_SESSION)) : LOADING_STATE.sessionUsage,
     checks: on ? CHECKS : failed ? [{ ...pick(CHECKS, 0), status: "fail" }] : [],
     identity: on ? { teeType: "tdx", trustLevel: "hardware_verified", keysetDigest: "sha256:sample", keysetNotAfter: now() + 86_400, source: { repoCommit: "sample" }, serving: "proxy", supportedE2eeVersions: [] } : undefined,
   };
 }
 
 const BALANCE: AccountBalance = { balanceUsd: "12.40", canTopUp: true, organizationId: "sample", grantedUsd: null, scope, usedPercent: 38, resetsAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), planName: "Pro", subscriptionInactive: false, funding: null, overflowToCredits: null };
-const elsewhere = async (): Promise<never> => { throw new AuthoredError("This is a preview with sample data. It changes nothing here."); };
+const elsewhere = async (): Promise<never> => { throw new AuthoredError(t("home.sampleOnly")); };
 
 let scene: Scene = "home";
 let state = stateOf(scene);
@@ -141,8 +161,6 @@ function stop() {
   tools = tools.map((tool) => ({ ...tool, connected: false }));
   return publish(withProtection(state, STOPPED));
 }
-
-const day = (back: number) => new Date(Date.now() - back * 86_400_000).toISOString().slice(0, 10);
 
 const answers: { [M in UiMethod]?: (params: UiRequests[M]) => UiResponses[M] } = {
   get_state: () => state,
@@ -175,14 +193,25 @@ const answers: { [M in UiMethod]?: (params: UiRequests[M]) => UiResponses[M] } =
   list_listen_addresses: () => [{ address: "127.0.0.1", name: "localhost" }],
   get_account_balance: () => BALANCE,
   get_account_details: () => ({ auth: ACCOUNT.auth, workspaces: [{ id: 1, name: "Personal", isDefault: true }] }),
-  get_usage_record: ({ recordId }) => requests(12).find(({ id }) => id === recordId) ?? pick(requests(1), 0),
+  get_usage_record: ({ recordId }) => HISTORY.find(({ id }) => id === recordId) ?? pick(HISTORY, 0),
   query_usage: ({ query }) => {
-    const items = isNew(scene) ? [] : requests(12).filter((item) => (!query.agent || item.agent === query.agent) && (!query.model || item.model === query.model));
-    const total = items.length * 31;
+    const history = isNew(scene) ? [] : HISTORY;
+    const found = history.filter(({ agent, model: used, at }) => (!query.agent || agent === query.agent) && (!query.model || used === query.model) && at >= (query.since ?? 0) && at < (query.until ?? Infinity));
+    const first = Number(query.cursor ?? 0);
+    const next = first + (query.limit ?? 20);
+    const days = new Map<string, RequestActivity[]>();
+    for (const item of found) {
+      const key = `${dayKey(new Date(item.at * 1000))} ${item.model}`;
+      days.set(key, [...days.get(key) ?? [], item]);
+    }
     return {
-      items, nextCursor: null, agents: ["claude-code", "codex"], models: MODELS.slice(0, 3).map(({ id }) => id), series: [],
-      summary: { ...LOADING_STATE.sessionUsage, requests: total, inputTokens: total * 6100, outputTokens: total * 720, costUsd: total * 0.021, protected: total },
-      modelSeries: items.length ? Array.from({ length: 21 }, (_, index) => ({ day: day(index % 7), model: pick(MODELS, index % 3).id, requests: 12 + index % 5, tokens: 60_000 + (index * 37_000) % 190_000, costUsd: 0.2 + (index % 6) * 0.11 })) : [],
+      items: found.slice(first, next), nextCursor: next < found.length ? String(next) : null, summary: summaryOf(found), series: [],
+      agents: [...new Set(history.map(({ agent }) => agent))].flatMap((agent) => agent ?? []), models: [...new Set(history.map(({ model: used }) => used))].flatMap((used) => used ?? []),
+      modelSeries: [...days.values()].map((items) => {
+        const { requests, inputTokens, outputTokens, costUsd } = summaryOf(items);
+        const { at, model: used } = pick(items, 0);
+        return { day: dayKey(new Date(at * 1000)), model: used ?? null, requests, tokens: inputTokens + outputTokens, costUsd };
+      }),
     };
   },
 };
@@ -209,7 +238,7 @@ export function setScene(chosen: Scene, theme: typeof appearance, named?: string
   state = scene === "stopped" ? { ...UNAVAILABLE_STATE, profiles: [ACCOUNT], activeProfileId: ACCOUNT.id } : stateOf(scene);
   if (named) {
     const known = [PROTECTED, STOPPED, VERIFYING, FAILED, NEW].find((protection) => protection.phase === named) ?? OTHERS[named];
-    state = withProtection(state, known ?? phase(named as Protection["phase"], "Something new", "neutral", "stop", "Stop Protection"));
+    state = withProtection(state, known ?? { ...PROTECTED, phase: named as Protection["phase"], title: "Something new", titleCode: undefined, tone: "neutral" });
   }
 }
 

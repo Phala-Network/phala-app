@@ -16,18 +16,18 @@ test("the port saves as the number typed, within the listener's range", () => {
 
 test("a cleared, fractional or out-of-range port is refused, never saved as 0", () => {
   for (const port of ["", " ", "0", "1023", "65536", "4180.5", "1e3", "1e5", "-1", "99999999"]) {
-    assert.throws(() => listenerPort(draft({ port }), 1024), { message: "Enter a port from 1024 to 65535." }, JSON.stringify(port));
+    assert.equal(listenerPort(draft({ port }), 1024), "port", JSON.stringify(port));
   }
   for (const port of ["", "\t", "0", "0.5", "65536"]) {
-    assert.throws(() => listenerPort(draft({ port }), 1), { message: "Enter a port from 1 to 65535." }, JSON.stringify(port));
+    assert.equal(listenerPort(draft({ port }), 1), "port", JSON.stringify(port));
   }
 });
 
 test("the address must be an IP address, and an all-interface listener needs a client host", () => {
-  assert.throws(() => listenerPort(draft({ listenAddress: "" }), 1), { message: "Enter a valid IPv4 or IPv6 listen address." });
-  assert.throws(() => listenerPort(draft({ listenAddress: "localhost" }), 1), { message: "Enter a valid IPv4 or IPv6 listen address." });
+  assert.equal(listenerPort(draft({ listenAddress: "" }), 1), "address");
+  assert.equal(listenerPort(draft({ listenAddress: "localhost" }), 1), "address");
   for (const listenAddress of ["0.0.0.0", "::"]) {
-    assert.throws(() => listenerPort(draft({ listenAddress, clientHost: " " }), 1), { message: "Enter a client host for an all-interface listener." });
+    assert.equal(listenerPort(draft({ listenAddress, clientHost: " " }), 1), "clientHost");
     assert.equal(listenerPort(draft({ listenAddress, clientHost: "192.168.1.5" }), 1), 4180);
   }
 });

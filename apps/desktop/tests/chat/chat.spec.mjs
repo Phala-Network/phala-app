@@ -119,8 +119,12 @@ test("a reply goes on while the page is closed, and another device follows it on
     await other.reload();
     await other.getByRole("button", { name: "A title from the model" }).first().click();
     await expect(other.getByRole("button", { name: "Stop the reply" })).toBeVisible();
-    // Leaving while a proof is read would make the verifier try another address.
+    // Leaving while a proof is read would make the verifier try another address. The
+    // instance with the run has a proof of its own, which is read before text comes from it.
     await expect(encrypted(other)).toBeVisible();
+    const written = async () => (await other.getByTestId("transcript").textContent()).match(/\bn\d+/g)?.length ?? 0;
+    const stored = await written();
+    await expect.poll(written).toBeGreaterThan(stored);
   }
   await expect(other.getByText(/\bn1 n2 .* n60\b/)).toBeVisible({ timeout: 40_000 });
   await expect(reply(other, "Encrypted")).toHaveCount(2);

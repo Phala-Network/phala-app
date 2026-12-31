@@ -1,6 +1,6 @@
 // The desktop app with sample data, in a browser: scripts/stage-home.mjs makes an app of it.
 // Its address chooses what it shows: ?scene=off&theme=dark&lang=zh. &page=overview opens a page, an empty &page= opens it as if for the first time. The language en-XA is made up, see pseudo.ts.
-import { host, View, windowSize } from "nsh";
+import { host, View } from "nsh";
 import { ChatDemo, readChoices } from "../../chat/demo/Demo";
 import { restorePreferences } from "../../chat/preferences";
 import { readPdf } from "../../chat/documents/pdf-web";
@@ -30,7 +30,7 @@ async function preview() {
   setScene(chosen, theme);
   start({
     menu: chatMenu, tray: () => () => ({ label: "" }),
-    home: (props) => <Home {...props} corner={() => <If when={windowSize().width >= 720}><View class="mr-2"><Badge tone="warning" text={t("home.sample")} /></View></If>} />,
+    home: (props) => <Home {...props} corner={() => <View class="mr-2"><Badge tone="warning" text={t("home.sample")} /></View>} />,
     view: (props) => (
       <ChatDemo signedIn={chosen !== "first" && chosen !== "old"} model={model} active={props.active} show={props.show} host={{ readPdf, openDevice, speech, voices }}
         appearance={{ value: () => appearance() ?? "system", set: (value) => void saveAppearance(value) }} />

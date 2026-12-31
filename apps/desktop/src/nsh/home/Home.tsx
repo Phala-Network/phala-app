@@ -26,7 +26,7 @@ const SIDEBAR = 256;
 /** The window of the app is never narrower, but its previews are. */
 const sidebar = () => windowSize().width >= 720 ? SIDEBAR : 0;
 
-export function Home(props: HomeProps & { /** At the end of each header, in previews. */ corner?: () => JSX.Element }) {
+export function Home(props: HomeProps & { /** In previews, in each header, or below it where that is narrow, and under Protection beside Chat. */ corner?: () => JSX.Element }) {
   /** The chat page, once somebody is signed in and the chats are open. It brings the sidebar. */
   const chat = signal<{ settings: () => void } | undefined>(undefined);
   /** Who comes from the app without Chat finds Protection first, not a sign-in page. It holds until they choose a page. */
@@ -38,9 +38,14 @@ export function Home(props: HomeProps & { /** At the end of each header, in prev
   const appPage = (name: Page, view: () => JSX.Element): AppPage => ({
     title: () => titleOf(name),
     // The sidebar has the switch of Protection, too, and so has its page.
-    trailing: (beside) => <><If when={name !== "overview" && !beside()}><ProtectionStatus /></If>{props.corner?.()}</>,
+    trailing: (beside) => <><If when={name !== "overview" && !beside()}><ProtectionStatus /></If><If when={sidebar()}>{props.corner?.()}</If></>,
     // A page may own a sheet, which the tray's commands wait for.
-    view: () => <PageSheets.Provider value={props.registerPageSheet}>{view()}</PageSheets.Provider>,
+    view: () => (
+      <PageSheets.Provider value={props.registerPageSheet}>
+        <If when={!sidebar() && !!props.corner}><View class="flex-row pt-3" style={{ paddingLeft: inset() }}>{props.corner?.()}</View></If>
+        {view()}
+      </PageSheets.Provider>
+    ),
   });
   const protection = appPage("overview", () => <PageContent status inset={inset()}><Overview /></PageContent>);
   const agents = appPage("agents", () => <PageContent inset={inset()}><Agents /></PageContent>);
@@ -92,6 +97,7 @@ export function Home(props: HomeProps & { /** At the end of each header, in prev
         <Each of={under} key={({ name }) => name}>{(item) => <Entry label={titleOf(item().name)} selected={page() === item().name} onPress={item().open} />}</Each>
       </View>
     </If>
+    <If when={page() === "chat" && !!props.corner}><View class="flex-row pb-1 pl-9">{props.corner?.()}</View></If>
   </>;
   const around: Surround = {
     places: Protection, page: shown, attention: needsAttention, onUsage: openUsage,

@@ -257,22 +257,19 @@ for (const [app, widths] of [["home", [720, 1052, 1920]], ["chat", [360, 768, 19
   });
 }
 
-for (const theme of ["light", "dark"]) {
-  test(`the home and Protection meet WCAG 2.2 AA in ${theme}`, async ({ page }) => {
+for (const theme of ["light", "dark"]) for (const scene of ["home", "off", "fault", "chat"]) {
+  test(`the home and Protection meet WCAG 2.2 AA: ${scene}, ${theme}`, async ({ page }) => {
     const check = async (screen) => {
       const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).disableRules(["label-content-name-mismatch"]).analyze();
       expect.soft(violations.flatMap(({ id, help, nodes }) => nodes
         // `Radio` of NSH says that it is selected as well as checked.
         .filter(({ html }) => !(id === "aria-allowed-attr" && html.includes('role="radio"'))).map(({ html }) => `${help}: ${html.slice(0, 200)}`)), screen).toEqual([]);
     };
-    for (const scene of ["home", "off", "fault", "chat"]) {
-      await open(page, { scene, theme });
-      await expect(box(page)).toBeVisible();
-      if (scene === "home") await check("a new chat");
-      await place(page).click();
-      await expect(box(page)).toHaveCount(0);
-      await check(scene);
-      await button(page, "New chat").first().click();
-    }
+    await open(page, { scene, theme });
+    await expect(box(page)).toBeVisible();
+    if (scene === "home") await check("a new chat");
+    await place(page).click();
+    await expect(box(page)).toHaveCount(0);
+    await check(scene);
   });
 }

@@ -1,0 +1,19 @@
+[package]
+name = "account-types"
+version.workspace = true
+description = "What the apps and their services say about accounts of Phala and RedPill"
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.98"
+publish = false
+
+[features]
+# For the desktop's generated contracts and the schema of its settings.
+schema = ["dep:schemars", "dep:ts-rs"]
+
+[dependencies]
+schemars = { version = "1", optional = true }
+serde = { version = "1.0", features = ["derive"] }
+time = { version = "0.3", default-features = false, features = ["parsing"] }
+ts-rs = { version = "12", optional = true }
+url = "2"

@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "account-login",
+    "account-types",
     "aci-client",
     "agent-bridge",
     "apple-speech",

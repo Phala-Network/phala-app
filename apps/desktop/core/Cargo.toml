@@ -19,6 +19,7 @@ name = "desktop_core"
 path = "src/lib.rs"
 
 [dependencies]
+account-types = { path = "../account-types", features = ["schema"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"], optional = true }
 hex = "0.4"
 http-body-util = "0.1"
@@ -38,7 +39,6 @@ sha2 = "0.11"
 shlex = "2"
 tempfile = "3"
 thiserror = "2"
-time = { version = "0.3", default-features = false, features = ["parsing"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["codec"] }
 toml_edit = { version = "0.25", features = ["serde"] }

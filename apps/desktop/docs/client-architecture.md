@@ -54,13 +54,14 @@ ships.
 | `cli` | `private-ai-proxy` | Every command-line surface, the ACI verifier, `phala-ai serve`, and the `private-ai-proxy-service` entry point that injects the verifier into the backend |
 | `core` | `private-ai-proxy-core` | Client side shared by every process: renderer contracts, the management API (command table, typed errors) and its HTTP client, the local endpoint, backend launch, shared UI API, release-channel update checks, the `config.toml` model, its validation and JSON Schema, app paths, locks and owner-only file primitives |
 | `runtime` | `private-ai-proxy-runtime` | The backend: controller, the settings files (`config.toml`, `credentials.toml`: in-place edits and live reload), device-local secrets (`local_state`), the management API server and command dispatch, verifier session state machine (`verifier_session`), usage store, account login, web UI, wake monitoring |
-| `account-login` | `account-login` | Sign-in to Phala and RedPill (RFC 8628), their keys and balances. Without the backend, so that the phone apps can use it |
+| `account-login` | `account-login` | Sign-in to Phala and RedPill (RFC 8628), their keys and balances. It says why something failed as a `Reason`; each app has its own texts. Nothing of the proxy, so that the phone apps can use it |
+| `account-types` | `account-types` | What `core` and `account-login` both say about accounts. `core` exports it under the old names |
 | `agent-bridge` | `private-ai-proxy-agent-bridge` | Loopback Local API proxy, agent tokens, verified catalog, reversible agent configuration, and `private-ai-proxy-helper` |
 | `ext/pap-host` | `pap-host` | Native Shell module for service access, notifications, updates and platform commands |
 | [`ext/phone-host`](../ext/phone-host/README.md) | `phone-host` | Native Shell module of the [phone app](../phone/README.md) |
 
 Dependencies point one way: `ext/pap-host` → `core`; `agent-bridge` → `core`;
-`account-login` → `core`; `runtime` → `account-login`, `agent-bridge`, `core`; `cli` → all three. The desktop shell only
+`account-login`, `core` → `account-types`; `runtime` → `account-login`, `agent-bridge`, `core`; `cli` → all three. The desktop shell only
 talks to the backend over its management API, so it links neither the backend nor the agent
 bridge (no HTTP server, SQLite, keyring, agent config editors or CLI parser). The
 backend binary lives in `cli` because it injects the in-process verifier, which

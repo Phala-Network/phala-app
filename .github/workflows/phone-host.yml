@@ -6,6 +6,8 @@ on:
   pull_request:
     paths: &paths
       - .github/workflows/phone-host.yml
+      - apps/desktop/account-login/**
+      - apps/desktop/account-types/**
       - apps/desktop/chat-channel/**
       - apps/desktop/chat-recorder/**
       - apps/desktop/chat-records/**
@@ -59,7 +61,7 @@ jobs:
       - run: cargo test --locked --features mock-service
       - name: No proxy crate and no test hardware
         run: |
-          for crate in . ../chat-host; do
+          for crate in . ../chat-host ../../account-login; do
             for target in aarch64-linux-android aarch64-apple-ios; do
               cargo tree --locked --manifest-path "$crate/Cargo.toml" -e normal --prefix none --target "$target" > tree.txt
               if grep -E '^(private-ai-proxy|pap-|desktop-core|test-hardware)' tree.txt; then exit 1; fi

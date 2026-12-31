@@ -6,7 +6,6 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use desktop_core::protocol;
 use tokio::net::TcpListener;
 use tokio_util::task::AbortOnDropHandle;
 
@@ -47,7 +46,7 @@ fn account_presentation_uses_clerk_identity_and_restricts_avatar_sources() {
 }
 
 #[test]
-fn billing_permissions_hide_denied_balances_and_bind_links_to_the_organization() {
+fn billing_permissions_hide_denied_balances_and_name_the_organization() {
     let denied = json!({"detail":{"error":"billing_permission_required"}});
     assert!(parse_account_balance(
         &ServiceProvider::Redpill,
@@ -78,12 +77,8 @@ fn billing_permissions_hide_denied_balances_and_bind_links_to_the_organization()
         &json!({"workspace":{"name":"Research","slug":"phala-research"},"credits":{"balance":"2","granted_balance":"0"}})
     ).unwrap().unwrap();
     assert_eq!(
-        top_up_url(
-            &ServiceProvider::Phala,
-            phala.scope.workspace_slug.as_deref()
-        )
-        .unwrap(),
-        "https://cloud.phala.com/phala-research/billing"
+        phala.scope.workspace_slug.as_deref(),
+        Some("phala-research")
     );
     let plan = parse_account_balance(&ServiceProvider::Phala, StatusCode::OK,
         &json!({"workspace":{"name":"Research","slug":"phala-research"},"credits":{"balance":"2","granted_balance":"0"},
@@ -97,10 +92,6 @@ fn billing_permissions_hide_denied_balances_and_bind_links_to_the_organization()
     assert_eq!(plan.resets_at.as_deref(), Some("2027-01-04T00:00:00Z"));
     assert_eq!((phala.funding, phala.used_percent), (None, None));
     assert!(!balance.can_top_up);
-    assert_eq!(
-        organization_url(Some("research-team")).unwrap(),
-        "https://redpill.ai/orgs/research-team"
-    );
     for field in ["organization_id", "organization_slug", "can_top_up"] {
         let mut incomplete = data.clone();
         incomplete.as_object_mut().unwrap().remove(field);
@@ -108,25 +99,8 @@ fn billing_permissions_hide_denied_balances_and_bind_links_to_the_organization()
             parse_account_balance(&ServiceProvider::Redpill, StatusCode::OK, &incomplete).is_err()
         );
     }
-    assert_eq!(
-        top_up_url(
-            &ServiceProvider::Redpill,
-            balance.scope.organization_slug.as_deref()
-        )
-        .unwrap(),
-        "https://redpill.ai/orgs/research-team/credits"
-    );
-    for id in [
-        None,
-        Some(""),
-        Some("org_"),
-        Some("org_../other"),
-        Some("org_test?other"),
-    ] {
-        assert!(top_up_url(&ServiceProvider::Redpill, id).is_err());
-        assert!(top_up_url(&ServiceProvider::Phala, id).is_err());
-        assert!(organization_url(id).is_err());
-    }
+    let organization = balance.scope.organization_slug;
+    assert_eq!(organization.as_deref(), Some("research-team"));
 }
 
 #[test]
@@ -241,9 +215,10 @@ async fn redpill_funding_uses_the_same_installation_and_retries_balance_for_lega
         None
     );
     let error = issue(Some(AccountFunding::Subscription)).await.unwrap_err();
-    assert!(error
-        .to_string()
-        .contains("does not support subscription keys"));
+    assert_eq!(
+        error,
+        crate::Error::Account(Reason::ServerWithoutSubscriptionKeys)
+    );
     assert!(issued_funding(&legacy_default, Some(AccountFunding::Subscription)).is_err());
 
     let requests = requests.lock().unwrap();
@@ -304,7 +279,10 @@ async fn redpill_balance_use_is_sent_with_subscription_and_dropped_only_when_off
     };
     issue(Some(false)).await.unwrap();
     let error = issue(Some(true)).await.unwrap_err();
-    assert!(error.to_string().contains("does not support balance use"));
+    assert_eq!(
+        error,
+        crate::Error::Account(Reason::ServerWithoutBalanceUse)
+    );
     assert_eq!(
         requests
             .lock()
@@ -322,23 +300,27 @@ async fn redpill_does_not_retry_balance_without_funding_for_other_key_errors() {
         (
             StatusCode::FORBIDDEN,
             json!({"error": "keys_permission_required"}),
-            "grant key-management permission",
+            Reason::KeysPermissionRequired,
         ),
-        (StatusCode::TOO_MANY_REQUESTS, Value::Null, "HTTP 429"),
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            Value::Null,
+            Reason::Rejected { status: 429 },
+        ),
         (
             StatusCode::UNPROCESSABLE_ENTITY,
             json!([{"type": "extra_forbidden", "loc": ["body", "workspace_id"]}]),
-            "HTTP 422",
+            Reason::Rejected { status: 422 },
         ),
         (
             StatusCode::UNPROCESSABLE_ENTITY,
             json!([{"type": "literal_error", "loc": ["body", "funding"]}]),
-            "HTTP 422",
+            Reason::Rejected { status: 422 },
         ),
     ];
     let client = client().unwrap();
     let installation_id = Uuid::new_v4().to_string();
-    for (status, detail, expected_error) in cases {
+    for (status, detail, reason) in cases {
         let (base, _server) = serve_test_app(Router::new().route(
             "/key",
             post(move |Json(request): Json<Value>| async move {
@@ -358,7 +340,7 @@ async fn redpill_does_not_retry_balance_without_funding_for_other_key_errors() {
         )
         .await
         .unwrap_err();
-        assert!(error.to_string().contains(expected_error), "{error}");
+        assert_eq!(error, crate::Error::Account(reason));
     }
 }
 
@@ -424,11 +406,11 @@ async fn redpill_requires_an_explicit_accessible_workspace() {
     };
     for selection in [None, Some(999)] {
         let result = authorization
-            .issue(&profile, &profile.id, selection, None, None)
+            .issue(&profile, || Ok(Uuid::nil()), selection, None, None)
             .await;
         assert_eq!(
             result.err().unwrap(),
-            crate::Error::refused(Text::AccountWorkspaceMissing)
+            crate::Error::Refused(Reason::WorkspaceMissing)
         );
     }
 }
@@ -477,6 +459,7 @@ async fn phala_mock(
         let calls = token_calls.clone();
         async move {
             assert_eq!(body["device_code"], "test-device");
+            assert_eq!(body["client_id"], "test-app");
             assert_eq!(
                 body["grant_type"],
                 "urn:ietf:params:oauth:grant-type:device_code"
@@ -524,6 +507,7 @@ async fn phala_polling_uses_the_device_authorization_contract() {
     let (base, calls, _server) = phala_mock(&["authorization_pending"]).await;
     let credential = phala(
         client().unwrap(),
+        "test-app",
         "test-device".into(),
         0,
         valid(),
@@ -546,6 +530,7 @@ async fn phala_slow_down_adds_five_seconds_to_later_polls() {
     let started = Instant::now();
     let error = approved_key(
         &Client::new(),
+        "test-app",
         "test-device".into(),
         0,
         valid(),
@@ -555,7 +540,7 @@ async fn phala_slow_down_adds_five_seconds_to_later_polls() {
     .await
     .err()
     .unwrap();
-    assert_eq!(error, crate::Error::account(Text::AccountDeclined));
+    assert_eq!(error, crate::Error::Account(Reason::Declined));
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
     // RFC 8628 §3.5.
     assert!(started.elapsed() >= Duration::from_secs(5));
@@ -566,6 +551,7 @@ async fn phala_sign_in_survives_broken_connections() {
     let (base, calls, _server) = phala_mock(&["broken", "authorization_pending", "broken"]).await;
     phala(
         client().unwrap(),
+        "test-app",
         "test-device".into(),
         0,
         valid(),
@@ -584,6 +570,7 @@ async fn phala_pauses_grow_while_connections_break() {
     let started = Instant::now();
     let error = approved_key(
         &Client::new(),
+        "test-app",
         "test-device".into(),
         5,
         valid(),
@@ -593,7 +580,7 @@ async fn phala_pauses_grow_while_connections_break() {
     .await
     .err()
     .unwrap();
-    assert_eq!(error, crate::Error::account(Text::AccountDeclined));
+    assert_eq!(error, crate::Error::Account(Reason::Declined));
     assert_eq!(started.elapsed().as_secs(), 5 + 10 + 20 + 30 + 30);
 }
 
@@ -603,6 +590,7 @@ async fn phala_asks_again_only_after_temporary_server_errors() {
     let started = Instant::now();
     let error = approved_key(
         &Client::new(),
+        "test-app",
         "test-device".into(),
         5,
         valid(),
@@ -612,15 +600,18 @@ async fn phala_asks_again_only_after_temporary_server_errors() {
     .await
     .err()
     .unwrap();
-    assert!(error.to_string().contains("HTTP 500"), "{error}");
+    assert_eq!(
+        error,
+        crate::Error::Account(Reason::Rejected { status: 500 })
+    );
     // `Retry-After`, then the doubled interval's next step.
     assert_eq!(started.elapsed().as_secs(), 5 + 45 + 20);
 }
 
 #[tokio::test]
 async fn phala_names_a_key_whose_answer_was_lost() {
-    let lost = "Account: Sign-in was approved, but the answer was lost.";
-    for (answers, expires, message) in [
+    let lost = Reason::AnswerLost;
+    for (answers, expires, reason) in [
         (&["broken", "expired_token"][..], valid(), lost),
         // Pending while the poll whose answer was lost still made the key.
         (
@@ -632,12 +623,13 @@ async fn phala_names_a_key_whose_answer_was_lost() {
         (
             &["broken", "expired_token"],
             SystemTime::now(),
-            "Account: Authorization expired",
+            Reason::Expired,
         ),
     ] {
         let (base, _, _server) = phala_mock(answers).await;
         let error = approved_key(
             &client().unwrap(),
+            "test-app",
             "test-device".into(),
             0,
             expires,
@@ -647,7 +639,7 @@ async fn phala_names_a_key_whose_answer_was_lost() {
         .await
         .err()
         .unwrap();
-        assert!(error.to_string().starts_with(message), "{error}");
+        assert_eq!(error, crate::Error::Account(reason));
     }
 }
 
@@ -669,6 +661,7 @@ async fn phala_says_when_the_account_stays_unknown() {
     let expires = SystemTime::now() + Duration::from_secs(2);
     let error = phala(
         client().unwrap(),
+        "test-app",
         "test-device".into(),
         0,
         expires,
@@ -678,7 +671,7 @@ async fn phala_says_when_the_account_stays_unknown() {
     .await
     .err()
     .unwrap();
-    assert_eq!(error, crate::Error::account(Text::AccountUnread));
+    assert_eq!(error, crate::Error::Account(Reason::Unread));
 }
 
 #[tokio::test]
@@ -686,6 +679,7 @@ async fn phala_stops_asking_at_expiry_and_on_cancel() {
     let (base, calls, _server) = phala_mock(&["broken"; 100]).await;
     let error = phala(
         client().unwrap(),
+        "test-app",
         "test-device".into(),
         1,
         SystemTime::now() + Duration::from_secs(2),
@@ -695,12 +689,13 @@ async fn phala_stops_asking_at_expiry_and_on_cancel() {
     .await
     .err()
     .unwrap();
-    assert_eq!(error, crate::Error::account(Text::AccountExpired));
+    assert_eq!(error, crate::Error::Account(Reason::Expired));
     let asked = calls.load(std::sync::atomic::Ordering::SeqCst);
 
     let worker = tokio::spawn(async move {
         phala(
             client()?,
+            "test-app",
             "test-device".into(),
             1,
             valid(),
@@ -736,18 +731,6 @@ async fn phala_stops_asking_at_expiry_and_on_cancel() {
     })
     .await
     .unwrap();
-}
-
-#[test]
-fn structured_account_errors_survive_the_management_boundary_without_raw_details() {
-    let error = account_error(
-        StatusCode::FORBIDDEN,
-        &json!({"detail":{"error":"device_disabled","internal":"secret-do-not-show"}}),
-    );
-    let public = desktop_core::protocol::Error::from(error);
-    assert_eq!(public.code, desktop_core::protocol::ErrorCode::AccountError);
-    assert!(public.message.contains("disabled"));
-    assert!(!public.message.contains("secret"));
 }
 
 #[test]
@@ -870,9 +853,9 @@ async fn redpill_device_flow_polls_until_the_user_approves() {
 
 #[tokio::test]
 async fn redpill_device_errors_never_echo_the_response() {
-    for (rejection, message) in [
-        ("access_denied", "Account: Authorization was declined."),
-        ("invalid_grant", "Account: Service rejected the request"),
+    for (rejection, reason) in [
+        ("access_denied", Reason::Declined),
+        ("invalid_grant", Reason::Rejected { status: 400 }),
     ] {
         let (base, _server) = device_server(Some(rejection)).await;
         let client = client().unwrap();
@@ -881,56 +864,61 @@ async fn redpill_device_errors_never_echo_the_response() {
         let error = redpill(&client, &oauth, &device, &base, &base)
             .await
             .err()
-            .unwrap()
-            .to_string();
-        assert!(error.starts_with(message), "{error}");
-        assert!(!error.contains("secret"));
+            .unwrap();
+        assert_eq!(error, crate::Error::Account(reason));
     }
 }
 
 #[test]
-fn account_errors_name_what_the_user_can_do() {
+fn account_errors_say_what_went_wrong_without_the_raw_answer() {
     let cases = [
-        ("org_required", "Select an organization on the sign-in page and try again."),
-        ("keys_permission_required", "Your organization must grant key-management permission before you can sign in."),
-        ("organization_permission_required", "Your organization must grant key-management permission before you can sign in."),
-        ("rate_limited", "Balance refresh is temporarily limited. Try again in a minute."),
-        ("balance_unavailable", "Balance is temporarily unavailable. Try refreshing later."),
-        ("billing_permission_required", "Your account does not have permission to view this balance."),
-        ("account_mapping_conflict", "Account setup conflicts with an existing account. Contact RedPill support."),
-        ("account_setup_unavailable", "Account setup is temporarily unavailable. Try signing in again."),
-        ("account_service_unavailable", "Account setup is temporarily unavailable. Try signing in again."),
-        ("organization_unavailable", "Account setup is temporarily unavailable. Try signing in again."),
-        ("authorization_unavailable", "Account setup is temporarily unavailable. Try signing in again."),
-        ("device_disabled", "This device key was disabled. Manage it in RedPill Keys before signing in again."),
-        ("subscription_personal_org_only", "Subscriptions work only in your personal organization. Choose Balance or switch to your personal organization."),
-        ("device_migration_required", "This device credential needs repair in RedPill Keys."),
-        ("device_credential_mismatch", "This device credential needs repair in RedPill Keys."),
-        ("invalid_authorization", "Your authorization is no longer valid. Sign in again."),
-        ("invalid_identity", "Your authorization is no longer valid. Sign in again."),
-        ("credentials_required", "Your authorization is no longer valid. Sign in again."),
-        ("device_unavailable", "Your authorization is no longer valid. Sign in again."),
-        ("key_store_unavailable", "The credential service is unavailable. Retry saving; your previous credential is unchanged."),
-        ("account_unavailable", "This account is unavailable. Contact your organization administrator."),
-        ("not_available", "Account sign-in is not enabled for this provider."),
-        ("access_denied", "Authorization was declined."),
-        ("expired_token", "Authorization expired; sign in again."),
-        ("unknown_code", "Service rejected the request (HTTP 400). Retry or contact support."),
+        ("org_required", Reason::OrganizationRequired),
+        ("keys_permission_required", Reason::KeysPermissionRequired),
+        (
+            "organization_permission_required",
+            Reason::KeysPermissionRequired,
+        ),
+        ("rate_limited", Reason::BalanceLimited),
+        ("balance_unavailable", Reason::BalanceUnavailable),
+        ("billing_permission_required", Reason::BalanceForbidden),
+        ("account_mapping_conflict", Reason::Conflict),
+        ("account_setup_unavailable", Reason::SetupUnavailable),
+        ("account_service_unavailable", Reason::SetupUnavailable),
+        ("organization_unavailable", Reason::SetupUnavailable),
+        ("authorization_unavailable", Reason::SetupUnavailable),
+        ("device_disabled", Reason::DeviceDisabled),
+        (
+            "subscription_personal_org_only",
+            Reason::SubscriptionPersonalOnly,
+        ),
+        ("device_migration_required", Reason::DeviceCredentialBroken),
+        ("device_credential_mismatch", Reason::DeviceCredentialBroken),
+        ("invalid_authorization", Reason::AuthorizationInvalid),
+        ("invalid_identity", Reason::AuthorizationInvalid),
+        ("credentials_required", Reason::AuthorizationInvalid),
+        ("device_unavailable", Reason::AuthorizationInvalid),
+        (
+            "key_store_unavailable",
+            Reason::CredentialServiceUnavailable,
+        ),
+        ("account_unavailable", Reason::Unavailable),
+        ("not_available", Reason::SignInUnavailable),
+        ("access_denied", Reason::Declined),
+        ("expired_token", Reason::Expired),
+        ("unknown_code", Reason::Rejected { status: 400 }),
     ];
-    for (code, message) in cases {
+    for (code, reason) in cases {
         for data in [
             json!({ "error": code }),
-            json!({ "detail": { "error": code } }),
+            json!({ "detail": { "error": code, "internal": "secret-do-not-show" } }),
         ] {
-            let error = protocol::Error::from(account_error(StatusCode::BAD_REQUEST, &data));
-            assert_eq!(error.code, protocol::ErrorCode::AccountError, "{data}");
-            assert_eq!(error.message, format!("Account: {message}"), "{data}");
-            assert!(error.message_code.is_some(), "{data}");
+            let error = account_error(StatusCode::BAD_REQUEST, &data);
+            assert_eq!(error, crate::Error::Account(reason), "{data}");
         }
     }
     assert_eq!(
-        account_error(StatusCode::BAD_GATEWAY, &json!({})).to_string(),
-        "Account: Service rejected the request (HTTP 502). Retry or contact support."
+        account_error(StatusCode::BAD_GATEWAY, &json!({})),
+        crate::Error::Account(Reason::Rejected { status: 502 })
     );
 }
 
@@ -1036,7 +1024,7 @@ async fn a_key_that_comes_after_the_cancel_or_without_an_account_is_not_lost() {
 
     // An answer was lost, and Phala asked for a long pause. The cancel does not wait for that,
     // and asks once more what became of the key.
-    let lost = || Err(crate::Error::account(Text::AccountAnswerLost));
+    let lost = || Err(crate::Error::Account(Reason::AnswerLost));
     for (answers, outcome) in [
         (&["503"][..], Ok(key())),
         (&["503", "expired_token"], lost()),
@@ -1060,10 +1048,4 @@ async fn a_key_that_comes_after_the_cancel_or_without_an_account_is_not_lost() {
     let asked = calls.load(std::sync::atomic::Ordering::SeqCst);
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), asked);
-}
-
-#[test]
-fn no_profile_can_have_the_installation_of_the_chat() {
-    assert!(desktop_core::config::validate_profile_id("chat").is_ok());
-    assert!(desktop_core::config::validate_profile_id(CHAT_INSTALLATION).is_err());
 }

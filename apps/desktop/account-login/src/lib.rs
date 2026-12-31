@@ -8,7 +8,7 @@ mod redpill;
 #[cfg(test)]
 use billing::*;
 pub use billing::{account_balance, account_details};
-pub use error::Error;
+pub use error::{Error, Reason};
 use http::*;
 use phala::*;
 pub use redpill::transition_credential;
@@ -21,7 +21,6 @@ use std::{
 
 use reqwest::{header::HeaderMap, Client, StatusCode};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use tokio::{
     task::JoinHandle,
     time::{timeout, Instant},
@@ -30,14 +29,11 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 use uuid::Uuid;
 
-use desktop_core::account::LoginPresentation;
-#[cfg(test)]
-use desktop_core::account::{organization_url, top_up_url};
-use desktop_core::contracts::{
-    AccountBalance, AccountFunding, AccountImages, AccountLoginDetails, AccountScope,
-    AccountWorkspace, ConfidentialProfileInput, ProfileAuth, ServiceProvider,
+use account_types::{
+    endpoint, is_api_key, subscription_reset_at, AccountBalance, AccountFunding, AccountImages,
+    AccountLoginDetails, AccountScope, AccountWorkspace, ConfidentialProfileInput,
+    LoginPresentation, ProfileAuth, ServiceProvider,
 };
-use desktop_core::text::Text;
 
 const REDPILL_CLIENT_ID: &str = "cGrHCOWG3S91oa0A";
 const ISSUER: &str = "https://clerk.redpill.ai";
@@ -46,9 +42,6 @@ const VERIFICATION_ORIGIN: &str = "https://accounts.redpill.ai";
 const KEY_URL: &str = "https://service.redpill.ai/api/oauth/key";
 const ACCOUNT_URL: &str = "https://service.redpill.ai/api/oauth/account";
 pub const PHALA_API: &str = "https://cloud-api.phala.com";
-/// RedPill gives the same key again for the same installation. No profile can have this ID,
-/// so none shares its key with the chat, and ends it.
-pub const CHAT_INSTALLATION: &str = "the chat";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(900);
 
 #[derive(Clone)]
@@ -79,7 +72,7 @@ impl Authorization {
     async fn issue(
         &self,
         profile: &ConfidentialProfileInput,
-        installation: &str,
+        installation: impl FnOnce() -> Result<Uuid, Error>,
         workspace_id: Option<i64>,
         funding: Option<AccountFunding>,
         overflow_to_credits: Option<bool>,
@@ -101,17 +94,17 @@ impl Authorization {
                         _ => (None, None, None),
                     };
                     if saved_workspace != workspace_id {
-                        return Err(Error::refused(Text::AccountWorkspaceChanged));
+                        return Err(Error::Refused(Reason::WorkspaceChanged));
                     }
                     if funding.is_some_and(|funding| {
                         funding != saved_funding.unwrap_or(AccountFunding::Credits)
                     }) {
-                        return Err(Error::refused(Text::AccountBillingChanged));
+                        return Err(Error::Refused(Reason::BillingChanged));
                     }
                     if overflow_to_credits
                         .is_some_and(|overflow| overflow != saved_overflow.unwrap_or(false))
                     {
-                        return Err(Error::refused(Text::AccountBalanceUseChanged));
+                        return Err(Error::Refused(Reason::BalanceUseChanged));
                     }
                 }
                 Ok(key.clone())
@@ -122,10 +115,10 @@ impl Authorization {
             } => {
                 let selected = workspace_id
                     .filter(|id| details.workspaces.iter().any(|w| w.id == *id))
-                    .ok_or(Error::refused(Text::AccountWorkspaceMissing))?;
+                    .ok_or(Error::Refused(Reason::WorkspaceMissing))?;
                 let client = client()?;
                 let request = KeyRequest {
-                    installation_id: installation_id(installation)?.to_string(),
+                    installation_id: installation()?.to_string(),
                     name: &profile.name,
                     workspace_id: selected,
                     funding,
@@ -137,7 +130,7 @@ impl Authorization {
                 }
                 let organization = string(&result, "account_name")?;
                 Ok(Credential {
-                    key: desktop_core::config::validate_api_key(&string(&result, "api_key")?)?,
+                    key: api_key(&result, "api_key")?,
                     auth: ProfileAuth::OAuth {
                         account_id: string(&result, "account_id")?,
                         account_name: match &details.auth {
@@ -248,10 +241,10 @@ impl PendingLogin {
 
     fn validate(&self, id: &str) -> Result<(), Error> {
         if self.presentation.id != id {
-            return Err(Error::refused(Text::AccountSignInEnded));
+            return Err(Error::Refused(Reason::SignInEnded));
         }
         if self.deadline <= Instant::now() {
-            return Err(Error::refused(Text::AccountExpired));
+            return Err(Error::Refused(Reason::Expired));
         }
         Ok(())
     }
@@ -264,7 +257,7 @@ impl PendingLogin {
             self.state = match task.await {
                 Ok(Ok(authorization)) => LoginState::Authorized(Box::new(authorization)),
                 Ok(Err(error)) => LoginState::Failed(error),
-                Err(_) => LoginState::Failed(Error::refused(Text::AccountSignInEnded)),
+                Err(_) => LoginState::Failed(Error::Refused(Reason::SignInEnded)),
             };
         }
         match &mut self.state {
@@ -282,29 +275,29 @@ impl PendingLogin {
             .map(|authorization| authorization.details()))
     }
 
+    /// The key for `profile`, whose address is as the settings keep one. RedPill gives the
+    /// same key again for the same `installation`, and Phala needs none.
     pub async fn credential(
         &mut self,
         id: &str,
         profile: &ConfidentialProfileInput,
-        installation: &str,
+        installation: impl FnOnce() -> Result<Uuid, Error>,
         workspace_id: Option<i64>,
         funding: Option<AccountFunding>,
         overflow_to_credits: Option<bool>,
     ) -> Result<Credential, Error> {
         self.validate(id)?;
-        let candidate =
-            desktop_core::config::resolve_profile(profile.clone(), None).map_err(Error::refused)?;
-        if candidate.id != self.profile.id
-            || candidate.provider != self.profile.provider
-            || candidate.remote_url != self.profile.remote_url
+        if profile.id != self.profile.id
+            || profile.provider != self.profile.provider
+            || profile.remote_url != self.profile.remote_url
         {
-            return Err(Error::refused(Text::AccountServiceChanged));
+            return Err(Error::Refused(Reason::ServiceChanged));
         }
         let authorization = self
             .resolve()
             .await?
-            .ok_or(Error::refused(Text::AccountSignInUnfinished))?;
-        if candidate.provider != ServiceProvider::Redpill && funding.is_some() {
+            .ok_or(Error::Refused(Reason::SignInUnfinished))?;
+        if profile.provider != ServiceProvider::Redpill && funding.is_some() {
             return Err("Billing method selection is only available for RedPill".into());
         }
         if overflow_to_credits.is_some() && funding != Some(AccountFunding::Subscription) {
@@ -333,7 +326,7 @@ impl PendingLogin {
         let secret = self
             .resolve()
             .await?
-            .ok_or(Error::refused(Text::AccountSignInUnfinished))?
+            .ok_or(Error::Refused(Reason::SignInUnfinished))?
             .balance_secret()
             .to_owned();
         Ok((provider, secret))
@@ -364,7 +357,7 @@ impl PendingLogin {
         }
         self.making.stop.cancel();
         if let LoginState::Authorizing(task) = &mut self.state {
-            let lost = Error::account(Text::AccountAnswerLost);
+            let lost = Error::Account(Reason::AnswerLost);
             if matches!(task.await, Ok(Err(error)) if error == lost) {
                 return Err(lost);
             }
@@ -402,7 +395,7 @@ pub enum CredentialTransition {
 pub async fn keep_key(provider: ServiceProvider, key: &str) -> Result<(), Error> {
     match transition_credential(&provider, key, "activate").await? {
         CredentialTransition::Applied => Ok(()),
-        CredentialTransition::Unavailable => Err(Error::refused(Text::AccountSignInEnded)),
+        CredentialTransition::Unavailable => Err(Error::Refused(Reason::SignInEnded)),
     }
 }
 
@@ -414,8 +407,8 @@ pub async fn end_key(provider: ServiceProvider, key: &str, phala: &str) -> Resul
         // RFC 7009. A server that takes only the keys of the web sign-in answers the same, and
         // does nothing. Its account request looks at the same records, so it knows at once.
         ServiceProvider::Phala => {
-            let revoke = desktop_core::endpoint(phala, &["oauth", "revoke"])?;
-            let account = desktop_core::endpoint(phala, &["api", "v1", "private_ai", "self"])?;
+            let revoke = endpoint(phala, &["oauth", "revoke"])?;
+            let account = endpoint(phala, &["api", "v1", "private_ai", "self"])?;
             (
                 http.post(revoke).form(&[("token", key)]),
                 Some(http.get(account).bearer_auth(key)),
@@ -427,7 +420,7 @@ pub async fn end_key(provider: ServiceProvider, key: &str, phala: &str) -> Resul
     };
     timeout(Duration::from_secs(5), end_at(revoke, account))
         .await
-        .map_err(|_| Error::refused(Text::AccountTimedOut))?
+        .map_err(|_| Error::Refused(Reason::TimedOut))?
 }
 
 /// `account` is refused once the key has ended. Without it the answer itself tells.
@@ -435,7 +428,7 @@ async fn end_at(
     revoke: reqwest::RequestBuilder,
     account: Option<reqwest::RequestBuilder>,
 ) -> Result<(), Error> {
-    let failed = || Error::account("Account: The key could not be deleted.");
+    let failed = || Error::Account(Reason::KeyNotDeleted);
     let revoked = revoke.send().await.map_err(|_| failed())?.status();
     let ended = match account {
         Some(account) => {
@@ -447,10 +440,11 @@ async fn end_at(
     ended.then_some(()).ok_or_else(failed)
 }
 
-pub async fn begin(mut profile: ConfidentialProfileInput) -> Result<PendingLogin, Error> {
-    profile.remote_url = desktop_core::config::resolve_profile(profile.clone(), None)
-        .map_err(Error::refused)?
-        .remote_url;
+/// `app` is the app's name at Phala, whose approval page and list of keys show it.
+pub async fn begin(
+    profile: ConfidentialProfileInput,
+    app: &'static str,
+) -> Result<PendingLogin, Error> {
     let client = client()?;
     let id = Uuid::new_v4().to_string();
     let making = Making::default();
@@ -459,11 +453,11 @@ pub async fn begin(mut profile: ConfidentialProfileInput) -> Result<PendingLogin
             let requested = SystemTime::now();
             let data = response(
                 client
-                    .post(desktop_core::endpoint(
+                    .post(endpoint(
                         PHALA_API,
                         &["api", "v1", "auth", "device", "code"],
                     )?)
-                    .json(&json!({"client_id":"private-ai-proxy", "scope":"redpill:api-key"})),
+                    .json(&json!({"client_id":app, "scope":"redpill:api-key"})),
             )
             .await?;
             let device = string(&data, "device_code")?;
@@ -478,18 +472,16 @@ pub async fn begin(mut profile: ConfidentialProfileInput) -> Result<PendingLogin
             let interval = seconds(&data, "interval", 30)?;
             let making = making.clone();
             let worker = tokio::spawn(async move {
-                phala(client, device, interval, expires, &making, PHALA_API)
+                phala(client, app, device, interval, expires, &making, PHALA_API)
                     .await
                     .map(Authorization::Inference)
             });
             (url, Some(code), worker)
         }
         ServiceProvider::Redpill => {
-            let discovery = response(client.get(desktop_core::endpoint(
-                ISSUER,
-                &[".well-known", "openid-configuration"],
-            )?))
-            .await?;
+            let discovery =
+                response(client.get(endpoint(ISSUER, &[".well-known", "openid-configuration"])?))
+                    .await?;
             validate_discovery(&discovery)?;
             let oauth = redpill_client(
                 DeviceAuthorizationUrl::from_url(trusted_url(
@@ -498,7 +490,7 @@ pub async fn begin(mut profile: ConfidentialProfileInput) -> Result<PendingLogin
                 )?),
                 TokenUrl::from_url(trusted_url(&string(&discovery, "token_endpoint")?, ISSUER)?),
             );
-            let userinfo = desktop_core::endpoint(ISSUER, &["oauth", "userinfo"])?;
+            let userinfo = endpoint(ISSUER, &["oauth", "userinfo"])?;
             let device = device_authorization(&client, &oauth).await?;
             let url = trusted_url(
                 device
@@ -546,6 +538,7 @@ pub mod test_support {
         let worker = tokio::spawn(async move {
             phala(
                 client().unwrap(),
+                "test-app",
                 "test-device".into(),
                 0,
                 expires,

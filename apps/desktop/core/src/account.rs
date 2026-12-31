@@ -1,8 +1,7 @@
 //! Account links and the login presentation that cross IPC. Authorization
 //! itself stays in the backend's `account_login`.
 
-use serde::{Deserialize, Serialize};
-use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+pub use account_types::{subscription_reset_at, LoginPresentation};
 
 use crate::{
     contracts::ServiceProvider,
@@ -16,28 +15,11 @@ pub const IMAGE_SOURCES: [&str; 3] = [
     "https://clerk.redpill.ai",
 ];
 
-#[derive(Clone, Serialize, Deserialize, ts_rs::TS)]
-#[serde(rename_all = "camelCase")]
-pub struct LoginPresentation {
-    pub id: String,
-    pub url: String,
-    pub user_code: Option<String>,
-}
-
 /// The deep link that brings the desktop app forward after browser sign-in.
 pub const ACCOUNT_RETURN_URL: &str = concat!(crate::app_identifier!(), "://oauth/return");
 
 pub fn account_return_url() -> String {
     ACCOUNT_RETURN_URL.to_string()
-}
-
-/// Accept the API's RFC 3339 UTC reset time, retaining its wire representation.
-pub fn subscription_reset_at(value: &str) -> Option<&str> {
-    (OffsetDateTime::parse(value, &Rfc3339)
-        .ok()?
-        .offset()
-        .is_utc())
-    .then_some(value)
 }
 
 pub fn top_up_url(provider: &ServiceProvider, scope_slug: Option<&str>) -> Result<String, Message> {
@@ -78,4 +60,37 @@ fn validated_scope_slug(slug: Option<&str>) -> Result<&str, Text> {
             })
     })
     .ok_or(Text::AccountBillingUnknown)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn billing_links_name_only_one_organization() {
+        let top_up = |provider| top_up_url(&provider, Some("research-team")).unwrap();
+        assert_eq!(
+            top_up(ServiceProvider::Phala),
+            "https://cloud.phala.com/research-team/billing"
+        );
+        assert_eq!(
+            top_up(ServiceProvider::Redpill),
+            "https://redpill.ai/orgs/research-team/credits"
+        );
+        assert_eq!(
+            organization_url(Some("research-team")).unwrap(),
+            "https://redpill.ai/orgs/research-team"
+        );
+        for id in [
+            None,
+            Some(""),
+            Some("org_"),
+            Some("org_../other"),
+            Some("org_test?other"),
+        ] {
+            assert!(top_up_url(&ServiceProvider::Redpill, id).is_err());
+            assert!(top_up_url(&ServiceProvider::Phala, id).is_err());
+            assert!(organization_url(id).is_err());
+        }
+    }
 }

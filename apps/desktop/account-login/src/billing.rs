@@ -2,7 +2,7 @@ use super::*;
 
 pub async fn account_details(key: &str) -> Result<AccountLoginDetails, Error> {
     let account = response(client()?.get(ACCOUNT_URL).bearer_auth(key)).await?;
-    redpill_details(&account).map_err(|_| Error::account(Text::AccountDetailsUnavailable))
+    redpill_details(&account).map_err(|_| Error::Account(Reason::DetailsUnavailable))
 }
 
 pub(super) fn amount(value: &Value, field: &str) -> Result<String, Error> {
@@ -59,7 +59,7 @@ pub(super) fn parse_account_balance(
         resets_at: data
             .get("resets_at")
             .and_then(Value::as_str)
-            .and_then(desktop_core::account::subscription_reset_at)
+            .and_then(subscription_reset_at)
             .map(str::to_owned),
         plan_name: string(data, "plan_name").ok(),
         subscription_inactive: data["subscription_inactive"] == true,

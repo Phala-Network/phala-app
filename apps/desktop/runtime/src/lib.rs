@@ -6,6 +6,7 @@
 //! The NSH shell owns window, menu, tray, clipboard, file-picker, and
 //! autostart integration; clients reach this crate only through the API.
 
+mod account_texts;
 mod api;
 mod balance_cache;
 pub mod controller;

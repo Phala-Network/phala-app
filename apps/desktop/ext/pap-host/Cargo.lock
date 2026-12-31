@@ -3,6 +3,17 @@
 version = 4
 
 [[package]]
+name = "account-types"
+version = "0.17.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "time",
+ "ts-rs",
+ "url",
+]
+
+[[package]]
 name = "aci-client"
 version = "0.17.0"
 dependencies = [
@@ -4145,6 +4156,7 @@ dependencies = [
 name = "private-ai-proxy-core"
 version = "0.17.0"
 dependencies = [
+ "account-types",
  "hex",
  "http-body-util",
  "hyper",
@@ -4167,7 +4179,6 @@ dependencies = [
  "socket2",
  "tempfile",
  "thiserror",
- "time",
  "tokio",
  "tokio-util",
  "toml_edit 0.25.22+spec-1.1.0",

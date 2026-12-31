@@ -5,6 +5,7 @@ use desktop_core::protocol::ChatKey;
 use tokio::sync::{MappedMutexGuard, MutexGuard as AsyncMutexGuard};
 
 use super::*;
+use crate::account_texts::{installation_id, CHAT_INSTALLATION, PHALA_NAME};
 use account_login::PendingLogin;
 
 fn save_outcome(result: &watch::Receiver<AccountSaveResult>) -> AccountSaveResult {
@@ -17,6 +18,14 @@ fn save_outcome(result: &watch::Receiver<AccountSaveResult>) -> AccountSaveResul
         };
     }
     outcome.clone()
+}
+
+/// With its address in the form that the settings keep.
+fn as_kept(mut profile: ConfidentialProfileInput) -> Result<ConfidentialProfileInput, Error> {
+    profile.remote_url = desktop_core::config::resolve_profile(profile.clone(), None)
+        .map_err(Error::refused)?
+        .remote_url;
+    Ok(profile)
 }
 
 impl DesktopRuntime {
@@ -70,7 +79,8 @@ impl DesktopRuntime {
             return Err(Error::account(Text::AccountSignInOpen));
         }
         self.cancel_pending(&mut slot).await?;
-        let pending = account_login::begin(profile).await?;
+        let profile = as_kept(profile)?;
+        let pending = account_login::begin(profile, PHALA_NAME).await?;
         let presentation = pending.presentation.clone();
         *slot = Some(pending);
         Ok(presentation)
@@ -156,8 +166,8 @@ impl DesktopRuntime {
             .ok_or(Error::refused(Text::AccountSignInEnded))?
             .credential(
                 &id,
-                &profile,
-                &profile.id,
+                &as_kept(profile.clone())?,
+                || installation_id(&profile.id),
                 workspace_id,
                 funding,
                 overflow_to_credits,
@@ -197,10 +207,11 @@ impl DesktopRuntime {
         let ProfileAuth::OAuth { account_id, .. } = details.auth else {
             return Err("The sign-in gave no account.".into());
         };
+        let profile = as_kept(profile)?;
         let made = pending.credential(
             &id,
             &profile,
-            account_login::CHAT_INSTALLATION,
+            || installation_id(CHAT_INSTALLATION),
             workspace_id,
             funding,
             None,

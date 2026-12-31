@@ -104,48 +104,48 @@ pub(super) fn protocol_error(data: &Value) -> Option<&str> {
 }
 
 pub(super) fn account_error(status: StatusCode, data: &Value) -> Error {
-    Error::account(match protocol_error(data) {
-        Some("org_required") => Text::AccountOrganizationRequired,
+    Error::Account(match protocol_error(data) {
+        Some("org_required") => Reason::OrganizationRequired,
         Some("keys_permission_required" | "organization_permission_required") => {
-            Text::AccountKeysPermissionRequired
+            Reason::KeysPermissionRequired
         }
-        Some("rate_limited") => Text::AccountBalanceLimited,
-        Some("balance_unavailable") => Text::AccountBalanceUnavailable,
-        Some("billing_permission_required") => Text::AccountBalanceForbidden,
-        Some("account_mapping_conflict") => Text::AccountConflict,
+        Some("rate_limited") => Reason::BalanceLimited,
+        Some("balance_unavailable") => Reason::BalanceUnavailable,
+        Some("billing_permission_required") => Reason::BalanceForbidden,
+        Some("account_mapping_conflict") => Reason::Conflict,
         Some(
             "account_setup_unavailable"
             | "account_service_unavailable"
             | "organization_unavailable"
             | "authorization_unavailable",
-        ) => Text::AccountSetupUnavailable,
-        Some("device_disabled") => Text::AccountDeviceDisabled,
-        Some("subscription_keys_disabled") => Text::AccountSubscriptionKeysUnavailable,
-        Some("subscription_personal_org_only") => Text::AccountSubscriptionPersonalOnly,
-        Some("no_active_subscription") => Text::AccountNoSubscription,
-        Some("subscription_key_limit_reached") => Text::AccountSubscriptionKeyLimit,
+        ) => Reason::SetupUnavailable,
+        Some("device_disabled") => Reason::DeviceDisabled,
+        Some("subscription_keys_disabled") => Reason::SubscriptionKeysUnavailable,
+        Some("subscription_personal_org_only") => Reason::SubscriptionPersonalOnly,
+        Some("no_active_subscription") => Reason::NoSubscription,
+        Some("subscription_key_limit_reached") => Reason::SubscriptionKeyLimit,
         Some("device_migration_required" | "device_credential_mismatch") => {
-            Text::AccountDeviceCredentialBroken
+            Reason::DeviceCredentialBroken
         }
         Some(
             "invalid_authorization"
             | "invalid_identity"
             | "credentials_required"
             | "device_unavailable",
-        ) => Text::AccountAuthorizationInvalid,
-        Some("key_store_unavailable") => Text::AccountCredentialServiceUnavailable,
-        Some("account_unavailable") => Text::AccountUnavailable,
-        Some("not_available") => Text::AccountSignInUnavailable,
-        Some("access_denied") => Text::AccountDeclined,
-        Some("expired_token") => Text::AccountExpired,
+        ) => Reason::AuthorizationInvalid,
+        Some("key_store_unavailable") => Reason::CredentialServiceUnavailable,
+        Some("account_unavailable") => Reason::Unavailable,
+        Some("not_available") => Reason::SignInUnavailable,
+        Some("access_denied") => Reason::Declined,
+        Some("expired_token") => Reason::Expired,
         _ => return rejected(status),
     })
 }
 
 /// A refusal the account service did not explain.
 fn rejected(status: StatusCode) -> Error {
-    Error::account(Text::AccountRejected {
-        status: status.as_u16().to_string(),
+    Error::Account(Reason::Rejected {
+        status: status.as_u16(),
     })
 }
 
@@ -163,6 +163,14 @@ pub(super) fn string(data: &Value, field: &str) -> Result<String, Error> {
         .filter(|v| !v.is_empty() && v.len() <= 16384)
         .map(str::to_owned)
         .ok_or_else(|| format!("Invalid account response: {field}").into())
+}
+
+pub(super) fn api_key(data: &Value, field: &str) -> Result<String, Error> {
+    let key = string(data, field)?.trim().to_owned();
+    if !is_api_key(&key) {
+        return Err(format!("Invalid account response: {field}").into());
+    }
+    Ok(key)
 }
 
 pub(super) fn seconds(data: &Value, field: &str, max: u64) -> Result<u64, Error> {

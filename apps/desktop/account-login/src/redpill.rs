@@ -1,5 +1,4 @@
 use super::*;
-use desktop_core::private_fs;
 use oauth2::{
     basic::BasicClient, ClientId, EndpointNotSet, EndpointSet, ErrorResponseType,
     RequestTokenError, Scope, StandardDeviceAuthorizationResponse, StandardErrorResponse,
@@ -42,15 +41,11 @@ pub(super) async fn issue_redpill_key(
         match (field, request.funding, request.overflow_to_credits) {
             ("funding", Some(AccountFunding::Credits), _) => request.funding = None,
             ("funding", Some(AccountFunding::Subscription), _) => {
-                return Err(Error::account(
-                    "Account: This RedPill server does not support subscription keys.",
-                ));
+                return Err(Error::Account(Reason::ServerWithoutSubscriptionKeys));
             }
             ("overflow_to_credits", _, Some(false)) => request.overflow_to_credits = None,
             ("overflow_to_credits", _, Some(true)) => {
-                return Err(Error::account(
-                    "Account: This RedPill server does not support balance use on subscription keys.",
-                ));
+                return Err(Error::Account(Reason::ServerWithoutBalanceUse));
             }
             _ => return Err(account_error(status, &data)),
         }
@@ -83,7 +78,7 @@ pub(super) fn issued_funding(
         .transpose()
         .map_err(|_| "Invalid funding in the account response")?;
     if requested.is_some_and(|requested| funding.unwrap_or(AccountFunding::Credits) != requested) {
-        return Err(Error::refused(Text::AccountBillingMismatch));
+        return Err(Error::Refused(Reason::BillingMismatch));
     }
     Ok(funding)
 }
@@ -109,7 +104,7 @@ pub(super) async fn transition_at(
 ) -> Result<CredentialTransition, Error> {
     let http = client()?;
     let request = match action {
-        "activate" | "abort" => http.post(desktop_core::endpoint(base, &[action])?),
+        "activate" | "abort" => http.post(endpoint(base, &[action])?),
         "revoke" => http.delete(base),
         _ => return Err("Unsupported account operation".into()),
     };
@@ -118,7 +113,7 @@ pub(super) async fn transition_at(
         .bearer_auth(key)
         .send()
         .await
-        .map_err(|_| Error::account(Text::AccountKeyUpdateFailed))?;
+        .map_err(|_| Error::Account(Reason::KeyUpdateFailed))?;
     if matches!(
         response.status(),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
@@ -126,34 +121,9 @@ pub(super) async fn transition_at(
         return Ok(CredentialTransition::Unavailable);
     }
     if !response.status().is_success() {
-        return Err(Error::account(Text::AccountKeyUpdateRefused));
+        return Err(Error::Account(Reason::KeyUpdateRefused));
     }
     Ok(CredentialTransition::Applied)
-}
-
-pub(super) fn installation_id(profile_id: &str) -> Result<Uuid, Error> {
-    // Profile IDs are already random and persist with the credential. Deriving a
-    // UUID mixes the profile with the local installation identity.
-    let data = desktop_core::paths::app_data_dir()?;
-    let path = data.join("installation-id");
-    let device = match private_fs::read_private_text(&path) {
-        Ok(Some(value)) => uuid::Uuid::parse_str(value.trim())
-            .map_err(|_| Error::account("Account: Device identity needs repair."))?,
-        Ok(None) => {
-            let id = Uuid::new_v4();
-            // Owner-only and complete or absent, never over an existing identity.
-            private_fs::publish(&path, private_fs::Publish::NoClobber, |file| {
-                std::io::Write::write_all(file, id.to_string().as_bytes())
-            })
-            .map_err(|_| Error::account("Account: Cannot save device identity."))?;
-            id
-        }
-        Err(_) => return Err(Error::account("Account: Cannot read device identity.")),
-    };
-    let hash = Sha256::digest(format!("{device}:{profile_id}").as_bytes());
-    let mut bytes = [0u8; 16];
-    bytes.copy_from_slice(&hash[..16]);
-    Ok(Uuid::from_bytes(bytes))
 }
 
 /// The RedPill public client: no secret, so `oauth2` sends the client ID in
@@ -306,7 +276,7 @@ pub(super) fn parse_workspaces(account: &Value) -> Result<Vec<AccountWorkspace>,
 pub(super) fn validate_workspaces(workspaces: &[AccountWorkspace]) -> Result<(), Error> {
     let mut ids = std::collections::HashSet::new();
     if workspaces.is_empty() {
-        return Err(Error::refused(Text::AccountWithoutWorkspace));
+        return Err(Error::Refused(Reason::WithoutWorkspace));
     }
     for workspace in workspaces {
         if workspace.id <= 0

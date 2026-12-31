@@ -125,15 +125,6 @@ impl From<protocol::Error> for Error {
     }
 }
 
-impl From<account_login::Error> for Error {
-    fn from(error: account_login::Error) -> Self {
-        match error {
-            account_login::Error::Api(error) => Self::Api(error),
-            account_login::Error::Internal(detail) => Self::Internal(detail),
-        }
-    }
-}
-
 impl From<agent_bridge::agents::AgentError> for Error {
     fn from(error: agent_bridge::agents::AgentError) -> Self {
         Self::Api(error.into())

@@ -11,6 +11,7 @@ const LAST_ANSWER: Duration = Duration::from_secs(5);
 /// Waits for the user's approval, then for the account, until the device code expires.
 pub(super) async fn phala(
     client: Client,
+    app: &str,
     device: String,
     interval: u64,
     expires: SystemTime,
@@ -24,14 +25,14 @@ pub(super) async fn phala(
     };
     let key = timeout(
         left(),
-        approved_key(&client, device, interval, expires, making, base),
+        approved_key(&client, app, device, interval, expires, making, base),
     )
     .await
-    .map_err(|_| Error::account(Text::AccountExpired))??;
+    .map_err(|_| Error::Account(Reason::Expired))??;
     // `making` has the key by now, and whoever gives the sign-in up ends it.
     timeout(left(), key_account(&client, key, interval, making, base))
         .await
-        .map_err(|_| Error::account(Text::AccountUnread))?
+        .map_err(|_| Error::Account(Reason::Unread))?
 }
 
 /// Repeats a request while the service is out of reach or temporarily
@@ -93,6 +94,7 @@ fn retry_after(headers: &HeaderMap) -> Option<Duration> {
 /// https://github.com/Phala-Network/phala-cloud/blob/main/cli/src/commands/login/error-handling.ts).
 pub(super) async fn approved_key(
     client: &Client,
+    app: &str,
     device: String,
     mut interval: u64,
     expires: SystemTime,
@@ -100,8 +102,8 @@ pub(super) async fn approved_key(
     base: &str,
 ) -> Result<String, Error> {
     let request = client
-        .post(desktop_core::endpoint(base, &["api", "v1", "auth", "device", "token"])?)
-        .json(&json!({"device_code":device,"client_id":"private-ai-proxy","grant_type":"urn:ietf:params:oauth:grant-type:device_code"}));
+        .post(endpoint(base, &["api", "v1", "auth", "device", "token"])?)
+        .json(&json!({"device_code":device,"client_id":app,"grant_type":"urn:ietf:params:oauth:grant-type:device_code"}));
     // Kept for good: a poll can be pending while an earlier one still makes the key.
     let mut lost = false;
     loop {
@@ -116,7 +118,7 @@ pub(super) async fn approved_key(
                 last = true;
                 timeout(LAST_ANSWER, request_json(again(&request)?))
                     .await
-                    .map_err(|_| Error::account(Text::AccountTimedOut))??
+                    .map_err(|_| Error::Account(Reason::TimedOut))??
             }
             answer => answer?,
         };
@@ -131,12 +133,12 @@ pub(super) async fn approved_key(
                 // Phala answers the same for a used code as for an expired one. Unlike
                 // the timer, the wall clock counts the time the computer sleeps.
                 Some("expired_token") if lost && SystemTime::now() < expires => {
-                    return Err(Error::account(Text::AccountAnswerLost));
+                    return Err(Error::Account(Reason::AnswerLost));
                 }
                 _ => return Err(account_error(status, &data)),
             }
         }
-        let key = desktop_core::config::validate_api_key(&string(&data, "access_token")?)?;
+        let key = api_key(&data, "access_token")?;
         making.key.get_or_init(|| key.clone());
         return Ok(key);
     }
@@ -152,10 +154,7 @@ async fn key_account(
 ) -> Result<Credential, Error> {
     let (status, metadata) = answered(
         &client
-            .get(desktop_core::endpoint(
-                base,
-                &["api", "v1", "private_ai", "self"],
-            )?)
+            .get(endpoint(base, &["api", "v1", "private_ai", "self"])?)
             .timeout(Duration::from_secs(5))
             .bearer_auth(&key),
         interval,
@@ -169,12 +168,12 @@ async fn key_account(
     let workspace = string(
         metadata
             .get("workspace")
-            .ok_or(Error::account("Account: Missing workspace identity"))?,
+            .ok_or(Error::Account(Reason::WorkspaceUnnamed))?,
         "name",
     )?;
     let user = metadata
         .get("user")
-        .ok_or(Error::account("Account: Missing account identity"))?;
+        .ok_or(Error::Account(Reason::AccountUnnamed))?;
     let account = string(user, "username")?;
     let auth = ProfileAuth::OAuth {
         // The name can change. A server that is not up to date gives only that.

@@ -39,7 +39,6 @@ pub const WEB_UI_DEFAULT_PORT: u16 = 4182;
 /// The shortest web UI password, in characters (NIST SP 800-63B).
 pub const WEB_UI_PASSWORD_MIN_LENGTH: usize = 12;
 const MAX_PROFILES: usize = 50;
-const MAX_KEY_LEN: usize = 512;
 
 /// The header of a new `config.toml`. The `#:schema` directive is how taplo
 /// (Even Better TOML and other editors) find the schema written beside it.
@@ -676,7 +675,7 @@ pub fn validate_api_key(value: &str) -> Result<String, Message> {
     if key.is_empty() {
         return Err(Text::ApiKeyMissing.into());
     }
-    if key.len() > MAX_KEY_LEN || key.chars().any(char::is_whitespace) {
+    if !account_types::is_api_key(key) {
         return Err(Text::ApiKeyMalformed.into());
     }
     Ok(key.to_string())

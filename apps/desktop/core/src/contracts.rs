@@ -4,7 +4,10 @@
 pub use crate::agents::{AgentPreview, AgentStatus, ConnectOptions};
 pub use crate::protection::{Protection, VerificationStatus};
 use crate::text::{EndpointErrorField, ErrorField, Message, ProgressField, Text};
-use schemars::JsonSchema;
+pub use account_types::{
+    AccountBalance, AccountFunding, AccountImages, AccountLoginDetails, AccountScope,
+    AccountWorkspace, ConfidentialProfileInput, ProfileAuth, ServiceProvider,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -203,54 +206,6 @@ pub struct CatalogSummary {
     pub removed: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub enum ServiceProvider {
-    Phala,
-    Redpill,
-    Custom,
-}
-
-impl ServiceProvider {
-    pub const ALL: [Self; 3] = [Self::Phala, Self::Redpill, Self::Custom];
-    /// The provider a new profile and a fresh installation start with.
-    pub const DEFAULT: Self = Self::Redpill;
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Phala => "Phala",
-            Self::Redpill => "RedPill",
-            Self::Custom => "Custom",
-        }
-    }
-
-    pub const fn preset_url(self) -> Option<&'static str> {
-        match self {
-            Self::Phala => Some("https://rapid.inference.phala.com"),
-            Self::Redpill => Some("https://rapid.api.redpill.ai"),
-            Self::Custom => None,
-        }
-    }
-
-    pub const fn key_label(self) -> &'static str {
-        match self {
-            Self::Phala => "Phala API key",
-            Self::Redpill => "RedPill API key",
-            Self::Custom => "API key",
-        }
-    }
-
-    /// Whether a profile can sign in with an account instead of an API key.
-    pub const fn account_login(self) -> bool {
-        !matches!(self, Self::Custom)
-    }
-
-    /// Whether an account signs in to one of its workspaces.
-    pub const fn workspaces(self) -> bool {
-        matches!(self, Self::Redpill)
-    }
-}
-
 /// A provider as the profile editor presents it.
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -289,62 +244,6 @@ pub enum AccountSaveResult {
     },
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountScope {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub organization_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub organization_slug: Option<String>,
-    pub organization: Option<String>,
-    pub workspace: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace_slug: Option<String>,
-    pub workspace_id: Option<i64>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountWorkspace {
-    pub id: i64,
-    pub name: String,
-    pub is_default: bool,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountLoginDetails {
-    pub auth: ProfileAuth,
-    pub workspaces: Vec<AccountWorkspace>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum AccountFunding {
-    Credits,
-    Subscription,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountBalance {
-    pub balance_usd: Option<String>,
-    pub can_top_up: bool,
-    pub organization_id: Option<String>,
-    pub granted_usd: Option<String>,
-    pub scope: AccountScope,
-    pub used_percent: Option<u8>,
-    pub resets_at: Option<String>,
-    pub plan_name: Option<String>,
-    #[serde(default)]
-    pub subscription_inactive: bool,
-    /// What the key pays with, where the provider says it.
-    #[serde(default)]
-    pub funding: Option<AccountFunding>,
-    #[serde(default)]
-    pub overflow_to_credits: Option<bool>,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum AccountBalanceTarget {
@@ -355,55 +254,6 @@ pub enum AccountBalanceTarget {
         #[serde(rename = "profileId")]
         profile_id: String,
     },
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
-pub struct AccountImages {
-    pub user: Option<String>,
-    pub organization: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(tag = "kind")]
-pub enum ProfileAuth {
-    #[default]
-    #[serde(rename = "apiKey")]
-    ApiKey,
-    #[serde(rename = "oauth")]
-    OAuth {
-        #[serde(rename = "accountId")]
-        account_id: String,
-        #[serde(
-            rename = "accountName",
-            default,
-            skip_serializing_if = "Option::is_none"
-        )]
-        #[ts(optional)]
-        account_name: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        images: Option<AccountImages>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        scope: Option<Box<AccountScope>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        funding: Option<AccountFunding>,
-        /// Whether a subscription key bills the account balance beyond the plan.
-        #[serde(
-            rename = "overflowToCredits",
-            default,
-            skip_serializing_if = "Option::is_none"
-        )]
-        #[ts(optional)]
-        overflow_to_credits: Option<bool>,
-    },
-}
-
-impl ProfileAuth {
-    pub fn is_api_key(&self) -> bool {
-        matches!(self, Self::ApiKey)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -421,15 +271,6 @@ pub struct ConfidentialProfile {
     pub credential_saved: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verified_at: Option<u64>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct ConfidentialProfileInput {
-    pub id: String,
-    pub name: String,
-    pub provider: ServiceProvider,
-    pub remote_url: String,
 }
 
 /// The backend's state. Clients receive it as [`AppStateWire`].

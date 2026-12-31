@@ -1,6 +1,6 @@
 [package]
 name = "chat-colors"
-version.workspace = true
+version = "0.0.0"
 description = "Colors of code in the web app, worked out off the page's thread"
 license = "Apache-2.0"
 edition = "2021"

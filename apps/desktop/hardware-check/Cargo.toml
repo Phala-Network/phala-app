@@ -1,6 +1,6 @@
 [package]
 name = "hardware-check"
-version.workspace = true
+version = "0.0.0"
 description = "Whether a machine's hardware proof holds, the same on every platform"
 license = "Apache-2.0"
 edition = "2021"

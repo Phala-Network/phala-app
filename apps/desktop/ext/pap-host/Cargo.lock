@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "account-types"
-version = "0.17.0"
+version = "0.0.0"
 dependencies = [
  "schemars",
  "serde",
@@ -15,7 +15,7 @@ dependencies = [
 
 [[package]]
 name = "aci-client"
-version = "0.17.0"
+version = "0.0.0"
 dependencies = [
  "aci-protocol",
  "aci-verify",
@@ -766,7 +766,7 @@ dependencies = [
 
 [[package]]
 name = "chat-channel"
-version = "0.17.0"
+version = "0.0.0"
 dependencies = [
  "aci-client",
  "bhttp",
@@ -809,7 +809,7 @@ dependencies = [
 
 [[package]]
 name = "chat-records"
-version = "0.17.0"
+version = "0.0.0"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.4.4",
@@ -2101,7 +2101,7 @@ dependencies = [
 
 [[package]]
 name = "hardware-check"
-version = "0.17.0"
+version = "0.0.0"
 dependencies = [
  "anyhow",
  "dcap-qvl",
@@ -4041,7 +4041,7 @@ dependencies = [
 
 [[package]]
 name = "private-fs"
-version = "0.17.0"
+version = "0.0.0"
 dependencies = [
  "backon",
  "libc",

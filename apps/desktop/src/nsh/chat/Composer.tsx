@@ -16,6 +16,7 @@ import { textSizeOf } from "./Projects";
 import { Queue } from "./Queue";
 import type { ChatStore } from "./store";
 import { turnSearchOn } from "./WebSearch";
+import { EDIT_LAST_KEYS, REGENERATE_KEYS } from "./shortcuts";
 import type { ComposerDraft } from "./unsent";
 
 /** Characters from which a pasted text becomes a file: about a page and a half. The chat stays readable, and the question stands on its own. */
@@ -105,7 +106,7 @@ export interface MessageField {
 }
 
 /** Writes a new message, or changes `editing`. */
-export function Composer(props: { store: ChatStore; /** The sign-in has expired. */ onSignIn: () => void; /** Only the device's copy is open. */ onUnlock?: () => void; /** The plan is, and the balance pays only if the user says so. */ usedUp?: UsedUp; editing?: Editing; onEditEnd: () => void; /** Hands out what the page does with the field. */ onField?: (field: MessageField) => void }) {
+export function Composer(props: { store: ChatStore; /** The sign-in has expired. */ onSignIn: () => void; /** Only the device's copy is open. */ onUnlock?: () => void; /** The plan is, and the balance pays only if the user says so. */ usedUp?: UsedUp; editing?: Editing; onEditEnd: () => void; /** From the keyboard, unless something is being edited here. */ onEditLast: () => void; onRegenerate: () => void; /** Hands out what the page does with the field. */ onField?: (field: MessageField) => void }) {
   const { store } = props;
   cleanup(() => problems.set([]));
   let input: InputRef | undefined;
@@ -226,6 +227,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               onChange={setText}
               onSubmit={send}
               onEscape={props.editing ? props.onEditEnd : store.streaming() && !store.stopping() ? store.engine.stop : undefined}
+              keys={props.editing ? undefined : { [REGENERATE_KEYS]: props.onRegenerate, ...(text() ? {} : { [EDIT_LAST_KEYS]: props.onEditLast }) }}
               onPaste={({ text: pasted, files, uris }) => {
                 if (!files.length && !uris.length) {
                   if (props.editing || full() || pasted.length < LONG_PASTE) return input?.insertText(pasted);

@@ -13,6 +13,8 @@ export function MessageInput(props: Pick<InputProps, "ref" | "autoFocus" | "onPa
   onChange: (value: string) => void;
   onSubmit: () => void;
   onEscape?: () => void;
+  /** Other keys that do something while it has the focus. */
+  keys?: Readonly<Record<string, () => void>>;
   maxLines?: number;
 }) {
   const height = signal(LINE);
@@ -21,6 +23,7 @@ export function MessageInput(props: Pick<InputProps, "ref" | "autoFocus" | "onPa
   effect(() => {
     if (!focused()) return;
     if (props.onEscape) keymap.bind("escape", () => props.onEscape?.(), { when: "always" });
+    if (props.keys) keymap.bind(props.keys, { when: "always" });
     if (!enterSends()) keymap.bind(SEND_KEYS, () => props.onSubmit(), { when: "always" });
   });
   return (

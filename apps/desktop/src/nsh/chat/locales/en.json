@@ -675,6 +675,8 @@
   "keys.newLine": "New line",
   "keys.stop": "Stop the reply, or cancel editing",
   "keys.focus": "Go to the message field",
+  "keys.editLast": "Edit the last message, if the message field is empty",
+  "keys.regenerate": "Regenerate the last reply",
   "keys.copyReply": "Copy the last reply",
   "keys.quote": "Quote the selected text",
   "message.sent": "You: %{text}",

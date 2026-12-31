@@ -1,4 +1,4 @@
-import { type ClipboardItem, computed, type InputRef, signal, Text, View, type ViewRef } from "nsh";
+import { type ClipboardItem, computed, effect, type InputRef, signal, Text, View, type ViewRef } from "nsh";
 import { TextView } from "nsh/base";
 import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, PressTarget, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
@@ -135,10 +135,18 @@ export type Edits = ReturnType<typeof createEdits>;
 
 /** The messages being edited in their place, by id, in all chats: they stay while another one is open. */
 export function createEdits() {
-  const edits = signal<Readonly<Record<string, { before: string; text: string }>>>({});
+  const edits = signal<Readonly<Record<string, { before: string; text: string; back?: () => void }>>>({});
+  const entered = signal<string | undefined>(undefined);
   return {
     text: (id: string) => edits()[id]?.text,
-    begin: (id: string, text: string) => edits.update((all) => ({ ...all, [id]: { before: text, text } })),
+    /** Goes on with what is written there already. `back` takes the focus if it is cancelled. */
+    begin: (id: string, text: string, back?: () => void) => {
+      edits.update((all) => ({ ...all, [id]: { ...(all[id] ?? { before: text, text }), back } }));
+      entered.set(id);
+    },
+    back: (id: string) => edits()[id]?.back,
+    /** The one whose field is to take the focus. Not by `autoFocus`: scrolled back into view, the field would take it again. */
+    entered,
     write: (id: string, text: string) => edits.update((all) => all[id] ? { ...all, [id]: { ...all[id], text } } : all),
     end: (id: string) => edits.update(({ [id]: _, ...others }) => others),
     /** Whether something is written that was not sent. */
@@ -149,17 +157,15 @@ export function createEdits() {
 export function SentMessage(props: { message: UserMessage; version: Version; found: (place: number) => Found | undefined; edits: Edits; actions: MessageActions }) {
   const text = () => textOf(props.message);
   const editing = () => props.edits.text(props.message.id) !== undefined;
-  let field: InputRef | undefined;
   let pencil: ViewRef | undefined;
   const edit = () => {
     if (isPhone) return props.actions.edit(props.message);
     props.edits.begin(props.message.id, text());
-    // Not by `autoFocus`: scrolled back into view, the field would take the focus again.
-    requestAnimationFrame(() => { field?.focus(); field?.setSelection(text().length); });
   };
   const cancel = () => {
+    const back = props.edits.back(props.message.id);
     props.edits.end(props.message.id);
-    requestAnimationFrame(() => pencil?.focus());
+    requestAnimationFrame(() => back ? back() : pencil?.focus());
   };
   return (
     <View class="items-end gap-1 py-2">
@@ -168,7 +174,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
           <Each of={attachmentsOf(props.message)} key={({ id }) => id}>{(item) => <AttachmentChip attachment={item()} />}</Each>
         </View>
       </If>
-      <If when={!editing()} else={<EditedMessage ref={(input) => { field = input; }} message={props.message} edits={props.edits} actions={props.actions} onCancel={cancel} />}>
+      <If when={!editing()} else={<EditedMessage message={props.message} edits={props.edits} actions={props.actions} onCancel={cancel} />}>
       <If when={text()}>
         <View class="max-w-[85%] gap-2 rounded-(--radius-bubble) bg-accent px-4 py-2.5">
           <Each of={passagesOf(text())}>
@@ -201,8 +207,14 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
 }
 
 /** The field in the place of a message. */
-function EditedMessage(props: { ref: (input: InputRef) => void; message: UserMessage; edits: Edits; actions: MessageActions; onCancel: () => void }) {
+function EditedMessage(props: { message: UserMessage; edits: Edits; actions: MessageActions; onCancel: () => void }) {
+  let field: InputRef | undefined;
   const text = () => props.edits.text(props.message.id) ?? "";
+  effect(() => {
+    if (props.edits.entered() !== props.message.id) return;
+    props.edits.entered.set(undefined);
+    requestAnimationFrame(() => { field?.focus(); field?.setSelection(text().length); });
+  });
   const unreadable = () => props.actions.unreadable(props.message);
   const canSend = () => !props.actions.busy() && props.actions.ready() && !unreadable() && Boolean(text().trim() || attachmentsOf(props.message).length);
   const send = () => {
@@ -213,7 +225,7 @@ function EditedMessage(props: { ref: (input: InputRef) => void; message: UserMes
   };
   return (
     <View class={`w-full gap-1 rounded-(--radius-composer) ${WRITING} p-1.5`}>
-      <MessageInput ref={props.ref} label={t("message.edit")} testID="edited" maxLines={12} value={text()} onChange={(value) => props.edits.write(props.message.id, value)} onSubmit={send} onEscape={props.onCancel} />
+      <MessageInput ref={field} label={t("message.edit")} testID="edited" maxLines={12} value={text()} onChange={(value) => props.edits.write(props.message.id, value)} onSubmit={send} onEscape={props.onCancel} />
       <If when={unreadable()}><Text role="alert" class="px-3 text-xs leading-4 text-destructive">{t("composer.textOnly")}</Text></If>
       <View class="flex-row justify-end gap-2">
         <Button label={t("common.cancel")} onPress={props.onCancel} />

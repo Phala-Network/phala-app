@@ -65,6 +65,8 @@ async function editMessage(page, from, to) {
   await page.getByRole("button", { name: "Edit message" }).first().click();
   const field = page.getByRole("textbox", { name: "Edit message" });
   await expect(field).toHaveValue(from);
+  // With the focus the caret goes to the end, a frame after the field opens. In the middle of `fill` it would undo the selection.
+  await expect(field).toBeFocused();
   await field.fill(to);
   await field.press("Enter");
 }

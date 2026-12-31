@@ -1,6 +1,6 @@
 // The device's copy of the chats: what is asked of the service, and when.
 import { expect, test } from "nsh/test";
-import { type ChatStorage, type ManyValues, memoryValues, type SharedValues, staged, unshared } from "../engine/storage";
+import { type ChatStorage, type ManyValues, memoryValues, roomy, type SharedValues, staged, unshared } from "../engine/storage";
 import { createChatEngine } from "../engine/engine";
 import { idleService } from "../engine/fake-service";
 import { recordsOf } from "../engine/stored";
@@ -17,7 +17,7 @@ const id = (n: number) => `01941a00-0000-7000-8000-${String(n).padStart(12, "0")
 const same = async (_key: Uint8Array, _place: unknown, content: Uint8Array) => content as Bytes;
 
 /** A service with so many chats of one message each, which gives 5 changes a page. */
-async function vaultWith(count: number) {
+async function vaultWith(count: number, copy = memoryValues()) {
   const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
   const changes = (await Promise.all(Array.from({ length: count }, async (_, n) => {
     const chat = id(n * 2);
@@ -42,7 +42,7 @@ async function vaultWith(count: number) {
       return { cursor: until, more: until < changes.length, chats: page.flatMap((change) => change.chats), records } as T;
     },
   };
-  const chats = vaultChats({ service, key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy: memoryValues() });
+  const chats = vaultChats({ service, key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy });
   return { chats, asked };
 }
 
@@ -59,6 +59,42 @@ test("many chats are read with the pages of all changes, not with a request for 
   expect([asked.length, asked.at(-1)]).toEqual([13, `/v1/changes?after=30&chat=${ids[3]}`]);
   expect((await chats.records(ids)).length).toBe(20);
   expect(asked.length).toBe(14);
+});
+
+test("what is damaged in the copy is read from the service again, and nothing else is", async () => {
+  const copy = memoryValues();
+  const { chats, asked } = await vaultWith(3, copy);
+  const texts = async () => [(await chats.heads()).map(({ data }) => data), (await chats.records([id(0)])).map(({ data }) => data).sort()];
+  const all = await texts();
+  await copy.setItem(`record/${id(0)}/${id(0)}`, "1 ?");
+  await copy.setItem(`record/${id(2)}/${id(2)}`, "1 ?");
+  await copy.setItem(`record/${id(0)}/${id(1)}`, "1 ?");
+  asked.length = 0;
+  expect(await texts()).toEqual(all);
+  expect(asked.filter((path) => path.includes("after=0"))).toEqual([id(0), id(2)].map((chat) => `/v1/changes?after=0&chat=${chat}`));
+
+  // Where not even the form is right, all is read again but what the user did here.
+  await copy.setItem(`chat/${id(2)}`, "{");
+  await copy.setItem(`waiting/${id(4)}`, JSON.stringify({ to: "remove", at: 1 }));
+  expect((await chats.heads()).map(({ chat }) => chat)).toEqual([id(0), id(2)]);
+});
+
+test("without room on the device all goes on in memory, and what was there stays as it was", async () => {
+  const values = memoryValues();
+  let full = false;
+  const told: string[] = [];
+  const copy = roomy(unshared({ ...values, write: async (changes) => { if (full) throw new DOMException("No room.", "QuotaExceededError"); await values.write(changes); } }), () => told.push("full"));
+  await copy.write([["a", "1"], ["b", "1"]]);
+  full = true;
+  expect(await copy.together(async (now) => { await now.setItem("a", "2"); await now.removeItem("b"); return now.keys(); })).toEqual(["a"]);
+  await copy.setItem("c", "3");
+  expect([await copy.getItem("a"), await copy.getItem("b"), await copy.entriesOf("")]).toEqual(["2", null, [["a", "2"], ["c", "3"]]]);
+  full = false;
+  await copy.setItem("d", "4");
+  expect([await values.entriesOf(""), told]).toEqual([[["a", "1"], ["b", "1"]], ["full"]]);
+  // Any other failure is told to whoever asked.
+  await expect(copy.together(() => Promise.reject(new Error("Lost.")))).rejects.toThrow("Lost.");
+  expect(await copy.getItem("d")).toBe("4");
 });
 
 test("a copy that is too old is read again whole, and the service is told so on every further page", async () => {

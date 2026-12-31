@@ -53,6 +53,8 @@ const cursorAt = (chat = "") => `cursor/${chat}`;
 export const hasList = async (copy: ManyValues): Promise<boolean> => (await copy.getItems([cursorAt(), cursorAt(ALL)])).some((cursor) => cursor !== null);
 /** How many deletions are sent at the same time. */
 const DELIVERIES = 4;
+/** How many chats of the list are read again when they do not open. With more of them the copy is not what is wrong. */
+const MENDS = 20;
 /** How many dates the service takes at once. */
 const DATES = 1000;
 
@@ -117,7 +119,18 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   const recordAt = (chat: string, id = "") => `record/${chat}/${id}`;
   const blobAt = (chat: string, id = "") => `blob/${chat}/${id}`;
   /** Does it in one transaction, with one way there for all that it writes. */
-  const step = <T>(work: (now: ManyValues) => Promise<T>): Promise<T> => copy.together((now) => staged(now, work));
+  const step = async <T>(work: (now: ManyValues) => Promise<T>): Promise<T> => {
+    const once = () => copy.together((now) => staged(now, work));
+    try {
+      return await once();
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      // Something in the copy is damaged. The service has all of it, and is asked again.
+      keys.clear();
+      await copy.together((now) => staged(now, (all) => empty(undefined, all)));
+      return once();
+    }
+  };
   /** The chats that this tab changed in the copy since it last told of changes. */
   let touched = new Set<string>();
   /** How far the list was read when this tab told of all of it, or read on itself. Nothing if another tab did meanwhile. */
@@ -204,9 +217,9 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     const own = [cursorAt(chat), cursorAt(ALL)];
     const turn = (key: string) => own.includes(key) ? 2 : key.startsWith(cursorAt()) ? 0 : 1;
     for (const key of (await from.keys()).sort((one, other) => turn(one) - turn(other))) {
-      if (!key.startsWith(WAITING)) await from.removeItem(key);
       // Nobody will tell of what was deleted before.
-      else if ((await waitingOf(from, key.slice(WAITING.length)))?.done) await from.removeItem(key);
+      const waits = key.startsWith(WAITING) && await waitingOf(from, key.slice(WAITING.length)).then((note) => note && !note.done, () => false);
+      if (!waits) await from.removeItem(key);
     }
   };
 
@@ -340,6 +353,44 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     const key = await knownKey(chat, about).catch(() => knownKey(chat));
     if (!key) throw new Error("The chat has no key.");
     return { chat, id, revision, data: fromUtf8(await cipher.openRecord(key, place(chat, id, revision), fromBase64(ciphertext))) };
+  };
+  /** Chats whose copy was damaged and is read again. Once: what the service has may be no better. */
+  const mended = new Map<string, Promise<void>>();
+  const mend = (chat: string): Promise<void> => {
+    const known = mended.get(chat);
+    if (known) return known;
+    const mending = (async () => {
+      const pages: Changes[] = [];
+      do {
+        const after = pages.at(-1)?.cursor ?? 0;
+        pages.push(await ask<Changes>({ method: "GET", path: `${changesAfter(after, chat)}${after ? "&whole=true" : ""}`, once: after > 0 }));
+      } while (pages.at(-1)!.more);
+      await step(async (now) => {
+        const here = await keptChat(chat, now);
+        if (!here) return;
+        for (const { chats, records } of pages) {
+          for (const { deleted, ...about } of chats) if (!deleted && (about.seq ?? 0) >= (here.seq ?? 0)) await keepChat(about, now);
+          for (const { id, revision, ciphertext } of records) {
+            // One that this device wrote meanwhile stays.
+            const here = await kept(chat, id, now);
+            if (ciphertext && !(here && here.revision > revision!)) await now.setItem(recordAt(chat, id), `${revision} ${ciphertext}`);
+          }
+        }
+      });
+      keys.delete(chat);
+    })();
+    mended.set(chat, mending);
+    mending.catch(() => mended.delete(chat));
+    return mending;
+  };
+  /** As `open`, for what the copy has. If it is damaged there, it is read from the service again. */
+  const openKept = async (chat: string, id: string, record: { revision: number; ciphertext: string }, about?: Partial<WrappedKey>): Promise<ChatRecord> => {
+    try {
+      return await open(chat, id, record, about);
+    } catch (error) {
+      await mend(chat).catch(() => { throw error; });
+      return open(chat, id, await kept(chat, id) ?? record);
+    }
   };
   const seal = async (key: Bytes, { chat, id, revision, data }: ChatRecord) =>
     ({ revision, ciphertext: toBase64(await cipher.sealRecord(key, place(chat, id, revision), utf8(data))) });
@@ -507,7 +558,16 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       if (first && !told) told = new Map(found.map((one) => [one.chat, stateOf(one)]));
       // Somebody else asked at the same moment, and what is told from now on follows on theirs.
       else if (first) covered = undefined;
-      return (await Promise.all(found.map(headOf))).filter((head) => head !== undefined);
+      const read = await Promise.all(found.map(headOf));
+      const damaged = here ? [] : read.flatMap((head, at) => head && !head.data ? at : []);
+      if (damaged.length <= MENDS) {
+        await Promise.all(damaged.map(async (at) => {
+          const { chat, about, record } = found[at]!;
+          const { data } = await openKept(chat, chat, record!, about).catch(() => ({ data: "" }));
+          read[at] = { ...read[at]!, data };
+        }));
+      }
+      return read.filter((head) => head !== undefined);
     },
     async changes() {
       void deliverAll().catch(() => {});
@@ -536,14 +596,14 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       return Promise.all(found.records.flatMap(([key, value]) => {
         const [, chat, id] = key.split("/") as [string, string, string];
         const record = recordIn(value)!;
-        return record.revision > known(id) ? [open(chat, id, record, abouts.get(chat))] : [];
+        return record.revision > known(id) ? [(here ? open : openKept)(chat, id, record, abouts.get(chat))] : [];
       }));
     },
     readTo,
     async record(chat, id) {
       await sync(chat);
       const record = await look(chat, (now) => kept(chat, id, now));
-      return record && open(chat, id, record);
+      return record && openKept(chat, id, record);
     },
     async write(record) {
       const { chat, id } = record;
@@ -558,19 +618,20 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     async readBlob(chat, id) {
       const key = await knownKey(chat);
       if (!key) return undefined;
+      const openBlob = async (sealed: Bytes) => fromUtf8(await cipher.openBlob(key, { vault, chat, blob: id }, sealed));
       const here = await copy.getItem(blobAt(chat, id));
+      // One that is damaged here is read again.
+      const whole = here === null ? undefined : await (async () => openBlob(fromBase64(here)))().catch(() => undefined);
+      if (whole !== undefined) return whole;
       let sealed: Bytes;
-      if (here !== null) sealed = fromBase64(here);
-      else {
-        try {
-          sealed = await readAll((await service.open({ method: "GET", path: `/v1/chats/${chat}/blobs/${id}`, binary: true })).body);
-        } catch (error) {
-          if (refusedWith(error, "notFound")) return undefined;
-          throw error;
-        }
-        await copy.setItem(blobAt(chat, id), toBase64(sealed));
+      try {
+        sealed = await readAll((await service.open({ method: "GET", path: `/v1/chats/${chat}/blobs/${id}`, binary: true })).body);
+      } catch (error) {
+        if (refusedWith(error, "notFound")) return undefined;
+        throw error;
       }
-      return fromUtf8(await cipher.openBlob(key, { vault, chat, blob: id }, sealed));
+      await copy.setItem(blobAt(chat, id), toBase64(sealed));
+      return openBlob(sealed);
     },
     async writeBlob(chat, id, data) {
       const sealed = await cipher.sealBlob(await keyFor(chat), { vault, chat, blob: id }, utf8(data));

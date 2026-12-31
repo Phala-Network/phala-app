@@ -104,9 +104,10 @@ async fn a_compaction_is_refused_unless_it_is_whole_and_known(pool: PgPool) {
     let answered = Answered::new(&device).await;
     let (_, _, start) = answered.compaction("quick");
     let calls = replies(&upstream);
-    let changes: [(&str, Value); 6] = [
+    let changes: [(&str, Value); 7] = [
         ("/kind", json!("later")),
         ("/title", json!(true)),
+        ("/reasoning", json!({ "effort": "high" })),
         ("/parts", json!([])),
         ("/store/read_to", Value::Null),
         ("/store/reply/append", json!(true)),

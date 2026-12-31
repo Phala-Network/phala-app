@@ -33,6 +33,7 @@ pub enum ErrorKind {
     Resync,
     ContextTooLong,
     ModelUnavailable,
+    ReasoningUnsupported,
     Verification,
     Timeout,
     Service,
@@ -58,6 +59,7 @@ impl ErrorKind {
             Self::Resync => "Read all changes again.",
             Self::ContextTooLong => "The conversation is too long for this model.",
             Self::ModelUnavailable => "This model is not available.",
+            Self::ReasoningUnsupported => "This model does not offer this thinking setting.",
             Self::Verification => "The model's hardware could not be verified.",
             Self::Timeout => "The reply took too long.",
             Self::Service => "The service could not answer.",
@@ -69,9 +71,10 @@ impl ErrorKind {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::AccountUnsupported | Self::Forbidden | Self::Locked => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
-            Self::InvalidRequest | Self::ContextTooLong | Self::ModelUnavailable => {
-                StatusCode::BAD_REQUEST
-            }
+            Self::InvalidRequest
+            | Self::ContextTooLong
+            | Self::ModelUnavailable
+            | Self::ReasoningUnsupported => StatusCode::BAD_REQUEST,
             Self::Conflict | Self::Binned | Self::Busy => StatusCode::CONFLICT,
             Self::TooLarge | Self::StorageFull => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Quota => StatusCode::PAYMENT_REQUIRED,

@@ -223,7 +223,10 @@ async fn only_a_model_that_the_gateway_holds_to_its_list_gets_a_prompt(pool: PgP
     let (upstream, _home, device) = setup(&pool).await;
     let models = device.get("/v1/models").await.json().await;
     let entry = |id: &str| json!({ "id": id, "context_length": 1000 });
-    assert_eq!(models["data"], json!([entry("Quick"), entry("slow")]));
+    let models = models["data"].as_array().unwrap();
+    assert_eq!(models[..2], [entry("Quick"), entry("slow")]);
+    let is_named = |id| models.iter().any(|model| model["id"] == id);
+    assert!(!is_named("optional") && !is_named("unlisted"));
     for model in ["unlisted", "optional"] {
         let (run, status, _) = start(&device, model).await;
         assert_eq!(status, 201);

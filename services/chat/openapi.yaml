@@ -325,6 +325,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  reasoning: {type: object, description: "A run takes `RunStart.reasoning`. It has no members yet."}
                   search:
                     type: object
                     description: Web search in a run (`RunStart.search`).
@@ -734,7 +735,8 @@ paths:
         has 4 runs on this instance; `rateLimit` for more than 20 starts
         in a minute; `tooLarge` when the reply it continues leaves less than 64 KiB of
         its record, `parts` is over 1 MiB, or there are more than 32 `records`; `invalidRequest` when a message is no
-        object with a `role`, or JSON is nested more than 64 levels deep.
+        object with a `role`, or JSON is nested more than 64 levels deep;
+        `reasoningUnsupported` when the model does not offer the `reasoning` asked for.
 
         A reply that fills its record ends with `finish` and `truncated`.
 
@@ -787,6 +789,18 @@ paths:
           `GET /v1/models`. For others the client does not offer search. `compaction`
           with `search` is `invalidRequest`, and so is `search` when
           `GET /v1/features` has none.
+
+        **Thinking.** `reasoning` says how long the model thinks, for this run: every
+        call it makes for the reply has it, also after a search, and the call for a
+        title does not. `GET /v1/models` says what a model offers.
+
+        - With a list `reasoning.supported_efforts`, `effort` is one of its values.
+          `none` is no thinking, and is refused if `reasoning.mandatory` is true.
+        - Without a list, and with `reasoning.mandatory` false, `enabled` turns
+          thinking on or off.
+        - Anything else is `reasoningUnsupported`: a choice is never changed or
+          ignored. Without `reasoning` the model's default applies. `compaction` with
+          `reasoning` is `invalidRequest`.
 
         When to ask for a compaction: after a reply whose last call's `usage` (input and output,
         the last of `responses`) is over three quarters of the model's `context_length`, for all but the last two questions
@@ -1063,6 +1077,11 @@ components:
           items: {type: object, required: [role], properties: {role: {type: string}}}
         title: {type: boolean, default: false, description: Also write a title into the reply record.}
         search: {type: boolean, default: false, description: "The model may search the web in this run. Only ever set because the user turned it on, for this message or this chat (`StoredSummary.search`)."}
+        reasoning:
+          description: "How long the model thinks, by the user's choice. Absent: the model's default. Only sent if `GET /v1/features` has `reasoning`."
+          oneOf:
+            - {type: object, required: [effort], additionalProperties: false, properties: {effort: {type: string, description: "One of the model's `reasoning.supported_efforts`."}}}
+            - {type: object, required: [enabled], additionalProperties: false, properties: {enabled: {type: boolean}}}
         parts:
           type: array
           description: "Temporary chats only, ignored otherwise: the reply so far, when this run continues it. At most 1 MiB."
@@ -1522,6 +1541,7 @@ components:
         - resync
         - contextTooLong
         - modelUnavailable
+        - reasoningUnsupported
         - verification
         - timeout
         - service

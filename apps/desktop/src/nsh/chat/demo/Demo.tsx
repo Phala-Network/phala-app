@@ -2,13 +2,14 @@
 import { signal, Storage, Text, View } from "nsh";
 import { Icon, icons, Menu, MenuItem, MenuSeparator, MenuText, toneColor } from "../../ui";
 import { notify } from "../../ui/Notifications";
+import { followAddress } from "../address";
 import { type Account, type AccountStore, createAccountStore } from "../account-store";
 import { SignInPage } from "../Account";
 import { ChatPage } from "../ChatPage";
 import { t } from "../i18n";
 import type { AppearanceSetting } from "../SettingsSheet";
 import { type ChatHost, createChatStore } from "../store";
-import { lastSelected, rememberSelected } from "../tab";
+import { askedChat, lastSelected, rememberSelected } from "../tab";
 import { VaultPage } from "../VaultPage";
 import { clearDemo, type DemoState, GONE, mockAccounts, MODELS, sampleShares, sampleStorage } from "./mock";
 import { sampleService, wait } from "./runs";
@@ -73,6 +74,7 @@ function Chat(props: {
     state: () => props.state, storage: Storage, chats: storage,
     models: () => MODELS.filter(({ id }) => props.state !== "modelGone" || id !== GONE),
   });
+  const asked = askedChat();
   const store = createChatStore({
     account: props.account.id,
     device: Storage,
@@ -86,6 +88,7 @@ function Chat(props: {
     host: props.host,
   });
   rememberSelected(store);
+  if (!props.active) followAddress(store, asked);
   const vault = sampleVault({ vault: props.account.id, transport, storage });
   const open = () => {
     const state = vault.state();

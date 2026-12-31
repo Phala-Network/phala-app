@@ -1,6 +1,7 @@
 import { safeAreaInsets, Text, View, type JSX } from "nsh";
 import { Menu as BaseMenu, MenuItem as BaseItem, MenuSeparator as BaseSeparator } from "nsh/base";
 import { toneColor } from "./Display";
+import { HistoryStep } from "./HistoryStep";
 import { Icon } from "./Icon";
 import { icons, type IconSource } from "./icons";
 
@@ -22,6 +23,7 @@ export function Menu(props: {
       popupClass="max-h-[80%] min-w-52 max-w-full gap-0.5 rounded-(--radius-popup) border border-border bg-popover p-1 shadow-lg"
       backdropClass="bg-neutral-950/40"
     >
+      <HistoryStep />
       {props.children}
       {/* The sheet reaches the screen's edge; its last item stays above the home indicator. */}
       <If when={insets().bottom}>{(height) => <View style={{ height: height() }} />}</If>

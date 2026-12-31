@@ -82,6 +82,7 @@
   "page.leaveTemporary": "Leave the temporary chat",
   "page.drop": "Drop images, documents or code files here",
   "page.unread": "This chat could not be read. It may be damaged, or saved by another version of this app.",
+  "page.notHere": "This chat is not in this account.",
   "page.welcome": "What can I help with?",
   "page.welcomeAbout": "Your messages are encrypted on this device before they are sent.",
   "page.temporaryAbout": "This chat is never saved. It is gone as soon as you leave it.",

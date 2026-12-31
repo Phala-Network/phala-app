@@ -246,7 +246,7 @@ export function createChatStore(options: ChatStoreOptions) {
     askWindow: options.host?.askWindow,
     /** Keeps the chats up to date while the window of the view that calls this can be seen, as the chat's page does for its own. */
     watch,
-    engine, connect, online, expired, models, model, selected, messages, selectedModel,
+    engine, loaded, connect, online, expired, models, model, selected, messages, selectedModel,
     conversations: computed(() => state().conversations.filter(({ temporary, binnedUntil, messages: { length }, body }) => !temporary && !binnedUntil && (body || length))),
     /** The archived chats, the newest first. */
     archived: computed(() => state().conversations.filter(({ archived, binnedUntil }) => archived && !binnedUntil).sort((a, b) => b.updatedAt - a.updatedAt)),

@@ -4,6 +4,7 @@
 import { View, type JSX } from "nsh";
 import { ContextMenu, MenuButton, type MenuButtonItem } from "nsh/base";
 import { isAvailable as isDesktopApp, Menu as DesktopMenu, type MenuItem as DesktopItem } from "nsh/desktop";
+import { HistoryStep } from "./HistoryStep";
 import type { IconSource } from "./icons";
 import { Menu, MenuItem, MenuSeparator, MenuText } from "./Menu";
 import { isMobileApp } from "./platform";
@@ -97,6 +98,7 @@ export function ActionArea(props: { sections: Sections; children: JSX.Element })
   return (
     <ContextMenu items={systemItems(props.sections)} onSelect={({ id }) => choose(props.sections, id)} trigger={props.children}
       popupClass="min-w-52 gap-0.5 rounded-(--radius-popup) border border-border bg-popover p-1 shadow-lg" backdropClass="bg-neutral-950/40">
+      <HistoryStep />
       <Items sections={props.sections} />
     </ContextMenu>
   );

@@ -464,7 +464,7 @@
   "queue.added": "Added to the queue.",
   "queue.next": "Sent one by one after this reply",
   "queue.due": "Sent as soon as the service can be reached",
-  "queue.proving": "Sent once the check of the secure hardware passes",
+  "queue.proving": "Waiting for the encryption check",
   "queue.left": "Not sent yet. Your message waits in a new chat.",
   "queue.unverified": "Not verified, so these messages were not sent.",
   "queue.images": "This model reads text only. Choose another model or remove the message with the image.",

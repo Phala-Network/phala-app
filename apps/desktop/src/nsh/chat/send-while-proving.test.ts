@@ -49,7 +49,7 @@ test("a message sent during the proof waits here with its picture, and goes once
   const { store, asked, turns, proofs, lists, waiting, shown, send, write } = await setup();
   store.engine.setSearch(true);
   store.unsent.writeDraft((draft) => ({ ...draft, text: "Later" }));
-  expect(send("What is this?", [image])).toBe("queued");
+  expect(send("What is this?", [image])).toBe("proving");
   write("Typed since");
   await settle();
   expect([waiting(), store.unsent.hold(), store.unsent.draft().text]).toEqual([["What is this?"], undefined, "Typed since"]);

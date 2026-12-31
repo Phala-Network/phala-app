@@ -252,7 +252,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const proving = () => online() && !selected().binnedUntil && (state().channel.state === "verifying" || (open() && !models().length && listings() > 0));
   const unreadableIn = (chat: Conversation, attachments: readonly Attachment[]) => attachments.some(({ type }) => type === "image") && modelIn(chat)?.acceptsImages === false;
 
-  const sendDraft = (id = selected().id): "sent" | "queued" | "waits" | undefined => {
+  const sendDraft = (id = selected().id): "sent" | "queued" | "proving" | "waits" | undefined => {
     const chat = conversationOf(id);
     if (!chat || chat.binnedUntil || unreadableIn(chat, unsent.draft(id).attachments)) return undefined;
     const queues = unsent.writing(id);
@@ -263,7 +263,7 @@ export function createChatStore(options: ChatStoreOptions) {
       return "waits";
     }
     if (queues) return unsent.enqueueDraft(modelOf(chat), id) ? "queued" : undefined;
-    if (waits) return unsent.sendWhenProven(id) ? "queued" : undefined;
+    if (waits) return unsent.sendWhenProven(id) ? "proving" : undefined;
     return unsent.sendDraft(modelOf(chat), id) ? "sent" : undefined;
   };
   effect(() => {

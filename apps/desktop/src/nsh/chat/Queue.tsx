@@ -1,8 +1,11 @@
-import { announce, Scroll, Text, View } from "nsh";
+import { announce, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { type ActionSection, ActionMenu, Button, Icon, icons, LIT_QUIET } from "../ui";
 import type { Queued } from "./engine/drafts";
 import { t } from "./i18n";
 import type { ChatStore } from "./store";
+
+/** The proof is often there sooner, in milliseconds. Then the queue would only flash. */
+const SOON = 500;
 
 /** The messages that wait for the reply before them or for the proof of the connection, above the message field. */
 export function Queue(props: { store: ChatStore }) {
@@ -11,8 +14,15 @@ export function Queue(props: { store: ChatStore }) {
     const hold = unsent.hold();
     return hold ? t(`queue.${hold}`) : unsent.writing() ? t("queue.next") : t(props.store.proving() ? "queue.proving" : "queue.due");
   };
+  const shown = signal(false);
+  effect(() => {
+    if (!unsent.queue().length) return untracked(() => shown.set(false));
+    if (unsent.hold() || unsent.writing() || !props.store.proving()) return untracked(() => shown.set(true));
+    const timer = setTimeout(() => shown.set(true), SOON);
+    return () => clearTimeout(timer);
+  });
   return (
-    <If when={unsent.queue().length}>
+    <If when={shown() && unsent.queue().length}>
       <View role="group" accessibilityLabel={t("queue.title")} class="rounded-(--radius-composer) border border-border bg-card py-1.5">
         <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1 py-1 pl-4 pr-2">
           <Text role="status" class="min-w-0 flex-1 basis-40 text-xs leading-4" classList={{ "text-warning": Boolean(unsent.hold()), "text-muted-foreground": !unsent.hold() }}>{about()}</Text>

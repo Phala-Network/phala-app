@@ -464,7 +464,7 @@
   "queue.added": "已加入队列。",
   "queue.next": "这条回复结束后逐条发送",
   "queue.due": "能连接到服务后立即发送",
-  "queue.proving": "安全硬件通过检查后发送",
+  "queue.proving": "正在等待加密检查",
   "queue.left": "尚未发送。你的消息在新聊天中等待。",
   "queue.unverified": "未通过验证，这些消息没有发送。",
   "queue.images": "这个模型只能读取文字。请选择其他模型，或移除带图片的消息。",

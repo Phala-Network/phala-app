@@ -1985,7 +1985,7 @@ test("a message sent while the hardware is checked waits on the device, also ove
 
   await page.goto("/");
   await send(page, "Early words");
-  await expect(queue.getByText("Sent once the check of the secure hardware passes")).toBeVisible();
+  await expect(queue.getByText("Waiting for the encryption check")).toBeVisible();
   await expect(queue.getByText("Early words")).toBeVisible();
   await expect(composer(page)).toHaveValue("");
   await expect.poll(() => held.length).toBeGreaterThan(0);

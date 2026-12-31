@@ -1,7 +1,7 @@
 import { announce, cleanup, computed, fontScale, type JSX, Scroll, type Signal, signal, Text, View, type ViewRef, windowSize } from "nsh";
 import { Command, HoverCard, Popover } from "nsh/base";
 import { formatCompact, shortCurrency } from "../../shared/lib/intl";
-import { CONTROL_TEXT, Hint, Icon, IconButton, icons, isLow, isPhone, Layer, ModelMark, popup, Segmented, SheetFrame, Switch, TEE, TeeMark } from "../ui";
+import { CONTROL_TEXT, Hint, Icon, IconButton, icons, isLow, isPhone, Layer, ModelMark, popup, Segmented, SheetFrame, SheetHead, Switch, TEE, TeeMark } from "../ui";
 import { t } from "./i18n";
 import type { ChatModel } from "./engine/types";
 import { asksForVariant, type ListedModel, listModels, modelName, plainName, remarksOn, rowOf } from "./models";
@@ -174,6 +174,7 @@ export function ModelList(props: {
   const stacked = () => Math.min(windowSize().width, 352) / fontScale() < 240;
   return (
     <Scroll class="min-h-0 shrink" classList={{ grow: low() && !props.room }} keyboardShouldPersistTaps="handled" contentStyle={{ maxHeight: most() }}>
+    <SheetHead />
     <View class="min-h-0 shrink" onTouchStart={() => { rests = false; about.set(undefined); }} onMouseMove={({ pointerType }) => { rests = pointerType !== "touch"; }}>
       <Command
         ref={(list) => { const id = current(); if (id) list.highlight(id); }}

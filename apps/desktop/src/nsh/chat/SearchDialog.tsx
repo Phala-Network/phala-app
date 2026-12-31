@@ -97,7 +97,7 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
         searchClass="h-12 min-w-0 flex-1 text-sm pointer-coarse:text-base text-foreground placeholder:text-muted-foreground"
         listClass="p-2"
         // The field and the room around the dialog stay, and the line below the list, which grows with the text.
-        listStyle={{ maxHeight: Math.min(384, isLow() ? heightLeft() - 72 - (footer() ? 22 + 16 * fontScale() : 0) : windowSize().height * 0.88 - 144) }}
+        listStyle={{ maxHeight: Math.min(384, isLow() ? Math.max(56, heightLeft() - 72 - (footer() ? 22 + 16 * fontScale() : 0)) : windowSize().height * 0.88 - 144) }}
         groupClass="px-3 py-1.5 text-xs font-medium text-muted-foreground"
         itemClass="min-h-10 pointer-coarse:min-h-(--touch) justify-center rounded-(--radius-item) px-3 py-2 hover:bg-popover-accent focus:bg-popover-accent active:bg-accent-active"
         renderItem={(entry) => {

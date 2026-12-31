@@ -42,6 +42,8 @@ function keepFieldInView() {
   let touched = false;
   /** Something changed while a finger was moving the page. */
   let waits = false;
+  /** Where the page stands after this moved it. */
+  let left = 0;
   const settle = () => {
     clearTimeout(settled);
     settled = setTimeout(() => {
@@ -51,10 +53,15 @@ function keepFieldInView() {
       if (touched || innerHeight - view.height < 2 || view.scale > 1.01 || !field?.matches("input, textarea, [contenteditable]")) return;
       if (view.offsetTop) document.getElementById("app").scrollIntoView();
       // The app hears of it first, and has the new room a frame later.
-      requestAnimationFrame(() => requestAnimationFrame(() => field.scrollIntoView({ block: "nearest" })));
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        field.scrollIntoView({ block: "nearest" });
+        left = view.offsetTop;
+      }));
     }, 150);
   };
   view.addEventListener("resize", settle);
+  // Chrome moves the page up to half a second after the keyboard has come.
+  view.addEventListener("scroll", () => { if (view.offsetTop && view.offsetTop !== left) settle(); });
   document.addEventListener("focusin", settle);
   // The end of a touch is not told of a button that went away with the press, but `pointerup` is.
   for (const type of ["touchstart", "touchend", "touchcancel", "pointerup"]) {

@@ -357,7 +357,7 @@ test("a reply flows in, is followed evenly, and is there at once when it is open
     const look = () => {
       const list = document.querySelector('[data-testid="transcript"]');
       const { text, top } = window.seen.at(-1) ?? {};
-      if (list && (list.textContent !== text || list.scrollTop !== top)) window.seen.push({ text: list.textContent, top: list.scrollTop });
+      if (list && (list.textContent !== text || list.scrollTop !== top)) window.seen.push({ text: list.textContent, top: list.scrollTop, height: list.scrollHeight });
       requestAnimationFrame(look);
     };
     look();
@@ -369,7 +369,8 @@ test("a reply flows in, is followed evenly, and is there at once when it is open
   const seen = await page.evaluate(() => window.seen);
   const steps = (values) => values.slice(1).map((value, index) => value - values[index]).filter((step) => step > 0);
   expect(new Set(seen.map(({ text }) => text)).size).toBeGreaterThan(90);
-  expect(steps(seen.map(({ top }) => top)).length).toBeGreaterThan(60);
+  // More steps than new lines, however few frames a busy machine draws.
+  expect(steps(seen.map(({ top }) => top)).length).toBeGreaterThan(steps(seen.map(({ height }) => height)).length);
   // Half an emoji, or one without its skin tone.
   expect(seen.filter(({ text }) => /[\ud800-\udbff](?![\udc00-\udfff])|👩(?!🏽‍✈️)/.test(text))).toEqual([]);
 

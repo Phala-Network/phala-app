@@ -124,6 +124,9 @@ jobs:
       - name: Test the phone module
         if: ${{ !cancelled() }}
         run: node ext/phone-host/probe/drive.mjs ios "$(echo "$RUNNER_TEMP"/probe/*.app)" "$RUNNER_TEMP/mock-service" "$SHOTS"
+      - name: Keep the reports of crashes with the pictures
+        if: ${{ failure() }}
+        run: find ~/Library/Logs/DiagnosticReports -name 'Phala*.ips' -exec cp {} "$SHOTS" \;
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with: { name: iphone-pictures, path: shots, if-no-files-found: ignore }

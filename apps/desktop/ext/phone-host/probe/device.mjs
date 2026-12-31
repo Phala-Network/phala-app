@@ -56,12 +56,11 @@ function android(app) {
       shell("input keyevent KEYCODE_ENTER");
     },
     async refuse() {
-      const asking = focus();
-      // The first may close only the keyboard. Whatever comes after this screen stays.
+      await until(() => focus().includes("BiometricPrompt"), "the phone does not ask");
+      // The first may close only the keyboard. One too many would leave the app.
       await until(async () => {
         shell("input keyevent KEYCODE_BACK");
-        await sleep(1000);
-        return focus() !== asking;
+        return until(() => !focus().includes("BiometricPrompt"), "", 5).catch(() => false);
       }, "the lock's screen stays");
     },
     /** Shows the notifications that came. */

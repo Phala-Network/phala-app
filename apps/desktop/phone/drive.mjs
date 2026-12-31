@@ -176,12 +176,14 @@ await test("what a reply made opens over the chat", async () => {
     else phone.back();
     await until(() => !find("Source"), "the preview stays open");
   }
-  // Its page is in the reply above.
+  // Its page is in the reply above. An iPhone also tells of what is out of sight.
   const { width, height } = phone.nodes()[0];
-  for (let turn = 0; turn < 6 && !find("Open Tip calculator"); turn++) {
+  await until(async () => {
+    const card = find("Open Tip calculator");
+    if (card && card.y > height * 0.2 && card.y < height * 0.75) return true;
     phone.drag(width / 2, height * 0.35, height * 0.75);
     await sleep(1000);
-  }
+  }, "no page in sight", 90);
   await press("Open Tip calculator");
   await see("This page has scripts. They stay off here, so parts of it may not work.");
   await sleep(3000);
@@ -383,7 +385,7 @@ await test("the app locks, and shows nothing of the chats until it is opened", a
   await press("After 1 min away");
   await sleep(3000);
   await phone.authenticate();
-  await sleep(2000);
+  await until(() => find("After 1 min away") && !find("Off"), "the lock is not on", 60);
   phone.background();
   await sleep(1500);
   phone.appSwitcher();

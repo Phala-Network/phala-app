@@ -36,4 +36,6 @@ jobs:
       - name: Audit the Native Shell host with the desktop advisory policy
         if: matrix.directory == 'apps/desktop'
         working-directory: apps/desktop
-        run: cargo audit --file ext/pap-host/Cargo.lock --deny warnings
+        run: |
+          cargo audit --file ext/pap-host/Cargo.lock --deny warnings
+          cargo audit --file packaging/nsh/Cargo.lock --deny warnings

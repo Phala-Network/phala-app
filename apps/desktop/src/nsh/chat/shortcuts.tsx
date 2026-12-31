@@ -13,6 +13,7 @@ export interface Commands {
   copyReply: () => void;
   focusMessage: () => void;
   shortcuts: () => void;
+  sidebar: () => void;
   /** Absent where the app around the chat has settings of its own. */
   settings?: () => void;
 }
@@ -21,7 +22,7 @@ export interface Commands {
 export const QUOTE_KEYS = "mod+shift+9";
 
 const KEYS = {
-  search: "mod+k", find: "mod+f", create: "mod+shift+o", copyReply: "mod+shift+c", focusMessage: "shift+escape", settings: "mod+,", shortcuts: "mod+/",
+  search: "mod+k", find: "mod+f", create: "mod+shift+o", copyReply: "mod+shift+c", focusMessage: "shift+escape", settings: "mod+,", shortcuts: "mod+/", sidebar: "mod+shift+s",
 } as const satisfies Record<keyof Commands, string>;
 
 /** In the order of the menu. */
@@ -42,15 +43,18 @@ export function chatMenu(show: () => void): MenuItem {
   return { label: t("menu.title"), submenu: [item(create), item(search), item(find), { type: "separator" }, ...others.map(item)] };
 }
 
+/** What the sidebar offers works wherever it shows. */
+const EVERYWHERE: readonly (keyof Commands)[] = ["create", "search", "sidebar"];
+
 /** Binds them while `active` says so: a page that is hidden must not take keys from the one shown. */
 export function bindShortcuts(commands: Commands, active: () => boolean) {
   effect(() => untracked(() => commandsNow.set(commands)));
   cleanup(() => { if (untracked(commandsNow) === commands) commandsNow.set(undefined); });
   effect(() => {
-    if (!active()) return;
+    const shown = active();
     for (const name of Object.keys(KEYS) as (keyof Commands)[]) {
       const run = commands[name];
-      if (run && !(menuShown() && (IN_MENU as readonly string[]).includes(name))) keymap.bind(KEYS[name], run, { when: "always" });
+      if (run && (shown || EVERYWHERE.includes(name)) && !(menuShown() && (IN_MENU as readonly string[]).includes(name))) keymap.bind(KEYS[name], run, { when: "always" });
     }
   });
 }
@@ -69,6 +73,7 @@ const ROWS: readonly { keys: string; text: TextKey }[] = [
   { keys: KEYS.create, text: "page.newChat" },
   { keys: KEYS.search, text: "list.search" },
   { keys: KEYS.find, text: "find.title" },
+  { keys: KEYS.sidebar, text: "keys.sidebar" },
   { keys: KEYS.settings, text: "common.settings" },
   { keys: KEYS.shortcuts, text: "keys.title" },
 ];

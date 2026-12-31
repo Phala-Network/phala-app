@@ -28,6 +28,13 @@ async function open(page) {
   await expect(page.getByRole("button", { name: "Encrypted. About this conversation's encryption" })).toBeVisible();
 }
 
+/** An idea fills the message box, and Enter sends it. */
+async function ask(page) {
+  await page.getByRole("group", { name: "Ideas" }).getByRole("button", { name: "Show me the quadratic formula with an example" }).click();
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
+  await page.keyboard.press("Enter");
+}
+
 async function expectAccessible(page, screen) {
   const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     // Experimental: it joins the lines of a label without a space, so a name with the same words does not count.
@@ -126,7 +133,7 @@ const REMOTE = { name: "Online", lang: "en-US", localService: false, default: tr
 test("a reply is read by a voice on the device, and never by a remote one", async ({ page }) => {
   await page.addInitScript(fakeVoices, [REMOTE]);
   await open(page);
-  await page.getByRole("button", { name: "Show me the quadratic formula with an example" }).click();
+  await ask(page);
   await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
   const read = page.getByRole("button", { name: "Read aloud" });
   await expect(read).toHaveCount(0);
@@ -162,7 +169,7 @@ test("a reply is read by a voice on the device, and never by a remote one", asyn
     },
   ]) {
     await page.getByRole("button", { name: "New chat", exact: true }).first().click();
-    await page.getByRole("region", { name: "New chat" }).getByRole("button", { name: "Show me the quadratic formula with an example" }).click();
+    await ask(page);
     await read.click({ timeout: 20_000 });
     await expect.poll(async () => (await said()).at(-1)).toBe("Samantha: The quadratic formula solves");
     await leave();
@@ -176,7 +183,7 @@ test("Chrome for Android calls every voice local, so there is no reading", async
   await route(page);
   await page.addInitScript(fakeVoices, [LOCAL]);
   await open(page);
-  await page.getByRole("button", { name: "Show me the quadratic formula with an example" }).click();
+  await ask(page);
   await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole("button", { name: "Read aloud" })).toHaveCount(0);
   await context.close();

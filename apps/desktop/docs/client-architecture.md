@@ -80,8 +80,14 @@ once per backend version.
 
 - Each build target has its own entry file, and `scripts/features.json` lists
   the features it may contain. The released desktop app (`src/nsh/App.tsx`) and
-  the web UI it serves contain the proxy pages. `AppWithChat.tsx` adds Chat as
-  the first page and is for development only (`npm run dev:chat`). The web
+  the web UI it serves contain the proxy pages. `AppWithChat.tsx` adds Chat and
+  is for development only (`npm run dev:chat`). There a new chat is the home:
+  `src/nsh/home` puts the proxy's cards under its message box (`data.ts` says what they
+  know, `Cards.tsx` only draws it; for Chat's own, `chat/start.ts` and `StartCards.tsx`) and
+  its pages beside the one sidebar, the list of chats (`Home.tsx`). Chat knows
+  of them only through `chat/surround.ts`, which the web and phone apps leave
+  empty. `scripts/stage-home.mjs` makes a web app of it with sample data, for
+  previews and `tests/ui/home.spec.mjs`; `?scene=` in its address chooses the state. The web
   app (`src/nsh/chat/app/App.tsx`, staged by `scripts/stage-chat.mjs`) contains
   Chat and no proxy code, and so does the phone app (`phone/App.tsx`, staged by
   `scripts/stage-phone.mjs`). `npm run check:features` builds all four and fails

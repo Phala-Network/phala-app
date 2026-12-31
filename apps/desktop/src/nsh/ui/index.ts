@@ -12,4 +12,5 @@ export { Menu, MenuItem, MenuSeparator, MenuText } from "./Menu";
 export { createRows } from "./rows";
 export { Segmented, Select } from "./Selection";
 export { Sheet, SheetFrame, SheetContent } from "./Sheet";
+export { StartCard, StartCards, StartFact, StartNote } from "./StartCard";
 export { Switch } from "./Switch";

@@ -21,9 +21,9 @@ async function shot(name) {
 const { find, see, press, hold } = phone;
 /** A chat of the sample data. */
 const CHAT = "Launch announcement";
-/** The system's way back: a swipe from the edge on iPhone, the back button on Android. */
+/** The list is a side menu. */
 async function toList() {
-  phone.back();
+  await press(/^Open the menu/);
   await see("Search chats");
 }
 const failures = [];
@@ -86,7 +86,7 @@ await test("an unsent message survives closing the app", async () => {
   await until(() => !find("Stop the reply") && find("Copy reply"), "no reply", 90);
 });
 
-await test("the list is one step back, and its menu moves a chat to the bin and back", async () => {
+await test("the list is a side menu, and its menu moves a chat to the bin and back", async () => {
   await toList();
   await shot("list-light");
   phone.dark(true);

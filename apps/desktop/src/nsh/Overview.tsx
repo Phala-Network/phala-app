@@ -14,11 +14,17 @@ import { formatMediaUsage, formatMoney, formatTokens } from "./pages/format";
 import { receiptSheet, UsageList } from "./pages/receipt";
 import { isKey, serviceText, t } from "./i18n";
 
-function activeProfile(current: AppState): ConfidentialProfile | undefined {
+export function activeProfile(current: AppState): ConfidentialProfile | undefined {
   return current.profiles.find((profile) => profile.id === current.activeProfileId);
 }
 
-function checkSubject(check: VerificationCheck): string {
+/** The profile whose balance shows. A signed-in account always has one; an API key's only while it is in use. */
+export function balanceProfile(): ConfidentialProfile | undefined {
+  const current = activeProfile(state());
+  return current && (current.auth.kind === "oauth" || (state().protection.phase === "protected" && current.credentialSaved)) ? current : undefined;
+}
+
+export function checkSubject(check: VerificationCheck): string {
   const key = `overview.check.${check.id}`;
   return isKey(key) ? t(key) : serviceText(check.title);
 }
@@ -112,11 +118,6 @@ function StatusCard(): JSX.Element {
   const protection = () => state().protection;
   const protectedNow = () => protection().phase === "protected";
   const profile = () => activeProfile(state());
-  // A signed-in account always has a balance; an API key's only while it is in use.
-  const balanceProfile = () => {
-    const current = profile();
-    return current && (current.auth.kind === "oauth" || (protectedNow() && current.credentialSaved)) ? current : undefined;
-  };
   const failedCheck = () => protection().phase === "verificationFailed" ? state().checks.find((check) => check.status === "fail") : undefined;
   // A check can pass with a caveat, such as a TCB status that needs attention.
   const warning = () => protectedNow() ? state().checks.find((check) => check.status === "pass" && check.warning)?.warning : undefined;
@@ -199,35 +200,17 @@ function StatusCard(): JSX.Element {
  * distribution allows account portal links.
  */
 function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boolean }): JSX.Element {
-  const identity = computed(() => {
-    const profile = props.profile;
-    return props.enabled ? JSON.stringify([profile.id, profile.credentialRef, profile.remoteUrl, profile.auth]) : false;
-  });
-  const balances = resource(identity, async (key) => ({
-    key, value: await api.getAccountBalance({ kind: "profile", profileId: props.profile.id }),
-  }));
-  const balance = () => balances()?.key === identity() ? balances()?.value : undefined;
-  followBalance(() => props.enabled, balances);
+  const { balance, billing } = accountBalance(() => props.profile, () => props.enabled);
   const funding = () => props.profile.auth.kind === "oauth" ? props.profile.auth.funding : undefined;
-  const scopeSlug = (value: AccountBalance) => props.profile.provider === "phala" ? value.scope.workspaceSlug : value.scope.organizationSlug;
-  const openBilling = async (value: AccountBalance) => {
-    const slug = scopeSlug(value);
-    if (!slug || !value.canTopUp) return;
-    try {
-      await api.openTopUp(props.profile.provider, slug);
-    } catch (error) {
-      report(error);
-    }
-  };
   return (
     <If when={balance()}>
       {(value) => (
         <If when={value().subscriptionInactive || funding() === "subscription" || value().balanceUsd == null} else={
           <View tooltip={value().grantedUsd != null && Number(value().grantedUsd) > 0 ? t("overview.promo", { amount: formatMoney(Number(value().grantedUsd)) }) : undefined}>
-            <If when={capabilities.accountPortalLinks && value().canTopUp && scopeSlug(value())} else={
+            <If when={billing()} else={
               <Text class="text-sm text-muted-foreground">{t("overview.balance", { amount: formatMoney(Number(value().balanceUsd)) })}</Text>
             }>
-              <Button label={formatMoney(Number(value().balanceUsd))} onPress={() => void openBilling(value())} />
+              {(open) => <Button label={formatMoney(Number(value().balanceUsd))} onPress={() => open()()} />}
             </If>
           </View>
         }>
@@ -238,6 +221,33 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
       )}
     </If>
   );
+}
+
+/** What `profile` has left, while `enabled`, and the way to add to it where there is one. */
+export function accountBalance(profile: () => ConfidentialProfile, enabled: () => boolean) {
+  const identity = computed(() => {
+    const { id, credentialRef, remoteUrl, auth } = profile();
+    return enabled() ? JSON.stringify([id, credentialRef, remoteUrl, auth]) : false;
+  });
+  const balances = resource(identity, async (key) => ({
+    key, value: await api.getAccountBalance({ kind: "profile", profileId: profile().id }),
+  }));
+  const balance = () => balances()?.key === identity() ? balances()?.value : undefined;
+  followBalance(enabled, balances);
+  const scopeSlug = (value: AccountBalance) => profile().provider === "phala" ? value.scope.workspaceSlug : value.scope.organizationSlug;
+  const openBilling = async (slug: string) => {
+    try {
+      await api.openTopUp(profile().provider, slug);
+    } catch (error) {
+      report(error);
+    }
+  };
+  const billing = () => {
+    const value = balance();
+    const slug = capabilities.accountPortalLinks && value?.canTopUp ? scopeSlug(value) : undefined;
+    return slug ? () => void openBilling(slug) : undefined;
+  };
+  return { balance, billing };
 }
 
 const LOCAL_ROW = "-mx-2 my-1 min-h-11 flex-row items-center rounded-lg px-2 hover:bg-accent/60 active:bg-accent";

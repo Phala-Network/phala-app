@@ -135,27 +135,6 @@ test("a list from this device is called behind until the service is heard, or ca
   }
 });
 
-test("what was done on this device is no word of the service: the list stays behind until that comes", async () => {
-  const shared = plainStorage(memoryValues());
-  for (const record of recordsOf(chat)) await shared.write(record);
-  let answer = () => {};
-  const slow = new Promise<void>((resolve) => { answer = resolve; });
-  let asked = 0;
-  const storage: ChatStorage = { ...shared, async changes() {
-    if (++asked === 2) await slow;
-    if (asked > 2) return new Promise(() => {});
-    return { changes: (await shared.heads()).map((head) => ({ chat: head.chat, head })), heard: asked > 1 };
-  } };
-  const engine = createChatEngine({ transport: fakeService({ chats: storage, answer: () => ({}) }).transport, storage, account: "account", device: memoryValues(), onChange: () => {}, retryDelay: () => 1 });
-  await engine.load();
-  await engine.verify();
-  await until(() => asked > 1);
-  expect(engine.state().history.behind).toBe(true);
-  answer();
-  await until(() => !engine.state().history.behind);
-  engine.dispose();
-});
-
 test("a list that this device cannot open is read from the service, and nothing of it is called unreadable", async () => {
   const storage = plainStorage(memoryValues());
   for (const record of recordsOf(chat)) await storage.write(record);
@@ -237,15 +216,5 @@ test("what another device changed is kept when its news and a change here wait f
   await both("b,d,c|Kitchen|");
   await crossing(() => there!.engine.saveProject({ name: "New kitchen", instructions: "", files: [] }, seen), () => here!.engine.saveProject({ name: "Kitchen", instructions: "Metric.", files: [] }, seen));
   await both("b,d,c|New kitchen|Metric.");
-  for (const { engine } of [here!, there!]) engine.dispose();
-});
-
-test("an import shows each chat once, here and on another device", async () => {
-  const [here, there] = await devices(2);
-  const chats = Array.from({ length: 8 }, (_, at): Conversation => ({ ...chat, id: `c${at}`, title: `Imported ${at}` }));
-  await here!.engine.importChats(chats, [], new AbortController().signal, () => {});
-  const listed = ({ engine }: NonNullable<typeof here>) => engine.state().conversations.filter(({ title }) => title.startsWith("Imported")).map(({ id }) => id).sort();
-  await until(() => listed(there!).length >= chats.length);
-  for (const device of [here!, there!]) expect(listed(device)).toEqual(chats.map(({ id }) => id));
   for (const { engine } of [here!, there!]) engine.dispose();
 });

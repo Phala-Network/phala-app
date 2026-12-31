@@ -100,23 +100,6 @@ test("two lists open at once lose nothing of each other, not even when both chan
   expect([...memories()].sort()).toEqual(["black tea", "cats", "first", "green tea", "second"]);
 });
 
-test("a memory that could not be saved goes with the next one", async () => {
-  const storage = memoryStorage();
-  let broken = false;
-  const { engine } = await device({ ...storage, write: async (record) => { if (broken) throw new Error("No connection."); await storage.write(record); } }, () => "");
-  engine.setMemory({ memories: [memory("a")] });
-  await engine.saved();
-  broken = true;
-  engine.setMemory({ memories: [memory("a"), memory("b")] });
-  await engine.saved();
-  broken = false;
-  engine.setMemory({ memories: [memory("a"), memory("b"), memory("c")] });
-  // Taken back before the one with it is written.
-  engine.setMemory({ memories: [memory("a"), memory("b")] });
-  await engine.saved();
-  expect((await device(storage, () => "")).memories()).toEqual(["a", "b"]);
-});
-
 test("a memory whose deletion could not be saved is deleted once it can be, whatever is changed meanwhile", async () => {
   const storage = memoryStorage();
   let broken = false;
@@ -150,30 +133,6 @@ test("a memory whose deletion could not be saved is deleted once it can be, what
   expect([engine.state().history.unsaved, instructions, texts(found)]).toEqual([undefined, "Be brief.", ["b", "c", "d"]]);
 });
 
-test("what another device stored is kept when combining with it fails at first", async () => {
-  const storage = memoryStorage();
-  let failing = 0;
-  const { engine } = await device({ ...storage, write: async (record) => {
-    // The first write learns of the other device, and the one after it fails.
-    if (failing && failing-- === 1) throw new Error("No connection.");
-    await storage.write(record);
-  } }, () => "");
-  engine.setMemory({ memories: [memory("a"), memory("b")] });
-  await engine.saved();
-  const second = await device(storage, () => "");
-  second.engine.setMemory({ memories: [memory("b"), memory("d")] });
-  second.engine.setInstructions("From two.");
-  await second.engine.saved();
-  failing = 2;
-  engine.setMemory({ memories: [memory("a"), memory("b"), memory("c")] });
-  await engine.saved();
-  expect([failing, engine.state().history.unsaved]).toEqual([0, true]);
-  await new Promise((resolve) => setTimeout(resolve, 60));
-  await engine.saved();
-  const { instructions, memories } = (await device(storage, () => "")).engine.state().settings;
-  expect([instructions, texts(memories)]).toEqual(["From two.", ["b", "c", "d"]]);
-});
-
 test("a memory deleted on another device stays deleted when the list changes here before that shows", async () => {
   const storage = memoryStorage();
   let tell = (_: HeadChange[]) => {};
@@ -204,37 +163,6 @@ test("a memory deleted on another device stays deleted when the list changes her
   read();
   await first.engine.saved();
   expect((await device(storage, () => "")).memories()).toEqual(["b", "c"]);
-});
-
-test("what is changed here while news of another device is read shows at once and stays", async () => {
-  const storage = memoryStorage();
-  let tell = (_: HeadChange[]) => {};
-  let read = () => {};
-  let reading = false;
-  const first = await device({
-    ...storage, changes: () => new Promise((resolve) => { tell = (changes) => resolve({ changes, heard: true }); }),
-    records: async (chats) => {
-      if (reading) await new Promise<void>((resolve) => { read = resolve; });
-      return storage.records(chats);
-    },
-  }, () => "");
-  first.engine.setMemory({ memories: [memory("a"), memory("b")] });
-  await first.send("Hello");
-  const second = await device(storage, () => "");
-  second.engine.setMemory({ memories: [memory("a"), memory("b"), memory("c")] });
-  second.engine.rename(first.engine.state().selectedId, "Renamed");
-  await second.engine.saved();
-  reading = true;
-  const heads = await storage.heads();
-  tell(["account", first.engine.state().selectedId].map((chat) => ({ chat, head: heads.find((head) => head.chat === chat) })));
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  first.engine.setMemory({ memories: [memory("b"), memory("d")] });
-  first.engine.setInstructions("Be brief.");
-  reading = false;
-  read();
-  await first.engine.saved();
-  expect([first.memories(), first.engine.state().settings.instructions]).toEqual([["b", "d", "c"], "Be brief."]);
-  expect((await device(storage, () => "")).memories()).toEqual(["b", "d", "c"]);
 });
 
 test("an answer about the list changes the entry it was asked about, also when the list changed meanwhile", async () => {

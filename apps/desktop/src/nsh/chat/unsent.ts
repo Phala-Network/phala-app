@@ -134,23 +134,25 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     returned.update((all) => Object.values(all).some(concerns) ? Object.fromEntries(Object.entries(all).filter(([, message]) => !concerns(message))) : all);
     changeSending(concerns);
   };
-  /** Takes messages that the user deleted off this device, with all that came back of them. Rejects when that fails, and they stay. */
+  /** Takes these messages, and all that was written in the `emptied` places, off this device. Rejects when that fails, and they stay. */
+  const takeOff = async (isGone: (message: Sending) => boolean, emptied: readonly string[] = []) => {
+    const places = Object.keys({ ...drafts(), ...queues(), ...sending }).filter((key) => emptied.includes(key) || sending[key]?.some(isGone));
+    const records = await kept;
+    try {
+      await Promise.all(places.map((key) => records?.replace(key, emptied.includes(key) ? { ...NO_DRAFT, sending: [], queue: [] }
+        : { ...keptAt(key), sending: sending[key]!.filter((message) => !isGone(message)) })));
+    } catch (error) {
+      places.forEach(keep);
+      throw error;
+    }
+  };
+  /** Takes messages that the user deleted off this device, with all that came back of them. */
   const erase = (ids: readonly string[]) => untracked(async () => {
     const back = returned();
     // An edit that came back stands in the place of its message, and goes with it.
     const isGone = ({ id, edits }: Sending) => ids.includes(id) || Boolean(edits && ids.includes(edits) && back[edits]?.id === id);
-    const before = Object.entries(sending).flatMap(([key, messages]) => messages.some(isGone) ? [[key, messages.filter(isGone)] as const] : []);
+    await takeOff(isGone);
     drop(isGone);
-    const records = await kept;
-    try {
-      await Promise.all(before.map(([key]) => records?.replace(key, keptAt(key))));
-    } catch (error) {
-      for (const [key, messages] of before) sending = { ...sending, [key]: [...messages, ...sending[key] ?? []] };
-      returned.set({ ...back, ...returned() });
-      // With a picture gone from it, the place was cleared before it could not be written.
-      for (const [key] of before) keep(key);
-      throw error;
-    }
     for (const [key, messages] of Object.entries(joined)) for (const message of messages.filter(isGone)) changeDraft(key, (draft) => withoutDraft(draft, message));
   });
 
@@ -278,18 +280,10 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     onForget?.(keys);
   });
 
-  /** Takes what was written for these chats, or for all, off this device for good. Rejects when that fails, and all of it stays. */
+  /** Takes what was written for these chats, or for all, off this device for good. */
   const clear = (chats?: readonly string[]) => untracked(async () => {
-    const written = Object.keys({ ...drafts(), ...queues(), ...sending });
-    const gone = chats ?? [...written, ...Object.values(sending).flat().map(({ chat }) => chat)];
-    const places = written.filter((key) => gone.includes(key) || sending[key]?.some(({ chat }) => gone.includes(chat)));
-    const records = await kept;
-    try {
-      await Promise.all(places.map((key) => records?.replace(key, gone.includes(key) ? { ...NO_DRAFT, sending: [], queue: [] } : { ...keptAt(key), sending: sending[key]!.filter(({ chat }) => !gone.includes(chat)) })));
-    } catch (error) {
-      places.forEach(keep);
-      throw error;
-    }
+    const gone = chats ?? [...Object.keys({ ...drafts(), ...queues(), ...sending }), ...Object.values(sending).flat().map(({ chat }) => chat)];
+    await takeOff(({ chat }) => gone.includes(chat), gone);
     forget(gone);
     if (!chats) onForget?.();
   });

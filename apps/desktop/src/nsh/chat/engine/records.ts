@@ -752,7 +752,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
 
     /** Tells whether the chat is out of the bin, or `gone` for good. */
     restore(id: string): Promise<"restored" | "gone" | "failed"> {
-      return storage.restore(id, writes).then(() => "restored", (error) => error instanceof ChatError && error.kind === "notFound" ? "gone" : "failed");
+      return storage.restore(id).then(() => "restored", (error) => error instanceof ChatError && error.kind === "notFound" ? "gone" : "failed");
     },
 
     /** Brings the list here to what the service has. Tells whether it could be asked. */

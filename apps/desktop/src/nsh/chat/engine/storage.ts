@@ -125,7 +125,7 @@ export interface ChatStorage {
    */
   bin(chat: string, after?: Promise<unknown>): Promise<number>;
   /** Takes a chat out of the bin. One that is gone is `notFound`. */
-  restore(chat: string, after?: Promise<unknown>): Promise<void>;
+  restore(chat: string): Promise<void>;
   /**
    * Sets when chats are deleted for good by themselves, for any number of them, and
    * returns the dates that hold now: one less than a day ahead is moved to that. A
@@ -375,8 +375,7 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
       await values.setItem(bin(chat), String(until));
       return until;
     },
-    async restore(chat, after) {
-      await after;
+    async restore(chat) {
       await existing(chat);
       await values.removeItem(bin(chat));
     },

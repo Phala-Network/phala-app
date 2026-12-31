@@ -11,5 +11,6 @@ export function Dialog(props: Omit<DialogProps, "animation" | "style" | "backdro
   // One that takes the place of another is there at once: else the page behind would light up in between.
   const motion = createMotion(left ? {} : { enter: DIALOG });
   cleanup(() => { left = true; setTimeout(() => { left = false; }); });
-  return <BaseDialog {...props} animation="none" style={motion.style} backdropClass="bg-neutral-950/40" backdropStyle={{ opacity: motion.opacity }}><Layer />{props.children}</BaseDialog>;
+  // `grow` fills no room. Without it NSH 0.12 forgets how high the window is, and a height in percent counts for nothing.
+  return <BaseDialog {...props} animation="none" style={motion.style} backdropClass="grow bg-neutral-950/40" backdropStyle={{ opacity: motion.opacity }}><Layer />{props.children}</BaseDialog>;
 }

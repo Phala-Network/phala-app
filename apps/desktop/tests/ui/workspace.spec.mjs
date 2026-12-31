@@ -588,6 +588,65 @@ test("Usage keeps the selected metric but hides records after a history revision
   await expect(metric).toHaveCount(0);
 });
 
+test("later Usage pages ask for their records alone and keep their numbers while new ones arrive", async ({ page }) => {
+  const state = { ...LOADING_STATE, backendConnected: true, backendInstance: "service", usageRevision: 1 };
+  await serveApp(page, state);
+  let count = 45;
+  let change = Promise.withResolvers();
+  await page.route("**/api/rpc/get_state", (route) => route.fulfill({ json: { result: state } }));
+  await page.route("**/api/events", async (route) => {
+    await change.promise;
+    change = Promise.withResolvers();
+    state.usageRevision++;
+    state.sequence++;
+    await route.fulfill({ contentType: "text/event-stream", body: "retry: 50\ndata: " + JSON.stringify({ event: STATE_EVENT, payload: state }) + "\n\n" });
+  });
+  const asked = [];
+  await page.route("**/api/rpc/query_usage", (route) => {
+    const { query } = route.request().postDataJSON();
+    asked.push(`${query.cursor ?? "first"}${query.itemsOnly ? " alone" : ""}`);
+    const newest = query.cursor ? Number(query.cursor) - 1 : count;
+    const items = Array.from({ length: Math.max(0, Math.min(query.limit, newest)) }, (_, at) => ({ id: String(newest - at), at: 1700000000 + newest - at, agent: "codex", model: `model-${newest - at}`, status: 200 }));
+    const last = items.at(-1)?.id;
+    return route.fulfill({ json: { result: {
+      items, nextCursor: last > 1 ? last : null, summary: { ...LOADING_STATE.sessionUsage, requests: query.itemsOnly ? 0 : count },
+      series: [], modelSeries: [], agents: [], models: [],
+    } } });
+  });
+  await page.goto("https://pap.test/usage");
+  const foot = page.getByRole("status").filter({ hasText: / of / });
+  const receipts = page.getByRole("button", { name: /View receipt/ });
+  const next = page.getByRole("button", { name: "Next usage page" });
+  const previous = page.getByRole("button", { name: "Previous usage page" });
+  await expect(foot).toHaveText("1–20 of 45");
+  await next.click();
+  await expect(foot).toHaveText("21–40 of 45");
+  await expect(receipts.first()).toHaveAccessibleName(/model-25/);
+  expect(asked).toEqual(["first", "26 alone"]);
+
+  count = 47;
+  change.resolve();
+  await expect.poll(() => asked.length).toBe(3);
+  expect(asked[2]).toBe("26 alone");
+  await next.click();
+  await expect(foot).toHaveText("41–45 of 45");
+  await expect(receipts).toHaveCount(5);
+  await previous.click();
+  await expect(foot).toHaveText("21–40 of 45");
+  await previous.click();
+  await expect(foot).toHaveText("1–20 of 47");
+  await expect(receipts.first()).toHaveAccessibleName(/model-47/);
+  await next.click();
+  await expect(foot).toHaveText("21–40 of 47");
+  await expect(receipts.first()).toHaveAccessibleName(/model-27/);
+
+  // Without a history a later page has nothing left to show.
+  count = 0;
+  await page.unroute("**/api/rpc/query_usage");
+  change.resolve();
+  await expect(page.getByText("0 records · kept on this device")).toBeVisible();
+});
+
 test("cancelling before headers shows an unconfirmed request without an HTTP status", async ({ page }) => {
   await serveApp(page);
   const item = {

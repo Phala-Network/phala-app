@@ -1073,6 +1073,130 @@ test("chats can be read while the service cannot be reached", async ({ page }) =
   await expect(page.getByText("The service could not be reached").first()).toBeVisible();
 });
 
+/** Cuts a device off from the service until the function it returns is called. The app itself still loads. */
+async function cutOff(page) {
+  let off = true;
+  await page.context().route(outside, (route) => off ? route.abort() : route.continue());
+  return () => { off = false; };
+}
+const chatRow = (page, title) => page.getByRole("navigation").getByRole("button", { name: new RegExp(`^${title}(, new reply)?$`) });
+async function inMenu(page, title, item) {
+  await page.getByRole("navigation").getByRole("button", { name: `Options for ${title}` }).click();
+  await page.getByRole("menuitem", { name: item }).click();
+}
+async function rename(page, from, to) {
+  await inMenu(page, from, "Rename");
+  const dialog = page.getByRole("dialog", { name: "Rename chat" });
+  await dialog.getByRole("textbox", { name: "Name" }).fill(to);
+  await dialog.getByRole("button", { name: "Rename", exact: true }).click();
+  await expect(chatRow(page, to)).toBeVisible();
+}
+/** Opens the settings where the chats are. */
+async function openData(page, user) {
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Data", exact: true }).click();
+  return page.getByRole("dialog", { name: "Settings" });
+}
+/** What this device still has of a chat. */
+const keptOf = (page, chat) => page.evaluate(async (chat) => {
+  const settled = (request) => new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+  const found = [];
+  for (const { name } of await indexedDB.databases()) {
+    const database = await settled(indexedDB.open(name));
+    for (const store of database.objectStoreNames) found.push(...await settled(database.transaction(store).objectStore(store).getAllKeys()));
+    database.close();
+  }
+  return found.map(String).filter((key) => key.includes(chat)).map((key) => key.replace(chat, "<chat>"));
+}, chat);
+
+test("what is deleted without a connection stays away and is deleted later, whatever another device did meanwhile", async ({ page, context, browser }) => {
+  const user = newUser();
+  const code = await setUp(page, user);
+  const ids = {};
+  for (const title of ["Back", "Binned", "Gone"]) {
+    if (title !== "Back") await page.getByRole("button", { name: "New chat" }).click();
+    ids[title] = (await startChat(page, `About ${title}`)).split("#")[1];
+    await rename(page, "A title from the model", title);
+  }
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  const tab = await context.newPage();
+  await tab.goto("/");
+  for (const each of [other, tab]) for (const title in ids) await expect(chatRow(each, title)).toBeVisible();
+
+  const connect = await cutOff(page);
+  for (const title in ids) {
+    await inMenu(page, title, "Move to the bin");
+    await expect(chatRow(page, title)).toHaveCount(0);
+  }
+  await (await openData(page, user)).getByRole("button", { name: "Open: Bin" }).click();
+  await page.getByRole("button", { name: "Delete Gone for good" }).click();
+  await page.getByRole("button", { name: "Delete now" }).click();
+  await expect(page.getByRole("button", { name: "Delete Gone for good" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Delete Binned for good" })).toBeVisible();
+  await page.getByRole("button", { name: "Restore Back" }).click();
+  expect((await keptOf(page, ids.Gone)).filter((key) => !key.includes("waiting/"))).toEqual([]);
+
+  await page.reload();
+  await expect(page.getByText("The service could not be reached").first()).toBeVisible();
+  await expect(chatRow(page, "Back")).toBeVisible();
+  for (const title of ["Binned", "Gone"]) await expect(chatRow(page, title)).toHaveCount(0);
+  await askToSignOut(page, user);
+  await expect(page.getByText("Deletions that have not reached your account yet: 2.")).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  // The copy of a device only has what the service has stored.
+  const stored = other.waitForResponse("**/ohttp-gateway");
+  await rename(other, "Gone", "Changed elsewhere");
+  await stored;
+  await other.reload();
+  await expect(chatRow(other, "Changed elsewhere")).toBeVisible();
+
+  connect();
+  await page.getByRole("button", { name: "Try again" }).click();
+  for (const each of [page, tab, other]) {
+    for (const title of ["Binned", "Gone", "Changed elsewhere"]) await expect(chatRow(each, title)).toHaveCount(0, { timeout: 60_000 });
+    await expect(chatRow(each, "Back")).toBeVisible();
+  }
+  await expect((await openData(other, user)).getByText("Chats that can be restored: 1")).toBeVisible();
+  await expect.poll(() => keptOf(page, ids.Gone)).toEqual([]);
+  await askToSignOut(page, user);
+  await expect(page.getByText("Deletions that have not reached your account yet")).toHaveCount(0);
+});
+
+test("all chats deleted for good without a connection are gone at once, and later on every device", async ({ page, browser }) => {
+  const user = newUser();
+  const code = await setUp(page, user);
+  const chats = [(await startChat(page, "First")).split("#")[1]];
+  await page.getByRole("button", { name: "New chat" }).click();
+  chats.push((await startChat(page, "Second")).split("#")[1]);
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await expect(chatRow(other, "A title from the model")).toHaveCount(2);
+
+  const connect = await cutOff(page);
+  await (await openData(page, user)).getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("button", { name: "Delete for good now" }).click();
+  await expect(chatRow(page, "A title from the model")).toHaveCount(0);
+  for (const chat of chats) await expect.poll(async () => (await keptOf(page, chat)).filter((key) => !key.includes("waiting/"))).toEqual([]);
+  await page.reload();
+  await expect(page.getByText("The service could not be reached").first()).toBeVisible();
+  await expect(chatRow(page, "A title from the model")).toHaveCount(0);
+  await expect(chatRow(other, "A title from the model")).toHaveCount(2);
+  await other.getByRole("button", { name: "New chat" }).click();
+  const later = await startChat(other, "Came later");
+
+  connect();
+  await page.getByRole("button", { name: "Try again" }).click();
+  for (const each of [other, page]) await expect(chatRow(each, "A title from the model")).toHaveCount(1, { timeout: 60_000 });
+  await page.goto(later);
+  await said(page, "Came later");
+  for (const chat of chats) await expect.poll(() => keptOf(page, chat)).toEqual([]);
+});
+
 test("two devices that write to one chat at once keep both messages", async ({ page, browser }) => {
   const user = newUser();
   const code = await setUp(page, user);

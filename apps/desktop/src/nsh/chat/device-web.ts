@@ -59,6 +59,7 @@ function valuesOf(name: string, prefix: string): SharedValues {
       const [result] = await Promise.all([worked, kept]);
       return result;
     },
+    alone: (chat, work) => navigator.locks.request(`${name}/${prefix}${chat}`, work),
   };
 }
 

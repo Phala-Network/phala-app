@@ -64,6 +64,7 @@
   "signOut.onlyHere": "What only this device has of these chats will be lost.",
   "signOut.unsent": "Some of what you wrote is not sent yet. It will be lost.",
   "signOut.maybeUnsent": "Anything you wrote here and did not send will be lost.",
+  "signOut.deletions": "Deletions that have not reached your account yet: %{count}. Those chats will be there again when you sign in. To delete them, connect to the internet first.",
   "signOut.links": "Shared links that stay active: %{count}. Anyone who has one can open it until it expires.",
   "signOut.maybeLinks": "This device could not check your shared links. Any you made may stay active: anyone who has one can open it until it expires. To turn them off, open Settings, then Shared links, on a device where your chats are open.",
   "signOut.endLinks": "Turn off links and sign out",

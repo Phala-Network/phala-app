@@ -151,11 +151,12 @@ export function createChatStore(options: ChatStoreOptions) {
       listings.update((count) => count - 1);
     }
   };
+  /** Whether the user wrote something or asked for a new chat since the app opened. That stays in view, and not the chat from before. */
+  const begun = () => engine.created() || unsent.written();
   const loaded = engine.load().then(() => {
     const { conversations, selectedId } = engine.state();
     const untouched = conversations.some(({ id, messages: { length }, body }) => id === selectedId && !length && !body);
-    // What was written meanwhile stays in view.
-    if (options.selected && untouched && !unsent.written()) engine.select(options.selected);
+    if (options.selected && untouched && !begun()) engine.select(options.selected);
   });
   // At the start, and when the connection comes back. Only at the start the proof counts that opened the chats.
   let again = false;
@@ -273,7 +274,7 @@ export function createChatStore(options: ChatStoreOptions) {
     askWindow: options.host?.askWindow,
     /** Keeps the chats up to date while the window of the view that calls this can be seen, as the chat's page does for its own. */
     watch,
-    engine, loaded, connect, online, expired, models, model, selected, messages, selectedModel, modelIn,
+    engine, loaded, begun, connect, online, expired, models, model, selected, messages, selectedModel, modelIn,
     conversations: computed(() => state().conversations.filter(({ temporary, binnedUntil, messages: { length }, body }) => !temporary && !binnedUntil && (body || length))),
     /** The archived chats, the newest first. */
     archived: computed(() => state().conversations.filter(({ archived, binnedUntil }) => archived && !binnedUntil).sort((a, b) => b.updatedAt - a.updatedAt)),

@@ -114,6 +114,7 @@ export function createChatEngine(options: EngineOptions) {
     }
   };
 
+  let created = false;
   let watching = false;
   let resting = false;
   /** Ends the rest of `watch`. */
@@ -257,12 +258,13 @@ export function createChatEngine(options: EngineOptions) {
       return readTo;
     },
 
-    /** Reads what is written in the chats that were not opened yet, the newest first and a part at a time. Nothing of it stays here. */
-    async readTexts(signal: AbortSignal, onRead: (texts: Map<string, Message[]>) => void) {
+    /** Reads what is written in the chats that were not opened yet, the newest first and a part at a time, and tells how many chats are left. Nothing of it stays here. */
+    async readTexts(signal: AbortSignal, onRead: (texts: Map<string, Message[]>, left: number) => void) {
       const ids = state().conversations.filter(({ body, binnedUntil }) => body && !binnedUntil).sort((a, b) => b.updatedAt - a.updatedAt).map(({ id }) => id);
-      for (let from = 0; from < ids.length && !signal.aborted; from += AT_ONCE) {
-        const texts = await records.texts(ids.slice(from, from + AT_ONCE));
-        if (!signal.aborted) onRead(texts);
+      onRead(new Map(), ids.length);
+      while (ids.length && !signal.aborted) {
+        const texts = await records.texts(ids.splice(0, AT_ONCE));
+        if (!signal.aborted) onRead(texts, ids.length);
       }
     },
 
@@ -280,11 +282,15 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Opens a new chat; the one already open when nothing is written in it. */
     create(kind: NewChat = {}) {
+      created = true;
       const selected = find(state().selectedId);
       if (selected && !selected.messages.length && !selected.body && Boolean(selected.temporary) === Boolean(kind.temporary) && selected.project === kind.project) return;
       const conversation = empty(kind);
       show([conversation, ...state().conversations], conversation.id);
     },
+
+    /** Whether a new chat was asked for since the app opened. */
+    created: () => created,
 
     /** Adds a new chat without opening it, as opening it would end a temporary one. Without a message it does not stay. */
     add(): string {

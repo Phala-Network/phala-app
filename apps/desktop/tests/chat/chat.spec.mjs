@@ -196,6 +196,22 @@ test("back and forward go between the chats, and the address names a chat by its
   await expect(page.getByText("You said:")).toHaveCount(0);
 });
 
+test("a new chat asked for while the chats load stays, and not the one that the address names", async ({ page }) => {
+  await setUp(page, newUser());
+  await startChat(page, "First");
+  const quicken = await standIn(page, "**/ohttp-gateway", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await route.continue();
+  });
+  await page.reload();
+  await expect(page.getByRole("status", { name: "Loading your chats" })).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: "New chat" }).click();
+  quicken();
+  await expect(chatRow(page, "A title from the model")).toBeVisible();
+  await expect(page).toHaveURL("/");
+  await expect(page.getByText("You said: First")).toHaveCount(0);
+});
+
 test("back to a chat that is gone gives a new one, and forward still goes on", async ({ page }) => {
   await setUp(page, newUser());
   await startChat(page, "First");
@@ -1024,9 +1040,18 @@ test("a search finds what was written on another device, and what it found can b
   const other = await newDevice(browser);
   await signIn(other, user);
   await unlock(other, code);
+  await expect(other.getByRole("navigation").getByRole("button", { name: "A title from the model", exact: true })).toHaveCount(2);
+  const held = [];
+  const release = await standIn(other, "**/ohttp-gateway", (route) => { held.push(route); });
   await other.getByRole("button", { name: "Search chats" }).click();
   await other.getByPlaceholder("Search titles and messages").fill("heron");
+  await expect(other.getByText("Searching… 0 of 2 chats")).toBeVisible();
+  await expect(other.getByText("No chats match your search.")).toHaveCount(0);
+  release();
+  await Promise.all(held.map((route) => route.continue()));
   const message = /, The heron waits$/;
+  await expect(other.getByRole("option", { name: message })).toBeVisible();
+  await expect(other.getByText(/^Searching/)).toHaveCount(0);
   await other.getByRole("option", { name: message }).click();
   await expect(other.getByLabel("You: The heron waits")).toBeVisible();
   await other.getByRole("button", { name: "More actions" }).first().click();

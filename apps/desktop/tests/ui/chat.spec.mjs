@@ -492,6 +492,32 @@ test("of 2,000 chats only those near the screen are drawn, and a search reads th
   await expect(page.getByRole("option", { name: /^500 messages/ })).toBeVisible();
 });
 
+test("the search keeps its place while a reply is written, and typing starts at the first chat found", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await open(page);
+  await page.getByRole("button", { name: "The quadratic formula", exact: true }).click({ force: true });
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeFocused();
+  await page.keyboard.press("Alt+r");
+  const stop = page.getByRole("button", { name: "Stop the reply", includeHidden: true });
+  await expect(stop).toHaveCount(1);
+  await page.keyboard.press("Control+k");
+  const list = page.getByRole("dialog").getByRole("listbox");
+  await list.hover();
+  await page.mouse.wheel(0, 1000);
+  const place = () => list.evaluate((element) => element.scrollTop);
+  await expect.poll(place).toBeGreaterThan(100);
+  const before = await place();
+  await page.waitForTimeout(1000);
+  expect(await place()).toBe(before);
+  await expect(stop).toHaveCount(1);
+  await page.mouse.move(1, 1);
+  await page.keyboard.type("a");
+  await page.waitForTimeout(500);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Launch announcement", exact: true })).toBeVisible();
+});
+
 test("the parts of the settings are beside the open one, and on a phone a list that opens one at a time", async ({ page }) => {
   await page.setViewportSize({ width: 1052, height: 844 });
   await open(page);

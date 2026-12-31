@@ -828,6 +828,16 @@ test("search reads titles and messages, in any script", () => {
   expect(ids("lunch")).toEqual([]);
 });
 
+test("a search reads the chats a part at a time, and is told how many are left", async () => {
+  const storage = memoryStorage();
+  const chats = Array.from({ length: 250 }, (_, n) => chat(`c${n}`, "", n, ["Hi"]));
+  await (await ready({ storage })).engine.importChats(chats, [], new AbortController().signal, () => {});
+  const { engine } = await ready({ storage });
+  const told: number[][] = [];
+  await engine.readTexts(new AbortController().signal, (texts, left) => told.push([texts.size, left]));
+  expect(told).toEqual([[0, 250], [200, 50], [50, 0]]);
+});
+
 test("pinned chats come first, and in each group the last used", () => {
   const chats = [chat("old", "", 1), chat("new", "", 3), chat("pinned", "", 0, [], { pinned: true }), chat("middle", "", 2)];
   const { pinned, recent } = groupConversations(chats);

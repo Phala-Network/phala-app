@@ -38,6 +38,9 @@ permissions:
 
 env:
   CARGO_BUILD_JOBS: 2
+  # Nothing here runs a debugger, and a failed test names its file and line without it.
+  # Without debug information the builds are faster and their cache entries smaller.
+  CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_TARGET_DIR: ${{ github.workspace }}/apps/desktop/target
   PAP_RUST_CACHE_NAMESPACE: ubuntu-24.04
 

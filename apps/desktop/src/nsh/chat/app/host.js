@@ -7,6 +7,7 @@ export const createHost = (player) => {
     call(name, value) {
       if (name === "asset.url" && typeof value === "string" && value.startsWith("asset:/")) return new URL(player.asset(value), location.href).href;
       if (name === "page.address") return location.href;
+      if (name === "page.reload") return location.reload();
       if (name === "page.go" && typeof value === "string" && /^https?:/.test(value)) return location.assign(value);
       // Starts the mail program, and the page stays.
       if (name === "page.open" && typeof value === "string" && /^mailto:/i.test(value)) return location.assign(value);

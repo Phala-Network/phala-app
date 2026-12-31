@@ -140,19 +140,20 @@ export interface SharedValues extends ManyValues {
   together<T>(work: (values: ManyValues) => Promise<T>): Promise<T>;
   /** Does `work`, which may take long, while no other tab does the like with the same chat. */
   alone(chat: string, work: () => Promise<void>): Promise<void>;
+  /** Whether what was written there is lost when the page closes, for want of room. */
+  unkept?(key: string): boolean;
 }
 
-/**
- * Does `work` on values that are at hand once they were read, and writes at its end all that it
- * changed, at once and each key where it was changed last. Nothing is written when it fails.
- */
-export async function staged<T>(values: ManyValues, work: (values: ManyValues) => Promise<T>): Promise<T> {
-  const known = new Map<string, string | null>();
-  const changed = new Set<string>();
+/** What was changed, each key where it was changed last. `null` removed it. */
+type Changed = Map<string, string | null>;
+
+/** Does `work` on values that are at hand once they were read, with what was `changed` over them. What it changes is only added there. */
+async function layered<T>(values: ManyValues, changed: Changed, work: (values: ManyValues) => Promise<T>): Promise<T> {
+  const known = new Map(changed);
   const change = (key: string, value: string | null) => {
     known.set(key, value);
     changed.delete(key);
-    changed.add(key);
+    changed.set(key, value);
   };
   const getItems = async (keys: readonly string[]) => {
     const missing = [...new Set(keys)].filter((key) => !known.has(key));
@@ -162,10 +163,10 @@ export async function staged<T>(values: ManyValues, work: (values: ManyValues) =
   const begins = (key: string, prefixes: readonly string[]) => prefixes.some((prefix) => key.startsWith(prefix));
   const keysOf = async (...prefixes: string[]) => {
     const keys = new Set(await values.keysOf(...prefixes));
-    for (const key of changed) if (known.get(key) === null) keys.delete(key); else if (begins(key, prefixes)) keys.add(key);
+    for (const [key, value] of changed) if (value === null) keys.delete(key); else if (begins(key, prefixes)) keys.add(key);
     return [...keys];
   };
-  const result = await work({
+  return work({
     getItem: async (key) => (await getItems([key]))[0]!,
     setItem: async (key, value) => change(key, value),
     removeItem: async (key) => change(key, null),
@@ -173,8 +174,7 @@ export async function staged<T>(values: ManyValues, work: (values: ManyValues) =
     getItems, keysOf,
     async entriesOf(...prefixes) {
       const entries = new Map(await values.entriesOf(...prefixes));
-      for (const key of changed) {
-        const value = known.get(key)!;
+      for (const [key, value] of changed) {
         if (value === null) entries.delete(key);
         else if (begins(key, prefixes)) entries.set(key, value);
       }
@@ -182,8 +182,61 @@ export async function staged<T>(values: ManyValues, work: (values: ManyValues) =
     },
     write: async (changes) => { for (const [key, value] of changes) change(key, value); },
   });
-  if (changed.size) await values.write([...changed].map((key) => [key, known.get(key)!]));
+}
+
+/** The same, and writes at its end all that `work` changed, at once. Nothing is written when it fails. */
+export async function staged<T>(values: ManyValues, work: (values: ManyValues) => Promise<T>): Promise<T> {
+  const changed: Changed = new Map();
+  const result = await layered(values, changed, work);
+  if (changed.size) await values.write([...changed]);
   return result;
+}
+
+/**
+ * Values that are only a copy, on a device that may run out of room. From the first write that finds
+ * none, whatever changes is kept in memory. What is on the device stays as it was, and so still fits
+ * together: the next start goes on from there. `onFull` is called then. The values that begin with
+ * `held` are kept in memory from that moment on too: they say how far the others go, and another tab
+ * that finds room may move them. `work` may be called twice.
+ */
+export function roomy(values: SharedValues, onFull: () => void, held?: string): SharedValues {
+  let rest: Changed | undefined;
+  const inMemory = <T>(work: (values: ManyValues) => Promise<T>): Promise<T> => values.together(async (now) => {
+    const changed: Changed = new Map(rest ?? (held === undefined ? [] : await now.entriesOf(held)));
+    const result = await layered(now, changed, work);
+    if (!rest) onFull();
+    rest = changed;
+    return result;
+  });
+  // One after another in this tab: `values` may call `work` before it is its turn, and each builds on what the one before left in memory.
+  let last: Promise<unknown> = Promise.resolve();
+  const together = <T>(work: (values: ManyValues) => Promise<T>): Promise<T> => {
+    const done = last.then(() => rest ? inMemory(work) : values.together((now) => staged(now, work)).catch((error) => {
+      if (error?.name !== "QuotaExceededError") throw error;
+      return inMemory(work);
+    }));
+    last = done.catch(() => {});
+    return done;
+  };
+  const read = <T>(work: (values: ManyValues) => Promise<T>) => rest ? layered(values, new Map(rest), work) : work(values);
+  return {
+    together, alone: values.alone, unkept: (key) => Boolean(rest?.has(key)),
+    getItem: (key) => read((now) => now.getItem(key)),
+    getItems: (keys) => read((now) => now.getItems(keys)),
+    keys: () => read((now) => now.keys()),
+    keysOf: (...prefixes) => read((now) => now.keysOf(...prefixes)),
+    entriesOf: (...prefixes) => read((now) => now.entriesOf(...prefixes)),
+    setItem: (key, value) => together((now) => now.setItem(key, value)),
+    removeItem: (key) => together((now) => now.removeItem(key)),
+    write: (changes) => together((now) => now.write(changes)),
+  };
+}
+
+/** The device could not store something without which the user cannot go on. */
+export class NotKept extends Error {
+  constructor(cause: unknown) {
+    super("This device could not store it.", { cause });
+  }
 }
 
 /** Of an app, whose windows are one program: nobody else writes, but its own steps still take turns, as in a browser. */

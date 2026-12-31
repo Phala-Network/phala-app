@@ -55,8 +55,10 @@ export async function binConversations(store: ChatStore, chats: readonly Convers
     binning.set(false);
   }
   onLeave?.();
+  const binned = await Promise.all(ids.map((id) => store.engine.bin(id)));
   // A chat that could not go there keeps its links.
-  for (const id of ids) void store.engine.bin(id).then((binned) => { if (binned) store.links.forget(new Set([id])); });
+  store.links.forget(new Set(ids.filter((_, at) => binned[at])));
+  if (!binned.every(Boolean)) return void notify(t("bin.notMoved"), "danger");
   said("bin.moved", "bin.movedMany", chats, () => {
     void Promise.all(chats.map(({ id }) => restore(store, id))).then((back) => { if (chats.length === 1 && back[0]) store.engine.select(chats[0]!.id); });
   }, store.links.maybe());

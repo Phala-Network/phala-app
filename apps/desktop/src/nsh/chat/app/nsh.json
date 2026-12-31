@@ -21,7 +21,7 @@
     "clipboard": true,
     "picker": true,
     "notifications": true,
-    "host": ["asset.url", "page.address", "page.go", "page.open", "page.dropQuery", "preview.canRun", "microphone.start", "microphone.stop", "microphone.cancel", "voices.languages", "voices.speed", "voices.speak", "voices.stop"],
+    "host": ["asset.url", "page.address", "page.reload", "page.go", "page.open", "page.dropQuery", "preview.canRun", "microphone.start", "microphone.stop", "microphone.cancel", "voices.languages", "voices.speed", "voices.speak", "voices.stop"],
     "webview": { "hosts": [], "runtimeOrigin": true },
     "windows": {
       "kinds": [

@@ -1,6 +1,7 @@
 // The signed-in account, as the chat needs it. The host app owns the sign-in.
 import { batch, cleanup, signal } from "nsh";
 import type { ServiceProvider } from "../../shared/contracts";
+import { NotKept } from "./engine/storage";
 import type { TextKey } from "./i18n";
 
 export type AccountProvider = Exclude<ServiceProvider, "custom">;
@@ -152,7 +153,7 @@ export function createAccountStore(service: AccountService, device: AccountDevic
       if (next) account.set(next);
     } catch (failure) {
       console.error(failure);
-      error.set("signIn.failed");
+      error.set(failure instanceof NotKept ? "signIn.notKept" : "signIn.failed");
     }
     loading.set(false);
     gaveUpKeys();

@@ -494,6 +494,22 @@ test("a list opened from the settings goes back to the same place in them", asyn
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
+test("the search in a chat goes on when it is typed without a pause, and a sent message is a heading again after it", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).click({ force: true });
+  const question = page.getByRole("heading", { name: /^You: Why is this query slow/ });
+  await expect(question).toHaveCount(1);
+  await page.keyboard.press("ControlOrMeta+f");
+  const find = page.getByRole("textbox", { name: "Find in this chat" });
+  await expect(find).toBeFocused();
+  // Its first letter is in the question, and the whole word only in the reply.
+  await page.keyboard.type("index");
+  await expect(page.getByText("1 of 3", { exact: true })).toBeVisible();
+  await find.press("Escape");
+  await expect(find).toHaveCount(0);
+  await expect(question).toHaveCount(1);
+});
+
 test("of 2,000 chats only those near the screen are drawn, and a search reads them all", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);

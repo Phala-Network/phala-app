@@ -67,8 +67,9 @@ export const rowOf = (rows: readonly ListedModel[], id: string | undefined) => r
 export function asksForVariant({ model, uncensored }: ListedModel, query: string, word: string) {
   const asked = query.trim().toLowerCase();
   if (!uncensored || !asked) return false;
-  const isIn = ({ id, name }: ChatModel) => slug(id).includes(slug(asked)) || name.toLowerCase().includes(asked);
-  return !isIn(model) && (isIn(uncensored) || word.toLowerCase().includes(asked));
+  const isIn = ({ id, name }: ChatModel, before = "") => (before + slug(id)).includes(before + slug(asked)) || (before + name.toLowerCase()).includes(before + asked);
+  // From the start of a word on: "red" stands within "uncensored" and does not ask for it.
+  return !isIn(model) && (isIn(uncensored, "-") || isIn(uncensored, " ") || word.toLowerCase().startsWith(asked));
 }
 
 /** The model of somebody who chose none: never an uncensored one. */

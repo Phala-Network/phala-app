@@ -44,8 +44,9 @@ test("a search asks for the uncensored variant only by that word", () => {
   const row = rowOf(rows, "moonshotai/kimi-k3.1-pro")!;
   const asks = (query: string, of = row) => asksForVariant(of, query, "Uncensored");
   for (const query of ["uncensored", " Uncens", "Kimi K3.1 Pro Unc", "phala/kimi-k3.1-pro-uncensored"]) expect([query, asks(query)]).toEqual([query, true]);
-  for (const query of ["", "kimi", "tee", "fast", "best answers", "phala", "phala/kimi", "moonshot", "lora", "refuses"]) expect([query, asks(query)]).toEqual([query, false]);
+  for (const query of ["", "kimi", "tee", "fast", "best answers", "phala", "phala/kimi", "moonshot", "lora", "refuses", "red", "censor"]) expect([query, asks(query)]).toEqual([query, false]);
   expect(asks("uncensored", rowOf(rows, "google/gemma-4-31b-it"))).toBe(false);
+  expect([asksForVariant(row, "无审", "无审查"), asksForVariant(row, "审查", "无审查")]).toEqual([true, false]);
 });
 
 test("only what sets a model apart is noted", () => {

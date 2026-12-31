@@ -1315,8 +1315,14 @@ test("without room on the device, chats deleted at the same moment all reach the
     await startChat(page, `About ${title}`);
     await rename(page, "A title from the model", title);
   }
+  // It knows only what the service has.
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  for (const each of [other, page]) for (const title of titles) await expect(chatRow(each, title)).toBeVisible();
   await page.reload();
   await expect(encrypted(page)).toBeVisible();
+  for (const title of titles) await expect(chatRow(page, title)).toBeVisible();
   await room(false);
   const binAll = async () => {
     await inMenu(page, "One", "Select chats");
@@ -1331,11 +1337,7 @@ test("without room on the device, chats deleted at the same moment all reach the
   connect();
   await binAll();
   await expect(page.getByRole("status", { name: /^4 chats are in the bin/ })).toBeVisible();
-
-  // A new device knows only what the service has.
-  const other = await newDevice(browser);
-  await signIn(other, user);
-  await unlock(other, code);
+  for (const title of titles) await expect(chatRow(other, title)).toHaveCount(0);
   await expect((await openData(other, user)).getByText("Chats that can be restored: 4")).toBeVisible();
 });
 

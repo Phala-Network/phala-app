@@ -85,7 +85,7 @@ test("the sign-in ends also when the device cannot delete what it kept of it, an
   let ended = 0;
   const files = { clear: async () => { throw new Error("The file is in use."); } } as Partial<SealedValues> as SealedValues;
   const api = { signOut: async () => { ended++; return []; } } as Partial<Api> as Api;
-  await expect(nativeSignIn(api, files).signOut()).rejects.toThrow("in use");
+  await expect(nativeSignIn(api, files).signOut(() => {})).rejects.toThrow("in use");
   expect(ended).toBe(1);
 });
 

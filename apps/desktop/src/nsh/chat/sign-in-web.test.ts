@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "nsh/test";
 import type { ChatStorage } from "./engine/storage";
+import type { KeyLeft, TellKeysLeft } from "./account-store";
 import { type SignInConfig, webSignIn } from "./sign-in-web";
 
 const at = { client: "test", scope: "chat", authorize: "https://a.example/authorize", token: "https://a.example/token", account: "https://a.example/account" };
@@ -45,6 +46,12 @@ afterEach(() => {
 
 const storage = { readBlob: async () => saved, writeBlob: async (_: string, __: string, text: string) => { saved = text; }, removeBlob: async () => { saved = undefined; } } as unknown as ChatStorage;
 const start = () => webSignIn(config, new URL("https://chat.example/"), Promise.resolve(storage));
+/** What is told of the keys that could not be ended. */
+const left = async (end: (tell: TellKeysLeft) => Promise<void>) => {
+  const told: KeyLeft[] = [];
+  await end((keys) => told.push(...keys));
+  return told;
+};
 /** Lets the time pass that a reply can take at most. */
 const later = () => {
   const state = JSON.parse(saved!);
@@ -58,17 +65,17 @@ test("the key of a removed way to pay ends at once, but one that has just paid o
   const { use, remove, end } = service.payers!;
   expect((await remove("1")).payers).toHaveLength(2);
   expect((await remove("2")).payers.map(({ id }) => id)).toEqual(["1"]);
-  expect(await end()).toEqual([]);
+  expect(await left(end)).toEqual([]);
   expect(ended).toEqual(["Bearer sk-2"]);
 
   saved = JSON.stringify({ kept: { person, held: [held("1"), held("2")], paying: "1" }, dropped: [] });
   await service.restore();
   await use("2");
   await remove("1");
-  await end();
+  await left(end);
   expect(ended).toHaveLength(1);
   later();
-  await end();
+  await left(end);
   expect(ended).toEqual(["Bearer sk-2", "Bearer sk-1"]);
 });
 
@@ -77,13 +84,13 @@ test("a key that the provider could not delete is told once, and tried again", a
   await service.restore();
   await service.payers!.remove("2");
   refuse = true;
-  expect(await service.payers!.end()).toEqual([{ provider: "redpill", account: "Alex" }]);
-  expect(await start().payers!.end()).toEqual([]);
+  expect(await left(service.payers!.end)).toEqual([{ provider: "redpill", account: "Alex" }]);
+  expect(await left(start().payers!.end)).toEqual([]);
   refuse = false;
-  await start().payers!.end();
+  await left(start().payers!.end);
   expect(ended).toEqual(["Bearer sk-2"]);
   refuse = true;
-  expect(await service.signOut()).toEqual([{ provider: "redpill", account: "Alex" }]);
+  expect(await left(service.signOut)).toEqual([{ provider: "redpill", account: "Alex" }]);
   expect(await start().restore()).toBeUndefined();
 });
 
@@ -93,7 +100,7 @@ test("each account whose key could not be ended is named once, but one from an o
   const service = start();
   await service.restore();
   refuse = true;
-  expect(await service.signOut()).toEqual([{ provider: "redpill", account: "Sam" }, { provider: "redpill", account: undefined }, { provider: "redpill", account: "Alex" }]);
+  expect(await left(service.signOut)).toEqual([{ provider: "redpill", account: "Sam" }, { provider: "redpill", account: undefined }, { provider: "redpill", account: "Alex" }]);
 });
 
 test("the way to pay that is chosen holds for the next message, and after a new start", async () => {
@@ -129,7 +136,7 @@ test("another tab has every change at once, also while the provider does not ans
   await settled();
   expect(seen).toEqual(["2 of 1,2", "2 of 2"]);
   provider = async () => Response.json({});
-  await here.signOut();
+  await left(here.signOut);
   await settled();
   expect(seen.at(-1)).toBeUndefined();
   expect(() => there.credential("redpill-1")).toThrow();
@@ -150,10 +157,10 @@ test("two ways to pay that have one key keep it as long as one of them is there"
   const service = start();
   await service.restore();
   await service.payers!.remove("3");
-  await service.payers!.end();
+  await left(service.payers!.end);
   expect(ended).toEqual([]);
   await service.payers!.remove("2");
-  await service.payers!.end();
+  await left(service.payers!.end);
   expect(ended).toEqual(["Bearer sk-2"]);
 });
 
@@ -164,18 +171,39 @@ test("a key that is in use is never ended, and a refusal does not say that a key
   await service.restore();
   await service.payers!.use("2");
   provider = async (init) => new Response(null, { status: init?.method === "DELETE" ? 204 : 401 });
-  expect(await service.payers!.end()).toEqual([{ provider: "phala" }]);
+  expect(await left(service.payers!.end)).toEqual([{ provider: "phala" }]);
   expect(ended).toEqual(["Bearer sk-3"]);
   refuse = true;
-  expect(await service.signOut()).toEqual([{ provider: "phala" }, { provider: "redpill", account: "Alex" }]);
+  expect(await left(service.signOut)).toEqual([{ provider: "phala" }, { provider: "redpill", account: "Alex" }]);
+});
+
+test("a page that goes away while it signs out leaves the keys to the next start, which tells whose are left", async () => {
+  const service = start();
+  await service.restore();
+  let asked = () => {};
+  const reached = new Promise<void>((resolve) => { asked = resolve; });
+  provider = () => { asked(); return new Promise(() => {}); };
+  void service.signOut(() => {});
+  await reached;
+  const again = start();
+  expect(await again.restore()).toBeUndefined();
+  refuse = true;
+  let kept: string | undefined;
+  await again.payers!.end((keys) => { kept = saved; expect(keys).toEqual([{ provider: "redpill", account: "Alex" }]); });
+  // The name was still there while it was told.
+  expect(kept).toContain("Alex");
+  refuse = false;
+  provider = async () => Response.json({});
+  expect(await left(start().payers!.end)).toEqual([]);
+  expect(saved).toBeUndefined();
 });
 
 test("on a device without room, or with what it kept damaged, signing out still takes the keys away", async () => {
   const service = webSignIn(config, new URL("https://chat.example/"), Promise.resolve({ ...storage, writeBlob: () => Promise.reject(new DOMException("No room.", "QuotaExceededError")) }));
   await service.restore();
-  expect(await service.signOut()).toEqual([]);
+  expect(await left(service.signOut)).toEqual([]);
   expect([saved, ended]).toEqual([undefined, ["Bearer sk-1", "Bearer sk-2"]]);
   saved = "{";
-  await start().signOut();
+  await left(start().signOut);
   expect(saved).toBeUndefined();
 });

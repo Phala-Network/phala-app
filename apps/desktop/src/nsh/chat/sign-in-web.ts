@@ -357,15 +357,15 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
         });
         return signedIn();
       },
-      end: () => navigator.locks.request(KEYS, { mode: "shared" }, async () => {
+      end: (tell) => navigator.locks.request(KEYS, { mode: "shared" }, async () => {
         const { dropped } = await read();
         const due = [...dropped.filter(({ after }) => after <= Date.now()), ...unsaved.splice(0)];
-        if (!due.length) return [];
+        if (!due.length) return;
         const ended = new Map(await Promise.all(due.map(async (one) => [one.key, await revoke(one)] as const)));
+        tell(placesOf(due.filter(({ key, told }) => !told && !ended.get(key))));
         await change((state) => ({
           ...state, dropped: state.dropped.flatMap((one) => ended.get(one.key) ? [] : [ended.has(one.key) ? { ...one, told: true as const } : one]),
         })).catch(console.error);
-        return placesOf(due.filter(({ key, told }) => !told && !ended.get(key)));
       }),
       async refresh() {
         if (!kept) return undefined;
@@ -382,20 +382,23 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
         return shown();
       },
     },
-    async signOut() {
+    async signOut(tell) {
       kept = undefined;
       facts.clear();
-      let all = unsaved.splice(0);
+      const early = unsaved.splice(0);
+      let all: readonly Dropped[] = [];
       await change(({ kept: left, dropped }) => {
-        all = [...all, ...dropped, ...left ? drop(left.person, left.held, left.paying) : []];
-        return { dropped: [] };
-      });
-      return navigator.locks.request(KEYS, { mode: "shared" }, async () => {
+        all = [...early, ...dropped, ...left ? drop(left.person, left.held, left.paying) : []].map(({ told: _, ...one }) => ({ ...one, after: 0 }));
+        return { dropped: all };
+        // Without room for that they go at once.
+      }).catch(() => change(() => ({ dropped: [] })));
+      await navigator.locks.request(KEYS, { mode: "shared" }, async () => {
         // Another tab may have signed in again since.
         const { kept: again } = await read();
         const due = all.filter(({ key }) => !again?.held.some((held) => held.key === key));
         const ended = await Promise.all(due.map(revoke));
-        return placesOf(due.filter((_, index) => !ended[index]));
+        tell(placesOf(due.filter((_, index) => !ended[index])));
+        await change((state) => ({ ...state, dropped: state.dropped.filter(({ key }) => !all.some((one) => one.key === key)) }));
       });
     },
     leave() { kept = undefined; facts.clear(); },

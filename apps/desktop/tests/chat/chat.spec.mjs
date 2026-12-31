@@ -778,6 +778,48 @@ test("a project's file reaches the model, and is there again after a reload and 
   await expect(other.getByText("You said: Third I know the word lantern")).toBeVisible();
 });
 
+test("a large picture is made smaller on the device, however it is turned, and a small one stays", async ({ page }) => {
+  await setUp(page, newUser());
+  /** The left half red, the right half as given. */
+  const made = async (width, height, type, right) => Buffer.from(await page.evaluate(async ([width, height, type, right]) => {
+    const canvas = Object.assign(document.createElement("canvas"), { width, height });
+    const context = canvas.getContext("2d");
+    context.fillStyle = "red";
+    context.fillRect(0, 0, width / 2, height);
+    context.fillStyle = right;
+    context.fillRect(width / 2, 0, width / 2, height);
+    return canvas.toDataURL(type).split(",")[1];
+  }, [width, height, type, right]), "base64");
+  // Its camera says: turned by 90 degrees.
+  const photo = await made(5000, 300, "image/jpeg", "blue");
+  const turned = Buffer.concat([photo.subarray(0, 2), Buffer.from("ffe10022457869660000" + "4d4d002a00000008" + "0001" + "011200030000000100060000" + "00000000", "hex"), photo.subarray(2)]);
+  const small = await made(2048, 20, "image/jpeg", "blue");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByText("Add images").click();
+  await (await chooser).setFiles([
+    { name: "photo.jpg", mimeType: "image/jpeg", buffer: turned },
+    { name: "clear.png", mimeType: "image/png", buffer: await made(3000, 90, "image/png", "transparent") },
+    { name: "small.jpg", mimeType: "image/jpeg", buffer: small },
+  ]);
+  /** What the message will hold: its size, and the colours at the start and at the end. */
+  const seen = async (name) => {
+    const address = await page.getByRole("img", { name }).evaluate((image) => (image.querySelector("img") ?? image).src);
+    return page.evaluate(async (address) => {
+      const image = Object.assign(new Image(), { src: address });
+      await image.decode();
+      const context = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
+      context.drawImage(image, 0, 0);
+      const at = (x, y) => [...context.getImageData(x, y, 1, 1).data].map((part) => Math.round(part / 25) * 25);
+      return { size: [image.width, image.height], colours: [at(5, 5), at(image.width - 5, image.height - 5)] };
+    }, address);
+  };
+  const [red, blue] = [[250, 0, 0, 250], [0, 0, 250, 250]];
+  expect(await seen("photo.jpg")).toEqual({ size: [123, 2048], colours: [red, blue] });
+  expect(await seen("clear.png")).toEqual({ size: [2048, 61], colours: [red, [0, 0, 0, 0]] });
+  expect((await seen("small.jpg")).size).toEqual([2048, 20]);
+});
+
 test("the model searches the web once it is allowed to, and the reply names its source", async ({ page }) => {
   await setUp(page, newUser());
   await useModel(page, "Curious");

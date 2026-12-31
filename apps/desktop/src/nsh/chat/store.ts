@@ -4,7 +4,7 @@ import { createChatEngine, type ChatEngine } from "./engine/engine";
 import type { ChatStorage, KeyValues } from "./engine/storage";
 import { activePath } from "./engine/tree";
 import type { PhoneUser } from "./AppLock";
-import type { TakePhoto } from "./attachments";
+import type { ShrinkPicture, TakePhoto } from "./attachments";
 import { noticeReply, noticesOn } from "./reply-notice";
 import type { ReadPdf } from "./documents/document";
 import type { AskWindow } from "./AskWindow";
@@ -26,6 +26,7 @@ export interface ChatHost {
   /** Copies what no clipboard history may keep. Without it the text is copied as any other. */
   copySecret?: (text: string) => Promise<void>;
   readPdf?: ReadPdf;
+  shrinkPicture?: ShrinkPicture;
   /** Without it there is no camera to use. An error with the code `EACCES` says that the user does not allow it. */
   takePhoto?: TakePhoto;
   /** Lets the user lock the app. */
@@ -301,6 +302,7 @@ export function createChatStore(options: ChatStoreOptions) {
     },
     copySecret: options.host?.copySecret,
     readPdf: options.host?.readPdf,
+    shrinkPicture: options.host?.shrinkPicture,
     takePhoto: options.host?.takePhoto,
     /** The import under way: it goes on when its sheet is closed. */
     importing,

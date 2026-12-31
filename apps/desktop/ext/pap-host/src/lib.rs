@@ -98,6 +98,15 @@ impl PapHost {
         receive.await.map_err(|_| FAILED)?
     }
 
+    /// The picture with at most `side` pixels on its longer side.
+    pub async fn shrink_picture(file: Vec<u8>, side: u32) -> Result<Vec<u8>, String> {
+        let (send, receive) = oneshot::channel();
+        runtime()?.spawn(async move {
+            let _ = send.send(pdf::shrink(file, side).await);
+        });
+        receive.await.map_err(|_| FAILED)?
+    }
+
     /// Returns queued events for the desktop session as a JSON array.
     pub async fn drain_events(background: bool) -> Result<String, String> {
         BACKGROUND.store(background, std::sync::atomic::Ordering::Relaxed);

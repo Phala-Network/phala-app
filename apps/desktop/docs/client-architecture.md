@@ -106,6 +106,14 @@ once per backend version.
   releases do not contain it. Word, PowerPoint and Excel files are zipped XML, read by
   `office.ts` in the app itself, with limits on their entries, unpacked size and
   time.
+- A picture for a chat goes out with at most 2048 pixels on its longer side,
+  upright and without its metadata, however it was added (`chat/attachments.ts`).
+  A smaller one keeps its pixels. A larger one is made smaller before it is sealed:
+  by the browser on the web (`picture-web.ts`), by the program or thread that reads
+  PDFs elsewhere, and by the system for a phone's photo picker and camera. What is
+  transparent stays PNG, the rest becomes JPEG, and of a large animation the
+  first picture is left. The limits are 50 MB and 200 megapixels (60 on phones)
+  before, and 10 MB after.
 - Chat keeps drafts on the device only (`engine/drafts.ts`), sealed by
   `engine/sealed.ts` with a key the platform gives through `ChatHost.openDevice`.
   A sent message stays a draft until its chat has stored it. In the browser the

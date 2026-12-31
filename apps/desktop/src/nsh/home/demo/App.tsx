@@ -4,6 +4,7 @@ import { host, View } from "nsh";
 import { ChatDemo, readChoices } from "../../chat/demo/Demo";
 import { restorePreferences } from "../../chat/preferences";
 import { readPdf } from "../../chat/documents/pdf-web";
+import { shrinkPicture } from "../../chat/picture-web";
 import { openDevice } from "../../chat/device-web";
 import { voices } from "../../chat/read-aloud-web";
 import { chatMenu } from "../../chat/shortcuts";
@@ -32,7 +33,7 @@ async function preview() {
     menu: chatMenu, tray: () => () => ({ label: "" }),
     home: (props) => <Home {...props} corner={() => <View class="mr-2"><Badge tone="warning" text={t("home.sample")} /></View>} />,
     view: (props) => (
-      <ChatDemo signedIn={chosen !== "first" && chosen !== "old"} model={model} active={props.active} show={props.show} host={{ readPdf, openDevice, speech, voices }}
+      <ChatDemo signedIn={chosen !== "first" && chosen !== "old"} model={model} active={props.active} show={props.show} host={{ readPdf, shrinkPicture, openDevice, speech, voices }}
         appearance={{ value: () => appearance() ?? "system", set: (value) => void saveAppearance(value) }} />
     ),
   });

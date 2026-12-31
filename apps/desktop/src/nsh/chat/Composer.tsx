@@ -108,7 +108,7 @@ async function addAttachments(store: ChatStore, name: string, choose: (limit: nu
     queue = queue.then(async () => {
       if (abort.signal.aborted) return;
       const result = await readSource(source, {
-        signal: abort.signal, room: roomFor(store.unsent.draft(chat).attachments, store.modelIn(conversation()), projectSize(store, conversation())), readPdf: store.readPdf,
+        signal: abort.signal, room: roomFor(store.unsent.draft(chat).attachments, store.modelIn(conversation()), projectSize(store, conversation())), readPdf: store.readPdf, shrinkPicture: store.shrinkPicture,
         onPage: (read, of) => store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.map((item) => item.id === id ? { ...item, pages: { read, of } } : item) })),
       });
       if (typeof result === "string") return end(id)(result);

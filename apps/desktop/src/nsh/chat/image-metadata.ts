@@ -17,6 +17,30 @@ export function withoutMetadata(bytes: Uint8Array): Picture | undefined {
   return undefined;
 }
 
+/** The width and height that the picture's own data says, before it is turned. Throws when it says none. */
+export function sidesOf({ type, bytes }: Picture): [number, number] {
+  const data = view(bytes);
+  switch (type) {
+    case "image/png": return [data.getUint32(16), data.getUint32(20)];
+    case "image/gif": return [data.getUint16(6, true), data.getUint16(8, true)];
+    case "image/webp": {
+      const kind = ascii(bytes, 12, 4);
+      const upTo14Bits = (at: number) => data.getUint16(at, true) & 0x3fff;
+      if (kind === "VP8 ") return [upTo14Bits(26), upTo14Bits(28)];
+      if (kind === "VP8L") return [upTo14Bits(21) + 1, (data.getUint32(21, true) >>> 14 & 0x3fff) + 1];
+      return [(data.getUint32(24, true) & 0xffffff) + 1, (data.getUint32(26, true) >>> 8) + 1];
+    }
+    case "image/jpeg": {
+      for (let at = 2; ; at += 2 + data.getUint16(at + 2)) {
+        const marker = take(bytes, at, 9)[1]!;
+        // The segments that begin a picture. The others of these numbers hold tables.
+        if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return [data.getUint16(at + 7), data.getUint16(at + 5)];
+        if (marker === 0xda) damaged();
+      }
+    }
+  }
+}
+
 /** HEIC and its relatives: an `ftyp` box with one of their brands. */
 export const isHeic = (bytes: Uint8Array) => starts(bytes, 4, "ftyp") && /^(hei[cfsmx]|hev[cmsx]|mif1|msf1)$/.test(ascii(bytes, 8, 4));
 

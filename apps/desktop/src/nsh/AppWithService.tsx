@@ -23,12 +23,12 @@ export async function startWithService({ addresses, releases }: { addresses: rea
   const device = nativeVaultDevice(values, host);
   // `api` is there once the window opens.
   const setup = () => {
-    const { chatSignIn, readPdf, saveFile } = api;
+    const { chatSignIn, readPdf, saveFile, shrinkPicture } = api;
     if (!chatSignIn) throw new Error("The chat needs the desktop app.");
     return {
       addresses, platform, device,
       accounts: nativeSignIn({ ...api, ...chatSignIn }, values),
-      host: { askWindow, saveFile, copySecret: (text: string) => api.copyText(text, true), readPdf: readPdf && pdfReader(readPdf), speech: nativeSpeech(host.Microphone, host.LocalSpeech), voices: nativeVoices(host.LocalVoices) },
+      host: { askWindow, saveFile, copySecret: (text: string) => api.copyText(text, true), readPdf: readPdf && pdfReader(readPdf), shrinkPicture, speech: nativeSpeech(host.Microphone, host.LocalSpeech), voices: nativeVoices(host.LocalVoices) },
     };
   };
   start({ menu: chatMenu, tray: askEntry, home: Home, view: (props) => (

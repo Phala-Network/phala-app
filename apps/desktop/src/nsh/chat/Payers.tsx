@@ -54,7 +54,7 @@ export function PayerSheet(props: { store: AccountStore; account: Account; onClo
                   <If when={pays(payer())}><Icon source={icons.check} /></If>
                 </Radio>
                 <If when={!pays(payer())}>
-                  <IconButton ghost label={t("common.pair", { name: t("payer.remove"), value: `${payer().workspace}, ${fundingLabel(payer())}` })} icon={icons.trash} disabled={busy()} onPress={() => remove(payer())} />
+                  <IconButton ghost label={t("common.pair", { name: t("payer.remove"), value: [payer().workspace, fundingLabel(payer())].filter(Boolean).join(", ") })} icon={icons.trash} disabled={busy()} onPress={() => remove(payer())} />
                 </If>
               </View>
             )}

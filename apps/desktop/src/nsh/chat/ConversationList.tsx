@@ -212,9 +212,9 @@ function Row(props: { ref: (row: ViewRef) => void; store: ChatStore; conversatio
     onPress: () => { props.store.engine.select(props.conversation.id); props.onChosen?.(); },
   });
   return (
-    <ActionArea sections={conversationActions(props.store, props.conversation, props.onRename, props)}><View {...row.area} class="group h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center rounded-(--radius-nav) pr-0.5" classList={row.look()}>
-      {/* Around the button, so that the keyboard shows the hint too. */}
-      <View tooltip={<Hint label={exactly().format(props.conversation.updatedAt)} />} class="h-full min-w-0 flex-1 flex-row items-center gap-2 pl-3">
+    // Around the button, so that the keyboard shows the hint too. It stands outside the list, whose edge is 8 away.
+    <ActionArea sections={conversationActions(props.store, props.conversation, props.onRename, props)}><View {...row.area} tooltip={<Hint beside={14} label={exactly().format(props.conversation.updatedAt)} />} class="group h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center rounded-(--radius-nav) pr-0.5" classList={row.look()}>
+      <View class="h-full min-w-0 flex-1 flex-row items-center gap-2 pl-3">
         <row.Target ref={props.ref} />
         <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": selected() || Boolean(props.conversation.unread) }}>{props.conversation.title}</Text>
         <If when={props.conversation.unread}><UnreadDot /></If>

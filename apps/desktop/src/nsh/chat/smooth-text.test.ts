@@ -1,5 +1,6 @@
 import { signal } from "nsh";
 import { expect, test } from "nsh/test";
+import { openCode } from "./engine/markdown";
 import { createPace, cutBefore, smoothText } from "./smooth-text";
 
 /** What shows in each frame of a text that comes in pieces every 100 ms, and what had arrived by then. */
@@ -72,4 +73,11 @@ test("what comes after a lost stream, or to a text that was there already, shows
   lost.set(false);
   add(" Seven.");
   expect(smooth.text()).toBe("One two three. Four five six. Seven.");
+});
+
+test("code whose end is yet to come is told from the text before it", () => {
+  expect(openCode("One\n\n```ts x\na\n\nb")).toEqual({ before: "One\n\n", fence: "```", language: "ts", code: "a\n\nb" });
+  expect(openCode("````md\n```ts\n```\n")).toEqual({ before: "", fence: "````", language: "md", code: "```ts\n```\n" });
+  expect(openCode("```")).toEqual({ before: "", fence: "```", language: "", code: "" });
+  for (const text of ["", "One\n", "```\na\n```", "- one\n  ```ts\n  a", "> ```\n> a"]) expect(openCode(text)).toBe(undefined);
 });

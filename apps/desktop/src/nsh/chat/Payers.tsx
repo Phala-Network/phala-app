@@ -63,7 +63,7 @@ export function PayerSheet(props: { store: AccountStore; account: Account; onClo
         <If when={store.waiting()} else={<View class="flex-row px-3 pt-2"><Button label={t("payer.add")} icon={icons.plus} onPress={() => void add()} /></View>}>
           <View role="status" class="flex-row flex-wrap items-center gap-3 px-3 pt-2">
             <Text class="min-w-0 flex-1 basis-48 text-sm text-muted-foreground">{t("payer.browser")}</Text>
-            <Button label={t("signIn.cancel")} onPress={store.cancel} />
+            <Button label={t("common.cancel")} onPress={store.cancel} />
           </View>
         </If>
         <If when={store.error()}>{(error) => <Text role="alert" class="px-3 pt-2 text-sm text-destructive">{t(error())}</Text>}</If>

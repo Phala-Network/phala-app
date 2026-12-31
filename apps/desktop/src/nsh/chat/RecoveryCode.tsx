@@ -1,7 +1,8 @@
 // The recovery code: shown at the first start, or offered later when a passkey made the key.
-import { effect, Storage, Text, View } from "nsh";
+import { effect, lifecycle, platform, type Signal, signal, Storage, Text, View } from "nsh";
 import { Button, icons, Section, Sheet } from "../ui";
 import { confirmed } from "../ui/alert";
+import { isMobileApp } from "../ui/platform";
 import { notify } from "../ui/Notifications";
 import { copySecret } from "./clipboard";
 import { t } from "./i18n";
@@ -15,27 +16,42 @@ const WEEK = 7 * 86_400_000;
 /** The chats it was offered for last, and when. */
 export const CODE_OFFERED = "chat.codeOffered";
 
-export function CodeBox(props: { code: string } & Pick<ChatHost, "saveFile" | "copySecret">) {
-  const copy = async () => { if (await copySecret(props.code, props.copySecret)) notify(t("common.copied")); };
+/** How the code was kept, if it was. */
+export type Kept = "copied" | "file" | undefined;
+
+/** Until the code is kept, copying it is the main thing to do. */
+export function CodeBox(props: { code: string; kept: Signal<Kept> } & Pick<ChatHost, "saveFile" | "copySecret">) {
+  const copy = async () => {
+    if (!await copySecret(props.code, props.copySecret)) return;
+    props.kept.set("copied");
+    notify(t("common.copied"));
+  };
   const save = async (saveFile: SaveFile) => {
     try {
       await saveFile("phala-recovery-code.txt", `${props.code}\n`);
+      if (!props.kept()) props.kept.set("file");
     } catch {
       notify(t("export.failed"), "danger");
     }
   };
+  /** Left out of the picture that a phone keeps for its app switcher. */
+  const hidden = () => isMobileApp && lifecycle() !== "active";
+  const shown = () => hidden() ? props.code.replace(/[^-]/g, "•") : props.code;
   return (
     <View class="gap-3">
       <View class="items-center rounded-(--radius-group) border border-border bg-card px-3 py-4">
-        <Text accessibilityLabel={t("common.pair", { name: t("vault.codeLabel"), value: props.code })} class="select-text text-center font-mono text-base leading-6 text-foreground">{props.code}</Text>
+        <Text accessibilityLabel={t("common.pair", { name: t("vault.codeLabel"), value: shown() })} class="select-text text-center font-mono text-base leading-6 text-foreground">{shown()}</Text>
       </View>
       <View class="flex-row justify-center gap-2">
-        <Button size="md" label={t("vault.copy")} icon={icons.copy} onPress={() => void copy()} />
+        <Button size="md" variant={props.kept() ? "outline" : "primary"} label={t("vault.copy")} icon={icons.copy} onPress={() => void copy()} />
         <If when={props.saveFile}>{(saveFile) => <Button size="md" label={t("vault.saveFile")} icon={icons.download} onPress={() => void save(saveFile())} />}</If>
       </View>
     </View>
   );
 }
+
+/** Ends the step of the code. Who has only paper says so, and that is not the main way. The apps do not learn whether the file was saved or the user gave up, so there the user says it. */
+export const codeDone = (kept: Kept) => t(!kept ? "vault.codeWritten" : kept === "file" && platform.os !== "web" ? "vault.codeFiled" : "vault.codeSaved");
 
 const open = (vault: VaultStore) => {
   const state = vault.state();
@@ -45,18 +61,21 @@ const open = (vault: VaultStore) => {
 export function RecoveryCodeSheet(props: Pick<ChatHost, "saveFile" | "copySecret"> & { vault: VaultStore; onClose: () => void }) {
   const { vault } = props;
   const code = () => open(vault)?.code;
+  const kept = signal<Kept>(undefined);
   const later = () => { vault.back(); props.onClose(); };
   /** The code shown takes the place of another. */
   const replaces = () => Boolean(code()) && !open(vault)?.codeMissing;
   effect(() => { if (!open(vault)?.codeMissing && !code()) props.onClose(); });
+  // Right after the passkey was made nothing more is asked for, so the code is there at once.
+  effect(() => { if (!vault.busy() && open(vault)?.codeMissing && !code() && vault.codeAtHand()) void vault.offerCode(); });
   return (
     <Sheet open title={t("vault.code")} onClose={later} footer={<>
       <Button size="md" variant="ghost" label={t(replaces() ? "common.cancel" : "vault.later")} disabled={vault.busy()} onPress={later} />
-      <Button size="md" variant="primary" label={t(code() ? "vault.codeSaved" : "vault.showCode")} loading={vault.busy()} onPress={() => void (code() ? vault.codeSaved() : vault.offerCode())} />
+      <Button size="md" variant={code() && !kept() ? "outline" : "primary"} label={code() ? codeDone(kept()) : t("vault.showCode")} loading={vault.busy()} onPress={() => void (code() ? vault.codeSaved() : vault.offerCode())} />
     </>}>
       <View class="gap-4">
         <Text class="text-sm leading-5 text-muted-foreground">{t(replaces() ? "vault.codeNew" : code() ? "vault.codeSpare" : "vault.codeOffer")}</Text>
-        <If when={code()}>{(shown) => <CodeBox code={shown()} saveFile={props.saveFile} copySecret={props.copySecret} />}</If>
+        <If when={code()}>{(shown) => <CodeBox code={shown()} kept={kept} saveFile={props.saveFile} copySecret={props.copySecret} />}</If>
         <VaultError vault={vault} />
       </View>
     </Sheet>

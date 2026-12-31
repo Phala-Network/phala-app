@@ -16,7 +16,7 @@ test("a chat made in the native app opens in another one with the recovery code,
   await app.waitFor("role:button[Create recovery code]", { timeout: 20_000 });
   await app.press("role:button[Create recovery code]");
   const code = app.texts().find((text) => /^([0-9A-Z]{5}-){4}[0-9A-Z]{6}$/.test(text))!;
-  await app.press("role:button[I have saved it]");
+  await app.press("role:button[I wrote it down]");
   await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });
   await app.type("id:composer", "Hello from Linux");
   await app.press("role:button[Send]");
@@ -47,10 +47,10 @@ test("a chat made in the native app opens in another one with the recovery code,
 
   // A device that starts afresh.
   const fresh = await start();
-  await fresh.waitFor("role:button[I cannot open these chats]", { timeout: 20_000 });
-  await fresh.press("role:button[I cannot open these chats]");
-  await fresh.press("role:button[Create recovery code]");
-  await fresh.press("role:button[I have saved it]");
+  await fresh.waitFor("role:button[Lost your recovery code?]", { timeout: 20_000 });
+  await fresh.press("role:button[Lost your recovery code?]");
+  await fresh.press("role:button[Start new chats]");
+  await fresh.press("role:button[I wrote it down]");
   await fresh.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });
   for (const each of [app, other, fresh]) await noKeyLeft(each);
 }, 120_000);

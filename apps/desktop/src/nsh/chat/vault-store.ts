@@ -9,7 +9,7 @@ import { NotVerified, type ServicePlatform } from "./service/channel";
 import { type VaultChats, vaultChats } from "./service/chats";
 import { type AccountKey, accessSecret, newAccountKey } from "./service/keys";
 import { PasskeyRefused, PasskeyUnfit } from "./service/passkey";
-import { newRecoveryCode, openWithCode, readRecoveryCode, wrapWithCode } from "./service/recovery";
+import { hasCodeForm, newRecoveryCode, openWithCode, readRecoveryCode, wrapWithCode } from "./service/recovery";
 import { copyOnly, createService, inVault, shutOut } from "./service/service";
 import { type Shares, vaultShares } from "./service/shares";
 import { serviceTransport } from "./service/transport";
@@ -104,6 +104,8 @@ export type VaultState =
 
 export type VaultTrouble =
   | "wrongCode"
+  /** It has not the length or the letters of one. */
+  | "malformedCode"
   /** No passkey here opens any of them. */
   | "noPasskey"
   | "passkeyRefused"
@@ -366,6 +368,8 @@ export function createVaultStore({ account, name, addresses, platform, device, p
     canPasskey: usable,
     /** Whether one of the locked sets has a passkey to try. */
     hasPasskey: () => state().state === "locked" && usable() && passkeys!.has(vaults),
+    /** Whether one of the locked sets has a recovery code. */
+    hasCode: () => state().state === "locked" && vaults.some(({ id }) => !lacksCode(id)),
     retry: () => void check(),
     /** Opens the copy of the locked chats, to read. `retry` leaves it. */
     readCopy: () => act(readCopy),
@@ -411,6 +415,8 @@ export function createVaultStore({ account, name, addresses, platform, device, p
       if (!atHand) return "noPasskey";
       amend({ code: newRecoveryCode() });
     }),
+    /** Whether `offerCode` has the key already, and so asks for no passkey. */
+    codeAtHand: () => Boolean(atHand),
     /** Goes on to the end once called, also when `back` closes what shows the code meanwhile. */
     codeSaved: () => act(async () => {
       const current = state();
@@ -463,7 +469,10 @@ export function createVaultStore({ account, name, addresses, platform, device, p
 
     unlockWithCode: (text: string) => act(async () => {
       const code = readRecoveryCode(text);
-      return code ? tryUnlock(({ id, wraps }) => openWithCode(code, id, wraps), "wrongCode") : "wrongCode";
+      if (!code) return hasCodeForm(text) ? "wrongCode" : "malformedCode";
+      // Another device may have made this code while the page stood here.
+      await read();
+      return tryUnlock(({ id, wraps }) => openWithCode(code, id, wraps), "wrongCode");
     }),
     unlockWithPasskey: () => act(async () => {
       const found = await askPasskeys(vaults, (open) => unlock(service, vaults, open));

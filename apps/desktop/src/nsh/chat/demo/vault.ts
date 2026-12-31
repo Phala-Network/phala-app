@@ -2,6 +2,7 @@
 import { batch, signal } from "nsh";
 import type { ChatSession, ChatSet, VaultState, VaultStore, VaultTrouble } from "../vault-store";
 import { t } from "../i18n";
+import { hasCodeForm } from "../service/recovery";
 import { wait } from "./runs";
 
 const CODE = "SAMP1-ECODE-N0TRE-A1234-56789A";
@@ -32,6 +33,8 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
     const current = state();
     if (current.state === "open") state.set({ ...current, ...change });
   };
+  /** New chats have just begun with a passkey. */
+  let begun = false;
   const skipPasskey = () => amend({ canAddPasskey: false });
   /** Makes another set, and opens it. */
   const begin = (extra: Parameters<typeof open>[1]) => {
@@ -53,11 +56,13 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
       return current.state !== "open" ? "unknown" : current.codeMissing ? "passkey" : "code";
     },
     hasPasskey: () => state().state === "locked",
+    hasCode: () => state().state === "locked",
     retry: () => void state.set(locked()),
     readCopy: async () => {},
     onlyHere: () => false,
     create: make, startNew: make,
-    createWithPasskey: () => act(() => begin({ canAddPasskey: false, codeMissing: true })),
+    createWithPasskey: () => act(() => { begun = true; begin({ canAddPasskey: false, codeMissing: true }); }),
+    codeAtHand: () => begun,
     offerCode: () => act(() => amend({ code: CODE })),
     codeSaved: () => act(() => {
       const current = state();
@@ -65,9 +70,13 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
       else begin({ canAddPasskey: true });
     }),
     replaceCode: () => amend({ code: CODE }),
-    back: () => state().state === "open" ? amend({ code: undefined }) : state.set(locked()),
+    back() {
+      begun = false;
+      if (state().state === "open") amend({ code: undefined });
+      else state.set(locked());
+    },
     unlockWithCode: (text) => act(() => {
-      if (text.trim().toUpperCase() !== CODE) return "wrongCode";
+      if (text.trim().toUpperCase() !== CODE) return hasCodeForm(text) ? "wrongCode" : "malformedCode";
       state.set(open("sample-new", { canAddPasskey: true }));
     }),
     unlockWithPasskey: () => act(() => state.set(open("sample-new", { canAddPasskey: false }))),

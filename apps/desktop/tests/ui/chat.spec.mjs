@@ -1054,3 +1054,82 @@ test("a chat in the list shows when it last changed, under the pointer and where
   await expect(chat("Flat sourdough")).toBeFocused();
   await expect(shown).toHaveCount(1);
 });
+
+test.describe("before the chats", () => {
+  const button = (page, name) => page.getByRole("button", { name, exact: true });
+  const show = async (page, state) => {
+    await open(page);
+    await button(page, "Demo").click();
+    await page.getByText(state, { exact: true }).click();
+  };
+
+  test("a step takes the focus, and Back and Escape return to the button that led there", async ({ page }) => {
+    await show(page, "On another device");
+    await expect(page.getByRole("heading", { name: "Unlock your chats" })).toBeFocused();
+    await button(page, "Use recovery code").click();
+    await expect(page.getByRole("textbox", { name: "Recovery code" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(button(page, "Use recovery code")).toBeFocused();
+    await button(page, "Lost your passkey and recovery code?").click();
+    await expect(page.getByRole("heading", { name: "Lost your passkey and recovery code?" })).toBeFocused();
+    await button(page, "Start new chats").click();
+    await expect(page.getByText(/nobody can open them on another device/)).toBeVisible();
+    await button(page, "Use a recovery code instead").click();
+    await expect(page.getByRole("heading", { name: "Save your recovery code" })).toBeFocused();
+    await button(page, "Back").click();
+    await expect(button(page, "Use a recovery code instead")).toBeFocused();
+    await button(page, "Back").click();
+    await expect(button(page, "Start new chats")).toBeFocused();
+    await button(page, "Back").click();
+    await expect(button(page, "Lost your passkey and recovery code?")).toBeFocused();
+  });
+
+  test("Escape on a question ends the question, and the step below stays", async ({ page }) => {
+    await show(page, "On another device");
+    await button(page, "Lost your passkey and recovery code?").click();
+    const step = page.getByRole("heading", { name: "Lost your passkey and recovery code?" });
+    for (const [press, title] of [
+      [page.getByRole("button", { name: /^Delete/ }).first(), "Delete these locked chats?"],
+      [button(page, "Sign out"), "Sign out and delete your chats from this device?"],
+    ]) {
+      await press.click();
+      await expect(page.getByRole("alertdialog", { name: title })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("alertdialog")).toHaveCount(0);
+      await expect(step).toBeVisible();
+    }
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("heading", { name: "Unlock your chats" })).toBeVisible();
+  });
+
+  test("a wrong code is told at the field, which keeps the focus", async ({ page }) => {
+    await show(page, "On another device");
+    await button(page, "Use recovery code").click();
+    const field = page.getByRole("textbox", { name: "Recovery code" });
+    await field.fill("SAMP1-ECODE");
+    await button(page, "Unlock").click();
+    await expect(field).toHaveAccessibleDescription(/It has 26 letters and numbers/);
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    await expect(field).toBeFocused();
+    await field.fill("SAMP1-ECODE-N0TRE-A1234-567890");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await field.press("Enter");
+    await expect(field).toHaveAccessibleDescription("This code opens none of your chats. Check it and try again.");
+    await expect(field).toBeFocused();
+    await field.fill("SAMP1-ECODE-N0TRE-A1234-56789A");
+    await field.press("Enter");
+    await expect(page.getByRole("heading", { name: "Unlock with a passkey next time" })).toBeFocused();
+  });
+
+  test("the code is there at once after the passkey was made, and copying it comes before going on", async ({ page }) => {
+    await show(page, "First sign-in");
+    await button(page, "Continue with Face ID, fingerprint or passkey").click();
+    await expect(page.getByText("SAMP1-ECODE-N0TRE-A1234-56789A")).toBeVisible();
+    await expect(button(page, "Later")).toBeVisible();
+    await expect(button(page, "Continue")).toHaveCount(0);
+    await expect(button(page, "I wrote it down")).toBeVisible();
+    await button(page, "Copy").click();
+    await button(page, "Continue").click();
+    await expect(page.getByText("SAMP1-ECODE-N0TRE-A1234-56789A")).toHaveCount(0);
+  });
+});

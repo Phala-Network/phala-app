@@ -9,7 +9,7 @@ test("signs in with the browser flow, sends, switches what pays, the account and
   await app.press("role:button[Continue with Phala]");
   await app.waitFor("role:button[Create recovery code]", long);
   await app.press("role:button[Create recovery code]");
-  await app.press("role:button[I have saved it]");
+  await app.press("role:button[I wrote it down]");
   await app.waitFor("label:/^Encrypted\\. About this conversation/", long);
   // Nothing can be sent before the models are there.
   await app.waitFor("text:Echo", long);
@@ -46,7 +46,7 @@ test("signs in with the browser flow, sends, switches what pays, the account and
   await switchAccount();
   await app.waitFor("role:button[Create recovery code]", long);
   await app.press("role:button[Create recovery code]");
-  await app.press("role:button[I have saved it]");
+  await app.press("role:button[I wrote it down]");
   await app.waitFor("label:/^Encrypted\\. About this conversation/", long);
   expect(app.shows("text:You said: Hello from the desktop")).toBe(false);
   await switchAccount();

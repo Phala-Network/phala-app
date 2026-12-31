@@ -14,6 +14,8 @@ interface WrappedKey {
 
 interface WireChat extends Partial<WrappedKey> {
   id: string;
+  /** Which change of the vault made it so. */
+  seq?: number;
   deleted: boolean;
   binned_until?: string;
   delete_at?: string | null;
@@ -36,6 +38,12 @@ interface WireRecord {
   revision?: number;
   ciphertext?: string;
   deleted?: true;
+}
+
+interface Sealed {
+  id: string;
+  revision: number;
+  ciphertext: string;
 }
 
 interface Changes {
@@ -89,11 +97,20 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     keys.delete(chat);
     for (const key of [cursorAt(chat), chatAt(chat), ...await startingIn(from, recordAt(chat), blobAt(chat))]) await from.removeItem(key);
   };
-  const keepChat = ({ wrapped_key, key_version, binned_until, delete_at, id }: Omit<WireChat, "deleted">, to: KeyValues = copy) =>
-    to.setItem(chatAt(id), JSON.stringify({ wrapped_key, key_version, binned_until, delete_at }));
-  const keptChat = async (chat: string): Promise<Omit<WireChat, "id" | "deleted"> | undefined> => {
-    const kept = await copy.getItem(chatAt(chat));
+  const keptChat = async (chat: string, from: KeyValues = copy): Promise<Omit<WireChat, "id" | "deleted"> | undefined> => {
+    const kept = await from.getItem(chatAt(chat));
     return kept === null ? undefined : JSON.parse(kept);
+  };
+  /**
+   * Keeps what the service said of a chat, unless what is here is newer. A chat that is
+   * not here although the list was read past this change was deleted since, and stays so.
+   * Tells whether the chat is here.
+   */
+  const keepChat = async ({ id, seq = 0, wrapped_key, key_version, binned_until, delete_at }: Omit<WireChat, "deleted">, to: KeyValues): Promise<boolean> => {
+    const here = await keptChat(id, to);
+    if (here ? seq < (here.seq ?? 0) : seq > 0 && seq <= await readTo(undefined, to)) return Boolean(here);
+    await to.setItem(chatAt(id), JSON.stringify({ seq, wrapped_key, key_version, binned_until, delete_at }));
+    return true;
   };
   const chatsHere = async () => (await starting(chatAt(""))).map((key) => key.slice(chatAt("").length));
   const kept = async (chat: string, id: string, from: KeyValues = copy) => {
@@ -103,8 +120,12 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     return { revision: Number(value.slice(0, space)), ciphertext: value.slice(space + 1) };
   };
   /** A page of changes may be older than what this device wrote meanwhile. */
-  const keep = async (chat: string, { id, revision, ciphertext }: { id: string; revision: number; ciphertext: string }, to: KeyValues = copy) => {
+  const keep = async (chat: string, { id, revision, ciphertext }: Sealed, to: KeyValues) => {
     if (((await kept(chat, id, to))?.revision ?? 0) < revision) await to.setItem(recordAt(chat, id), `${revision} ${ciphertext}`);
+  };
+  /** Keeps what this device wrote, or was told in place of it, while the chat is here. */
+  const keepAll = async (chat: string, records: readonly Sealed[], to: KeyValues) => {
+    if (await keptChat(chat, to)) for (const record of records) await keep(chat, record, to);
   };
 
   /** How far the copy has the changes of a chat: read for it alone, or with those of all. */
@@ -117,8 +138,13 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   const changesAfter = (cursor: number, chat?: string) => `/v1/changes?after=${cursor}&${chat === ALL ? "" : chat ? `chat=${chat}` : "summaries=true"}`;
 
   const take = async (page: Changes, to: KeyValues) => {
-    for (const changed of page.chats) await (changed.deleted ? forget(changed.id, to) : keepChat(changed, to));
+    const gone = new Set<string>();
+    for (const changed of page.chats) {
+      if (changed.deleted) await forget(changed.id, to);
+      else if (!await keepChat(changed, to)) gone.add(changed.id);
+    }
     for (const { id, chat_id, revision, ciphertext, deleted } of page.records) {
+      if (gone.has(chat_id)) continue;
       if (deleted) await to.removeItem(recordAt(chat_id, id));
       else await keep(chat_id, { id, revision: revision!, ciphertext: ciphertext! }, to);
     }
@@ -225,7 +251,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     if (!fresh) return key;
     try {
       await send({ method: "PUT", path: `/v1/chats/${chat}`, body: fresh });
-      await keepChat({ id: chat, ...fresh });
+      await copy.together(async (now) => { if (!await keptChat(chat, now)) await keepChat({ id: chat, ...fresh }, now); });
       made.delete(chat);
       return key;
     } catch (error) {
@@ -254,7 +280,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     const current: WireRecord | undefined = refusedWith(error, "conflict") ? error.answer.current : undefined;
     if (!current?.ciphertext) throw error;
     const stored = { id: current.id, revision: current.revision!, ciphertext: current.ciphertext };
-    await keep(chat, stored);
+    await copy.together((now) => keepAll(chat, [stored], now));
     throw new RevisionConflict(await open(chat, stored.id, stored));
   };
 
@@ -317,7 +343,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       } catch (error) {
         return refused(chat, error);
       }
-      await keep(chat, { id, ...sealed });
+      await copy.together((now) => keepAll(chat, [{ id, ...sealed }], now));
     },
     async readBlob(chat, id) {
       const key = await knownKey(chat);
@@ -362,17 +388,18 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       } catch (error) {
         return refused(chat, error);
       }
-      for (const shell of shells) await keep(chat, shell);
+      await copy.together((now) => keepAll(chat, shells, now));
       for (const id of images) await copy.removeItem(blobAt(chat, id));
       for (const id of compactions) await copy.removeItem(recordAt(chat, id));
     },
     async bin(chat) {
       const binned = await ask<WireChat>({ method: "PUT", path: `/v1/chats/${chat}/bin` });
-      await keepChat(binned);
+      await copy.together((now) => keepChat(binned, now));
       return Date.parse(binned.binned_until!);
     },
     async restore(chat) {
-      await keepChat(await ask<WireChat>({ method: "DELETE", path: `/v1/chats/${chat}/bin` }));
+      const restored = await ask<WireChat>({ method: "DELETE", path: `/v1/chats/${chat}/bin` });
+      await copy.together((now) => keepChat(restored, now));
     },
     async setDeleteDates(dates) {
       const set: DeleteDate[] = [];
@@ -380,8 +407,10 @@ export function vaultChats({ service, key: account, cipher, copy }: {
         const chats = dates.slice(from, from + DATES).map(({ chat, deleteAt }) => ({ id: chat, delete_at: dateOf(deleteAt) }));
         const now = await ask<{ chats: typeof chats }>({ method: "POST", path: "/v1/chats/delete-at", body: { chats } });
         for (const { id, delete_at } of now.chats) {
-          const about = await keptChat(id);
-          if (about) await keepChat({ ...about, id, delete_at });
+          await copy.together(async (now) => {
+            const about = await keptChat(id, now);
+            if (about) await keepChat({ ...about, id, delete_at }, now);
+          });
           set.push({ chat: id, deleteAt: timeOf(delete_at) ?? null });
         }
       }
@@ -402,11 +431,13 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       };
     },
     async keepTurn({ chat_id: chat, new_chat, records, delete_at }) {
-      const about = new_chat ?? await keptChat(chat);
-      // Else another device deleted it meanwhile.
-      if (about) await keepChat({ ...about, id: chat, ...(delete_at !== undefined && { delete_at }) });
+      await copy.together(async (now) => {
+        const about = await keptChat(chat, now) ?? new_chat;
+        // Else another device deleted it meanwhile.
+        if (about) await keepChat({ ...about, id: chat, ...(delete_at !== undefined && { delete_at }) }, now);
+        await keepAll(chat, records, now);
+      });
       made.delete(chat);
-      for (const record of records) await keep(chat, record);
     },
     keyOf: knownKey,
     async wrapFor(next) {

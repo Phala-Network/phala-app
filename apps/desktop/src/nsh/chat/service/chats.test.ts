@@ -171,3 +171,62 @@ test("tabs that find their copy too old at the same moment all end with every ch
     expect(await read(tab())).toEqual(whole);
   }
 });
+
+/** Two tabs with one copy, and a service whose answers `answer` gives by method and path. */
+async function twoTabs(kept: Record<string, string>, answer: (request: string, body: unknown) => Promise<unknown>, moment = async () => {}) {
+  const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
+  const wrapped = { wrapped_key: await wrapChatKey(key, id(0), randomBytes(32)), key_version: 1 };
+  const values = memoryValues();
+  for (const [name, value] of Object.entries(kept)) await values.setItem(name, value);
+  await values.setItem(`chat/${id(0)}`, JSON.stringify({ seq: 1, ...wrapped }));
+  await values.setItem(`record/${id(0)}/${id(0)}`, `1 ${toBase64(utf8("head"))}`);
+  const ask = async <T>({ method, path, body }: { method: string; path: string; body?: unknown }) => await answer(`${method} ${path}`, body) as T;
+  const service: VaultService = { ask, send: async (request) => void await ask(request), open: () => Promise.reject(new Error("Nothing is opened here.")) };
+  const tab = () => vaultChats({ service, key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy: sharedCopy(values, moment) });
+  return { one: tab(), other: tab(), values, wrapped };
+}
+
+test("a chat that another tab learns is deleted does not come back with an answer from before", async () => {
+  // Opened here for the first time, and read before with all chats.
+  for (const mark of ["cursor/", "cursor/all"]) {
+    let arrive = () => {};
+    const late = new Promise<void>((resolve) => { arrive = resolve; });
+    let gone = false;
+    const { one, other, values, wrapped } = await twoTabs({ "cursor/": "5", [mark]: "5" }, async (request) => {
+      if (request.includes("chat=")) {
+        const records = [0, 1].map((n) => ({ id: id(n), chat_id: id(0), revision: 2, ciphertext: toBase64(utf8("late")) }));
+        const page = { cursor: 6, more: false, chats: [{ id: id(0), seq: 6, deleted: false, ...wrapped }], records };
+        if (!gone) await late;
+        return page;
+      }
+      gone = true;
+      return { cursor: 7, more: false, chats: [{ id: id(0), seq: 7, deleted: true }], records: [] };
+    });
+    const opening = one.records([id(0)]);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect((await other.heads()).length).toBe(0);
+    arrive();
+    expect(await opening).toEqual([]);
+    expect((await values.keys()).filter((name) => !name.startsWith("cursor/"))).toEqual([]);
+  }
+});
+
+test("a late answer to one tab does not undo what another tab did since", async () => {
+  let arrive = () => {};
+  const late = new Promise<void>((resolve) => { arrive = resolve; });
+  const { one, other, values, wrapped } = await twoTabs({ "cursor/": "1" }, async (request) => {
+    if (request.startsWith("GET")) return { cursor: 1, more: false, chats: [], records: [] };
+    if (request.startsWith("DELETE")) return { id: id(0), seq: 7, deleted: false, ...wrapped };
+    if (!request.endsWith("/bin")) return undefined;
+    await late;
+    return { id: id(0), seq: 6, deleted: false, ...wrapped, binned_until: "2027-01-30T00:00:00Z" };
+  }, () => new Promise((resolve) => setTimeout(resolve, 1)));
+  const binning = one.bin(id(0));
+  await other.restore(id(0));
+  arrive();
+  await binning;
+  expect((await other.heads())[0]!.binnedUntil).toBe(undefined);
+  // Both look at what is there before either writes.
+  await Promise.all([other.write({ chat: id(0), id: id(1), revision: 3, data: "new" }), one.write({ chat: id(0), id: id(1), revision: 2, data: "old" })]);
+  expect(await values.getItem(`record/${id(0)}/${id(1)}`)).toBe(`3 ${toBase64(utf8("new"))}`);
+});

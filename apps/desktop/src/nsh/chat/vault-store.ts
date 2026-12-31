@@ -2,7 +2,7 @@
 // devices have. SPEC.md §2 "Vaults" in services/chat has the rules. The words
 // "vault" and "account key" are for code only.
 import { batch, cleanup, signal } from "nsh";
-import type { ChatStorage, KeyValues } from "./engine/storage";
+import type { ChatStorage, SharedValues } from "./engine/storage";
 import { type ChannelCheckId, ChatError, type ChatTransport } from "./engine/types";
 import type { Bytes } from "./service/bytes";
 import { NotVerified, type ServicePlatform } from "./service/channel";
@@ -26,7 +26,7 @@ export interface VaultDevice {
   writeKey(account: string, key: AccountKey, raw: Bytes, instead?: string): Promise<boolean>;
   removeKey(account: string): Promise<void>;
   /** The copy of a vault's chats, as ciphertext. */
-  openCopy(account: string, vault: string): KeyValues;
+  openCopy(account: string, vault: string): SharedValues;
   /** What was written there and not sent. */
   openDrafts(account: string, vault: string): Promise<ChatStorage>;
   /** Deletes all of these, for every vault of the account, with the keys. What was opened before can write nothing any more. */

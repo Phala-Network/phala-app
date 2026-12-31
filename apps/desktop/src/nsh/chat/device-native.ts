@@ -2,7 +2,7 @@
 // file of its own, with a key that only the system's key store holds and that
 // never comes here: `ext/chat-host/src/sealed_values.rs`.
 import { KeyLost } from "./engine/sealed";
-import { type ChatStorage, type KeyValues, plainStorage } from "./engine/storage";
+import { type ChatStorage, type KeyValues, plainStorage, unshared } from "./engine/storage";
 import { fromBase64, toBase64 } from "./service/bytes";
 import { type AccountKey, holdKey } from "./service/keys";
 import { type ChatHostModule, nativeCopy } from "./service/platform-native";
@@ -98,13 +98,13 @@ export function nativeVaultDevice(files: SealedValues, host: ChatHostModule): Va
     openCopy(_account, vault) {
       const copy = nativeCopy(host, vault);
       const own = open;
-      return {
+      return unshared({
         ...copy,
         async setItem(key, value) {
           if (own.over) throw new Error("The account was signed out.");
           await tracked(own, copy.setItem(key, value));
         },
-      };
+      });
     },
     openDrafts: (account, vault) => openNativeDevice(files)(account, `${vault}.`),
     async forget(account) {

@@ -1,6 +1,6 @@
 // The chats of one vault. The service holds them, and this device keeps a copy
 // of the same ciphertext to read without a connection.
-import { type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type KeyValues, RevisionConflict } from "../engine/storage";
+import { type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type KeyValues, RevisionConflict, type SharedValues } from "../engine/storage";
 import type { TurnStore } from "../engine/types";
 import { type Bytes, fromBase64, fromUtf8, readAll, randomBytes, toBase64, utf8 } from "./bytes";
 import type { RecordCipher } from "./channel";
@@ -72,7 +72,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   key: AccountKey;
   cipher: RecordCipher;
   /** Empty for a vault this device has not used before. It needs no encryption of its own. */
-  copy: KeyValues;
+  copy: SharedValues;
 }): VaultChats {
   const { vault } = account;
   const { send, ask } = service;
@@ -83,47 +83,70 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   const chatAt = (chat: string) => `chat/${chat}`;
   const recordAt = (chat: string, id = "") => `record/${chat}/${id}`;
   const blobAt = (chat: string, id = "") => `blob/${chat}/${id}`;
-  const starting = async (...prefixes: string[]) => (await copy.keys()).filter((key) => prefixes.some((prefix) => key.startsWith(prefix)));
-  const forget = async (chat: string) => {
+  const startingIn = async (values: KeyValues, ...prefixes: string[]) => (await values.keys()).filter((key) => prefixes.some((prefix) => key.startsWith(prefix)));
+  const starting = (...prefixes: string[]) => startingIn(copy, ...prefixes);
+  const forget = async (chat: string, from: KeyValues = copy) => {
     keys.delete(chat);
-    for (const key of [cursorAt(chat), chatAt(chat), ...await starting(recordAt(chat), blobAt(chat))]) await copy.removeItem(key);
+    for (const key of [cursorAt(chat), chatAt(chat), ...await startingIn(from, recordAt(chat), blobAt(chat))]) await from.removeItem(key);
   };
-  const keepChat = ({ wrapped_key, key_version, binned_until, delete_at, id }: Omit<WireChat, "deleted">) =>
-    copy.setItem(chatAt(id), JSON.stringify({ wrapped_key, key_version, binned_until, delete_at }));
+  const keepChat = ({ wrapped_key, key_version, binned_until, delete_at, id }: Omit<WireChat, "deleted">, to: KeyValues = copy) =>
+    to.setItem(chatAt(id), JSON.stringify({ wrapped_key, key_version, binned_until, delete_at }));
   const keptChat = async (chat: string): Promise<Omit<WireChat, "id" | "deleted"> | undefined> => {
     const kept = await copy.getItem(chatAt(chat));
     return kept === null ? undefined : JSON.parse(kept);
   };
   const chatsHere = async () => (await starting(chatAt(""))).map((key) => key.slice(chatAt("").length));
-  const kept = async (chat: string, id: string) => {
-    const value = await copy.getItem(recordAt(chat, id));
+  const kept = async (chat: string, id: string, from: KeyValues = copy) => {
+    const value = await from.getItem(recordAt(chat, id));
     if (value === null) return undefined;
     const space = value.indexOf(" ");
     return { revision: Number(value.slice(0, space)), ciphertext: value.slice(space + 1) };
   };
   /** A page of changes may be older than what this device wrote meanwhile. */
-  const keep = async (chat: string, { id, revision, ciphertext }: { id: string; revision: number; ciphertext: string }) => {
-    if (((await kept(chat, id))?.revision ?? 0) < revision) await copy.setItem(recordAt(chat, id), `${revision} ${ciphertext}`);
+  const keep = async (chat: string, { id, revision, ciphertext }: { id: string; revision: number; ciphertext: string }, to: KeyValues = copy) => {
+    if (((await kept(chat, id, to))?.revision ?? 0) < revision) await to.setItem(recordAt(chat, id), `${revision} ${ciphertext}`);
   };
 
   /** How far the copy has the changes of a chat: read for it alone, or with those of all. */
-  const cursors = async (chat?: string) =>
-    (await Promise.all([cursorAt(chat), cursorAt(ALL)].map((key) => copy.getItem(key)))).filter((cursor) => cursor !== null).map(Number);
-  const readTo = async (chat?: string) => Math.max(0, ...await cursors(chat));
+  const cursors = async (chat?: string, from: KeyValues = copy) =>
+    (await Promise.all([cursorAt(chat), cursorAt(ALL)].map((key) => from.getItem(key)))).filter((cursor) => cursor !== null).map(Number);
+  const readTo = async (chat?: string, from?: KeyValues) => Math.max(0, ...await cursors(chat, from));
 
   /** Chats whose heads changed in the copy, until `changes` tells of them. */
   let news = new Set<string>();
   const changesAfter = (cursor: number, chat?: string) => `/v1/changes?after=${cursor}&${chat === ALL ? "" : chat ? `chat=${chat}` : "summaries=true"}`;
 
+  const take = async (page: Changes, to: KeyValues) => {
+    for (const changed of page.chats) await (changed.deleted ? forget(changed.id, to) : keepChat(changed, to));
+    for (const { id, chat_id, revision, ciphertext, deleted } of page.records) {
+      if (deleted) await to.removeItem(recordAt(chat_id, id));
+      else await keep(chat_id, { id, revision: revision!, ciphertext: ciphertext! }, to);
+    }
+  };
+  /**
+   * Empties the copy, which holds nothing that the service does not have. The cursors of
+   * `chat` go last: where an app that ends meanwhile keeps the half of it, they are still
+   * too old, and all is read again.
+   */
+  const empty = async (chat: string | undefined, from: KeyValues) => {
+    const own = [cursorAt(chat), cursorAt(ALL)];
+    const turn = (key: string) => own.includes(key) ? 2 : key.startsWith(cursorAt()) ? 0 : 1;
+    for (const key of (await from.keys()).sort((one, other) => turn(one) - turn(other))) await from.removeItem(key);
+  };
+
   /** Brings the copy up to date: one chat, `ALL` of them, or what the list shows of them. */
   const pull = async (chat?: string) => {
-    let after = await readTo(chat);
+    /** How far the copy was when this read, or its last page, began. */
+    let from = await readTo(chat);
+    let after = from;
     /**
      * This read began at 0, so what was deleted before does not matter to it. Only while
      * its pages follow each other: after a lost answer the database may be another state
      * of itself, and the next read starts from the kept cursor without this.
      */
     let whole = !after;
+    /** All pages of a read that takes the place of a copy that is too old. */
+    let instead: Changes[] | undefined;
     for (;;) {
       let page: Changes;
       try {
@@ -132,21 +155,32 @@ export function vaultChats({ service, key: account, cipher, copy }: {
         if (!after || !refusedWith(error, "resync")) throw error;
         // What was deleted meanwhile is not told any more.
         for (const id of await chatsHere()) news.add(id);
-        keys.clear();
-        for (const key of await copy.keys()) await copy.removeItem(key);
         after = 0;
         whole = true;
+        instead = [];
         continue;
-      }
-      for (const changed of page.chats) await (changed.deleted ? forget(changed.id) : keepChat(changed));
-      for (const { id, chat_id, revision, ciphertext, deleted } of page.records) {
-        if (deleted) await copy.removeItem(recordAt(chat_id, id));
-        else await keep(chat_id, { id, revision: revision!, ciphertext: ciphertext! });
       }
       for (const id of [...page.chats.map((changed) => changed.id), ...page.records.map((record) => record.chat_id)]) news.add(id);
       after = page.cursor;
-      await copy.setItem(cursorAt(chat), String(after));
-      if (!page.more) return;
+      instead?.push(page);
+      if (instead && page.more) continue;
+      // The pages and how far they go are kept as one, and only on top of what they were asked for.
+      const taken = await copy.together(async (now) => {
+        if (await readTo(chat, now) !== from) return false;
+        if (instead) await empty(chat, now);
+        for (const one of instead ?? [page]) await take(one, now);
+        await now.setItem(cursorAt(chat), String(after));
+        return true;
+      });
+      if (instead) keys.clear();
+      if (taken && !page.more) return;
+      if (!taken) {
+        // Another tab was quicker, so this one goes on from there.
+        after = await readTo(chat);
+        whole = !after;
+        instead = undefined;
+      }
+      from = after;
     }
   };
   /** One after another, as each writes the copy. */

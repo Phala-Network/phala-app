@@ -1,6 +1,6 @@
 // The device's copy of the chats: what is asked of the service, and when.
 import { expect, test } from "nsh/test";
-import { memoryValues } from "../engine/storage";
+import { type KeyValues, memoryValues, type SharedValues } from "../engine/storage";
 import { type Bytes, randomBytes, toBase64, utf8 } from "./bytes";
 import { vaultChats } from "./chats";
 import { holdKey, newAccountKey, wrapChatKey } from "./keys";
@@ -93,8 +93,81 @@ test("a copy that is too old is read again whole, and the service is told so on 
   const from = (after: number, more = "") => `/v1/changes?after=${after}&summaries=true${more}`;
   // Only a read that began at 0 says it: one from a stored place has to hear that it is too old.
   expect(asked).toEqual([from(0), from(5), from(0), from(3, "&whole=true"), from(6, "&whole=true"), from(8), from(9)]);
-  // After a lost answer the next read says it no more, as the service may have changed meanwhile.
+  // After a lost answer the old copy is still there, and the next read begins with it.
   asked.length = 0;
   for (let time = 0; time < 2; time++) await chats.heads();
-  expect(asked).toEqual([from(10), from(0), from(4, "&whole=true"), from(4)]);
+  expect(asked).toEqual([from(10), from(0), from(4, "&whole=true"), from(10)]);
+});
+
+/** One copy for several tabs, as a browser keeps it: steps take turns, and each takes a moment. */
+function sharedCopy(values: KeyValues, moment: () => Promise<void>): SharedValues {
+  let last: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+    const done = last.then(moment).then(work);
+    last = done.catch(() => {});
+    return done;
+  };
+  return {
+    getItem: (key) => inTurn(() => values.getItem(key)),
+    setItem: (key, value) => inTurn(() => values.setItem(key, value)),
+    removeItem: (key) => inTurn(() => values.removeItem(key)),
+    keys: () => inTurn(() => values.keys()),
+    together: (work) => inTurn(() => work(values)),
+  };
+}
+
+test("tabs that find their copy too old at the same moment all end with every chat whole", async () => {
+  const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
+  const wrapped = await wrapChatKey(key, id(0), randomBytes(32));
+  const record = (name: string, data: string) => ({ id: name, chat_id: id(0), revision: 1, ciphertext: toBase64(utf8(data)) });
+  // Of the first eight changes, what was deleted is not told any more.
+  const PURGED = 8;
+  const pages = [record(id(0), "head"), ...Array.from({ length: 8 }, (_, n) => record(id(n + 1), `text ${n}`))].map((one, n) => ({ seq: 2 + n * 2, one }));
+  const LAST = pages.at(-1)!.seq;
+  for (let round = 1; round <= 40; round++) {
+    // The same times in every run, others in every round.
+    let seed = round;
+    const moment = (most: number) => new Promise<void>((resolve) => setTimeout(resolve, (seed = seed * 48271 % 2147483647) % most));
+    let asked = 0;
+    const platform = {
+      openChannel: () => ({
+        confirm: async () => {},
+        async send({ path }) {
+          asked++;
+          const query = new URLSearchParams(path.split("?")[1]);
+          const after = Number(query.get("after"));
+          await moment(6);
+          const old = after > 0 && after < PURGED && !query.has("whole");
+          const next = pages.filter(({ seq }) => seq > after).slice(0, 3);
+          const cursor = next.at(-1)?.seq ?? LAST;
+          const value = old ? { error: { kind: "resync", message: "Too old." } } : {
+            cursor, more: cursor < LAST, chats: after ? [] : [{ id: id(0), deleted: false, wrapped_key: wrapped, key_version: 1 }],
+            records: next.map(({ one }) => one).filter((one) => !query.has("summaries") || one.id === one.chat_id),
+          };
+          return { status: old ? 410 : 200, body: new Response(JSON.stringify(value)).body! };
+        },
+      }),
+    } as Pick<ServicePlatform, "openChannel"> as ServicePlatform;
+    const instance = "https://chat.example";
+    const values = memoryValues();
+    for (const [name, value] of [
+      ["cursor/", "1"], [`cursor/${id(0)}`, "1"],
+      ...[id(0), id(20)].flatMap((chat) => [[`chat/${chat}`, JSON.stringify({ wrapped_key: wrapped, key_version: 1 })], [`record/${chat}/${chat}`, `1 ${toBase64(utf8("old"))}`]]),
+    ] as [string, string][]) await values.setItem(name, value);
+    const copy = sharedCopy(values, () => moment(2));
+    const tab = () => {
+      const own = createService(platform, [instance], "one");
+      const service: VaultService = { open: (ask) => own.open({ ...ask, instance }), send: (ask) => own.send({ ...ask, instance }), ask: (ask) => own.ask({ ...ask, instance }) };
+      return vaultChats({ service, key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy });
+    };
+    const read = async (chats: ReturnType<typeof tab>) => {
+      const heads = await chats.heads();
+      return [heads.map(({ chat }) => chat), (await chats.records([id(0)])).length];
+    };
+    const whole = [[id(0)], pages.length];
+    expect(await Promise.all([tab(), tab(), tab()].map(read))).toEqual([whole, whole, whole]);
+    // None made another begin again and again.
+    expect(asked < 60).toBe(true);
+    expect(await read(tab())).toEqual(whole);
+  }
 });

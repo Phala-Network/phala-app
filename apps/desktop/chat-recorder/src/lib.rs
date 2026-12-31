@@ -75,7 +75,6 @@ pub fn level() -> Option<f64> {
     (!sound.ended).then(|| f64::from(1.0 + power.max(1e-9).log10() / 6.0).clamp(0.0, 1.0))
 }
 
-/// Ends the recording and returns it as a WAV file.
 /// Ends the recording and gives its samples, at `RATE`.
 pub fn stop() -> Result<Vec<i16>, Trouble> {
     let recording = lock(&CURRENT).take().ok_or(FAILED)?;

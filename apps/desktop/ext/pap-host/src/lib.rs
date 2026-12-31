@@ -92,20 +92,14 @@ impl PapHost {
 
     /// The pages of a PDF as a JSON array of reports, until their text is longer than `room` bytes.
     pub async fn read_pdf(file: Vec<u8>, room: u32) -> Result<String, String> {
-        let (send, receive) = oneshot::channel();
-        runtime()?.spawn(async move {
-            let _ = send.send(pdf::read(file, room).await);
-        });
-        receive.await.map_err(|_| FAILED)?
+        let work = runtime()?.spawn(pdf::read(file, room));
+        work.await.map_err(|_| FAILED)?
     }
 
     /// The picture with at most `side` pixels on its longer side.
     pub async fn shrink_picture(file: Vec<u8>, side: u32) -> Result<Vec<u8>, String> {
-        let (send, receive) = oneshot::channel();
-        runtime()?.spawn(async move {
-            let _ = send.send(pdf::shrink(file, side).await);
-        });
-        receive.await.map_err(|_| FAILED)?
+        let work = runtime()?.spawn(pdf::shrink(file, side));
+        work.await.map_err(|_| FAILED)?
     }
 
     /// Saves a file where the user chooses. False when they cancel.

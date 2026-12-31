@@ -9,7 +9,7 @@ use nsh_core::{data_dir, prelude::*};
 use private_fs::{publish, Publish};
 use uuid::Uuid;
 
-use crate::failure;
+use crate::{aside, failure};
 
 /// Stands for `/` in a file's name, as no key has one.
 const SLASH: &str = "_";
@@ -90,10 +90,8 @@ pub struct ChatCopies;
 impl ChatCopies {
     /// Deletes them. Whoever still needs one reads the chats from the service again.
     pub async fn clear() -> Result<(), JsError> {
-        let work = || gone(copies().map_or(Ok(()), fs::remove_dir_all));
-        let done = chat_channel::on_network(async move { tokio::task::spawn_blocking(work).await });
-        match done.await {
-            Ok(Ok(Ok(()))) => Ok(()),
+        match aside(|| gone(copies().map_or(Ok(()), fs::remove_dir_all))).await {
+            Some(Ok(())) => Ok(()),
             _ => Err(failure(
                 "failed",
                 "The copy of the chats could not be deleted.",
@@ -107,12 +105,8 @@ async fn with_files<T: Send + 'static>(
     work: impl FnOnce(&Files) -> io::Result<T> + Send + 'static,
 ) -> Result<T, JsError> {
     let files = this.with(|this| this.files.clone());
-    let done =
-        chat_channel::on_network(
-            async move { tokio::task::spawn_blocking(move || work(&files)).await },
-        );
-    match done.await {
-        Ok(Ok(Ok(value))) => Ok(value),
+    match aside(move || work(&files)).await {
+        Some(Ok(value)) => Ok(value),
         // The system's message has the path, which stays here.
         _ => Err(failure(
             "failed",

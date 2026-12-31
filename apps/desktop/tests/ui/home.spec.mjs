@@ -96,6 +96,29 @@ test("the pages of Protection unfold under it, and are put away by the arrow", a
   await expect(arrow).toHaveAttribute("aria-expanded", "false");
 });
 
+test("a model's row is one press area with one highlight, up to its edges", async ({ page }) => {
+  await open(page, { theme: "dark" });
+  await place(page).click();
+  await button(page, "Models").click();
+  const row = page.getByRole("table").getByRole("row").filter({ hasText: "GLM 5.3" });
+  await expect(row.getByRole("button")).toHaveCount(2); // The details and the copy, neither inside another.
+  const { x, y, width, height } = await row.boundingBox();
+  const colours = () => row.locator("*").evaluateAll((all) => all.map((one) => getComputedStyle(one).backgroundColor));
+  const widths = await row.locator("*").evaluateAll((all) => all.map((one) => one.getBoundingClientRect().width));
+  await page.mouse.move(0, 0);
+  const plain = await colours();
+  for (const [across, down] of [[2, 3], [width / 2, height / 2], [width - 3, height - 3], [60, 18]]) {
+    await page.mouse.move(x + across, y + down);
+    await page.mouse.down();
+    await expect.poll(async () => (await colours()).flatMap((colour, index) => colour === plain[index] ? [] : [widths[index]])).toEqual([width]);
+    await page.mouse.up();
+    await expect(page.getByRole("dialog", { name: "GLM 5.3" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.mouse.move(0, 0);
+  }
+});
+
 test("the switch in the sidebar turns Protection off and on, and leaves the page and the menu as they are", async ({ page }) => {
   await open(page);
   await expect(beside(page)).toBeChecked();

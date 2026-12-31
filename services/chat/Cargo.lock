@@ -2432,6 +2432,7 @@ dependencies = [
  "sqlx",
  "sse-stream",
  "subtle",
+ "test-hardware",
  "thiserror 2.0.27",
  "time",
  "tokio",

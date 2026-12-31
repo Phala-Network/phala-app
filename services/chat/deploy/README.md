@@ -112,6 +112,6 @@ For a throwaway machine that is deleted afterwards. No production secret, no rea
    cargo run --example check -- https://<host> <compose hash> sealing-key --restarted
    ```
 
-   It verifies the report up to Intel's root, sees that a wrong nonce and a wrong release are refused, times 1, 4 and 12 quotes at once, and after the restart sees a new sealing key and the old one refused. The report is kept as `sealing-key.report.json`.
+   It verifies the report up to Intel's root, sees that a wrong nonce and a wrong release are refused, and after the restart sees a new sealing key and the old one refused. The report is kept as `sealing-key.report.json`.
 6. Optionally, let one real reply be made. Pipe the key of a sign-in to a RedPill test account into the same command: `… sealing-key < key.txt`. It must come from the app's own sign-in: the service answers 401 to a plain API key, which may not read its account. It spends that account's credit, and the gateway must run a release from the settings.
 7. Delete the machine.

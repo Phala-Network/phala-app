@@ -111,10 +111,7 @@ async fn cancel_stops_the_model_and_keeps_the_text(pool: PgPool) {
     let cancelled = device.cancel(run).await;
     assert_eq!(cancelled.status, 200);
     assert_eq!(cancelled.json().await["state"], "stopped");
-    until("the gateway sees the connection close", || {
-        upstream.calls.lock().unwrap().abandoned == 1
-    })
-    .await;
+    until_stopped(&upstream).await;
     let last = events.events().await.pop().unwrap();
     assert_eq!(last["event"]["type"], "end");
     assert_eq!(last["event"]["state"], "stopped");
@@ -199,8 +196,7 @@ async fn a_reply_is_continued_from_the_revision_the_client_names(pool: PgPool) {
     let (_, _home, device) = setup(&pool).await;
     let chat = ChatOnDevice::new(&device);
     let (run, reply, mut start) = chat.first_run("quick", "Hello");
-    device.put_run(run, &start).await;
-    device.ended(run).await;
+    device.run(run, &start).await;
     // A later client adds a part this version does not know.
     let stored = chat.stored(&device, reply).await;
     let revision = stored["revision"].as_i64().unwrap() + 1;
@@ -241,15 +237,12 @@ async fn only_the_service_writes_a_reply_in_progress(pool: PgPool) {
     device.put_run(run, &start).await;
     let write = json!({ "revision": 2, "ciphertext": chat.seal(reply, 2, &json!({})) });
     let path = format!("/v1/chats/{}/records/{reply}", chat.id);
-    assert_eq!(
-        device.put(&path, &write).await.json().await["error"]["kind"],
-        "busy"
-    );
+    assert_eq!(device.put(&path, &write).await.kind().await, "busy");
     // A second run in the same chat has to wait too.
     let (other, _, mut start) = chat.first_run("quick", "Hello");
     start["store"]["new_chat"] = Value::Null;
     let refused = device.put_run(other, &start).await;
-    assert_eq!(refused.json().await["error"]["kind"], "busy");
+    assert_eq!(refused.kind().await, "busy");
 }
 
 #[sqlx::test(migrations = false)]
@@ -261,8 +254,7 @@ async fn a_failed_model_call_keeps_its_text_and_repeats_no_upstream_text(pool: P
     ] {
         let chat = ChatOnDevice::new(&device);
         let (run, reply, start) = chat.first_run(model, "Hello");
-        device.put_run(run, &start).await;
-        let end = device.ended(run).await;
+        let end = device.run(run, &start).await;
         assert_eq!(end["state"], "failed");
         assert_eq!(end["error"], kind);
         let stored = chat.read(&device, reply).await;
@@ -427,10 +419,7 @@ async fn a_run_whose_lease_ran_out_writes_nothing_more(pool: PgPool) {
         }
         stored = answer.json().await["current"]["revision"].as_i64().unwrap();
     }
-    until("the model stops", || {
-        upstream.calls.lock().unwrap().abandoned == 1
-    })
-    .await;
+    until_stopped(&upstream).await;
     assert_eq!(device.ended(run).await["state"], "interrupted");
     let end = device.follow(run, 0).await.events().await.pop().unwrap();
     assert_eq!(end["event"]["state"], "interrupted");
@@ -573,8 +562,7 @@ async fn a_title_without_a_receipt_is_not_used(pool: PgPool) {
     let (_upstream, _home, device) = setup(&pool).await;
     let chat = ChatOnDevice::new(&device);
     let (run, reply, start) = chat.first_run("untitled", "Hello");
-    device.put_run(run, &start).await;
-    assert_eq!(device.ended(run).await["state"], "done");
+    assert_eq!(device.run(run, &start).await["state"], "done");
     let stored = chat.read(&device, reply).await;
     assert_eq!(text_of(&stored), words(5));
     assert_eq!(stored["title"], Value::Null);
@@ -592,8 +580,7 @@ async fn a_run_that_lost_its_lease_calls_no_model(pool: PgPool) {
         sqlx::query(statement).execute(&pool).await.unwrap();
     }
     let (run, _, start) = ChatOnDevice::new(&device).first_run("quick", "Hello");
-    device.put_run(run, &start).await;
-    assert_eq!(device.ended(run).await["state"], "interrupted");
+    assert_eq!(device.run(run, &start).await["state"], "interrupted");
     device.follow(run, 0).await.events().await;
     assert_eq!(replies(&upstream), 0);
 }
@@ -602,7 +589,7 @@ async fn a_run_that_lost_its_lease_calls_no_model(pool: PgPool) {
 async fn a_run_needs_a_chat_that_exists(pool: PgPool) {
     let (upstream, _home, device) = setup(&pool).await;
     let chat = ChatOnDevice::new(&device);
-    let path = format!("/v1/chats/{}", chat.id);
+    let path = chat.path();
     let (run, _, mut start) = chat.first_run("quick", "Hello");
     let store = &mut start["store"];
     store["new_chat"] = Value::Null;
@@ -610,7 +597,7 @@ async fn a_run_needs_a_chat_that_exists(pool: PgPool) {
     let run = format!("/v1/runs/{run}");
     assert_eq!(device.put(&run, &start).await.status, 404);
     device.put(&path, &chat.created()).await;
-    device.send("DELETE", &path, b"").await;
+    device.delete(&path).await;
     assert_eq!(device.put(&run, &start).await.status, 404);
     let rows: i64 =
         sqlx::query_scalar("select (select count(*) from records) + (select count(*) from runs)")

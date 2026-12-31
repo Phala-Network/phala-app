@@ -116,6 +116,18 @@ impl QuoteCheck {
     }
 }
 
+/// Who gets what a request holds.
+#[derive(Clone, Copy)]
+pub enum To<'a> {
+    Gateway,
+    /// The gateway lets any machine serve a model that its list does not name, so
+    /// such a model gets nothing.
+    Model(&'a str),
+    /// The same for a request that demands verified hardware in a header. A
+    /// gateway that does not say that it obeys this header gets nothing.
+    ModelByHeader(&'a str),
+}
+
 /// A report with which a gateway proved itself, for clients to check again.
 #[derive(Clone, Serialize)]
 pub struct ProvenReport {
@@ -213,59 +225,29 @@ impl Link {
         url
     }
 
-    /// Sends a request once to the proven gateway. If the gateway shows another
-    /// key, the handshake fails before anything is sent; then it has to prove
-    /// itself again.
-    pub async fn send(
-        &self,
-        path: &[&str],
-        request: impl Fn(&Client, Url) -> RequestBuilder,
-    ) -> Result<Response, ErrorKind> {
-        self.send_if(None, false, path, request).await
-    }
-
-    /// The same for a request whose content goes to a model. The gateway lets any
-    /// machine serve a model that its list does not name, so such a model gets
-    /// nothing.
-    pub async fn ask(
-        &self,
-        model: &str,
-        path: &[&str],
-        request: impl Fn(&Client, Url) -> RequestBuilder,
-    ) -> Result<Response, ErrorKind> {
-        self.send_if(Some(model), false, path, request).await
-    }
-
-    /// The same for a request that demands verified hardware in a header. A
-    /// gateway that does not say that it obeys this header gets nothing.
-    pub async fn ask_with_header(
-        &self,
-        model: &str,
-        path: &[&str],
-        request: impl Fn(&Client, Url) -> RequestBuilder,
-    ) -> Result<Response, ErrorKind> {
-        self.send_if(Some(model), true, path, request).await
-    }
-
     /// The models that the gateway holds to its list, in lower case.
     pub async fn held(&self) -> Result<Arc<HashSet<String>>, ErrorKind> {
         Ok(self.proven().await?.held)
     }
 
-    async fn send_if(
+    /// Sends a request once to the proven gateway. If the gateway shows another
+    /// key, the handshake fails before anything is sent; then it has to prove
+    /// itself again.
+    pub async fn send(
         &self,
-        model: Option<&str>,
-        demands_in_header: bool,
+        to: To<'_>,
         path: &[&str],
         request: impl Fn(&Client, Url) -> RequestBuilder,
     ) -> Result<Response, ErrorKind> {
         let url = self.url(path);
         let mut proven = self.proven().await?;
         for again in [true, false] {
-            if demands_in_header && !proven.obeys_header_at.iter().any(|path| path == url.path()) {
+            if let To::ModelByHeader(_) = to
+                && !proven.obeys_header_at.iter().any(|path| path == url.path())
+            {
                 break;
             }
-            if let Some(model) = model
+            if let To::Model(model) | To::ModelByHeader(model) = to
                 && !proven.held.contains(&model.to_ascii_lowercase())
             {
                 return Err(ErrorKind::ModelUnavailable);

@@ -49,6 +49,7 @@ private func voice(for language: String) -> AVSpeechSynthesisVoice? {
 /// the highest as four times the default one: https://chromium.googlesource.com/chromium/src/+/main/content/browser/speech/tts_mac.mm
 /// Below the default one the voices of a Mac go down in steps, and less than the rate does:
 /// 0.45 and 0.375 are 0.91 times as fast as 0.5, and 0.3 and 0.25 are 0.77 times as fast.
+/// So this fits 0.75, the one choice below 1. Another needs a measurement of its own.
 private func rate(for speed: Float) -> Float {
     let own = AVSpeechUtteranceDefaultSpeechRate
     return speed < 1 ? own * (1 - 1.8 * (1 - speed)) : min(own + (AVSpeechUtteranceMaximumSpeechRate - own) * (speed - 1) / 3, AVSpeechUtteranceMaximumSpeechRate)

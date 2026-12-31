@@ -1,12 +1,19 @@
 // The web app. scripts/stage-chat.mjs writes the entry that calls it with the settings of a service.
-import { host } from "nsh";
+import { effect, host } from "nsh";
+import { Button, icons } from "../../ui";
+import { notify } from "../../ui/Notifications";
 import { Chat } from "../Chat";
-import { openDevice, releaseValues, vaultDevice } from "../device-web";
+import { setCodeColors } from "../code-colors";
+import { workerColors } from "../code-colors-web";
+import { deviceTrouble, openDevice, releaseValues, vaultDevice } from "../device-web";
 import { readPdf } from "../documents/pdf-web";
+import { shrinkPicture } from "../picture-web";
 import { passkeysOf } from "../service/passkey";
 import type { ReleaseList, Releases } from "../service/channel";
 import { webPlatform, webReleases } from "../service/platform-web";
 import { type SignInConfig, webSignIn } from "../sign-in-web";
+import { t } from "../i18n";
+import { StartPage, Step } from "../StartPage";
 import { voices } from "../read-aloud-web";
 import { speech } from "../speech-web";
 import { start } from "./start";
@@ -23,8 +30,20 @@ export async function startWeb({ addresses, releases, signIn }: ServiceConfig) {
   const page = new URL(String(await host.call("page.address")));
   const accounts = webSignIn(signIn, page, openDevice("sign-in"));
   const setup = {
-    addresses, accounts, platform: webPlatform(webReleases(releases, releaseValues), accounts.credential), device: vaultDevice, host: { readPdf, speech, voices },
+    addresses, accounts, platform: webPlatform(webReleases(releases, releaseValues), accounts.credential), device: vaultDevice, host: { readPdf, shrinkPicture, speech, voices },
     passkeys: passkeysOf(page.hostname),
   };
-  await start((appearance) => <Chat setup={setup} appearance={appearance} />);
+  setCodeColors(workerColors);
+  await start((appearance) => {
+    effect(() => { if (deviceTrouble() === "full") notify(t("device.full"), "danger"); });
+    return (
+      <If when={deviceTrouble() === "outdated"} else={<Chat setup={setup} appearance={appearance} />}>
+        <StartPage>
+          <Step icon={icons.rotateCw} title={t("device.outdated")} text={t("device.outdatedText")}>
+            <Button wide size="md" variant="primary" label={t("device.reload")} onPress={() => void host.call("page.reload")} />
+          </Step>
+        </StartPage>
+      </If>
+    );
+  });
 }

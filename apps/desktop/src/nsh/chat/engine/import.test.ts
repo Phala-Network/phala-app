@@ -1,6 +1,8 @@
 import { expect, test } from "nsh/test";
 import { zip } from "../documents/zip-fixture";
+import { withoutMetadata } from "../image-metadata";
 import { readExportFile } from "../import-file";
+import { fromBase64, toBase64 } from "../service/bytes";
 import { deleteDate } from "./auto-delete";
 import { createChatEngine } from "./engine";
 import { idleService } from "./fake-service";
@@ -11,6 +13,8 @@ import { type ChatStorage, memoryStorage, memoryValues } from "./storage";
 import { activePath, textOf, versionsOf } from "./tree";
 import { ChatError, type Conversation, type RunEvent, type WholeProject } from "./types";
 
+/** 8 x 4 pixels, and when it was made. */
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAEAQMAAACJA+yzAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAAGUExURf8AAP///0EdNBEAAAABYktHRAH/Ai3eAAAAB3RJTUUH6gweCy0rjv4TpwAAAAtJREFUCNdjYIAAAAAIAAEvIN0xAAAAAElFTkSuQmCC";
 const DAY = 24 * 60 * 60 * 1000;
 let made = 0;
 const options = { newId: () => `id-${++made}`, now: 50 * DAY, missing: (name?: string) => `[${name ?? "image"}]` };
@@ -122,9 +126,10 @@ test("a chat that is too large is named, and the others are stored", async () =>
 });
 
 test("our own export comes back in another account: versions, images, project and its files", async () => {
-  const image = { type: "image", id: "i", name: "a.png", dataUrl: "data:image/png;base64,AA==" } as const;
+  const image = { type: "image", id: "i", name: "a.png", dataUrl: `data:image/png;base64,${PNG}` } as const;
+  const broken = { ...image, id: "j", name: "b.png", dataUrl: "data:image/png;base64,AA==" };
   const [plain] = readExport([tides], options)!.chats;
-  const chat: Conversation = { ...plain!, imported: undefined, pinned: true, project: "p", messages: plain!.messages.map((message, at) => at ? message : { ...message, parts: [image, ...message.parts] }) };
+  const chat: Conversation = { ...plain!, imported: undefined, pinned: true, project: "p", messages: plain!.messages.map((message, at) => at ? message : { ...message, parts: [image, broken, ...message.parts] }) };
   const project: WholeProject = { id: "p", name: "Sea", instructions: "Be brief.", createdAt: 1, files: [{ id: "f", name: "a.txt", mediaType: "text/plain", size: 1, textSize: 1, text: "A" }] };
   const file = new TextEncoder().encode(toJson([chat], [project], { instructions: "Be kind.", memories: [{ id: "m", text: "I live in Lisbon.", createdAt: 2, from: "b" }] }, 0));
   const read = await readExportFile(file, options);
@@ -145,9 +150,10 @@ test("our own export comes back in another account: versions, images, project an
   const shown = conversations.find(({ imported }) => imported)!;
   // To this account the project is new.
   expect([shown.pinned, shown.project === projects[0]!.id, projects.length, projects[0]!.createdAt > 1]).toEqual([true, true, 1, true]);
-  expect(activePath(shown).map(textOf)).toEqual(activePath(chat).map(textOf));
+  expect(activePath(shown).slice(1).map(textOf)).toEqual(activePath(chat).slice(1).map(textOf));
   expect(versionsOf(shown, activePath(shown)[1]!).length).toBe(2);
-  expect(shown.messages.flatMap(({ parts }) => parts).find((part) => part.type === "image")).toMatchObject({ name: "a.png", dataUrl: image.dataUrl });
+  expect(shown.messages.flatMap(({ parts }) => parts).filter((part) => part.type === "image")).toMatchObject([{ name: "a.png", dataUrl: `data:image/png;base64,${toBase64(withoutMetadata(fromBase64(PNG))!.bytes)}` }]);
+  expect(textOf(activePath(shown)[0]!)).toContain(options.missing("b.png"));
   expect((await again.wholeProjects())[0]).toMatchObject({ name: "Sea", instructions: "Be brief.", files: [{ name: "a.txt", text: "A" }] });
   again.dispose();
 });

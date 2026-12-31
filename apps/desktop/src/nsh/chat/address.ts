@@ -39,7 +39,7 @@ export function followAddress(store: ChatStore, asked?: string) {
   let started = false;
   effect(() => {
     const to = going();
-    if (!to || !ready()) return;
+    if (!to || !ready() || (to.id && !find(to.id) && store.history().behind)) return;
     untracked(() => {
       if (started || !(store.messages().length || store.begun())) go(to.id);
       // The browser went there, so it is no new step.

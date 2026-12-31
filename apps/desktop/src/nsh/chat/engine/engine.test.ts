@@ -75,6 +75,21 @@ test("an unreachable service blocks sending but is not a failed check", async ()
   expect(engine.send({ text: "secret" }, "m")).toBe(false);
 });
 
+test("a wrong date stops the channel, and a message whose start it held back is sent once the check passes, and only once", async () => {
+  const { engine, requests, failures, answer, last } = await ready();
+  failures.push(new ChatError("clock", "Expired."));
+  engine.send({ text: "one" }, "m");
+  await settle();
+  expect(engine.state().channel).toEqual({ state: "failed", detail: "Expired.", clock: true, proof: undefined });
+  expect([requests.length, last().status]).toEqual([0, "streaming"]);
+  expect(engine.send({ text: "two" }, "m")).toBe(false);
+  await engine.verify();
+  await settle();
+  await answer("1");
+  await settle();
+  expect([requests.length, last().status]).toEqual([1, "done"]);
+});
+
 test("a reply that could not be checked stays open until it can be, and one refuted does not", async () => {
   const service = fakeService();
   let check: ChatTransport["check"] = async () => { throw new ChatError("verification", "No certificates."); };

@@ -6,12 +6,15 @@ import { readOffice } from "./documents/office";
 import { toBase64 } from "./service/bytes";
 import type { Attachment, ChatModel, ImagePart } from "./engine/types";
 import { t } from "./i18n";
-import { isHeic, withoutMetadata } from "./image-metadata";
+import { fits, isHeic, MAX_MEGAPIXELS, sidesOf, withoutMetadata } from "./image-metadata";
 import { isMobileApp } from "../ui";
 
 export const MAX_ATTACHMENTS = 8;
+/** Of a picture as it is sent. */
 const MAX_IMAGE = 10 * 1024 * 1024;
-/** A document may be mostly pictures. Only its text is kept. */
+/** On the longer side, in pixels. The models read no finer ones. */
+const MAX_SIDE = 2048;
+/** Before it is read. A document may be mostly pictures, of which only its text is kept. */
 const MAX_FILE = 50 * 1024 * 1024;
 /** The text of the documents of one message: a stored message takes 1 MiB in all. */
 const MAX_TEXT = 900 * 1024;
@@ -42,30 +45,38 @@ export const sourceOf = (file: File): Source => ({
 
 /** A file dragged or copied from the desktop: its path is readable because the user chose it. */
 export async function sourceOfUri(uri: string): Promise<Source> {
-  const path = decodeURIComponent(new URL(uri).pathname).replace(/^\/([A-Za-z]:)/, "$1");
+  const { pathname } = new URL(uri);
+  let path = pathname;
+  // A name that is not UTF-8 is not found under this one, and says so when it is read.
+  try { path = decodeURIComponent(pathname); } catch { /* As it is. */ }
+  path = path.replace(/^\/([A-Za-z]:)/, "$1");
   const name = path.split("/").at(-1) ?? path;
   // One that is gone says so when it is read, and takes no other with it.
   const size = await stat(path).then((file) => file.size, () => 0);
   return { name, type: "", size, read: () => readFile(path) };
 }
 
-/** How pictures are scaled on the device. */
-const PICTURE = { maxDimension: 2048, quality: 0.85 };
+/** What a phone's camera gives, already small. */
+const PHOTO = { maxDimension: MAX_SIDE, quality: 0.85 };
+
+/** The picture upright and with at most `side` pixels on its longer side, without metadata. Rejects for one that cannot be read. */
+export type ShrinkPicture = (file: Uint8Array, side: number) => Promise<Uint8Array>;
 
 /** Shows the system's camera. Nothing when the user gives up. */
-export type TakePhoto = (options: typeof PICTURE) => Promise<File | undefined>;
+export type TakePhoto = (options: typeof PHOTO) => Promise<File | undefined>;
 
 export async function takeOne(take: TakePhoto): Promise<Source[]> {
-  const photo = await take(PICTURE);
+  const photo = await take(PHOTO);
   return photo ? [sourceOf(photo)] : [];
 }
 
 /**
  * Opens the platform's photo picker. In a phone's own nobody can choose more than
  * the limit. Any other leaves out the rest without a word, so it may give one more.
+ * A phone has the system make its photos smaller, without a word about those that are small.
  */
 export async function pickImages(limit: number): Promise<Source[]> {
-  const picked = await Picker.pickImages({ multiple: true, limit: isMobileApp ? limit : limit + 1, ...PICTURE });
+  const picked = await Picker.pickImages({ multiple: true, ...(isMobileApp ? { limit, maxDimension: MAX_SIDE } : { limit: limit + 1 }) });
   return picked.map(({ file }) => sourceOf(file));
 }
 
@@ -79,6 +90,8 @@ export async function pickFiles(limit: number): Promise<Source[]> {
 interface ReadOptions extends PdfOptions {
   /** Without it, PDFs cannot be read here. */
   readPdf?: ReadPdf;
+  /** Without it, pictures are sent in their own size. */
+  shrinkPicture?: ShrinkPicture;
 }
 
 /** The attachment, or one sentence that says why there is none. */
@@ -91,12 +104,12 @@ export async function readSource(source: Source, options: ReadOptions): Promise<
   }
 }
 
-async function read(source: Source, { readPdf, ...options }: ReadOptions): Promise<Attachment | string> {
+async function read(source: Source, { readPdf, shrinkPicture, ...options }: ReadOptions): Promise<Attachment | string> {
   const { name, size, type } = source;
   const extension = /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase() ?? "";
   const imageType = Object.values(IMAGE_TYPES).includes(type) ? type : IMAGE_TYPES[extension];
-  const limit = imageType ? MAX_IMAGE : MAX_FILE;
-  if (size > limit) return t("attach.tooLarge", { name, limit: formatBytes(limit) });
+  const tooLarge = (limit: string) => t("attach.tooLarge", { name, limit });
+  if (size > MAX_FILE) return tooLarge(formatBytes(MAX_FILE));
   const pdf = extension === "pdf" || type === "application/pdf";
   if (pdf && !readPdf) return t("attach.notText", { name });
   if (["doc", "ppt", "xls"].includes(extension)) throw new DocumentError("oldOffice");
@@ -105,8 +118,16 @@ async function read(source: Source, { readPdf, ...options }: ReadOptions): Promi
   const bytes = await source.read();
   if (isHeic(bytes)) return t("attach.heic", { name });
   if (imageType) {
-    const picture = withoutMetadata(bytes);
+    let picture = withoutMetadata(bytes);
+    const [width, height] = picture ? sidesOf(picture) : [0, 0];
+    if (picture && shrinkPicture && Math.max(width, height) > MAX_SIDE) {
+      if (width * height > MAX_MEGAPIXELS * 1e6) return tooLarge(t("attach.megapixels", { count: MAX_MEGAPIXELS }));
+      if (!fits(picture)) return t("attach.unpacked", { name });
+      picture = withoutMetadata(await shrinkPicture(picture.bytes, MAX_SIDE));
+      options.signal.throwIfAborted();
+    }
     if (!picture) return t("attach.unreadName", { name });
+    if (picture.bytes.length > MAX_IMAGE) return tooLarge(formatBytes(MAX_IMAGE));
     return { type: "image", id: crypto.randomUUID(), name, dataUrl: `data:${picture.type};base64,${toBase64(picture.bytes)}` } satisfies ImagePart;
   }
 

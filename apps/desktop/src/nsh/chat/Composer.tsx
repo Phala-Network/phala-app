@@ -1,7 +1,7 @@
-import { announce, cleanup, createMotion, effect, keyboardFrame, lifecycle, platform, Scroll, signal, Storage, Text, untracked, View, type ViewRef, windowSize, type InputRef } from "nsh";
+import { announce, cleanup, createMotion, effect, keyboardFrame, keymap, lifecycle, platform, Scroll, signal, Storage, Text, untracked, View, type ViewRef, windowSize, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
-import { ActionMenu, Button, Hint, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, SWAP, toneColor, type IconSource, WRITING } from "../ui";
+import { ActionMenu, Button, Hint, Icon, IconButton, icons, isCovered, isPhone, LIT_QUIET, PressTarget, SWAP, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri, takeOne } from "./attachments";
 import { type Dictated, type DictationField, withSpoken } from "./dictation";
@@ -37,6 +37,9 @@ const problems = signal<readonly string[]>([]);
 
 /** One file at a time, so that each knows the room that is left and only one is unpacked in memory. */
 let queue = Promise.resolve();
+
+/** Not on the iPhone: there the fade puts the files into a holder without a size, and VoiceOver no longer finds them. */
+const FADE = platform.os === "ios" ? undefined : 24;
 
 const projectSize = (store: ChatStore, chat = store.selected()) => textSizeOf(store.projects().find(({ id }) => id === chat.project) ?? { files: [] });
 
@@ -111,7 +114,7 @@ async function addAttachments(store: ChatStore, name: string, choose: (limit: nu
     queue = queue.then(async () => {
       if (abort.signal.aborted) return;
       const result = await readSource(source, {
-        signal: abort.signal, room: roomFor(store.unsent.draft(chat).attachments, store.modelIn(conversation()), projectSize(store, conversation())), readPdf: store.readPdf,
+        signal: abort.signal, room: roomFor(store.unsent.draft(chat).attachments, store.modelIn(conversation()), projectSize(store, conversation())), readPdf: store.readPdf, shrinkPicture: store.shrinkPicture,
         onPage: (read, of) => store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.map((item) => item.id === id ? { ...item, pages: { read, of } } : item) })),
       });
       if (typeof result === "string") return end(id)(result);
@@ -216,6 +219,12 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     else own()?.leave();
   }));
 
+  const heard = () => store.aloud.isReadingIn(store.messages());
+  /** What Escape ends, one thing at a time. */
+  const ends = () => dictation() ? dictation()!.cancel : props.editing ? props.onEditEnd : waits() ? holdBack : store.streaming() && !store.stopping() ? store.engine.stop : heard() ? store.aloud.stop : undefined;
+  // It is stopped from anywhere in the chat, as its button may be out of view.
+  effect(() => { if (heard() && !isCovered()) keymap.bind("escape", () => ends()?.(), { when: "always" }); });
+
   const send = () => {
     const spoken = dictation();
     if (spoken && spoken.state().step !== "failed") return spoken.finish(!props.editing);
@@ -304,7 +313,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
           </View>
         </If>
         <If when={!cramped() && attachments().length + reading().length}>
-          <Scroll horizontal fadingEdgeLength={24} keyboardShouldPersistTaps="handled" class="shrink-0 cursor-default" contentClass="flex-row gap-2 px-2 pt-2">
+          <Scroll horizontal fadingEdgeLength={FADE} keyboardShouldPersistTaps="handled" class="shrink-0 cursor-default" contentClass="flex-row gap-2 px-2 pt-2">
             <Each of={attachments()} key={({ id }) => id}>
               {(item) => (
                 <View ref={(view: ViewRef) => showAdded(item().id, view)}>
@@ -328,7 +337,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               value={text()}
               onChange={setText}
               onSubmit={send}
-              onEscape={dictation() ? dictation()!.cancel : props.editing ? props.onEditEnd : waits() ? holdBack : store.streaming() && !store.stopping() ? store.engine.stop : undefined}
+              onEscape={ends()}
               keys={props.editing || text() || dictation() ? undefined : { [EDIT_LAST_KEYS]: props.onEditLast, [REGENERATE_KEYS]: props.onRegenerate }}
               onPaste={({ text: pasted, files, uris }) => {
                 if (!files.length && !uris.length) {
@@ -398,12 +407,12 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; 
   void Storage.getItem(UNKEPT).then((value) => told.set(Boolean(value)), () => {});
   const tell = () => { told.set(true); void Storage.setItem(UNKEPT, "1").catch(() => {}); };
   const reason = (): Reason | undefined => {
-    const { state } = store.channel();
+    const { state, clock } = store.channel();
     const selected = store.selected();
     if (props.onUnlock) return { tone: "warning", icon: icons.lock, text: t("composer.reading"), retry: t("vault.back"), act: props.onUnlock };
     if (selected.binnedUntil) return { tone: "warning", icon: icons.trash, text: t("bin.here", { date: binDate(selected) }), retry: t("bin.restore"), act: () => void restore(store, selected.id) };
     if (!store.online()) return { tone: "warning", icon: icons.wifiOff, text: t("composer.offline") };
-    if (state === "failed") return { tone: "danger", icon: icons.shieldX, text: t("composer.failed"), retry: t("composer.checkAgain") };
+    if (state === "failed") return { tone: "danger", icon: icons.shieldX, text: t(clock ? "composer.clock" : "composer.failed"), retry: t("composer.checkAgain") };
     if (state === "unreachable") return { tone: "warning", icon: icons.wifiOff, text: t("composer.unreachable"), retry: t("common.tryAgain") };
     if (state === "verified" && store.expired()) return { tone: "warning", icon: icons.triangleAlert, text: t("error.unauthorized"), retry: t("account.again"), act: props.onSignIn };
     if (state === "verified" && props.usedUp) return { tone: "warning", icon: icons.creditCard, text: props.usedUp.text, retry: props.usedUp.label, act: props.usedUp.use };

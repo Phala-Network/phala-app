@@ -59,6 +59,9 @@ const OWN_HEADERS: [&str; 5] = ["authorization", "x-issuer", "date", "host", "co
 pub enum ChannelError {
     #[error("The secure hardware could not be verified: {0}")]
     Attestation(String),
+    /// Nothing else speaks against the machine. Nothing was sent to it.
+    #[error("The secure hardware could not be verified at this device's time: {0}")]
+    Clock(String),
     #[error("The service refused the key of this request. It was not sent again.")]
     OhttpKey,
     #[error("The service refused the time of this request. It was not sent again.")]
@@ -220,8 +223,10 @@ impl Channel {
         let (proof, not_after) = self.verifier.verify(report, nonce, &key).await;
         let proof = Some(Arc::new(proof));
         *self.proof.lock().unwrap_or_else(PoisonError::into_inner) = proof;
-        let not_after = not_after.map_err(ChannelError::Attestation)?;
-        Ok(ConfirmedKey { config, not_after })
+        Ok(ConfirmedKey {
+            config,
+            not_after: not_after?,
+        })
     }
 
     /// Sends under the date rule: seals again once, and only when the service's

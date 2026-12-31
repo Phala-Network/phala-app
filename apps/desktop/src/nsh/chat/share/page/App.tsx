@@ -9,6 +9,8 @@ import { choose } from "../../../ui/alert";
 import { Choices } from "../../../ui/Choices";
 import { Notifications } from "../../../ui/Notifications";
 import phala from "../../../assets/service-phala.svg";
+import { setCodeColors } from "../../code-colors";
+import { workerColors } from "../../code-colors-web";
 import { t } from "../../i18n";
 import { askBeforeOpening, openNow } from "../../open-link";
 import { PictureSheet } from "../../Picture";
@@ -40,6 +42,7 @@ const mayLeave = async (url: string) => {
 export async function startShare({ services, report }: ShareConfig) {
   applyPlatform();
   askBeforeOpening(mayLeave);
+  setCodeColors(workerColors);
   const address = String(await host.call("page.address"));
   const reading = signal<Reading | undefined>(undefined);
   const read = async () => {

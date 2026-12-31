@@ -48,7 +48,7 @@ export function createLock(user: PhoneUser, away: () => boolean, now: () => numb
       if (gone) {
         if (after === "off" || locked()) return;
         left ??= now();
-        // An app that reads aloud goes on while it is away, and the lock ends that.
+        // Some phones let it run on while it is away.
         timer ??= setTimeout(lock, Number(after) * 60_000);
         return;
       }

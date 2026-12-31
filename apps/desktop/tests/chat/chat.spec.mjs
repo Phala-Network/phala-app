@@ -494,45 +494,59 @@ test("long code at the end of a reply stays whole in front of the reader, and is
   await expect(all).toBeVisible();
 });
 
-test("code has its colors as soon as it is whole, and the first in TypeScript after its reply", async ({ page }) => {
+test("code has its colors as soon as it is whole, and not from NSH, which would hold the page", async ({ page }) => {
+  const loaded = [];
+  page.on("request", (request) => loaded.push(request.url().split("/").at(-1)));
   await setUp(page, newUser());
   await useModel(page, "Writer");
-  const stop = page.getByRole("button", { name: "Stop the reply" });
   // A word with a color is an element of its own.
   const colored = page.getByTestId("transcript").getByText("export", { exact: true });
-  await send(page, "1100 characters, 400 a second");
-  await expect(page.getByText("return [...ships]").first()).toBeVisible();
-  await expect(colored).toHaveCount(0);
-  await expect(colored).toHaveCount(1);
-  await expect(stop).toHaveCount(0);
   await send(page, "4000 characters, 400 a second");
-  await expect(colored).toHaveCount(2);
-  await expect(stop).toBeVisible();
+  await expect(colored).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Stop the reply" })).toBeVisible();
+  // With its own rules NSH would take a second of the page's time.
+  expect(loaded.filter((file) => file.startsWith("nsh-syntaxes"))).toEqual([]);
 });
 
-test("code with comments is shown, also when the chat is opened again, in the preview and in a shared copy", async ({ page, browser }) => {
+test("code whose colors take too long stays plain, also when the chat is opened again, in the preview and in a shared copy", async ({ page, browser }) => {
+  // Twice 16 seconds go by before the two that are too slow have been stopped.
+  test.slow();
   await setUp(page, newUser());
   await useModel(page, "Echo");
-  const comments = "function a() {\n  return 1\n  /* b */\n}\nc = 1 /* d */";
-  const codes = [["js", comments], ["mjs", "c = 1 /* d */"], ["js&#133;x", "c = 1 /* d */"], ["html", `<!doctype html>\n<title>Sum</title>\n<script>\n${comments}\n</script>\n</html>`], ["markdown", `~~~js\n${comments}\n~~~`]];
+  const slow = "function a() {\n  return 1\n  /* b */\n}\nc = 1 /* d */";
+  const codes = [
+    ["js", "const a = 1; /* b */"], ["js", slow], ["js&#133;x", slow], ["html", `<!doctype html>\n<title>Sum</title>\n<script>\n${slow}\n</script>\n</html>`],
+    ["markdown", `~~~js\n${slow}\n~~~`], ...Array.from({ length: 10 }, (_, index) => ["mjs", `a${index} = 1 /* b */`]), ["ts", "const z = 1;"],
+  ];
   await send(page, `These:\n\n${codes.map(([language, code]) => `\`\`\`\`${language} title="a"\n${code}\n\`\`\`\``).join("\n\n")}\n\nThe end`);
-  const isShown = async (page, count) => {
-    await expect(page.getByTestId("code-colored")).toHaveCount(count);
-    await page.waitForTimeout(1000);
+  const blocksOf = async (page, count) => {
+    const blocks = page.getByTestId(/^code(-colored)?$/);
+    await expect(blocks).toHaveCount(count);
+    await expect(page.getByText("The end").last()).toBeVisible({ timeout: 1000 });
+    return blocks;
+  };
+  const isColored = async (page, count) => {
+    const blocks = await blocksOf(page, count);
+    // Two are stopped and the others like them not tried, so the last one has its colors soon.
+    await expect(blocks.last()).toHaveAttribute("data-testid", "code-colored", { timeout: 40_000 });
+    await expect(blocks.first()).toHaveAttribute("data-testid", "code-colored");
+    await expect(page.getByTestId("code-colored")).toHaveCount(2);
     await expect(page.getByText("The end").last()).toBeVisible({ timeout: 1000 });
   };
   // The web page stands as a card in place of its code.
-  await isShown(page, codes.length - 1);
+  await isColored(page, codes.length - 1);
   await page.reload();
-  await isShown(page, codes.length - 1);
+  await blocksOf(page, codes.length - 1);
   const reader = await newDevice(browser);
   await reader.goto(await shareChat(page));
-  await isShown(reader, codes.length);
+  // The reply starts below the window, where a list hides it.
+  await reader.getByTestId("shared").hover();
+  await reader.mouse.wheel(0, 10_000);
+  await isColored(reader, codes.length);
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Open Sum" }).last().click();
   await page.getByRole("radio", { name: "Source" }).click();
-  await page.waitForTimeout(1000);
-  await expect(page.getByRole("region", { name: "Preview: Sum" })).toContainText("return 1", { timeout: 1000 });
+  await expect(page.getByRole("region", { name: "Preview: Sum" })).toContainText("return 1");
 });
 
 for (const [key, before] of [["PageUp", "the focus on the text"], ["Home", "the focus on the text"], ["Shift+Space", "the focus on the text"], ["PageUp", "a click into the text"], ["PageUp", "nothing but the button that follows it"]]) {
@@ -837,6 +851,48 @@ test("a project's file reaches the model, and is there again after a reload and 
   await expect(other.getByText("You said: Third I know the word lantern")).toBeVisible();
 });
 
+test("a large picture is made smaller on the device, however it is turned, and a small one stays", async ({ page }) => {
+  await setUp(page, newUser());
+  /** The left half red, the right half as given. */
+  const made = async (width, height, type, right) => Buffer.from(await page.evaluate(async ([width, height, type, right]) => {
+    const canvas = Object.assign(document.createElement("canvas"), { width, height });
+    const context = canvas.getContext("2d");
+    context.fillStyle = "red";
+    context.fillRect(0, 0, width / 2, height);
+    context.fillStyle = right;
+    context.fillRect(width / 2, 0, width / 2, height);
+    return canvas.toDataURL(type).split(",")[1];
+  }, [width, height, type, right]), "base64");
+  // Its camera says: turned by 90 degrees.
+  const photo = await made(5000, 300, "image/jpeg", "blue");
+  const turned = Buffer.concat([photo.subarray(0, 2), Buffer.from("ffe10022457869660000" + "4d4d002a00000008" + "0001" + "011200030000000100060000" + "00000000", "hex"), photo.subarray(2)]);
+  const small = await made(2048, 20, "image/jpeg", "blue");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByText("Add images").click();
+  await (await chooser).setFiles([
+    { name: "photo.jpg", mimeType: "image/jpeg", buffer: turned },
+    { name: "clear.png", mimeType: "image/png", buffer: await made(3000, 90, "image/png", "transparent") },
+    { name: "small.jpg", mimeType: "image/jpeg", buffer: small },
+  ]);
+  /** What the message will hold: its size, and the colours at the start and at the end. */
+  const seen = async (name) => {
+    const address = await page.getByRole("img", { name }).evaluate((image) => (image.querySelector("img") ?? image).src);
+    return page.evaluate(async (address) => {
+      const image = Object.assign(new Image(), { src: address });
+      await image.decode();
+      const context = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
+      context.drawImage(image, 0, 0);
+      const at = (x, y) => [...context.getImageData(x, y, 1, 1).data].map((part) => Math.round(part / 25) * 25);
+      return { size: [image.width, image.height], colours: [at(5, 5), at(image.width - 5, image.height - 5)] };
+    }, address);
+  };
+  const [red, blue] = [[250, 0, 0, 250], [0, 0, 250, 250]];
+  expect(await seen("photo.jpg")).toEqual({ size: [123, 2048], colours: [red, blue] });
+  expect(await seen("clear.png")).toEqual({ size: [2048, 61], colours: [red, [0, 0, 0, 0]] });
+  expect((await seen("small.jpg")).size).toEqual([2048, 20]);
+});
+
 test("an entry of the memory list reaches the model until it is deleted, on every device", async ({ page, browser }) => {
   const user = newUser();
   const code = await setUp(page, user);
@@ -1003,6 +1059,84 @@ test("imported chats are saved, each once, and open on another device", async ({
   await expect(reply(other, "Imported, not proven")).toBeVisible();
 });
 
+test("the list and a chat show as the device has them while the service is slow, and news from another device move nothing", async ({ page, browser }) => {
+  test.slow();
+  const user = newUser();
+  const code = await setUp(page, user);
+  const COUNT = 60;
+  const day = (at) => new Date(Date.UTC(2026, 0, 1) - at * 86_400_000).toISOString();
+  await openData(page, user);
+  await page.getByRole("button", { name: "Import chats" }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Choose file" }).click();
+  await (await chooser).setFiles({ name: "conversations.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(Array.from({ length: COUNT }, (_, at) => ({
+    uuid: randomUUID(), name: `Old chat ${at + 1}`, created_at: day(at), updated_at: day(at),
+    chat_messages: [["human", `Question ${at + 1}`], ["assistant", `Answer ${at + 1}`]].map(([sender, text]) => ({ uuid: randomUUID(), sender, text, content: [{ type: "text", text }], created_at: day(at), attachments: [], files: [] })),
+  })))) });
+  await page.getByRole("button", { name: `Import (${COUNT})` }).click();
+  // One after the other. A busy machine saves two in a second.
+  await expect(page.getByRole("status", { name: `Imported chats: ${COUNT}` })).toBeVisible({ timeout: 60_000 });
+  await closeSheet(page);
+  await closeSheet(page);
+  await chatRow(page, "Old chat 2").click({ force: true });
+  await expect(page.getByText("Answer 2", { exact: true })).toBeVisible();
+  await page.goto("about:blank");
+
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await startChat(other, "Meanwhile");
+  await chatRow(other, "Old chat 2").click({ force: true });
+  await expect(other.getByText("Answer 2", { exact: true })).toBeVisible();
+  await send(other, "And more");
+  await said(other, "And more");
+  await expect(reply(other, "Encrypted")).toBeVisible();
+
+  let answer;
+  const slow = new Promise((resolve) => { answer = resolve; });
+  await page.context().route(outside, async (route) => { await slow; await route.continue(); });
+  await page.goto("/");
+  await expect(chatRow(page, "Old chat 1")).toBeVisible();
+  await chatRow(page, "Old chat 2").click({ force: true });
+  await expect(page.getByText("Answer 2", { exact: true })).toBeVisible();
+  await expect(chatRow(page, "A title from the model")).toHaveCount(0);
+  const middle = chatRow(page, "Old chat 30");
+  await page.getByRole("navigation").hover();
+  await expect(async () => {
+    await page.mouse.wheel(0, 200);
+    await expect(middle).toBeInViewport({ timeout: 200 });
+  }).toPass();
+  await page.waitForTimeout(500);
+  const place = async () => Math.round((await middle.boundingBox()).y);
+  const before = await place();
+  answer();
+  await said(page, "And more");
+  await page.waitForTimeout(500);
+  expect(Math.abs(await place() - before)).toBeLessThanOrEqual(1);
+  await page.mouse.wheel(0, -10_000);
+  await expect(chatRow(page, "A title from the model")).toBeVisible();
+
+  // At the top a new chat comes above the others, but not while one is pressed.
+  const first = chatRow(page, "Old chat 1");
+  await page.waitForTimeout(500);
+  const { x, y, height } = await first.boundingBox();
+  await page.mouse.move(x + 40, y + height / 2);
+  await page.mouse.down();
+  await other.getByRole("button", { name: "New chat" }).click();
+  await startChat(other, "Once more");
+  await page.waitForTimeout(1500);
+  expect((await first.boundingBox()).y).toBe(y);
+  await page.mouse.up();
+  await expect(page.getByText("Answer 1", { exact: true })).toBeVisible();
+  await expect(chatRow(page, "A title from the model")).toHaveCount(2);
+  // The menu takes the end of the press.
+  await first.click({ button: "right", force: true });
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await rename(other, "Old chat 8", "Found again");
+  await expect(chatRow(page, "Found again")).toBeVisible();
+});
+
 test("a changed export proves nothing, and its instructions count only when the user takes them", async ({ page, browser }) => {
   await setUp(page, newUser());
   await send(page, "Tell me");
@@ -1032,6 +1166,37 @@ test("a changed export proves nothing, and its instructions count only when the 
   await other.getByRole("navigation").getByRole("button", { name: file.conversations[0].title }).first().click({ force: true });
   await expect(other.getByText("Never written by a model.")).toBeVisible();
   await expect(reply(other, "Imported, not proven")).toBeVisible();
+});
+
+test("an imported picture that is too large to open is a card, which nothing opens", async ({ page }) => {
+  await setUp(page, newUser());
+  const small = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  // The same file, which says 60000 by 60000.
+  const huge = Buffer.from(small);
+  huge.writeUInt32BE(60_000, 16);
+  huge.writeUInt32BE(60_000, 20);
+  const pictures = Object.entries({ small, huge }).map(([name, file]) => ({ type: "image", id: name, name: `${name}.png`, dataUrl: `data:image/png;base64,${file.toString("base64")}` }));
+  const chat = { id: "c", title: "Old pictures", createdAt: 1, updatedAt: 1, messages: [{ id: "m", role: "user", parentId: null, createdAt: 1, parts: [...pictures, { type: "text", text: "Two pictures" }] }] };
+  await page.getByRole("button", { name: /^Account: / }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Data", exact: true }).click();
+  await page.getByRole("button", { name: "Import chats" }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Choose file" }).click();
+  await (await chooser).setFiles({ name: "chats.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ version: 1, conversations: [chat] })) });
+  await page.getByRole("button", { name: "Import (1)" }).click();
+  await page.getByRole("navigation").getByRole("button", { name: "Old pictures" }).first().click({ force: true });
+  await expect(page.getByText("Too large to show")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await expect(page.getByRole("img", { name: "small.png" })).toBeVisible();
+  await expect(page.getByRole("img", { name: "huge.png" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /huge\.png/ })).toHaveCount(0);
+  await page.getByText("huge.png", { exact: true }).click();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: /small\.png/ }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
 });
 
 test("a message deleted on one device is gone on the other at once", async ({ page, browser }) => {
@@ -1346,6 +1511,8 @@ test("what is deleted without a connection stays away and is deleted later, what
   const tab = await context.newPage();
   await tab.goto("/");
   for (const each of [other, tab]) for (const title in ids) await expect(chatRow(each, title)).toBeVisible();
+  // The list is there before the check of the service has passed. One that fails is only made again when the user asks for it.
+  await expect(encrypted(tab)).toBeVisible();
 
   const connect = await cutOff(page);
   for (const title in ids) {
@@ -1385,6 +1552,190 @@ test("what is deleted without a connection stays away and is deleted later, what
   await expect.poll(() => keptOf(page, ids.Gone)).toEqual([]);
   await askToSignOut(page, user);
   await expect(page.getByText("Deletions that have not reached your account yet")).toHaveCount(0);
+});
+
+test("a new name holds when the page is loaded again before the service has it, with a connection or without", async ({ page, browser }) => {
+  test.slow();
+  const user = newUser();
+  const code = await setUp(page, user);
+  await startChat(page, "Hello");
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await expect(chatRow(other, "A title from the model")).toBeVisible();
+
+  // Sealing the change and writing it down takes some 10 ms, and nobody reloads that fast.
+  const quick = () => page.waitForTimeout(300);
+  await rename(page, "A title from the model", "At once");
+  await quick();
+  await page.reload();
+  for (const each of [page, other]) await expect(chatRow(each, "At once")).toBeVisible();
+
+  // The request is on its way and never arrives.
+  let held = true;
+  await page.route("**/ohttp-gateway", (route) => held ? undefined : route.fallback());
+  await rename(page, "At once", "Never answered");
+  await expect(chatRow(page, "Never answered")).toBeVisible();
+  await quick();
+  held = false;
+  await page.reload();
+  for (const each of [page, other]) await expect(chatRow(each, "Never answered")).toBeVisible({ timeout: 30_000 });
+
+  const connect = await cutOff(page);
+  await rename(page, "Never answered", "Without a connection");
+  await expect(chatRow(page, "Without a connection")).toBeVisible();
+  await expect(page.getByText("The last change could not be saved")).toHaveCount(0);
+  await askToSignOut(page, user);
+  await expect(page.getByText(/Some of what you wrote or changed is not sent yet\. It will be lost\./)).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.reload();
+  await expect(page.getByText("The service could not be reached").first()).toBeVisible();
+  await expect(chatRow(page, "Without a connection")).toBeVisible();
+  // Meanwhile another device gives it a name too. The one that reaches the service last counts, whichever was typed first.
+  const stored = other.waitForResponse("**/ohttp-gateway");
+  await rename(other, "Never answered", "Of the other device");
+  await stored;
+  await inMenu(other, "Of the other device", "Pin");
+  connect();
+  await page.getByRole("button", { name: "Try again" }).click();
+  for (const each of [page, other]) {
+    await expect(chatRow(each, "Without a connection")).toBeVisible({ timeout: 60_000 });
+    await expect(chatRow(each, "Of the other device")).toHaveCount(0);
+  }
+  // What the other one changed beside the name stays.
+  await inMenu(page, "Without a connection", "Unpin");
+});
+
+/** Before the page's first start: gives what says whether there is room for what it writes, also after a reload. */
+async function withRoom(page) {
+  await page.addInitScript(() => {
+    const { put } = IDBObjectStore.prototype;
+    IDBObjectStore.prototype.put = function (...all) {
+      if (!localStorage.full) return put.apply(this, all);
+      const { transaction } = this;
+      const request = { error: new DOMException("No room.", "QuotaExceededError") };
+      setTimeout(() => { request.onerror?.(); try { transaction.abort(); } catch {} });
+      return request;
+    };
+  });
+  return (room) => page.evaluate((full) => { localStorage.full = full; }, room ? "" : "yes");
+}
+
+test("without room on the device chats go on, are told not to stay here, and are all there once there is room", async ({ page, browser }) => {
+  const user = newUser();
+  const room = await withRoom(page);
+  const code = await setUp(page, user);
+  await startChat(page, "Before");
+  await rename(page, "A title from the model", "Early");
+  await room(false);
+  await send(page, "Without room");
+  await said(page, "Without room");
+  await expect(page.getByRole("alert", { name: /^This device has no room left/ })).toBeVisible();
+  await page.getByRole("button", { name: "New chat" }).click();
+  await startChat(page, "A new one");
+  await rename(page, "A title from the model", "Late");
+
+  await page.reload();
+  await said(page, "A new one");
+  await expect(chatRow(page, "Early")).toBeVisible();
+  // Without a connection a deletion could not even be noted, so nothing says that it is done.
+  await expect(encrypted(page)).toBeVisible();
+  const connect = await cutOff(page);
+  await inMenu(page, "Early", "Move to the bin");
+  await expect(page.getByRole("alert", { name: /could not be moved to the bin/ })).toBeVisible();
+  await expect(page.getByText(/is in the bin\./)).toHaveCount(0);
+  await expect(chatRow(page, "Early")).toBeVisible();
+  connect();
+  await room(true);
+  await page.reload();
+  await chatRow(page, "Early").click({ force: true });
+  await said(page, "Without room");
+
+  const other = await newDevice(browser);
+  const otherRoom = await withRoom(other);
+  await signIn(other, user);
+  await expect(other.getByRole("heading", { name: "Unlock your chats" })).toBeVisible();
+  await otherRoom(false);
+  await unlock(other, code, false);
+  await expect(other.getByText(/^This device could not store the key to your chats/)).toBeVisible();
+  await otherRoom(true);
+  await other.getByRole("button", { name: "Unlock" }).click();
+  await declinePasskey(other);
+  await expect(chatRow(other, "Late")).toBeVisible();
+});
+
+test("without room on the device, chats deleted at the same moment all reach the service, or none is said to be in the bin", async ({ page, browser }) => {
+  const user = newUser();
+  const room = await withRoom(page);
+  const code = await setUp(page, user);
+  const titles = ["One", "Two", "Three", "Four"];
+  for (const title of titles) {
+    if (title !== "One") await page.getByRole("button", { name: "New chat" }).click();
+    await startChat(page, `About ${title}`);
+    await rename(page, "A title from the model", title);
+  }
+  // It knows only what the service has.
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  for (const each of [other, page]) for (const title of titles) await expect(chatRow(each, title)).toBeVisible();
+  await page.reload();
+  await expect(encrypted(page)).toBeVisible();
+  for (const title of titles) await expect(chatRow(page, title)).toBeVisible();
+  await room(false);
+  const binAll = async () => {
+    await inMenu(page, "One", "Select chats");
+    await page.getByRole("button", { name: "Select all" }).click();
+    await page.getByRole("toolbar", { name: "Select chats" }).getByRole("button", { name: "Move to the bin" }).click();
+  };
+  const connect = await cutOff(page);
+  await binAll();
+  await expect(page.getByRole("alert", { name: /could not be moved to the bin/ })).toBeVisible();
+  await expect(page.getByText(/chats are in the bin\./)).toHaveCount(0);
+  for (const title of titles) await expect(chatRow(page, title)).toBeVisible();
+  connect();
+  await binAll();
+  await expect(page.getByRole("status", { name: /^4 chats are in the bin/ })).toBeVisible();
+  for (const title of titles) await expect(chatRow(other, title)).toHaveCount(0);
+  await expect((await openData(other, user)).getByText("Chats that can be restored: 4")).toBeVisible();
+});
+
+test("a tab whose storage the browser took away or a newer version changed shows no chats that it cannot keep", async ({ page, context }) => {
+  await setUp(page, newUser());
+  const address = await startChat(page, "Before");
+  const tab = await context.newPage();
+  await tab.goto(address);
+  await said(tab, "Before");
+  // As a newer version does, which waits for the older one.
+  const names = await page.evaluate(async () => {
+    const names = (await indexedDB.databases()).map(({ name }) => name);
+    await Promise.all(names.map((name) => new Promise((resolve, reject) => {
+      const request = indexedDB.open(name, 2);
+      request.onsuccess = () => { request.result.close(); resolve(); };
+      request.onerror = () => reject(request.error);
+    })));
+    return names;
+  });
+  expect(names).toHaveLength(2);
+  for (const each of [page, tab]) {
+    await expect(each.getByRole("heading", { name: "Phala was updated in another tab" })).toBeVisible();
+    await expect(each.getByText("You said: Before")).toHaveCount(0);
+  }
+  // The older files are still what a reload gets here.
+  await tab.getByRole("button", { name: "Reload" }).click();
+  await expect(tab.getByRole("heading", { name: "Phala was updated in another tab" })).toBeVisible();
+  // Firefox calls it unhandled when work under a lock fails, whoever handles it.
+  errors.splice(0, errors.length, ...errors.filter((message) => message !== "This device could not store it."));
+});
+
+test("a page shows the sign-in again once the user deleted what the browser keeps of it", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Only Chromium lets a test do it.");
+  await setUp(page, newUser());
+  await startChat(page, "Before");
+  const devtools = await page.context().newCDPSession(page);
+  await devtools.send("Storage.clearDataForOrigin", { origin: "http://localhost:8123", storageTypes: "all" });
+  await expect(page.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
+  await expect(page.getByText("You said: Before")).toHaveCount(0);
 });
 
 test("all chats deleted for good without a connection are gone at once, and later on every device", async ({ page, browser }) => {
@@ -1640,8 +1991,48 @@ test("a reply whose hardware could not be checked is not called encrypted, and i
   expect(asked).toBeGreaterThan(0);
   back();
   await page.context().setOffline(true);
+  await expect(page.getByText("You are offline.")).toBeVisible();
   await page.context().setOffline(false);
   await expect(reply(page, "Encrypted")).toBeVisible();
+});
+
+test("on a device with a wrong date nothing is sent and no reply is refuted, and the app says to check the date", async ({ page, browser }) => {
+  const user = newUser();
+  await setUp(page, user);
+  await send(page, "Before");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  // The certificates of the test's hardware end in 2099. Only the check of a report goes by this clock.
+  const wrong = (at) => at.workers()[0].evaluate(() => { Date.now = () => Date.UTC(2100, 0); });
+  const right = (at) => at.workers()[0].evaluate(() => { Date.now = () => performance.timeOrigin + performance.now(); });
+  await wrong(page);
+  await send(page, "On a wrong date");
+  await reply(page, "Not checked yet").click();
+  await expect(page.getByRole("dialog").getByText("Check this device's date and time, then open the chat again.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await right(page);
+  await page.context().setOffline(true);
+  await expect(page.getByText("You are offline.")).toBeVisible();
+  await page.context().setOffline(false);
+  await expect(reply(page, "Encrypted")).toHaveCount(2);
+
+  // Wrong from the start: before the certificates are there, no clock is asked.
+  const start = (at) => standIn(at, "**/certification/**", async (route) => { await wrong(at); await route.continue(); });
+  const started = await start(page);
+  await page.reload();
+  await expect(page.getByText("Check this device's date and time. Sending is blocked until the check of the hardware passes.")).toBeVisible();
+  await lock(page, "Not verified").click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet.getByText("at the date and time it is set to. Check this device's date and time.")).toBeVisible();
+  started();
+  await right(page);
+  await sheet.getByRole("button", { name: "Check again" }).click();
+  await page.keyboard.press("Escape");
+  await expect(encrypted(page)).toBeVisible();
+
+  const other = await newDevice(browser);
+  await start(other);
+  await signIn(other, user);
+  await expect(other.getByText("so nothing was sent. Check this device's date and time.")).toBeVisible();
 });
 
 /** What the list under the lock says of each check. */

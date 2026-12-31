@@ -47,7 +47,7 @@ test("asks by itself once, then waits for the button", async () => {
   expect(lock.locked()).toBe(false);
 });
 
-test("locks while the app is still away, as when it reads aloud", async () => {
+test("locks while the app is still away, where it runs on", async () => {
   const { state, lock } = phone("1");
   await settle();
   const { setTimeout } = globalThis;

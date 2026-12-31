@@ -45,9 +45,18 @@ private func voice(for language: String) -> AVSpeechSynthesisVoice? {
     return choice.first
 }
 
+/// A multiple of the voice's own speed. Apple gives no scale for its rates. Chromium measured
+/// the highest as four times the default one: https://chromium.googlesource.com/chromium/src/+/main/content/browser/speech/tts_mac.mm
+private func rate(for speed: Float) -> Float {
+    let own = AVSpeechUtteranceDefaultSpeechRate
+    return speed < 1 ? own * speed : min(own + (AVSpeechUtteranceMaximumSpeechRate - own) * (speed - 1) / 3, AVSpeechUtteranceMaximumSpeechRate)
+}
+
 /// Reads one list at a time. All of it runs on the main thread, in the order of the calls.
 private final class Reader: NSObject, AVSpeechSynthesizerDelegate {
     static let shared = Reader()
+    /// Apart from the reader, which is made for the first reading and not with the app.
+    static var speed: Float = 1
 
     private let synthesizer = AVSpeechSynthesizer()
     private var rest: ArraySlice<Utterance> = []
@@ -90,6 +99,7 @@ private final class Reader: NSObject, AVSpeechSynthesizerDelegate {
         guard let voice = voice(for: primary(utterance.language)) else { return end(NoVoice()) }
         let spoken = AVSpeechUtterance(string: utterance.text)
         spoken.voice = voice
+        spoken.rate = rate(for: Reader.speed)
         current = spoken
         synthesizer.speak(spoken)
     }
@@ -171,6 +181,12 @@ public func voicesSpeak(_ utterances: UnsafePointer<CChar>, _ context: UnsafeMut
             answer(context, error == nil ? 0 : 1, error.map { String(describing: $0) } ?? "")
         }
     }
+}
+
+/// Holds from the next utterance on.
+@_cdecl("phala_voices_set_speed")
+public func voicesSetSpeed(_ speed: Float) {
+    DispatchQueue.main.async { Reader.speed = speed }
 }
 
 @_cdecl("phala_voices_stop")

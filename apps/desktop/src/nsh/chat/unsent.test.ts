@@ -40,9 +40,9 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
     stop: () => reply("stopped", "over"),
     reconnect: () => { woken.push(waits()); },
   };
-  const start = async (opened?: Promise<ChatStorage>) => {
+  const start = async (opened?: Promise<ChatStorage>, storage = memoryStorage()) => {
     const unsent = createUnsent({
-      engine, state, open: online, storage: memoryStorage(), loaded: Promise.resolve(), signal: new AbortController().signal,
+      engine, state, open: online, storage, loaded: Promise.resolve(), signal: new AbortController().signal,
       device: opened ?? Promise.resolve(sealedStorage(plainStorage(values), secret)),
     });
     waits = () => unsent.waiting("chat");
@@ -182,6 +182,25 @@ test("after the key is gone, starting over keeps what was written meanwhile, and
   await flush();
   const [saved] = (await Promise.all((await values.keys()).map((key) => values.getItem(key)))).filter((value) => value?.includes("two"));
   expect([lasting(), startOver(), started, saved?.includes("three")]).toEqual([true, undefined, 1, true]);
+});
+
+test("what was written for a chat that the list does not show yet goes only when the service does not have it either", async () => {
+  const closed = await device();
+  const { write, sendDraft, flush } = await closed.start();
+  write("one");
+  sendDraft("m");
+  closed.end();
+  write("not sent");
+  await flush();
+  const [chat] = closed.state().conversations;
+  for (const there of [true, false]) {
+    const storage = memoryStorage();
+    if (there) await storage.write({ chat: "chat", id: "chat", revision: 1, data: "" });
+    const later = await device({ ...closed, state: () => ({ ...closed.state(), conversations: [{ ...chat!, id: "new", messages: [] }], selectedId: "new" }) });
+    const { draft } = await later.start(undefined, storage);
+    later.state.update((all) => ({ ...all, conversations: [chat!], selectedId: "chat" }));
+    expect(draft().text).toBe(there ? "not sent" : "");
+  }
 });
 
 test("a draft from before is not taken for something written now", async () => {

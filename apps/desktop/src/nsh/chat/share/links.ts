@@ -40,6 +40,8 @@ export function createSharedLinks(shares: Shares | undefined, offer: () => Featu
       const ends = warning(chats);
       return ends && (reached ? ends : sentences(ends, t("share.later")));
     },
+    /** What to say in place of that while the list was never read, as after a start without a connection: nobody here knows whether there are links. */
+    maybe: () => shares && !known() ? t("share.maybe") : undefined,
     link: ({ secret }: SharedLink) => secret && linkOf(offer()!.page, secret),
     async create(chat: string, copy: Bytes, expiresAt: number, readTo: number): Promise<string> {
       const secret = await shares!.create(chat, copy, expiresAt, readTo);

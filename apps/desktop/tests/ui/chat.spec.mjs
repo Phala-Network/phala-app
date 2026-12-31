@@ -1,6 +1,7 @@
 import { resolve, sep } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { fakeVoices, LOCAL, REMOTE } from "./voices.mjs";
 
 /** What NSH 0.10.0 gets wrong itself: the rule, and the elements it is about. */
 const KNOWN = [
@@ -572,23 +573,6 @@ test("a theme chosen in the settings colours the page at once", async ({ page })
   await expect.poll(color).not.toBe(before);
 });
 
-/** Voices of a browser, in place of those of the machine. `window.said` lists what each one said; nothing ends by itself. */
-const fakeVoices = (voices) => {
-  window.said = [];
-  let current;
-  const synthesis = {
-    getVoices: () => voices,
-    speak(utterance) { current = utterance; window.said.push(`${utterance.voice?.name}: ${utterance.text}`); },
-    cancel() { if (current) window.said.push("stopped"); current = undefined; },
-  };
-  window.endUtterance = () => { const ended = current; current = undefined; ended.onend({}); };
-  window.setVoices = (next) => { voices = next; synthesis.onvoiceschanged(); };
-  Object.defineProperty(window, "speechSynthesis", { value: synthesis });
-  window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
-};
-const LOCAL = { name: "Samantha", lang: "en-US", localService: true, default: false };
-const REMOTE = { name: "Online", lang: "en-US", localService: false, default: true };
-
 test("a reply is read by a voice on the device, and never by a remote one", async ({ page }) => {
   await page.addInitScript(fakeVoices, [REMOTE]);
   await open(page);
@@ -634,6 +618,81 @@ test("a reply is read by a voice on the device, and never by a remote one", asyn
     await leave();
     await expect.poll(async () => (await said()).at(-1)).toBe("stopped");
   }
+});
+
+test("the settings say where a reply is read and how fast, and Escape stops it after everything else", async ({ page }) => {
+  await page.addInitScript(fakeVoices, []);
+  await open(page);
+  const speed = page.getByRole("combobox", { name: "Reading speed" }).or(page.getByRole("button", { name: /^Reading speed/ }));
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const openSettings = async () => {
+    await page.keyboard.press("Control+Comma");
+    await settings.getByRole("tab", { name: "Chat" }).or(settings.getByRole("button", { name: "Chat" })).first().click();
+    await expect(settings.getByText("Dictation", { exact: true })).toBeVisible();
+  };
+  await openSettings();
+  await expect(speed).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await page.evaluate((voices) => window.setVoices(voices), [LOCAL]);
+  await ask(page);
+  const read = page.getByRole("button", { name: "Read aloud" });
+  const stop = page.getByRole("button", { name: "Stop reading" });
+  await read.click({ timeout: 20_000 });
+  await expect(stop).toBeVisible();
+  expect(await page.evaluate(() => window.rate)).toBe(1);
+
+  await openSettings();
+  await expect(settings.getByText("Read by a voice on this device.")).toBeVisible();
+  await speed.click();
+  await page.getByRole("option", { name: "1.5×" }).or(page.getByRole("menuitemradio", { name: "1.5×" })).click();
+  await page.evaluate(() => window.endUtterance());
+  await expect.poll(() => page.evaluate(() => window.rate)).toBe(1.5);
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+  await expect(stop).toBeVisible();
+
+  await page.getByRole("button", { name: "More" }).last().click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await page.getByRole("button", { name: /^Model: / }).click();
+  await expect(page.getByRole("listbox")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(stop).toBeVisible();
+
+  // A reply being written comes first, wherever the focus is.
+  const message = page.getByRole("textbox", { name: "Message" });
+  await message.fill("Show me the quadratic formula with an example");
+  await message.press("Enter");
+  const write = page.getByRole("button", { name: "Stop the reply", exact: true });
+  await expect(write).toBeVisible();
+  await stop.focus();
+  await page.keyboard.press("Escape");
+  await expect(write).toHaveCount(0);
+  await expect(stop).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(stop).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.said.at(-1))).toBe("stopped");
+});
+
+test("on a phone the reading can also be stopped away from the end of the chat", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(fakeVoices, [LOCAL]);
+  await open(page);
+  await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
+  await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).click({ force: true });
+  await page.getByRole("button", { name: "Read aloud" }).last().click();
+  const stop = page.getByRole("button", { name: "Stop reading" });
+  await expect(stop).toHaveCount(1);
+  await page.getByTestId("transcript").hover();
+  await page.mouse.wheel(0, -900);
+  const latest = page.getByRole("button", { name: "Go to the latest message" });
+  await expect(latest).toBeVisible();
+  await stop.last().click();
+  await expect.poll(() => page.evaluate(() => window.said.at(-1))).toBe("stopped");
+  await expect(stop).toHaveCount(0);
+  await expect(latest).toBeVisible();
 });
 
 test("Chrome for Android calls every voice local, so there is no reading", async ({ browser }) => {

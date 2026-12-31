@@ -309,6 +309,8 @@ test("a project's file reaches the model, and is there again after a reload", as
   await expect(page.getByRole("navigation").getByText("Shed")).toBeVisible();
   await send(page, "First");
   await expect(page.getByText("You said: First I know the word lantern")).toBeVisible();
+  // Leaving while a proof is read would make the verifier try another address.
+  await expect(reply(page, "Encrypted")).toBeVisible();
   await page.reload();
   await expect(page.getByText("You said: First I know the word lantern")).toBeVisible();
   await send(page, "Second");
@@ -550,6 +552,8 @@ test("a long chat is summarised, and the next question carries the summary", asy
   await expect(page.getByRole("button", { name: "Earlier messages summarised" })).toBeVisible();
   await send(page, "Question 5: and now?");
   await expect(read("Summary of the earlier conversation")).toBeVisible();
+  // Leaving while a proof is read would make the verifier try another address.
+  await expect(reply(page, "Encrypted")).toHaveCount(5);
 
   await page.reload();
   await expect(page.getByRole("button", { name: "Earlier messages summarised" })).toBeVisible();

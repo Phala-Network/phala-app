@@ -57,7 +57,7 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
         const { workspaces } = details;
         const workspace = workspaces.find(({ isDefault }) => isDefault) ?? workspaces[0];
         const next = keptOf(provider, details, workspace);
-        await api.finish(id, profile, workspace?.id);
+        await api.finish(id, next.account.id, profile, workspace?.id);
         kept = next;
       } catch (error) {
         await api.cancelAccountLogin(id).catch(() => undefined);

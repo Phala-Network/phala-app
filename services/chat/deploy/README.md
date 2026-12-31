@@ -4,10 +4,13 @@
 
 - **Memory:** at least 8 GiB for each machine. The limits of one instance add up to about 6 GiB ([SPEC](../SPEC.md) §1).
 - **Open files:** the compose must set `nofile: 16384`. The usual default of 1024 is reached by 500 replies with a reader each; below 8192 the service refuses to start.
+- **An empty disk at every start:** the machine is made with `requirements.ephemeral_data_disk` and `manifest_version` `"3"` in its `app-compose.json` (`phala deploy --ephemeral-data-disk`), so that an update inherits nothing from an earlier one. dstack describes both in [cvm-boundaries.md](https://github.com/Dstack-TEE/dstack/blob/v0.6.7/docs/security/cvm-boundaries.md). Two things follow:
+  - The database is elsewhere, **never on this machine's disk**: the next start would delete every chat.
+  - Each start pulls the images again. If their registry cannot be reached then, the service does not start, so restart one machine at a time. The host of the release list must be reachable too: until the service has read the list, it sends nothing.
 - **Planned update:** drain the instance first (SPEC §1), then update, check it, remove the mark, and only then turn to the next one. No reply is lost, however long it is.
 - **Stopping:** only by the platform's graceful shutdown or by an update. Both ask the service to end, and it has 75 s for the replies under way; a longer one is kept up to its last save and marked as interrupted. A hard stop cuts the power: every reply under way breaks off, and what came after its last save is lost.
 
-Measured on dstack 0.6.7 with 4 CPUs and 8 GB, as a guide for planning:
+Measured on dstack 0.6.7 with 4 CPUs and 8 GB, as a guide for planning. The machines kept their disks; an empty one adds the time to pull the images:
 
 | | |
 |---|---|
@@ -19,7 +22,7 @@ Measured on dstack 0.6.7 with 4 CPUs and 8 GB, as a guide for planning:
 
 ## A test on real hardware
 
-For a throwaway machine that is deleted afterwards. No production secret, no real chat and no published image is involved.
+For a throwaway machine that is deleted afterwards. No production secret, no real chat and no published image is involved. It keeps its disk, because its image is loaded by hand, so nothing it proves counts for a release.
 
 1. Build the image as an archive, from the repository's root.
 

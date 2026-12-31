@@ -168,6 +168,12 @@ async fn redpill_revoke(State(keys): State<Keys>, headers: HeaderMap) -> StatusC
 
 async fn phala_self(headers: HeaderMap) -> Response {
     match bearer(&headers, &["sk-"]) {
+        // The provider does not say which user this is for good.
+        Some(user) if user.starts_with("nameless") => Json(json!({
+            "user": { "username": user },
+            "workspace": { "name": "Workspace", "slug": "workspace" },
+        }))
+        .into_response(),
         Some(user) => Json(json!({
             "user": { "id": user, "username": user }, "client_id": "chat",
             "workspace": { "name": "Workspace", "slug": "workspace" },

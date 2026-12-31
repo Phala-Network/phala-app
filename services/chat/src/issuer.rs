@@ -121,6 +121,7 @@ impl Issuer {
             _ => return Err(ErrorKind::Service),
         }
         let answer = read(response, ANSWER_LIMIT).await?;
+        let mut made_by_hand = false;
         let subject = match self.kind {
             IssuerKind::Redpill => {
                 let account: RedpillAccount =
@@ -130,18 +131,19 @@ impl Issuer {
             IssuerKind::Phala => {
                 let answer: PhalaSelf =
                     serde_json::from_slice(&answer).map_err(|_| ErrorKind::Service)?;
-                // A key made by hand may be shared, and would open its maker's
-                // chats. This guards against mistakes only: a client names itself.
-                if answer.client_id.is_none() {
-                    return Err(ErrorKind::Forbidden);
-                }
+                made_by_hand = answer.client_id.is_none();
                 answer.user.id
             }
         };
         let Some(subject) = subject.filter(|subject| !subject.is_empty()) else {
             tracing::error!(issuer = self.name(), "an answer without a stable user id");
-            return Err(ErrorKind::Forbidden);
+            return Err(ErrorKind::AccountUnsupported);
         };
+        // A key made by hand may be shared, and would open its maker's chats.
+        // This guards against mistakes only: a client names itself.
+        if made_by_hand {
+            return Err(ErrorKind::Forbidden);
+        }
         Ok(subject.into())
     }
 }

@@ -108,7 +108,7 @@ export function unpack(whole: Bytes): SharedChat {
     if (!PICTURE.test(start) || end > whole.length) refuse("picture");
     const dataUrl = start + toBase64(whole.subarray(at, end));
     at = end;
-    return { type: "image", dataUrl };
+    return canShow(dataUrl) ? { type: "image", dataUrl } : { type: "omitted", kind: "image" };
   };
   const attachment = (value: unknown): SharedAttachment => {
     const part = fields(value, "attachment");

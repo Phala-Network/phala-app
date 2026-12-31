@@ -41,6 +41,19 @@ test("a copy has what readers see and nothing else of the chat", () => {
   ]);
 });
 
+test("a picture that is too large to open is left out, and the next one is not", () => {
+  for (const height of [60_000, 0]) {
+    const huge = HEAD.slice();
+    new DataView(huge.buffer).setUint32(16, 60_000);
+    new DataView(huge.buffer).setUint32(20, height);
+    const attachments = [`data:image/png;base64,${toBase64(huge)}`, picture].map((dataUrl) => ({ type: "image" as const, dataUrl }));
+    const left = [{ type: "omitted", kind: "image" }, { type: "image", dataUrl: picture }];
+    expect(unpack(whole([{ role: "user", text: "", attachments, sources: [] }])).messages[0]!.attachments).toEqual(left);
+    const message: Message = { role: "user", id: "a", parentId: null, createdAt: 1, parts: attachments.map((part, at) => ({ ...part, id: `${at}`, name: "a.png" })) };
+    expect(sharedMessages([message], choice)[0]!.attachments).toEqual(left);
+  }
+});
+
 test("a copy of another form is refused", () => {
   const good = { version: 1, title: "", sharedAt: 1, expiresAt: 2, messages: [{ role: "user", text: "", attachments: [], sources: [] }] };
   const bytes = (value: unknown, after: number[] = []): Bytes => {

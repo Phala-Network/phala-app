@@ -129,7 +129,8 @@ test("a picture is made smaller only when it is too large, and not at all when i
   const url = (bytes: Uint8Array) => `data:image/png;base64,${toBase64(bytes)}`;
   const late = inserted(photos["image/jpeg"], 2, ...Array.from({ length: 13 }, () => segment(0xe1, new Uint8Array(65_000))));
   for (const bytes of [...Object.values(photos), late]) expect(canShow(url(bytes))).toBe(true);
-  for (const bytes of [says(60_000, 60_000), photos["image/png"].subarray(0, 20), latin("<svg/>")]) expect(canShow(url(bytes))).toBe(false);
+  for (const bytes of [says(60_000, 60_000), says(60_000, 0), photos["image/png"].subarray(0, 20), latin("<svg/>")]) expect(canShow(url(bytes))).toBe(false);
+  expect(await add(says(60_000, 0))).toBe("a.png could not be read.");
   expect(await add(photos["image/png"], 51 * 1024 * 1024)).toBe("a.png is larger than 50 MB.");
   expect(sides).toEqual([2048]);
 });

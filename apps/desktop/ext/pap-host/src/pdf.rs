@@ -14,6 +14,8 @@ use tokio::{
 
 const MAX_FILE: usize = 50 * 1024 * 1024;
 const TIME: Duration = Duration::from_secs(60);
+/// More than 2048 × 2048 pixels take, even when nothing can be packed.
+const MAX_PICTURE: u64 = 20 * 1024 * 1024;
 const NOT_STARTED: &str = "The file reader could not start";
 /// The last page may go over the limit, but not without end.
 const MAX_LAST_PAGE: u64 = 16 * 1024 * 1024;
@@ -36,19 +38,24 @@ async fn run_picture(
     time: Duration,
 ) -> Result<Vec<u8>, String> {
     let mut child = start(program, &["picture", &side.to_string()], &file)?;
-    let mut input = child.stdin.take().ok_or(NOT_STARTED)?;
+    let (Some(mut input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+        return Err(NOT_STARTED.into());
+    };
     let work = async {
         let write = async {
             let _ = input.write_all(&file).await;
             drop(input);
         };
-        tokio::join!(write, child.wait_with_output()).1
+        let mut made = Vec::new();
+        let mut output = output.take(MAX_PICTURE);
+        let (_, read) = tokio::join!(write, output.read_to_end(&mut made));
+        // At the limit there may be more, for which the program would wait.
+        let whole = read.is_ok() && output.limit() > 0;
+        (whole && child.wait().await.is_ok_and(|status| status.success())).then_some(made)
     };
     let done = tokio::time::timeout(time, work).await;
-    match done.map_err(|_| "The picture took too long")? {
-        Ok(made) if made.status.success() => Ok(made.stdout),
-        _ => Err("The picture could not be read".into()),
-    }
+    done.map_err(|_| "The picture took too long")?
+        .ok_or_else(|| "The picture could not be read".into())
 }
 
 /// Beside the app, like the other bundled programs.
@@ -175,6 +182,8 @@ mod tests {
         assert_eq!(made.unwrap(), b"picture 2048");
         assert!(shrink("printf half; kill -9 $$").await.is_err());
         assert!(shrink("exec /bin/sleep 60").await.is_err());
+        let endless = shrink("/usr/bin/wc -c >/dev/null; exec /usr/bin/yes").await;
+        assert_eq!(endless.unwrap_err(), "The picture could not be read");
     }
 
     #[tokio::test]

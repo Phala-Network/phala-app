@@ -20,7 +20,7 @@ pub fn shrink(file: &[u8], side: u32, memory: u64) -> ImageResult<Vec<u8>> {
     let mut reader = ImageReader::new(Cursor::new(file)).with_guessed_format()?;
     let mut limits = Limits::no_limits();
     limits.max_alloc = Some(memory);
-    reader.limits(limits);
+    reader.limits(limits.clone());
     let is_png = reader.format() == Some(ImageFormat::Png);
     let mut decoder = reader.into_decoder()?;
     let (width, height) = decoder.dimensions();
@@ -29,6 +29,8 @@ pub fn shrink(file: &[u8], side: u32, memory: u64) -> ImageResult<Vec<u8>> {
     }
     let profile = decoder.icc_profile().unwrap_or_default();
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    // The decoder does not count the picture that it fills.
+    limits.reserve(decoder.total_bytes())?;
     let mut picture = DynamicImage::from_decoder(decoder)?;
     // By a whole factor at first, which is exact and quick. The good filter is slow, and
     // holds a strip of the picture as floats.

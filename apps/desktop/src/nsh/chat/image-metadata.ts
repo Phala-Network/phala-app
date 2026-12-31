@@ -48,7 +48,14 @@ export function canShow(dataUrl: string): boolean {
 }
 
 /** The width and height that the picture's own data says, before it is turned. Throws when it says none. */
-export function sidesOf({ type, bytes }: Picture): [number, number] {
+export function sidesOf(picture: Picture): [number, number] {
+  const sides = saidSidesOf(picture);
+  // A JPEG may say 0 and give its height later.
+  if (sides.includes(0)) damaged();
+  return sides;
+}
+
+function saidSidesOf({ type, bytes }: Picture): [number, number] {
   const data = view(bytes);
   switch (type) {
     case "image/png": return [data.getUint32(16), data.getUint32(20)];

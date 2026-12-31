@@ -174,6 +174,15 @@ mod pictures {
     }
 
     #[test]
+    fn a_picture_takes_no_more_memory_than_it_may() {
+        for format in [ImageFormat::Jpeg, ImageFormat::Png, ImageFormat::WebP] {
+            let file = encoded(halves(3000, 1000), format);
+            assert!(pdf_reader::shrink(&file, 2048, 8_900_000).is_err());
+            assert!(pdf_reader::shrink(&file, 2048, 40_000_000).is_ok());
+        }
+    }
+
+    #[test]
     fn what_is_transparent_stays_so() {
         let clear = RgbaImage::from_fn(3000, 90, |x, _| {
             Rgba([0, 200, 0, if x < 1500 { 0 } else { 255 }])

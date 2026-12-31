@@ -41,10 +41,11 @@ const colorNext = (resting: () => boolean) => {
 
 /**
  * In a browser NSH colors code between two frames, and prepares each rule of a
- * language when it first needs it: up to half a second for TypeScript, and seconds
- * on a slow phone. So there code gets its colors once its reply has ended.
+ * language when it first needs it. That takes a moment for most, but up to 0.7 s
+ * for these, and seconds on a slow phone. So the first code in one of them gets its
+ * colors once its reply has ended, and all other code as soon as it is whole.
  */
-const COLORS_LAST = platform.os === "web";
+const SLOW_FIRST = new Set(platform.os === "web" ? ["js", "javascript", "mjs", "cjs", "jsx", "ts", "typescript", "mts", "cts", "tsx"] : []);
 /** How long after the end of a reply, in ms. */
 const RESTED = 400;
 
@@ -167,16 +168,19 @@ function CodeBlock(props: { block: TextViewCodeBlock; /** Whether its reply is b
   const open = () => !long || Boolean(props.folds?.isOpen(code));
   /** A folded block starts at the line looked for, with a few before it. */
   const from = () => Math.max(0, Math.min((props.folds?.found(code) ?? 0) - BEFORE, lines.length - FOLDED));
-  const flowed = COLORS_LAST && untracked(() => props.flowing);
-  const moving = () => Boolean(props.folds?.moving()) || (flowed && props.flowing);
+  const waits = SLOW_FIRST.has(language?.toLowerCase() ?? "") && untracked(() => props.flowing);
+  const moving = () => Boolean(props.folds?.moving()) || (waits && props.flowing);
   const colored = signal(untracked(() => !moving()));
   if (!untracked(colored)) {
-    const color = () => colored.set(true);
+    const color = () => {
+      colored.set(true);
+      SLOW_FIRST.delete(language?.toLowerCase() ?? "");
+    };
     uncolored.add(color);
     cleanup(() => uncolored.delete(color));
     effect(() => {
       if (moving()) return;
-      const rested = setTimeout(() => colorNext(() => !untracked(moving)), flowed ? RESTED : 0);
+      const rested = setTimeout(() => colorNext(() => !untracked(moving)), waits ? RESTED : 0);
       cleanup(() => clearTimeout(rested));
     });
   }

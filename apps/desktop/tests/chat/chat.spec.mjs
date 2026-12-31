@@ -421,7 +421,7 @@ test("long code at the end of a reply stays whole in front of the reader, and is
   await expect(all).toBeVisible();
 });
 
-test("code has its colors after its reply", async ({ page }) => {
+test("code has its colors as soon as it is whole, and the first in TypeScript after its reply", async ({ page }) => {
   await setUp(page, newUser());
   await useModel(page, "Writer");
   const stop = page.getByRole("button", { name: "Stop the reply" });
@@ -432,6 +432,9 @@ test("code has its colors after its reply", async ({ page }) => {
   await expect(colored).toHaveCount(0);
   await expect(colored).toHaveCount(1);
   await expect(stop).toHaveCount(0);
+  await send(page, "4000 characters, 400 a second");
+  await expect(colored).toHaveCount(2);
+  await expect(stop).toBeVisible();
 });
 
 for (const [key, focused] of [["PageUp", true], ["Home", true], ["Shift+Space", true], ["PageUp", false]]) {

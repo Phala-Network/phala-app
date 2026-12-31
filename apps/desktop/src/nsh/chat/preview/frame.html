@@ -5,7 +5,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-WtMOuOqiX8BIncZv1cK62oAofe0Q5KQ7kAX5Iy8Tsls=' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-7+8GeXL+XCsrcbRkMA3eHMrshl642ynUjMrEibPqu9w=' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width">
 <style>
 html, body { height: 100%; margin: 0; }
@@ -67,10 +67,23 @@ function picture(svg, label) {
   return image;
 }
 
+/** The greys and the green of the app. Mermaid makes the rest of them, but shades of its own that are too alike for what stands side by side. */
+function colors(dark) {
+  const shades = dark ? ["#4a6a21", "#434c45", "#6d9234", "#2d4413", "#5c675d", "#577c28", "#2f3631", "#80a83f"]
+    : ["#b7dc7c", "#dce1dc", "#8fb84f", "#e3f1cb", "#b3beb4", "#a5cc68", "#eef1ee", "#7da33f"];
+  return {
+    darkMode: dark, fontFamily: "system-ui, sans-serif", useGradient: false, dropShadow: "none", ...(dark
+      ? { background: "#171717", primaryColor: "#262c27", primaryBorderColor: "#8fb84f", primaryTextColor: "#f2f5ee", lineColor: "#b6c0b6", secondaryColor: "#343b35", tertiaryColor: "#1f2420", noteBkgColor: "#2d4413", noteTextColor: "#f2f5ee", noteBorderColor: "#8fb84f", activeTaskBkgColor: "#4a6a21", activeTaskBorderColor: "#8fb84f", doneTaskBkgColor: "#434c45", doneTaskBorderColor: "#b6c0b6" }
+      : { background: "#ffffff", primaryColor: "#f1f4f1", primaryBorderColor: "#5f8a1c", primaryTextColor: "#171717", lineColor: "#59625a", secondaryColor: "#e3e8e3", tertiaryColor: "#f8faf8", noteBkgColor: "#e3f1cb", noteTextColor: "#171717", noteBorderColor: "#5f8a1c", activeTaskBkgColor: "#b7dc7c", activeTaskBorderColor: "#5f8a1c" }),
+    ...Object.fromEntries(shades.flatMap((shade, index) => [[`pie${index + 1}`, shade], [`git${index}`, shade], [`cScale${index}`, shade], [`cScaleInv${index}`, dark ? "#b6c0b6" : "#59625a"], [`gitBranchLabel${index}`, dark ? "#f2f5ee" : "#171717"]])),
+    xyChart: { plotColorPalette: (dark ? ["#a3d234", "#b6c0b6"] : ["#5f8a1c", "#59625a"]).join(",") },
+  };
+}
+
 async function draw(source, library, dark) {
   // Handed over by the app only for a diagram: it is large. The semicolon undoes its "use strict", which would keep its variables from the page.
   (0, eval)(";" + library);
-  mermaid.initialize({ startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true, htmlLabels: false, theme: dark ? "dark" : "default" });
+  mermaid.initialize({ startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true, htmlLabels: false, theme: "base", themeVariables: colors(dark) });
   return (await mermaid.render("diagram", source)).svg;
 }
 

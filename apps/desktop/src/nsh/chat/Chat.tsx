@@ -90,7 +90,7 @@ export function Chat(props: Shown) {
     async forget(account, everyone) {
       await Promise.all([device.forget(account, everyone), forgetNotes()]);
     },
-    clearsAllCopies: device.clearsAllCopies, keepsOthers: device.keepsOthers,
+    clearsAllCopies: device.clearsAllCopies, otherAccounts: device.otherAccounts,
     onForgotten: device.onForgotten && ((notice) => device.onForgotten!((account) => { notice(account); forgetSelected(); })),
     onKeysLeft: tellKeysLeft,
   });

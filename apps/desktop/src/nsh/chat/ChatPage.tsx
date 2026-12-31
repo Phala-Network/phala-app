@@ -30,7 +30,7 @@ import { SearchDialog } from "./SearchDialog";
 import { SettingsPage, SettingsPartSheet } from "./SettingsPage";
 import { type AppearanceSetting, type ChatPane, type SettingsPart, type SettingsPlace, SettingsSheet } from "./SettingsSheet";
 import { ShareSheet } from "./share/ShareSheet";
-import { askSignOut } from "./sign-out";
+import { askSignOut, type Leaving, SignOutSheet } from "./sign-out";
 import { bindShortcuts, hasKeyboard, ShortcutsSheet } from "./shortcuts";
 import type { ChatStore } from "./store";
 import { Around } from "./surround";
@@ -194,7 +194,8 @@ export function ChatPage(props: {
   /** A chat was chosen in a list. */
   const openChosen = () => { forgetPlace(); endEditing(); navigation.openChat(); };
   const closePart = () => { part.set(undefined); if (place.list) settings.set(true); };
-  const signOut = (saveCode = () => savingCode.set(true)) => void askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any() || store.engine.waits(), links: store.links, onSaveCode: saveCode });
+  const leaving = signal<Leaving | undefined>(undefined);
+  const signOut = (saveCode = () => savingCode.set(true)) => void askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any() || store.engine.waits(), links: store.links, onSaveCode: saveCode }).then(leaving.set);
   /** The settings where they are not in a dialog: a page on phones, and a part of the settings of an app around the chat. */
   const settingsPage = (pane?: ChatPane) => (
     <SettingsPage store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} inApp={Boolean(around)} pane={pane} onSignOut={signOut}
@@ -373,6 +374,7 @@ export function ChatPage(props: {
       <If when={settings() && !settingsPaged()}>
         <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} onSignOut={signOut} onOpen={openPart} place={place} onClose={closeSettings} />
       </If>
+      <If when={leaving()}>{(question) => <SignOutSheet leaving={question()} onClose={() => leaving.set(undefined)} />}</If>
     </View>
   );
 }

@@ -164,9 +164,9 @@ export const vaultDevice: VaultDevice = {
   removeKey: async (account) => done((await store(database(databaseOf(account)), "keys", "readwrite")).delete(ACCOUNT_KEY)),
   openCopy: (account, vault) => copyOf(databaseOf(account), `copy/${vault}/`, "cursor/"),
   openDrafts: async (account, vault) => sealedStorage(plainStorage(valuesOf(databaseOf(account), `drafts/${vault}/`)), await sealingKey(databaseOf(account), DRAFTS_KEY)),
-  async keepsOthers(account) {
+  async otherAccounts(account) {
     const others = (await ofAccounts()).filter((name) => name !== databaseOf(account));
-    return (await Promise.all(others.map(async (name) => done((await store(database(name), "keys", "readonly")).count())))).some(Boolean);
+    return (await Promise.all(others.map(async (name) => done((await store(database(name), "keys", "readonly")).count())))).filter(Boolean).length;
   },
   async forget(account, everyone) {
     // One that cannot go does not keep the others.

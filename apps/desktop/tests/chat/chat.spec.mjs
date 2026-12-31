@@ -1545,7 +1545,7 @@ test("what is deleted without a connection stays away and is deleted later, what
   await expect(chatRow(page, "Back")).toBeVisible();
   for (const title of ["Binned", "Gone"]) await expect(chatRow(page, title)).toHaveCount(0);
   await askToSignOut(page, user);
-  await expect(page.getByText("Deletions that have not reached your account yet: 2.")).toBeVisible();
+  await expect(page.getByText(/^2 deletions have not reached your account yet\./)).toBeVisible();
   await page.getByRole("button", { name: "Cancel" }).click();
 
   // The copy of a device only has what the service has stored.
@@ -1564,7 +1564,7 @@ test("what is deleted without a connection stays away and is deleted later, what
   await expect((await openData(other, user)).getByText("Chats that can be restored: 1")).toBeVisible();
   await expect.poll(() => keptOf(page, ids.Gone)).toEqual([]);
   await askToSignOut(page, user);
-  await expect(page.getByText("Deletions that have not reached your account yet")).toHaveCount(0);
+  await expect(page.getByText(/not reached your account yet/)).toHaveCount(0);
 });
 
 test("a new name holds when the page is loaded again before the service has it, with a connection or without", async ({ page, browser }) => {
@@ -1599,7 +1599,7 @@ test("a new name holds when the page is loaded again before the service has it, 
   await expect(chatRow(page, "Without a connection")).toBeVisible();
   await expect(page.getByText("The last change could not be saved")).toHaveCount(0);
   await askToSignOut(page, user);
-  await expect(page.getByText(/Some of what you wrote or changed is not sent yet\. It will be lost\./)).toBeVisible();
+  await expect(page.getByText("Some of what you wrote or changed is not sent yet and will be lost.")).toBeVisible();
   await page.getByRole("button", { name: "Cancel" }).click();
   await page.reload();
   await expect(page.getByText("The service could not be reached").first()).toBeVisible();
@@ -2240,7 +2240,8 @@ test("without a list of releases the service is not reached, and with it again i
   await expect(withCode(page)).toBeVisible();
 });
 
-const signOut = (page) => page.getByRole("button", { name: "Sign out", exact: true });
+const leaving = (page) => page.getByRole("dialog", { name: "Sign out?" });
+const signOut = (page) => leaving(page).getByRole("button", { name: "Sign out", exact: true });
 /** Opens the question, and gives its text. */
 async function askToSignOut(page, user) {
   await page.getByRole("button", { name: `Account: ${user}` }).click();
@@ -2261,7 +2262,7 @@ test("signing out ends the key and deletes the account's chats, key and drafts h
   await composer(page).fill("Half a thought");
 
   await askToSignOut(page, user);
-  await expect(page.getByText(/you need your recovery code or a passkey[^]*is not sent yet/)).toBeVisible();
+  for (const text of [/^You need your recovery code or a passkey/, /is not sent yet and will be lost\.$/]) await expect(page.getByText(text)).toBeVisible();
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect(composer(page)).toHaveValue("Half a thought");
 
@@ -2284,7 +2285,7 @@ test("signing out ends the key and deletes the account's chats, key and drafts h
   await expect(page.getByText("You said: Before")).toBeVisible();
 });
 
-const allOut = (page) => page.getByRole("button", { name: "Sign out of all accounts" });
+const allOut = (page) => page.getByRole("checkbox", { name: /^Also sign out of \d+ other accounts? on this device$/ });
 /** Everything a page's storage has, but for the chat's own list of releases. */
 const inStore = (page) => page.evaluate(async () => {
   const settled = (request) => new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
@@ -2333,11 +2334,15 @@ test("signing out can take the chats of all accounts off the device, and is aske
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: /^Open sidebar/ }).click();
   await askToSignOut(page, second);
-  await expect(page.getByText(/Some of what you wrote or changed is not sent yet\. It will be lost\.[^]*The chats of other accounts you used here stay on this device[^]*Anything you wrote, changed or deleted there that was not sent yet will be lost/)).toBeVisible();
-  for (const name of ["Sign out", "Sign out of all accounts", "Cancel"]) await expect(page.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText("Some of what you wrote or changed is not sent yet and will be lost.")).toBeVisible();
+  await expect(allOut(page)).not.toBeChecked();
+  await expect(page.getByText("The chats there stay on this device, encrypted, and so do the keys to them.")).toBeVisible();
+  for (const name of ["Sign out", "Cancel"]) await expect(leaving(page).getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
   const ended = [];
   page.on("response", (response) => { if (response.request().method() === "DELETE" && response.url().endsWith("/redpill/key")) ended.push(response.status()); });
   await allOut(page).click();
+  await expect(page.getByText(/^The chats there are deleted from this device too\. Anything written, changed or deleted there that is not sent yet is lost\./)).toBeVisible();
+  await signOut(page).click();
   for (const each of [page, tab]) await expect(each.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
   // The key of the first may still have paid for a reply when the account was switched.
   await expect.poll(() => ended).toEqual([204, 204]);
@@ -2360,6 +2365,7 @@ test("signing out of all accounts says what it could not do, without a connectio
   const connect = await cutOff(page);
   await askToSignOut(page, second);
   await allOut(page).click();
+  await signOut(page).click();
   await expect(page.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
   // Both, by the names that their menus have.
   await expect(page.getByText(`The keys could not be deleted at RedPill (account: ${first}) and RedPill (account: ${second}) and may still work. Delete them there.`).first()).toBeVisible();
@@ -2373,6 +2379,7 @@ test("signing out of all accounts says what it could not do, without a connectio
   await expect(page.getByRole("heading", { name: "Unlock your chats" })).toBeVisible();
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await allOut(page).click();
+  await signOut(page).click();
   await expect(page.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
   await expect.poll(() => inStore(page)).toEqual([]);
   errors.splice(0, errors.length, ...errors.filter((message) => !/Not now|Failed to fetch|NetworkError|Load failed/.test(message)));
@@ -2716,9 +2723,9 @@ test("signing out with a passkey alone offers the recovery code first", async ({
   // The sheet that closes is in the page for a moment, and the same one is opened again.
   await expect(page.getByRole("button", { name: "Later" })).toHaveCount(0);
   await askToSignOut(page, user);
-  await expect(page.getByText(/Only your passkey opens them again/)).toBeVisible();
+  await expect(page.getByText(/Only your passkey opens your chats again/)).toBeVisible();
   await expect(page.getByText(/not sent/)).toHaveCount(0);
-  await page.getByRole("button", { name: "Save your recovery code" }).click();
+  await page.getByRole("button", { name: "Save recovery code" }).click();
   await page.getByRole("button", { name: "Show recovery code" }).click();
   const code = await recoveryCode(page);
   await page.getByRole("button", { name: CODE_KEPT }).click();
@@ -2801,8 +2808,8 @@ test("an account that the provider does not identify is told that chat is not av
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("heading", { name: "Chat is not available for this account yet" })).toBeVisible();
   // The way to another account.
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await signOut(page).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("button", { name: "Continue with Phala" })).toBeVisible();
 });
 
@@ -2982,8 +2989,10 @@ test("a chat that goes takes its links with it, and signing out offers to end th
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByText("Sign out", { exact: true }).click();
-  await expect(page.getByText("Shared links that stay active: 1.", { exact: false })).toBeVisible();
-  await page.getByRole("button", { name: "Turn off links and sign out" }).click();
+  const turnOff = page.getByRole("checkbox", { name: "Turn off 1 shared link" });
+  await expect(turnOff).not.toBeChecked();
+  await turnOff.click();
+  await signOut(page).click();
   await expect(page.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
   await ended(second);
 });
@@ -3005,7 +3014,7 @@ test("a chat that changed is looked at again before it is shared, and its links 
   // The chats are closed here, and the service offers links.
   await expect(other.getByText("Unlock your chats", { exact: true })).toBeVisible();
   await other.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(other.getByText("This device could not check your shared links.", { exact: false })).toBeVisible();
+  await expect(other.getByText("Your shared links could not be checked.", { exact: false })).toBeVisible();
   await other.getByRole("button", { name: "Cancel", exact: true }).click();
   await unlock(other, code);
   await other.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
@@ -3048,6 +3057,6 @@ test("a chat that changed is looked at again before it is shared, and its links 
   await page.context().setOffline(true);
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByText("Sign out", { exact: true }).click();
-  await expect(page.getByText("This device could not check your shared links.", { exact: false })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Sign out", exact: true })).toBeEnabled();
+  await expect(page.getByText("Your shared links could not be checked.", { exact: false })).toBeVisible();
+  await expect(signOut(page)).toBeEnabled();
 });

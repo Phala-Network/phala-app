@@ -30,18 +30,26 @@ test("a new chat has the message box and nothing else to press", async ({ page }
   await expect(place(page)).toHaveCount(0);
 });
 
-test("Protection governs the agents and the Local API, on one page", async ({ page }) => {
+test("Protection governs the agents and the Local API, with all of them and the usage one press away", async ({ page }) => {
   await open(page);
   await place(page).click();
   await expect(page.getByRole("region", { name: "Protection", exact: true })).toBeVisible();
   await expect(page.getByRole("switch", { name: /Claude Code/ })).toBeChecked();
   await expect(button(page, "Copy Endpoint")).toBeEnabled();
-  await expect(page.getByText(/^Connected agents and the Local API send/)).toBeVisible();
+  await expect(page.getByRole("group", { name: "Usage in this session" })).toContainText("42");
   await main(page).click();
   await expect(main(page)).not.toBeChecked();
-  await expect(page.getByText(/the Local API refuses requests/)).toBeVisible();
   await expect(place(page)).toHaveAccessibleName("Protection: Not protected");
-  await page.getByRole("radio", { name: "Models" }).click();
+  await expect(page.getByText("Not detected")).toHaveCount(0);
+  await button(page, "View all agents").click();
+  await expect(page.getByText("Not detected")).toBeVisible();
+  // The switch is on each of these pages.
+  await expect(main(page)).not.toBeChecked();
+  await place(page).click();
+  await button(page, "View all usage").click();
+  await expect(page.getByRole("region", { name: "Usage", exact: true })).toBeVisible();
+  await place(page).click();
+  await button(page, "Models").click();
   await expect(page.getByText("Kimi K3.1 Pro")).toBeVisible();
 });
 
@@ -64,7 +72,6 @@ test("the account menu says what is left, in the app on the way to Usage", async
   await page.getByRole("button", { name: /^Account: / }).click();
   await page.getByRole("menuitem", { name: "Usage, 62% left" }).click();
   await expect(page.getByRole("region", { name: "Usage" })).toContainText("Usage history");
-  await expect(page.getByRole("group", { name: "Usage in this session" })).toContainText("42");
   await open(page, { app: "chat" });
   await page.getByRole("button", { name: /^Account: / }).click();
   await expect(page.getByRole("menuitem", { name: "Billing, 62% left" })).toBeVisible();
@@ -105,12 +112,11 @@ test("what is wrong shows beside a new chat, also without the sidebar, and its p
   await expect(main(page)).toBeChecked();
 });
 
-test("a failed check has one way out in place of the switch", async ({ page }) => {
+test("a failed check is said with its reason, and Protection can be turned off", async ({ page }) => {
   await open(page, { scene: "fault" });
   await place(page).click();
-  await expect(page.getByRole("alert")).toContainText("Verification failed");
-  await expect(main(page)).toHaveCount(0);
-  await button(page, "Stop Protection").click();
+  await expect(page.getByRole("region", { name: "Protection status" })).toContainText("Check did not pass");
+  await main(page).click();
   await expect(main(page)).not.toBeChecked();
 });
 

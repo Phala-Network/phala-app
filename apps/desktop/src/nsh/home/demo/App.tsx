@@ -1,5 +1,5 @@
 // The desktop app with sample data, in a browser: scripts/stage-home.mjs makes an app of it.
-// Its address chooses what it shows: ?scene=off&theme=dark&lang=zh. &page=agents opens a page, an empty &page= opens it as if for the first time. The language en-XA is made up, see pseudo.ts.
+// Its address chooses what it shows: ?scene=off&theme=dark&lang=zh. &page=overview opens a page, an empty &page= opens it as if for the first time. The language en-XA is made up, see pseudo.ts.
 import { host, View, windowSize } from "nsh";
 import { ChatDemo, readChoices } from "../../chat/demo/Demo";
 import { restorePreferences } from "../../chat/preferences";

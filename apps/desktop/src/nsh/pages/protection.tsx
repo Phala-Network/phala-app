@@ -39,7 +39,7 @@ export function ProtectionStatus(props: { card?: boolean }) {
           <If when={props.card} else={
             <Text accessibilityLiveRegion="polite" class={`min-w-0 shrink text-xs font-semibold ${TONE_TEXT[protection().tone]}`}>{serviceText(protection().title)}</Text>
           }>
-            <Text class="text-base font-medium text-foreground">{t("common.status")}</Text>
+            <Text class="text-base font-semibold text-foreground">{t("common.status")}</Text>
           </If>
         </View>
         <If when={props.card}>

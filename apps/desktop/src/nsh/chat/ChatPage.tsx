@@ -101,7 +101,7 @@ export function ChatPage(props: {
   const create = () => { endEditing(); store.engine.create(); navigation.openChat(); focusMessage(); };
   // One of the other places was chosen, maybe in the menu.
   effect(() => { if (around?.page()) navigation.menu.set(false); });
-  if (around) cleanup(around.opened({ settings: () => settings.set(true), create }));
+  if (around) cleanup(around.opened({ settings: () => settings.set(true) }));
   cleanup(store.incoming?.(({ text, files }) => {
     endEditing();
     navigation.openChat();

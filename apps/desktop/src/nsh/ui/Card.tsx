@@ -6,7 +6,7 @@ export function Card(props: { title?: string; children?: JSX.Element }) {
   return (
     <View class={SURFACE}>
       <If when={props.title}>
-        <Text class="text-base font-medium text-foreground">{props.title}</Text>
+        <Text class="text-base font-semibold text-foreground">{props.title}</Text>
       </If>
       {props.children}
     </View>
@@ -18,7 +18,7 @@ export function CardHeader(props: { title: string; description?: string; adornme
     <View class="flex-row items-center gap-3">
       <View class="min-w-0 flex-1 gap-1.5">
         <View class="flex-row flex-wrap items-center gap-2">
-          <Text role="header" class="text-base font-medium text-foreground">{props.title}</Text>
+          <Text role="header" class="text-base font-semibold text-foreground">{props.title}</Text>
           {props.adornment}
         </View>
         <If when={props.description}>

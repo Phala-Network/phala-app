@@ -249,7 +249,7 @@ export function ChatPage(props: {
     </Each>
   );
   /** On a phone the message box of a new chat is where it stays: the first message does not move it. */
-  const atFoot = () => written() || isPhone || windowSize().width < 720;
+  const atFoot = computed(() => written() || isPhone || windowSize().width < 720);
   // Notices stand over a message box at the foot.
   effect(() => { if (!atFoot()) noticeAbove.set(0); });
   const chat = () => (

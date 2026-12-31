@@ -206,6 +206,51 @@ test("a memory deleted on another device stays deleted when the list changes her
   expect((await device(storage, () => "")).memories()).toEqual(["b", "c"]);
 });
 
+test("what is changed here while news of another device is read shows at once and stays", async () => {
+  const storage = memoryStorage();
+  let tell = (_: HeadChange[]) => {};
+  let read = () => {};
+  let reading = false;
+  const first = await device({
+    ...storage, changes: () => new Promise((resolve) => { tell = resolve; }),
+    records: async (chats) => {
+      if (reading) await new Promise<void>((resolve) => { read = resolve; });
+      return storage.records(chats);
+    },
+  }, () => "");
+  first.engine.setMemory({ memories: [memory("a"), memory("b")] });
+  await first.send("Hello");
+  const second = await device(storage, () => "");
+  second.engine.setMemory({ memories: [memory("a"), memory("b"), memory("c")] });
+  second.engine.rename(first.engine.state().selectedId, "Renamed");
+  await second.engine.saved();
+  reading = true;
+  const heads = await storage.heads();
+  tell(["account", first.engine.state().selectedId].map((chat) => ({ chat, head: heads.find((head) => head.chat === chat) })));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  first.engine.setMemory({ memories: [memory("b"), memory("d")] });
+  first.engine.setInstructions("Be brief.");
+  reading = false;
+  read();
+  await first.engine.saved();
+  expect([first.memories(), first.engine.state().settings.instructions]).toEqual([["b", "d", "c"], "Be brief."]);
+  expect((await device(storage, () => "")).memories()).toEqual(["b", "d", "c"]);
+});
+
+test("an answer about the list changes the entry it was asked about, also when the list changed meanwhile", async () => {
+  const answers = async (meanwhile: Memory[]) => {
+    let change = () => {};
+    const { engine, memories, send } = await device(memoryStorage(), () => { change(); return "CHANGE 2 Lives in Lisbon."; });
+    engine.setMemory({ remember: true, memories: [memory("Has a dog."), memory("Lives in Rome."), memory("Writes Rust.")] });
+    change = () => engine.setMemory({ memories: meanwhile });
+    await send("I moved to Lisbon.");
+    return memories();
+  };
+  expect(await answers([memory("Lives in Rome."), memory("Writes Rust.")])).toEqual(["Lives in Lisbon.", "Writes Rust."]);
+  // The user deleted it, and has now said something new.
+  expect(await answers([memory("Has a dog."), memory("Writes Rust.")])).toEqual(["Has a dog.", "Writes Rust.", "Lives in Lisbon."]);
+});
+
 test("reads only the lines it asked for", () => {
   const list = [memory("Lives in Rome."), memory("Has a dog.")];
   expect(texts(withAnswer(list, "Sure!\nCHANGE 1 Lives in Lisbon.\nADD Has a dog.\nCHANGE 9 Is a pilot.\n  ADD Writes Rust.  ", memory))).toEqual(["Lives in Lisbon.", "Has a dog.", "Writes Rust."]);

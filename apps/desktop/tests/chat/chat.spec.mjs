@@ -825,6 +825,60 @@ test("an entry of the memory list reaches the model until it is deleted, on ever
   await expect(other.getByText("You said: Fourth", { exact: true })).toBeVisible();
 });
 
+test("two devices change the memory list at the same time: what is deleted stays deleted, and what is edited stays", async ({ page, browser }) => {
+  const user = newUser();
+  const code = await setUp(page, user);
+  const openEntries = async (on) => {
+    await on.getByRole("button", { name: /^Account: / }).click();
+    await on.getByRole("menuitem", { name: "Settings" }).click();
+    await on.getByRole("tab", { name: "Chat", exact: true }).click();
+    await on.getByRole("button", { name: "Open: What is remembered" }).click();
+  };
+  const entry = (on, text) => on.getByRole("button", { name: `Delete: ${text}`, exact: true });
+  const edit = async (on, text, next) => {
+    await on.getByRole("button", { name: `Edit: ${text}`, exact: true }).click();
+    await on.getByRole("textbox", { name: `Edit: ${text}`, exact: true }).fill(next);
+    await on.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(entry(on, next)).toBeVisible();
+  };
+  await openEntries(page);
+  for (const text of ["Drinks tea.", "Has a cat.", "Has a dog."]) {
+    await page.getByRole("textbox", { name: "Add to the list" }).fill(text);
+    await page.getByRole("button", { name: "Add", exact: true }).last().click();
+    await expect(entry(page, text)).toBeVisible();
+  }
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await openEntries(other);
+  await expect(entry(other, "Has a dog.")).toBeVisible();
+
+  // The other device neither hears nor tells anything meanwhile.
+  const held = [];
+  const release = await standIn(other, "**/ohttp-gateway", (route) => { held.push(route); });
+  await entry(page, "Drinks tea.").click();
+  await edit(page, "Has a dog.", "Has an old dog.");
+  await edit(other, "Has a cat.", "Has two cats.");
+  await entry(other, "Has a dog.").click();
+  await expect(entry(other, "Drinks tea.")).toBeVisible();
+  release();
+  await Promise.all(held.map((route) => route.continue()));
+
+  const agree = async () => {
+    for (const on of [page, other]) {
+      await expect(entry(on, "Has two cats.")).toBeVisible({ timeout: 20_000 });
+      await expect(entry(on, "Has an old dog.")).toBeVisible({ timeout: 20_000 });
+      await expect(on.getByRole("button", { name: /^Delete: / })).toHaveCount(2);
+    }
+  };
+  await agree();
+  for (const on of [page, other]) {
+    await on.reload();
+    await openEntries(on);
+  }
+  await agree();
+});
+
 test("the model searches the web once it is allowed to, and the reply names its source", async ({ page }) => {
   await setUp(page, newUser());
   await useModel(page, "Curious");

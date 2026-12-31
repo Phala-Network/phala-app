@@ -322,7 +322,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
           if (chat === account) {
             if (isNew) settings = decode<ChatSettings>(head.data);
             known(head);
-            news.settings = withChanges(settings);
+            news.settings = settings;
             continue;
           }
           const stored = decode<Head | StoredProject>(head.data);
@@ -349,6 +349,8 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
           // What this version cannot read stays as it is here.
         }
       }
+      // With what was changed here while the rest was read.
+      if (news.settings) news.settings = withChanges(settings);
       return news;
     }),
 

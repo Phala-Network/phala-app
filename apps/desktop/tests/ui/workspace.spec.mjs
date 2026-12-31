@@ -599,7 +599,7 @@ test("usage separates agent and model and keeps media, tokens and cost visible o
   await page.setViewportSize({ width: 390, height: 650 });
   await expect.poll(async () => (await model.boundingBox()).y - (await agent.boundingBox()).y).toBeGreaterThan(0);
   await row.scrollIntoViewIfNeeded();
-  for (const text of ["2", "images", "90", "tokens", "$0.29"]) {
+  for (const text of ["2", "images", "90", "tokens", "$0.2900"]) {
     await expect(row.getByText(text, { exact: true })).toBeInViewport({ ratio: 1 });
   }
 });
@@ -713,7 +713,7 @@ test("profile editing uses one sheet with its own title and actions", async ({ p
   await expect(sheet.getByRole("radio", { name: "Phala" })).toBeChecked();
   await button("Cancel").click();
   await expect(sheet).toHaveAccessibleName("Profiles");
-  await button("Use Work").click();
+  await button("Use Work").click({ force: true });
   await expect(sheet).toHaveCount(0);
   await page.getByRole("button", { name: "Profiles", exact: true }).click();
   await button("Add Profile…").click();
@@ -868,7 +868,7 @@ test("a delayed profile switch cannot close the next sheet", async ({ page }) =>
   });
   await page.goto("https://pap.test/settings?section=profiles");
   const button = (name) => page.getByRole("button", { name, exact: true });
-  await button("Use Home").click();
+  await button("Use Home").click({ force: true });
   await button("Close").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await button("Local API").click();

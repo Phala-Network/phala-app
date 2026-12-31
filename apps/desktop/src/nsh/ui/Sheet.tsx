@@ -64,7 +64,7 @@ export function SheetFrame(props: FrameProps): JSX.Element {
         <View class="flex-row items-center justify-between gap-2">
           {props.mark}
           <Text role="header" class="min-w-0 flex-1 text-base font-medium text-foreground">{props.title}</Text>
-          <IconButton ghost size="sm" label={labels.close()} icon={icons.x} onPress={props.onClose} />
+          <View class="-mr-2 pointer-coarse:-mr-3.5"><IconButton ghost size="sm" label={labels.close()} icon={icons.x} onPress={props.onClose} /></View>
         </View>
         <If when={props.description}>
           <Text class="text-sm text-muted-foreground">{props.description}</Text>

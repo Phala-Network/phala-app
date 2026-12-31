@@ -99,7 +99,7 @@ pub(super) async fn phala_at(
                 // the timer, the wall clock counts the time the computer sleeps.
                 Some("expired_token") if lost && SystemTime::now() < expires => {
                     return Err(Error::account(
-                        "Account: Sign-in was approved, but the answer was lost. Sign in again, and delete the newest unused key \"private-ai-proxy\" in the Phala console.",
+                        "Account: Sign-in was approved, but the answer was lost. Delete the newest unused key \"private-ai-proxy\" in the Phala console, then sign in again.",
                     ));
                 }
                 _ => return Err(account_error(status, &data)),

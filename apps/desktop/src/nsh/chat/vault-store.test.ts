@@ -213,7 +213,7 @@ test("while the chats are locked their copy can be read, and the service is not 
   if (state.state !== "open") throw new Error("The copy is not open.");
   expect([state.reading, state.session.vault, store.onlyHere()]).toEqual([true, FIRST, true]);
   await expect(state.session.transport.listModels(new AbortController().signal)).rejects.toThrow("could not be reached");
-  await expect(state.session.transport.verify(new AbortController().signal, () => {})).rejects.toThrow("could not be reached");
+  await expect(state.session.transport.verify(new AbortController().signal, () => {}, true)).rejects.toThrow("could not be reached");
   await expect(state.session.storage.write({ chat: SECOND, id: SECOND, revision: 1, data: "{}" })).rejects.toThrow();
   expect([asked.length, vault()]).toEqual([0, FIRST]);
   store.retry();

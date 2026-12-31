@@ -47,14 +47,18 @@ function openChannel({ ChatChannel }: ChatHostModule, origin: string, account: s
   const opened = () => channel ??= new ChatChannel(origin, account, releases);
   return {
     async confirm(_signal, report) {
+      const tell = (proof?: string | null) => { if (proof) report({ facts: [], ...JSON.parse(proof) } satisfies ChannelProof); };
+      const before = channel?.proof();
       try {
         await opened().confirm();
       } catch (error) {
-        throw explained(error, channel?.proof());
-      } finally {
+        // The channel still has the proof before, which passed, if this try did not get as far as a new one.
         const proof = channel?.proof();
-        if (proof) report({ facts: [], ...JSON.parse(proof) } satisfies ChannelProof);
+        const made = proof === before ? undefined : proof;
+        tell(made);
+        throw explained(error, made);
       }
+      tell(channel?.proof());
     },
     async send({ method, path, headers, body }, signal) {
       signal.throwIfAborted();

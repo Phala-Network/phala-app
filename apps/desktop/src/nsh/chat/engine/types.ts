@@ -477,9 +477,10 @@ export interface Features {
 export interface ChatTransport {
   /**
    * Makes the checks before anything is encrypted to the service, and reports
-   * after each one. Throws when one fails or could not be made.
+   * after each one. Throws when one fails or could not be made. Unless `again`,
+   * a proof counts that was just made for the same channel and still holds.
    */
-  verify(signal: AbortSignal, report: (proof: ChannelProof) => void): Promise<void>;
+  verify(signal: AbortSignal, report: (proof: ChannelProof) => void, again: boolean): Promise<void>;
   listModels(signal: AbortSignal): Promise<ChatModel[]>;
   features(signal: AbortSignal): Promise<Features>;
   /** Turns a recording into text in the verified hardware. The service keeps neither. */

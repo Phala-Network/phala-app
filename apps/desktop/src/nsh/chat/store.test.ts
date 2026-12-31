@@ -1,3 +1,4 @@
+import { signal } from "nsh";
 import { expect, test } from "nsh/test";
 import { idleService } from "./engine/idle-service";
 import { memoryStorage, memoryValues } from "./engine/storage";
@@ -38,4 +39,29 @@ test("a chosen level of thinking is asked about again before the message goes, a
   expect(await sentWith(undefined, undefined)).toEqual({ sent: [undefined], shown: undefined, kept: { m: "none" } });
   // This service never had it.
   expect(await sentWith({})).toEqual({ sent: [undefined], shown: undefined, kept: undefined });
+});
+
+test("only the start takes a proof that was just made: not a user who asks, nor a connection that comes back", async () => {
+  const checks: boolean[] = [];
+  const idle = idleService({});
+  const online = signal(true);
+  const open = () => createChatStore({
+    account: "account", storage: memoryStorage(), device: memoryValues(), online,
+    transport: { ...idle, verify: async (signal, report, again) => { checks.push(again); await idle.verify(signal, report, again); throw new ChatError("network", "No answer."); } },
+  });
+  const store = open();
+  await settle();
+  await store.connect();
+  online.set(false);
+  await settle();
+  online.set(true);
+  await settle();
+  expect(checks).toEqual([false, true, true]);
+  online.set(false);
+  open();
+  await settle();
+  online.set(true);
+  await settle();
+  // Both stores: neither had a connection until now.
+  expect(checks.slice(3)).toEqual([true, true]);
 });

@@ -131,8 +131,8 @@ export function createChatStore(options: ChatStoreOptions) {
     if (answer.shares) void links.refresh().catch(() => {});
   };
   /** Proves the channel, then reads the models over it. */
-  const connect = async () => {
-    await engine.verify();
+  const connect = async (again = true) => {
+    await engine.verify(again);
     if (engine.state().channel.state !== "verified") return;
     try {
       const [listed] = await Promise.all([options.transport.listModels(lifetime.signal), askFeatures()]);
@@ -148,12 +148,17 @@ export function createChatStore(options: ChatStoreOptions) {
     // What was written meanwhile stays in view.
     if (options.selected && untouched && !unsent.written()) engine.select(options.selected);
   });
-  // At the start, and when the connection comes back.
+  // At the start, and when the connection comes back. Only at the start the proof counts that opened the chats.
+  let again = false;
   effect(() => {
-    if (!online()) return;
+    if (!online()) {
+      again = true;
+      return;
+    }
     untracked(() => {
       if (engine.state().channel.state === "verified") engine.reconnect();
-      else void connect();
+      else void connect(again);
+      again = true;
     });
   });
 

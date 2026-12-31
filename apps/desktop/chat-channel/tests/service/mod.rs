@@ -34,6 +34,8 @@ pub enum Fault {
     Nonce,
     /// The keyset has expired.
     Expired,
+    /// The keyset expires in two seconds.
+    Brief,
     /// The report lists another sealing key.
     Key,
     /// Every sealed request is answered with the `ohttp-key` problem.
@@ -235,7 +237,11 @@ async fn attestation(
     };
     let keyset = json!({
         "subject": null,
-        "not_after": if fault == Fault::Expired { now() - 1 } else { now() + 3600 },
+        "not_after": match fault {
+            Fault::Expired => now() - 1,
+            Fault::Brief => now() + 2,
+            _ => now() + 3600,
+        },
         "receipt_signing_keys": [],
         "e2ee_public_keys": [{
             "key_id": "test", "algo": "ohttp-mlkem768-x25519-hkdf-sha256-aes-256-gcm", "public_key": key,

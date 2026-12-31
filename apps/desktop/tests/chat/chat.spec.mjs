@@ -584,6 +584,30 @@ test("nothing is sent to a service that is not the released one", async ({ page 
   expect(sealed).toHaveLength(1);
 });
 
+test("the service proves itself once at a start, and again before anything goes to another key", async ({ page }) => {
+  await setUp(page, newUser());
+  await page.goto("about:blank");
+  const asked = [];
+  page.on("request", (request) => { if (request.url().endsWith("/ohttp-gateway")) asked.push(request.method()); });
+  const proofs = () => asked.filter((method) => method === "GET").length;
+  await page.goto("/");
+  await expect(encrypted(page)).toBeVisible();
+  await send(page, "One");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  expect([asked[0], proofs()]).toEqual(["GET", 1]);
+
+  const takesKey = await standIn(page, "**/ohttp-gateway", (route) => route.request().method() === "GET" ? route.continue() : route.fulfill({
+    status: 400, contentType: "application/problem+json", headers: { "access-control-allow-origin": "*" },
+    json: { type: "https://iana.org/assignments/http-problem-types#ohttp-key", title: "ohttp-key" },
+  }));
+  const before = asked.length;
+  await send(page, "Two");
+  await expect.poll(proofs).toBeGreaterThan(1);
+  // One request met the refusal. What came next was the question for the new proof.
+  expect(asked.slice(before, before + 2)).toEqual(["POST", "GET"]);
+  takesKey();
+});
+
 test("nothing is sent while the list names no release of the service", async ({ page }) => {
   await withdraw(page, "none");
   const asked = [];

@@ -130,16 +130,21 @@ export function createChatStore(options: ChatStoreOptions) {
     // Known in time for the question before a chat goes.
     if (answer.shares) void links.refresh().catch(() => {});
   };
+  /** Whether the models are being read. */
+  const listing = signal(false);
   /** Proves the channel, then reads the models over it. */
   const connect = async (again = true) => {
     await engine.verify(again);
     if (engine.state().channel.state !== "verified") return;
+    listing.set(true);
     try {
       const [listed] = await Promise.all([options.transport.listModels(lifetime.signal), askFeatures()]);
       batch(() => { models.set(listed); expired.set(false); });
     } catch (error) {
       expired.set(error instanceof ChatError && error.kind === "unauthorized");
       // The picker keeps what it had; checking again reads them again.
+    } finally {
+      listing.set(false);
     }
   };
   const loaded = engine.load().then(() => {
@@ -228,7 +233,7 @@ export function createChatStore(options: ChatStoreOptions) {
     incoming: options.host?.incoming,
     lock: options.host?.lock,
     askWindow: options.host?.askWindow,
-    engine, connect, online, expired, models, model, selected, messages, selectedModel,
+    engine, connect, listing, online, expired, models, model, selected, messages, selectedModel,
     conversations: computed(() => state().conversations.filter(({ temporary, binnedUntil, messages: { length }, body }) => !temporary && !binnedUntil && (body || length))),
     /** The archived chats, the newest first. */
     archived: computed(() => state().conversations.filter(({ archived, binnedUntil }) => archived && !binnedUntil).sort((a, b) => b.updatedAt - a.updatedAt)),

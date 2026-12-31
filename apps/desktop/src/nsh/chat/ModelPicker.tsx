@@ -17,7 +17,7 @@ export function ModelPicker(props: { store: ChatStore; /** The message box aroun
   /** The height beside the message box. */
   const room = signal<number | undefined>(undefined);
   const inSheet = signal(isPhone);
-  const label = () => store.models().length ? modelName(store.models(), store.model()) : t(store.channel().state === "verifying" ? "models.loading" : "models.none");
+  const label = () => store.models().length ? modelName(store.models(), store.model()) : t(store.channel().state === "verifying" || store.listing() ? "models.loading" : "models.none");
   /** Said only when it is not the usual one. */
   const thinking = () => {
     const level = store.thinking()?.levels.find(({ value }) => value === store.thinking()?.chosen);

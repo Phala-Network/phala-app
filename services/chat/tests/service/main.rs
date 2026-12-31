@@ -22,7 +22,7 @@ use std::time::{Duration, SystemTime};
 use aci_ohttp::OHTTP_GATEWAY_PATH;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chat_service::Config;
-use common::{machine::Machine, *};
+use common::*;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;

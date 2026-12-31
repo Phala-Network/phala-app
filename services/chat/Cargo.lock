@@ -304,6 +304,7 @@ dependencies = [
  "tower",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]
@@ -322,6 +323,7 @@ dependencies = [
  "sync_wrapper",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]
@@ -2403,6 +2405,7 @@ dependencies = [
  "sqlx",
  "sse-stream",
  "subtle",
+ "test-hardware",
  "thiserror 2.0.27",
  "time",
  "tokio",
@@ -2667,6 +2670,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "583c44c2a24fa99b42f798a62fb22a13ec819d1d381d58a424453ebfda8e724e"
 dependencies = [
  "aws-lc-rs",
+ "pem",
  "rustls-pki-types",
  "time",
  "x509-parser",
@@ -3630,6 +3634,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "test-hardware"
+version = "0.17.0"
+dependencies = [
+ "aci-protocol 0.1.0 (git+https://github.com/Dstack-TEE/private-ai-gateway?rev=401472efcf1a779a29a129383a9fd3eee6c750c2)",
+ "aws-lc-rs",
+ "axum",
+ "hex",
+ "rcgen",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "urlencoding",
+ "x509-parser",
+]
+
+[[package]]
 name = "thiserror"
 version = "1.0.69"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3861,6 +3881,7 @@ dependencies = [
  "tokio",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]

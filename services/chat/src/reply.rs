@@ -34,7 +34,7 @@ pub const ENTRY: usize = size_of::<String>() + size_of::<Value>() + 16;
 const EVENTS_KEPT: usize = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(rename_all = "snake_case")]
 pub enum EndState {
     Done,
@@ -60,7 +60,7 @@ impl From<ErrorKind> for ReplyError {
 
 /// What a search found.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(rename_all = "snake_case")]
 pub enum Found {
     Sources(Vec<Source>),
@@ -68,7 +68,7 @@ pub enum Found {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(test, derive(Deserialize))]
 pub struct Source {
     pub n: usize,
     pub url: String,
@@ -78,7 +78,7 @@ pub struct Source {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(rename_all = "snake_case")]
 pub enum SearchError {
     /// The person's searches of today are used up.
@@ -102,7 +102,7 @@ pub enum Killed {
 
 /// Why a step on the computer failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub enum ToolError {
     /// The model's call was not understood.
@@ -130,7 +130,7 @@ pub enum ToolError {
 
 /// A file from the computer, sealed as a blob of the chat.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(test, derive(Deserialize))]
 pub struct GivenFile {
     pub blob: Uuid,
     pub name: String,
@@ -139,7 +139,7 @@ pub struct GivenFile {
 
 /// How a step on the computer went.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
-#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(test, derive(Deserialize))]
 pub struct ToolResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit: Option<i32>,
@@ -155,7 +155,7 @@ pub struct ToolResult {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     Snapshot {
@@ -228,7 +228,7 @@ pub enum Event {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(test, derive(Deserialize))]
 pub struct RunEvent {
     pub cursor: usize,
     /// Unix milliseconds.
@@ -873,7 +873,7 @@ mod tests {
         assert_eq!((log.room, log.weight), before);
     }
 
-    impl<'de> serde::Deserialize<'de> for ReplyError {
+    impl<'de> Deserialize<'de> for ReplyError {
         fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
             let error = Value::deserialize(deserializer)?;
             let kind = error["kind"].as_str().unwrap().to_owned();

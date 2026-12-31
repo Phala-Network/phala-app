@@ -709,8 +709,9 @@ async fn real_computers_do_what_the_stand_ins_do(pool: PgPool) {
     let (_upstream, _home, device, files) = setup(&pool).await;
     let shared = std::env::var("COMPUTERS").expect("the shared folder");
     let start = async |name: &str| {
-        let machine = Machine::running("computer");
-        machine.guest_at(&std::path::Path::new(&shared).join(name).join("dstack.sock"));
+        let socket = std::path::Path::new(&shared).join(name).join("dstack.sock");
+        let socket = tokio::net::UnixListener::bind(socket).unwrap();
+        common::guest::serve(machine("computer"), socket);
         let listens = async {
             while tokio::net::TcpStream::connect((name, 8443)).await.is_err() {
                 tokio::time::sleep(Duration::from_millis(100)).await;

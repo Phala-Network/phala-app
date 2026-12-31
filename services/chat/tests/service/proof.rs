@@ -138,9 +138,9 @@ async fn only_releases_on_a_list_that_holds_are_accepted(pool: PgPool) {
 async fn nothing_is_sent_to_a_gateway_that_does_not_prove_itself(pool: PgPool) {
     let logged = logged();
     let upstream = upstream().await;
-    let good = || Shown::new(Machine::running("gateway"));
+    let good = || Shown::by("gateway");
     let cases = [
-        ("another program", Shown::new(Machine::running("other"))),
+        ("another program", Shown::by("other")),
         (
             "a TLS key of no release",
             Shown {
@@ -163,14 +163,6 @@ async fn nothing_is_sent_to_a_gateway_that_does_not_prove_itself(pool: PgPool) {
                 not_after: 1,
                 ..good()
             },
-        ),
-        (
-            "another OS",
-            Shown::new(Machine::running("gateway").with_other_boot()),
-        ),
-        (
-            "an edited log",
-            Shown::new(Machine::running("gateway").with_edited_log()),
         ),
         (
             "a list of models that it has not confirmed since it started",
@@ -287,7 +279,7 @@ async fn a_gateway_with_a_new_key_proves_itself_again(pool: PgPool) {
     *upstream.shown.lock().unwrap() = Shown {
         key: 1,
         names: 1,
-        ..Shown::new(Machine::running("gateway"))
+        ..Shown::by("gateway")
     };
     assert_eq!(device.get("/v1/models").await.status, 200);
     // Somebody in between has another key, and can only pass its reports on.

@@ -178,7 +178,7 @@ async fn the_program_runs_from_its_settings(pool: PgPool) {
             "source": { "repo_url": "https://example.com/chat", "repo_commit": "00" },
             "gateway": "https://127.0.0.1:1/v1",
             "origins": ["https://chat.example.com"],
-            "gateway_releases": { "named": [Machine::running("gateway").measurements(&"ab".repeat(32))] },
+            "gateway_releases": { "named": [serde_json::from_slice::<Value>(&measurements(0)).unwrap()] },
             "test_machine": true,
         })
     };
@@ -211,7 +211,7 @@ async fn the_program_runs_from_its_settings(pool: PgPool) {
         assert!(!ended.stderr.is_empty());
     }
     // Only a test machine may use a database that does not prove itself.
-    let mut real = settings(&Machine::running("chat").guest());
+    let mut real = settings(&guest_agent());
     real["test_machine"] = false.into();
     real["gateway_releases"] =
         json!({ "list": { "url": "https://127.0.0.1:1", "root": {}, "state": "/nowhere" } });
@@ -220,7 +220,7 @@ async fn the_program_runs_from_its_settings(pool: PgPool) {
     assert_eq!(ended.status.code(), Some(1));
     let said = String::from_utf8(ended.stderr).unwrap();
     assert!(said.contains("the database could not be reached"), "{said}");
-    let _running = start(settings(&Machine::running("chat").guest()));
+    let _running = start(settings(&guest_agent()));
     let report = format!(
         "http://{address}/v1/aci/attestation?nonce={}",
         "ab".repeat(32)

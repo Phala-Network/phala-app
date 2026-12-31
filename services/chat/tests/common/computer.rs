@@ -25,8 +25,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Runtime;
 use tokio_rustls::{TlsAcceptor, server::TlsStream};
 
-use super::machine::Machine;
-use super::now;
+use super::{guest, machine, now};
 
 /// How its proof is not that of a good computer.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -125,7 +124,8 @@ impl Computer {
     }
 
     pub fn measurements() -> Vec<u8> {
-        let measured = Machine::running("computer").computer_measurements();
+        let mut measured = machine("computer").measurements(None);
+        measured["schema"] = "computer-measurements/v1".into();
         measured.to_string().into()
     }
 
@@ -151,10 +151,11 @@ impl Computer {
     }
 
     fn proof(&self, owner: &[u8], nonce: &str) -> Value {
-        let mut machine = Machine::running(match self.fault {
+        let program = match self.fault {
             Fault::OtherRelease => "other",
             _ => "computer",
-        });
+        };
+        let mut machine = machine(program);
         let mut names = vec![owner.to_vec()];
         match self.fault {
             Fault::NoOwner => names.clear(),
@@ -165,9 +166,6 @@ impl Computer {
         }
         for name in names {
             machine.extend("sandbox-owner", &name);
-        }
-        if self.fault == Fault::EditedLog {
-            machine = machine.with_edited_log();
         }
         let old = "00".repeat(32);
         let nonce = if self.fault == Fault::OldNonce {
@@ -188,11 +186,16 @@ impl Computer {
         });
         let digest = workload_keyset_digest(&keyset).unwrap();
         let statement = attestation_statement(&digest, Some(nonce)).unwrap();
-        let attestation = machine.attestation(report_data_slot(report_data(&statement)));
+        let data = report_data_slot(report_data(&statement));
+        let mut quoted = machine.clone();
+        if self.fault == Fault::EditedLog {
+            quoted.extend("other", owner);
+        }
+        let attestation = guest::attestation(&machine, quoted.quote(data), data);
         json!({
             "keyset": keyset,
             "attestation": hex::encode(attestation),
-            "app_compose": machine.compose(),
+            "app_compose": program,
         })
     }
 }

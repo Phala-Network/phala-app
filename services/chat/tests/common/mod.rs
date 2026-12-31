@@ -3,7 +3,8 @@
 #![allow(dead_code, reason = "each user needs a part of it")]
 
 pub mod computer;
-pub mod machine;
+#[path = "../../../../apps/desktop/tests/chat/src/guest.rs"]
+pub mod guest;
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -38,11 +39,25 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use sqlx::postgres::PgConnectOptions;
-use tokio::net::{TcpListener, TcpStream};
+use test_hardware::{Machine, Vendor};
+use tokio::net::{TcpListener, TcpStream, UnixListener};
 use tokio_rustls::{TlsAcceptor, rustls::ServerConfig, server::TlsStream};
 use uuid::Uuid;
 
-use machine::Machine;
+// --- The machines ---
+
+/// A machine whose quotes only this vendor's root vouches for.
+pub fn machine(compose: &str) -> Machine {
+    static VENDOR: LazyLock<Vendor> = LazyLock::new(Vendor::new);
+    Machine::running(&VENDOR, compose)
+}
+
+/// Starts the guest agent of a machine for the service, and returns the socket.
+pub fn guest_agent() -> String {
+    let path = std::env::temp_dir().join(format!("{}.sock", Uuid::new_v4()));
+    guest::serve(machine("chat"), UnixListener::bind(&path).unwrap());
+    path.to_str().unwrap().into()
+}
 
 // --- The gateway and the issuers ---
 
@@ -87,9 +102,9 @@ pub struct Shown {
 }
 
 impl Shown {
-    pub fn new(machine: Machine) -> Self {
+    pub fn by(program: &str) -> Self {
         Self {
-            machine,
+            machine: machine(program),
             key: 0,
             names: 0,
             not_after: u64::MAX >> 11,
@@ -102,9 +117,14 @@ impl Shown {
 
     fn report(&self, nonce: &str) -> Value {
         let nonce = self.nonce.as_deref().unwrap_or(nonce);
-        let mut report = self
-            .machine
-            .report(nonce, &KEYS[self.names].1, self.not_after);
+        let keyset = json!({
+            "subject": null,
+            "not_after": self.not_after,
+            "receipt_signing_keys": [],
+            "e2ee_public_keys": [],
+            "tls_public_keys": [{ "spki_sha256": KEYS[self.names].1 }],
+        });
+        let mut report = self.machine.report(nonce, keyset);
         report["service_capabilities"]["supported_multipart_constraint_endpoints"] =
             json!(self.obeys_header_at);
         report
@@ -116,7 +136,8 @@ static KEYS: LazyLock<[(TlsAcceptor, String); 3]> = LazyLock::new(|| [(); 3].map
 
 /// The `measurements.json` of the gateway's release with this one of its keys.
 pub fn measurements(key: usize) -> Vec<u8> {
-    let measured = Machine::running("gateway").measurements(&KEYS[key].1);
+    let tls = json!({ "127.0.0.1": KEYS[key].1 });
+    let measured = machine("gateway").measurements(Some(tls));
     measured.to_string().into()
 }
 
@@ -180,7 +201,7 @@ pub async fn upstream() -> Upstream {
     let upstream = Upstream {
         address: issuers.local_addr().unwrap(),
         gateway: gateway.local_addr().unwrap(),
-        shown: Arc::new(Mutex::new(Shown::new(Machine::running("gateway")))),
+        shown: Arc::new(Mutex::new(Shown::by("gateway"))),
         calls: Arc::default(),
     };
     let router = Router::new()
@@ -598,7 +619,7 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
     Config {
         instance: format!("http://{address}"),
         instances: vec![format!("http://{address}")],
-        guest: Machine::running("chat").guest(),
+        guest: guest_agent(),
         source: SourceProvenance {
             repo_url: Some("https://example.com/chat".into()),
             repo_commit: Some("00".into()),

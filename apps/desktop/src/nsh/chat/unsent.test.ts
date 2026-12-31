@@ -42,7 +42,7 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
   };
   const start = async (opened?: Promise<ChatStorage>, storage = memoryStorage()) => {
     const unsent = createUnsent({
-      engine, state, open: online, storage, loaded: Promise.resolve(), signal: new AbortController().signal,
+      engine, state, open: online, modelFor: () => "m", takes: () => true, onLeft: () => {}, onHeld: () => {}, storage, loaded: Promise.resolve(), signal: new AbortController().signal,
       device: opened ?? Promise.resolve(sealedStorage(plainStorage(values), secret)),
     });
     waits = () => unsent.waiting("chat");

@@ -808,19 +808,22 @@ test("on a phone held sideways the chats scroll with what stands above them, and
   await expect(fold).toHaveAttribute("aria-expanded", "true");
 });
 
+/** As measured in Chrome on Android: the page keeps its height, and what is seen of it is `height` high and stands `top` below its start. */
+const phoneKeyboard = (page) => page.addInitScript(() => {
+  let [covered, top] = [0, 0];
+  const height = Object.getOwnPropertyDescriptor(VisualViewport.prototype, "height").get;
+  Object.defineProperties(visualViewport, { height: { get: () => height.call(visualViewport) - covered }, offsetTop: { get: () => top } });
+  window.keyboard = (next) => { [covered, top] = next; ["resize", "scroll"].forEach((name) => visualViewport.dispatchEvent(new Event(name))); };
+  window.moved = (to) => { top = to; visualViewport.dispatchEvent(new Event("scroll")); };
+  const into = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (options) {
+    if (this.id !== "app") return into.call(this, options);
+    window.keyboard([covered, 0]);
+  };
+});
+
 test("a phone's browser that moved the page for its keyboard brings the head of a sheet back, and keeps the field in view when it is turned", async ({ page }) => {
-  // As measured in Chrome on Android: the page keeps its height, and what is seen of it is `height` high and stands `top` below its start.
-  await page.addInitScript(() => {
-    let [covered, top] = [0, 0];
-    const height = Object.getOwnPropertyDescriptor(VisualViewport.prototype, "height").get;
-    Object.defineProperties(visualViewport, { height: { get: () => height.call(visualViewport) - covered }, offsetTop: { get: () => top } });
-    window.keyboard = (next) => { [covered, top] = next; ["resize", "scroll"].forEach((name) => visualViewport.dispatchEvent(new Event(name))); };
-    const into = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = function (options) {
-      if (this.id !== "app") return into.call(this, options);
-      window.keyboard([covered, 0]);
-    };
-  });
+  await phoneKeyboard(page);
   await page.setViewportSize({ width: 640, height: 308 });
   await open(page);
   await page.getByRole("button", { name: "Open sidebar" }).click();
@@ -831,6 +834,18 @@ test("a phone's browser that moved the page for its keyboard brings the head of 
   const inSight = async (target, seen) => expect.poll(async () => { const { y, height } = await target.boundingBox(); return y >= 0 && y + Math.min(height, 40) <= seen; }).toBe(true);
   await page.evaluate(() => window.keyboard([170, 40]));
   for (const target of [field, sheet.getByRole("button", { name: "Close" }), sheet.getByRole("button", { name: "Create" })]) await inSight(target, 138);
+  // Chrome on Android leaves 71, too little for the head and a field. A finger brings the head back: it moves only what scrolls in the app.
+  await page.evaluate(() => window.keyboard([237, 40]));
+  await inSight(field, 71);
+  await expect.poll(() => page.evaluate(() => visualViewport.offsetTop)).toBe(0);
+  // It also moves the page when the keyboard has long been there.
+  await page.waitForTimeout(400);
+  await page.evaluate(() => window.moved(25));
+  await expect.poll(() => page.evaluate(() => visualViewport.offsetTop)).toBe(0);
+  await inSight(field, 71);
+  await page.mouse.move(300, 40);
+  await page.mouse.wheel(0, -400);
+  for (const target of [sheet.getByRole("button", { name: "Close" }), sheet.getByRole("button", { name: "Create" })]) await inSight(target, 71);
   await page.setViewportSize({ width: 412, height: 786 });
   await page.evaluate(() => window.keyboard([312, 40]));
   for (const target of [field, sheet.getByRole("button", { name: "Close" }), sheet.getByRole("button", { name: "Create" })]) await inSight(target, 474);
@@ -843,6 +858,67 @@ test("a phone's browser that moved the page for its keyboard brings the head of 
   expect(await page.evaluate(() => visualViewport.offsetTop)).toBe(40);
   await finger("touchend", 0);
   await expect.poll(() => page.evaluate(() => visualViewport.offsetTop)).toBe(0);
+});
+
+test("where a phone's browser leaves one row above its keyboard, a check that failed is still named beside the button that sends", async ({ page }) => {
+  await phoneKeyboard(page);
+  await page.setViewportSize({ width: 640, height: 308 });
+  await open(page);
+  await page.getByRole("button", { name: "Demo" }).click();
+  await page.getByText("Hardware check fails", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "Check again" })).toBeVisible();
+  const field = page.getByRole("textbox", { name: "Message", exact: true });
+  await field.fill("Hello");
+  await page.evaluate(() => window.keyboard([237, 0]));
+  const mark = page.getByText("Not verified", { exact: true });
+  await expect(mark).toHaveCount(1);
+  const sign = page.getByRole("button", { name: /^Not verified\. Verification failed/ });
+  for (const target of [mark, sign, field, page.getByRole("button", { name: "Send", exact: true })]) {
+    await expect.poll(async () => { const { y, height } = await target.boundingBox(); return y >= 0 && y + height <= 71; }).toBe(true);
+  }
+  // A press puts the keyboard away, and the whole reason is there again.
+  await sign.click();
+  await expect(field).not.toBeFocused();
+  await page.evaluate(() => window.keyboard([0, 0]));
+  await expect(page.getByRole("button", { name: "Check again" })).toBeVisible();
+  await expect(field).toHaveValue("Hello");
+});
+
+test("in a window without room for the bar, a check that failed is named before what else keeps a chat from going on", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "Demo" }).click();
+  await page.getByText("Hardware check fails", { exact: true }).click();
+  await page.getByRole("button", { name: "Options for Flat sourdough" }).click();
+  await page.getByRole("menuitem", { name: "Move to the bin" }).click();
+  await page.keyboard.press("Control+,");
+  await page.getByRole("tab", { name: "Data", exact: true }).click();
+  await page.getByRole("button", { name: "Open: Bin" }).click();
+  await page.getByRole("dialog", { name: "Bin" }).getByText("Flat sourdough", { exact: true }).click();
+  const [failed, binned] = [page.getByText(/^Verification failed/), page.getByText(/^This chat is in the bin/)];
+  await expect(binned).toHaveCount(1);
+  await expect(failed).toHaveCount(0);
+  await page.setViewportSize({ width: 640, height: 100 });
+  await expect(failed).toHaveCount(1);
+  expect((await failed.boundingBox()).y).toBeLessThan((await binned.boundingBox()).y);
+  await expect(page.getByRole("button", { name: "Restore", exact: true })).toHaveCount(1);
+});
+
+test("a question that is higher than the window opens at its title, and scrolls to its buttons", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 400 });
+  await open(page);
+  await page.getByRole("button", { name: "Open sidebar" }).click();
+  await page.getByRole("button", { name: /^Account: / }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  const question = page.getByRole("alertdialog");
+  const cancel = question.getByRole("button", { name: "Cancel" });
+  await expect(cancel).toBeFocused();
+  await page.setViewportSize({ width: 640, height: 130 });
+  await expect(question.getByRole("heading")).toBeInViewport();
+  await expect(cancel).not.toBeInViewport({ ratio: 1 });
+  await page.mouse.move(320, 65);
+  await page.mouse.wheel(0, 400);
+  for (const name of ["Cancel", "Sign out"]) await expect(question.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
 });
 
 test("a notice shows once, in the sheet on top, when the settings open over the chats of a phone", async ({ page }) => {

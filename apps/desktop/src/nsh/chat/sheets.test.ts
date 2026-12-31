@@ -34,3 +34,48 @@ test("the list of models stays open when the keyboard for its search comes on a 
   await app.type("label:Search models", "qwen");
   expect(app.value("label:Search models")).toBe("qwen");
 }, 60_000);
+
+test("where a keyboard leaves no room for a head and a field, the head of a sheet scrolls with its content, and its button works", async () => {
+  // Chrome on Android leaves 71.
+  const left = 71;
+  const app = await open("./demo/Bare.tsx", { platform: "android", width: WIDTH, height: HEIGHT, safeArea: { top: 0, bottom: 0 } });
+  await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });
+  await app.press("label:Open sidebar");
+  await app.press("label:New project");
+  await app.type("label:Name", "The garden");
+  await app.setKeyboardHeight(HEIGHT - left);
+  const top = (selector: string) => app.layout(selector)!.y;
+  const seen = (selector: string) => top(selector) >= 0 && top(selector) + app.layout(selector)!.height <= left;
+  await app.type("label:Name", " by the lake");
+  const before = top("label:Close");
+  await app.scroll("label:Name", 40);
+  expect(top("label:Close")).toBe(before - 40);
+  await app.scroll("label:Name", -200);
+  for (const selector of ["label:Close", "role:button[Create]"]) expect({ selector, seen: seen(selector) }).toEqual({ selector, seen: true });
+  expect(app.value("label:Name")).toBe("The garden by the lake");
+  await app.press("role:button[Create]");
+  await app.waitFor("text:The garden by the lake");
+  expect(app.layout("label:Name")).toBeNull();
+}, 60_000);
+
+for (const [demo, reason] of [["Hardware check fails", "Verification failed"], ["Service does not answer", "The service could not be reached"]] as const) {
+  test(`with one row left for the message box, it still says why nothing can be sent: ${demo}`, async () => {
+    const app = await open("./demo/Bare.tsx", { platform: "android", width: WIDTH, height: HEIGHT });
+    await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });
+    await app.press("label:Demo");
+    await app.press(`text:${demo}`);
+    await app.waitFor(`text:/^${reason}/`, { timeout: 20_000 });
+    // Under the height that a browser's page keeps its bar at. An app always has it.
+    const left = 111;
+    await app.setKeyboardHeight(HEIGHT - left);
+    await app.type("label:Message", "Hello");
+    const sign = `role:button[/${reason}/]`;
+    await app.waitFor(sign);
+    for (const selector of [sign, "label:Message", "label:Send"]) {
+      const at = app.layout(selector);
+      expect({ selector, clipped: at?.clipped, whole: at!.y >= 0 && at!.y + at!.height <= left }).toEqual({ selector, clipped: false, whole: true });
+    }
+    await app.press(sign);
+    expect(app.value("label:Message")).toBe("Hello");
+  }, 60_000);
+}

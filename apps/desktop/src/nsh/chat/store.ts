@@ -209,6 +209,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const modelIn = (chat: Conversation) => models().find(({ id }) => id === modelOf(chat));
   const selectedModel = computed(() => modelIn(selected()));
 
+  const conversationOf = (id: string) => state().conversations.find((conversation) => conversation.id === id);
   const open = () => online() && state().channel.state === "verified";
   /** Whether this model can search the web, and the service does it. */
   const searches = (id: string) => Boolean(features()?.search && models().find((listed) => listed.id === id)?.takesTools);
@@ -218,6 +219,10 @@ export function createChatStore(options: ChatStoreOptions) {
   const unsent = createUnsent({
     engine, state, loaded, storage: options.storage, signal: lifetime.signal,
     open,
+    modelFor: (id) => { const chat = conversationOf(id); return chat && modelIn(chat)?.id; },
+    takes: (id, attachments) => { const chat = conversationOf(id); return !chat || Boolean(chat.body) || !unreadableIn(chat, attachments); },
+    onLeft: () => notify(t("queue.left"), "neutral"),
+    onHeld: () => notify(t("composer.unsent"), "neutral"),
     device: options.host?.openDevice?.(options.account) ?? Promise.resolve(undefined),
     onForget: (chats) => dictations.forget(chats),
   });
@@ -244,18 +249,24 @@ export function createChatStore(options: ChatStoreOptions) {
   const importing = signal<{ count: number; all: number; stop: () => void } | undefined>(undefined);
   const readyIn = (chat: Conversation) => open() && !chat.body && !chat.behind && !chat.binnedUntil && Boolean(modelIn(chat));
   const ready = computed(() => readyIn(selected()));
+  /** The connection is being proven, or the models are being read. What is sent now waits on this device for that. */
+  const proving = () => online() && !selected().binnedUntil && (state().channel.state === "verifying" || (open() && !models().length && listings() > 0));
   const unreadableIn = (chat: Conversation, attachments: readonly Attachment[]) => attachments.some(({ type }) => type === "image") && modelIn(chat)?.acceptsImages === false;
 
-  const sendDraft = (id = selected().id): "sent" | "queued" | "waits" | undefined => {
-    const chat = state().conversations.find((conversation) => conversation.id === id);
+  const sendDraft = (id = selected().id): "sent" | "queued" | "proving" | "waits" | undefined => {
+    const chat = conversationOf(id);
     if (!chat || chat.binnedUntil || unreadableIn(chat, unsent.draft(id).attachments)) return undefined;
     const queues = unsent.writing(id);
-    if (!queues && !readyIn(chat)) return undefined;
+    const canGo = readyIn(chat);
+    if (!queues && !canGo && !proving()) return undefined;
+    // One that overtook the first message of a new chat would leave that behind.
+    const waits = !queues && (!canGo || unsent.going(id));
     if (unsent.draft(id).reading.length) {
       unsent.sendWhenRead(id);
       return "waits";
     }
     if (queues) return unsent.enqueueDraft(modelOf(chat), id) ? "queued" : undefined;
+    if (waits) return unsent.sendWhenProven(id) ? "proving" : undefined;
     return unsent.sendDraft(modelOf(chat), id) ? "sent" : undefined;
   };
   effect(() => {
@@ -330,8 +341,8 @@ export function createChatStore(options: ChatStoreOptions) {
       return result;
     },
     unsent, dictations, aloud, features: () => features() ?? {}, searches, links,
-    /** Sends the draft of a chat, or puts it in the queue while a reply is written there. While its files are being read it waits for them. Returns which, or nothing when it cannot go now. */
-    sendDraft,
+    /** Sends the draft of a chat, or puts it in the queue while a reply is written there or the connection is being proven. While its files are being read it waits for them. Returns which, or nothing when it cannot go now. */
+    sendDraft, proving,
     /** Asks beside the open chat: in `chat`, or a new one. Returns that chat's id, or nothing when it cannot be sent now. */
     ask(question: string, chat?: Conversation) {
       const asked = chat ? modelOf(chat) : newModel();

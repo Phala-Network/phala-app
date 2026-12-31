@@ -5,13 +5,14 @@ import { type ChatStorage, RevisionConflict } from "./storage";
 import { decode, encode } from "./stored";
 import type { Attachment } from "./types";
 
-/** A message on its way: in its chat here, and not known to be stored. */
+/** A message on its way: in its chat here or about to be, and not known to be stored. */
 export interface Sending extends Required<Draft> {
   chat: string;
 }
 
-/** A message that waits for the reply before it. */
+/** A message that waits for the reply before it, or for the proof of the connection. */
 export interface Queued extends Required<Draft> {
+  /** Empty when the models were not known yet. */
   model: string;
 }
 

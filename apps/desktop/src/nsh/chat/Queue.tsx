@@ -1,18 +1,30 @@
-import { announce, Scroll, Text, View } from "nsh";
+import { announce, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { type ActionSection, ActionMenu, Button, Icon, icons, LIT_QUIET } from "../ui";
 import type { Queued } from "./engine/drafts";
-import { t } from "./i18n";
+import { countText, t } from "./i18n";
 import type { ChatStore } from "./store";
 
-/** The messages that wait for the reply before them, above the message field. */
+/** The proof is often there sooner, in milliseconds. Then the queue would only flash. */
+const SOON = 500;
+
+/** The messages that wait for the reply before them or for the proof of the connection, above the message field. */
 export function Queue(props: { store: ChatStore }) {
   const { unsent } = props.store;
   const about = () => {
     const hold = unsent.hold();
-    return hold ? t(`queue.${hold}`) : unsent.writing() ? t("queue.next") : t("queue.due");
+    if (hold) return hold === "images" ? t("queue.images") : countText(`queue.${hold}`, unsent.queue().length);
+    return unsent.writing() ? t("queue.next") : t(props.store.proving() ? "queue.proving" : "queue.due");
   };
+  const shown = signal(false);
+  effect(() => {
+    if (!unsent.queue().length) return untracked(() => shown.set(false));
+    const left = unsent.hold() || unsent.writing() || !(props.store.proving() || unsent.going()) ? 0 : SOON - unsent.waited();
+    if (left <= 0) return untracked(() => shown.set(true));
+    const timer = setTimeout(() => shown.set(true), left);
+    return () => clearTimeout(timer);
+  });
   return (
-    <If when={unsent.queue().length}>
+    <If when={shown() && unsent.queue().length}>
       <View role="group" accessibilityLabel={t("queue.title")} class="rounded-(--radius-composer) border border-border bg-card py-1.5">
         <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1 py-1 pl-4 pr-2">
           <Text role="status" class="min-w-0 flex-1 basis-40 text-xs leading-4" classList={{ "text-warning": Boolean(unsent.hold()), "text-muted-foreground": !unsent.hold() }}>{about()}</Text>

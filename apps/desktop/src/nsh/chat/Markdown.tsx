@@ -1,9 +1,9 @@
-import { cleanup, Clipboard, computed, effect, platform, signal, Text, untracked, View, type JSX } from "nsh";
+import { cleanup, Clipboard, computed, effect, signal, Text, untracked, View, type JSX } from "nsh";
 import { TextView, type TextViewCodeBlock, type TextViewProps, type TextViewRef, type TextViewTable } from "nsh/base";
 import { ActionMenu, Button, Icon, IconButton, icons, LIT_QUIET } from "../ui";
 import { notify } from "../ui/Notifications";
 import { copyItem } from "./clipboard";
-import { coloredAs } from "./code-language";
+import { colorCode } from "./code-colors";
 import { citeSources, displayMath, openCode } from "./engine/markdown";
 import type { Source } from "./engine/types";
 import type { Found } from "./find";
@@ -43,20 +43,6 @@ const colorNext = (resting: () => boolean) => {
     colorNext(resting);
   });
 };
-
-/**
- * In a browser NSH colors code between two frames, and prepares each rule of a
- * language when it first needs it. That takes a moment for most, but up to 0.7 s
- * for these, and seconds on a slow phone. So the first code in one of them gets its
- * colors once its reply has ended, and all other code as soon as it is whole.
- */
-const SLOW_FIRST = new Set(platform.os === "web" ? [
-  "js", "javascript", "mjs", "cjs", "jsx", "ts", "typescript", "mts", "cts", "tsx",
-  // They contain other languages.
-  "html", "htm", "vue", "svelte", "md", "markdown",
-] : []);
-/** How long after the end of a reply, in ms. */
-const RESTED = 400;
 
 /** Which long code blocks of a reply are shown whole. */
 export interface CodeFolds {
@@ -115,7 +101,7 @@ function Written(props: MarkdownProps & { caret: boolean }) {
       found={props.found}
       selectable
       onLayout={({ bounds }) => width.set(bounds.size.width)}
-      renderCodeBlock={(block) => <CodeBlock block={block} flowing={props.streaming} writing={props.streaming && props.text.trimEnd().endsWith(block.code)} folds={props.folds} />}
+      renderCodeBlock={(block) => <CodeBlock block={block} writing={props.streaming && props.text.trimEnd().endsWith(block.code)} folds={props.folds} />}
       // NSH 0.10 cannot hand out a table with a match in it ("Inline::SearchMatch cannot be serialized"). The room of the menu stays.
       renderTableActions={props.found ? undefined : (table) => <TableMenu table={table} saveFile={props.saveFile} />}
       onLinkPress={({ url }) => openLink(url)}
@@ -178,42 +164,38 @@ function OpenCode(props: { language: string; fence: string; code: string }) {
   );
 }
 
-function CodeBlock(props: { block: TextViewCodeBlock; /** Whether its reply is being written. */ flowing: boolean; /** Whether its own end is to come, as for one in a list. */ writing: boolean; folds?: CodeFolds }) {
+function CodeBlock(props: { block: TextViewCodeBlock; /** Whether its own end is to come, as for one in a list. */ writing: boolean; folds?: CodeFolds }) {
   const { code, language } = props.block;
   const lines = code.split("\n");
   const long = Boolean(props.folds) && lines.length > FOLD_OVER;
   const open = () => !long || Boolean(props.folds?.isOpen(code));
   /** A folded block starts at the line looked for, with a few before it. */
   const from = () => Math.max(0, Math.min((props.folds?.found(code) ?? 0) - BEFORE, lines.length - FOLDED));
-  const waits = SLOW_FIRST.has(language?.toLowerCase() ?? "") && untracked(() => props.flowing);
-  const moving = () => Boolean(props.folds?.moving()) || (waits && props.flowing);
+  const moving = () => Boolean(props.folds?.moving());
   const colored = signal(untracked(() => !moving()));
   if (!untracked(colored)) {
-    const color = () => {
-      colored.set(true);
-      if (untracked(shown)) SLOW_FIRST.delete(language?.toLowerCase() ?? "");
-    };
+    const color = () => colored.set(true);
     uncolored.add(color);
     cleanup(() => uncolored.delete(color));
     effect(() => {
       if (moving()) return;
-      const rested = setTimeout(() => colorNext(() => !untracked(moving)), waits ? RESTED : 0);
+      const rested = setTimeout(() => colorNext(() => !untracked(moving)), 0);
       cleanup(() => clearTimeout(rested));
     });
   }
   // One whose end is to come is made anew in each frame.
-  const shown = () => !colored() || props.writing || (lines.length > COLORED && open()) ? undefined : coloredAs(language, code);
+  const block = colorCode(
+    () => open() ? code : lines.slice(from(), from() + FOLDED).join("\n"),
+    () => !colored() || props.writing || (lines.length > COLORED && open()) ? undefined : language,
+  );
   return (
     // In a browser NSH 0.10 is not told to draw when only a TextView changes in a frame's callback. A change of a View tells it.
-    <View class="gap-2" testID={colored() ? "code-colored" : "code"}>
+    <View class="gap-2" testID={block.colored() ? "code-colored" : "code"}>
       <CodeFrame language={language} code={code} writing={props.writing}>
         <TextView
           selectable
           codeBlockLanguageLabel={false}
-          document={{ blocks: [{
-            type: "codeBlock", ...props.block, meta: undefined, code: open() ? code : lines.slice(from(), from() + FOLDED).join("\n"),
-            language: shown(),
-          }] }}
+          document={block.document()}
           classes={CODE_CLASSES}
         />
       </CodeFrame>

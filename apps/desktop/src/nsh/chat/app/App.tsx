@@ -1,6 +1,8 @@
 // The web app. scripts/stage-chat.mjs writes the entry that calls it with the settings of a service.
 import { host } from "nsh";
 import { Chat } from "../Chat";
+import { setCodeColors } from "../code-colors";
+import { workerColors } from "../code-colors-web";
 import { openDevice, releaseValues, vaultDevice } from "../device-web";
 import { readPdf } from "../documents/pdf-web";
 import { passkeysOf } from "../service/passkey";
@@ -26,5 +28,6 @@ export async function startWeb({ addresses, releases, signIn }: ServiceConfig) {
     addresses, accounts, platform: webPlatform(webReleases(releases, releaseValues), accounts.credential), device: vaultDevice, host: { readPdf, speech, voices },
     passkeys: passkeysOf(page.hostname),
   };
+  setCodeColors(workerColors);
   await start((appearance) => <Chat setup={setup} appearance={appearance} />);
 }

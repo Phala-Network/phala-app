@@ -478,45 +478,53 @@ test("long code at the end of a reply stays whole in front of the reader, and is
   await expect(all).toBeVisible();
 });
 
-test("code has its colors as soon as it is whole, and the first in TypeScript after its reply", async ({ page }) => {
+test("code has its colors as soon as it is whole, and not from NSH, which would hold the page", async ({ page }) => {
+  const loaded = [];
+  page.on("request", (request) => loaded.push(request.url().split("/").at(-1)));
   await setUp(page, newUser());
   await useModel(page, "Writer");
-  const stop = page.getByRole("button", { name: "Stop the reply" });
   // A word with a color is an element of its own.
   const colored = page.getByTestId("transcript").getByText("export", { exact: true });
-  await send(page, "1100 characters, 400 a second");
-  await expect(page.getByText("return [...ships]").first()).toBeVisible();
-  await expect(colored).toHaveCount(0);
-  await expect(colored).toHaveCount(1);
-  await expect(stop).toHaveCount(0);
   await send(page, "4000 characters, 400 a second");
-  await expect(colored).toHaveCount(2);
-  await expect(stop).toBeVisible();
+  await expect(colored).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Stop the reply" })).toBeVisible();
+  // With its own rules NSH would take a second of the page's time.
+  expect(loaded.filter((file) => file.startsWith("nsh-syntaxes"))).toEqual([]);
 });
 
-test("code with comments is shown, also when the chat is opened again, in the preview and in a shared copy", async ({ page, browser }) => {
+test("code whose colors take too long stays plain, also when the chat is opened again, in the preview and in a shared copy", async ({ page, browser }) => {
   await setUp(page, newUser());
   await useModel(page, "Echo");
-  const comments = "function a() {\n  return 1\n  /* b */\n}\nc = 1 /* d */";
-  const codes = [["js", comments], ["mjs", "c = 1 /* d */"], ["js&#133;x", "c = 1 /* d */"], ["html", `<!doctype html>\n<title>Sum</title>\n<script>\n${comments}\n</script>\n</html>`], ["markdown", `~~~js\n${comments}\n~~~`]];
+  const slow = "function a() {\n  return 1\n  /* b */\n}\nc = 1 /* d */";
+  const codes = [
+    ["js", "const a = 1; /* b */"], ["js", slow], ["js&#133;x", slow], ["html", `<!doctype html>\n<title>Sum</title>\n<script>\n${slow}\n</script>\n</html>`],
+    ["markdown", `~~~js\n${slow}\n~~~`], ...Array.from({ length: 10 }, (_, index) => ["mjs", `a${index} = 1 /* b */`]), ["ts", "const z = 1;"],
+  ];
   await send(page, `These:\n\n${codes.map(([language, code]) => `\`\`\`\`${language} title="a"\n${code}\n\`\`\`\``).join("\n\n")}\n\nThe end`);
-  const isShown = async (page) => {
-    const blocks = page.getByTestId("code-colored");
+  const blocksOf = async (page) => {
+    const blocks = page.getByTestId(/^code(-colored)?$/);
     await expect(blocks).toHaveCount(codes.length);
-    await page.waitForTimeout(1000);
+    await expect(page.getByText("The end").last()).toBeVisible({ timeout: 1000 });
+    return blocks;
+  };
+  const isColored = async (page) => {
+    const blocks = await blocksOf(page);
+    // Two are stopped and the others like them not tried, so the last one has its colors soon.
+    await expect(blocks.last()).toHaveAttribute("data-testid", "code-colored", { timeout: 40_000 });
+    await expect(blocks.first()).toHaveAttribute("data-testid", "code-colored");
+    await expect(page.getByTestId("code-colored")).toHaveCount(2);
     await expect(page.getByText("The end").last()).toBeVisible({ timeout: 1000 });
   };
-  await isShown(page);
+  await isColored(page);
   await page.reload();
-  await isShown(page);
+  await blocksOf(page);
   const reader = await newDevice(browser);
   await reader.goto(await shareChat(page));
-  await isShown(reader);
+  await isColored(reader);
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Open Sum" }).last().click();
   await page.getByRole("radio", { name: "Source" }).click();
-  await page.waitForTimeout(1000);
-  await expect(page.getByRole("region", { name: "Preview: Sum" })).toContainText("return 1", { timeout: 1000 });
+  await expect(page.getByRole("region", { name: "Preview: Sum" })).toContainText("return 1");
 });
 
 for (const [key, focused] of [["PageUp", true], ["Home", true], ["Shift+Space", true], ["PageUp", false]]) {

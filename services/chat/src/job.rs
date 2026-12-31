@@ -15,15 +15,15 @@ use crate::error::{ErrorKind, Result};
 use crate::gateway::{Exchange, ReplyRequest};
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{EndState, Event, Found, ReplyError, SearchError};
-use crate::search::{self, Page, SEARCHES, Wish};
+use crate::search::{self, Page};
 use crate::store::{self, RunKind, RunState, Writer};
 use crate::title;
+use crate::tools::{Tools, Wish};
+use crate::workspace::Workspace;
 use crate::{App, now_ms};
 
 const TITLE_TIME: Duration = Duration::from_secs(60);
 const SAVE_TRIES: u32 = 6;
-/// More than any query needs. A model could write without end.
-const ARGUMENTS_LENGTH: usize = 4096;
 
 /// Where a run's reply is stored.
 pub struct ReplyStore {
@@ -47,8 +47,10 @@ pub struct Job {
     pub model: String,
     pub request: ReplyRequest,
     pub title_prompt: Option<Zeroizing<String>>,
-    /// Whether the user lets the model search the web.
-    pub search: bool,
+    /// What the model may do besides writing.
+    pub tools: Option<Tools>,
+    /// Only with `Tools::Computer`.
+    pub workspace: Option<Workspace>,
     pub store: Option<ReplyStore>,
     pub active: Arc<ActiveRun>,
     /// Counts it among the runs of its vault.
@@ -132,7 +134,7 @@ impl ReplyStore {
 }
 
 /// How the model's part of a run ended.
-enum Outcome {
+pub enum Outcome {
     Done(Exchange),
     /// The text reached this service's limit.
     CutOff,
@@ -144,7 +146,8 @@ impl Job {
     /// `held` is what the run holds once its request is sent.
     pub async fn run(mut self, held: usize) {
         let deadline = Instant::now() + self.app.timing.run_limit;
-        let outcome = self.generate(deadline, held).await;
+        let mut workspace = self.workspace.take();
+        let outcome = self.generate(&mut workspace, deadline, held).await;
         let (state, error) = match outcome {
             Outcome::Done(exchange) => {
                 self.finish(&exchange, deadline).await;
@@ -154,10 +157,13 @@ impl Job {
             Outcome::Stopped => (EndState::Stopped, None),
             Outcome::Failed(kind) => (EndState::Failed, Some(ReplyError::from(kind))),
         };
+        if let Some(workspace) = workspace {
+            self.save_files(workspace).await;
+        }
         self.end(state, error).await;
     }
 
-    fn push(&self, event: Event) {
+    pub fn push(&self, event: Event) {
         let at = now_ms();
         self.active.log.send_modify(|log| log.push(at, event));
     }
@@ -179,46 +185,59 @@ impl Job {
         Ok(lost.is_empty())
     }
 
-    /// Calls the model, and again after each search it asked for.
-    async fn generate(&mut self, deadline: Instant, held: usize) -> Outcome {
+    /// Calls the model, and again after each step it asked for.
+    async fn generate(
+        &mut self,
+        workspace: &mut Option<Workspace>,
+        deadline: Instant,
+        held: usize,
+    ) -> Outcome {
         let mut added = Vec::new();
         // Only the runs of a stored chat share one.
         let cache_key = match &self.store {
             Some(store) => store.key.cache_key(),
             None => Uuid::new_v4().to_string(),
         };
-        for searches in 0.. {
-            // The start or a search may have taken long, or the run was ended since.
+        for steps in 0.. {
+            // The start or a step may have taken long, or the run was ended since.
             match self.renew_lease().await {
                 Ok(true) => {}
                 Ok(false) => return Outcome::Stopped,
                 Err(error) => return Outcome::Failed(error.kind),
             }
-            let has_room = |job: &Self| job.active.log.borrow().has_search_room();
-            let may_search = self.search && searches < SEARCHES && has_room(self);
-            let tool = may_search.then(search::tool);
-            let body = self.request.body(&added, tool, &cache_key);
-            if !may_search {
+            let has_room = |job: &Self| job.active.log.borrow().has_step_room();
+            let gone = workspace.as_ref().is_some_and(|workspace| workspace.gone);
+            let has_step = |tools: &Tools| !gone && steps < tools.steps() && has_room(self);
+            let tools = self.tools.filter(has_step);
+            let offer = tools.map_or_else(Vec::new, Tools::offer);
+            let body = self.request.body(&added, offer, &cache_key);
+            if tools.is_none() {
                 // It is not sent again.
                 self.request = ReplyRequest::default();
                 added.clear();
             }
-            let (exchange, wish) = match self.call(body, deadline, may_search, held).await {
+            let (exchange, wish) = match self.call(body, deadline, tools, held).await {
                 Ok(ended) => ended,
                 Err(outcome) => return outcome,
             };
-            let Some(wish) = wish else {
+            let (Some(tools), Some(wish)) = (tools, wish) else {
                 return Outcome::Done(exchange);
             };
             if !has_room(self) {
                 return self.cut_off();
             }
-            match self.search(wish, &exchange, deadline).await {
+            let step = match (tools, &mut *workspace) {
+                (Tools::Computer, Some(workspace)) => {
+                    self.work(workspace, wish, &exchange, deadline).await
+                }
+                _ => self.search(wish, &exchange, deadline).await,
+            };
+            match step {
                 Ok(messages) => added.extend(messages),
                 Err(outcome) => return outcome,
             }
         }
-        unreachable!("the last call may not search")
+        unreachable!("the last call has no tools")
     }
 
     fn cut_off(&self) -> Outcome {
@@ -234,7 +253,7 @@ impl Job {
         &mut self,
         body: Zeroizing<Vec<u8>>,
         deadline: Instant,
-        may_search: bool,
+        tools: Option<Tools>,
         held: usize,
     ) -> Result<(Exchange, Option<Wish>), Outcome> {
         let active = self.active.clone();
@@ -249,7 +268,7 @@ impl Job {
                 Err(_) => return Err(Outcome::Failed(ErrorKind::Timeout)),
             },
         };
-        if !may_search {
+        if tools.is_none() {
             // The request is sent and gone.
             active.shrink(held);
         }
@@ -295,19 +314,12 @@ impl Job {
             if finished {
                 continue;
             }
-            if may_search {
+            if let Some(tools) = tools {
                 said.reasoning += chunk.reasoning.as_deref().unwrap_or_default();
                 said.text += chunk.text.as_deref().unwrap_or_default();
                 if let Some(call) = chunk.call {
                     wishes = true;
-                    for (all, piece) in [
-                        (&mut said.id, call.id),
-                        (&mut said.arguments, call.arguments),
-                    ] {
-                        if all.len() + piece.len() <= ARGUMENTS_LENGTH {
-                            *all += &piece;
-                        }
-                    }
+                    said.add(tools, &call);
                 }
             }
             let fits = chunk
@@ -329,6 +341,25 @@ impl Job {
                 }
             }
         }
+    }
+
+    /// Saves the reply before a step. While the database cannot be reached, it waits.
+    pub async fn save_step(&mut self, deadline: Instant) -> Result<(), Outcome> {
+        let stop = self.active.stop.clone();
+        for attempt in 0..SAVE_TRIES {
+            tokio::select! {
+                () = stop.cancelled() => return Err(Outcome::Stopped),
+                () = sleep(Duration::from_millis(500) * attempt * attempt) => {}
+            }
+            match timeout_at(deadline, self.save()).await {
+                Ok(Ok(true)) => return Ok(()),
+                Ok(Ok(false)) => return Err(Outcome::Stopped),
+                Ok(Err(error)) if error.kind == ErrorKind::Service => {}
+                Ok(Err(error)) => return Err(Outcome::Failed(error.kind)),
+                Err(_) => return Err(Outcome::Failed(ErrorKind::Timeout)),
+            }
+        }
+        Err(Outcome::Failed(ErrorKind::Service))
     }
 
     /// Carries out a search. Returns what the next call of the model has to know.
@@ -380,7 +411,7 @@ impl Job {
         }
     }
 
-    async fn add_receipt(&self, exchange: &Exchange) {
+    pub async fn add_receipt(&self, exchange: &Exchange) {
         let gateway = &self.app.gateway;
         if let Some(receipt) = gateway.receipt(&self.credential, exchange).await {
             self.push(Event::Receipt { receipt });

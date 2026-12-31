@@ -1,0 +1,38 @@
+[package]
+name = "phala-computer-pool"
+version = "0.1.0"
+description = "Makes and removes the computers that agents of Phala Chat use"
+license = "Apache-2.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+
+[lib]
+name = "computer_pool"
+
+[dependencies]
+futures-util = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.9", default-features = false, features = ["macros", "postgres", "runtime-tokio", "tls-rustls-aws-lc-rs"] }
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt", "signal", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+sqlx = { version = "0.9", default-features = false, features = ["migrate"] }
+tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"

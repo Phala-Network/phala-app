@@ -46,6 +46,7 @@ use crate::store::{
     NewVault, RECORD_LIMIT, Run, Vault, Writer,
 };
 use crate::transcription::{self, Form, RECORDING_LIMIT, RECORDING_SECONDS, Transcript};
+use crate::workspace::{FILE_LIMIT, FILES};
 use crate::{App, now_ms, sizes};
 
 /// The largest request: a run with images.
@@ -433,6 +434,9 @@ async fn features(State(app): State<App>, _member: Member) -> Json<Value> {
     if let Some(search) = &app.search {
         features["search"] = json!({ "provider": PROVIDER, "perDay": search.per_day() });
     }
+    if app.computers.is_some() {
+        features["computer"] = json!({ "maxFiles": FILES, "maxFileBytes": FILE_LIMIT });
+    }
     if let Some(model) = &app.transcription_model {
         features["transcription"] = json!({
             "model": model,
@@ -602,7 +606,7 @@ async fn changes(
         let _ = tokio::time::timeout_at(until, async {
             loop {
                 match changed.recv().await {
-                    Ok(vault) if vault != member.vault.id => {}
+                    Ok(change) if !change.is_of(member.vault.id) => {}
                     // Something may have been missed: look.
                     Ok(_) | Err(RecvError::Lagged(_)) => return,
                     Err(RecvError::Closed) => std::future::pending().await,

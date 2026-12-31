@@ -4,6 +4,7 @@ import { Button, icons, Muted, type Pane, PaneBack, Panes, panesFit, Section, Se
 import { type Account, type AccountStore, payerOf } from "./account-store";
 import { aboutPayer } from "./account-usage";
 import { AccountAvatar } from "./Account";
+import { ComputerSetting } from "./Computer";
 import { setLock } from "./AppLock";
 import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dialogs";
 import { aboutDictation } from "./DictationBar";
@@ -267,6 +268,7 @@ export function ChatSettings(props: ChatSettingsProps) {
           <SettingRow title={t("bin.title")} description={store.bin().length ? t("bin.count", { count: store.bin().length }) : none("bin.none")}>
             <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("bin.title") })} disabled={!store.bin().length} {...opens("bin")} />
           </SettingRow>
+          <If when={store.features().computer}><ComputerSetting store={store} /></If>
           <SettingRow title={t("settings.deleteAll")} description={t("settings.deleteAllAbout")} last>
             <Button variant="danger" label={t("common.delete")} disabled={empty() && !store.history().unreadable} onPress={() => void binAll(store)} />
           </SettingRow>

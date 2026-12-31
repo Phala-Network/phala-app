@@ -16,10 +16,13 @@ use zeroize::Zeroizing;
 
 use crate::gateway::read;
 use crate::reply::{SearchError, Source};
+use crate::tools::Wish;
 
 /// Who gets the queries, by the name to show to the user.
 pub const PROVIDER: &str = "Exa";
 pub const PROVIDER_ADDRESS: &str = "https://api.exa.ai/search";
+/// The tool, as the model calls it.
+const NAME: &str = "web_search";
 /// In one run.
 pub const SEARCHES: usize = 3;
 /// What a run holds more if it may search: its request to send it again, what the
@@ -53,16 +56,6 @@ pub struct SearchConfig {
 pub struct Search {
     config: SearchConfig,
     http: Client,
-}
-
-/// What a call of the model said that ended with a wish to search.
-#[derive(Default)]
-pub struct Wish {
-    pub text: String,
-    pub reasoning: String,
-    pub id: String,
-    /// JSON, as the model wrote it.
-    pub arguments: String,
 }
 
 /// A page, and as much of it as the model gets to read.
@@ -149,14 +142,14 @@ fn begin(text: &str, chars: usize) -> String {
     text.chars().take(chars).collect()
 }
 
-/// The one tool that the model is offered. Nothing else tells it the date, and
-/// without it a model looks for the news of the year it was trained in.
+/// As the model is told of it. Nothing else tells it the date, and without it a model
+/// looks for the news of the year it was trained in.
 pub fn tool() -> Value {
     let today = OffsetDateTime::now_utc().date();
     json!({
         "type": "function",
         "function": {
-            "name": "web_search",
+            "name": NAME,
             "description": format!("Searches the web and returns the beginning of a few pages. Today is \
                 {today}. Use it when \
                 the answer depends on something recent or something you do not know. The query \
@@ -224,26 +217,7 @@ pub fn messages(
             "The search did not work. Answer without, and say so.".into()
         }
     };
-    let mut asked = json!({
-        "role": "assistant",
-        "content": wish.text,
-        "tool_calls": [{
-            "id": wish.id,
-            "type": "function",
-            "function": {
-                "name": "web_search",
-                "arguments": json!({ "query": query }).to_string(),
-            },
-        }],
-    });
-    // Models that reason between calls go on from it.
-    if !wish.reasoning.is_empty() {
-        asked["reasoning_content"] = wish.reasoning.into();
-    }
-    [
-        asked,
-        json!({ "role": "tool", "tool_call_id": wish.id, "content": result }),
-    ]
+    wish.answered(NAME, &json!({ "query": query }), result)
 }
 
 pub fn sources(first: usize, pages: &[Page]) -> Vec<Source> {

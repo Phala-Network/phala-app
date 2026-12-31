@@ -40,7 +40,7 @@ impl PhoneFiles {
     /// Offers `content` as a file called `name` in the phone's share sheet.
     /// Whether it was shared for certain: closing the sheet is no error, and
     /// Android tells only which app the user chose, not what came of it.
-    pub async fn share(name: String, content: String) -> Result<bool, JsError> {
+    pub async fn share(name: String, content: Vec<u8>) -> Result<bool, JsError> {
         let exports = exports().ok_or_else(not_shared)?;
         let folder = exports.join(Uuid::new_v4().to_string());
         let written = {
@@ -186,7 +186,7 @@ fn not_shared() -> JsError {
 }
 
 /// In a folder of its own, so that the file keeps the name the user will see.
-fn write(folder: &Path, name: &str, content: &str) -> io::Result<PathBuf> {
+fn write(folder: &Path, name: &str, content: &[u8]) -> io::Result<PathBuf> {
     // A name, not a path that leads elsewhere.
     if Path::new(name).file_name() != Some(name.as_ref()) {
         return Err(io::ErrorKind::InvalidInput.into());
@@ -213,11 +213,11 @@ mod tests {
     #[test]
     fn an_export_keeps_its_name_and_stays_in_its_folder() {
         let folder = std::env::temp_dir().join(Uuid::new_v4().to_string());
-        let path = write(&folder, "旅行计划.md", "内容").unwrap();
+        let path = write(&folder, "旅行计划.md", "内容".as_bytes()).unwrap();
         assert_eq!(path, folder.join("旅行计划.md"));
         assert_eq!(fs::read_to_string(path).unwrap(), "内容");
         for name in ["", "..", "../a.md", "/a.md", "a/b.md", "a.md/"] {
-            assert!(write(&folder, name, "").is_err(), "{name:?}");
+            assert!(write(&folder, name, b"").is_err(), "{name:?}");
         }
         fs::remove_dir_all(folder).unwrap();
     }
@@ -226,8 +226,8 @@ mod tests {
     fn a_shared_file_is_read_once_and_only_from_the_inbox() {
         let folder = std::env::temp_dir().join(Uuid::new_v4().to_string());
         let inbox = folder.join("inbox");
-        let shared = write(&inbox.join("1"), "计划.txt", "内容").unwrap();
-        let own = write(&folder, "key", "secret").unwrap();
+        let shared = write(&inbox.join("1"), "计划.txt", "内容".as_bytes()).unwrap();
+        let own = write(&folder, "key", b"secret").unwrap();
         assert_eq!(take(&inbox, &shared).unwrap(), "内容".as_bytes());
         assert!(!inbox.join("1").exists());
         assert!(take(&inbox, &shared).is_err());
@@ -236,7 +236,7 @@ mod tests {
         }
         assert!(own.exists());
 
-        write(&inbox.join("2"), "a.txt", "").unwrap();
+        write(&inbox.join("2"), "a.txt", b"").unwrap();
         remove_left(&inbox, LEFT).unwrap();
         assert!(inbox.join("2").exists());
         remove_left(&inbox, Duration::ZERO).unwrap();

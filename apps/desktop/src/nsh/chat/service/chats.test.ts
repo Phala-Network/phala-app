@@ -1170,6 +1170,22 @@ test("a pin leaves the mark of a reply that another device just started in the o
   here.engine.dispose();
 });
 
+test("the computer turned on without a connection is kept, also when another device turned on web search", async () => {
+  const { open, stored, copy, elsewhereChange } = await sharedChat();
+  const here = await open();
+  here.own.up = false;
+  here.engine.select(id(10));
+  here.engine.setComputer(true);
+  await pause();
+  here.engine.dispose();
+  await elsewhereChange({ search: true });
+  const again = await open();
+  for (let tries = 0; tries < 100 && again.engine.waits(); tries++) await pause();
+  await pause();
+  expect([stored().computer, stored().search, again.chat().computer, again.chat().search, await copy.keysOf("noted/")]).toEqual([true, undefined, true, undefined, []]);
+  again.engine.dispose();
+});
+
 test("the note of a newer version is left as it is", async () => {
   const { open, copy } = await sharedChat();
   const first = await open();

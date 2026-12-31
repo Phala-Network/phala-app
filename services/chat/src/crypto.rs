@@ -3,7 +3,7 @@
 //! `version (1) || nonce (24) || ciphertext and tag`.
 
 use chacha20poly1305::{
-    KeyInit, XChaCha20Poly1305, XNonce,
+    AeadInOut, KeyInit, XChaCha20Poly1305, XNonce,
     aead::{Aead, Payload},
 };
 use hkdf::Hkdf;
@@ -41,17 +41,42 @@ impl RecordPlace {
             v: VERSION,
         }
     }
+}
 
+/// Where a blob belongs, in the same form.
+#[derive(Clone, Copy, Serialize)]
+pub struct BlobPlace {
+    account: Uuid,
+    blob: Uuid,
+    chat: Uuid,
+    v: u8,
+}
+
+impl BlobPlace {
+    pub fn new(vault: Uuid, chat: Uuid, blob: Uuid) -> Self {
+        Self {
+            account: vault,
+            blob,
+            chat,
+            v: VERSION,
+        }
+    }
+}
+
+pub trait Place: Serialize {
     fn associated_data(&self) -> Vec<u8> {
         serde_json::to_vec(self).expect("ids and integers serialize")
     }
 }
 
+impl Place for RecordPlace {}
+impl Place for BlobPlace {}
+
 #[derive(Debug, thiserror::Error)]
 #[error("the content does not open with this key at this place")]
 pub struct OpenError;
 
-/// The key of one chat, wiped when dropped.
+/// The key of one chat, or of what is stored like one, wiped when dropped.
 pub struct ChatKey(Zeroizing<[u8; 32]>);
 
 impl ChatKey {
@@ -69,21 +94,40 @@ impl ChatKey {
         hex::encode(name)
     }
 
-    pub fn seal(&self, place: RecordPlace, content: &[u8]) -> Vec<u8> {
-        let mut nonce = [0; NONCE_LEN];
-        getrandom::fill(&mut nonce).expect("the system has randomness");
-        let payload = Payload {
-            msg: content,
-            aad: &place.associated_data(),
-        };
-        let sealed = self
-            .cipher()
-            .encrypt(&XNonce::from(nonce), payload)
-            .expect("a record is far below the cipher's limit");
-        [&[VERSION][..], &nonce, &sealed].concat()
+    /// The secret that opens the computer with this TLS key to its owner. No other
+    /// computer learns anything from it.
+    pub fn computer_secret(&self, tls_key: &str) -> Zeroizing<String> {
+        let mut secret = Zeroizing::new([0; 32]);
+        Hkdf::<Sha256>::new(None, &self.0[..])
+            .expand_multi_info(
+                &[b"phala-chat computer owner v1", tls_key.as_bytes()],
+                &mut secret[..],
+            )
+            .expect("32 bytes are not too many");
+        Zeroizing::new(hex::encode(&secret[..]))
     }
 
-    pub fn open(&self, place: RecordPlace, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, OpenError> {
+    pub fn seal(&self, place: impl Place, content: &[u8]) -> Vec<u8> {
+        let mut nonce = [0; NONCE_LEN];
+        getrandom::fill(&mut nonce).expect("the system has randomness");
+        // In one piece of memory, as a file may be large.
+        let mut sealed = Vec::with_capacity(content.len() + OVERHEAD);
+        sealed.push(VERSION);
+        sealed.extend_from_slice(&nonce);
+        sealed.extend_from_slice(content);
+        let tag = self
+            .cipher()
+            .encrypt_inout_detached(
+                &XNonce::from(nonce),
+                &place.associated_data(),
+                (&mut sealed[1 + NONCE_LEN..]).into(),
+            )
+            .expect("the content is far below the cipher's limit");
+        sealed.extend_from_slice(&tag);
+        sealed
+    }
+
+    pub fn open(&self, place: impl Place, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, OpenError> {
         let (&version, rest) = sealed.split_first().ok_or(OpenError)?;
         let (nonce, ciphertext) = rest.split_first_chunk::<NONCE_LEN>().ok_or(OpenError)?;
         if version != VERSION {
@@ -149,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn a_record_sealed_by_another_library_opens() {
+    fn what_another_library_sealed_opens() {
         let vector: serde_json::Value =
             serde_json::from_str(include_str!("../fixtures/sealed.json")).unwrap();
         let bytes = |value: &serde_json::Value| BASE64.decode(value.as_str().unwrap()).unwrap();
@@ -160,5 +204,11 @@ mod tests {
         let place = RecordPlace::new(id("account"), id("chat"), id("record"), revision);
         let content = key.open(place, &bytes(&record["ciphertext"])).unwrap();
         assert_eq!(content[..], *record["content"].as_str().unwrap().as_bytes());
+
+        let blob = &vector["blob"];
+        let id = |name: &str| blob[name].as_str().unwrap().parse().unwrap();
+        let place = BlobPlace::new(id("account"), id("chat"), id("blob"));
+        let content = key.open(place, &bytes(&blob["ciphertext"])).unwrap();
+        assert_eq!(content[..], *blob["content"].as_str().unwrap().as_bytes());
     }
 }

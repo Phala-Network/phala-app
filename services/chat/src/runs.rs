@@ -17,9 +17,10 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::job::{Job, ReplyStore, supervise};
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{ReplyHead, ReplyLog};
-use crate::request::{Prepared, StoreIn, prepare, reserve_base};
-use crate::search::SEARCH_BYTES;
+use crate::request::{ComputerIn, Prepared, SecretText, StoreIn, prepare, reserve_base};
 use crate::store::{self, DeleteDate, NewRun, Run, RunKind, RunState, Writer};
+use crate::tools::Tools;
+use crate::workspace::Workspace;
 use crate::{App, Stage, now};
 
 const STARTS_PER_MINUTE: i64 = 20;
@@ -71,13 +72,23 @@ pub async fn start(
         model,
         request,
         title_prompt,
-        search,
+        tools,
+        computer,
         parts,
         store: input,
     } = prepared?;
-    if search && app.search.is_none() {
+    let offered = match tools {
+        None => true,
+        Some(Tools::Search) => app.search.is_some(),
+        Some(Tools::Computer) => app.computers.is_some(),
+    };
+    if !offered {
         return Err(ErrorKind::InvalidRequest.into());
     }
+    let workspace = match computer {
+        Some(ComputerIn { chat_id, key }) => Some(Workspace::new(chat_id, chat_key(&key)?)),
+        None => None,
+    };
     if let Some(reasoning) = &request.reasoning {
         let check = app.gateway.check_reasoning(&credential, &model, reasoning);
         check.await?;
@@ -95,6 +106,9 @@ pub async fn start(
         && writer.is_busy(chat, kind).await?
     {
         return Err(ErrorKind::Busy.into());
+    }
+    if let Some(workspace) = &workspace {
+        writer.require_open(workspace.chat).await?;
     }
     // Before the reply is written, because a row in `runs` makes it the service's.
     let mut store = None;
@@ -136,7 +150,7 @@ pub async fn start(
         None => log.continue_parts(parts),
     }
     let content = Zeroizing::new(log.limit().map_err(|_| ErrorKind::TooLarge)?);
-    let held = 2 * log.weight() + RUN_BYTES + if search { SEARCH_BYTES } else { 0 };
+    let held = 2 * log.weight() + RUN_BYTES + tools.map_or(0, Tools::memory);
     room.shrink(REQUEST_COPIES * request.len() + held);
     let mut store = store.map(|(store, _)| store);
     if let Some(store) = &mut store {
@@ -159,7 +173,8 @@ pub async fn start(
         model,
         request,
         title_prompt,
-        search,
+        tools,
+        workspace,
         store,
         active: active.clone(),
         place,
@@ -268,6 +283,14 @@ async fn check_starts(writer: &mut Writer) -> Result<()> {
     Ok(())
 }
 
+fn chat_key(text: &SecretText) -> Result<ChatKey> {
+    let mut key = Zeroizing::new([0; 32]);
+    if BASE64.decode_slice(&text.0, &mut key[..]) != Ok(32) {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
+    Ok(ChatKey::new(key))
+}
+
 /// Writes what the client sealed. Returns where the reply goes, and the content
 /// of the reply that the run continues.
 async fn store_input(
@@ -277,11 +300,7 @@ async fn store_input(
     input: StoreIn,
 ) -> Result<(ReplyStore, Option<Zeroizing<Vec<u8>>>)> {
     let invalid = || Error::from(ErrorKind::InvalidRequest);
-    let mut key = Zeroizing::new([0; 32]);
-    if BASE64.decode_slice(&input.chat_key.0, &mut key[..]) != Ok(32) {
-        return Err(invalid());
-    }
-    let key = ChatKey::new(key);
+    let key = chat_key(&input.chat_key)?;
     let chat = input.chat_id;
     if let Some(new) = &input.new_chat {
         writer

@@ -23,7 +23,7 @@ const LONG = "sample-house";
 
 const STATES: readonly DemoState[] = [
   "normal", "checking", "checkFailed", "unreachable", "offline", "outOfCredit", "summarised", "tooLong",
-  "modelGone", "unverified", "cutOff", "lost", "loading", "empty", "long", "unread", "unsaved",
+  "modelGone", "unverified", "cutOff", "lost", "computerBusy", "computerLost", "filesUnsaved", "loading", "empty", "long", "unread", "unsaved",
 ];
 
 const VAULT_STATES: readonly SampleVaultState[] = ["new", "locked", "failed", "tampered", "stopped"];

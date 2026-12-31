@@ -1,0 +1,49 @@
+[package]
+name = "phala-computer"
+version = "0.1.0"
+description = "A private computer for one owner: the agent of Phala Chat runs commands in it"
+license = "Apache-2.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+
+[features]
+# For tests alone: a stand-in for the chip, which writes no real log. Cannot be
+# built without debug assertions.
+stand-ins = []
+
+[dependencies]
+# What a proof says. The revision of apps/desktop/aci-client, which checks it.
+aci-protocol = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "401472efcf1a779a29a129383a9fd3eee6c750c2" }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+bytes = "1"
+futures-util = "0.3"
+hex = { version = "0.4", features = ["serde"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["server", "service", "tokio"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+rustix = { version = "1", features = ["fs", "mount"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+tokio-util = { version = "0.7", features = ["io"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+
+[dev-dependencies]
+phala-computer = { path = ".", features = ["stand-ins"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"

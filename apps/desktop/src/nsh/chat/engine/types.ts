@@ -63,19 +63,46 @@ export interface Extent {
 
 export type Attachment = ImagePart | FilePart;
 
+/** A file that a model gives the user. */
+export interface GivenFile {
+  /** The blob of the chat with its bytes. Absent in a copy of the chat, which does not have them. */
+  blob?: string;
+  /** The model chose it. */
+  name: string;
+  size: number;
+}
+
+/** What came of a step. */
+export interface StepOutput {
+  /** The beginning of what the command wrote, or why the step was refused. */
+  text?: string;
+  /** The command's own word for how it went: 0 when all went well. */
+  exit?: number;
+  /** Why the command was ended before it was done: `time`, `memory`, `processes` or `output`. */
+  killed?: string;
+  /** All that the command wrote, in bytes, if `text` has less. */
+  length?: number;
+  file?: GivenFile;
+}
+
 /**
- * One call of a tool, from its first argument to its result. The states are
- * those of a tool part in the AI SDK (Vercel, Apache-2.0). Nothing makes or
- * shows one yet: the shape is fixed now so that saved chats need no change.
+ * A step on the user's computer that the model asked for. The states are those
+ * of a tool part in the AI SDK (Vercel, Apache-2.0). In the first one it is
+ * under way, or was when the run ended. Models and programs wrote what is in it.
  */
-type ToolPart = { type: "tool"; callId: string; name: string } & (
-  | { state: "input-streaming"; input?: unknown }
-  | { state: "input-available" | "approval-requested"; input: unknown }
-  | { state: "approval-responded"; input: unknown; approved: boolean }
-  | { state: "output-available"; input: unknown; output: unknown }
-  | { state: "output-error"; input?: unknown; error: string }
-  | { state: "output-denied"; input: unknown }
-);
+export interface ToolPart {
+  type: "tool";
+  callId: string;
+  /** `run_command`, `write_file`, `give_file`, or what else the model wrote. */
+  name: string;
+  state: "input-available" | "output-available" | "output-error";
+  input: Readonly<Record<string, unknown>>;
+  /** `input` has only the beginning. */
+  shortened?: boolean;
+  output?: StepOutput;
+  /** Why it failed: `ToolError` in services/chat/openapi.yaml. */
+  error?: string;
+}
 
 /** One piece of a message, in the order it was written. A later version may add kinds: they are kept as they are, and whoever reads parts skips them. */
 export type MessagePart = TextPart | ReasoningPart | SearchPart | ToolPart | Attachment;
@@ -250,6 +277,8 @@ export interface AssistantMessage extends MessageBase {
   /** The model's own word for any other end but the usual one, such as `content_filter`. */
   finishReason?: string;
   error?: { kind: ChatErrorKind; message: string };
+  /** What the last run changed on the user's computer is not saved, and why. */
+  unsavedFiles?: string;
   /** The service's suggestion for the chat's title. */
   title?: string;
   /** It came from a file, at least its beginning: whatever receipts it gets later do not prove it. */
@@ -279,6 +308,8 @@ export interface Conversation {
   archived?: boolean;
   /** The user turned web search on for this chat. */
   search?: boolean;
+  /** The user lets its models use the computer. They do not search the web then. */
+  computer?: boolean;
   /** How long each of its models thinks: one of `ChatModel.thinking.levels`, or empty for as usual. */
   thinking?: Readonly<Record<string, string>>;
   /** What its models were called when they answered: one that is taken out of the catalog has no name there any more. */
@@ -352,9 +383,17 @@ export interface ChatSettings {
   autoDeleteDays?: number;
 }
 
+/** What is saved of the user's computer between runs. */
+export interface SavedComputer {
+  /** Bytes of the last save, and when that was. Absent before the first. */
+  files?: { size: number; savedAt: number };
+}
+
 export interface ChatState {
   conversations: readonly Conversation[];
   projects: readonly Project[];
+  /** Absent until a run is to use it. */
+  computer?: SavedComputer;
   selectedId: string;
   /** The channel every message of this session is encrypted to. */
   channel: Channel;
@@ -413,6 +452,8 @@ export interface Turn {
   wish?: string;
   /** The model may search the web. */
   search?: boolean;
+  /** The model may use the user's computer, whose files are stored in the place of this chat. */
+  computer?: string;
   /** One of the model's `thinking.levels`. Absent, the model does as usual. */
   thinking?: string;
   /** Also give the conversation a short title. */
@@ -431,6 +472,14 @@ export type ReplyEvent =
   | { type: "search"; query: string; shortened?: boolean; usage?: Usage }
   /** That search is over. The model is called again. */
   | { type: "sources"; sources?: readonly Source[]; error?: SearchPart["error"] }
+  /** The current call of the model ended with a step for the computer. `usage` is that call's. */
+  | { type: "tool"; call_id: string; name: string; input: ToolPart["input"]; shortened?: boolean; usage?: Usage }
+  /** More of what the command writes. */
+  | { type: "tool_output"; text: string }
+  /** That step is over. The model is called again. */
+  | { type: "tool_result"; error?: string } & Omit<StepOutput, "text">
+  /** What changed on the computer in this run is not saved. */
+  | { type: "unsaved"; reason: string }
   /** The model finished: no text follows, and a stop changes nothing any more. */
   | { type: "finish"; truncated: boolean; reason?: string }
   | { type: "receipt"; receipt: Receipt }
@@ -472,6 +521,8 @@ export interface Transcript {
 export interface Features {
   /** `provider`: who gets the queries, by the name to show. */
   search?: { provider: string; perDay: number };
+  /** A computer that the user's models may use. `maxFileBytes`: of a file for it. */
+  computer?: { maxFiles: number; maxFileBytes: number };
   transcription?: { model: string; maxBytes: number; maxSeconds: number };
   /** Copies of chats for whoever has their link. `page`: the origin that shows them. */
   shares?: { page: string; maxBytes: number; maxDays: number };

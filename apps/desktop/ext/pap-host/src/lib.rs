@@ -107,6 +107,12 @@ impl PapHost {
         receive.await.map_err(|_| FAILED)?
     }
 
+    /// Saves a file where the user chooses. False when they cancel.
+    pub async fn save_file(name: String, content: Vec<u8>) -> Result<bool, String> {
+        let saved = save(SaveDialog::new().file_name(name), content).await;
+        saved.map_err(|error| shown(&error))
+    }
+
     /// Returns queued events for the desktop session as a JSON array.
     pub async fn drain_events(background: bool) -> Result<String, String> {
         BACKGROUND.store(background, std::sync::atomic::Ordering::Relaxed);
@@ -425,10 +431,6 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
                 return Ok(json!(notice.map(|notice| shown(&notice))));
             }
         }
-        "save_file" => {
-            let dialog = SaveDialog::new().file_name(field::<String>(&params, "name")?);
-            return Ok(json!(save(dialog, field(&params, "content")?).await?));
-        }
         "select_profile_backup" => {
             let dialog = OpenDialog::files()
                 .title(t!("app.files.importProfiles"))
@@ -485,7 +487,7 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
                         .title(title)
                         .file_name(file)
                         .filter(FileFilter::new("JSON", ["json"]));
-                    save(dialog, value.as_str().ok_or(FAILED)?.to_owned()).await?;
+                    save(dialog, value.as_str().ok_or(FAILED)?.into()).await?;
                 }
                 "stop_all_and_quit" => {
                     clipboard::release();
@@ -508,7 +510,7 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
     Ok(Value::Null)
 }
 /// Writes where the user chooses, and tells whether they did. NSH's `writeFile` stops at 8 MiB.
-async fn save(dialog: SaveDialog, content: String) -> Result<bool, Message> {
+async fn save(dialog: SaveDialog, content: Vec<u8>) -> Result<bool, Message> {
     let Some(path) = pick_save_path(dialog)
         .await
         .map_err(|_| "Cannot open save panel")?
@@ -518,7 +520,7 @@ async fn save(dialog: SaveDialog, content: String) -> Result<bool, Message> {
     runtime()?
         .spawn_blocking(move || {
             let mut output = std::fs::File::create(path)?;
-            output.write_all(content.as_bytes())?;
+            output.write_all(&content)?;
             output.sync_all()
         })
         .await

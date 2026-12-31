@@ -356,6 +356,13 @@ paths:
                     properties:
                       provider: {type: string, description: "Who gets the queries, by the name to show to the user, such as `Exa`."}
                       perDay: {type: integer, description: "Searches a person may make in a day, in UTC, with all their vaults."}
+                  computer:
+                    type: object
+                    description: A computer in a run (`RunStart.computer`).
+                    required: [maxFiles, maxFileBytes]
+                    properties:
+                      maxFiles: {type: integer, description: "Files that a run gives the user."}
+                      maxFileBytes: {type: integer, description: "Of one of them, and of one that the user attaches."}
                   transcription:
                     type: object
                     description: "`POST /v1/transcriptions`."
@@ -918,8 +925,40 @@ paths:
           with `search` is `invalidRequest`, and so is `search` when
           `GET /v1/features` has none.
 
+        **Computer.** With `computer` the service offers the model three tools,
+        `run_command`, `write_file` and `give_file`, on a machine that is the user's
+        alone. The model works there step by step, all in this run, and may not use it
+        at all.
+
+        - `chat_id` is a chat of its own, made with `PUT /v1/chats/{chat}` like a
+          project, whose `StoredComputer` names the saved files. `key` is its key. So a
+          run with a computer opens two things to the service: the chat, and the
+          computer's files. `notFound` or `binned` when that chat is.
+        - Before a step the service checks the machine's proof, and saves the reply with
+          the step in it. A step is never repeated: if the connection breaks, the model
+          learns that nobody knows how it went, and has to answer.
+        - The machine has no network. A command gets 120 seconds or what the model asks
+          for, 600 at most, and is ended when the run is stopped. At most 30 steps in a
+          run; then the model has to answer.
+        - `give_file` seals a file as a blob of the chat, with the chat's key: its raw
+          bytes, and not a `data:` URL as for images.
+        - What the user attaches, the client seals as blobs of `chat_id` with raw bytes,
+          and names in `uploads` of the `StoredComputer`. The first step puts them into
+          `/workspace/uploads`. If another file has that name there, it stays: the upload
+          gets a free name, as `a (2).csv`, and the model is told. So does the folder,
+          if the model has made something else of it. The next save removes
+          them here and there, as the saved files have them. Until then they stay, also
+          after a run that used no computer.
+        - After the last step the files are saved, which can take up to a minute
+          before `end`. If that fails, `unsaved` says why, and the last save stays.
+        - One run has the computer at a time. In another the step fails with `busy`.
+        - `invalidRequest` with `search`, for a `compaction`, without `store`, with the
+          same chat twice, or when `GET /v1/features` has no `computer`.
+        - Models that take tools have `tools` in `supported_features`, as for search.
+          The client offers the computer only for them.
+
         **Thinking.** `reasoning` says how long the model thinks, for this run: every
-        call it makes for the reply has it, also after a search, and the call for a
+        call it makes for the reply has it, also after a search or a step, and the call for a
         title does not. `GET /v1/models` says what a model offers.
 
         - With a list `reasoning.supported_efforts`, `effort` is one of its values.
@@ -1222,6 +1261,14 @@ components:
           items: {type: object, required: [role], properties: {role: {type: string}}}
         title: {type: boolean, default: false, description: Also write a title into the reply record.}
         search: {type: boolean, default: false, description: "The model may search the web in this run. Only ever set because the user turned it on, for this message or this chat (`StoredSummary.search`)."}
+        computer:
+          type: object
+          description: The model may use the user's computer in this run. Only ever set because the user turned it on.
+          required: [chat_id, key]
+          additionalProperties: false
+          properties:
+            chat_id: {$ref: "#/components/schemas/Id", description: The chat that holds the computer's files (`StoredComputer`).}
+            key: {$ref: "#/components/schemas/Bytes", description: "Its 32-byte chat key. Held in memory until the files are saved."}
         reasoning:
           description: "How long the model thinks, by the user's choice. Absent: the model's default. Only sent if `GET /v1/features` has `reasoning`."
           oneOf:
@@ -1298,10 +1345,10 @@ components:
         event: {$ref: "#/components/schemas/ReplyEvent"}
     ReplyEvent:
       description: |
-        Clients skip kinds they do not know, such as later tool events.
+        Clients skip kinds they do not know.
 
         **Calls of the model.** `responses` of the reply has one entry for each call. A
-        run begins with one, the current call, and each `sources` adds the next. A
+        run begins with one, the current call, and each `sources` and `tool_result` adds the next. A
         `receipt` and a `usage` always belong to the current call, so a client that
         applies the events in order has the same `responses` as the stored reply, and
         sees which call has no receipt.
@@ -1336,6 +1383,34 @@ components:
             type: {const: sources}
             sources: {type: array, items: {$ref: "#/components/schemas/Source"}}
             error: {type: string, enum: [limit, empty, unreachable]}
+        - type: object
+          description: The current call of the model ended with a step for the computer. Starts a `tool` part in the state `input-available`.
+          required: [type, call_id, name, input]
+          properties:
+            type: {const: tool}
+            call_id: {type: string, maxLength: 256}
+            name: {type: string, maxLength: 64}
+            input: {type: object}
+            shortened: {type: boolean}
+            usage: {$ref: "#/components/schemas/Usage", description: Of that call. Absent when the model did not say.}
+        - type: object
+          description: "Appends to `output.text` of the last part, which is a `tool`. It comes while the step goes on, at most every 100 ms and in pieces that are no larger on the line than silence."
+          required: [type, text]
+          properties: {type: {const: tool_output}, text: {type: string}}
+        - type: object
+          description: "The step is over. Completes the last part, which is a `tool`: `error` and the state `output-error` if there is one, else `output-available`; the other members go into its `output`, which is there from then on. The model is called again: the next call begins here."
+          required: [type]
+          properties:
+            type: {const: tool_result}
+            exit: {type: integer}
+            killed: {$ref: "#/components/schemas/Killed"}
+            length: {type: integer}
+            file: {$ref: "#/components/schemas/GivenFile"}
+            error: {$ref: "#/components/schemas/ToolError"}
+        - type: object
+          description: "What changed on the computer in this run is not saved, and why. Sets `unsavedFiles` of the reply. `tooLarge`: all files together take more than 64 MiB, compressed."
+          required: [type, reason]
+          properties: {type: {const: unsaved}, reason: {$ref: "#/components/schemas/ErrorKind"}}
         - type: object
           description: The model finished. No text follows, and a cancel changes nothing any more.
           required: [type, truncated]
@@ -1383,12 +1458,13 @@ components:
         | --- | --- | --- |
         | a chat | the same id | `StoredSummary` |
         | a project | the same id | `StoredProject` |
+        | a computer | the same id | `StoredComputer` |
         | a chat | any other | `StoredUserMessage`, `StoredReply` or `StoredCompaction`, by `role`; `ErasedMessage` if `erased`; `value.id` is the record id |
         | the vault id | the vault id | `StoredSettings` |
 
-        To the service a project is a chat: it is made, sealed, binned and deleted by
-        the same calls and counts as one, and the service cannot tell them apart. So a
-        client that deletes all chats, or sets dates, passes the projects over itself.
+        To the storage a project or a computer is a chat: it is made, sealed, binned and
+        deleted by the same calls and counts as one, and the database cannot tell them
+        apart. So a client that deletes all chats, or sets dates, passes them over itself.
 
         Members and parts are only ever added. Whoever rewrites a record keeps every
         member and part it does not know, unchanged and in its place, unless it erases
@@ -1407,6 +1483,7 @@ components:
             - {$ref: "#/components/schemas/ErasedMessage"}
             - {$ref: "#/components/schemas/StoredSummary"}
             - {$ref: "#/components/schemas/StoredProject"}
+            - {$ref: "#/components/schemas/StoredComputer"}
             - {$ref: "#/components/schemas/StoredSettings"}
     StoredUserMessage:
       type: object
@@ -1433,12 +1510,13 @@ components:
           description: The service writes `streaming` until the model finished. If the run is `interrupted`, only the run says so, and a client may write it.
         truncated: {type: boolean, description: The model reached its output limit. Absent when false.}
         finishReason: {type: string, description: The `reason` of the `finish` event.}
+        unsavedFiles: {$ref: "#/components/schemas/ErrorKind", description: "The `reason` of the `unsaved` event, of the last run. Absent when nothing was lost."}
         error: {$ref: "#/components/schemas/ReplyError"}
         parts: {type: array, items: {$ref: "#/components/schemas/Part"}}
         title: {type: string, description: A suggestion for the chat. The summary's own title wins when `renamed`.}
         responses:
           type: array
-          description: One per call of the model for this reply, oldest first. A run with searches has several, with the same `runId`. A call whose receipt is missing has its entry too, without `receipt`. The reply is proven only if each has a valid receipt.
+          description: One per call of the model for this reply, oldest first. A run with searches or steps has several, with the same `runId`. A call whose receipt is missing has its entry too, without `receipt`. The reply is proven only if each has a valid receipt.
           items: {$ref: "#/components/schemas/ModelResponse"}
         verification:
           type: object
@@ -1574,6 +1652,38 @@ components:
               textSize: {type: integer}
               extent: {$ref: "#/components/schemas/Extent"}
         createdAt: {type: integer}
+    StoredComputer:
+      description: >-
+        The files of the user's computer, between runs. It has no messages. The client
+        writes it first, with `kind` alone, and after that only to change `uploads`: it
+        keeps every other member as it is, and reads again when the revision is taken.
+        `files` and `pending` belong to the runs with `RunStart.computer`. A client that
+        lists chats leaves out every entry whose `kind` it does not know.
+      type: object
+      required: [kind]
+      properties:
+        kind: {const: computer}
+        uploads:
+          type: array
+          description: What the user attached and no save has yet.
+          items:
+            type: object
+            required: [blob, name]
+            properties:
+              blob: {$ref: "#/components/schemas/Id", description: "A blob of this chat, stored before it is named here."}
+              name: {type: string, minLength: 1, maxLength: 255, description: "At most 255 bytes, without `/` and control characters. Not `.` or `..`. A file with another name is not used."}
+        files:
+          type: object
+          description: "The last save: a `tar.gz` of `/workspace`, cut into blobs of this chat."
+          required: [pieces, size, savedAt]
+          properties:
+            pieces: {type: array, maxItems: 8, items: {$ref: "#/components/schemas/Id"}, description: In order.}
+            size: {type: integer, description: Of the archive.}
+            savedAt: {type: integer}
+        pending:
+          type: array
+          items: {$ref: "#/components/schemas/Id"}
+          description: Blobs of a save that is under way or broke off. The next one removes them.
     StoredSettings:
       type: object
       properties:
@@ -1618,7 +1728,7 @@ components:
         title: {type: string, maxLength: 300}
         published: {type: string, format: date-time}
     Part:
-      description: One piece of a message, in the order it was written. Replies have `text`, `reasoning` and `search`.
+      description: One piece of a message, in the order it was written. Replies have `text`, `reasoning`, `search` and `tool`.
       anyOf:
         - type: object
           required: [type, text]
@@ -1648,6 +1758,32 @@ components:
               description: "`limit`: the person's searches for today are used up. `empty`: nothing was left of the query. `unreachable`: no usable answer from the provider. In the first two cases nothing left."
               enum: [limit, empty, unreachable]
         - type: object
+          description: |
+            A step on the user's computer. In the state `input-available` it was still
+            under way when the run ended, and nobody knows whether it was carried out.
+
+            Input and output were written by a model and by programs. A client shows
+            them as text, and never loads or opens anything they name.
+
+            Later requests carry the text of the reply, not the steps.
+          required: [type, callId, name, state, input]
+          properties:
+            type: {const: tool}
+            callId: {type: string}
+            name: {type: string, description: "`run_command`, `write_file`, `give_file`, or what else the model wrote."}
+            state: {type: string, enum: [input-available, output-available, output-error]}
+            input: {type: object, description: "`command` and `timeout_seconds`; `path` and `content`; `path`. Empty for a call that was not understood."}
+            shortened: {type: boolean, description: Input has only the beginning, 4 KiB as JSON. Absent when false.}
+            output:
+              type: object
+              properties:
+                text: {type: string, description: "The beginning of what the command wrote, 4 KiB as JSON, or the reason of `refused`."}
+                exit: {type: integer}
+                killed: {$ref: "#/components/schemas/Killed"}
+                length: {type: integer, description: "All that the command wrote, in bytes, if `text` has less."}
+                file: {$ref: "#/components/schemas/GivenFile"}
+            error: {$ref: "#/components/schemas/ToolError"}
+        - type: object
           description: "The sealed blob `id` of this chat holds the image as a `data:` URL in UTF-8. `dataUrl` is empty here."
           required: [type, id, name, dataUrl]
           properties: {type: {const: image}, id: {$ref: "#/components/schemas/Id"}, name: {type: string}, dataUrl: {const: ""}}
@@ -1666,6 +1802,34 @@ components:
           description: A kind this version does not know. It is kept as it is and not shown.
           required: [type]
           properties: {type: {type: string}}
+    Killed:
+      type: string
+      enum: [time, memory, processes, output]
+      description: Why a command was ended before it was done. Its files stay. `output` - it wrote more than 10 MiB.
+    GivenFile:
+      type: object
+      description: A file for the user. The chat's blob `blob` holds its bytes. The name was chosen by the model.
+      required: [blob, name, size]
+      properties:
+        blob: {$ref: "#/components/schemas/Id"}
+        name: {type: string}
+        size: {type: integer}
+    ToolError:
+      type: string
+      description: |
+        Why a step failed. Clients treat one they do not know as `unavailable`.
+
+        - `invalid`: the call was not understood. `refused`: the computer could not do
+          it, such as a file that is not there; the output says why. `tooLarge`: the
+          file is over 10 MiB. `storageFull`: the vault has no room for the file.
+          `limit`: the run has given all files it may. The model may go on.
+        - `busy`: another run has the computer. `noneFree`: no computer is free.
+          `files`: the saved files cannot be read, so the computer was not used.
+          `deleted`: the user has deleted it. `unavailable`: the service had a problem.
+          Nothing was done, and the model has to answer.
+        - `lost`: the connection broke. Nobody knows whether the step was carried out.
+          The model has to answer.
+      enum: [invalid, refused, tooLarge, storageFull, limit, busy, noneFree, files, deleted, unavailable, lost]
     ErrorKind:
       type: string
       description: Clients treat a kind they do not know as `service`.

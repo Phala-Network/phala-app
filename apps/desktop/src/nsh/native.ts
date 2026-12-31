@@ -88,7 +88,7 @@ export async function createBackend(): Promise<Backend> {
     selectProfileBackup: () => invoke("select_profile_backup"),
     saveProfileExport: () => invoke("export_profiles"),
     saveDiagnosticsExport: () => invoke("export_diagnostics"),
-    saveFile: (name, content) => invoke("save_file", { name, content }),
+    saveFile: (name, content) => PapHost.saveFile(name, typeof content === "string" ? new TextEncoder().encode(content) : content),
     readPdf: (file, room) => PapHost.readPdf(file, room),
     shrinkPicture: (file, side) => PapHost.shrinkPicture(file, side),
     chatSignIn: {

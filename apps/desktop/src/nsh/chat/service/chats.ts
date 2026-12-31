@@ -580,6 +580,27 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     return [...changed.filter(({ head }) => head), ...gone.map((chat) => ({ chat, head: undefined }))];
   };
 
+  /** A blob as it is stored, or nothing. */
+  const fetchBlob = async (chat: string, id: string): Promise<Bytes | undefined> => {
+    try {
+      return await readAll((await service.open({ method: "GET", path: `/v1/chats/${chat}/blobs/${id}`, binary: true })).body);
+    } catch (error) {
+      if (refusedWith(error, "notFound")) return undefined;
+      throw error;
+    }
+  };
+  /** Returns what is stored, unless an earlier try arrived. Its nonce was another one. */
+  const storeBlob = async (chat: string, id: string, content: Bytes): Promise<Uint8Array | undefined> => {
+    const sealed = await cipher.sealBlob(await keyFor(chat), { vault, chat, blob: id }, content);
+    try {
+      await send({ method: "PUT", path: `/v1/chats/${chat}/blobs/${id}`, body: sealed });
+      return sealed;
+    } catch (error) {
+      if (refusedWith(error, "conflict")) return undefined;
+      throw error;
+    }
+  };
+
   return {
     async heads(here) {
       if (!here) await syncIfPossible();
@@ -699,26 +720,23 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       // One that is damaged here is read again.
       const whole = here === null ? undefined : await (async () => openBlob(fromBase64(here)))().catch(() => undefined);
       if (whole !== undefined) return whole;
-      let sealed: Bytes;
-      try {
-        sealed = await readAll((await service.open({ method: "GET", path: `/v1/chats/${chat}/blobs/${id}`, binary: true })).body);
-      } catch (error) {
-        if (refusedWith(error, "notFound")) return undefined;
-        throw error;
-      }
+      const sealed = await fetchBlob(chat, id);
+      if (!sealed) return undefined;
       await copy.setItem(blobAt(chat, id), toBase64(sealed));
       return openBlob(sealed);
     },
     async writeBlob(chat, id, data) {
-      const sealed = await cipher.sealBlob(await keyFor(chat), { vault, chat, blob: id }, utf8(data));
-      try {
-        await send({ method: "PUT", path: `/v1/chats/${chat}/blobs/${id}`, body: sealed });
-      } catch (error) {
-        // An earlier try arrived. Its nonce was another one, so this copy is not what is stored.
-        if (refusedWith(error, "conflict")) return;
-        throw error;
-      }
-      await copy.setItem(blobAt(chat, id), toBase64(sealed));
+      const sealed = await storeBlob(chat, id, utf8(data));
+      if (sealed) await copy.setItem(blobAt(chat, id), toBase64(sealed));
+    },
+    async readFile(chat, id) {
+      const [key, sealed] = [await knownKey(chat), await fetchBlob(chat, id)];
+      return key && sealed && new Uint8Array(await cipher.openBlob(key, { vault, chat, blob: id }, sealed));
+    },
+    async writeFile(chat, id, data) {
+      // It never makes the chat again that another device, or the user meanwhile, deleted.
+      if (!await knownKey(chat)) throw new ChatError("notFound", "The chat is gone.");
+      await storeBlob(chat, id, data);
     },
     async removeBlob(chat, id) {
       await send({ method: "DELETE", path: `/v1/chats/${chat}/blobs/${id}` });

@@ -2,13 +2,14 @@
 import { isUsable, nextToCover, shortened } from "./compaction";
 import { uuidv7 } from "./ids";
 import { askMemory, memoryText, ownWords, withAnswer } from "./memory";
-import type { Records } from "./records";
+import type { Records, Upload } from "./records";
 import { beginRun } from "./reply";
 import type { Start } from "./runs";
 import type { Chats } from "./state";
 import { mergeItems } from "./stored";
-import { activePath, append, textOf, versionsOf } from "./tree";
-import type { AssistantMessage, ChatSettings, ChatTransport, Conversation, FilePart, Memory, Turn } from "./types";
+import { activePath, append, attachmentsOf, textOf, versionsOf } from "./tree";
+import { type Bytes, fromBase64, utf8 } from "../service/bytes";
+import type { AssistantMessage, Attachment, ChatSettings, ChatTransport, Conversation, FilePart, Memory, Message, Turn } from "./types";
 
 export interface AskingOptions {
   transport: ChatTransport;
@@ -16,6 +17,10 @@ export interface AskingOptions {
   contextLength?: (model: string) => number | undefined;
   /** Whether this model can search the web now. Without it none can. */
   searches?: (model: string) => boolean;
+  /** The same for the user's computer. */
+  usesComputer?: (model: string) => boolean;
+  /** A document as the user attached it, if it is still at hand. */
+  originalOf?: (attachment: string) => Bytes | undefined;
   /** How long the user wants this model to think in this chat, empty for as usual. Without it, or without an answer, that cannot be chosen. */
   thinking?: (model: string, conversation: Conversation) => string | undefined;
   /** What a model is called, while the catalog has it. */
@@ -27,6 +32,30 @@ export interface AskingOptions {
   answered: <T>(task: Promise<T>) => Promise<T>;
   follow: (id: string, replyId: string, begin: Start) => Promise<void>;
   reconnect: () => void;
+}
+
+/** Names of 255 bytes at most, each a single step of a path that reads as it is, and no two alike. */
+export function uploadNames(names: readonly string[]): string[] {
+  const taken = new Set<string>();
+  return names.map((name) => {
+    const clean = name.replace(/[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069/\\]/gu, "_").trim().replace(/^\.+$/, "") || "file";
+    const [, stem, ending] = /^(.+?)(\.[^.]{1,16})?$/s.exec(clean)!;
+    for (let number = 1; ; number++) {
+      const end = `${number > 1 ? ` (${number})` : ""}${ending ?? ""}`;
+      let start = [...stem!];
+      while (utf8(start.join("") + end).length > 255) start = start.slice(0, -1);
+      const unique = start.join("") + end;
+      if (taken.has(unique)) continue;
+      taken.add(unique);
+      return unique;
+    }
+  });
+}
+
+/** What the user attached since a model last used the computer: one with saved files has everything from before. */
+function newAttachments(messages: readonly Message[], saved: boolean): Attachment[] {
+  const last = !saved ? -1 : messages.findLastIndex((message) => message.role === "assistant" && message.parts.some(({ type }) => type === "tool"));
+  return messages.slice(last + 1).flatMap((message) => message.role === "user" ? attachmentsOf(message) : []);
 }
 
 /** A reply to write again: the messages down to it, and what should be different. */
@@ -52,6 +81,20 @@ export function createAsking(options: AskingOptions) {
       text.catch(() => texts.delete(file.id));
       return { ...file, type: "file" as const, text: await text };
     })) : undefined;
+  };
+  /** The computer gets files as they were. Of a document that is not at hand any more, it gets the text. */
+  const prepareComputer = async (conversation: Conversation | undefined, before: AssistantMessage) => {
+    const path = conversation ? activePath(conversation) : [];
+    const files = newAttachments(path.slice(0, path.findIndex(({ id }) => id === before.id)), Boolean(records.computer()?.files)).map((part): Upload => {
+      if (part.type === "image") return { id: part.id, name: part.name, content: () => fromBase64(part.dataUrl.slice(part.dataUrl.indexOf(",") + 1)) };
+      const original = options.originalOf?.(part.id);
+      const whole = original ?? utf8(part.text);
+      return { id: part.id, name: original || whole.length === part.size ? part.name : `${part.name}.txt`, content: () => whole };
+    });
+    const names = uploadNames(files.map(({ name }) => name));
+    const id = await records.prepareComputer(files.map((file, index) => ({ ...file, name: names[index]! })));
+    publish({ ...state(), computer: records.computer() });
+    return id;
   };
   const instructionsFor = (conversation: Conversation) =>
     [state().settings.instructions, projectOf(conversation)?.instructions, state().settings.remember && !conversation.temporary && memoryText(state().settings.memories ?? [])].filter(Boolean).join("\n\n") || undefined;
@@ -102,10 +145,11 @@ export function createAsking(options: AskingOptions) {
     const path = activePath(conversation);
     const { temporary } = conversation;
     const { messages, compaction } = shortened(conversation, resume ? path : again?.messages ?? path.slice(0, -1));
-    void follow(id, before.id, { before, turn: {
+    const computer = Boolean(conversation.computer && !temporary && options.usesComputer?.(before.model));
+    void follow(id, before.id, { before, computer, turn: {
       id: begun.run.id, model: before.model, resume, instructions: instructionsFor(conversation),
       messages, summary: compaction && textOf(compaction), wish: again?.wish,
-      search: (conversation.search && options.searches?.(before.model)) || undefined,
+      search: (!computer && conversation.search && options.searches?.(before.model)) || undefined,
       thinking: options.thinking?.(before.model, conversation) || undefined,
       title: (conversation.messages.length === 2 && !conversation.renamed && !temporary) || undefined,
     } });
@@ -169,5 +213,5 @@ export function createAsking(options: AskingOptions) {
     return open();
   };
 
-  return { wishes, filesFor, setMemory, remember, makeRoom, goOn, answer, run, free };
+  return { wishes, filesFor, prepareComputer, setMemory, remember, makeRoom, goOn, answer, run, free };
 }

@@ -4,7 +4,7 @@ import { createChatEngine, type ChatEngine } from "./engine/engine";
 import type { ChatStorage, KeyValues } from "./engine/storage";
 import { activePath } from "./engine/tree";
 import type { PhoneUser } from "./AppLock";
-import type { ShrinkPicture, TakePhoto } from "./attachments";
+import { originalOf, type ShrinkPicture, type TakePhoto } from "./attachments";
 import { noticeReply, noticesOn } from "./reply-notice";
 import type { ReadPdf } from "./documents/document";
 import type { AskWindow } from "./AskWindow";
@@ -103,6 +103,8 @@ export function createChatStore(options: ChatStoreOptions) {
     contextLength: (model) => untracked(() => models().find(({ id }) => id === model)?.contextLength),
     onChange: (state) => publish(state),
     searches: (model) => untracked(() => searches(model)),
+    usesComputer: (model) => untracked(() => usesComputer(model)),
+    originalOf,
     nameOf: (model) => untracked(() => models().find(({ id }) => id === model)?.name),
     thinking: (model, chat) => untracked(() => thinking.wanted(chat, model)),
     onStored: (messageId) => unsent.noteStored(messageId),
@@ -215,7 +217,10 @@ export function createChatStore(options: ChatStoreOptions) {
   const conversationOf = (id: string) => state().conversations.find((conversation) => conversation.id === id);
   const open = () => online() && state().channel.state === "verified";
   /** Whether this model can search the web, and the service does it. */
-  const searches = (id: string) => Boolean(features()?.search && models().find((listed) => listed.id === id)?.takesTools);
+  const takesTools = (id: string) => Boolean(models().find((listed) => listed.id === id)?.takesTools);
+  const searches = (id: string) => Boolean(features()?.search) && takesTools(id);
+  /** The same for the user's computer. */
+  const usesComputer = (id: string) => Boolean(features()?.computer) && takesTools(id);
 
   const thinking = createThinking({ models, offered: () => features() && Boolean(features()!.reasoning), ask: askFeatures, device: options.device });
 
@@ -344,7 +349,7 @@ export function createChatStore(options: ChatStoreOptions) {
       importing.set(undefined);
       return result;
     },
-    unsent, dictations, aloud, features: () => features() ?? {}, searches, links,
+    unsent, dictations, aloud, features: () => features() ?? {}, searches, usesComputer, computer: () => state().computer, links,
     /** Sends the draft of a chat, or puts it in the queue while a reply is written there or the connection is being proven. While its files are being read it waits for them. Returns which, or nothing when it cannot go now. */
     sendDraft, proving,
     /** Asks beside the open chat: in `chat`, or a new one. Returns that chat's id, or nothing when it cannot be sent now. */

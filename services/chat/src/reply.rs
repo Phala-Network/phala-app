@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 use zeroize::Zeroize;
@@ -18,9 +18,9 @@ const RECORD_VERSION: u64 = 1;
 const TEXT_LIMIT: usize = 512 * 1024;
 /// Less room than this is not worth a model call.
 const LEAST_ROOM: usize = 64 * 1024;
-/// What a search needs before the next call can write: its query, its sources and
-/// the receipt of the call that asked for it.
-const SEARCH_ROOM: usize = 128 * 1024;
+/// What a step needs before the next call can write: what the model asked for, what
+/// came of it, and the receipt of the call that asked.
+const STEP_ROOM: usize = 128 * 1024;
 /// Kept free in the record for the last receipts, the title and how the run ended.
 const END_ROOM: usize = 160 * 1024;
 /// More than any part's members besides its text.
@@ -29,8 +29,8 @@ const PART_COST: usize = 64;
 /// here (`preserve_order`, which `aci-protocol` turns on): they begin with room
 /// for four, and double.
 pub const ENTRY: usize = size_of::<String>() + size_of::<Value>() + 16;
-/// Earlier events are forgotten: a snapshot stands for them. Nothing but text
-/// and reasoning is ever that old.
+/// Earlier events are forgotten: a snapshot stands for them. How the reply ended and
+/// its title are never that old.
 const EVENTS_KEPT: usize = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -85,6 +85,68 @@ pub enum SearchError {
     Unreachable,
 }
 
+/// Why the service ended a command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Killed {
+    Time,
+    Memory,
+    Processes,
+    /// It wrote too much.
+    Output,
+}
+
+/// Why a step on the computer failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolError {
+    /// The model's call was not understood.
+    Invalid,
+    /// The computer could not do it, and says why in the output.
+    Refused,
+    TooLarge,
+    /// The vault has no room for the file.
+    StorageFull,
+    /// The run has given all files it may.
+    Limit,
+    /// Another run has the computer.
+    Busy,
+    /// No computer is free.
+    NoneFree,
+    /// The computer's saved files cannot be read, so it was not used.
+    Files,
+    /// The computer was deleted.
+    Deleted,
+    /// Nothing was done, because the service had a problem.
+    Unavailable,
+    /// The connection broke. Nobody knows whether the step was carried out.
+    Lost,
+}
+
+/// A file from the computer, sealed as a blob of the chat.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct GivenFile {
+    pub blob: Uuid,
+    pub name: String,
+    pub size: usize,
+}
+
+/// How a step on the computer went.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ToolResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub killed: Option<Killed>,
+    /// All that a command wrote, in bytes, if the reply has less of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub length: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<GivenFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<ToolError>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
@@ -110,6 +172,30 @@ pub enum Event {
     Sources {
         #[serde(flatten)]
         found: Found,
+    },
+    /// The model asked for this step on the computer, and its call is over.
+    Tool {
+        call_id: String,
+        name: String,
+        input: Value,
+        /// The reply has less than the whole input.
+        #[serde(skip_serializing_if = "is_false")]
+        shortened: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        usage: Option<Usage>,
+    },
+    /// Some of what the step writes.
+    ToolOutput {
+        text: String,
+    },
+    /// The step is over, and the next call begins.
+    ToolResult {
+        #[serde(flatten)]
+        result: ToolResult,
+    },
+    /// What changed on the computer in this run could not be saved.
+    Unsaved {
+        reason: ErrorKind,
     },
     Finish {
         truncated: bool,
@@ -296,8 +382,8 @@ impl ReplyLog {
         Ok(content)
     }
 
-    pub fn has_search_room(&self) -> bool {
-        self.room >= SEARCH_ROOM
+    pub fn has_step_room(&self) -> bool {
+        self.room >= STEP_ROOM
     }
 
     /// How many sources the reply has so far. Their numbers count on.
@@ -308,20 +394,10 @@ impl ReplyLog {
 
     /// The beginning of a text that has room, and whether that is all of it.
     pub fn fit(&self, mut text: String) -> (String, bool) {
-        let mut room = self.room.saturating_sub(PART_COST);
-        let end =
-            text.char_indices()
-                .find_map(|(at, char)| match room.checked_sub(escaped_len(char)) {
-                    Some(left) => {
-                        room = left;
-                        None
-                    }
-                    None => Some(at),
-                });
-        if let Some(end) = end {
-            text.truncate(end);
-        }
-        (text, end.is_none())
+        let end = fitting(&text, self.room.saturating_sub(PART_COST));
+        let whole = end == text.len();
+        text.truncate(end);
+        (text, whole)
     }
 
     pub fn push(&mut self, at: i64, event: Event) {
@@ -355,6 +431,37 @@ impl ReplyLog {
                 self.begin_call();
                 true
             }
+            Event::Tool {
+                call_id,
+                name,
+                input,
+                shortened,
+                ..
+            } => {
+                let mut part = json!({
+                    "type": "tool",
+                    "callId": call_id,
+                    "name": name,
+                    "state": "input-available",
+                    "input": input,
+                });
+                if *shortened {
+                    part["shortened"] = true.into();
+                }
+                self.take_room(&part);
+                self.weight += weigh(&part);
+                self.parts.push(part);
+                true
+            }
+            Event::ToolOutput { text } => {
+                self.add_output(text);
+                true
+            }
+            Event::ToolResult { result } => {
+                self.complete_tool(result);
+                self.begin_call();
+                true
+            }
             Event::Receipt { receipt } => {
                 self.set_response("receipt", receipt.clone());
                 false
@@ -375,8 +482,7 @@ impl ReplyLog {
     }
 
     fn append(&mut self, kind: &str, text: &str, ms: Option<i64>) {
-        let cost: usize = text.chars().map(escaped_len).sum();
-        self.room = self.room.saturating_sub(cost);
+        self.room = self.room.saturating_sub(escaped_length(text));
         if let Some(Value::Object(part)) = self.parts.last_mut()
             && part.get("type").is_some_and(|last| last == kind)
             && let Some(Value::String(last)) = part.get_mut("text")
@@ -411,6 +517,46 @@ impl ReplyLog {
         }
     }
 
+    fn add_output(&mut self, text: &str) {
+        self.room = self.room.saturating_sub(escaped_length(text));
+        self.change_tool(|part| match part["output"]["text"].as_str() {
+            Some(before) => part["output"]["text"] = [before, text].concat().into(),
+            None => part["output"] = json!({ "text": text }),
+        });
+    }
+
+    fn complete_tool(&mut self, result: &ToolResult) {
+        let Value::Object(mut members) = json!(result) else {
+            unreachable!("a struct is an object");
+        };
+        self.room = self.room.saturating_sub(room_of(&json!(members)));
+        let error = members.remove("error");
+        self.change_tool(|part| {
+            if !part["output"].is_object() {
+                part["output"] = json!({});
+            }
+            for (member, value) in members {
+                part["output"][member] = value;
+            }
+            part["state"] = match error {
+                Some(error) => {
+                    part["error"] = error;
+                    "output-error".into()
+                }
+                None => "output-available".into(),
+            };
+        });
+    }
+
+    /// Changes the last part, which is of a tool.
+    fn change_tool(&mut self, change: impl FnOnce(&mut Value)) {
+        if let Some(part) = self.parts.last_mut() {
+            let before = weigh(part);
+            change(part);
+            self.weight = self.weight + weigh(part) - before;
+        }
+    }
+
     /// What the call under way has used so far.
     pub fn set_usage(&mut self, usage: Usage) {
         self.set_response("usage", json!(usage));
@@ -434,6 +580,17 @@ impl ReplyLog {
                         Event::Finish { reason, .. } => reason.as_ref().map_or(0, String::len),
                         Event::Search { query, .. } => query.len(),
                         Event::Sources { found } => weigh(&json!(found)),
+                        Event::Tool {
+                            call_id,
+                            name,
+                            input,
+                            ..
+                        } => call_id.len() + name.len() + weigh(input),
+                        Event::ToolOutput { text } => text.len(),
+                        Event::ToolResult { result } => {
+                            result.file.as_ref().map_or(0, |file| file.name.len())
+                        }
+                        Event::Unsaved { .. } => 0,
                         // Never kept.
                         Event::Snapshot { .. } | Event::End { .. } => 0,
                     }
@@ -465,13 +622,7 @@ impl ReplyLog {
     /// The chat was deleted: nothing of it is left here, or comes back.
     pub fn wipe(&mut self) {
         self.gone = true;
-        for part in &mut self.parts {
-            for member in ["text", "query"] {
-                if let Some(Value::String(text)) = part.get_mut(member) {
-                    text.zeroize();
-                }
-            }
-        }
+        self.parts.iter_mut().for_each(wipe_value);
         for event in &mut self.events {
             wipe_event(&mut event.event);
         }
@@ -540,7 +691,13 @@ impl ReplyLog {
 
     fn record_after(&self, end: Option<(i64, EndState, Option<&ReplyError>)>) -> Vec<u8> {
         let mut value = self.value.clone();
-        for outdated in ["truncated", "finishReason", "error", "verification"] {
+        for outdated in [
+            "truncated",
+            "finishReason",
+            "error",
+            "verification",
+            "unsavedFiles",
+        ] {
             value.remove(outdated);
         }
         let mut finished = false;
@@ -557,6 +714,9 @@ impl ReplyLog {
                 }
                 Event::Title { title } => {
                     value.insert("title".into(), title.as_str().into());
+                }
+                Event::Unsaved { reason } => {
+                    value.insert("unsavedFiles".into(), json!(reason));
                 }
                 _ => {}
             }
@@ -607,11 +767,47 @@ fn room_of(value: &Value) -> usize {
 }
 
 fn wipe_event(event: &mut Event) {
-    if let Event::Text { text } | Event::Reasoning { text } | Event::Search { query: text, .. } =
-        event
-    {
-        text.zeroize();
+    match event {
+        Event::Text { text }
+        | Event::Reasoning { text }
+        | Event::Search { query: text, .. }
+        | Event::ToolOutput { text } => text.zeroize(),
+        Event::Tool { input, .. } => wipe_value(input),
+        Event::ToolResult {
+            result: ToolResult {
+                file: Some(file), ..
+            },
+        } => file.name.zeroize(),
+        _ => {}
     }
+}
+
+/// Wipes every text in a value. The caller has limited its depth.
+fn wipe_value(value: &mut Value) {
+    match value {
+        Value::String(text) => text.zeroize(),
+        Value::Array(items) => items.iter_mut().for_each(wipe_value),
+        Value::Object(members) => members.values_mut().for_each(wipe_value),
+        _ => {}
+    }
+}
+
+/// How much of a text fits in so many bytes of a JSON string.
+pub fn fitting(text: &str, mut room: usize) -> usize {
+    let mut chars = text.char_indices();
+    let end = chars.find_map(|(at, char)| match room.checked_sub(escaped_len(char)) {
+        Some(left) => {
+            room = left;
+            None
+        }
+        None => Some(at),
+    });
+    end.unwrap_or(text.len())
+}
+
+/// How many bytes a text takes in a JSON string.
+pub fn escaped_length(text: &str) -> usize {
+    text.chars().map(escaped_len).sum()
 }
 
 /// How many bytes a character takes in a JSON string.
@@ -694,6 +890,34 @@ mod tests {
                     None => Found::Error(SearchError::Unreachable),
                 },
             },
+            "tool" => Event::Tool {
+                call_id: text("call_id"),
+                name: text("name"),
+                input: value["input"].clone(),
+                shortened: value["shortened"] == true,
+                usage: usage(value),
+            },
+            "tool_output" => Event::ToolOutput { text: text("text") },
+            "tool_result" => Event::ToolResult {
+                result: ToolResult {
+                    exit: value["exit"].as_i64().map(|code| code as i32),
+                    killed: serde_json::from_value(value["killed"].clone()).ok(),
+                    length: value["length"].as_u64().map(|length| length as usize),
+                    file: value["file"].is_object().then(|| GivenFile {
+                        blob: value["file"]["blob"].as_str().unwrap().parse().unwrap(),
+                        name: value["file"]["name"].as_str().unwrap().into(),
+                        size: value["file"]["size"].as_u64().unwrap() as usize,
+                    }),
+                    error: value["error"].as_str().map(|error| match error {
+                        "refused" => ToolError::Refused,
+                        "lost" => ToolError::Lost,
+                        other => panic!("no fixture has the error {other}"),
+                    }),
+                },
+            },
+            "unsaved" => Event::Unsaved {
+                reason: ErrorKind::from_name(text("reason")),
+            },
             "text" => Event::Text { text: text("text") },
             "reasoning" => Event::Reasoning { text: text("text") },
             "finish" => Event::Finish {
@@ -725,8 +949,12 @@ mod tests {
 
     #[test]
     fn the_fixture_runs_give_their_follow_answers_and_records() {
-        let runs: Vec<Value> = serde_json::from_str(include_str!("../fixtures/runs.json")).unwrap();
-        for run in runs {
+        let runs = [
+            include_str!("../fixtures/runs.json"),
+            include_str!("../fixtures/computer-runs.json"),
+        ];
+        let runs = runs.map(|runs| serde_json::from_str::<Vec<Value>>(runs).unwrap());
+        for run in runs.concat() {
             let name = &run["name"];
             let id = |value: &Value| value.as_str().unwrap().parse().unwrap();
             let expected = &run["record"]["value"];
@@ -750,6 +978,9 @@ mod tests {
                 let at = item["at"].as_i64().unwrap();
                 let event = event(&item["event"]);
                 if let Event::Search {
+                    usage: Some(usage), ..
+                }
+                | Event::Tool {
                     usage: Some(usage), ..
                 }
                 | Event::End {
@@ -826,10 +1057,43 @@ mod tests {
         );
         // Text is kept as an event and in its part.
         assert!(weight(0, vec![text(&long())]) >= weight(0, vec![]) + 2000);
+        // So are a step's input and output.
+        let step = |input: String, text| {
+            let tool = Event::Tool {
+                call_id: String::new(),
+                name: String::new(),
+                input: json!({ "command": input }),
+                shortened: false,
+                usage: None,
+            };
+            weight(0, vec![tool, Event::ToolOutput { text }])
+        };
+        let empty = step(String::new(), String::new());
+        assert_eq!(step(long(), String::new()), empty + 2000);
+        assert_eq!(step(String::new(), long()), empty + 2000);
         // Small maps cost far more than their JSON.
         let mut log = ReplyLog::new(Uuid::nil(), 0, String::new(), None);
         log.continue_parts(vec![json!({ "": 0 }); 1000]);
         assert!(log.weight() > 500_000);
+    }
+
+    #[test]
+    fn nothing_of_a_step_is_left_in_what_is_wiped() {
+        let mut input = json!({ "path": "a", "content": ["b", { "c": "d" }] });
+        wipe_value(&mut input);
+        assert_eq!(input, json!({ "path": "", "content": ["", { "c": "" }] }));
+        let mut given = Event::ToolResult {
+            result: ToolResult {
+                file: Some(GivenFile {
+                    blob: Uuid::nil(),
+                    name: "a".into(),
+                    size: 1,
+                }),
+                ..ToolResult::default()
+            },
+        };
+        wipe_event(&mut given);
+        assert!(!json!(given).to_string().contains("\"a\""));
     }
 
     #[test]

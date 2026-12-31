@@ -13,7 +13,7 @@ export function changeReply(conversation: Conversation, replyId: string, update:
 /** A reply as a new run finds it: a new one, or an earlier one that goes on. */
 export function beginRun(reply: AssistantMessage, run: { id: string; startedAt: number }): AssistantMessage {
   return {
-    ...reply, status: "streaming", truncated: undefined, finishReason: undefined, error: undefined, verification: undefined,
+    ...reply, status: "streaming", truncated: undefined, finishReason: undefined, error: undefined, unsavedFiles: undefined, verification: undefined,
     responses: [...reply.responses, { runId: run.id, model: reply.model }],
     run: { id: run.id, cursor: 0, at: run.startedAt, state: "open" },
   };
@@ -51,6 +51,25 @@ export function applyEvent(reply: AssistantMessage, { cursor, at, event }: RunEv
         responses: [...reply.responses, { runId: run.id, model: reply.model }],
       };
     }
+    case "tool": {
+      const { call_id: callId, name, input, shortened, usage } = event;
+      return { ...noteResponse(next, { usage }), parts: [...reply.parts, { type: "tool", callId, name, state: "input-available", input, shortened }] };
+    }
+    case "tool_output": {
+      const last = reply.parts.at(-1);
+      return last?.type === "tool" ? { ...next, parts: replaceLast(reply.parts, { ...last, output: { ...last.output, text: (last.output?.text ?? "") + event.text } }) } : next;
+    }
+    case "tool_result": {
+      const { type: _, error, ...result } = event;
+      const last = reply.parts.at(-1);
+      return {
+        ...next, parts: last?.type === "tool" ? replaceLast(reply.parts, { ...last, state: error ? "output-error" : "output-available", output: { ...last.output, ...result }, error }) : reply.parts,
+        // The model is called again.
+        responses: [...reply.responses, { runId: run.id, model: reply.model }],
+      };
+    }
+    case "unsaved":
+      return { ...next, unsavedFiles: event.reason };
     case "finish":
       return { ...next, status: "done", truncated: event.truncated || undefined, finishReason: event.reason };
     case "receipt":

@@ -27,6 +27,8 @@ export interface Surround {
   /** A chat was chosen. */
   onChat: () => void;
   onSettings: () => void;
+  /** For the menu of the account: what this session of the proxy used, if there is one, and the way to all usage. */
+  usage: { session: () => string | undefined; open: () => void };
   /** The chat page is there, and brings the sidebar. Returns how to say that it is gone. */
   opened: (chat: { settings: () => void; /** Starts a new chat. */ create: () => void }) => () => void;
 }

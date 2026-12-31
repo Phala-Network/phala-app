@@ -14,6 +14,7 @@ import { windowMaterial } from "../ui/platform";
 import { PageSheets } from "../ui/Sheet";
 import { t } from "../i18n";
 import { Cards } from "./Cards";
+import { sessionLine } from "./data";
 import { toolsWord } from "./state";
 import { SettingsPage, ToolsPages } from "./ToolsPages";
 
@@ -56,6 +57,7 @@ export function Home(props: HomeProps & { /** At the end of each header, in prev
     cards: (own) => <Page><Cards chat={own} /></Page>,
     onChat: () => navigate("chat"),
     onSettings: () => navigate("settings"),
+    usage: { session: sessionLine, open: () => navigate("usage") },
     opened(open) {
       chat.set(open);
       return () => chat.set(undefined);

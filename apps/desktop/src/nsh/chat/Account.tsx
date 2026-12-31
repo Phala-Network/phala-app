@@ -2,10 +2,12 @@
 import { fontScale, type JSX, signal, Text, View } from "nsh";
 import { Avatar } from "nsh/base";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
-import { ActionMenu, BrandMark, Button, Icon, icons, providerMark, Sheet } from "../ui";
-import { type Account, type AccountProvider, type AccountStore, allowance } from "./account-store";
+import { ActionMenu, type ActionSection, BrandMark, Button, Icon, icons, providerMark, Sheet } from "../ui";
+import type { Account, AccountProvider, AccountStore } from "./account-store";
+import { accountUsage } from "./account-usage";
 import { t } from "./i18n";
 import { StartPage } from "./StartPage";
+import { Around } from "./surround";
 
 const PROVIDERS: readonly AccountProvider[] = ["phala", "redpill"];
 const labelOf = (provider: AccountProvider) => SERVICE_PROVIDERS[provider].label;
@@ -69,8 +71,18 @@ export function AccountAvatar(props: { account: Account }) {
 export function AccountMenu(props: { store: AccountStore; account: Account; onSettings: () => void; onSignOut: () => void; onShortcuts?: () => void }) {
   const { store } = props;
   const switching = signal(false);
+  const around = Around();
+  const usage = (): ActionSection[] => {
+    const left = accountUsage(props.account);
+    const session = around?.usage.session();
+    return [
+      ...(left ? [{ title: left.fact, detail: left.note, actions: [] }] : []),
+      ...(around ? [{ title: session, actions: [{ label: t("common.usage"), icon: icons.chartNoAxesColumn, onSelect: around.usage.open }] }] : []),
+    ];
+  };
   const sections = () => [
-    { title: props.account.email ?? labelOf(props.account.provider), detail: allowance(props.account), actions: [] },
+    { title: props.account.email ?? labelOf(props.account.provider), actions: [] },
+    ...usage(),
     { actions: [
       { label: t("common.settings"), icon: icons.settings, symbol: "gearshape", onSelect: props.onSettings },
       ...(props.onShortcuts ? [{ label: t("keys.title"), icon: icons.keyboard, onSelect: props.onShortcuts }] : []),

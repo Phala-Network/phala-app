@@ -42,11 +42,12 @@ export const protectionSwitch = {
   busy: protectionPending,
 };
 
-/** What the state means for the user, where its word does not say it. */
+/** What the state means for the agents and the Local API, which it governs alike. */
 export function protectionNote(): { text: string; warning: boolean } | undefined {
   if (state().protection.action.operation === "start") return { text: t("home.off"), warning: false };
   const warning = on() ? state().checks.find((check) => check.status === "pass" && check.warning)?.warning : undefined;
-  return warning ? { text: t("overview.warning", { text: warning }), warning: true } : undefined;
+  if (warning) return { text: t("overview.warning", { text: warning }), warning: true };
+  return on() ? { text: t("home.on"), warning: false } : undefined;
 }
 
 export const profile = () => activeProfile(state());
@@ -118,6 +119,12 @@ function sessionFacts(): { requests: number; cost: string } | undefined {
   if (!on() && !state().sessionActive && !state().reconnecting) return undefined;
   const { requests, costUsd } = state().sessionUsage;
   return { requests, cost: formatMoney(costUsd) };
+}
+
+/** This session in one line, for the menu of the account. */
+export function sessionLine(): string | undefined {
+  const session = sessionFacts();
+  return session && countText("home.session", session.requests, { cost: session.cost });
 }
 
 /** For a profile that says nothing of what is left: what this session used. */

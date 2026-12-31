@@ -26,7 +26,7 @@ test("the app opens with the message box and everything of the proxy in sight", 
   await expect(card(page, "Usage")).toContainText("62% left");
   await expect(card(page, "Agents")).toContainText("2 connected");
   await card(page, "Protection").getByRole("switch").click();
-  await expect(card(page, "Protection")).toContainText("Chat stays encrypted");
+  await expect(card(page, "Protection")).toContainText("the Local API refuses requests");
   await expect(card(page, "Local API")).toContainText("Unavailable");
 });
 
@@ -43,6 +43,19 @@ test("a message turns the home into the chat, and New chat brings the home back"
   await button(page, "New chat").first().click();
   await expect(card(page, "Usage")).toBeVisible();
   await expect(box(page)).toBeFocused();
+});
+
+test("the account menu says what is left, in the app also what this session used", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: /^Account: / }).click();
+  await expect(page.getByRole("group", { name: /^62% left, Pro · Resets / })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Current session: 42 requests · $0.84" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Usage" }).click();
+  await expect(page.getByRole("radio", { name: "Usage" })).toBeChecked();
+  await open(page, { app: "chat" });
+  await page.getByRole("button", { name: /^Account: / }).click();
+  await expect(page.getByRole("group", { name: /^62% left/ })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Usage" })).toHaveCount(0);
 });
 
 test("a draft survives a look at the tools", async ({ page }) => {

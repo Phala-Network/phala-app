@@ -40,6 +40,9 @@ export function SettingsHeading(props: { width: number }) {
   );
 }
 
+/** The least the window of the settings takes: the names beside a part. */
+const WINDOW_WIDTH = 640;
+
 /** `width`: of the place they are in. `inset`: beside a part, given what the column takes. */
 export function SettingsPanes(props: SettingsProps & { width: number; inset: (column: number) => number }) {
   const column = () => panesFit(props.width);
@@ -67,7 +70,7 @@ export function SettingsPanes(props: SettingsProps & { width: number; inset: (co
 /** Opens the window with the settings, or brings it to the front. */
 export function openSettings(props: SettingsProps) {
   const win = Window.open(() => <SettingsWindow {...props} />, {
-    id: SETTINGS_WINDOW, title: t("page.settings"), titleBar: { style: "default" }, defaultSize: { width: 760, height: 640 }, minSize: { width: 640, height: 400 },
+    id: SETTINGS_WINDOW, title: t("page.settings"), titleBar: { style: "default" }, defaultSize: { width: 760, height: 640 }, minSize: { width: WINDOW_WIDTH, height: 400 },
     minimizable: false, maximizable: false, restoreBounds: true, closeOnPress: true,
   });
   windowInUse.set(SETTINGS_WINDOW);
@@ -90,7 +93,8 @@ function SettingsWindow(props: SettingsProps) {
   return (
     <NoticeWindow.Provider value={SETTINGS_WINDOW}>
       <View class="flex-1 bg-background">
-        <SettingsPanes {...props} width={windowSize().width} inset={() => 24} />
+        {/* A size kept from before can be smaller, and there is no way back to a list here. */}
+        <SettingsPanes {...props} width={Math.max(WINDOW_WIDTH, windowSize().width)} inset={() => 24} />
         <WorkspaceDialog />
         <Notifications noField />
       </View>

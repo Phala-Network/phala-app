@@ -329,7 +329,7 @@ export function ChatPage(props: {
           </SheetFrame>
         )}
       </If>
-      <If when={shortcuts()}><ShortcutsSheet settings={!props.active} onClose={() => shortcuts.set(false)} /></If>
+      <If when={shortcuts()}><ShortcutsSheet onClose={() => shortcuts.set(false)} /></If>
       <SettingsPartSheet part={savingCode() ? "code" : undefined} store={store} accounts={props.accounts} account={props.account} vault={props.vault} onChosen={openChosen} onClose={() => savingCode.set(false)} />
       <If when={settings() && !settingsPaged()}>
         <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} onSignOut={signOut} onOpen={openPart} place={place} onClose={closeSettings} />

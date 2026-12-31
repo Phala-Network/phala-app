@@ -307,6 +307,15 @@ impl UsageStore {
             .then(|| items.last().map(|item| format!("{}:{}", item.at, item.id)))
             .flatten();
 
+        if query.items_only == Some(true) {
+            connection.commit().map_err(db_error)?;
+            return Ok(UsagePage {
+                items,
+                next_cursor,
+                ..UsagePage::default()
+            });
+        }
+
         let filters = &bindings[..filter_count];
         let summary = summary(&connection, &where_sql, filters)?;
         let series = series(&connection, &where_sql, filters)?;
@@ -1007,6 +1016,16 @@ mod tests {
             assert_eq!(page.summary.requests, 3);
             assert_eq!(page.series[0].requests, 3);
             assert_eq!(page.model_series[0].requests, 3);
+            let items_only = store
+                .page(&UsageQuery {
+                    items_only: Some(true),
+                    ..query.clone()
+                })
+                .unwrap();
+            assert_eq!(items_only.items[0].id, id);
+            assert_eq!(items_only.next_cursor, page.next_cursor);
+            assert_eq!(items_only.summary.requests, 0);
+            assert!(items_only.series.is_empty() && items_only.models.is_empty());
             query.cursor = page.next_cursor;
         }
         assert!(query.cursor.is_none());

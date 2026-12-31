@@ -58,7 +58,7 @@ export function Profiles(props: { onClose: () => void }): JSX.Element {
     if (section() !== "profile-setup") return null;
     const current = untracked(state);
     const active = activeProfile(current);
-    return active && !profileIsAvailable(active, current) ? { profileId: active.id } : { startAfterSave: !current.profiles.length };
+    return active ? { profileId: active.id } : { startAfterSave: !current.profiles.length };
   });
   const editor = computed(() => {
     const open = editing();
@@ -569,7 +569,7 @@ function ProfileEditor(props: { profile: ConfidentialProfile | undefined; isNew:
         <If when={balance() === undefined} else={
           <List>
             <If when={eligible() || chosenFunding() === "subscription"}>
-              <Row title={t("profile.billingMethod")} description={usage()}>
+              <Row title={t("profile.billingMethod")} description={eligible() ? usage() : [usage(), t("profile.billingChange")].filter(Boolean).join("\n")}>
                 <If when={eligible()} else={
                   <Text class="text-sm text-foreground">{savedAuth()?.overflowToCredits ? t("profile.subscriptionOverflow") : t("profile.subscription")}</Text>
                 }>

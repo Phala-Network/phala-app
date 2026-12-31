@@ -15,6 +15,9 @@ pub struct UsageQuery {
     pub until: Option<u64>,
     pub cursor: Option<String>,
     pub limit: Option<usize>,
+    /// Only the records and the next cursor, for a page after the first: its
+    /// totals, series and filter choices are left empty.
+    pub items_only: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ts_rs::TS)]
@@ -28,7 +31,7 @@ pub struct UsagePoint {
     pub cost_usd: f64,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, ts_rs::TS)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct UsagePage {
     pub items: Vec<RequestActivity>,

@@ -116,9 +116,7 @@ test("service recovery actions appear on failure and stay hidden during startup"
   await page.goto("https://pap.test/settings");
   await page.getByRole("button", { name: "Overview", exact: true }).click();
   await expect(page.getByText(LOADING_STATE.protection.title, { exact: true })).toBeVisible();
-  const reconnect = page.getByRole("button", { name: "Reconnect", exact: true });
   const start = page.getByRole("button", { name: "Start Background Service" });
-  await expect(reconnect).toHaveCount(0);
   await expect(start).toHaveCount(0);
   await expect(page.getByText("Detecting agents…", { exact: true })).toBeVisible();
 
@@ -129,15 +127,21 @@ test("service recovery actions appear on failure and stay hidden during startup"
     return route.fallback();
   });
   await page.goto("https://pap.test/settings");
-  await expect(reconnect).toBeVisible();
+  await expect(page.getByText("Background service stopped", { exact: true }).last()).toBeVisible();
+  await expect(start).toBeVisible();
   expect(updateChecks).toBe(0);
   await page.getByRole("button", { name: "Local API", exact: true }).click();
   await expect(page.getByRole("button", { name: "Rotate" })).toBeDisabled();
   await expect(page.getByText(/Rotate it to restore access/)).toHaveCount(0);
   await page.keyboard.press("Escape");
+  // The pages that have nothing to show without the service say only that, and once.
+  for (const [name, second] of [["Models", /No verified catalog/], ["Usage", /Could not load usage|Retry|All agents/], ["Agents", /Detection unavailable/]]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(start).toHaveCount(1);
+    await expect(page.getByText(second).filter({ visible: true })).toHaveCount(0);
+  }
   await page.getByRole("button", { name: "Overview", exact: true }).click();
-  await expect(start).toBeVisible();
-  await expect(reconnect).toHaveCount(0);
+  await expect(start).toHaveCount(1);
   const service = Promise.withResolvers();
   await page.route("**/api/rpc/start_backend_service", async (route) => {
     await service.promise;
@@ -145,16 +149,27 @@ test("service recovery actions appear on failure and stay hidden during startup"
   });
   await start.click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await expect(reconnect).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Starting…" })).toBeDisabled();
   const launch = page.getByRole("switch", { name: "Protect on launch" });
   await expect(page.getByText("Protect on launch", { exact: true })).toBeVisible();
   await expect(launch).toHaveCount(0);
   service.resolve();
-  await expect(reconnect).toHaveCount(0);
+  await expect(start).toHaveCount(0);
   await expect(launch).toBeEnabled();
   await expect(launch).not.toBeChecked();
   await expect(page.getByRole("radio", { name: "System" })).toBeChecked();
   await expect.poll(() => updateChecks).toBe(1);
+});
+
+test("a service that stops while Protection reconnects is said to have stopped", async ({ page }) => {
+  await serveApp(page, { ...UNAVAILABLE_STATE, reconnecting: true, protection: { ...UNAVAILABLE_STATE.protection, phase: "reconnecting", title: "Reconnecting", titleCode: { code: "reconnecting" } } });
+  await page.goto("https://pap.test/");
+  for (const name of ["Models", "Overview"]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(page.getByRole("button", { name: "Start Background Service" })).toBeVisible();
+    await expect(page.getByText("Background service stopped", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("Reconnecting", { exact: true })).toHaveCount(0);
+  }
 });
 
 test("Settings shows the saved launch switch directly on each visit", async ({ page }) => {
@@ -323,6 +338,32 @@ test("changing pages resets scroll and keeps every model filter reachable on a p
   await expect(example).toBeChecked();
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL("https://pap.test/settings");
+});
+
+test("a long catalog is drawn whole, and what a search leaves out is neither found nor focused", async ({ page }) => {
+  const models = Array.from({ length: 100 }, (_, at) => ({
+    id: `example/model-${at}`, name: `Model ${at}`, kind: at % 2 ? "chat" : "image", isTee: false, uncensored: false,
+    inputModalities: ["text"], outputModalities: ["text"], capabilities: [], supportedEndpoints: [],
+  }));
+  await serveApp(page, { catalog: { revision: "one", fetchedAt: 1, models, removed: [] } });
+  await page.setViewportSize({ width: 1052, height: 844 });
+  await page.goto("https://pap.test/");
+  await page.getByRole("button", { name: "Models", exact: true }).click();
+  const rows = page.getByRole("row").filter({ hasText: "example/" });
+  const find = (text) => page.evaluate((text) => { getSelection().removeAllRanges(); return window.find(text); }, text);
+  await expect(rows).toHaveCount(100);
+  expect(await find("example/model-98")).toBe(true);
+  const search = page.getByRole("textbox", { name: "Search models" });
+  await search.fill("model 97");
+  await expect(rows).toHaveCount(1);
+  await expect(page.getByRole("table")).toHaveCount(1);
+  expect(await find("example/model-98")).toBe(false);
+  await search.press("Tab");
+  await expect(page.getByRole("button", { name: "Model 97. View details" })).toBeFocused();
+  await search.fill("nothing");
+  await expect(page.getByRole("table")).toHaveCount(0);
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(rows).toHaveCount(100);
 });
 
 test("long model names keep badges together and leave the ID and price columns aligned", async ({ page }) => {
@@ -545,6 +586,73 @@ test("Usage keeps the selected metric but hides records after a history revision
   refreshed.resolve();
   await expect(page.getByText("0 records · kept on this device")).toBeVisible();
   await expect(metric).toHaveCount(0);
+});
+
+test("later Usage pages ask for their records alone and keep their numbers while new ones arrive", async ({ page }) => {
+  const state = { ...LOADING_STATE, backendConnected: true, backendInstance: "service", usageRevision: 1 };
+  await serveApp(page, state);
+  let count = 45;
+  let change = Promise.withResolvers();
+  await page.route("**/api/rpc/get_state", (route) => route.fulfill({ json: { result: state } }));
+  await page.route("**/api/events", async (route) => {
+    await change.promise;
+    change = Promise.withResolvers();
+    state.usageRevision++;
+    state.sequence++;
+    await route.fulfill({ contentType: "text/event-stream", body: "retry: 50\ndata: " + JSON.stringify({ event: STATE_EVENT, payload: state }) + "\n\n" });
+  });
+  const asked = [];
+  let failing = false;
+  await page.route("**/api/rpc/query_usage", (route) => {
+    if (failing) return route.abort();
+    const { query } = route.request().postDataJSON();
+    asked.push(`${query.cursor ?? "first"}${query.itemsOnly ? " alone" : ""}`);
+    const newest = Math.min(count, query.cursor ? Number(query.cursor) - 1 : count);
+    const items = Array.from({ length: Math.max(0, Math.min(query.limit, newest)) }, (_, at) => ({ id: String(newest - at), at: 1700000000 + newest - at, agent: "codex", model: `model-${newest - at}`, status: 200 }));
+    const last = items.at(-1)?.id;
+    return route.fulfill({ json: { result: {
+      items, nextCursor: last > 1 ? last : null, summary: { ...LOADING_STATE.sessionUsage, requests: query.itemsOnly ? 0 : count },
+      series: [], modelSeries: [], agents: [], models: [],
+    } } });
+  });
+  await page.goto("https://pap.test/usage");
+  const foot = page.getByRole("status").filter({ hasText: / of / });
+  const receipts = page.getByRole("button", { name: /View receipt/ });
+  const next = page.getByRole("button", { name: "Next usage page" });
+  const previous = page.getByRole("button", { name: "Previous usage page" });
+  await expect(foot).toHaveText("1–20 of 45");
+  // After a turn that fails, the records in view are still those before it: there is nothing to go on from.
+  failing = true;
+  await next.click();
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  await expect(foot).toHaveText("1–20 of 45");
+  await expect(next).toBeDisabled();
+  failing = false;
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(foot).toHaveText("21–40 of 45");
+  await expect(receipts.first()).toHaveAccessibleName(/model-25/);
+  expect(asked).toEqual(["first", "26 alone"]);
+
+  count = 47;
+  change.resolve();
+  await expect.poll(() => asked.length).toBe(3);
+  expect(asked[2]).toBe("26 alone");
+  await next.click();
+  await expect(foot).toHaveText("41–45 of 45");
+  await expect(receipts).toHaveCount(5);
+  await previous.click();
+  await expect(foot).toHaveText("21–40 of 45");
+  await previous.click();
+  await expect(foot).toHaveText("1–20 of 47");
+  await expect(receipts.first()).toHaveAccessibleName(/model-47/);
+  await next.click();
+  await expect(foot).toHaveText("21–40 of 47");
+  await expect(receipts.first()).toHaveAccessibleName(/model-27/);
+
+  // Without a history a later page has nothing left to show.
+  count = 0;
+  change.resolve();
+  await expect(page.getByText("0 records · kept on this device")).toBeVisible();
 });
 
 test("cancelling before headers shows an unconfirmed request without an HTTP status", async ({ page }) => {
@@ -854,6 +962,35 @@ test("RedPill accounts show the reset time and can manage the saved organization
   const request = page.waitForRequest("**/api/rpc/get_organization_url");
   await button("Manage").click();
   expect((await request).postDataJSON()).toEqual({ organizationSlug: "team" });
+});
+
+test("a used-up plan is said on Protection, which stays on, and leads to the profile that it belongs to", async ({ page }) => {
+  const auth = { kind: "oauth", accountId: "work", scope: { organization: "Team" }, funding: "subscription" };
+  const profile = { id: "work", name: "Work", provider: "redpill", remoteUrl: "https://example.test", credentialSaved: true, auth };
+  const protection = { phase: "protected", title: "Protected", tone: "success", action: { operation: "stop", label: "Stop Protection", enabled: true } };
+  await serveApp(page, { profiles: [profile], activeProfileId: profile.id, apiKeySaved: true, status: "verified", protection });
+  const balance = { scope: {}, canTopUp: true, balanceUsd: "7", usedPercent: 100, resetsAt: "2027-01-03T12:00:00Z", funding: "subscription", overflowToCredits: false };
+  await page.route("**/api/rpc/get_account_balance", (route) => route.fulfill({ json: { result: balance } }));
+  await page.goto("https://pap.test/");
+  const status = page.getByRole("region", { name: "Protection status" });
+  await expect(status).toContainText("Protected");
+  await expect(status).toContainText(/Your plan is used up until Jan 3.*Requests are refused, and your balance is not used\./s);
+  await status.getByRole("button", { name: "Open Profile" }).click();
+  await expect(page.getByRole("dialog")).toHaveAccessibleName("Edit profile");
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: "Profile name" })).toHaveValue("Work");
+  await expect(page.getByRole("dialog")).toContainText("press Switch and sign in again");
+});
+
+test("a missing API key is said on Protection with the way to add one", async ({ page }) => {
+  const profile = { id: "work", name: "Work", provider: "redpill", remoteUrl: "https://example.test", credentialSaved: false, auth: { kind: "apiKey" } };
+  const protection = { phase: "apiKeyRequired", title: "API key needed", tone: "warning", action: { operation: "stop", label: "Stop Protection", enabled: true } };
+  await serveApp(page, { profiles: [profile], activeProfileId: profile.id, apiKeySaved: false, status: "verified", protection });
+  await page.goto("https://pap.test/");
+  const status = page.getByRole("region", { name: "Protection status" });
+  await expect(status).toContainText("“Work” has none. Sign in again or add a key.");
+  await status.getByRole("button", { name: "Open Profile" }).click();
+  await expect(page.getByRole("dialog")).toHaveAccessibleName("Edit profile");
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: "RedPill API key" })).toBeVisible();
 });
 
 test("a delayed profile switch cannot close the next sheet", async ({ page }) => {

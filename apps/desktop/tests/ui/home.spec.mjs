@@ -443,6 +443,20 @@ test("on a phone a page shows without the menu above it before Chat is open", as
   await expect(page.getByRole("navigation")).toHaveCount(0);
 });
 
+test("the key of the settings is among the shortcuts and opens them, also from the message", async ({ page }) => {
+  await open(page);
+  await expect(box(page)).toBeFocused();
+  await page.keyboard.press("Control+/");
+  const keys = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+  await expect(keys.getByText("Settings", { exact: true })).toBeVisible();
+  await expect(keys.getByText("Ctrl+,", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(keys).toHaveCount(0);
+  await expect(box(page)).toBeFocused();
+  await page.keyboard.press("Control+,");
+  await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+});
+
 test("the sidebar goes away by key and stays away", async ({ page }) => {
   await open(page);
   await expect(box(page)).toBeFocused();

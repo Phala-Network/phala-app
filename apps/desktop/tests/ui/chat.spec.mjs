@@ -335,6 +335,47 @@ test("a sent picture rests in view above its reply, and an empty rest of the pag
   await expect(page.getByRole("button", { name: "Go to the latest message" })).toHaveCount(0);
 });
 
+test("the details beside the models are all of the model that the pointer or the keys rest on", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const picker = page.getByRole("button", { name: /^Model: / });
+  const models = page.getByRole("option");
+  const facts = async (name) => {
+    // Its name is above the facts.
+    const details = page.locator('[aria-live="polite"]').filter({ has: page.getByText("Maker", { exact: true }) });
+    await expect(details.getByText(name, { exact: true }).first()).toBeVisible();
+    return details.innerText();
+  };
+  await picker.click();
+  await expect(models.first()).toBeVisible();
+  const names = (await models.evaluateAll((all) => all.map((one) => one.getAttribute("aria-label").split(",")[0]))).slice(1, 4);
+  await page.keyboard.press("Escape");
+  const row = (name) => page.getByRole("option", { name: new RegExp(`^${name.replace(/[.]/g, "\\.")}(,|$)`) });
+
+  // Right in any case: each is the first one looked at.
+  const right = [];
+  for (const name of names) {
+    await page.mouse.move(0, 0);
+    await picker.click();
+    await row(name).hover();
+    right.push(await facts(name));
+    await page.keyboard.press("Escape");
+    await expect(models).toHaveCount(0);
+  }
+  expect(new Set(right.map((text, at) => text.replace(names[at], ""))).size).toBe(names.length);
+
+  await page.mouse.move(0, 0);
+  await picker.click();
+  for (const [at, name] of names.entries()) {
+    await row(name).hover();
+    expect(await facts(name)).toBe(right[at]);
+  }
+  for (const at of [1, 0]) {
+    await page.keyboard.press("ArrowUp");
+    expect(await facts(names[at])).toBe(right[at]);
+  }
+});
+
 test("how long a model thinks is chosen below the models, and remembered for that model only", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);

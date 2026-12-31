@@ -43,7 +43,7 @@ async fn a_model_searches_three_times_and_answers(pool: PgPool) {
     };
     let query = "high tide call";
     let contents = json!({ "text": { "maxCharacters": 3000 } });
-    let only = json!({ "query": query, "numResults": 5, "contents": contents });
+    let only = json!({ "query": query, "type": "lite", "numResults": 5, "contents": contents });
     assert_eq!(asked, [only.clone(), only.clone(), only]);
 
     // Each call has all that came before, and the last one cannot search.

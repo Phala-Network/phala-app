@@ -98,6 +98,9 @@ impl Search {
             .header("x-api-key", self.config.key.as_str())
             .json(&json!({
                 "query": query,
+                // Pages as the provider last stored them. For 20 queries in two
+                // languages, 91 of the 100 pages were those of the default type.
+                "type": "lite",
                 "numResults": RESULTS,
                 "contents": { "text": { "maxCharacters": TEXT_LENGTH } },
             }));

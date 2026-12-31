@@ -4,9 +4,9 @@ import { Checkbox } from "nsh/base";
 import { Button, Icon, icons, type IconSource, Sheet, toneColor } from "../ui";
 import { canAsk, choose } from "../ui/alert";
 import { notify } from "../ui/Notifications";
+import { type SharedLinks, tellStillOn } from "./share/links";
 import type { AccountStore } from "./account-store";
 import { countText, t } from "./i18n";
-import type { SharedLinks } from "./share/links";
 import type { VaultStore } from "./vault-store";
 
 /** Whether links may be active that could not be listed. Where the chats are closed, so is the list, and only the service can say whether it offers any. */
@@ -30,6 +30,8 @@ export interface Leaving {
   lines: readonly Line[];
   /** The copies of chats that others can open, which stay unless they are ended. */
   links: { count: number; end: () => Promise<void> };
+  /** They are to be turned off, as was chosen before. */
+  endLinks?: boolean;
   /** How many other accounts have chats on this device, which stay unless they go too. */
   others: number;
 }
@@ -70,6 +72,9 @@ export async function askSignOut({ accounts, vault, unsent, links, onSaveCode }:
   return { accounts, hasChats: !isNew, lines, others, links: { count, end: async () => links?.endAll() } };
 }
 
+/** Asks in the page of the chats that are open now, with what is true by then. */
+export const askingAgain: { ask?: () => void } = {};
+
 /** What else can go with the sign-in. `about` says what that means, or what it means that it stays. */
 function Option(props: { label: string; about: string; checked: boolean; disabled: boolean; onChange: (checked: boolean) => void }): JSX.Element {
   const about = signal<ViewRef | undefined>(undefined);
@@ -88,12 +93,14 @@ function Option(props: { label: string; about: string; checked: boolean; disable
 
 export function SignOutSheet(props: { leaving: Leaving; onClose: () => void }): JSX.Element {
   const { accounts, hasChats, lines, links, others } = props.leaving;
-  const endLinks = signal(false);
+  const endLinks = signal(props.leaving.endLinks ?? false);
   const everyone = signal(false);
   const ending = signal(false);
   const failed = signal(false);
   const asked = accounts.account()?.id;
-  /** It can be closed, and so can its window, while the links are being turned off. That goes on. */
+  /** Whoever closes it while the links are being turned off is not signed out after that. With the whole window it goes on. */
+  let stopped = false;
+  const close = () => { stopped = true; props.onClose(); };
   let gone = false;
   cleanup(() => { gone = true; });
   const signOut = async () => {
@@ -105,15 +112,19 @@ export function SignOutSheet(props: { leaving: Leaving; onClose: () => void }): 
     } catch {
       failed.set(true);
       ending.set(false);
-      if (gone) notify(t("signOut.linksOn"), "danger", { label: t("common.tryAgain"), onPress: () => void signOut() });
+      if (!gone) return;
+      if (accounts.account()?.id !== asked) notify(t("share.linksOn"), "danger");
+      else if (stopped) tellStillOn(links.end, "share.linksOn");
+      // Much may have been written since: nobody is signed out with the answers of then.
+      else notify(t("signOut.linksOn"), "danger", { label: t("common.tryAgain"), onPress: () => askingAgain.ask?.() });
       return;
     }
     // Another account may have come meanwhile.
-    if (accounts.account()?.id === asked) await accounts.signOut(everyone());
+    if (!stopped && accounts.account()?.id === asked) await accounts.signOut(everyone());
   };
   return (
-    <Sheet open title={t("signOut.title")} onClose={props.onClose} problem={failed() ? t("share.linksOn") : undefined} footer={<>
-      <Button label={t("common.cancel")} disabled={ending()} onPress={props.onClose} />
+    <Sheet open title={t("signOut.title")} onClose={close} problem={failed() ? t("share.linksOn") : undefined} footer={<>
+      <Button label={t("common.cancel")} onPress={close} />
       <Button variant="danger" label={t("common.signOut")} loading={ending()} onPress={() => void signOut()} />
     </>}>
       <View class="gap-4">

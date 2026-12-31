@@ -188,10 +188,7 @@ test("a notice that is closed gives the focus to the message field, also after t
 }, 90_000);
 
 test("links that could not be turned off are told of also after the question or the list was closed, with a way to try again", async () => {
-  for (const platform of ["macos", "windows"] as const) for (const [part, button, confirm, told] of [
-    ["Account", "role:button[Sign out]", undefined, "Your shared links could not be turned off and still work, so you were not signed out."],
-    ["Data", "label:Open: Shared links", "Turn off all links", "The links could not be turned off and still work."],
-  ] as const) {
+  for (const platform of ["macos", "windows"] as const) for (const [part, button, confirm] of [["Account", "role:button[Sign out]"], ["Data", "label:Open: Shared links", "Turn off all links"]] as const) {
     const app = await start(platform);
     const system = platform === "macos";
     app.onDialog(({ buttons }) => buttons.at(-1)!);
@@ -212,6 +209,9 @@ test("links that could not be turned off are told of also after the question or 
       await app.press("role:checkbox[/^Turn off/]");
       await app.press("role:dialog >> role:button[Sign out]");
     }
+    // Whoever closes the question itself is not signed out after it, but with the whole window it goes on.
+    const signsOut = system && part === "Account";
+    const told = signsOut ? "Your shared links could not be turned off and may still work, so you were not signed out." : "The links could not be turned off and may still work.";
     // The answer comes only after that.
     if (system) await app.window("settings").pressClose();
     else {
@@ -220,10 +220,20 @@ test("links that could not be turned off are told of also after the question or 
     }
     await app.waitFor(`text:/^${told}/`);
     expect([platform, part, app.windowIds(), app.count("role:dialog")]).toEqual([platform, part, ["main"], 0]);
+    if (signsOut) await app.type("id:composer", "Written since");
     await demo("Everything works");
     await app.press("role:button[Try again]");
-    if (part === "Account") await app.waitFor("role:button[Continue with Phala]");
-    else await app.waitUntil(() => !app.shows(`text:/^${told}/`));
+    await app.waitUntil(() => !app.shows(`text:/^${told}/`));
+    if (signsOut) {
+      // It asks anew, as much can have changed since, and nobody is signed out before the answer.
+      await app.waitFor("role:dialog[Sign out?]");
+      await app.waitFor("text:Some of what you wrote or changed is not sent yet and will be lost.");
+      await app.press("role:dialog >> role:button[Sign out]");
+      await app.waitFor("role:button[Continue with Phala]");
+    } else {
+      await app.press("role:button[Demo]");
+      expect(app.shows("role:button[Continue with Phala]")).toBe(false);
+    }
   }
 }, 90_000);
 

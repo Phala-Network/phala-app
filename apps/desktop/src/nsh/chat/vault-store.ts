@@ -6,7 +6,7 @@ import type { ChatStorage, SharedValues } from "./engine/storage";
 import { type ChannelCheckId, ChatError, type ChatTransport } from "./engine/types";
 import type { Bytes } from "./service/bytes";
 import { NotVerified, type ServicePlatform } from "./service/channel";
-import { type VaultChats, vaultChats } from "./service/chats";
+import { deletionsWaiting, type VaultChats, vaultChats } from "./service/chats";
 import { type AccountKey, accessSecret, newAccountKey } from "./service/keys";
 import { PasskeyRefused, PasskeyUnfit } from "./service/passkey";
 import { newRecoveryCode, openWithCode, readRecoveryCode, wrapWithCode } from "./service/recovery";
@@ -373,6 +373,15 @@ export function createVaultStore({ account, name, addresses, platform, device, p
     onlyHere() {
       const current = state();
       return current.state === "locked" ? current.hasCopy : isReading();
+    },
+    /** How many chats were deleted here and are still at the service. */
+    async deletionsWaiting() {
+      try {
+        const key = await device.readKey(account);
+        return key ? await deletionsWaiting(device.openCopy(account, key.vault)) : 0;
+      } catch {
+        return 0;
+      }
     },
     /** Whether the service offers links to copies of chats. Nothing until it has said so. */
     sharing: () => sharing,

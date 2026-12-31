@@ -56,6 +56,7 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
     retry: () => void state.set(locked()),
     readCopy: async () => {},
     onlyHere: () => false,
+    deletionsWaiting: async () => 0,
     create: make, startNew: make,
     createWithPasskey: () => act(() => begin({ canAddPasskey: false, codeMissing: true })),
     offerCode: () => act(() => amend({ code: CODE })),

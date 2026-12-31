@@ -218,6 +218,8 @@ export function createChatEngine(options: EngineOptions) {
     const next = ids.includes(state().selectedId) ? empty() : undefined;
     publish({ ...state(), conversations: next ? [next, ...rest] : rest, selectedId: next?.id ?? state().selectedId });
   };
+  /** Those of the chats that are stored, or about to be. */
+  const kept = (chats: readonly Conversation[]) => chats.filter(({ temporary, body, messages }) => !temporary && (body || messages.length)).map(({ id }) => id);
   /** Lists again those of the chats that could not be deleted. They are read when they are opened. Tells whether none was left. */
   const putBack = (chats: readonly Conversation[], left: ReadonlySet<string> | undefined) => {
     const back = chats.filter(({ id }) => left?.has(id) && !find(id));
@@ -416,14 +418,14 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Puts every chat into the bin, those this version cannot read included. Those that could not go there are back in the list. Tells whether all went. */
     async binAll() {
-      const before = new Set(state().conversations.filter(({ binnedUntil }) => !binnedUntil).map(({ id }) => id));
+      const before = new Set(kept(state().conversations.filter(({ binnedUntil }) => !binnedUntil)));
       const { unreadable } = state().history;
       publish({
         ...state(), history: { ...state().history, unreadable: 0 },
         conversations: state().conversations.map((conversation) => conversation.binnedUntil || conversation.temporary ? conversation : { ...conversation, binnedUntil: now() + BIN }),
       });
       leave();
-      const left = await records.binAll();
+      const left = await records.binAll([...before]);
       if (left) {
         publish({
           ...state(), history: { ...state().history, unreadable },
@@ -451,7 +453,7 @@ export function createChatEngine(options: EngineOptions) {
     async emptyBin() {
       const chats = state().conversations.filter(({ binnedUntil }) => binnedUntil);
       drop(chats.map(({ id }) => id));
-      return putBack(chats, await records.emptyBin());
+      return putBack(chats, await records.emptyBin(kept(chats)));
     },
 
     /** Deletes a chat for good, from the bin or not. */
@@ -467,7 +469,7 @@ export function createChatEngine(options: EngineOptions) {
       for (const { id } of chats) discard(id);
       const next = empty();
       publish({ ...state(), conversations: [next], selectedId: next.id, history: { ...state().history, unreadable: 0 } });
-      const left = await records.removeAll();
+      const left = await records.removeAll(kept(chats));
       if (left) publish({ ...state(), history: { ...state().history, unreadable } });
       return putBack(chats, left);
     },

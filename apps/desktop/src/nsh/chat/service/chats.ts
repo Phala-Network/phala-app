@@ -1,9 +1,9 @@
 // The chats of one vault. The service holds them, and this device keeps a copy
 // of the same ciphertext to read without a connection.
-import { type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type KeyValues, RevisionConflict, type SharedValues } from "../engine/storage";
-import type { TurnStore } from "../engine/types";
+import { BIN, type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type KeyValues, type HeadChange, RevisionConflict, type SharedValues } from "../engine/storage";
+import { ChatError, type TurnStore } from "../engine/types";
 import { type Bytes, fromBase64, fromUtf8, readAll, randomBytes, toBase64, utf8 } from "./bytes";
-import type { RecordCipher } from "./channel";
+import { type RecordCipher, Unanswered } from "./channel";
 import { type AccountKey, unwrapChatKey, wrapChatKey } from "./keys";
 import { refusedWith, shutOut, type VaultService } from "./service";
 
@@ -24,8 +24,32 @@ interface WireChat extends Partial<WrappedKey> {
 /** How many seconds a request waits for a change, at most. */
 const WAIT = 50;
 
+/**
+ * What the user last did to a chat and the service has not confirmed. It waits in the copy,
+ * so that it holds after a restart, for every tab, and without a connection. It is done
+ * whatever other devices did since: a person asked for it.
+ */
+interface Waiting {
+  to: "remove" | "bin" | "restore";
+  at: number;
+  /** The service has done it, and has not told of it with its changes yet. */
+  done?: true;
+}
+
+const WAITING = "waiting/";
+const waitingOf = async (values: KeyValues, chat: string): Promise<Waiting | undefined> => {
+  const kept = await values.getItem(WAITING + chat);
+  return kept === null ? undefined : JSON.parse(kept);
+};
+const allWaiting = async (values: KeyValues) => (await Promise.all((await values.keys()).flatMap((key) => key.startsWith(WAITING) ? [key.slice(WAITING.length)] : [])
+  .map(async (chat) => ({ chat, ...(await waitingOf(values, chat))! })))).filter(({ done }) => !done);
+/** How many chats were deleted here, or put into the bin, and the service does not know it. */
+export const deletionsWaiting = async (copy: KeyValues): Promise<number> => (await allWaiting(copy)).filter(({ to }) => to !== "restore").length;
+
 /** In place of a chat's id, all chats with all their records. */
 const ALL = "all";
+/** How many deletions are sent at the same time. */
+const DELIVERIES = 4;
 /** How many dates the service takes at once. */
 const DATES = 1000;
 
@@ -108,6 +132,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   const keepChat = async ({ id, seq = 0, wrapped_key, key_version, binned_until, delete_at }: Omit<WireChat, "deleted">, to: KeyValues): Promise<boolean> => {
     const here = await keptChat(id, to);
     if (here ? seq < (here.seq ?? 0) : seq > 0 && seq <= await readTo(undefined, to)) return Boolean(here);
+    if ((await waitingOf(to, id))?.to === "remove") return false;
     await to.setItem(chatAt(id), JSON.stringify({ seq, wrapped_key, key_version, binned_until, delete_at }));
     return true;
   };
@@ -132,31 +157,44 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     (await Promise.all([cursorAt(chat), cursorAt(ALL)].map((key) => from.getItem(key)))).filter((cursor) => cursor !== null).map(Number);
   const readTo = async (chat?: string, from?: KeyValues) => Math.max(0, ...await cursors(chat, from));
 
-  /** Chats whose heads changed in the copy, until `changes` tells of them. */
-  let news = new Set<string>();
   const changesAfter = (cursor: number, chat?: string) => `/v1/changes?after=${cursor}&${chat === ALL ? "" : chat ? `chat=${chat}` : "summaries=true"}`;
 
   const take = async (page: Changes, to: KeyValues) => {
     const gone = new Set<string>();
     for (const changed of page.chats) {
+      if (changed.deleted) await to.removeItem(WAITING + changed.id);
       if (changed.deleted) await forget(changed.id, to);
       else if (!await keepChat(changed, to)) gone.add(changed.id);
     }
     for (const { id, chat_id, revision, ciphertext, deleted } of page.records) {
-      if (gone.has(chat_id)) continue;
+      if (gone.has(chat_id) || (await waitingOf(to, chat_id))?.to === "remove") continue;
       if (deleted) await to.removeItem(recordAt(chat_id, id));
       else await keep(chat_id, { id, revision: revision!, ciphertext: ciphertext! }, to);
     }
   };
   /**
-   * Empties the copy, which holds nothing that the service does not have. The cursors of
+   * At the end of a read of `chat` or `ALL` the copy has every chat of it: records of one that it does
+   * not have were deleted with it. One with a cursor of its own may still be read by another tab.
+   */
+  const tidy = async (chat: string, to: KeyValues) => {
+    if (chat !== ALL) return await keptChat(chat, to) ? undefined : forget(chat, to);
+    const here = new Set(await chatsIn(to));
+    const gone = new Set((await starting(to, "record/", "blob/")).map((key) => key.split("/")[1]!).filter((id) => !here.has(id)));
+    for (const id of gone) if (await to.getItem(cursorAt(id)) === null) await forget(id, to);
+  };
+  /**
+   * Empties the copy, which but for what waits holds nothing that the service does not have. The cursors of
    * `chat` go last: where an app that ends meanwhile keeps the half of it, they are still
    * too old, and all is read again.
    */
   const empty = async (chat: string | undefined, from: KeyValues) => {
     const own = [cursorAt(chat), cursorAt(ALL)];
     const turn = (key: string) => own.includes(key) ? 2 : key.startsWith(cursorAt()) ? 0 : 1;
-    for (const key of (await from.keys()).sort((one, other) => turn(one) - turn(other))) await from.removeItem(key);
+    for (const key of (await from.keys()).sort((one, other) => turn(one) - turn(other))) {
+      if (!key.startsWith(WAITING)) await from.removeItem(key);
+      // Nobody will tell of what was deleted before.
+      else if ((await waitingOf(from, key.slice(WAITING.length)))?.done) await from.removeItem(key);
+    }
   };
 
   /** Brings the copy up to date: one chat, `ALL` of them, or what the list shows of them. */
@@ -179,13 +217,11 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       } catch (error) {
         if (!after || !refusedWith(error, "resync")) throw error;
         // What was deleted meanwhile is not told any more.
-        for (const id of await chatsIn(copy)) news.add(id);
         after = 0;
         whole = true;
         instead = [];
         continue;
       }
-      for (const id of [...page.chats.map((changed) => changed.id), ...page.records.map((record) => record.chat_id)]) news.add(id);
       after = page.cursor;
       instead?.push(page);
       if (instead && page.more) continue;
@@ -194,6 +230,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
         if (await readTo(chat, now) !== from) return false;
         if (instead) await empty(chat, now);
         for (const one of instead ?? [page]) await take(one, now);
+        if (chat && !page.more) await tidy(chat, now);
         await now.setItem(cursorAt(chat), String(after));
         return true;
       });
@@ -294,42 +331,135 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     throw new RevisionConflict(await open(chat, stored.id, stored));
   };
 
-  const keptHead = async (chat: string, now: KeyValues) => ({ chat, about: await keptChat(chat, now), record: await kept(chat, chat, now) });
-  const headOf = async ({ chat, about, record }: Awaited<ReturnType<typeof keptHead>>): Promise<ChatHead | undefined> => {
+  const keptHead = async (chat: string, now: KeyValues) => ({ chat, about: await keptChat(chat, now), record: await kept(chat, chat, now), waiting: await waitingOf(now, chat) });
+  const headOf = async ({ chat, about, record, waiting }: Awaited<ReturnType<typeof keptHead>>): Promise<ChatHead | undefined> => {
     if (!about || !record) return undefined;
     // One that does not open is counted as unreadable by whoever reads its data.
     const head = await open(chat, chat, record).catch((): ChatRecord => ({ chat, id: chat, revision: record.revision, data: "" }));
-    return { ...head, binnedUntil: timeOf(about.binned_until), deleteAt: timeOf(about.delete_at) };
+    const binnedUntil = waiting?.to === "restore" ? undefined : timeOf(about.binned_until) ?? (waiting && waiting.at + BIN);
+    return { ...head, binnedUntil, deleteAt: timeOf(about.delete_at) };
+  };
+
+  // --- Deletions ---
+  /** What is written to a chat goes before its deletion. */
+  const before = new Map<string, Promise<unknown>>();
+  /** Notes it in place of what waited before, from which moment on it holds here, and has it done. */
+  const note = async (chat: string, to: Waiting["to"], after?: Promise<unknown>): Promise<Waiting> => {
+    const writing = after?.catch(() => {});
+    if (writing) before.set(chat, writing);
+    const waiting = await copy.together(async (now) => {
+      const earlier = await waitingOf(now, chat);
+      if (earlier?.to === "remove" || earlier?.to === to) return earlier;
+      const next: Waiting = { to, at: Date.now() };
+      if (to === "remove") await forget(chat, now);
+      await now.setItem(WAITING + chat, JSON.stringify(next));
+      return next;
+    });
+    if (!writing) deliverSoon(chat);
+    else void writing.then(() => {
+      if (before.get(chat) === writing) before.delete(chat);
+      deliverSoon(chat);
+    });
+    return waiting;
+  };
+  /** Whether what waits for a chat is still the same: the user may have changed their mind meanwhile. */
+  const stillWaits = async (chat: string, { to, at }: Waiting, now: KeyValues) => {
+    const current = await waitingOf(now, chat);
+    return current?.to === to && current.at === at;
+  };
+  const deliver = (chat: string) => copy.alone(chat, async () => {
+    const waiting = await waitingOf(copy, chat);
+    // What is written to it goes first, and then it is looked at again.
+    if (!waiting || waiting.done || before.has(chat)) return;
+    try {
+      const now = waiting.to === "remove" ? void await send({ method: "DELETE", path: `/v1/chats/${chat}` })
+        : await ask<WireChat>({ method: waiting.to === "bin" ? "PUT" : "DELETE", path: `/v1/chats/${chat}/bin` });
+      await copy.together(async (values) => {
+        const same = await stillWaits(chat, waiting, values);
+        if (now) await keepChat(now, values);
+        if (!same) return;
+        // An answer from before may still show the chat, until the service has told of its end.
+        if (now) await values.removeItem(WAITING + chat);
+        else await values.setItem(WAITING + chat, JSON.stringify({ ...waiting, done: true }));
+      });
+    } catch (error) {
+      if (!refusedWith(error, "notFound")) throw error;
+      await copy.together(async (values) => {
+        await forget(chat, values);
+        await values.removeItem(WAITING + chat);
+      });
+    }
+  });
+  /** The chats to be looked at, and those whose answer this tab waits for: a slow one keeps no other from its turn. */
+  const due = new Set<string>();
+  const busy = new Set<string>();
+  /** Why the last one that failed did. */
+  let failure: unknown;
+  /** Who waits for the end of a delivery. */
+  const listeners: (() => void)[] = [];
+  const goOn = () => {
+    for (const chat of due) {
+      if (busy.size >= DELIVERIES) return;
+      if (busy.has(chat)) continue;
+      due.delete(chat);
+      busy.add(chat);
+      void deliver(chat).catch((error) => {
+        failure = error;
+        // Without a connection the others wait for the next look for changes too, but not what was pressed for this one meanwhile.
+        if (error instanceof Unanswered || shutOut(error)) for (const other of due) if (other !== chat) due.delete(other);
+      }).then(() => {
+        busy.delete(chat);
+        goOn();
+        for (const listener of listeners.splice(0)) listener();
+      });
+    }
+  };
+  const deliverSoon = (chat: string) => {
+    due.add(chat);
+    goOn();
+  };
+  const deliverAll = async () => {
+    for (const { chat } of await allWaiting(copy)) deliverSoon(chat);
+  };
+  /** Waits until this tab has tried it: for one chat, or for all. */
+  const delivered = async (chat?: string) => {
+    while (chat ? due.has(chat) || busy.has(chat) : before.size || due.size || busy.size) await new Promise<void>((resolve) => { listeners.push(resolve); });
+  };
+
+  /** What this tab last told of each chat. */
+  let told: Map<string, string> | undefined;
+  const heads = async (now: KeyValues) => Promise.all((await chatsIn(now)).map((chat) => keptHead(chat, now)));
+  const stateOf = ({ about, record, waiting }: Awaited<ReturnType<typeof keptHead>>) => JSON.stringify([about, record?.revision, waiting?.to]);
+  /** What is not as this tab last told it, whoever changed it. */
+  const news = async (): Promise<HeadChange[]> => {
+    const found = await look(undefined, heads);
+    const here = new Map(found.map((one) => [one.chat, stateOf(one)]));
+    const before = told ?? new Map<string, string>();
+    const changed = await Promise.all(found.filter((one) => before.get(one.chat) !== here.get(one.chat)).map(async (one) => ({ chat: one.chat, head: await headOf(one) })));
+    // One just made gets its first record in a moment.
+    for (const { chat, head } of changed) if (!head) here.delete(chat);
+    told = here;
+    return [...changed.filter(({ head }) => head), ...[...before.keys()].filter((chat) => !found.some((one) => one.chat === chat)).map((chat) => ({ chat, head: undefined }))];
   };
 
   return {
-    async heads() {
-      await syncIfPossible();
-      const found = await look(undefined, async (now) => Promise.all((await chatsIn(now)).map((chat) => keptHead(chat, now))));
-      const heads = await Promise.all(found.map(headOf));
-      return heads.filter((head) => head !== undefined);
+    async heads(here) {
+      if (!here) await syncIfPossible();
+      const found = here ? await copy.together(heads) : await look(undefined, heads);
+      told ??= new Map(found.map((one) => [one.chat, stateOf(one)]));
+      return (await Promise.all(found.map(headOf))).filter((head) => head !== undefined);
     },
     async changes() {
-      if (!news.size) {
-        // The answer only says that there is something. Other requests may have brought newer data meanwhile.
-        const after = await readTo();
-        await send({ method: "GET", path: `${changesAfter(after)}&wait=${WAIT}` }).catch((error) => {
-          if (!refusedWith(error, "resync")) throw error;
-        });
-        await sync();
-      }
-      const changed = [...news];
-      news = new Set();
-      const found = await look(undefined, (now) => Promise.all(changed.map((chat) => keptHead(chat, now)))).catch((error) => {
-        for (const chat of changed) news.add(chat);
-        throw error;
+      void deliverAll().catch(() => {});
+      const here = (await cursors()).length ? await news() : [];
+      if (here.length) return here;
+      // The answer only says that there is something. Other requests may have brought newer data meanwhile.
+      const after = await readTo();
+      await send({ method: "GET", path: `${changesAfter(after)}&wait=${WAIT}` }).catch((error) => {
+        if (!refusedWith(error, "resync")) throw error;
       });
-      const heads = await Promise.all(found.map(async (one) => {
-        const head = await headOf(one);
-        // One just made gets its first record in a moment.
-        return head || !one.about ? [{ chat: one.chat, head }] : [];
-      }));
-      return heads.flat();
+      await sync();
+      return news();
     },
     async records(chats, known = () => 0) {
       // Not with a request for each.
@@ -405,14 +535,15 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       for (const id of images) await copy.removeItem(blobAt(chat, id));
       for (const id of compactions) await copy.removeItem(recordAt(chat, id));
     },
-    async bin(chat) {
-      const binned = await ask<WireChat>({ method: "PUT", path: `/v1/chats/${chat}/bin` });
-      await copy.together((now) => keepChat(binned, now));
-      return Date.parse(binned.binned_until!);
+    async bin(chat, after) {
+      const { at } = await note(chat, "bin", after);
+      return at + BIN;
     },
     async restore(chat) {
-      const restored = await ask<WireChat>({ method: "DELETE", path: `/v1/chats/${chat}/bin` });
-      await copy.together((now) => keepChat(restored, now));
+      await note(chat, "restore");
+      // Without a connection it waits.
+      await delivered(chat);
+      if (!await keptChat(chat)) throw new ChatError("notFound", "The chat was deleted for good.");
     },
     async setDeleteDates(dates) {
       const set: DeleteDate[] = [];
@@ -429,10 +560,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       }
       return set;
     },
-    async remove(chat) {
-      await send({ method: "DELETE", path: `/v1/chats/${chat}` });
-      await forget(chat);
-    },
+    remove: async (chat, after) => void await note(chat, "remove", after),
 
     async sealTurn({ chat, reply, records, deleteAt, readTo }, append) {
       const key = await knownKey(chat) ?? await makeKey(chat);
@@ -454,6 +582,10 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     },
     keyOf: knownKey,
     async wrapFor(next) {
+      // The service wants the key of every chat it has, also of one whose deletion waits.
+      await deliverAll();
+      await delivered();
+      if ((await allWaiting(copy)).length) throw failure ?? new Unanswered();
       await sync();
       return Object.fromEntries(await Promise.all((await look(undefined, chatsIn)).map(async (chat) => [chat, await wrapChatKey(next, chat, (await knownKey(chat))!)])));
     },

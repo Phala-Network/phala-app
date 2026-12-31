@@ -53,6 +53,19 @@ async function alone(task) {
   }
 }
 
+async function openCodeSheet(page, user) {
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Save your recovery code" }).click();
+}
+
+/** After the passkey failed. */
+async function makeCodeInstead(page) {
+  await page.getByRole("button", { name: "My passkey does not work" }).click();
+  await expect(page.getByText(/All your passkeys stop opening these chats\. Your other devices will ask for the new code\./)).toBeVisible();
+  await page.getByRole("button", { name: "Make a new code" }).click();
+}
+
 /** Another device of the same user, with nothing on it yet. */
 async function newDevice(browser) {
   const context = await browser.newContext();
@@ -746,6 +759,103 @@ test("a device that still has the chats open gives the way back in when the pass
   await unlock(other, code);
   await other.getByRole("button", { name: "A title from the model" }).first().click();
   await expect(other.getByText("You said: Still open here")).toBeVisible();
+});
+
+test("who lost the only passkey makes a new code on a device that is still open", async ({ page, browser, browserName }) => {
+  test.skip(browserName !== "chromium", "Only Chromium has a passkey device for tests.");
+  const user = newUser();
+  const { devtools, authenticatorId } = await addPasskeyDevice(page);
+  await signIn(page, user);
+  await page.getByRole("button", { name: "Continue with Face ID, fingerprint or passkey" }).click();
+  await page.getByRole("button", { name: "Later" }).click();
+  await send(page, "Only a passkey");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  await devtools.send("WebAuthn.clearCredentials", { authenticatorId });
+  await page.reload();
+  await expect(page.getByText("You said: Only a passkey")).toBeVisible();
+
+  const other = await newDevice(browser);
+  await addPasskeyDevice(other);
+  await signIn(other, user);
+  await other.getByRole("button", { name: "Lost your passkey?" }).click();
+  await expect(other.getByText(/Make a new recovery code there, in Settings, and enter it here\./)).toBeVisible();
+
+  await openCodeSheet(page, user);
+  await page.getByRole("button", { name: "Show recovery code" }).click();
+  await makeCodeInstead(page);
+  const code = await recoveryCode(page);
+  await page.getByRole("button", { name: CODE_KEPT }).click();
+  await expect(page.getByRole("button", { name: CODE_KEPT })).toHaveCount(0);
+
+  await other.getByRole("button", { name: "Use recovery code" }).click();
+  await unlock(other, code);
+  await other.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(other.getByText("You said: Only a passkey")).toBeVisible();
+});
+
+test("a new code in place of a passkey counts only once it is saved, and is not offered when the service fails", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Only Chromium has a passkey device for tests.");
+  const user = newUser();
+  const { devtools } = await addPasskeyDevice(page);
+  // The app has a frame of its own. The user goes on, or not, when the system asks for the passkey.
+  await page.addInitScript(() => {
+    const main = window.top;
+    const get = navigator.credentials.get.bind(navigator.credentials);
+    navigator.credentials.get = async (options) => {
+      if (main.cancelsPasskey) throw new DOMException("Cancelled", "NotAllowedError");
+      return get(options);
+    };
+  });
+  const passkeyWorks = (works) => page.evaluate((cancels) => { window.cancelsPasskey = cancels; }, !works);
+  const fails = page.getByRole("button", { name: "My passkey does not work" });
+  const show = page.getByRole("button", { name: "Show recovery code" });
+  await signIn(page, user);
+  await page.getByRole("button", { name: "Continue with Face ID, fingerprint or passkey" }).click();
+  await page.getByRole("button", { name: "Later" }).click();
+  await send(page, "Mine");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  await page.reload();
+  await openCodeSheet(page, user);
+  await expect(show).toBeVisible();
+  await expect(fails).toHaveCount(0);
+
+  // The user gives up halfway: the passkey still opens the chats.
+  await passkeyWorks(false);
+  await show.click();
+  await makeCodeInstead(page);
+  await expect(page.getByText(/this code opens your chats in place of your passkeys/)).toBeVisible();
+  const dropped = await recoveryCode(page);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await passkeyWorks(true);
+  await openCodeSheet(page, user);
+  await show.click();
+  await expect(page.getByText(/^([0-9A-Z]{5}-){4}[0-9A-Z]{6}$/)).toBeVisible();
+
+  // The passkey did its part, and the service does not answer.
+  const answers = await standIn(page, outside, (route) => route.abort());
+  await page.getByRole("button", { name: CODE_KEPT }).click();
+  await expect(page.getByText("That did not work. Check your connection and try again.")).toBeVisible();
+  await expect(fails).toHaveCount(0);
+  answers();
+  await page.getByRole("button", { name: "Later" }).click();
+
+  await passkeyWorks(false);
+  await openCodeSheet(page, user);
+  await show.click();
+  await makeCodeInstead(page);
+  const code = await recoveryCode(page);
+  expect(code).not.toBe(dropped);
+  await page.getByRole("button", { name: CODE_KEPT }).click();
+  await expect(page.getByRole("button", { name: CODE_KEPT })).toHaveCount(0);
+
+  await passkeyWorks(true);
+  await devtools.send("Storage.clearDataForOrigin", { origin: new URL(page.url()).origin, storageTypes: "all" });
+  await signIn(page, user);
+  await expect(page.getByRole("textbox", { name: "Recovery code" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use passkey" })).toHaveCount(0);
+  await unlock(page, code);
+  await page.getByRole("button", { name: "A title from the model" }).first().click();
+  await expect(page.getByText("You said: Mine")).toBeVisible();
 });
 
 test("somebody with the user's sign-in cannot keep the user's passkey from opening the chats", async ({ page, browser, browserName }) => {

@@ -1,11 +1,11 @@
 // The recovery code: shown at the first start, or offered later when a passkey made the key.
-import { effect, lifecycle, platform, type Signal, signal, Storage, Text, View } from "nsh";
+import { batch, effect, lifecycle, platform, type Signal, signal, Storage, Text, View } from "nsh";
 import { Button, icons, Section, Sheet } from "../ui";
 import { confirmed } from "../ui/alert";
 import { isMobileApp } from "../ui/platform";
 import { notify } from "../ui/Notifications";
 import { copySecret } from "./clipboard";
-import { t } from "./i18n";
+import { sentences, t } from "./i18n";
 import type { SaveFile } from "./save-file";
 import type { ChatHost } from "./store";
 import { SettingRow } from "./SettingRow";
@@ -63,20 +63,32 @@ export function RecoveryCodeSheet(props: Pick<ChatHost, "saveFile" | "copySecret
   const code = () => open(vault)?.code;
   const kept = signal<Kept>(undefined);
   const later = () => { vault.back(); props.onClose(); };
+  /** The code shown takes the place of passkeys that do not work. */
+  const instead = signal(false);
   /** The code shown takes the place of another. */
   const replaces = () => Boolean(code()) && !open(vault)?.codeMissing;
+  /** Not when the service gave no answer: that says nothing of the passkey, and all others would stop working. */
+  const passkeyFails = () => !code() && ["passkeyRefused", "noPasskey", "passkeyUnfit"].includes(vault.error() ?? "");
+  const makeInstead = async () => {
+    const description = sentences(t("vault.insteadAbout"), vault.canPasskey() && t("vault.insteadPasskey"));
+    if (!await confirmed({ title: t("vault.insteadTitle"), description, confirm: t("vault.replaceConfirm"), cancel: t("common.cancel") })) return;
+    // Another device may have saved a code while the question stood.
+    if (!open(vault)?.codeMissing) return;
+    batch(() => { vault.error.set(undefined); instead.set(true); vault.replaceCode(); });
+  };
   effect(() => { if (!open(vault)?.codeMissing && !code()) props.onClose(); });
   // Right after the passkey was made nothing more is asked for, so the code is there at once.
   effect(() => { if (!vault.busy() && open(vault)?.codeMissing && !code() && vault.codeAtHand()) void vault.offerCode(); });
   return (
     <Sheet open title={t("vault.code")} onClose={later} footer={<>
-      <Button size="md" variant="ghost" label={t(replaces() ? "common.cancel" : "vault.later")} disabled={vault.busy()} onPress={later} />
+      <Button size="md" variant="ghost" label={t(replaces() || instead() ? "common.cancel" : "vault.later")} disabled={vault.busy()} onPress={later} />
       <Button size="md" variant={code() && !kept() ? "outline" : "primary"} label={code() ? codeDone(kept()) : t("vault.showCode")} loading={vault.busy()} onPress={() => void (code() ? vault.codeSaved() : vault.offerCode())} />
     </>}>
       <View class="gap-4">
-        <Text class="text-sm leading-5 text-muted-foreground">{t(replaces() ? "vault.codeNew" : code() ? "vault.codeSpare" : "vault.codeOffer")}</Text>
+        <Text class="text-sm leading-5 text-muted-foreground">{t(instead() ? "vault.codeInstead" : replaces() ? "vault.codeNew" : code() ? "vault.codeSpare" : "vault.codeOffer")}</Text>
         <If when={code()}>{(shown) => <CodeBox code={shown()} kept={kept} saveFile={props.saveFile} copySecret={props.copySecret} />}</If>
         <VaultError vault={vault} />
+        <If when={passkeyFails()}><View class="items-center"><Button size="md" label={t("vault.passkeyFails")} disabled={vault.busy()} onPress={() => void makeInstead()} /></View></If>
       </View>
     </Sheet>
   );

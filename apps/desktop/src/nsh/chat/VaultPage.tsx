@@ -191,15 +191,18 @@ function Locked(props: { vault: VaultStore; state: Shown<"locked">; place: Signa
       <Step icon={icons.lock} title={t("vault.enterCode")} text={t("vault.enterCodeText")} quiet>
         <CodeForm vault={vault} autoFocus />
         <VaultError vault={vault} />
-        {back("ways")}
+        {back(vault.hasCode() ? "ways" : "lost")}
       </Step>
     </If>
     <If when={place() === "lost"}>
       <Step icon={icons.lock} title={lost()} text={[
-        ...known() ? [t(vault.hasCode() ? "vault.lostWay" : "vault.lostNoCode")] : [],
+        ...known() ? [t("vault.lostWay")] : [],
         sentences(t("vault.lostText"), props.state.hasCopy && t("vault.lostCopy"), t(known() && !vault.hasCode() ? "vault.lostLaterPasskey" : "vault.lostLater")),
       ].join("\n\n")} quiet={trail.from !== undefined}>
         <Button wide size="md" variant="primary" label={t("vault.begin")} ref={ledTo(trail, "begin", "saving")} disabled={vault.busy()} onPress={() => vault.canPasskey() ? go("begin") : void vault.startNew()} />
+        <If when={known() && !vault.hasCode()}>
+          <Button wide size="md" variant="outline" label={t("vault.useCode")} ref={ledTo(trail, "code")} disabled={vault.busy()} onPress={() => go("code")} />
+        </If>
         {back("ways")}
         <VaultError vault={vault} />
         <If when={known()}><View class="pt-6"><ChatSets vault={vault} sets={props.state.vaults} /></View></If>

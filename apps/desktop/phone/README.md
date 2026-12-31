@@ -22,7 +22,7 @@ workflows. Nothing was tested on a real phone yet.
 | Feature | Android emulator | iPhone simulator | Real phone |
 | --- | --- | --- | --- |
 | Starts, light and dark, large text, on its side | yes | yes | no |
-| Keyboard: the message and Send stay in sight | yes | upright yes, on its side open | no |
+| Keyboard: the message and Send stay in sight | yes | yes | no |
 | Sample chat, reply, list, menu, bin and undo, back by the system's gesture | yes | yes | no |
 | Sign-in and sign-out in the sample app | yes | yes | no |
 | Draft and sign-in survive a restart, sealed; gone after a new install | yes | yes | no |
@@ -30,7 +30,7 @@ workflows. Nothing was tested on a real phone yet.
 | A reply goes on after the app was away or was killed | yes | yes | no |
 | Export by the share sheet | yes | yes | no |
 | Preview of a page, a drawing and a diagram, without scripts | yes | open | no |
-| Share text, links and files into Phala | yes, handed over readable by the system | file yes, sealed; link open | no |
+| Share text, links and files into Phala | yes, handed over readable by the system | yes, sealed | no |
 | Picture from the photo library, photo from the camera | yes | picture yes, no camera in a simulator | no |
 | PDF and Office files | yes | yes | no |
 | Dictation: recording and its permission, with sample text | yes | yes | no |

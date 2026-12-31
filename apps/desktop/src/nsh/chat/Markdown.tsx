@@ -81,6 +81,8 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
       renderImage={(image) => <ImageLink source={image.src} alt={image.alt} />}
       class="gap-3 text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground"
       classes={{
+        // Closer to their own text than to the one before. NSH gives them twice the room that other chats do.
+        heading: "mt-0 -mb-1.5",
         heading1: "text-xl leading-7",
         heading2: "text-lg leading-7",
         heading3: "text-base leading-6",
@@ -93,7 +95,8 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
         tableGrid: `min-w-0 grid-cols-none auto-cols-[minmax(${COLUMN}px,auto)] border-l-0 border-t-0`,
         tableHead: "bg-transparent",
         tableCell: "border-r-0",
-        table: props.found ? "pt-7 pointer-coarse:pt-(--touch)" : undefined,
+        // The line of its menu is room enough above it.
+        table: props.found ? "-mt-3 pt-7 pointer-coarse:pt-(--touch)" : "-mt-3",
       }}
     />
   );

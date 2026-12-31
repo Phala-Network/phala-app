@@ -779,7 +779,7 @@ test("an account that the provider does not identify is told that chat is not av
   await expect(page.getByRole("heading", { name: "Chat is not available for this account yet" })).toBeVisible();
   // The way to another account.
   await signOut(page).click();
-  await signOut(page).last().click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("button", { name: "Continue with Phala" })).toBeVisible();
 });
 

@@ -13,8 +13,8 @@ const SMALLEST: usize = 4096;
 const DOUBLING: usize = 64 * 1024;
 /// Status and fields of an answer take a multiple of this.
 const HEAD: usize = 256;
-/// Each piece of a run's events takes a multiple of this.
-const EVENTS: usize = 1024;
+/// What a piece of a run's events takes. A larger one takes its `bucket`.
+const EVENTS: [usize; 2] = [1024, 2048];
 /// What sealing adds to a part: its length before, its tag after, and, for
 /// content, the length inside.
 const CHUNK: usize = 2 + 16;
@@ -86,7 +86,9 @@ fn head_length(fields: &HeaderMap) -> usize {
 
 /// Adds a comment to some server-sent events, or to none.
 pub fn fill_events(mut events: Vec<u8>) -> Bytes {
-    let filled = (events.len() + b":\n\n".len()).next_multiple_of(EVENTS);
+    let least = events.len() + b":\n\n".len();
+    let filled = EVENTS.into_iter().find(|size| least <= *size);
+    let filled = filled.unwrap_or_else(|| bucket(least));
     events.push(b':');
     events.resize(filled - 2, b' ');
     events.extend(b"\n\n");

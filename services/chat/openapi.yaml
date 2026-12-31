@@ -966,8 +966,8 @@ paths:
         replaced; the reply still arrives with the changes.
 
         Closing the stream does not affect the run. Something is sent every 100 ms,
-        1 KiB or a multiple of it, with all events since the last time or none. A
-        comment fills it, which a client skips.
+        with all events since the last time or none. A comment, which a client skips,
+        fills it up to 1 or 2 KiB, or to a size of `fixtures/sizes.json`.
 
         A **snapshot** is sent at most once, as the first event, and only when text or
         reasoning events lie after `after`: any at all when `after` is 0, two or more

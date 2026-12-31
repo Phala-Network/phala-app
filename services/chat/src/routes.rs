@@ -982,15 +982,31 @@ fn event_text(event: &RunEvent) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::Timing;
-    use crate::reply::{Event, ReplyLog};
+    use crate::reply::{Event, Found, ReplyLog, Source};
     use crate::store::{NewRun, RunKind, RunState};
     use futures_util::StreamExt;
     use http_body_util::BodyExt;
     use sqlx::PgPool;
 
-    /// When a follower gets each piece, and how long it is. After each pause, in
-    /// milliseconds, the model writes such a word. The run ends after three seconds.
-    async fn seen(words: Vec<(u64, &'static str)>) -> Vec<(u128, usize)> {
+    fn text(text: &str) -> Event {
+        Event::Text { text: text.into() }
+    }
+
+    /// A search with so many results of a usual length.
+    fn sources(count: usize) -> Event {
+        let source = |n| Source {
+            n,
+            url: format!("https://example.com/{}", "a".repeat(60)),
+            title: "t".repeat(60),
+            published: Some("2025-12-29T00:00:00Z".into()),
+        };
+        let found = Found::Sources((1..=count).map(source).collect());
+        Event::Sources { found }
+    }
+
+    /// When a follower gets each piece, and how long it is. Each event comes after
+    /// such a pause, in milliseconds. The run ends after three seconds.
+    async fn seen(happens: Vec<(u64, Event)>) -> Vec<(u128, usize)> {
         let registry = crate::registry::Registry::default();
         let allowance = Arc::<Allowance>::default();
         let log = ReplyLog::new(Uuid::nil(), 0, "model".into(), None);
@@ -999,29 +1015,24 @@ mod tests {
         let follower = registry.follow(&run).unwrap();
         let mut stream = Box::pin(events(run.clone(), follower, 0));
         let began = tokio::time::Instant::now();
-        let written: String = words.iter().map(|(_, word)| *word).collect();
+        let count = happens.len() + 1;
         let writing = async {
-            for (pause, word) in words {
+            for (pause, event) in happens {
                 tokio::time::sleep(Duration::from_millis(pause)).await;
-                let text = word.into();
-                run.log.send_modify(|log| log.push(1, Event::Text { text }));
+                run.log.send_modify(|log| log.push(1, event));
             }
             tokio::time::sleep_until(began + Duration::from_millis(2950)).await;
             let end = end_event(EndState::Done, None, None);
             run.log.send_modify(|log| log.push(1, end));
         };
         let reading = async {
-            let (mut pieces, mut read) = (Vec::new(), String::new());
+            let (mut pieces, mut read) = (Vec::new(), 0);
             while let Some(Ok(piece)) = stream.next().await {
                 pieces.push((began.elapsed().as_millis(), piece.len()));
-                for line in str::from_utf8(&piece).unwrap().lines() {
-                    if let Some(event) = line.strip_prefix("data: ") {
-                        let event: Value = serde_json::from_str(event).unwrap();
-                        read += event["event"]["text"].as_str().unwrap_or_default();
-                    }
-                }
+                let lines = str::from_utf8(&piece).unwrap().lines();
+                read += lines.filter(|line| line.starts_with("data: ")).count();
             }
-            assert_eq!(read, written);
+            assert_eq!(read, count);
             pieces
         };
         tokio::join!(writing, reading).1
@@ -1031,11 +1042,22 @@ mod tests {
     async fn a_stream_shows_neither_words_nor_their_rhythm() {
         let every_tick: Vec<_> = (0..=30).map(|tick| (tick * 100, 1024)).collect();
         assert_eq!(seen(Vec::new()).await, every_tick);
-        assert_eq!(seen(vec![(20, "a "); 100]).await, every_tick);
-        // Long words, and a pause for a search of the web.
-        let mut words = vec![(30, "incomprehensibilities "); 20];
-        words.push((1500, "Found."));
-        assert_eq!(seen(words).await, every_tick);
+        let short = (0..100).map(|_| (20, text("a "))).collect();
+        assert_eq!(seen(short).await, every_tick);
+        let long = || (0..20).map(|_| (30, text("incomprehensibilities ")));
+        assert_eq!(seen(long().collect()).await, every_tick);
+        // A search shows only a coarse step for the list of its results.
+        for (results, step) in [(1, 1024), (5, 2048), (7, 2048), (15, 4096)] {
+            let search = Event::Search {
+                query: "tides".into(),
+                shortened: false,
+                usage: None,
+            };
+            let found = [(10, search), (1450, sources(results)), (30, text("Found."))];
+            let mut expected = every_tick.clone();
+            expected[21].1 = step;
+            assert_eq!(seen(long().chain(found).collect()).await, expected);
+        }
     }
 
     #[sqlx::test]

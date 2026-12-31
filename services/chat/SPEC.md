@@ -127,7 +127,7 @@ The service holds chat key, credential and text in memory until the reply and re
 | JSON answer, errors included | Spaces after the JSON | The next step |
 | Status and header fields of an answer | A field `padding`, which nobody reads. An answer without content is filled to the total of a small one with content | A multiple of 256 bytes |
 | Blob | Zeros after it and its size in `content-size`, if the client asks with `accept-padding: ?1` | The next step |
-| Events of a run | One piece every 100 ms while somebody follows, with all events since the last one, or none. A comment fills it | 1 KiB, or a multiple |
+| Events of a run | One piece every 100 ms while somebody follows, with all events since the last one, or none. A comment fills it | 1 or 2 KiB, or the next step |
 
 Steps are 4, 8, 16, 32 and 64 KiB; above, those of [Padmé](https://petsymposium.org/popets/2019/popets-2019-0056.php), at most 3.2% more. `fixtures/sizes.json` has samples for every client. Content is filled inside its own piece, not by the header, because the seal closes status, fields and each piece of content one by one and shows the length of each. Fixed sizes rather than random ones, which average out over many messages.
 
@@ -135,11 +135,11 @@ Measured with 200 streams at once, each of 50 words a second for 30 s, against a
 
 | | Each word at once | Every 100 ms |
 | --- | --- | --- |
-| Bytes on the wire, each stream | 5.1 KB/s | 10.5 KB/s, whatever the model does |
+| Bytes on the wire, each stream | 5.1 KB/s | 10.5 KB/s while the model only writes |
 | Delay that the service adds | 0.5 ms on average, 5 at most | 51 ms on average, 103 at most |
 | Processor time for all 200 streams, without the runs themselves | 4.2 s, 13% of a core | 1.6 s, 5% of a core |
 
-What stays visible: that somebody chats, when and how often; how long a reply takes; the step of a request, which grows with the chat; whether an answer has content, to whoever sees the pieces of the seal. Above about 110 words a second a piece needs a second KiB. **The way from the service to the gateway is not evened out:** there the words still come one by one, over TLS.
+What stays visible: that somebody chats, when and how often; how long a reply takes; the step of a request, which grows with the chat; whether an answer has content, to whoever sees the pieces of the seal; a web search, if its list of results needs more than 1 KiB, and then the step of that list; a model that writes more than about 110 words a second; the step of the text so far when somebody comes back to a run; the exact size of a shared copy, and of blobs and requests of clients that do not fill them up. **The way from the service to the gateway is not evened out:** there the words still come one by one, over TLS.
 
 A relay (RFC 9458) between client and service could hide the user's network address from the service and its host. It would not hide the account, which the sealed credential names, nor sizes and times. There is none, and no setting for one.
 
@@ -267,7 +267,7 @@ We review `tuf-browser` ourselves before launch.
 | Party | Sees |
 | --- | --- |
 | Operator, database | §4 columns, sizes, times; can delete, withhold or roll back |
-| Cloud host, network | Addresses, when somebody is connected, sizes in steps (§2). Between service and gateway, the size and time of each piece of a reply. Whoever ends TLS in front of the service also sees which shared copy is opened, by its id, from which address and when |
+| Cloud host, network | Addresses, when somebody is connected, sizes, most of them in steps (§2). Between service and gateway, the size and time of each piece of a reply. Whoever ends TLS in front of the service also sees which shared copy is opened, by its id, from which address and when |
 | Whoever has the link to a shared chat | That copy, until the link ends; whatever they saved of it for good |
 | Phala or RedPill account service | Credential, account, sign-in checks |
 | Gateway and model hardware | Text of the current request. The operator chooses the machines, among the listed releases |

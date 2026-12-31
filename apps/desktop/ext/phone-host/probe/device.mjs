@@ -122,6 +122,7 @@ function android(app) {
       });
     },
     tapAt: (x, y) => shell(`input tap ${Math.round(x)} ${Math.round(y)}`),
+    tapTwiceAt: (x, y) => shell(`input tap ${Math.round(x)} ${Math.round(y)}; input tap ${Math.round(x)} ${Math.round(y)}`),
     holdAt: (x, y) => shell(`input swipe ${Math.round(x)} ${Math.round(y)} ${Math.round(x)} ${Math.round(y)} 1200`),
     drag: (x, from, to) => shell(`input swipe ${[x, from, x, to].map(Math.round).join(" ")} 500`),
     type: (text) => shell(`input text '${text.replaceAll(" ", "%s")}'`),
@@ -320,6 +321,11 @@ function ios(app) {
       return nodes;
     },
     tapAt: (x, y) => axe("tap", "-x", String(Math.round(x)), "-y", String(Math.round(y))),
+    /** In one call: a call for each takes longer than a side menu needs to go. */
+    tapTwiceAt(x, y) {
+      const step = `tap -x ${Math.round(x)} -y ${Math.round(y)}`;
+      axe("batch", "--step", step, "--step", step);
+    },
     holdAt: (x, y) => axe("touch", "-x", String(Math.round(x)), "-y", String(Math.round(y)), "--down", "--up", "--delay", "1.2"),
     drag: (x, from, to) => axe("swipe", "--start-x", String(Math.round(x)), "--start-y", String(Math.round(from)), "--end-x", String(Math.round(x)), "--end-y", String(Math.round(to)), "--duration", "0.5"),
     type: (text) => axe("type", text),
@@ -393,6 +399,10 @@ export function device(platform, build) {
       const { x, y, width, height } = await phone.see(label, seconds);
       phone.tapAt(x + width / 2, y + height / 2);
       await sleep(400);
+    },
+    async pressTwice(label) {
+      const { x, y, width, height } = await phone.see(label);
+      phone.tapTwiceAt(x + width / 2, y + height / 2);
     },
     /** Fails if the app crashed or froze since the last call. The system's own dialog for it is hidden. */
     assertHealthy() {

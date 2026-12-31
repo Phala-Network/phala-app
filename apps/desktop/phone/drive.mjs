@@ -151,6 +151,29 @@ await test("the list is a side menu, and its menu moves a chat to the bin and ba
   await shot("undo");
 });
 
+await test("what the side menu opens is there once the menu has gone", async () => {
+  const row = (label) => async () => { await hold("Tip calculator"); await press(label); };
+  for (const [name, open, shown] of [
+    ["search", () => press("Search chats"), "Recent"],
+    ["project", () => press("New project"), "Create"],
+    ["project-pressed-twice", () => phone.pressTwice("New project"), "Create"],
+    ["move", row("Move to project"), "Cancel"],
+    ["share", row(/^Share/), "Share a copy of this chat"],
+  ]) {
+    phone.kill();
+    phone.launch();
+    await see("Demo", 60);
+    await toList();
+    await open();
+    await see(shown);
+    // iOS ended the app only after the sheet was seen, when the menu had slid out.
+    await sleep(3000);
+    assert(find(shown), `${name} is gone again`);
+    phone.assertHealthy();
+    await shot(`from-menu-${name}`);
+  }
+});
+
 await test("a chat opens from the list, and is exported through the share sheet", async () => {
   await toList();
   await press(CHAT);

@@ -52,3 +52,11 @@ test("the system's alert asks where there is nothing to tick, and the sheet wher
     expect([platform, app.dialogs().length]).toEqual([platform, system ? 2 : 0]);
   }
 }, 60_000);
+
+test("the system's alert offers the recovery code where there is none yet, and then signs nobody out", async () => {
+  const app = await open("./demo/SignOut.tsx", { platform: "ios", width: 900, height: 900 });
+  app.onDialog(() => "Save recovery code");
+  await app.press("role:button[Ask without a recovery code]");
+  await app.waitFor("text:Done: nothing, code");
+  expect(app.dialogs()[0]?.message).toContain("You have no recovery code. Only your passkey opens your chats again.");
+}, 60_000);

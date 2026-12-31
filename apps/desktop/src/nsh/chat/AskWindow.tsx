@@ -4,7 +4,7 @@ import { currentWindow, GlobalShortcut, type MenuItem, Window } from "nsh/deskto
 import { Button, IconButton, icons, WRITING } from "../ui";
 import { announceReply } from "./announce-reply";
 import { type Dictated, withSpoken } from "./dictation";
-import { DictationBar } from "./DictationBar";
+import { DictateButton, DictationBar } from "./DictationBar";
 import { askKeys, choosing, refused as keysRefused } from "./ask-keys";
 import { AskSetting } from "./AskSetting";
 import { activePath, textOf } from "./engine/tree";
@@ -133,7 +133,7 @@ function Ask(props: Page & { show: () => void }) {
         <View class="min-w-0 flex-1">
           <MessageInput autoFocus label={t(conversation() ? "ask.more" : "ask.title")} value={question()} onChange={(text) => { question.set(text); refused.set(undefined); }} onSubmit={send} />
         </View>
-        <If when={store.dictations.available()}><IconButton ghost label={t("dictation.start")} icon={icons.mic} disabled={store.dictations.busy()} onPress={dictate} /></If>
+        <DictateButton dictations={store.dictations} onPress={dictate} />
         <If when={writing()} else={<IconButton primary label={t("composer.send")} icon={icons.arrowUp} disabled={!question().trim()} onPress={send} />}>
           <IconButton primary label={t("composer.stop")} icon={icons.stop} disabled={reply()?.run.state === "cancelling"} onPress={() => store.engine.stop(chat())} />
         </If>

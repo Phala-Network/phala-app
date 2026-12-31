@@ -6,6 +6,7 @@ import { aboutPayer } from "./account-usage";
 import { AccountAvatar } from "./Account";
 import { setLock } from "./AppLock";
 import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dialogs";
+import { aboutDictation } from "./DictationBar";
 import { language, languageOptions } from "../language";
 import { sentences, t } from "./i18n";
 import { enterKey, lockAfter, textSize } from "./preferences";
@@ -132,6 +133,7 @@ export function ChatSettings(props: ChatSettingsProps) {
           </SettingRow>
         </If>
         {AskSetting && <AskSetting />}
+        <If when={store.dictations.available()}><SettingRow title={t("dictation.title")} description={aboutDictation(store.dictations)} /></If>
         <If when={noticePermission()}>
           {(permission) => (
             <SettingRow title={t("notice.setting")} description={t(permission() === "denied" ? isWeb ? "notice.deniedWeb" : "notice.denied" : isWeb ? "notice.aboutWeb" : "notice.about")}>

@@ -31,12 +31,12 @@ const said = (text: string, send = false, proven = true): Dictated => ({ text, p
 
 test("a recording becomes text by the service, with its proof, and says whether it is to be sent", async () => {
   for (const send of [false, true]) {
-    const { dictation, landed, start, pass } = setup();
+    const { dictations, dictation, landed, start, pass } = setup();
     await start();
     pass(250);
     // One level for each tenth of a second, also where none came.
     expect(dictation()!.state()).toEqual({ step: "recording", began: 0, levels: [0.5, 0.5, 0.5] });
-    expect(dictation()!.local()).toBe(false);
+    expect(dictations.local()).toBe(false);
     dictation()!.finish(send);
     // A second press does nothing.
     dictation()!.finish(!send);
@@ -47,9 +47,9 @@ test("a recording becomes text by the service, with its proof, and says whether 
 });
 
 test("where the device can do it, nothing is sent to the service", async () => {
-  const { dictation, landed, log, start } = setup({ local: "ready" });
+  const { dictations, dictation, landed, log, start } = setup({ local: "ready" });
   await start();
-  expect(dictation()!.local()).toBe(true);
+  expect(dictations.local()).toBe(true);
   dictation()!.finish(false);
   await turn();
   expect(landed).toEqual([said("said here")]);
@@ -59,10 +59,10 @@ test("where the device can do it, nothing is sent to the service", async () => {
 test("a language the device lacks is fetched, and the service helps meanwhile if it can", async () => {
   const helped = setup({ local: "missing" });
   await helped.start();
-  expect([helped.dictation()!.local(), helped.log]).toEqual([false, ["prepare"]]);
+  expect([helped.dictations.local(), helped.log]).toEqual([false, ["prepare"]]);
   const alone = setup({ local: "missing", offered: false });
   await alone.start();
-  expect([alone.dictation()!.local(), alone.log]).toEqual([true, ["prepare"]]);
+  expect([alone.dictations.local(), alone.log]).toEqual([true, ["prepare"]]);
 });
 
 test("a recording that is cancelled, or left before it started, is forgotten, also one that only starts after that", async () => {

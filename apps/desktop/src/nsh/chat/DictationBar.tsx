@@ -1,19 +1,29 @@
 import { announce, createMotion, type JSX, keymap, platform, signal, effect, Text, View, type ViewRef } from "nsh";
 import { Button, IconButton, icons, SWAP } from "../ui";
-import { type Dictation, LEVEL_TIME } from "./dictation";
-import { errorText, sentences, t } from "./i18n";
+import { type Dictation, type Dictations, LEVEL_TIME } from "./dictation";
+import { errorText, t } from "./i18n";
 import { Wave } from "./Wave";
 
 const minutes = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
+/** What becomes of a recording. */
+export const aboutDictation = (dictations: Dictations) => t(dictations.local() ? "dictation.here" : "dictation.service");
+
+export function DictateButton(props: { dictations: Dictations; onPress: () => void }) {
+  return (
+    <If when={props.dictations.available()}>
+      <IconButton ghost label={t("dictation.start")} about={aboutDictation(props.dictations)} icon={icons.mic} disabled={props.dictations.busy()} onPress={props.onPress} />
+    </If>
+  );
+}
+
 /** Stands where the buttons of a message field are while somebody dictates into it, and is as high as they are. */
 export function DictationBar(props: { dictation: Dictation; /** Whether the field can also send what was said. */ sends: boolean }) {
-  const { state, local, finish, cancel } = props.dictation;
+  const { state, finish, cancel } = props.dictation;
   const recording = () => { const now = state(); return now.step === "recording" ? now : undefined; };
   const failed = () => { const now = state(); return now.step === "failed" ? now : undefined; };
-  const where = () => t(local() ? "dictation.here" : "dictation.service");
   let bar: ViewRef | undefined;
-  effect(() => { if (recording()?.levels.length === 0) announce(sentences(t("dictation.recording"), where())); });
+  effect(() => { if (recording()?.levels.length === 0) announce(t("dictation.recording")); });
   // Superwhisper's keys: Escape discards, and stopping and sending have one each. A button in the bar that has the focus keeps Enter and Space.
   const focused = signal(false);
   const within = signal(false);
@@ -29,19 +39,15 @@ export function DictationBar(props: { dictation: Dictation; /** Whether the fiel
       class="min-h-(--height-composer) flex-row items-center gap-1 rounded-(--radius-icon) focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-(--touch)" style={createMotion({ enter: SWAP }).style}>
       <IconButton ghost label={t(failed() ? "common.dismiss" : "dictation.cancel")} icon={icons.x} onPress={cancel} />
       <If when={failed()} else={<>
-        <View class="min-w-0 flex-1">
-          {/* It uses the empty room below the field, so that the line under it needs none of its own. */}
-          <View class="-mt-2 h-6 flex-row items-center gap-2 pointer-coarse:h-9">
-            <If when={recording()} else={<Swapped><Text role="status" class="truncate text-sm leading-5 text-muted-foreground">{t(state().step === "starting" ? "dictation.starting" : "dictation.writing")}</Text></Swapped>}>
-              {(now) => <>
-                <Swapped><Wave began={now().began} levels={now().levels} /></Swapped>
-                <Text class="text-sm tabular-nums text-foreground">{minutes(Math.floor(now().levels.length * LEVEL_TIME / 1000))}</Text>
-              </>}
-            </If>
-          </View>
-          <Text class="truncate text-xs leading-4 text-muted-foreground">{where()}</Text>
+        <View class="h-6 min-w-0 flex-1 flex-row items-center gap-2">
+          <If when={recording()} else={<Swapped><Text role="status" class="truncate text-sm leading-5 text-muted-foreground">{t(state().step === "starting" ? "dictation.starting" : "dictation.writing")}</Text></Swapped>}>
+            {(now) => <>
+              <Swapped><Wave began={now().began} levels={now().levels} /></Swapped>
+              <Text class="text-sm tabular-nums text-foreground">{minutes(Math.floor(now().levels.length * LEVEL_TIME / 1000))}</Text>
+            </>}
+          </If>
         </View>
-        <IconButton ghost label={t("dictation.stop")} icon={icons.square} disabled={!recording()} onPress={() => finish(false)} />
+        <IconButton ghost label={t("dictation.stop")} icon={icons.stop} disabled={!recording()} onPress={() => finish(false)} />
         <If when={props.sends}><IconButton primary label={t("composer.send")} icon={icons.arrowUp} disabled={!recording()} onPress={() => finish(true)} /></If>
       </>}>
         {(now) => <>

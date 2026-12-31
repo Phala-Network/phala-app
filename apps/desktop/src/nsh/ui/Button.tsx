@@ -89,13 +89,14 @@ export function Button(props: {
 
 const ICON_BUTTON_SIZE = { default: "size-(--height-composer) pointer-coarse:size-(--touch)", sm: "size-(--height-icon) pointer-coarse:size-(--touch)", xs: "size-6 pointer-coarse:size-9" } as const;
 
-/** A round outline (or `ghost` or `primary`) button with only an icon; its label names it and is its tooltip. A `primary` one is grey until there is something to do. */
-export function IconButton(props: { label: string; icon: IconSource; size?: keyof typeof ICON_BUTTON_SIZE; ghost?: boolean; primary?: boolean; disabled?: boolean; ref?: (node: ViewRef) => void; onPress: () => void }): JSX.Element {
+/** A round outline (or `ghost` or `primary`) button with only an icon; its label names it and is its tooltip, followed by what there is to know `about` it. A `primary` one is grey until there is something to do. */
+export function IconButton(props: { label: string; about?: string; icon: IconSource; size?: keyof typeof ICON_BUTTON_SIZE; ghost?: boolean; primary?: boolean; disabled?: boolean; ref?: (node: ViewRef) => void; onPress: () => void }): JSX.Element {
   return (
     <BaseButton
       ref={props.ref}
       accessibilityLabel={props.label}
-      tooltip={props.label}
+      accessibilityDescription={props.about}
+      tooltip={props.about ? `${props.label}\n${props.about}` : props.label}
       disabled={props.disabled}
       onPress={() => props.onPress()}
       class={`shrink-0 items-center justify-center rounded-(--radius-icon) border border-transparent ${FOCUS} ${ICON_BUTTON_SIZE[props.size ?? "default"]} ${props.primary ? props.disabled ? "bg-accent" : VARIANT.primary : `disabled:opacity-50 ${props.ghost ? VARIANT.ghost : VARIANT.outline}`}`}

@@ -1,5 +1,5 @@
 // Speech to text for the message field: one recording at a time, for the whole page.
-import { cleanup, signal, untracked } from "nsh";
+import { cleanup, effect, signal, untracked } from "nsh";
 import { ChatError, type ChatErrorKind, type Receipt, type Recording, type Transcript, type Verification } from "./engine/types";
 
 /** Why there is no recording. `denied`: the user or the system does not allow the microphone. `unavailable`: there is none. */
@@ -60,8 +60,6 @@ export interface Dictated {
 export interface Dictation {
   field: DictationField;
   state: () => DictationState;
-  /** Whether this device writes the text itself. Else the service does. */
-  local: () => boolean;
   /** Ends the recording and turns it into text. */
   finish: (send: boolean) => void;
   /** The field goes out of sight: the microphone goes off, and what was said is kept. */
@@ -72,6 +70,8 @@ export interface Dictation {
 
 /** Puts what was said after what is written. Chinese has no spaces between sentences. */
 export const withSpoken = (written: string, spoken: string) => `${written}${/[^\s\u3000-\u9fff\uff00-\uffef]$/.test(written) ? " " : ""}${spoken}`;
+
+export type Dictations = ReturnType<typeof createDictations>;
 
 export function createDictations(options: {
   speech?: Speech;
@@ -86,9 +86,11 @@ export function createDictations(options: {
   const { speech } = options;
   const now = options.now ?? Date.now;
   const all = signal<readonly Dictation[]>([]);
-  /** Whether the device itself can do it, once known. */
-  const capable = signal(false);
-  void speech?.local?.state(options.language()).then((found) => capable.set(found !== "unavailable"), () => {});
+  /** What the device itself can do, once known. */
+  const found = signal<"ready" | "missing" | "unavailable">("unavailable");
+  effect(() => { void speech?.local?.state(options.language()).then(found.set, () => {}); });
+  /** Whether this device writes the text itself. The service does it until the system has the language. */
+  const local = () => found() === "ready" || (found() === "missing" && !options.model());
   /** There is one microphone. */
   const busy = () => all().some(({ state }) => state().step !== "failed");
   const forget = (fields?: readonly DictationField[]) => untracked(all).filter(({ field }) => !fields || fields.includes(field)).forEach(({ cancel }) => cancel());
@@ -99,7 +101,6 @@ export function createDictations(options: {
     const abort = new AbortController();
     const { signal: over } = abort;
     const state = signal<DictationState>({ step: "starting" });
-    const local = signal(false);
     let take: Take<Recording | string> | undefined;
     const cancel = () => {
       abort.abort();
@@ -153,24 +154,22 @@ export function createDictations(options: {
       ended: () => void finish(false),
     };
     const dictation: Dictation = {
-      field, state, local, cancel,
+      field, state, cancel,
       finish: (send) => void finish(send),
       leave: () => state().step === "starting" ? cancel() : void finish(false),
     };
 
     all.update((others) => [...others, dictation]);
     try {
-      const found = await speech.local?.state(options.language());
-      // The service does it until the system has the language.
-      if (found === "missing") {
+      // Awaited in any case: what the recording listens to must not belong to the button that was pressed, which goes away.
+      found.set(await speech.local?.state(options.language()) ?? "unavailable");
+      if (untracked(found) === "missing") {
         const prepared = speech.local!.prepare(options.language());
         if (options.model()) prepared.catch(() => {});
         else await prepared;
       }
       if (over.aborted) return;
-      const here = found === "ready" || (found === "missing" && !options.model());
-      local.set(here);
-      const begun = here ? await speech.local!.transcribe(options.language(), on) : await speech.record(on);
+      const begun = untracked(local) ? await speech.local!.transcribe(options.language(), on) : await speech.record(on);
       if (over.aborted) return begun.cancel();
       take = begun;
       state.set({ step: "recording", began: now(), levels: [] });
@@ -182,8 +181,8 @@ export function createDictations(options: {
   return {
     /** That of the field that `is` it. */
     of: (is: (field: DictationField) => boolean) => all().find(({ field }) => is(field)),
-    available: () => Boolean(speech) && (capable() || Boolean(options.model())),
-    busy, start,
+    available: () => Boolean(speech) && (found() !== "unavailable" || Boolean(options.model())),
+    local, busy, start,
     /** Forgets what is said for these fields, or for all. */
     forget,
   };

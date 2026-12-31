@@ -5,7 +5,7 @@ import { ActionMenu, Button, Icon, IconButton, icons, isPhone, PressTarget, SWAP
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri, takeOne } from "./attachments";
 import { type Dictated, type DictationField, withSpoken } from "./dictation";
-import { DictationBar } from "./DictationBar";
+import { DictateButton, DictationBar } from "./DictationBar";
 import { withQuote } from "./engine/quote";
 import type { Attachment, Conversation } from "./engine/types";
 import { t } from "./i18n";
@@ -304,7 +304,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
             </PressTarget>
           </If>
           <View class={`min-w-0 flex-1 ${isPhone ? "items-start" : "items-end"}`}><ModelPicker store={store} box={box()} /></View>
-          <If when={store.dictations.available()}><IconButton ghost label={t("dictation.start")} icon={icons.mic} disabled={store.dictations.busy()} onPress={dictate} /></If>
+          <DictateButton dictations={store.dictations} onPress={dictate} />
           {sending()}
         </View>
         </If>

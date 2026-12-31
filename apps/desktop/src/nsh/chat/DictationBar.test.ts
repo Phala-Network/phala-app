@@ -4,8 +4,8 @@ const SAID = "This is sample text. The demo does not listen to your recording.";
 const FIELD = "id:composer";
 const STOP = "label:Stop and turn into text";
 
-async function start(platform: "macos" | "linux" = "macos") {
-  const app = await open("../AskPreview.tsx", { platform, width: 1280, height: 800 });
+async function start(platform: "macos" | "linux" = "macos", params = {}) {
+  const app = await open("../AskPreview.tsx", { platform, host: { params }, width: 1280, height: 800 });
   await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });
   return app;
 }
@@ -72,6 +72,35 @@ test("what cannot be sent stays in the field, and the reason is told", async () 
   await holds(app, SAID);
   await app.waitFor("text:/^Not sent\\./");
 }, 150_000);
+
+test("where nothing was heard, nothing is sent, not even what was typed", async () => {
+  const app = await start("macos", { silent: true });
+  await app.type(FIELD, "Note:");
+  await record(app);
+  await app.press("label:Send");
+  await app.waitFor("text:Nothing was heard.", { timeout: 20_000 });
+  expect(app.value(FIELD)).toBe("Note:");
+  expect(app.count("label:Stop the reply")).toBe(0);
+}, 60_000);
+
+test("with a used-up plan nothing is sent, from the page or the small window", async () => {
+  // Its menus are drawn by the app.
+  const app = await start("linux");
+  await app.press("label:/^Account: /");
+  await app.press("text:Paid by");
+  await app.press("label:/^Example studio, Pro plan/");
+  await app.keyboard.press("escape");
+  await app.waitFor("text:/^Your plan is used up/");
+  await record(app);
+  await app.press("label:Send");
+  await holds(app, SAID);
+  await app.waitFor("text:/^Not sent\\./");
+  await app.keyboard.press("mod+shift+u");
+  await app.waitUntil(() => app.windowIds().includes("ask"));
+  await record(app, "label:Dictate >> nth=1");
+  await app.press("label:Send >> nth=1");
+  await app.waitFor("text:Not sent. The main window says why.", { timeout: 20_000 });
+}, 120_000);
 
 test("another chat does not get what was said: it is sent, or stays, where it was recorded", async () => {
   const app = await start();

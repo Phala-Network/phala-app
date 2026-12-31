@@ -1,5 +1,5 @@
-// The chat's page and the ask window without the rest of the desktop app, for the tests of both. A menu stands in for the tray, and a steady tone for the microphone.
-import { mount, setColorScheme } from "nsh";
+// The chat's page and the ask window without the rest of the desktop app, for the tests of both. A menu stands in for the tray, and a steady tone for the microphone, or nothing with the parameter `silent`.
+import { host, mount, setColorScheme } from "nsh";
 import { Menu, Window } from "nsh/desktop";
 import { askEntry, askWindow } from "./chat/AskWindow";
 import type { Speech } from "./chat/dictation";
@@ -13,7 +13,7 @@ const speech: Speech = {
   async record({ level }) {
     const timer = setInterval(() => level(0.7), 100);
     const cancel = () => clearInterval(timer);
-    return { cancel, stop: async () => { cancel(); return { type: "audio/wav", data: new Uint8Array(1) }; } };
+    return { cancel, stop: async () => { cancel(); return { type: "audio/wav", data: new Uint8Array(host.params.silent ? 0 : 1) }; } };
   },
 };
 

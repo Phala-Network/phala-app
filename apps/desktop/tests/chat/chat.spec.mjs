@@ -586,8 +586,12 @@ test("a recording becomes text in the message, which nobody sends but the user",
   await page.getByRole("button", { name: "Stop and turn into text" }).click();
   await expect(composer(page)).toHaveValue(/^Spoken as audio\/(webm|ogg|mp4)\.$/);
   await expect(page.getByText("There is no valid proof")).toHaveCount(0);
-  await send(page, "Typed instead");
-  await expect(page.getByText("You said: Typed instead")).toBeVisible();
+  await expect(page.getByText(/^You said: /)).toHaveCount(0);
+  await page.getByRole("button", { name: "Dictate" }).click();
+  await expect(page.getByText("0:01")).toBeVisible();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText(/^You said: Spoken as (audio\/\w+)\. Spoken as \1\./)).toBeVisible();
+  await expect(composer(page)).toHaveValue("");
 });
 
 test("imported chats are saved, each once, and open on another device", async ({ page, browser }) => {

@@ -297,31 +297,6 @@ async fn a_message_in_progress_is_not_erased(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn deleting_a_chat_stops_its_run_on_another_instance(pool: PgPool) {
-    let (upstream, _home, device) = setup(&pool).await;
-    let elsewhere = Instance::start(&upstream, &pool).await;
-    let other = device.at(elsewhere.address).await;
-    let chat = ChatOnDevice::new(&device);
-    let (run, _, start) = chat.first_run("endless", "Hello");
-    device.put_run(run, &start).await;
-    // The model is being called.
-    device.follow(run, 0).await.event().await.unwrap();
-    let deleted = other
-        .send("DELETE", &format!("/v1/chats/{}", chat.id), b"")
-        .await;
-    assert_eq!(deleted.status, 204);
-    until("the model stops", || {
-        upstream.calls.lock().unwrap().abandoned == 1
-    })
-    .await;
-    let records: i64 = sqlx::query_scalar("select count(*) from records")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(records, 0);
-}
-
-#[sqlx::test(migrations = false)]
 async fn nothing_of_a_deleted_chat_can_be_followed(pool: PgPool) {
     let (upstream, _home, device) = setup(&pool).await;
     let elsewhere = Instance::start(&upstream, &pool).await;
@@ -347,6 +322,15 @@ async fn nothing_of_a_deleted_chat_can_be_followed(pool: PgPool) {
         let last = rest.await.expect("the follower ends").pop().unwrap();
         assert_eq!(last["event"]["type"], "end");
     }
+    until("the model stops", || {
+        upstream.calls.lock().unwrap().abandoned == 1
+    })
+    .await;
+    let records: i64 = sqlx::query_scalar("select count(*) from records")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(records, 0);
 }
 
 #[sqlx::test(migrations = false)]

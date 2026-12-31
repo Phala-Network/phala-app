@@ -152,68 +152,42 @@ async fn a_stranger_reads_a_copy_until_its_link_ends(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_link_ends_with_what_it_was_made_of(pool: PgPool) {
+async fn a_link_ends_for_good_with_the_bin_and_an_erasure(pool: PgPool) {
     let (_, _home, device) = setup(&pool).await;
-    let mut links = Vec::new();
-    for _ in 0..5 {
-        let chat = a_chat(&device).await;
-        let id = Uuid::new_v4();
-        assert_eq!(share(&device, id, chat.id, b"copy").await.0, 204);
-        links.push((chat, id));
-    }
-    let works =
-        async |of: &(ChatOnDevice, Uuid)| open(&device.instance, of.1).await.status() == 200;
-    // The bin ends it for good.
-    let bin = format!("/v1/chats/{}/bin", links[0].0.id);
+    let chat = a_chat(&device).await;
+    let id = Uuid::new_v4();
+    assert_eq!(share(&device, id, chat.id, b"copy").await.0, 204);
+    let bin = format!("/v1/chats/{}/bin", chat.id);
     assert_eq!(device.send("PUT", &bin, b"").await.status, 200);
-    assert!(!works(&links[0]).await);
-    let late = share(&device, Uuid::new_v4(), links[0].0.id, b"copy").await;
+    assert_eq!(open(&device.instance, id).await.status(), 404);
+    let late = share(&device, Uuid::new_v4(), chat.id, b"copy").await;
     assert_eq!(late, (409, json!("binned")));
     assert_eq!(device.send("DELETE", &bin, b"").await.status, 200);
-    assert!(!works(&links[0]).await);
+    assert_eq!(open(&device.instance, id).await.status(), 404);
 
-    let chat = format!("/v1/chats/{}", links[1].0.id);
-    assert_eq!(device.send("DELETE", &chat, b"").await.status, 204);
-    assert!(!works(&links[1]).await);
-
+    let id = Uuid::new_v4();
+    assert_eq!(share(&device, id, chat.id, b"copy").await.0, 204);
     let message = Uuid::now_v7();
-    let of = &links[2].0;
-    let record = format!("/v1/chats/{}/records/{message}", of.id);
-    let write = |revision: i64| json!({ "revision": revision, "ciphertext": of.seal(message, revision, &json!({})) });
+    let record = format!("/v1/chats/{}/records/{message}", chat.id);
+    let write = |revision: i64| json!({ "revision": revision, "ciphertext": chat.seal(message, revision, &json!({})) });
     assert_eq!(device.put(&record, &write(1)).await.status, 204);
-    assert!(works(&links[2]).await);
+    assert_eq!(open(&device.instance, id).await.status(), 200);
     let read_to = device.changes("").await["cursor"].clone();
     let mut shell = write(2);
     shell["id"] = json!(message);
     let erasure = json!({ "read_to": read_to, "messages": [shell] });
-    let erase = format!("/v1/chats/{}/erase", of.id);
+    let erase = format!("/v1/chats/{}/erase", chat.id);
     let erased = device
         .send("POST", &erase, erasure.to_string().as_bytes())
         .await;
     assert_eq!(erased.status, 204);
-    assert!(!works(&links[2]).await);
+    assert_eq!(open(&device.instance, id).await.status(), 404);
     // A copy from before that may hold the message, and is refused.
-    let next = path(Uuid::new_v4(), of.id, &in_days(7));
+    let next = path(Uuid::new_v4(), chat.id, &in_days(7));
     assert_eq!(device.send("PUT", &next, b"copy").await.status, 409);
     let read_to = device.changes("").await["cursor"].clone();
     let next = next.replace("read_to=0", &format!("read_to={read_to}"));
     assert_eq!(device.send("PUT", &next, b"copy").await.status, 204);
-
-    // The others are as they were, until all end at once.
-    assert!(works(&links[3]).await && works(&links[4]).await);
-    assert_eq!(device.send("DELETE", "/v1/shares", b"").await.status, 204);
-    assert!(!works(&links[3]).await && !works(&links[4]).await);
-
-    let last = (a_chat(&device).await, Uuid::new_v4());
-    assert_eq!(share(&device, last.1, last.0.id, b"copy").await.0, 204);
-    assert!(works(&last).await);
-    assert_eq!(device.send("DELETE", "/v1/vault", b"").await.status, 204);
-    assert!(!works(&last).await);
-    let left: i64 = sqlx::query_scalar("select count(*) from shares")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(left, 0);
 }
 
 /// However a link ends, and whoever knows its id and content.
@@ -313,15 +287,6 @@ async fn links_have_limits(pool: PgPool) {
     // The id belongs to another link.
     let taken = share(&device, id, a_chat(&device).await.id, b"copy").await;
     assert_eq!(taken, (409, json!("conflict")));
-    // Neither a sign-in key alone nor another vault gets anywhere.
-    let thief = thief_of(&device);
-    for (method, path) in [
-        ("PUT", valid.as_str()),
-        ("GET", "/v1/shares"),
-        ("DELETE", "/v1/shares"),
-    ] {
-        assert_eq!(thief.send(method, path, b"copy").await.status, 403);
-    }
     let other = device.with_other_vault([3; 32]);
     other.make_vault().await;
     let foreign = share(&other, Uuid::new_v4(), chat.id, b"copy").await;

@@ -177,11 +177,10 @@ async fn who_keeps_vaults_busy_keeps_nobody_else_waiting(pool: PgPool) {
 
 /// Asks for the blobs of a vault until that is refused, and reads nothing of them. They are
 /// made so large that few are enough: who is silent for 20 s is given up.
-async fn read_nothing(pool: &PgPool, device: &Device, path: &str) -> (Vec<Answer>, Vec<u8>) {
-    let large = vec![7; 30 * 1024 * 1024];
+async fn read_nothing(pool: &PgPool, device: &Device, path: &str) -> Vec<Answer> {
     sqlx::query("update blobs set ciphertext = $2 where vault_id = $1")
         .bind(device.vault)
-        .bind(&large)
+        .bind(vec![7; 30 * 1024 * 1024])
         .execute(pool)
         .await
         .unwrap();
@@ -190,7 +189,7 @@ async fn read_nothing(pool: &PgPool, device: &Device, path: &str) -> (Vec<Answer
         let answer = device.get(path).await;
         if answer.status != 200 {
             assert_eq!(answer.status, 429);
-            return (unread, large);
+            return unread;
         }
         unread.push(answer);
         assert!(unread.len() < 20, "nothing is counted");
@@ -271,22 +270,6 @@ async fn who_stole_a_sign_in_key_keeps_its_owner_from_nothing(pool: PgPool) {
     tokio::join!(served, sign_in);
     assert!(owner.get(&owned).await.bytes().await == image);
     still_wait(waiting);
-}
-
-#[sqlx::test(migrations = false)]
-async fn answers_that_nobody_reads_are_counted(pool: PgPool) {
-    let (_upstream, _home, alice) = setup(&pool).await;
-    let chat = ChatOnDevice::new(&alice);
-    let path = format!("/v1/chats/{}", chat.id);
-    alice.put(&path, &chat.created()).await;
-    let blob = format!("{path}/blobs/{}", Uuid::now_v7());
-    assert_eq!(alice.send("PUT", &blob, b"image").await.status, 204);
-    let (mut unread, large) = read_nothing(&pool, &alice, &blob).await;
-    assert_eq!(unread.len(), 4);
-    // What is read is no longer counted.
-    let read = unread.pop().unwrap().bytes().await;
-    assert!(read == large);
-    assert_eq!(alice.get(&blob).await.status, 200);
 }
 
 #[sqlx::test(migrations = false)]

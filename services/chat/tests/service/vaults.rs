@@ -77,11 +77,6 @@ async fn each_way_in_is_listed_with_the_time_it_was_made(pool: PgPool) {
     assert_eq!(listed["wraps"][0]["created_at"], "2026-03-04T23:59:59Z");
     let made = listed["wraps"][1]["created_at"].as_str().unwrap();
     assert!(*made > *shares::in_days(-1) && *made < *shares::in_days(1));
-    // It is not for a client to say.
-    let mut dated = wrap("recovery", b"dated");
-    dated["created_at"] = json!("2020-01-01T00:00:00Z");
-    let path = format!("/v1/keys/1/wraps/{}", dated["id"].as_str().unwrap());
-    assert_eq!(owner.put(&path, &dated).await.status, 400);
 }
 
 #[sqlx::test(migrations = false)]

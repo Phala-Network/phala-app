@@ -2029,6 +2029,71 @@ test("the service proves itself once at a start, and again before anything goes 
   takesKey();
 });
 
+test("a message sent while the hardware is checked waits on the device, also over a reload, and goes only after the check", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, "Before");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  await page.goto("about:blank");
+  const posts = [];
+  page.on("request", (request) => { if (request.method() === "POST" && request.url().endsWith("/ohttp-gateway")) posts.push(request); });
+  const queue = page.getByRole("group", { name: "Queued messages" });
+  let held = [];
+  let holding = true;
+  await page.route("**/ohttp-gateway", (route) => { if (holding && route.request().method() === "GET") held.push(route); else return route.continue(); });
+  const release = async () => { holding = false; await Promise.all(held.map((route) => route.continue())); held = []; };
+
+  await page.goto("/");
+  await send(page, "Early words");
+  await expect(queue.getByText("Waiting for the encryption check")).toBeVisible();
+  await expect(queue.getByText("Early words")).toBeVisible();
+  await expect(composer(page)).toHaveValue("");
+  await expect.poll(() => held.length).toBeGreaterThan(0);
+  // As long as the pause before drafts are kept, and then some.
+  await page.waitForTimeout(1_000);
+  held = [];
+  await page.reload();
+  await expect(queue.getByText("Early words")).toBeVisible();
+  await expect(queue.getByText("This message was not sent yet.")).toBeVisible();
+  expect(posts).toEqual([]);
+  await send(page, "Second words");
+  await expect.poll(() => held.length).toBeGreaterThan(0);
+  expect(posts).toEqual([]);
+  await release();
+  // The one just sent goes by itself, and the one from before after the reply to it.
+  await expect(page.getByText("You said: Second words")).toBeVisible();
+  await expect(page.getByText("You said: Early words")).toBeVisible();
+  await expect(queue).toHaveCount(0);
+});
+
+test("a message sent while the hardware is checked stays with the user when the check fails", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, "Before");
+  await expect(reply(page, "Encrypted")).toBeVisible();
+  await page.goto("about:blank");
+  let answer = () => {};
+  const failed = new Promise((resolve) => { answer = resolve; });
+  // An answer that proves nothing.
+  await page.route("**/ohttp-gateway", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    await failed;
+    await route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, json: {} });
+  });
+  const posts = [];
+  page.on("request", (request) => { if (request.method() === "POST" && request.url().endsWith("/ohttp-gateway")) posts.push(request); });
+  await page.goto("/");
+  await send(page, "Private words");
+  const queue = page.getByRole("group", { name: "Queued messages" });
+  await expect(queue.getByText("Private words")).toBeVisible();
+  answer();
+  await expect(queue.getByText("Not verified, so this message was not sent.")).toBeVisible();
+  await expect(queue.getByRole("button", { name: "Send next" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /^Not verified\. About this conversation/ })).toBeVisible();
+  await queue.getByRole("button", { name: "Options for Private words" }).click();
+  await page.getByRole("menuitem", { name: "Remove from the queue" }).click();
+  await expect(queue).toHaveCount(0);
+  expect(posts).toEqual([]);
+});
+
 test("nothing is sent while the list names no release of the service", async ({ page }) => {
   await withdraw(page, "none");
   const asked = [];

@@ -10,8 +10,9 @@ export interface Sending extends Required<Draft> {
   chat: string;
 }
 
-/** A message that waits for the reply before it. */
+/** A message that waits for the reply before it, or for the proof of the connection. */
 export interface Queued extends Required<Draft> {
+  /** Empty when the models were not known yet. */
   model: string;
 }
 

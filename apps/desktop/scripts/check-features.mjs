@@ -10,7 +10,7 @@ const targets = JSON.parse(await readFile(path.join(import.meta.dirname, "featur
 const nsh = process.env.NSH_BIN || "nsh";
 
 /** Whatever is neither shared nor chat belongs to the proxy, so a new file counts until it is listed here. */
-const SHARED = [/^src\/nsh\/(ui\/|theme\.json$|(device-choice|download|language)\.ts$)/, /^src\/nsh\/assets\/(service-|ath-maas|paddlepaddle)/, /^src\/shared\/contracts(\.generated)?\.ts$/, /^node_modules\/@lobehub\/icons-static-svg\//, /^src\/phone\//];
+const SHARED = [/^src\/nsh\/(ui\/|theme\.json$|(count-text|device-choice|download|language)\.ts$)/, /^src\/nsh\/assets\/(service-|ath-maas|paddlepaddle)/, /^src\/shared\/(contracts(\.generated)?|lib\/intl)\.ts$/, /^node_modules\/@lobehub\/icons-static-svg\//, /^src\/phone\//];
 const featureOf = (module) => SHARED.some((shared) => shared.test(module)) ? undefined
   : /^src\/nsh\/chat\/(Ask|ask-)/.test(module) ? "quick window"
   : /^(src\/nsh\/chat|node_modules\/pdfjs-dist)\//.test(module) ? "chat" : "proxy";
@@ -35,7 +35,7 @@ for (const [target, { entry, features, without }] of Object.entries(targets)) {
       const feature = featureOf(module);
       if (feature && !features.includes(feature)) failures.push(`${target}: ${module} belongs to "${feature}"`);
     }
-    // The page for strangers has nothing of an account.
+    // Releases have no sample data, and the page for strangers has nothing of an account.
     if (without) for (const module of modules) if (new RegExp(without).test(module)) failures.push(`${target}: ${module} has no place here`);
     for (const feature of features) {
       if (!modules.some((module) => featureOf(module) === feature)) failures.push(`${target}: nothing of "${feature}" is bundled`);

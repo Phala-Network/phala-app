@@ -2,6 +2,10 @@ import { View } from "nsh";
 import { Input } from "nsh/base";
 import { Label } from "./Display";
 
+/** What is typed in or chosen from. For a finger it has the room of `--touch`, and text of 16 px: Safari on iPhone zooms in on smaller fields. */
+export const CONTROL = "h-(--height-input) pointer-coarse:h-(--touch)";
+export const CONTROL_TEXT = "text-sm pointer-coarse:text-base";
+
 interface FieldProps {
   label: string;
   value: string;
@@ -19,7 +23,7 @@ export function Field(props: FieldProps) {
     <View class="gap-2">
       <Label text={props.label} />
       <Input
-        class="w-full rounded-(--radius-control) border border-input bg-card px-3 h-(--height-input) text-sm text-foreground focus:border-ring focus:ring-2 focus:ring-ring/30"
+        class={`w-full rounded-(--radius-control) border border-input bg-card px-3 ${CONTROL} ${CONTROL_TEXT} text-foreground focus:border-ring focus:ring-2 focus:ring-ring/30`}
         accessibilityLabel={props.label}
         placeholder={props.placeholder}
         value={props.value}
@@ -40,6 +44,6 @@ export function Field(props: FieldProps) {
 export function TextArea(props: Pick<FieldProps, "label" | "value" | "onChange" | "placeholder" | "maxLength"> & { tall?: boolean }) {
   return (
     <Input multiline accessibilityLabel={props.label} placeholder={props.placeholder} value={props.value} maxLength={props.maxLength} onChange={({ value }) => props.onChange(value)}
-      class={`${props.tall ? "h-64" : "h-28"} rounded-(--radius-group) border border-input bg-card px-3 py-2 text-sm leading-5 text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/30`} />
+      class={`${props.tall ? "h-64" : "h-28"} rounded-(--radius-group) border border-input bg-card px-3 py-2 ${CONTROL_TEXT} text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/30`} />
   );
 }

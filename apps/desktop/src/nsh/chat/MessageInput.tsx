@@ -41,7 +41,7 @@ export function MessageInput(props: Pick<InputProps, "ref" | "autoFocus" | "onPa
       onPaste={props.onPaste}
       onContentSizeChange={({ size }) => height.set(size.height)}
       testID={props.testID}
-      class="px-3 py-2 text-[15px] leading-6 text-foreground placeholder:text-muted-foreground"
+      class="px-3 py-2 text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground placeholder:text-muted-foreground"
       style={{ height: Math.max(LINE, Math.min(LINE * fontScale() * (props.maxLines ?? 7), height())) + 16 }}
     />
   );

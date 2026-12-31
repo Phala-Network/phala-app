@@ -11,11 +11,12 @@ import { chatMenu } from "./chat/shortcuts";
 import { nativeSignIn } from "./chat/sign-in-native";
 import { nativeVoices } from "./chat/read-aloud-native";
 import { nativeSpeech } from "./chat/speech-native";
-import { api, appearance, report, saveAppearance } from "./session";
+import { api, appearance, report, restorePlace, saveAppearance } from "./session";
+import { Home } from "./home/Home";
 import { start } from "./shell";
 
 export async function startWithService({ address, releases }: { address: string; releases: Releases | ReleaseList }) {
-  const [host] = await Promise.all([import("chat-host"), restorePreferences()]);
+  const [host] = await Promise.all([import("chat-host"), restorePreferences(), restorePlace()]);
   const values = deviceValues(host.ChatValues);
   const platform = nativePlatform(host, nativeReleases(host, releases));
   // One for as long as the app runs: it knows what is being written, and the keys that no key store takes.
@@ -30,7 +31,7 @@ export async function startWithService({ address, releases }: { address: string;
       host: { askWindow, saveFile, copySecret: (text: string) => api.copyText(text, true), readPdf: readPdf && pdfReader(readPdf), speech: nativeSpeech(host.Microphone, host.LocalSpeech), voices: nativeVoices(host.LocalVoices) },
     };
   };
-  start({ menu: chatMenu, tray: askEntry, view: (props) => (
+  start({ menu: chatMenu, tray: askEntry, home: Home, view: (props) => (
     <Chat setup={setup()} active={props.active} show={props.show} appearance={{ value: () => appearance() ?? "system", set: (value) => void saveAppearance(value).catch(report) }} />
   ) });
 }

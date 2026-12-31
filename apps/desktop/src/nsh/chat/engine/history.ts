@@ -2,27 +2,10 @@
 import { activePath, attachmentsOf, textOf, textWithSources } from "./tree";
 import type { ChatSettings, Conversation, WholeProject } from "./types";
 
-interface ConversationGroup {
-  id: "pinned" | "today" | "yesterday" | "week" | "older";
-  conversations: Conversation[];
-}
-
-const DAY = 24 * 60 * 60 * 1000;
-
-/** The list as mainstream chat apps group it: pinned first, then by the day of the last message. */
-export function groupConversations(conversations: readonly Conversation[], now: number): ConversationGroup[] {
-  const midnight = new Date(now).setHours(0, 0, 0, 0);
-  // Noon of the day before is safe from daylight saving changes.
-  const yesterday = new Date(midnight - DAY / 2).setHours(0, 0, 0, 0);
-  const week = new Date(midnight - 6.5 * DAY).setHours(0, 0, 0, 0);
-  const groups: ConversationGroup[] = (["pinned", "today", "yesterday", "week", "older"] as const)
-    .map((id) => ({ id, conversations: [] }));
-  for (const conversation of [...conversations].sort((a, b) => b.updatedAt - a.updatedAt)) {
-    const at = conversation.updatedAt;
-    const group = conversation.pinned ? 0 : at >= midnight ? 1 : at >= yesterday ? 2 : at >= week ? 3 : 4;
-    groups[group]!.conversations.push(conversation);
-  }
-  return groups.filter(({ conversations: { length } }) => length);
+/** The list as other chat apps have it: the pinned chats, and all others, each with the last used first. */
+export function groupConversations(conversations: readonly Conversation[]) {
+  const sorted = [...conversations].sort((a, b) => b.updatedAt - a.updatedAt);
+  return { pinned: sorted.filter(({ pinned }) => pinned), recent: sorted.filter(({ pinned }) => !pinned) };
 }
 
 export interface SearchResult {

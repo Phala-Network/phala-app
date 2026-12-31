@@ -1,6 +1,7 @@
 // The signed-in account, as the chat needs it. The host app owns the sign-in.
 import { batch, cleanup, signal } from "nsh";
 import type { ServiceProvider } from "../../shared/contracts";
+import { formatMoney } from "../../shared/lib/intl";
 import { t, type TextKey } from "./i18n";
 
 export type AccountProvider = Exclude<ServiceProvider, "custom">;
@@ -113,5 +114,5 @@ export function createAccountStore(service: AccountService, device: AccountDevic
 /** What is left, in the words of the app's account page. */
 export function allowance(account: Account): string {
   if (account.plan) return t("account.plan", { plan: account.plan.name, percent: account.plan.usedPercent });
-  return account.balanceUsd === undefined ? "" : t("account.balance", { amount: `$${account.balanceUsd.toFixed(2)}` });
+  return account.balanceUsd === undefined ? "" : t("account.balance", { amount: formatMoney(account.balanceUsd) });
 }

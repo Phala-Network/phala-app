@@ -256,7 +256,7 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
   await before.getByRole("button", { name: "A title from the model" }).first().click();
   await expect(before.getByText("You said: Before")).toBeVisible();
   await page.getByRole("button", { name: `Account: ${user}` }).click();
-  await page.getByText("Settings", { exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Replace", exact: true }).click();
   await page.getByRole("button", { name: "Make a new code" }).click();
   const code = await recoveryCode(page);
@@ -357,7 +357,7 @@ test("imported chats are saved, each once, and open on another device", async ({
       ({ uuid: randomUUID(), sender, text, content: [{ type: "text", text }], created_at: "2026-01-02T03:04:05Z", attachments: [], files: [] })),
   }));
   await page.getByRole("button", { name: `Account: ${user}` }).click();
-  await page.getByText("Settings", { exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Import chats" }).click();
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Choose file" }).click();
@@ -379,7 +379,7 @@ test("a changed export proves nothing, and its instructions count only when the 
   await expect(reply(page, "Encrypted")).toBeVisible();
   const settings = async (on) => {
     await on.getByRole("button", { name: /^Account: / }).click();
-    await on.getByText("Settings", { exact: true }).click();
+    await on.getByRole("menuitem", { name: "Settings" }).click();
   };
   await settings(page);
   const saved = page.waitForEvent("download");
@@ -672,7 +672,7 @@ test("a device whose chats were deleted on another one keeps nothing of them", a
   await expect(encrypted(other)).toBeVisible();
 
   await page.getByRole("button", { name: `Account: ${user}` }).click();
-  await page.getByText("Settings", { exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
   await page.getByRole("button", { name: /^Delete: Chats since/ }).click();
   await page.getByRole("button", { name: "Delete everything" }).click();
   for (const each of [page, other]) await expect(withCode(each)).toBeVisible();
@@ -856,7 +856,7 @@ test("whoever has the link reads the copy without an account, until it is turned
   await signIn(other, user);
   await unlock(other, code);
   await other.getByRole("button", { name: `Account: ${user}` }).click();
-  await other.getByText("Settings", { exact: true }).click();
+  await other.getByRole("menuitem", { name: "Settings" }).click();
   await other.getByRole("button", { name: "Open: Shared links" }).click();
   await expect(other.getByRole("button", { name: "Copy the link to A title from the model" })).toBeVisible();
   await other.getByRole("button", { name: "Turn off: A title from the model" }).click();

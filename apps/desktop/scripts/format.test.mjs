@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { currency, formatCalendarDate, formatCompact, formatMoney, formatUsageValue, protectedShare } from "../src/shared/lib/format.ts";
+import { formatUsageValue, protectedShare } from "../src/shared/lib/format.ts";
+import { currency, followLanguage, formatCalendarDate, formatCompact, formatCompactMoney, formatList, formatMoney, formatNearDay, pluralForm } from "../src/shared/lib/intl.ts";
+
+let language = "en";
+followLanguage(() => language);
 
 test("a compact figure keeps small fractions, as on the cost axis", () => {
   assert.equal(formatCompact(0.02), "0.02");
   assert.equal(formatCompact(0.25), "0.25");
   assert.equal(formatCompact(1500), "1.5K");
+  assert.deepEqual([0, 0.02, 950, 1500].map(formatCompactMoney), ["$0", "$0.02", "$950", "$1.5K"]);
 });
 
 test("a cost is exact to six decimals and shows at least two, as the CLI writes it", () => {
@@ -51,4 +56,16 @@ test("100% protected means every response, however many there are", () => {
   assert.equal(protectedShare(1198, 1202), "99.6%");
   assert.equal(protectedShare(999_999, 1_000_000), "99.9%");
   assert.equal(protectedShare(0, 3), "0%");
+});
+
+test("near days, lists and counts follow the shown language", (context) => {
+  context.after(() => { language = "en"; });
+  const now = new Date(2026, 10, 18, 23, 30).getTime();
+  const written = () => [-1, 0, 1, 6, 7].map((days) => formatNearDay(new Date(2026, 10, 18 + days, 0, 15).getTime(), now)).concat(formatList(["a", "b", "c"]));
+  assert.deepEqual(written(), ["yesterday", "today", "tomorrow", "Tuesday", "Nov 25", "a, b, and c"]);
+  assert.deepEqual([1, 2].map(pluralForm), ["one", "other"]);
+  language = "zh-CN";
+  assert.deepEqual(written(), ["昨天", "今天", "明天", "星期二", "11月25日", "a、b和c"]);
+  language = "pl";
+  assert.deepEqual([1, 2, 5, 1.5].map(pluralForm), ["one", "few", "many", "other"]);
 });

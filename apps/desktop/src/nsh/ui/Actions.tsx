@@ -10,6 +10,8 @@ import { isMobileApp } from "./platform";
 
 export interface Action {
   label: string;
+  /** A short fact at its end. */
+  value?: string;
   icon?: IconSource;
   /** The SF Symbol of iOS that means the same as `icon`. */
   symbol?: string;
@@ -29,9 +31,12 @@ export interface ActionSection {
 
 type Sections = readonly ActionSection[];
 
+/** The menus of the system have one text for an item. */
+const wordsOf = ({ label, value }: Action) => value ? `${label} · ${value}` : label;
+
 const systemItems = (sections: Sections): MenuButtonItem[] => sections.map(({ title, detail, actions }, section) => ({
   id: "", label: [title, detail].filter(Boolean).join(" · "), inline: true, singleSelection: actions.some(({ checked }) => checked !== undefined),
-  items: actions.map(({ label, symbol, checked, destructive, disabled }, index) => ({ id: `${section} ${index}`, label, icon: symbol, checked, destructive, disabled })),
+  items: actions.map((action, index) => ({ id: `${section} ${index}`, label: wordsOf(action), icon: action.symbol, checked: action.checked, destructive: action.destructive, disabled: action.disabled })),
 }));
 
 function choose(sections: Sections, id: string) {
@@ -41,7 +46,7 @@ function choose(sections: Sections, id: string) {
 
 const desktopItems = (sections: Sections): DesktopItem[] => sections.flatMap(({ actions }, section) => [
   ...(section ? [{ type: "separator" as const }] : []),
-  ...actions.map(({ label, checked, destructive, disabled, onSelect }) => ({ label, checked, destructive, disabled, onSelect })),
+  ...actions.map((action) => ({ label: wordsOf(action), checked: action.checked, destructive: action.destructive, disabled: action.disabled, onSelect: action.onSelect })),
 ]);
 
 function Items(props: { sections: Sections }) {
@@ -52,7 +57,7 @@ function Items(props: { sections: Sections }) {
         <If when={index()}><MenuSeparator /></If>
         <If when={section().title}>{(title) => <MenuText title={title()} detail={section().detail} />}</If>
         <Each of={section().actions} key={({ label }) => label}>
-          {(action) => <MenuItem label={action().label} icon={action().icon} checked={action().checked} destructive={action().destructive} disabled={action().disabled} onSelect={() => action().onSelect()} />}
+          {(action) => <MenuItem label={action().label} value={action().value} icon={action().icon} checked={action().checked} destructive={action().destructive} disabled={action().disabled} onSelect={() => action().onSelect()} />}
         </Each>
       </>}
     </Each>
@@ -91,7 +96,7 @@ export function ActionArea(props: { sections: Sections; children: JSX.Element })
   }
   return (
     <ContextMenu items={systemItems(props.sections)} onSelect={({ id }) => choose(props.sections, id)} trigger={props.children}
-      popupClass="min-w-52 gap-0.5 rounded-(--radius-group) border border-border bg-popover p-1 shadow-lg" backdropClass="bg-neutral-950/40">
+      popupClass="min-w-52 gap-0.5 rounded-(--radius-popup) border border-border bg-popover p-1 shadow-lg" backdropClass="bg-neutral-950/40">
       <Items sections={props.sections} />
     </ContextMenu>
   );

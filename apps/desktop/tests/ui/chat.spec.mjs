@@ -28,8 +28,16 @@ async function open(page) {
   await expect(page.getByRole("button", { name: "Encrypted. About this conversation's encryption" })).toBeVisible();
 }
 
-async function expectAccessible(page, screen) {
-  const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+async function ask(page) {
+  await page.getByRole("textbox", { name: "Message" }).fill("Show me the quadratic formula with an example");
+  await page.keyboard.press("Enter");
+}
+
+/** With `popup` only that is looked at for the size of its targets: it may cover a part of one below it. */
+const POPUP = '[role="dialog"], [role="menu"], [role="listbox"]';
+async function expectAccessible(page, screen, popup) {
+  const builder = popup ? new AxeBuilder({ page }).include(popup) : new AxeBuilder({ page });
+  const { violations } = await builder.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     // Experimental: it joins the lines of a label without a space, so a name with the same words does not count.
     .disableRules(["label-content-name-mismatch"]).analyze();
   const found = violations.flatMap(({ id, help, nodes }) => nodes
@@ -65,7 +73,7 @@ for (const colorScheme of ["light", "dark"]) {
     for (const button of [/^Model: /, "Encrypted. About this conversation's encryption", /^Account: /, "Options for Flat sourdough"]) {
       await page.getByRole("button", { name: button }).click();
       await expect(page.getByRole("dialog").or(page.getByRole("menu")).or(page.getByRole("listbox")).first()).toBeVisible();
-      await expectAccessible(page, String(button));
+      await expectAccessible(page, String(button), POPUP);
       await page.keyboard.press("Escape");
     }
   });
@@ -129,7 +137,7 @@ const REMOTE = { name: "Online", lang: "en-US", localService: false, default: tr
 test("a reply is read by a voice on the device, and never by a remote one", async ({ page }) => {
   await page.addInitScript(fakeVoices, [REMOTE]);
   await open(page);
-  await page.getByRole("button", { name: "Show me the quadratic formula with an example" }).click();
+  await ask(page);
   await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
   const read = page.getByRole("button", { name: "Read aloud" });
   await expect(read).toHaveCount(0);
@@ -165,7 +173,7 @@ test("a reply is read by a voice on the device, and never by a remote one", asyn
     },
   ]) {
     await page.getByRole("button", { name: "New chat", exact: true }).first().click();
-    await page.getByRole("region", { name: "New chat" }).getByRole("button", { name: "Show me the quadratic formula with an example" }).click();
+    await ask(page);
     await read.click({ timeout: 20_000 });
     await expect.poll(async () => (await said()).at(-1)).toBe("Samantha: The quadratic formula solves");
     await leave();
@@ -179,7 +187,7 @@ test("Chrome for Android calls every voice local, so there is no reading", async
   await route(page);
   await page.addInitScript(fakeVoices, [LOCAL]);
   await open(page);
-  await page.getByRole("button", { name: "Show me the quadratic formula with an example" }).click();
+  await ask(page);
   await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole("button", { name: "Read aloud" })).toHaveCount(0);
   await context.close();
@@ -188,7 +196,7 @@ test("Chrome for Android calls every voice local, so there is no reading", async
 test("on a phone what is wider than the page scrolls by itself, and nothing lies over it", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await open(page);
-  await page.getByRole("button", { name: "Chats", exact: true }).click();
+  await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
   await page.getByRole("button", { name: "Database for an online shop", exact: true }).click();
   /** The part around it that scrolls sideways. */
   const scroller = (inside) => inside.evaluateHandle((node) => {
@@ -209,7 +217,7 @@ test("on a phone what is wider than the page scrolls by itself, and nothing lies
 });
 
 for (const { width, height } of [{ width: 1280, height: 800 }, { width: 400, height: 760 }, { width: 1280, height: 420 }]) {
-  test(`the models open above what is being written, at ${width} by ${height} px`, async ({ page }) => {
+  test(`the models leave what is being written in view, or take a sheet, at ${width} by ${height} px`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await open(page);
     const field = page.getByRole("textbox", { name: "Message", exact: true });
@@ -221,11 +229,13 @@ for (const { width, height } of [{ width: 1280, height: 800 }, { width: 400, hei
     await page.keyboard.press("Enter");
     const list = page.getByRole("listbox", { name: "Models" });
     await expect(list).toBeVisible();
+    const sheet = height < 800;
+    await expect(page.getByRole("dialog", { name: "Models" }).filter({ has: page.getByRole("button", { name: "Close" }) })).toHaveCount(sheet ? 1 : 0);
     await expect.poll(async () => {
       const [text, models] = await Promise.all([field.boundingBox(), list.boundingBox()]);
-      return models.y + models.height <= text.y && models.x >= 0 && models.x + models.width <= width;
+      return models.height >= 100 && (sheet || models.y + models.height <= text.y) && models.y >= 0 && models.y + models.height <= height && models.x >= 0 && models.x + models.width <= width;
     }).toBe(true);
-    if (width < 720) return;
+    if (sheet) return;
     const before = await list.boundingBox();
     await page.getByRole("option", { name: /^Kimi K3\.1 Pro, Best/ }).hover();
     await expect(page.getByText("It costs more and takes longer.")).toBeVisible();
@@ -240,7 +250,7 @@ test("how long a model thinks is chosen below the models, and remembered for tha
   const level = (name) => page.getByRole("radio", { name, exact: true });
   await expect(page.getByText("Default: Standard")).toBeVisible();
   await expect(level("Standard")).toBeChecked();
-  await expectAccessible(page, "the levels of thinking");
+  await expectAccessible(page, "the levels of thinking", POPUP);
   // From the search field by the keyboard, past the list, which scrolls.
   await page.getByRole("textbox", { name: "Search models" }).or(page.getByRole("combobox", { name: "Search models" })).focus();
   await page.keyboard.press("Tab");
@@ -348,15 +358,16 @@ for (const width of [360, 1280]) {
     const cut = await options.evaluateAll((rows) => rows.flatMap((row) => [...row.querySelectorAll("*")])
       .filter((part) => !part.children.length && part.scrollWidth > part.clientWidth + 1).map((part) => part.textContent));
     expect(cut).toEqual([]);
-    await expectAccessible(page, "the models");
+    await expectAccessible(page, "the models", POPUP);
     const search = page.getByRole("textbox", { name: "Search models" }).or(page.getByRole("combobox", { name: "Search models" }));
     if (width < 720) {
+      await search.click();
       await search.press("ArrowDown");
       await search.press("Tab");
       await expect(page.getByRole("button", { name: "About Kimi K3.1 Pro" })).toBeFocused();
       await page.keyboard.press("Enter");
       await expect(page.getByText("It costs more and takes longer.")).toBeVisible();
-      await expectAccessible(page, "the details of a model");
+      await expectAccessible(page, "the details of a model", POPUP);
       await page.keyboard.press("Shift+Tab");
     }
     // By what it is made for, which only the catalog's description says.

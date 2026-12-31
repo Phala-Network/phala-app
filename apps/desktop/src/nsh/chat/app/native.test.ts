@@ -11,17 +11,22 @@ async function start(platform: "ios" | "android" | "windows"): Promise<App> {
 }
 
 for (const platform of ["ios", "android"] as const) {
-  test(`${platform}: the list is one step back from the chat`, async () => {
+  test(`${platform}: the list is a menu beside the chat`, async () => {
     const app = await start(platform);
     expect(app.shows("id:composer")).toBe(true);
     await app.type("id:composer", "half a thought");
-    await app.back();
+    await app.press("role:button[Open sidebar]");
     await app.waitFor(`text:${TITLE}`);
+    if (platform === "android") {
+      await app.back();
+      expect(app.shows(`text:${TITLE}`)).toBe(false);
+      await app.press("role:button[Open sidebar]");
+    }
     await app.press(`text:${TITLE}`);
     await app.waitFor("id:transcript");
     expect(app.value("id:composer")).toBe("");
-    await app.back();
-    await app.press("role:button[New chat]");
+    await app.press("role:button[Open sidebar]");
+    await app.press("role:dialog >> role:button[New chat]");
     await app.waitFor("id:composer");
     expect(app.value("id:composer")).toBe("half a thought");
   }, 60_000);
@@ -46,6 +51,16 @@ test("on its side with the keyboard up, a phone shows the field and not the file
   await app.setKeyboardHeight(0);
   await app.waitFor("role:button[Remove Pasted text.txt]");
   await app.waitFor("label:/^Model/");
+}, 60_000);
+
+test("a long message in a new chat keeps Send above the keyboard", async () => {
+  const app = await open(ENTRY, { platform: "ios", width: 393, height: 852 });
+  await app.waitFor("id:composer", { timeout: 20_000 });
+  await app.setKeyboardHeight(336);
+  await app.type("id:composer", Array(9).fill("A line.").join("\n"));
+  const send = app.layout("role:button[Send]");
+  if (!send) throw new Error("not on screen");
+  expect(send.y + send.height).toBeLessThanOrEqual(852 - 336);
 }, 60_000);
 
 test("a right click on a desktop opens the system's menu, and Undo brings a chat back", async () => {

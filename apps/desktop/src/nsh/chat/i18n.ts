@@ -1,6 +1,8 @@
 // The chat's words in each language. They are added here and not put into the
 // app's `locales/`, so a build without the chat does not carry them.
 import { addTranslations, t as translate } from "nsh/i18n";
+import { formatCount } from "../../shared/lib/intl";
+import { countText as countedText } from "../count-text";
 import type { ChatErrorKind } from "./engine/types";
 import en from "./locales/en.json" with { type: "json" };
 import zh from "./locales/zh.json" with { type: "json" };
@@ -10,8 +12,20 @@ export type TextKey = keyof typeof en;
 const translations: Record<"en" | "zh", Record<TextKey, string>> = { en, zh };
 addTranslations(translations);
 
-/** The text in the language the app shows. Call it where the text is shown, so that it follows a change. */
-export const t = (key: TextKey, values?: Readonly<Record<string, string | number>>): string => translate(key, values);
+type Values = Readonly<Record<string, string | number>>;
+
+/** The text in the language the app shows, with its numbers as that language writes them. Call it where the text is shown, so that it follows a change. */
+export const t = (key: TextKey, values?: Values): string =>
+  translate(key, values && Object.fromEntries(Object.entries(values).map(([name, value]) => [name, typeof value === "number" ? formatCount(value) : value])));
+
+type CountKey = TextKey extends infer Key ? Key extends `${infer Name}.other` ? Name : never : never;
+
+/** A text whose words change with the count in it: "1 chat", "2,048 chats". */
+export const countText = (key: CountKey, count: number): string => countedText(translate, key, count);
+
+/** Whole sentences after one another, without those there are none of. Chinese has no space between them. */
+export const sentences = (...texts: readonly (string | false | undefined)[]): string =>
+  texts.filter(Boolean).join(t("language.tag").startsWith("zh") ? "" : " ");
 
 /** An error in the user's language. The service's own words are fixed English. */
 export const errorText = (kind: ChatErrorKind): string => {

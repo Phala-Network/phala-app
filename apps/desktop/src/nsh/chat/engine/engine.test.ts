@@ -920,15 +920,10 @@ test("search reads titles and messages, in any script", () => {
   expect(ids("lunch")).toEqual([]);
 });
 
-test("the list is grouped by calendar day, pinned chats first", () => {
-  const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
-  const chats = [
-    chat("old", "", at(1, 12)), chat("week", "", at(24, 0)), chat("yesterday", "", at(29, 0)),
-    chat("today", "", at(30, 0)), chat("pinned", "", at(1, 1), [], { pinned: true }),
-  ];
-  expect(groupConversations(chats, at(30, 9)).map(({ id, conversations }) => [id, conversations[0]!.id])).toEqual([
-    ["pinned", "pinned"], ["today", "today"], ["yesterday", "yesterday"], ["week", "week"], ["older", "old"],
-  ]);
+test("pinned chats come first, and in each group the last used", () => {
+  const chats = [chat("old", "", 1), chat("new", "", 3), chat("pinned", "", 0, [], { pinned: true }), chat("middle", "", 2)];
+  const { pinned, recent } = groupConversations(chats);
+  expect([pinned, recent].map((group) => group.map(({ id }) => id))).toEqual([["pinned"], ["new", "middle", "old"]]);
 });
 
 test("an export holds the shown path as Markdown, and every version as JSON", async () => {

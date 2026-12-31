@@ -62,7 +62,7 @@ function Action(props: { ref?: (button: ViewRef) => void; label: string; icon: I
 function ActionsButton(props: { label: string; icon: IconSource; sections: readonly ActionSection[] }) {
   return (
     <ActionMenu label={props.label} sections={props.sections}
-      class="size-8 pointer-coarse:size-(--touch) items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+      class="size-(--height-icon) pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
       <Icon source={props.icon} />
     </ActionMenu>
   );
@@ -166,16 +166,16 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
       </If>
       <If when={!editing()} else={<EditedMessage ref={(input) => { field = input; }} message={props.message} edits={props.edits} actions={props.actions} onCancel={cancel} />}>
       <If when={text()}>
-        <View class="max-w-[85%] gap-2 rounded-2xl bg-muted px-4 py-2.5">
+        <View class="max-w-[85%] gap-2 rounded-(--radius-bubble) bg-accent px-4 py-2.5">
           <Each of={passagesOf(text())}>
             {(passage, index) => (
               <View classList={{ "border-l-2 border-input pl-3": passage().quote }}>
                 <If when={!props.found(index())} else={
                   <FoundText selectable document={asDocument(passage().text)} found={props.found(index())}
-                    class={passage().quote ? "text-sm leading-5 text-muted-foreground" : "text-[15px] leading-6 text-foreground"} />
+                    class={passage().quote ? "text-sm leading-5 text-muted-foreground" : "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground"} />
                 }>
                 <Text accessibilityLabel={passage().quote ? t("message.quoted", { text: passage().text }) : index() ? undefined : t("message.sent", { text: passage().text })}
-                  class="select-text" classList={{ "text-sm leading-5 text-muted-foreground": passage().quote, "text-[15px] leading-6 text-foreground": !passage().quote }}>{passage().text}</Text>
+                  class="select-text" classList={{ "text-sm leading-5 text-muted-foreground": passage().quote, "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground": !passage().quote }}>{passage().text}</Text>
                 </If>
               </View>
             )}
@@ -399,7 +399,7 @@ function Reasoning(props: { part: ReasoningPart; active: boolean; open: boolean;
   return (
     <View class="gap-2">
       <PressTarget accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-        class="min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-1 self-start rounded-full">
+        class="min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-1 self-start rounded-(--radius-control)">
         <Text class="text-sm text-muted-foreground">{label()}</Text>
         <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted />
       </PressTarget>

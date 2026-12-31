@@ -80,7 +80,7 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
       streamingCaret={props.streaming ? <Caret /> : undefined}
       codeBlockActions={[{ id: "copy", label: t("message.copyCode") }]}
       renderImage={(image) => <ImageLink source={image.src} alt={image.alt} />}
-      class="gap-3 text-[15px] leading-6 text-foreground"
+      class="gap-3 text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground"
       classes={{
         heading1: "text-xl leading-7",
         heading2: "text-lg leading-7",
@@ -88,6 +88,7 @@ export function Markdown(props: { text: string; /** What its `[n]` may mean. */ 
         link: "text-success",
         // The code ends before the button that lies over it.
         codeBlockScroll: CODE_SCROLL,
+        codeBlock: "rounded-(--radius-code) border border-border",
         codeBlockHeader: "rounded-md focus-within:ring-2 focus-within:ring-ring",
         // A done task is ticked and dim, not struck out as if it were deleted.
         listItemContent: "no-underline",
@@ -132,7 +133,7 @@ function CodeBlock(props: { block: TextViewCodeBlock; folds: CodeFolds }) {
           language: !colored() || (lines.length > COLORED && open()) ? undefined : props.block.language,
         }] }}
         codeBlockActions={[{ id: "copyAll", label: t("message.copyCode") }]}
-        classes={{ codeBlockScroll: CODE_SCROLL }}
+        classes={{ codeBlock: "rounded-(--radius-code) border border-border", codeBlockScroll: CODE_SCROLL }}
         renderCodeBlockAction={() => <Icon source={copied() ? icons.check : icons.copy} size={14} />}
         onCodeBlockAction={() => void copy()}
       />
@@ -159,7 +160,7 @@ function TableMenu(props: { table: TextViewTable; saveFile?: SaveFile }) {
   return (
     <View class="flex-row items-center justify-end" onLayout={({ bounds }) => width.set(bounds.size.width)}>
       <If when={wide()}><Text class="min-w-0 flex-1 text-xs text-muted-foreground">{t("table.wide")}</Text></If>
-      <ActionMenu align="end" label={t("table.options")} class="size-7 pointer-coarse:size-(--touch) items-center justify-center rounded-full hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
+      <ActionMenu align="end" label={t("table.options")} class="size-7 pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
         sections={[{ actions: [
           { label: t("table.copy"), icon: icons.copy, symbol: "doc.on.doc", onSelect: () => void copyItem({ text: toTsv(props.table), html: tableHtml(props.table) }) },
           ...(props.saveFile ? [{ label: t("table.save"), icon: icons.download, symbol: "square.and.arrow.down", onSelect: () => void save(props.saveFile!) }]

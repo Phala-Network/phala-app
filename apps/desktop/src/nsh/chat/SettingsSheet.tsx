@@ -1,12 +1,12 @@
-import { cleanup, keymap, platform, signal, Text, untracked, View } from "nsh";
+import { cleanup, keymap, platform, signal, untracked, View } from "nsh";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
-import { Button, icons, Section, Segmented, Select, Sheet, Switch, TextArea } from "../ui";
+import { Button, icons, Muted, Section, Segmented, Select, Sheet, Switch, TextArea } from "../ui";
 import { type Account, type AccountStore, allowance } from "./account-store";
 import { AccountAvatar } from "./Account";
 import { setLock } from "./AppLock";
 import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dialogs";
 import { language, languageOptions } from "../language";
-import { t } from "./i18n";
+import { sentences, t } from "./i18n";
 import { enterKey, lockAfter, textSize } from "./preferences";
 import { noticePermission, noticesOn, setReplyNotices } from "./reply-notice";
 import { MAX_INSTRUCTIONS } from "./engine/types";
@@ -72,14 +72,14 @@ export function SettingsSheet(props: {
             mark={<AccountAvatar account={props.account} />}>
             <Button label={t("common.signOut")} onPress={() => { props.onClose(); props.onSignOut(); }} />
           </SettingRow>
-          <SettingRow title={`${t("account.workspace")}: ${props.account.workspace}`} description={t("account.workspaceAbout")} />
+          <SettingRow title={t("common.pair", { name: t("account.workspace"), value: props.account.workspace })} description={t("account.workspaceAbout")} />
           <SettingRow title={t("settings.plan")} description={allowance(props.account)} last>
             <Button label={t("common.billing")} onPress={() => void props.accounts.openBilling()} />
           </SettingRow>
         </Section>
         <Section plain title={t("settings.instructions")}>
           <View class="gap-2">
-            <Text class="px-0.5 text-sm text-muted-foreground">{t("settings.instructionsAbout")}</Text>
+            <Muted text={t("settings.instructionsAbout")} />
             <TextArea label={t("settings.instructions")} placeholder={t("settings.instructionsExample")} value={instructions()} maxLength={MAX_INSTRUCTIONS}
               onChange={instructions.set} />
           </View>
@@ -145,7 +145,7 @@ export function SettingsSheet(props: {
               <If when={store.unsent.startOver()}><Button label={t("drafts.again")} onPress={() => void keepDraftsAgain(store)} /></If>
             </SettingRow>
           </If>
-          <SettingRow title={t("auto.title")} description={next() ? `${t("auto.about")} ${t("auto.next", next()!)}` : t("auto.about")}>
+          <SettingRow title={t("auto.title")} description={sentences(t("auto.about"), next() && t("auto.next", next()!))}>
             <Select compact label={t("auto.title")} value={String(days() ?? "")} onChange={(value) => void setAutoDelete(store, Number(value) || undefined)}
               options={[{ value: "", label: t("auto.never") }, ...choices().map((count) => ({ value: String(count), label: t("auto.days", { count }) }))]} />
           </SettingRow>

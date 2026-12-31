@@ -6,7 +6,7 @@ import { Button, SheetContent } from "../ui";
 import { DEFAULT_LOCAL_API_CONFIG } from "../../shared/contracts";
 import { maskClientKey } from "../../shared/lib/format";
 import { listenerDraft, listenerPort, localAddressKind } from "../../shared/lib/local-api-config";
-import { Code, confirm, failure, Notice, SectionTitle, operation, Row } from "./controls";
+import { confirm, failure, Notice, SectionTitle, operation, ValueRow } from "./controls";
 import { ListenerFields, listenerAddress, listenerChanged, listenerForm } from "./Listener";
 import { serviceText, t } from "../i18n";
 
@@ -64,16 +64,14 @@ export function LocalApi(props: { onClose: () => void }): JSX.Element {
     </>
   }>
     <View>
-      <Row title={t("common.endpoint")} description={state().endpointError ? serviceText(state().endpointError ?? "") : state().proxyUrl ? undefined : t("localApi.notListening")}>
-        <If when={Boolean(state().proxyUrl)}><Code text={state().proxyUrl ?? ""} /></If>
+      <ValueRow title={t("common.endpoint")} description={state().endpointError ? serviceText(state().endpointError ?? "") : state().proxyUrl ? undefined : t("localApi.notListening")} value={state().proxyUrl}>
         <Button label={t("common.copy")} disabled={!state().proxyUrl} onPress={() => copy("endpoint", state().proxyUrl)} />
-      </Row>
-      <Row title={t("common.apiToken")} description={tokenHint()}>
-        <If when={Boolean(clientKey())}><Code text={visible() ? clientKey() ?? "" : maskClientKey(clientKey() ?? "")} /></If>
+      </ValueRow>
+      <ValueRow title={t("common.apiToken")} description={tokenHint()} value={visible() ? clientKey() : clientKey() && maskClientKey(clientKey() ?? "")}>
         <Button label={visible() ? t("common.hide") : t("common.show")} disabled={!clientKey()} onPress={toggle} />
         <Button label={t("common.copy")} disabled={!clientKey()} onPress={() => copy("token", clientKey(), true)} />
         <Button label={t("localApi.rotate")} variant="danger" disabled={frozen() || keyOps.busy()} onPress={() => void rotate()} />
-      </Row>
+      </ValueRow>
     </View>
     <Notice text={keyOps.error() ?? (error() ? failure(t("localApi.tokenFailed"), error()) : undefined)} />
     <SectionTitle title={t("common.listener")} />

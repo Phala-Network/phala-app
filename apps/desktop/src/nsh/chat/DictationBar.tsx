@@ -1,7 +1,7 @@
 import { announce, Text, View, type ViewRef } from "nsh";
 import { Button, IconButton, icons } from "../ui";
 import type { Dictation, DictationState } from "./dictation";
-import { errorText, t } from "./i18n";
+import { errorText, sentences, t } from "./i18n";
 
 const minutes = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
@@ -12,7 +12,7 @@ export function DictationBar(props: { dictation: Dictation }) {
   const failed = () => { const now = state(); return now?.step === "failed" ? now : undefined; };
   const where = () => t(local() ? "dictation.here" : "dictation.service");
   // The button that had the focus is gone.
-  const focus = (button: ViewRef) => { requestAnimationFrame(() => button.focus()); announce(`${t("dictation.recording")} ${where()}`); };
+  const focus = (button: ViewRef) => { requestAnimationFrame(() => button.focus()); announce(sentences(t("dictation.recording"), where())); };
   return (
     <View role="group" accessibilityLabel={t("dictation.start")} class="gap-1">
       <View class="flex-row items-center gap-2">

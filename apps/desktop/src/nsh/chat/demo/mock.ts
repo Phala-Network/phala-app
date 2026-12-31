@@ -26,18 +26,18 @@ export const GONE = QWEN;
 export const MODELS = chatModels(catalog);
 
 /** A made-up person at a reserved domain. Any sign-in succeeds after a moment. */
-export function mockAccounts(onBilling: () => void): AccountService {
+export function mockAccounts(onBilling: () => void, signedIn = true): AccountService {
   const accounts: Record<AccountProvider, Account> = {
     redpill: {
       id: "redpill-demo", provider: "redpill", name: "Alex Chen", email: "alex@example.com", workspace: "Personal",
-      plan: { name: "Pro", usedPercent: 38, resets: "Monday" }, balanceUsd: 12.4,
+      plan: { name: "Pro", usedPercent: 38, resets: t("language.tag") === "zh-CN" ? "周一" : "Monday" }, balanceUsd: 12.4,
     },
     phala: {
       id: "phala-demo", provider: "phala", name: "Alex Chen", email: "alex@example.com", workspace: "Alex's workspace",
       balanceUsd: 25,
     },
   };
-  let current: AccountProvider | undefined = "redpill";
+  let current: AccountProvider | undefined = signedIn ? "redpill" : undefined;
   return {
     restore: async () => current && accounts[current],
     async signIn(provider, signal) {

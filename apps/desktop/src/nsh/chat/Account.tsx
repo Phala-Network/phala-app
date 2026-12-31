@@ -1,16 +1,20 @@
 // The signed-out page, and the account at the foot of the conversations.
-import { fontScale, type JSX, signal, Text, View } from "nsh";
+import { cleanup, fontScale, type JSX, signal, Text, View } from "nsh";
 import { Avatar } from "nsh/base";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { ActionMenu, BrandMark, Button, Icon, icons, providerMark, Sheet } from "../ui";
-import { type Account, type AccountProvider, type AccountStore, allowance } from "./account-store";
+import type { Account, AccountProvider, AccountStore } from "./account-store";
+import { whatIsLeft } from "./account-usage";
 import { t } from "./i18n";
 import { StartPage } from "./StartPage";
+import { Around } from "./surround";
 
 const PROVIDERS: readonly AccountProvider[] = ["phala", "redpill"];
 const labelOf = (provider: AccountProvider) => SERVICE_PROVIDERS[provider].label;
 
 export function SignInPage(props: { account: AccountStore; corner?: JSX.Element }) {
+  const around = Around();
+  if (around) cleanup(around.signIn());
   return (
     <StartPage corner={props.corner}>
       <View class="size-12 items-center justify-center rounded-full bg-muted"><Icon source={icons.lock} size={22} /></View>
@@ -69,20 +73,24 @@ export function AccountAvatar(props: { account: Account }) {
 export function AccountMenu(props: { store: AccountStore; account: Account; onSettings: () => void; onSignOut: () => void; onShortcuts?: () => void }) {
   const { store } = props;
   const switching = signal(false);
+  const around = Around();
   const sections = () => [
-    { title: props.account.email ?? labelOf(props.account.provider), detail: allowance(props.account), actions: [] },
+    { title: props.account.email ?? labelOf(props.account.provider), actions: [] },
     { actions: [
+      ...(around ? [{ label: t("common.usage"), value: whatIsLeft(props.account), icon: icons.chartNoAxesColumn, onSelect: around.onUsage }] : []),
+      { label: t("common.billing"), value: around ? undefined : whatIsLeft(props.account), icon: icons.creditCard, symbol: "creditcard", onSelect: () => void store.openBilling() },
       { label: t("common.settings"), icon: icons.settings, symbol: "gearshape", onSelect: props.onSettings },
       ...(props.onShortcuts ? [{ label: t("keys.title"), icon: icons.keyboard, onSelect: props.onShortcuts }] : []),
-      { label: t("common.billing"), icon: icons.creditCard, symbol: "creditcard", onSelect: () => void store.openBilling() },
       { label: t("account.switch"), icon: icons.users, symbol: "person.2", onSelect: () => switching.set(true) },
+    ] },
+    { actions: [
       { label: t("common.signOut"), icon: icons.logOut, symbol: "rectangle.portrait.and.arrow.right", onSelect: props.onSignOut },
     ] },
   ];
   return (
     <View class="border-t border-border p-2">
       <ActionMenu placement="top" label={t("account.label", { name: props.account.name })} sections={sections()}
-        class="min-h-12 flex-row items-center gap-2.5 rounded-(--radius-nav) px-2 py-1 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+        class="min-h-12 w-full flex-row items-center gap-2.5 rounded-(--radius-nav) px-2 py-1 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
         <AccountAvatar account={props.account} />
         <View class="min-w-0 flex-1">
           <Text class="truncate text-sm font-medium text-foreground">{props.account.name}</Text>

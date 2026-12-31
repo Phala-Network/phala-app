@@ -21,9 +21,9 @@ async function shot(name) {
 const { find, see, press, hold } = phone;
 /** A chat of the sample data. */
 const CHAT = "Launch announcement";
-/** The system's way back: a swipe from the edge on iPhone, the back button on Android. */
+/** The list is a side menu. */
 async function toList() {
-  phone.back();
+  await press(/^Open sidebar/);
   await see("Search chats");
 }
 const failures = [];
@@ -62,12 +62,11 @@ await test("starts with a new chat, light and dark", async () => {
 });
 
 await test("the keyboard leaves the message in sight, and a reply arrives", async () => {
-  const rest = await see("Message");
   await press("Message");
   const top = await until(() => phone.keyboardTop(), "no keyboard");
   await shot("keyboard");
-  const lifted = await see("Message");
-  assert.ok(lifted.y < rest.y && lifted.y + lifted.height <= top, JSON.stringify({ rest, lifted, top }));
+  const box = await see("Message");
+  assert.ok(box.y + box.height <= top, JSON.stringify({ box, top }));
   phone.type("Hello from this phone");
   await press("Send");
   await until(() => !find("Stop the reply") && find("Copy reply"), "no reply", 90);
@@ -86,7 +85,7 @@ await test("an unsent message survives closing the app", async () => {
   await until(() => !find("Stop the reply") && find("Copy reply"), "no reply", 90);
 });
 
-await test("the list is one step back, and its menu moves a chat to the bin and back", async () => {
+await test("the list is a side menu, and its menu moves a chat to the bin and back", async () => {
   await toList();
   await shot("list-light");
   phone.dark(true);
@@ -120,7 +119,7 @@ await test("a chat opens from the list, and is exported through the share sheet"
 });
 
 await test("the sheets for protection and settings", async () => {
-  await press("See how your chat is protected");
+  await press(/^Encrypted\. About this conversation/);
   await shot("protection");
   phone.dark(true);
   await shot("protection-dark");

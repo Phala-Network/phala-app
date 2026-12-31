@@ -43,7 +43,9 @@ export function LocalApiExamples(props: { token?: string; visible: boolean; onCl
   return (
     <Sheet open title={t("example.title")} onClose={props.onClose}>
       <View class="gap-4">
-        <Segmented<ExampleKind> label={t("example.label")} value={kind()} options={kinds().map((entry) => ({ ...entry, label: t(`example.kind.${entry.value}`) }))} onChange={(value) => tab.set(value)} />
+        <If when={kinds().length > 1}>
+          <Segmented<ExampleKind> label={t("example.label")} value={kind()} options={kinds().map((entry) => ({ ...entry, label: t(`example.kind.${entry.value}`) }))} onChange={(value) => tab.set(value)} />
+        </If>
         <Select
           label={t("common.model")} renderMark={(id) => <ModelMark id={id()} />}
           value={model()}

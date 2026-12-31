@@ -558,6 +558,29 @@ test("a reply is asked for again with another level of thinking", async ({ page 
   await expect(page.getByRole("button", { name: /^Model: .*, thinking: Quick$/ })).toBeVisible();
 });
 
+test("on a phone the message box of a new chat is at the foot, where the first message leaves it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  const top = async () => (await box.boundingBox()).y;
+  for (const temporary of [false, true]) {
+    if (temporary) {
+      await page.getByRole("button", { name: "New chat", exact: true }).click();
+      await page.getByRole("button", { name: /temporary/i }).click();
+      await expect(page.getByText("This chat is never saved.", { exact: false })).toBeInViewport();
+    } else await expect(page.getByText("What can I help with?")).toBeInViewport();
+    const before = await top();
+    expect(before).toBeGreaterThan(844 - 150);
+    await ask(page);
+    await expect(page.getByRole("button", { name: "Stop the reply" })).toBeVisible();
+    expect(await top()).toBe(before);
+    await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
+  }
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+  await expect.poll(top).toBeLessThan(844 / 2);
+});
+
 test("from the empty message field, a key edits the last message and another regenerates the reply", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 640 });
   await open(page);

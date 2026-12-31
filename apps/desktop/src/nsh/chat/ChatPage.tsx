@@ -248,15 +248,17 @@ export function ChatPage(props: {
       {() => <Composer store={store} onSignIn={() => signingIn.set(true)} onUnlock={reading() ? props.vault!.retry : undefined} usedUp={usedUp()} editing={change()} onEditEnd={endEditing} onEditLast={() => { if (written()) editLast?.(focusMessage); }} onRegenerate={regenerate} onField={(shown) => { field = shown; }} />}
     </Each>
   );
+  /** On a phone the message box of a new chat is where it stays: the first message does not move it. */
+  const atFoot = () => written() || isPhone || windowSize().width < 720;
   // Notices stand over a message box at the foot.
-  effect(() => { if (!written()) noticeAbove.set(0); });
+  effect(() => { if (!atFoot()) noticeAbove.set(0); });
   const chat = () => (
     <View class="min-h-0 flex-1" style={{ paddingBottom: Math.max(keyboardFrame().height, insets().bottom) }}
       onFileDragEnter={() => dropping.set(true)} onFileDragLeave={() => dropping.set(false)}
       onFileDrop={({ files, uris }) => { dropping.set(false); if (!change()) void receive(store, { files: (files ?? []).flatMap(({ file }) => file ?? []), uris }); }}>
       <Each of={[selected().id]}>
         {() => (
-          <If when={written()} else={<NewChat store={store} composer={composer} onProject={(current) => project.set({ project: current })} />}>
+          <If when={written()} else={<NewChat store={store} composer={atFoot() ? undefined : composer} onProject={(current) => project.set({ project: current })} />}>
             <If when={!selected().body} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
             <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} edits={edits} onEditLast={(edit) => { editLast = edit; }} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
               busy: store.streaming,
@@ -289,7 +291,7 @@ export function ChatPage(props: {
           </If>
         )}
       </Each>
-      <If when={written()}><View onLayout={({ bounds }) => noticeAbove.set(bounds.size.height)}>{composer()}</View></If>
+      <If when={atFoot()}><View onLayout={({ bounds }) => noticeAbove.set(bounds.size.height)}>{composer()}</View></If>
       <If when={dropping()}>
         <View class="absolute inset-2 items-center justify-center gap-2 rounded-(--radius-composer) border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>
           <Icon source={icons.paperclip} size={24} />

@@ -120,8 +120,8 @@ export function ChatPage(props: {
   }, () => props.active?.() !== false);
 
   const opened = signal<PreviewItem | undefined>(undefined);
-  /** What is shown beside the chat, as long as its reply is. */
-  const preview = () => { const item = opened(); return item && shown(item.messageId) ? item : undefined; };
+  /** What is shown beside the chat, as long as its reply is. Another page in place of the chat closes it for that time, and so stops a page that runs. */
+  const preview = () => { const item = opened(); return item && props.active?.() !== false && shown(item.messageId) ? item : undefined; };
 
   const savingCode = signal(false);
   const signOut = () => void askSignOut({ accounts: props.accounts, vault: props.vault, unsent: store.unsent.any(), onSaveCode: () => savingCode.set(true) });

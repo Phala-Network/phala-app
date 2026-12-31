@@ -516,18 +516,18 @@ test("code with comments is shown, also when the chat is opened again, in the pr
   const comments = "function a() {\n  return 1\n  /* b */\n}\nc = 1 /* d */";
   const codes = [["js", comments], ["mjs", "c = 1 /* d */"], ["js&#133;x", "c = 1 /* d */"], ["html", `<!doctype html>\n<title>Sum</title>\n<script>\n${comments}\n</script>\n</html>`], ["markdown", `~~~js\n${comments}\n~~~`]];
   await send(page, `These:\n\n${codes.map(([language, code]) => `\`\`\`\`${language} title="a"\n${code}\n\`\`\`\``).join("\n\n")}\n\nThe end`);
-  const isShown = async (page) => {
-    const blocks = page.getByTestId("code-colored");
-    await expect(blocks).toHaveCount(codes.length);
+  const isShown = async (page, count) => {
+    await expect(page.getByTestId("code-colored")).toHaveCount(count);
     await page.waitForTimeout(1000);
     await expect(page.getByText("The end").last()).toBeVisible({ timeout: 1000 });
   };
-  await isShown(page);
+  // The web page stands as a card in place of its code.
+  await isShown(page, codes.length - 1);
   await page.reload();
-  await isShown(page);
+  await isShown(page, codes.length - 1);
   const reader = await newDevice(browser);
   await reader.goto(await shareChat(page));
-  await isShown(reader);
+  await isShown(reader, codes.length);
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Open Sum" }).last().click();
   await page.getByRole("radio", { name: "Source" }).click();

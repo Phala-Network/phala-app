@@ -176,8 +176,12 @@ once per backend version.
   over one that did not for a minute (`service/service.ts`). Whichever it is proves itself
   before anything is sent to it. The web app can reach no others, so publish it with a new
   instance's address before that instance is used.
-- `scripts/stage-chat.mjs --service` and `scripts/stage-share.mjs` write `_headers`
-  beside their app: what its server has to send. The tests' server (`tests/chat/serve.mjs`) sends the same.
+- `scripts/stage-chat.mjs --service` and `scripts/stage-share.mjs` write `_headers` and
+  `404.html` beside their app: what its server has to send. Both go into the served folder
+  after `nsh package`. The tests' server (`tests/chat/serve.mjs`) sends the same. A browser
+  keeps the files that NSH names after their content for good. It asks again for the page,
+  the manifest and the release list, and keeps neither the preview's frames nor the
+  answer for a missing file.
 - What a reply made (a page, a drawing, a Mermaid diagram or a document) opens beside
   the chat (`src/nsh/chat/preview`). It is derived from the messages, so nothing more is
   stored or sent. Its source is hostile: `frame.html` shows it in a web view without an

@@ -6,11 +6,11 @@
 // real app: without the demo's folder, so nothing of it can be in the build, and
 // with what chat-web/build.mjs made. `addresses` in the settings are those of the service's
 // instances, asked in this order for one that answers: the page reaches no others.
-// It also writes `_headers`, what the web server must send with the build (web-headers.mjs).
+// It also writes `_headers` and `404.html`, what the web server must send with the build (web-headers.mjs).
 import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { permissions, webHeaders } from "./web-headers.mjs";
+import { NOT_FOUND, permissions, webHeaders } from "./web-headers.mjs";
 
 /** The frames for what a model wrote. Each has a policy of its own, in the file. */
 const FRAMES = ["frame", "run"].map((name) => `src/nsh/chat/preview/${name}.html`);
@@ -20,7 +20,7 @@ async function frameRule(file) {
   const [, policy] = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(await readFile(path.join(root, file), "utf8"));
   // A build adds a hash to the name.
   return [`/assets/${file.replace(/html$/, "*")}`, {
-    "! Content-Security-Policy": "", "! Permissions-Policy": "",
+    "! Content-Security-Policy": "", "! Permissions-Policy": "", "! Cache-Control": "",
     "Content-Security-Policy": `${policy}; sandbox allow-scripts; frame-ancestors 'self'`,
     "Permissions-Policy": permissions(), "Connection-Allowlist": "();webrtc=block", "X-DNS-Prefetch-Control": "off",
     // A kept copy would have the headers of its time.
@@ -69,13 +69,12 @@ if (service) {
       .map((origin) => new URL(origin)).map(({ protocol, hostname }) => ({ host: hostname, schemes: [protocol.slice(0, -1)] })),
   };
   await writeFile(manifest, JSON.stringify(declared));
+  await writeFile(path.join(app, "404.html"), NOT_FOUND);
   await writeFile(path.join(app, "_headers"), webHeaders({
     // Firefox saves a file through a frame, and `FRAMES` are files of the app.
     hosts: declared.capabilities.network.http, frames: "'self' blob:", features: { microphone: "self" },
     rules: {
       ...Object.fromEntries(await Promise.all(FRAMES.map(frameRule))),
-      // The app gets them ahead for when there is no connection. Their names change with them.
-      "/assets/src/nsh/ui/icons/*": { "Cache-Control": "public, max-age=31536000, immutable" },
       // An old one would hide that a release was withdrawn.
       ...(releases.url && { [`${new URL(releases.url).pathname.replace(/\/*$/, "")}/metadata/timestamp.json`]: { "Cache-Control": "no-store" } }),
     },

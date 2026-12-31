@@ -4,6 +4,21 @@
 
 const FEATURES = ["camera", "display-capture", "geolocation", "microphone", "midi", "payment", "serial", "usb"];
 
+/** For good: `nsh package` names these files after what is in them and in all they import, so another content is another file. */
+const KEPT = { "! Cache-Control": "", "Cache-Control": "public, max-age=31536000, immutable" };
+
+/** What Cloudflare Pages answers for a file that is not there, beside `_headers`. Without it that would be the page itself, as if it were the file. */
+export const NOT_FOUND = `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="light dark">
+<title>Phala</title>
+<p>This page does not exist. <a href="/">Go to the start</a></p>
+<p lang="zh">此页面不存在。<a href="/">返回首页</a></p>
+</html>
+`;
+
 /** What the page may use: nobody anything, but for `features`. */
 export const permissions = (features = {}) => FEATURES.map((name) => `${name}=(${features[name] ?? ""})`).join(", ");
 
@@ -26,6 +41,7 @@ export function webHeaders({ hosts, frames = "'none'", features = {}, rules = {}
       "Content-Security-Policy": policy.join("; "), "Permissions-Policy": permissions(features),
       "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", ...every,
     },
+    ...Object.fromEntries(["/*.js", "/*.css", "/*.wasm", "/*.bin", "/assets/*"].map((place) => [place, KEPT])),
     ...single,
     // They name the files of the newest version.
     "/": newest, "/index.html": newest, "/manifest.webmanifest": newest,

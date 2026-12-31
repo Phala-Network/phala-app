@@ -29,6 +29,9 @@ pub(crate) enum SignIn {
 struct Held {
     payer: String,
     credential: Credential,
+    /// When no reply can be using it any more, in seconds, once it does not pay.
+    #[serde(default)]
+    until: u64,
 }
 
 /// A key that is not used any more, until its provider has deleted it.
@@ -37,6 +40,9 @@ struct Dropped {
     credential: Credential,
     /// When no reply can be using it any more, in seconds.
     after: u64,
+    /// The user knows that it could not be ended.
+    #[serde(default)]
+    told: bool,
 }
 
 /// The account, as the app names it, with a key for each way to pay that the user approved.
@@ -55,20 +61,31 @@ impl Kept {
         held.map(|held| &held.credential)
     }
 
+    /// The one that pays now may do so for a reply on its way.
+    fn rest(&mut self) {
+        for held in &mut self.held {
+            if held.payer == self.paying {
+                held.until = now() + LAST_REPLY.as_secs();
+            }
+        }
+    }
+
     /// Gives up the keys that do not stay.
     fn retain(&mut self, stays: impl Fn(&Held) -> bool) {
+        self.rest();
         let (held, left) = self.held.drain(..).partition(stays);
         self.held = held;
         self.dropped
             .extend(left.into_iter().map(|held: Held| Dropped {
                 credential: held.credential,
-                after: now() + LAST_REPLY.as_secs(),
+                after: held.until,
+                told: false,
             }));
     }
 }
 
 /// Longer than any reply takes: SPEC.md in services/chat.
-pub const LAST_REPLY: Duration = Duration::from_secs(31 * 60);
+const LAST_REPLY: Duration = Duration::from_secs(31 * 60);
 
 fn now() -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -163,7 +180,11 @@ pub fn keep_sign_in(account: String, payer: String, credential: Credential) -> R
     kept.retain(|held| same && held.payer != payer);
     kept.account = account;
     kept.paying.clone_from(&payer);
-    kept.held.push(Held { payer, credential });
+    kept.held.push(Held {
+        payer,
+        credential,
+        until: 0,
+    });
     keep(kept)
 }
 
@@ -188,6 +209,7 @@ pub fn payer_credential(payer: &str) -> Option<Credential> {
 pub fn use_payer(payer: String) -> Result<(), String> {
     change(|kept| {
         kept.of(&payer).ok_or("There is no key for it.")?;
+        kept.rest();
         kept.paying = payer;
         Ok(())
     })
@@ -211,13 +233,20 @@ pub fn keys_to_end() -> Vec<Credential> {
     due.map(|one| one.credential).collect()
 }
 
-/// Forgets a given-up key that its provider has deleted.
-pub fn key_ended(ended: &Credential) -> Result<(), String> {
+/// Forgets a given-up key that its provider has deleted. Of another one it tells
+/// whether the user does not know yet that it is left.
+pub fn key_ended(key: &Credential, ended: bool) -> Result<bool, String> {
+    let mut news = false;
     change(|kept| {
-        kept.dropped
-            .retain(|one| *one.credential.token != *ended.token);
+        let this = |one: &Dropped| *one.credential.token == *key.token;
+        kept.dropped.retain(|one| !(ended && this(one)));
+        for one in kept.dropped.iter_mut().filter(|one| this(one)) {
+            news = !one.told;
+            one.told = true;
+        }
         Ok(())
-    })
+    })?;
+    Ok(news)
 }
 
 /// Signs out on this device, and tells every key there was.
@@ -292,8 +321,23 @@ mod tests {
         })
         .unwrap();
         assert_eq!(tokens(keys_to_end()), ["second"]);
-        key_ended(&credential("second")).unwrap();
+        // It is told once that the provider could not do it, and tried again.
+        assert!(key_ended(&credential("second"), false).unwrap());
+        assert!(!key_ended(&credential("second"), false).unwrap());
+        assert_eq!(tokens(keys_to_end()), ["second"]);
+        assert!(!key_ended(&credential("second"), true).unwrap());
         assert!(keys_to_end().is_empty());
+        // One that has not paid for long ends at once.
+        add("one", "balance", "fourth");
+        use_payer("plan".to_owned()).unwrap();
+        change(|kept| {
+            kept.held.iter_mut().for_each(|held| held.until = 0);
+            Ok(())
+        })
+        .unwrap();
+        remove_payer("balance").unwrap();
+        assert_eq!(tokens(keys_to_end()), ["fourth"]);
+        key_ended(&credential("fourth"), true).unwrap();
 
         // The page of the first account is still there for a moment.
         add("two", "plan", "third");

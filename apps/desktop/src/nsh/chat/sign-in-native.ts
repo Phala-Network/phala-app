@@ -7,7 +7,7 @@ import type { SealedValues } from "./device-native";
 import { choosePayer, payerId } from "./payer-choice";
 
 /** The desktop app's side of it. */
-type ChatSignIn = Pick<DesktopApi, "beginAccountLogin" | "pollAccountLogin" | "cancelAccountLogin" | "getAccountBalance" | "openTopUp"> & NonNullable<DesktopApi["chatSignIn"]>;
+type ChatSignIn = Pick<DesktopApi, "beginAccountLogin" | "pollAccountLogin" | "cancelAccountLogin" | "getAccountBalance" | "openTopUp" | "openApiKeyPage"> & NonNullable<DesktopApi["chatSignIn"]>;
 
 interface Kept {
   account: Account;
@@ -121,6 +121,7 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
         await api.removePayer(id);
         return change(({ payers }) => ({ payers: payers.filter((payer) => payer.id !== id) }));
       },
+      end: async () => await api.endKeys() ?? undefined,
       async refresh() {
         await Promise.all(kept?.account.payers.map(async ({ id, funding }) => {
           // Old numbers are worse than none.
@@ -136,9 +137,11 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       const done = await Promise.allSettled([files.clear(PLACE), api.signOut()]);
       const failed = done.find((result) => result.status === "rejected");
       if (failed) throw failed.reason;
+      return done[1].status === "fulfilled" ? done[1].value ?? undefined : undefined;
     },
     async openBilling() {
       if (kept) await api.openTopUp(kept.account.provider, kept.billing[kept.account.paying]);
     },
+    openKeys: (provider) => api.openApiKeyPage(provider),
   };
 }

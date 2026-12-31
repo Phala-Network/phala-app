@@ -89,7 +89,10 @@ export interface DesktopApi {
     /** Not the one that pays. */
     removePayer(payer: string): Promise<void>;
     balance(payer: string): Promise<AccountBalance | null>;
-    signOut(): Promise<void>;
+    /** Ends the given-up keys that no reply can be using, and tells the provider that could not, the first time. */
+    endKeys(): Promise<Exclude<ServiceProvider, "custom"> | null>;
+    /** Tells the provider where a key may still work. */
+    signOut(): Promise<Exclude<ServiceProvider, "custom"> | null>;
   } | undefined;
   importProfiles(backup: ProfileBackup): UiResult<"import_profiles">;
   saveNotificationSettings(config: NotificationPreferences): UiResult<"save_notification_settings">;

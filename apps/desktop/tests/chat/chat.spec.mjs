@@ -762,6 +762,17 @@ test("Phala: a way to pay is chosen on its page, and signing out ends every key"
   await expect.poll(() => answers).toEqual([200, 200]);
 });
 
+test("a key that the provider does not delete is told, with the way to its keys page, and the user is out", async ({ page }) => {
+  const user = newUser();
+  await setUp(page, user, "Phala");
+  await standIn(page, "**/phala/revoke", (route) => route.fulfill({ status: 503, json: {}, headers: { "access-control-allow-origin": "*" } }));
+  await askToSignOut(page, user);
+  await signOut(page).click();
+  await expect(page.getByRole("button", { name: "Continue with Phala" })).toBeVisible();
+  await expect(page.getByText(/^The key could not be deleted at Phala/).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open keys" })).toBeVisible();
+});
+
 for (const provider of ["RedPill", "Phala"]) {
   test(`${provider}: with the plan used up, the balance pays only after a yes`, async ({ page }) => {
     const user = newUser("spent");

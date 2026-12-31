@@ -883,3 +883,50 @@ fn account_errors_name_what_the_user_can_do() {
         "Account: Service rejected the request (HTTP 502). Retry or contact support."
     );
 }
+
+/// Phala's server answers 200 also for a key that it does not end.
+#[tokio::test]
+async fn a_key_has_ended_only_when_it_is_refused() {
+    use axum::routing::post;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (ends, ended) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (will, done, gone) = (ends.clone(), ended.clone(), ended);
+    let app = Router::new()
+        .route(
+            "/oauth/revoke",
+            post(move |body: String| async move {
+                assert_eq!(body, "token=sk-test");
+                done.store(will.load(Ordering::SeqCst), Ordering::SeqCst);
+                Json(json!({"revoked": true}))
+            }),
+        )
+        .route(
+            "/self",
+            get(move || async move {
+                if gone.load(Ordering::SeqCst) {
+                    StatusCode::UNAUTHORIZED
+                } else {
+                    StatusCode::OK
+                }
+            }),
+        );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let _server = AbortOnDropHandle::new(tokio::spawn(
+        async move { axum::serve(listener, app).await },
+    ));
+    let end = || {
+        let http = client().unwrap();
+        end_at(
+            http.post(format!("{base}/oauth/revoke"))
+                .form(&[("token", "sk-test")]),
+            http.get(format!("{base}/self")),
+        )
+    };
+    assert!(end().await.is_err());
+    ends.store(true, Ordering::SeqCst);
+    assert!(end().await.is_ok());
+}

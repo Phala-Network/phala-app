@@ -66,6 +66,8 @@
   "signOut.links": "Shared links that stay active: %{count}. Anyone who has one can open it until it expires.",
   "signOut.maybeLinks": "This device could not check your shared links. Any you made may stay active: anyone who has one can open it until it expires. To turn them off, open Settings, then Shared links, on a device where your chats are open.",
   "signOut.endLinks": "Turn off links and sign out",
+  "signOut.keyLeft": "The key could not be deleted at %{provider} and may still work. Delete it there.",
+  "signOut.openKeys": "Open keys",
   "signOut.left": "You are signed out, but this device could not delete everything. Close all other windows of Phala, then sign in and out again.",
   "page.temporary": "Temporary chat",
   "page.newChat": "New chat",

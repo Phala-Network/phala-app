@@ -130,9 +130,10 @@ once per backend version.
   they stay in Rust (`ext/chat-host/src/sign_in.rs`), which also says which one pays.
   Phala's page asks what pays, for RedPill the app does (`payer-choice.ts`). Another
   person who comes back is a change of account. The app never pays from the balance
-  by itself. A key that is given up ends at the provider 31 minutes later, when no
-  reply can be using it, and on signing out at once. Phala cannot end the desktop's
-  keys yet: see [Account login](account-login.md).
+  by itself. A key that is given up ends at the provider at once, or 31 minutes after
+  it last paid, when no reply can be using it, and on signing out always at once.
+  On the desktop it has ended when the provider refuses it. Where that fails the app
+  says so once, with a button to the provider's keys page, and tries again.
 - `scripts/stage-chat.mjs --service` and `scripts/stage-share.mjs` write `_headers`
   beside their app: what its server has to send. The tests' server (`tests/chat/serve.mjs`) sends the same.
 - Messages written during a reply wait in a queue (`unsent.ts`), kept like

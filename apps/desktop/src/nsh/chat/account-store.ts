@@ -63,18 +63,26 @@ export interface AccountService {
   payers?: {
     /** From the next message on. */
     use(id: string): Promise<Account>;
-    /** Not the one that pays. Its key ends at the provider once no reply can be using it. */
+    /** Not the one that pays. */
     remove(id: string): Promise<Account>;
+    /** Ends given-up keys at the provider, those that no reply can be using. One that cannot be ended is tried again
+        with the next start, and its provider comes back the first time. */
+    end(): Promise<AccountProvider | undefined>;
     /** Asks the provider what is left. */
     refresh(): Promise<Account | undefined>;
   };
-  /** Forgets the sign-in here, then ends it at the provider. */
-  signOut(): Promise<void>;
+  /** Forgets the sign-in here, then ends it at the provider: that comes back if a key may still work there. */
+  signOut(): Promise<AccountProvider | undefined>;
   /** Another tab signed out: forgets it here too, and nothing else. */
   leave?(): void;
   /** Opens the provider's page for adding credit. */
   openBilling(): Promise<void>;
+  /** Opens the provider's page that lists and deletes keys. */
+  openKeys(provider: AccountProvider): Promise<void>;
 }
+
+/** Longer than any reply takes: SPEC.md in services/chat. */
+export const LAST_REPLY = 31 * 60_000;
 
 /** What a device keeps for an account, as far as signing out needs it. */
 export interface AccountDevice {
@@ -84,6 +92,8 @@ export interface AccountDevice {
   clearsAllCopies?: boolean;
   /** Calls back when another tab did that. Returns how to end it. */
   onForgotten?(notice: (account: string) => void): () => void;
+  /** The provider could not delete a key that this device gave up. */
+  onKeyLeft?(provider: AccountProvider): void;
 }
 
 export type AccountStore = ReturnType<typeof createAccountStore>;
@@ -114,6 +124,19 @@ export function createAccountStore(service: AccountService, device: AccountDevic
   const update = (next: Account | undefined) => { if (next && next.id === account()?.id && !leaving()) account.set(next); };
   const refresh = async () => update(await service.payers?.refresh().catch(() => undefined));
 
+  const endKeys = async () => {
+    const left = await service.payers?.end().catch((failure) => { console.error(failure); return undefined; });
+    if (left) device.onKeyLeft?.(left);
+  };
+  let ending: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(ending));
+  /** One that has just paid ends later. */
+  const gaveUpKeys = () => {
+    clearTimeout(ending);
+    ending = setTimeout(() => void endKeys(), LAST_REPLY + 1_000);
+    void endKeys();
+  };
+
   void (async () => {
     try {
       account.set(await service.restore());
@@ -128,6 +151,7 @@ export function createAccountStore(service: AccountService, device: AccountDevic
       error.set("signIn.failed");
     }
     loading.set(false);
+    gaveUpKeys();
     await refresh();
   })();
 
@@ -152,6 +176,7 @@ export function createAccountStore(service: AccountService, device: AccountDevic
         waiting.set(undefined);
         if (!next) return false;
         account.set(next);
+        gaveUpKeys();
         void refresh();
         return true;
       } catch {
@@ -166,7 +191,10 @@ export function createAccountStore(service: AccountService, device: AccountDevic
     /** Whether other ways to pay can be kept beside the one in use. */
     severalPayers: Boolean(service.payers),
     async usePayer(id: string) { update(await service.payers?.use(id)); },
-    async removePayer(id: string) { update(await service.payers?.remove(id)); },
+    async removePayer(id: string) {
+      update(await service.payers?.remove(id));
+      gaveUpKeys();
+    },
 
     /** An expired sign-in is none: only this deletes what the device keeps. */
     async signOut() {
@@ -176,7 +204,7 @@ export function createAccountStore(service: AccountService, device: AccountDevic
       batch(() => { leaving.set(true); error.set(undefined); });
       const failed = (failure: unknown) => { console.error(failure); return true; };
       const kept = await device.forget(left.id).then(() => false, failed);
-      const signedIn = await service.signOut().then(() => false, failed);
+      const signedIn = await service.signOut().then((provider) => { if (provider) device.onKeyLeft?.(provider); return false; }, failed);
       batch(() => {
         account.set(undefined);
         leaving.set(false);
@@ -185,5 +213,6 @@ export function createAccountStore(service: AccountService, device: AccountDevic
     },
 
     openBilling: () => service.openBilling(),
+    openKeys: (provider: AccountProvider) => service.openKeys(provider),
   };
 }

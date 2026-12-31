@@ -1,7 +1,7 @@
 //! What the chat needs of the desktop: where its secrets are kept, and its
 //! sign-in, with keys of its own apart from the profiles.
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use chat_host::{Credential, SealedValues};
 use desktop_core::{
@@ -59,16 +59,12 @@ pub(crate) async fn finish_login(client: &impl Backend, params: &Value) -> Resul
         token: token.into(),
     };
     blocking(move || chat_host::keep_sign_in(account, payer, credential)).await?;
-    end_keys_later(client);
     Ok(())
 }
 
 /// The ways to pay that have a key here, and first the one that pays.
-pub(crate) async fn payers(client: &impl Backend) -> Result<Vec<String>, CallError> {
-    let payers = blocking(chat_host::payers).await?;
-    let client = client.clone();
-    tokio::spawn(async move { end_keys(&client).await });
-    Ok(payers)
+pub(crate) async fn payers() -> Result<Vec<String>, CallError> {
+    Ok(blocking(chat_host::payers).await?)
 }
 
 pub(crate) async fn use_payer(params: &Value) -> Result<(), CallError> {
@@ -76,11 +72,9 @@ pub(crate) async fn use_payer(params: &Value) -> Result<(), CallError> {
     Ok(blocking(move || chat_host::use_payer(payer)).await?)
 }
 
-pub(crate) async fn remove_payer(client: &impl Backend, params: &Value) -> Result<(), CallError> {
+pub(crate) async fn remove_payer(params: &Value) -> Result<(), CallError> {
     let payer: String = field(params, "payer")?;
-    blocking(move || chat_host::remove_payer(&payer)).await?;
-    end_keys_later(client);
-    Ok(())
+    Ok(blocking(move || chat_host::remove_payer(&payer)).await?)
 }
 
 pub(crate) async fn balance(
@@ -97,27 +91,18 @@ pub(crate) async fn balance(
     ui_api::call(client, rpc::GetChatBalance { provider, key }).await
 }
 
-/// Ends the given-up keys once no reply can be using them.
-fn end_keys_later(client: &impl Backend) {
-    let client = client.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(chat_host::LAST_REPLY + Duration::from_secs(1)).await;
-        end_keys(&client).await;
-    });
-}
-
-/// Ends those whose time has come. What fails is tried again with the next start.
-async fn end_keys(client: &impl Backend) {
-    for credential in blocking(|| Ok(chat_host::keys_to_end()))
-        .await
-        .unwrap_or_default()
-    {
-        if end_key(client, &credential).await {
-            if let Err(error) = blocking(move || chat_host::key_ended(&credential)).await {
-                tracing::warn!("A key that has ended is still kept: {error}");
-            }
+/// Ends the given-up keys that no reply can be using. What fails is tried again
+/// with the next start, and its provider comes back the first time.
+pub(crate) async fn end_keys(client: &impl Backend) -> Result<Option<ServiceProvider>, CallError> {
+    let mut left = None;
+    for credential in blocking(|| Ok(chat_host::keys_to_end())).await? {
+        let issuer = credential.issuer.clone();
+        let ended = end_key(client, &credential).await;
+        if blocking(move || chat_host::key_ended(&credential, ended)).await? {
+            left = Some(provider(&issuer));
         }
     }
+    Ok(left)
 }
 
 async fn end_key(client: &impl Backend, Credential { issuer, token }: &Credential) -> bool {
@@ -130,12 +115,17 @@ async fn end_key(client: &impl Backend, Credential { issuer, token }: &Credentia
     ended.is_ok()
 }
 
-pub(crate) async fn sign_out(client: &impl Backend) -> Result<(), CallError> {
-    // The user is out in any case. A key that stays can be deleted at the provider.
+/// The user is out in any case. Tells the provider where a key may still work.
+pub(crate) async fn sign_out(client: &impl Backend) -> Result<Option<ServiceProvider>, CallError> {
+    let mut ending = tokio::task::JoinSet::new();
     for credential in blocking(chat_host::forget_sign_in).await? {
-        end_key(client, &credential).await;
+        let client = client.clone();
+        ending.spawn(async move {
+            let ended = end_key(&client, &credential).await;
+            (!ended).then(|| provider(&credential.issuer))
+        });
     }
-    Ok(())
+    Ok(ending.join_all().await.into_iter().flatten().next())
 }
 
 fn provider(issuer: &str) -> ServiceProvider {

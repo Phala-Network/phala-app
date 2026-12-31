@@ -21,7 +21,7 @@ pub use copy::copies;
 pub use sealed_values::{Opened, SealedValues, KEY_SERVICE};
 pub use sign_in::{
     forget_sign_in, keep_sign_in, key_ended, keys_to_end, payer_credential, payers, remove_payer,
-    use_payer, LAST_REPLY,
+    use_payer,
 };
 pub use values::keep_values_with;
 

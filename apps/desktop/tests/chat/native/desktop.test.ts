@@ -40,6 +40,8 @@ test("signs in with the browser flow, sends, switches what pays, the account and
     await app.press("role:button[Continue with Phala]");
   };
   await app.type("id:composer", "On its way");
+  // There is none until the reply before is whole.
+  await app.waitFor("role:button[Send]", long);
   await app.press("role:button[Send]");
   await switchAccount();
   await app.waitFor("role:button[Create recovery code]", long);
@@ -57,6 +59,8 @@ test("signs in with the browser flow, sends, switches what pays, the account and
   await app.press("role:button[Sign out]");
   await app.waitFor("role:button[Continue with Phala]", long);
   expect(app.shows("text:You said: Hello from the desktop")).toBe(false);
+  // Every key has ended at the provider.
+  expect(app.shows("text:/could not be deleted/")).toBe(false);
   // The key is gone with the rest: signing in alone opens nothing.
   await app.press("role:button[Continue with Phala]");
   await app.waitFor("text:Unlock your chats", long);

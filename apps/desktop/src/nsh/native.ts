@@ -95,6 +95,7 @@ export async function createBackend(): Promise<Backend> {
       usePayer: (payer) => invoke("chat_use_payer", { payer }),
       removePayer: (payer) => invoke("chat_remove_payer", { payer }),
       balance: (payer) => invoke("chat_balance", { payer }),
+      endKeys: () => invoke("chat_end_keys"),
       signOut: () => invoke("chat_sign_out"),
     },
     requestNotificationPermission: () => invoke("request_notification_permission"),

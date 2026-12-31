@@ -49,7 +49,9 @@ Phala uses ordinary inference keys. Each authorization creates a new key named
 with its `client_id`. There is no activation, remote cancellation, automatic key
 expiry or installation binding. Cancelling login, replacing a key or removing a
 profile only discards local credentials; unused keys must be managed in the Phala
-dashboard. The same holds for the keys of the chat. New keys do not inherit the previous key's budget.
+dashboard. The keys of the chat are different: the runtime
+ends them with `POST /oauth/revoke` and then checks that `/private_ai/self` refuses
+them, because an older server gives the same answer without ending them. New keys do not inherit the previous key's budget.
 
 RedPill device profiles derive an installation UUID from the local installation
 (the owner-only `installation-id` file, written once and atomically) and

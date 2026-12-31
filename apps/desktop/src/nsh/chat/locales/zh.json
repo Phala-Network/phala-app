@@ -66,6 +66,8 @@
   "signOut.links": "仍然有效的分享链接：%{count} 个。任何拿到链接的人在过期前都可以打开。",
   "signOut.maybeLinks": "此设备无法检查你的分享链接。你创建过的链接可能仍然有效：任何拿到链接的人在过期前都可以打开。要关闭它们，请在能打开你的对话的设备上，进入“设置”中的“分享的链接”。",
   "signOut.endLinks": "关闭链接并退出登录",
+  "signOut.keyLeft": "未能在 %{provider} 删除密钥，它可能仍然有效。请在那里删除。",
+  "signOut.openKeys": "打开密钥",
   "signOut.left": "你已退出登录，但本设备未能删除全部内容。请关闭 Phala 的所有其他窗口，然后重新登录并再次退出。",
   "page.temporary": "临时聊天",
   "page.newChat": "新聊天",

@@ -1,9 +1,12 @@
 // Chat with the real service: sign in, open the chats, and talk.
 import { signal, Storage, View } from "nsh";
+import { SERVICE_PROVIDERS } from "../../shared/contracts";
+import { notify } from "../ui/Notifications";
 import { type Account, type AccountService, createAccountStore, type AccountStore } from "./account-store";
 import { SignInPage } from "./Account";
 import { ChatPage } from "./ChatPage";
 import { STOPS } from "./engine/engine";
+import { t } from "./i18n";
 import { ChoosePayerSheet } from "./Payers";
 import { CODE_OFFERED } from "./RecoveryCode";
 import type { AppearanceSetting } from "./SettingsSheet";
@@ -73,6 +76,9 @@ export function Chat(props: Shown) {
     },
     clearsAllCopies: device.clearsAllCopies,
     onForgotten: device.onForgotten && ((notice) => device.onForgotten!((account) => { notice(account); forgetSelected(); })),
+    onKeyLeft: (provider) => notify(t("signOut.keyLeft", { provider: SERVICE_PROVIDERS[provider].label }), "danger", {
+      label: t("signOut.openKeys"), onPress: () => void props.setup.accounts.openKeys(provider).catch(console.error),
+    }),
   });
   const model = signal<string | undefined>(undefined);
   void Storage.getItem(MODEL).catch(() => null).then((saved) => model.set(saved ?? ""));

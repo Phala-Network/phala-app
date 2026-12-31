@@ -349,12 +349,41 @@ pub(crate) async fn keep_key(provider: ServiceProvider, key: &str) -> Result<(),
     }
 }
 
-/// One that is gone already is fine. Phala has no request for a key of its
-/// device flow: that one stays until the user deletes it in the dashboard.
+/// Ends a key of the chat at its provider, or fails. One that is gone already is fine.
 pub(crate) async fn end_key(provider: ServiceProvider, key: &str) -> Result<(), Error> {
-    transition_credential(&provider, key, "revoke")
-        .await
-        .map(drop)
+    let http = client()?;
+    let (revoke, account) = match provider {
+        ServiceProvider::Phala => (
+            // RFC 7009. A server that takes only the keys of the web sign-in
+            // answers the same, and does nothing.
+            http.post(desktop_core::endpoint(PHALA_API, &["oauth", "revoke"])?)
+                .form(&[("token", key)]),
+            desktop_core::endpoint(PHALA_API, &["api", "v1", "private_ai", "self"])?,
+        ),
+        _ => (
+            http.delete(KEY_URL).bearer_auth(key),
+            desktop_core::endpoint(ACCOUNT_URL, &[])?,
+        ),
+    };
+    timeout(
+        Duration::from_secs(5),
+        end_at(revoke, http.get(account).bearer_auth(key)),
+    )
+    .await
+    .map_err(|_| "The provider did not answer in time.")?
+}
+
+/// The key has ended when the provider does not take it any more, whatever it answered.
+async fn end_at(
+    revoke: reqwest::RequestBuilder,
+    account: reqwest::RequestBuilder,
+) -> Result<(), Error> {
+    let failed = |_| Error::account("Account: The key could not be deleted.");
+    revoke.send().await.map_err(failed)?;
+    match account.send().await.map_err(failed)?.status() {
+        StatusCode::UNAUTHORIZED => Ok(()),
+        _ => Err(Error::account("Account: The key could not be deleted.")),
+    }
 }
 
 pub(crate) async fn begin(mut profile: ConfidentialProfileInput) -> Result<PendingLogin, Error> {

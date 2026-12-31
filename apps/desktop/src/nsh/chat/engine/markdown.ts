@@ -23,11 +23,16 @@ function outsideCode(markdown: string, change: (line: string) => string): string
 /** Makes a link of each `[n]` that names a source of the reply, and of nothing else. */
 export function citeSources(markdown: string, sources: readonly Source[]): string {
   if (!sources.length) return markdown;
-  const addresses = new Map(sources.filter(({ url }) => /^https?:/i.test(url)).map(({ n, url }) => [n, url.replace(/[<>\s]/g, encodeURIComponent)]));
+  // The view shows the title over the address while the pointer rests on the number. The title is
+  // what a page says of itself: with its marks as numbers it cannot end the link, nor a formula or
+  // code that the reply began before it, where a backslash would not help.
+  const title = (text: string) => text.trim().replace(/\s+/g, " ").replace(/[^\p{L}\p{N} ]/gu, (mark) => `&#${mark.codePointAt(0)};`);
+  const links = new Map(sources.filter(({ url }) => /^https?:/i.test(url)).map((source) =>
+    [source.n, `<${source.url.replace(/[<>\s]/g, encodeURIComponent)}>${source.title.trim() && ` "${title(source.title)}"`}`]));
   // Code within a line is every second piece.
   return outsideCode(markdown, (line) => line.split(/(`+[^`]*`+)/).map((piece, index) => index % 2 ? piece : piece.replace(/\[(\d{1,3})\](?!\()/g, (mark, n) => {
-    const address = addresses.get(Number(n));
-    return address ? `[\\[${n}\\]](<${address}>)` : mark;
+    const link = links.get(Number(n));
+    return link ? `[\\[${n}\\]](${link})` : mark;
   })).join(""));
 }
 

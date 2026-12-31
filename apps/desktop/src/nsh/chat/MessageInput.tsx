@@ -7,8 +7,10 @@ const LINE = 24;
 
 /** The field a message is written in. It grows with it, up to `maxLines`. */
 export function MessageInput(props: Pick<InputProps, "ref" | "autoFocus" | "onPaste" | "testID"> & {
-  /** Says what it is for, also while it is empty. */
+  /** Says what it is for. */
   label: string;
+  /** Stands in it while it is empty, in place of `label`. */
+  placeholder?: string;
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
@@ -32,7 +34,7 @@ export function MessageInput(props: Pick<InputProps, "ref" | "autoFocus" | "onPa
       multiline
       autoFocus={props.autoFocus}
       accessibilityLabel={props.label}
-      placeholder={props.label}
+      placeholder={props.placeholder ?? props.label}
       value={props.value}
       onChange={({ value }) => props.onChange(value)}
       submitBehavior={enterSends() ? "submit" : "newline"}

@@ -1,5 +1,5 @@
 import type { Account, AccountProvider, AccountService } from "../account-store";
-import { type ChatStorage, type KeyValues, memoryStorage, memoryValues, plainStorage } from "../engine/storage";
+import { type ChatRecord, type ChatStorage, type KeyValues, memoryStorage, memoryValues, plainStorage, RevisionConflict } from "../engine/storage";
 import { encode, recordsOf, type StoredProject } from "../engine/stored";
 import type { AssistantMessage, Attachment, Conversation, Message, UserMessage } from "../engine/types";
 import { chatModels } from "../engine/wire";
@@ -90,6 +90,8 @@ const PLAN = { id: "sample-plan", name: "floor-plan.pdf", mediaType: "applicatio
 /** Writes the chats when nothing was kept here before. */
 function seeded(values: KeyValues, prefix: string, now: number, chats: () => Conversation[]): ChatStorage {
   const storage = plainStorage(values, prefix);
+  /** Another tab that starts at the same moment writes the same ones: what is there stays. */
+  const add = (record: ChatRecord) => storage.write(record).catch((error) => { if (!(error instanceof RevisionConflict)) throw error; });
   const seed = async () => {
     if (await values.getItem(SEEDED + prefix)) return;
     // A visit that ended while it wrote them left some, which cannot be written again.
@@ -98,11 +100,11 @@ function seeded(values: KeyValues, prefix: string, now: number, chats: () => Con
     if (found.length) {
       const { textSize } = PLAN;
       await storage.writeBlob(PROJECT, PLAN.id, "x".repeat(textSize));
-      await storage.write({ chat: PROJECT, id: PROJECT, revision: 1, data: encode<StoredProject>({
+      await add({ chat: PROJECT, id: PROJECT, revision: 1, data: encode<StoredProject>({
         kind: "project", name: t("demo.project"), instructions: t("demo.projectInstructions"), files: [PLAN], createdAt: now,
       }) });
     }
-    for (const record of found.flatMap(recordsOf)) await storage.write(record);
+    for (const record of found.flatMap(recordsOf)) await add(record);
     await values.setItem(SEEDED + prefix, "1");
   };
   return { ...storage, heads: async () => { await seed(); return storage.heads(); } };

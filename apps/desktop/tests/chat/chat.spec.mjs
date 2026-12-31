@@ -111,6 +111,20 @@ async function row(page, name, place) {
   return rows.nth(tops.indexOf([...tops].sort((a, b) => a - b)[place]));
 }
 
+test("tabs opened at the same moment all show the saved chats", async ({ page, context }) => {
+  await setUp(page, newUser());
+  const address = await startChat(page, "Seen in every tab");
+  await page.goto("about:blank");
+  const tabs = await Promise.all([1, 2, 3].map(() => context.newPage()));
+  await Promise.all(tabs.map((tab) => tab.goto(address)));
+  for (const tab of tabs) {
+    await expect(encrypted(tab)).toBeVisible();
+    await said(tab, "Seen in every tab");
+    await expect(tab.getByRole("navigation").getByRole("button", { name: "A title from the model", exact: true })).toBeVisible();
+    await expect(tab.getByText("Your saved chats could not be read.")).toHaveCount(0);
+  }
+});
+
 test("back and forward go between the chats, and the address names a chat by its id alone", async ({ page }) => {
   await setUp(page, newUser());
   const steps = await page.evaluate(() => history.length);

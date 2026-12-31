@@ -30,12 +30,11 @@ async function setup(options: { key: boolean; refusal?: { status: number; kind: 
       },
     }),
   } as Pick<ServicePlatform, "openChannel"> as ServicePlatform;
-  const empty = { getItem: async () => null, setItem: async () => {}, removeItem: async () => {}, keys: async () => [] };
   const device = {
     readKey: async () => kept,
     removeKey: async () => void lost.push("key"),
     forget: async () => void lost.push("all"),
-    openCopy: () => empty,
+    openCopy: () => memoryValues(),
   } as Partial<VaultDevice> as VaultDevice;
   const real = globalThis.fetch;
   globalThis.fetch = (async () => new Response(JSON.stringify({ instances: [{ url: ADDRESS, accepting: true }] }))) as typeof fetch;

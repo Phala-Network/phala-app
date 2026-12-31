@@ -117,6 +117,18 @@ export interface KeyValues {
   keys(): Promise<string[]>;
 }
 
+/** Values that several tabs may read and write. */
+export interface SharedValues extends KeyValues {
+  /**
+   * Does `work` as one step: no other tab changes anything meanwhile, and all it wrote
+   * is kept, or nothing if it fails. It may wait for nothing but these values.
+   */
+  together<T>(work: (values: KeyValues) => Promise<T>): Promise<T>;
+}
+
+/** Of an app, whose windows are one program: nobody else writes. */
+export const unshared = (values: KeyValues): SharedValues => ({ ...values, together: (work) => work(values) });
+
 /** How long the bin keeps a chat. The service decides it. */
 export const BIN = 30 * 24 * 60 * 60 * 1000;
 
@@ -222,14 +234,14 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
   };
 }
 
-export function memoryValues(): KeyValues {
+export function memoryValues(): SharedValues {
   const values = new Map<string, string>();
-  return {
+  return unshared({
     getItem: async (key) => values.get(key) ?? null,
     setItem: async (key, value) => void values.set(key, value),
     removeItem: async (key) => void values.delete(key),
     keys: async () => [...values.keys()],
-  };
+  });
 }
 
 /** Forgets everything when the app closes. */

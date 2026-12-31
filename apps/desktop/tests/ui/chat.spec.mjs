@@ -34,6 +34,51 @@ async function open(page) {
   await expect(page.locator('.nsh-empty[aria-label="Chats"]')).toHaveCount(0);
 }
 
+test("a source number says its page and address to the pointer and the keyboard, and asks no other server", async ({ page }) => {
+  const elsewhere = [];
+  page.on("request", (request) => { if (!/^(https:\/\/chat\.test\/|blob:|data:)/.test(request.url())) elsewhere.push(request.url()); });
+  await open(page);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByText("Search the web", { exact: true }).click();
+  await page.getByRole("button", { name: "Turn on", exact: true }).click();
+  await message.fill("What is new?");
+  await message.press("Enter");
+  const [title, address] = [page.getByText("Example Domain", { exact: true }), page.getByText("https://example.com/", { exact: true })];
+  await page.getByRole("link", { name: "[1]" }).hover();
+  await expect(title).toBeVisible();
+  await expect(address).toBeVisible();
+  await page.mouse.move(1, 1);
+  await expect(title).toHaveCount(0);
+  await page.getByRole("link", { name: "[2]" }).focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("link", { name: "[1]" })).toBeFocused();
+  await expect(title).toBeVisible();
+  await expect(address).toBeVisible();
+  expect(elsewhere).toEqual([]);
+});
+
+test("an empty message field invites to ask in a new chat, and is called the same in every chat", async ({ page }) => {
+  await open(page);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await expect(message).toHaveAttribute("placeholder", "Ask anything");
+  await message.fill("What is new?");
+  await message.press("Enter");
+  await expect(message).toHaveAttribute("placeholder", "Message");
+  await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+  await expect(message).toHaveAttribute("placeholder", "Ask anything");
+});
+
+test("tabs opened at the same moment on a first visit all show the sample chats", async ({ context }) => {
+  const tabs = await Promise.all([1, 2, 3].map(() => context.newPage()));
+  await Promise.all(tabs.map(route));
+  await Promise.all(tabs.map((tab) => tab.goto("https://chat.test/")));
+  for (const tab of tabs) {
+    await expect(tab.getByRole("button", { name: "Tip calculator", exact: true })).toBeVisible();
+    await expect(tab.getByText("Your saved chats could not be read.")).toHaveCount(0);
+  }
+});
+
 async function ask(page) {
   await page.getByRole("textbox", { name: "Message" }).fill("Show me the quadratic formula with an example");
   await page.keyboard.press("Enter");

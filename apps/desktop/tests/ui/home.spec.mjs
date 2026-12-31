@@ -458,7 +458,7 @@ test("signing out of Chat leaves the sidebar and Protection", async ({ page }) =
   await open(page);
   await page.getByRole("button", { name: /Alex Chen/ }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("dialog", { name: "Sign out?" }).getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("button", { name: /RedPill/ })).toBeVisible();
   await place(page).click(NAME);
   await main(page).click();

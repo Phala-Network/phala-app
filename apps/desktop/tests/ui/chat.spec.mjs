@@ -934,8 +934,9 @@ test("a question that is higher than the window opens at its title, and scrolls 
   await page.setViewportSize({ width: 640, height: 400 });
   await open(page);
   await page.getByRole("button", { name: "Open sidebar" }).click();
-  await page.getByRole("button", { name: /^Account: / }).click();
-  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Flat sourdough", exact: true }).click({ force: true });
+  await page.getByRole("button", { name: "More" }).last().click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   const question = page.getByRole("alertdialog");
   const cancel = question.getByRole("button", { name: "Cancel" });
   await expect(cancel).toBeFocused();
@@ -944,7 +945,7 @@ test("a question that is higher than the window opens at its title, and scrolls 
   await expect(cancel).not.toBeInViewport({ ratio: 1 });
   await page.mouse.move(320, 65);
   await page.mouse.wheel(0, 400);
-  for (const name of ["Cancel", "Sign out"]) await expect(question.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
+  for (const name of ["Cancel", "Delete"]) await expect(question.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
 });
 
 test("a notice shows once, in the sheet on top, when the settings open over the chats of a phone", async ({ page }) => {
@@ -1818,14 +1819,14 @@ test.describe("before the chats", () => {
     await show(page, "On another device");
     await button(page, "Lost your passkey and recovery code?").click();
     const step = page.getByRole("heading", { name: "Lost your passkey and recovery code?" });
-    for (const [press, title] of [
-      [page.getByRole("button", { name: /^Delete/ }).first(), "Delete these locked chats?"],
-      [button(page, "Sign out"), "Sign out and delete your chats from this device?"],
+    for (const [press, question] of [
+      [page.getByRole("button", { name: /^Delete/ }).first(), page.getByRole("alertdialog", { name: "Delete these locked chats?" })],
+      [button(page, "Sign out"), page.getByRole("dialog", { name: "Sign out?" })],
     ]) {
       await press.click();
-      await expect(page.getByRole("alertdialog", { name: title })).toBeVisible();
+      await expect(question).toBeVisible();
       await page.keyboard.press("Escape");
-      await expect(page.getByRole("alertdialog")).toHaveCount(0);
+      await expect(question).toHaveCount(0);
       await expect(step).toBeVisible();
     }
     await page.keyboard.press("Escape");

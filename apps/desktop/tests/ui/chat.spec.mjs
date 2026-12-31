@@ -446,6 +446,30 @@ test("a short chat is in the document in its order after it is opened anew", asy
   expect(tops[0]).toBeLessThan(tops[1]);
 });
 
+test("after a reload what is typed at once is in the chat that was open, and no new chat shows before it", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "Flat sourdough", exact: true }).click({ force: true });
+  await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible();
+  await page.addInitScript(() => {
+    window.shown = [];
+    new MutationObserver(() => {
+      const field = document.querySelector("textarea");
+      if (document.body?.textContent.includes("What can I help with?")) window.shown.push("new chat");
+      if (!field || window.shown.includes("typed")) return;
+      window.shown.push("typed");
+      field.focus();
+      document.execCommand("insertText", false, "And with rye?");
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Flat sourdough", level: 1 })).toBeVisible();
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await expect(message).toHaveValue("And with rye?");
+  await expect(message).toBeFocused();
+  expect(await page.evaluate(() => window.shown)).toEqual(["typed"]);
+});
+
 test("code stands under its language and a button that copies it", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.setViewportSize({ width: 1280, height: 800 });

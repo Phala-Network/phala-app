@@ -160,13 +160,7 @@ export function createChatStore(options: ChatStoreOptions) {
       listings.update((count) => count - 1);
     }
   };
-  /** Whether the user wrote something or asked for a new chat since the app opened. That stays in view, and not the chat from before. */
-  const begun = () => engine.created() || unsent.written();
-  const loaded = engine.load().then(() => {
-    const { conversations, selectedId } = engine.state();
-    const untouched = conversations.some(({ id, messages: { length }, body }) => id === selectedId && !length && !body);
-    if (options.selected && untouched && !begun()) engine.select(options.selected);
-  });
+  const loaded = engine.load();
   // At the start, and when the connection comes back. Only at the start the proof counts that opened the chats.
   let again = false;
   effect(() => {
@@ -239,6 +233,22 @@ export function createChatStore(options: ChatStoreOptions) {
     onForget: (chats) => dictations.forget(chats),
   });
 
+  /** Whether the user wrote something or asked for a new chat since the app opened. That stays in view, and not the chat from before. */
+  const begun = () => Boolean(state().created) || unsent.written();
+  const decided = signal(!options.selected);
+  /** Whether the chat from before is still to open: nothing else is shown until then, as what is written would not be for that chat. */
+  const opening = computed(() => !decided() && !begun() && !messages().length && !selected().body);
+  effect(() => {
+    const { state: read, behind } = state().history;
+    const there = state().conversations.some(({ id }) => id === options.selected);
+    // One that this device does not know may come from the service.
+    if (decided() || read === "loading" || (read === "ready" && !there && behind)) return;
+    untracked(() => batch(() => {
+      if (opening()) engine.select(options.selected!);
+      decided.set(true);
+    }));
+  });
+
   const dictations = createDictations({
     speech: options.host?.speech,
     language: () => t("language.tag"),
@@ -304,7 +314,7 @@ export function createChatStore(options: ChatStoreOptions) {
     askWindow: options.host?.askWindow,
     /** Keeps the chats up to date while the window of the view that calls this can be seen, as the chat's page does for its own. */
     watch,
-    engine, loaded, begun, connect, online, expired, models, model, selected, messages, selectedModel, modelIn,
+    engine, loaded, begun, opening, connect, online, expired, models, model, selected, messages, selectedModel, modelIn,
     conversations: computed(() => state().conversations.filter(({ temporary, binnedUntil, messages: { length }, body }) => !temporary && !binnedUntil && (body || length))),
     /** The archived chats, the newest first. */
     archived: computed(() => state().conversations.filter(({ archived, binnedUntil }) => archived && !binnedUntil).sort((a, b) => b.updatedAt - a.updatedAt)),

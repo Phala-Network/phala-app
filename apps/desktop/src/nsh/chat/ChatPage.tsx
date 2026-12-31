@@ -85,7 +85,7 @@ export function ChatPage(props: {
   const dropping = signal(false);
   const selected = () => store.selected();
   const written = () => store.messages().length > 0 || Boolean(selected().body);
-  const title = () => selected().temporary ? t("page.temporary") : selected().title || (written() ? undefined : store.project()?.name) || t("page.newChat");
+  const title = () => store.opening() ? t("list.loading") : selected().temporary ? t("page.temporary") : selected().title || (written() ? undefined : store.project()?.name) || t("page.newChat");
 
   const queued = () => store.unsent.queue().find(({ id }) => id === store.unsent.editing());
   /** What is written in the field instead of the draft, for the message, reply or queued message with this id. */
@@ -263,7 +263,7 @@ export function ChatPage(props: {
         <View role="image" accessibilityLabel={t("project.label", { name: current().name })}><Icon source={icons.folder} muted /></View>
         <If when={wide() && written()}><Text class="max-w-40 shrink-0 truncate text-sm text-muted-foreground">{current().name}</Text><Icon source={icons.chevronRight} size={12} muted /></If>
       </>}</If>
-      <Text role="header" accessibilityLevel={1} class="min-w-0 shrink truncate text-sm font-semibold text-foreground">{title()}</Text>
+      <Text role="header" accessibilityLevel={1} class="min-w-0 shrink truncate text-sm font-semibold text-foreground">{store.opening() ? "" : title()}</Text>
       {optionsLast() ? undefined : options()}
     </View>
   );
@@ -279,10 +279,10 @@ export function ChatPage(props: {
     {/* A narrow bar has room for the title instead: there it is in the menu alone. */}
     <If when={wide() && canShare(store, selected())}><Button variant="ghost" label={t("share.action")} icon={icons.link} onPress={() => sharing.set(selected())} /></If>
     <ChannelLock compact={!wide()} store={store} sample={props.sample} />
-    <If when={!wide() && written()}><IconButton ghost label={t("page.newChat")} icon={icons.squarePen} onPress={create} /></If>
+    <If when={!wide() && (written() || store.opening())}><IconButton ghost label={t("page.newChat")} icon={icons.squarePen} onPress={create} /></If>
     {optionsLast() ? options() : undefined}
     <If when={selected().temporary} else={
-      <If when={!written()}>
+      <If when={!written() && !store.opening()}>
         <IconButton ghost label={t("page.startTemporary")} icon={icons.messageCircleDashed} onPress={() => store.engine.create({ temporary: true })} />
       </If>
     }>
@@ -301,11 +301,11 @@ export function ChatPage(props: {
   effect(() => { if (!atFoot()) noticeAbove.set(0); });
   const chat = () => (
     <View class="min-h-0 flex-1" style={{ paddingBottom: Math.max(keyboardFrame().height, insets().bottom) }}
-      onFileDragEnter={() => dropping.set(!selected().binnedUntil)} onFileDragLeave={() => dropping.set(false)}
-      onFileDrop={({ files, uris }) => { dropping.set(false); if (!change() && !selected().binnedUntil) void receive(store, { files: (files ?? []).flatMap(({ file }) => file ?? []), uris }); }}>
+      onFileDragEnter={() => dropping.set(!selected().binnedUntil && !store.opening())} onFileDragLeave={() => dropping.set(false)}
+      onFileDrop={({ files, uris }) => { dropping.set(false); if (!change() && !selected().binnedUntil && !store.opening()) void receive(store, { files: (files ?? []).flatMap(({ file }) => file ?? []), uris }); }}>
       <Each of={[selected().id]}>
         {() => (
-          <If when={written()} else={
+          <If when={written() || store.opening()} else={
             <If when={store.project()} else={<NewChat store={store} composer={atFoot() ? undefined : composer} />}>
               {(current) => (
                 <ProjectPage store={store} project={current()} composer={atFoot() ? undefined : composer} onEdit={() => project.set({ project: current() })} onOpenFile={attachment.set}
@@ -313,7 +313,7 @@ export function ChatPage(props: {
               )}
             </If>
           }>
-            <If when={!selected().body} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
+            <If when={!selected().body && !store.opening()} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
             <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} edits={edits} onEditLast={(edit) => { editLast = edit; }} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
               busy: store.streaming,
               openAttachment: attachment.set,
@@ -347,7 +347,7 @@ export function ChatPage(props: {
           </If>
         )}
       </Each>
-      <If when={atFoot()}><View onLayout={({ bounds }) => noticeAbove.set(bounds.size.height)}>{composer()}</View></If>
+      <If when={atFoot() && !store.opening()}><View onLayout={({ bounds }) => noticeAbove.set(bounds.size.height)}>{composer()}</View></If>
       <If when={dropping()}>
         <View class="absolute inset-2 items-center justify-center gap-2 rounded-(--radius-composer) border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>
           <Icon source={icons.paperclip} size={24} />

@@ -128,7 +128,6 @@ export function createChatEngine(options: EngineOptions) {
     }
   };
 
-  let created = false;
   let watching = false;
   let resting = false;
   /** Ends the rest of `watch`. */
@@ -336,15 +335,12 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Opens a new chat; the one already open when nothing is written in it. */
     create(kind: NewChat = {}) {
-      created = true;
+      if (!state().created) publish({ ...state(), created: true });
       const selected = find(state().selectedId);
       if (selected && !selected.messages.length && !selected.body && Boolean(selected.temporary) === Boolean(kind.temporary) && selected.project === kind.project) return;
       const conversation = empty(kind);
       show([conversation, ...state().conversations], conversation.id);
     },
-
-    /** Whether a new chat was asked for since the app opened. */
-    created: () => created,
 
     /** Adds a new chat without opening it, as opening it would end a temporary one. Without a message it does not stay. */
     add(): string {

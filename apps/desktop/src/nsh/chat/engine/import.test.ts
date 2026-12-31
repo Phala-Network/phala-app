@@ -3,7 +3,7 @@ import { zip } from "../documents/zip-fixture";
 import { readExportFile } from "../import-file";
 import { deleteDate } from "./auto-delete";
 import { createChatEngine } from "./engine";
-import { idleService } from "./idle-service";
+import { idleService } from "./fake-service";
 import { toJson } from "./history";
 import { type ImportedChats, originOf, readExport } from "./import";
 import { applyEvent, beginRun, proofOf, receiptsToCheck } from "./reply";
@@ -81,9 +81,7 @@ test("the file may be the zip with numbered parts or the JSON itself, and anythi
 });
 
 async function started(storage: ChatStorage) {
-  const transport = idleService({
-    start: async () => ({ startedAt: 0, created: true }), follow: async function* () {},
-  });
+  const transport = idleService();
   const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, now: () => options.now });
   await Promise.all([engine.verify(), engine.load()]);
   return engine;

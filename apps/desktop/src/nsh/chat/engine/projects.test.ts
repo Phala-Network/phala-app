@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import { createChatEngine, type ProjectDraft } from "./engine";
-import { idleService } from "./idle-service";
+import { fakeService } from "./fake-service";
 import { type ChatStorage, memoryStorage, memoryValues } from "./storage";
 import { activePath } from "./tree";
 import type { Turn } from "./types";
@@ -10,14 +10,7 @@ const file = (id: string, text?: string): ProjectDraft["files"][number] => ({ id
 
 async function device(storage: ChatStorage) {
   const sent: Turn[] = [];
-  const transport = idleService({
-    async start(turn) {
-      sent.push(turn);
-      for (const record of turn.store!.records) await storage.write(record);
-      return { startedAt: 1, created: true };
-    },
-    async *follow() { yield { cursor: 1, at: 1, event: { type: "end", state: "done" } }; },
-  });
+  const { transport } = fakeService({ chats: storage, answer: (turn) => { sent.push(turn); return {}; } });
   const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {} });
   await Promise.all([engine.verify(), engine.load()]);
   const send = async (text: string) => {

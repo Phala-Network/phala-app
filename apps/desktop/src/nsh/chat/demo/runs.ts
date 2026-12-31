@@ -1,7 +1,8 @@
 // The preview's stand-in for the chat service: runs that go on by the clock,
 // with the page open or not. It opens no connection and proves nothing.
+import { storeStart } from "../engine/fake-service";
 import { isMemoryAsk } from "../engine/memory";
-import { applyEvent, beginRun } from "../engine/reply";
+import { applyEvent } from "../engine/reply";
 import { type ChatStorage, type KeyValues, memoryValues, RevisionConflict } from "../engine/storage";
 import { decodeMessage, encodeMessage } from "../engine/stored";
 import { attachmentsOf, textOf } from "../engine/tree";
@@ -123,8 +124,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
     },
 
     async start(turn, signal) {
-      const { store } = turn;
-      if (!store) memoryRuns.add(turn.id);
+      if (!turn.store) memoryRuns.add(turn.id);
       const existing = await load(turn.id);
       if (existing) return { startedAt: existing.run.startedAt, created: false };
       if (await place(turn.id).getItem(STOP + turn.id)) return { startedAt: now(), created: false };
@@ -134,16 +134,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
       if (state() === "tooLong" && !turn.compaction && !turn.summary) throw new ChatError("contextTooLong", "This chat is too long for the model. Start a new chat, or choose a model that reads more.");
       if (state() === "modelGone") throw new ChatError("modelUnavailable", "This model is not available. Choose another model.");
       const startedAt = now();
-      if (store) {
-        const { chat, records, deleteAt, reply: { id, parentId, createdAt, baseRevision } } = store;
-        const base = await chats.record(chat, id);
-        if ((base?.revision ?? 0) !== baseRevision) throw new ChatError("conflict", "This chat was changed in another tab.");
-        for (const item of records) await write(item);
-        const reply: AssistantMessage = base && turn.resume ? decodeMessage(base.data) as AssistantMessage
-          : { role: "assistant", ...(turn.compaction && { compaction: true }), id, parentId, createdAt, model: turn.model, status: "streaming", parts: [], responses: [], run: { id: turn.id, cursor: 0, at: startedAt, state: "open" } };
-        await write({ chat, id, revision: baseRevision + 1, data: encodeMessage(beginRun(reply, { id: turn.id, startedAt })) });
-        if (deleteAt !== undefined) await chats.setDeleteDates([{ chat, deleteAt }]);
-      }
+      await storeStart({ ...chats, write }, turn, startedAt);
       await place(turn.id).setItem(RUN + turn.id, JSON.stringify(record(turn, state(), pace, startedAt)));
       return { startedAt, created: true };
     },

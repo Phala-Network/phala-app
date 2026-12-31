@@ -1,6 +1,6 @@
 import { signal } from "nsh";
 import { expect, test } from "nsh/test";
-import { idleService } from "./engine/idle-service";
+import { fakeService, idleService } from "./engine/fake-service";
 import { memoryStorage, memoryValues } from "./engine/storage";
 import { ChatError, type Features, type Turn } from "./engine/types";
 import { chatModels } from "./engine/wire";
@@ -12,20 +12,20 @@ const models = chatModels({ data: [{ id: "m", reasoning: { mandatory: false, sup
 /** Sends one message where the user turned thinking off earlier, and the service answers so when asked what it offers. */
 async function sentWith(...answers: (Features | undefined)[]) {
   const turns: Turn[] = [];
+  const storage = memoryStorage();
   const device = memoryValues();
   await device.setItem("chat.thinking", JSON.stringify({ m: "none" }));
   const store = createChatStore({
-    account: "account", storage: memoryStorage(), device, online: () => true,
-    transport: idleService({
+    account: "account", storage, device, online: () => true,
+    transport: {
+      ...fakeService({ chats: storage, answer: (turn) => { turns.push(turn); return {}; } }).transport,
       listModels: async () => models,
       features: async () => {
         const answer = answers.shift();
         if (!answer) throw new ChatError("network", "No answer.");
         return answer;
       },
-      start: async (turn) => { turns.push(turn); return { startedAt: 0, created: true }; },
-      follow: async function* () { yield { cursor: 1, at: 0, event: { type: "end", state: "done" } }; },
-    }),
+    },
   });
   await settle();
   store.engine.send({ text: "Hi" }, "m");

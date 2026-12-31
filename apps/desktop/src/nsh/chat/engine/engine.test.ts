@@ -1,139 +1,20 @@
 import { expect, test } from "nsh/test";
 import { sampleService } from "../demo/runs";
 import { createChatEngine } from "./engine";
-import { idleService, proof } from "./idle-service";
+import { fakeService, proof } from "./fake-service";
 import { groupConversations, searchConversations, toJson, toMarkdown } from "./history";
 import { displayMath } from "./markdown";
-import { applyEvent, beginRun } from "./reply";
 import { sseData } from "./sse";
 import { type ChatStorage, type KeyValues, memoryStorage, memoryValues, plainStorage } from "./storage";
-import { decode, encode, recordsOf } from "./stored";
+import { decode, recordsOf } from "./stored";
 import { activePath, reveal, textOf, versionsOf } from "./tree";
 import { chatModels, contextOf } from "./wire";
-import { ChatError, type AssistantMessage, type ChannelProof, type ChatTransport, type Conversation, type ReplyEvent, type RunEvent, type Turn } from "./types";
+import { ChatError, type AssistantMessage, type ChannelProof, type ChatTransport, type Conversation, type RunEvent, type Turn } from "./types";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
-/**
- * A service whose runs the test writes event by event. It keeps them whoever is
- * reading, and stores the replies as the contract says.
- */
-
-function scripted(verify: () => Promise<void> = async () => {}, chats: ChatStorage = memoryStorage()) {
-  const runs: ReturnType<typeof newRun>[] = [];
-  const cancelled: string[] = [];
-  const failures: ChatError[] = [];
-  /** Writes of a client to a reply that the service still writes. There must be none. */
-  const refused: string[] = [];
-  function newRun(turn: Turn) {
-    const events: RunEvent[] = [];
-    let over = false;
-    const later = () => {
-      let resolve = () => {};
-      let reject = (_error: Error) => {};
-      const promise = new Promise<void>((...settlers) => { [resolve, reject] = settlers; });
-      return { promise, resolve, reject };
-    };
-    let change = later();
-    const changed = (error?: Error) => {
-      const { promise, resolve, reject } = change;
-      change = later();
-      promise.catch(() => {});
-      if (error) reject(error);
-      else resolve();
-    };
-    /** Resolves when the reply is stored. */
-    let stored = Promise.resolve();
-    const store = async () => {
-      if (!turn.store) return;
-      const { chat, reply: { id } } = turn.store;
-      const record = await chats.record(chat, id);
-      if (!record) return;
-      const reply = events.reduce(applyEvent, decode<AssistantMessage>(record.data));
-      await chats.write({ ...record, revision: record.revision + 1, data: encode(reply) });
-    };
-    return {
-      turn, sent: turn.messages.map(textOf), events,
-      /** Stores the reply so far, as the service does every few seconds. */
-      save: store,
-      get over() { return over; },
-      get stored() { return stored; },
-      push(...added: ReplyEvent[]) {
-        for (const event of added) events.push({ cursor: events.length + 1, at: 1000 + events.length, event });
-        changed();
-      },
-      end(state: "done" | "stopped" = "done") {
-        if (over) return;
-        over = true;
-        events.push({ cursor: events.length + 1, at: 1000 + events.length, event: { type: "end", state } });
-        stored = store().finally(changed);
-      },
-      /** Breaks the stream of whoever reads now; the run stays. */
-      lose(error: Error = new ChatError("interrupted", "Lost.")) { changed(error); },
-      async *read(after: number): AsyncGenerator<RunEvent> {
-        for (let at = after; ;) {
-          const next = change.promise;
-          await stored;
-          while (at < events.length) yield events[at++]!;
-          if (over) return;
-          await next;
-        }
-      },
-    };
-  }
-  const known = (id: string) => runs.find(({ turn }) => turn.id === id);
-  const transport = idleService({
-    verify: async (_signal, report) => { await verify(); report(proof); },
-    async start(turn) {
-      const failure = failures.shift();
-      if (failure && failure.kind !== "network") throw failure;
-      const created = !known(turn.id) && !cancelled.includes(turn.id);
-      if (created) {
-        if (turn.store) {
-          const { chat, records, reply: { id, parentId, createdAt, baseRevision } } = turn.store;
-          const base = await chats.record(chat, id);
-          if ((base?.revision ?? 0) !== baseRevision) throw new ChatError("conflict", "Changed.");
-          for (const record of records) await chats.write(record);
-          const reply: AssistantMessage = base ? decode(base.data)
-            : { role: "assistant", id, parentId, createdAt, model: turn.model, status: "streaming", parts: [], responses: [], run: { id: "", cursor: 0, at: 0, state: "open" } };
-          await chats.write({ chat, id, revision: baseRevision + 1, data: encode(beginRun(reply, { id: turn.id, startedAt: 1000 })) });
-        }
-        runs.push(newRun(turn));
-      }
-      if (failure) throw failure;
-      return { startedAt: 1000, created };
-    },
-    follow(id, after) {
-      const run = known(id);
-      if (!run) throw new ChatError("notFound", "Unknown.");
-      return run.read(after);
-    },
-    async cancel(id) {
-      cancelled.push(id);
-      known(id)?.end("stopped");
-      await known(id)?.stored;
-    },
-    check: async ({ state }) => ({ state: state as "verified" | "failed" }),
-  });
-  /** The same chats, as a client may write them. */
-  const storage: ChatStorage = {
-    ...chats,
-    async write(record) {
-      const current = await chats.record(record.chat, record.id);
-      const reply = current && record.chat !== record.id ? (JSON.parse(current.data).value as Partial<AssistantMessage>) : undefined;
-      const run = reply?.run && known(reply.run.id);
-      if (run && !run.over) {
-        refused.push(record.id);
-        throw new ChatError("busy", "The reply is still being written.");
-      }
-      return chats.write(record);
-    },
-  };
-  return { transport, storage, chats, requests: runs, cancelled, failures, refused };
-}
-
-async function ready(options: { device?: KeyValues; client?: (storage: ChatStorage) => ChatStorage; silence?: number; verify?: () => Promise<void>; storage?: ChatStorage; service?: ReturnType<typeof scripted>; onReply?: (id: string, whole: boolean) => void } = {}) {
-  const service = options.service ?? scripted(options.verify, options.storage);
+async function ready(options: { device?: KeyValues; client?: (storage: ChatStorage) => ChatStorage; silence?: number; verify?: () => Promise<void>; storage?: ChatStorage; service?: ReturnType<typeof fakeService>; onReply?: (id: string, whole: boolean) => void } = {}) {
+  const service = options.service ?? fakeService({ verify: options.verify, chats: options.storage });
   const { transport, requests, cancelled, failures } = service;
   const storage = options.client?.(service.storage) ?? service.storage;
   const engine = createChatEngine({ transport, storage, account: "account", device: options.device ?? memoryValues(), onChange: () => {}, onReply: options.onReply, retryDelay: () => 1, silence: options.silence });
@@ -169,7 +50,7 @@ test("nothing is sent before the channel is verified, or after it fails", async 
 });
 
 test("the channel opens only when this device made every check, and shows none after it lost its proof", async () => {
-  const service = scripted();
+  const service = fakeService();
   let found: ChannelProof = { ...proof, checks: proof.checks.slice(0, 2) };
   service.transport.verify = async (_signal, report) => report(found);
   const { engine, requests } = await ready({ service });
@@ -343,7 +224,7 @@ test("a start whose answer is lost is looked up, never run twice", async () => {
 });
 
 test("a connection that dies without a word is opened again; one that only waits is not", async () => {
-  const service = scripted();
+  const service = fakeService();
   const { follow } = service.transport;
   let opened = 0;
   let closed = 0;
@@ -524,7 +405,7 @@ test("a stop made offline outlives a restart, and is forgotten once the run ende
 });
 
 test("a message stopped before the service took it is kept, and never sent", async () => {
-  const service = scripted();
+  const service = fakeService();
   const { start } = service.transport;
   let sent: (() => Promise<unknown>) | undefined;
   service.transport.start = (turn, signal) => new Promise((_resolve, reject) => {

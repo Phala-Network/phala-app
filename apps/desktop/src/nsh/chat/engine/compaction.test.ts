@@ -1,12 +1,11 @@
 import { expect, test } from "nsh/test";
 import { compactionBelow } from "./compaction";
 import { createChatEngine } from "./engine";
-import { idleService } from "./idle-service";
-import { beginRun } from "./reply";
+import { fakeService } from "./fake-service";
 import { memoryStorage, memoryValues } from "./storage";
-import { encode, encodeMessage, recordsOf } from "./stored";
+import { encode, recordsOf } from "./stored";
 import { activePath, shellOf, textOf } from "./tree";
-import { ChatError, type AssistantMessage, type Conversation, type Message, type RunEvent, type Turn } from "./types";
+import { ChatError, type AssistantMessage, type Conversation, type Message, type Turn } from "./types";
 import { contextOf } from "./wire";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 15));
@@ -25,27 +24,12 @@ async function start(chat: Conversation, reply: (turn: Turn) => number | "tooLon
   const storage = memoryStorage();
   for (const record of recordsOf(chat)) await storage.write(record);
   const turns: Turn[] = [];
-  const ends = new Map<string, number>();
-  const transport = idleService({
-    async start(turn) {
-      turns.push(turn);
-      const tokens = reply(turn);
-      if (tokens === "tooLong") throw new ChatError("contextTooLong", "Too long.");
-      ends.set(turn.id, tokens);
-      const { chat: id, records, reply: { id: replyId, parentId, createdAt, baseRevision } } = turn.store!;
-      for (const record of records) await storage.write(record);
-      const blank: AssistantMessage = { ...answer(0, 0), id: replyId, parentId, createdAt, parts: [], responses: [], compaction: turn.compaction || undefined };
-      await storage.write({ chat: id, id: replyId, revision: baseRevision + 1, data: encodeMessage(beginRun(blank, { id: turn.id, startedAt: 1 })) });
-      return { startedAt: 1, created: true };
-    },
-    async *follow(id) {
-      const events: RunEvent["event"][] = [
-        { type: "text", text: `Written ${turns.findIndex((turn) => turn.id === id)}` }, { type: "finish", truncated: false },
-        { type: "end", state: "done", usage: { inputTokens: ends.get(id)! - 10, outputTokens: 10 } },
-      ];
-      for (const [at, event] of events.entries()) yield { cursor: at + 1, at: 100, event };
-    },
-  });
+  const { transport } = fakeService({ chats: storage, answer: (turn) => {
+    turns.push(turn);
+    const tokens = reply(turn);
+    if (tokens === "tooLong") throw new ChatError("contextTooLong", "Too long.");
+    return { text: `Written ${turns.length - 1}`, usage: { inputTokens: tokens - 10, outputTokens: 10 } };
+  } });
   let time = 1000;
   const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, contextLength: () => 1000, now: () => time++ });
   await Promise.all([engine.verify(), engine.load()]);

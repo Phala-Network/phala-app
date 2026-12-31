@@ -1,26 +1,11 @@
 import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
-import { idleService } from "./idle-service";
+import { fakeService } from "./fake-service";
 import { type ChatStorage, memoryValues, plainStorage } from "./storage";
-import { encodeMessage, recordsOf } from "./stored";
+import { recordsOf } from "./stored";
 import { activePath, textOf } from "./tree";
-import type { Conversation, Message } from "./types";
+import type { Conversation } from "./types";
 
-/** Stores what comes with a run, and a reply of one word with it, as the service does. */
-const answering = (storage: ChatStorage) => idleService({
-  async start({ id, model, store }) {
-    const { chat, records, reply } = store!;
-    const over: Message = {
-      role: "assistant", id: reply.id, parentId: reply.parentId, createdAt: reply.createdAt, model, status: "done", responses: [],
-      parts: [{ type: "text", text: "Yes" }], run: { id, cursor: 2, at: 1, state: "over" },
-    };
-    for (const record of [...records, { chat, id: reply.id, revision: reply.baseRevision + 1, data: encodeMessage(over) }]) await storage.write(record);
-    return { created: true, startedAt: 1 };
-  },
-  async *follow() {
-    yield { cursor: 2, at: 1, event: { type: "end", state: "done" } };
-  },
-});
 const chat: Conversation = {
   id: "chat", title: "First", createdAt: 1, updatedAt: 1, chosen: {},
   messages: [{ role: "user", id: "q1", parentId: null, createdAt: 1, parts: [{ type: "text", text: "Question" }] }],
@@ -54,7 +39,7 @@ async function devices(count: number) {
   };
   return Promise.all(Array.from({ length: count }, async () => {
     const storage = connect();
-    const engine = createChatEngine({ transport: answering(storage), storage, account: "account", device: memoryValues(), onChange: () => {}, retryDelay: () => 1 });
+    const engine = createChatEngine({ transport: fakeService({ chats: storage, answer: () => ({}) }).transport, storage, account: "account", device: memoryValues(), onChange: () => {}, retryDelay: () => 1 });
     await engine.verify();
     await engine.load();
     return { engine, now: (id = "chat") => engine.state().conversations.find((each) => each.id === id), id: () => engine.state().selectedId };

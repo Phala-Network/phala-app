@@ -1,7 +1,7 @@
 // Web search: what a reply keeps of it, and when a chat asks for it.
 import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
-import { idleService } from "./idle-service";
+import { fakeService } from "./fake-service";
 import { toMarkdown } from "./history";
 import { citeSources } from "./markdown";
 import { applyEvent, beginRun, proofOf, receiptsToCheck, weakest } from "./reply";
@@ -65,10 +65,7 @@ test("an exported chat says what its numbers mean", () => {
 test("a chat asks for searches only when the user turned them on and the model can, and remembers the choice", async () => {
   const turns: Turn[] = [];
   const storage = memoryStorage();
-  const transport = idleService({
-    start: async (turn) => { turns.push(turn); return { startedAt: 0, created: true }; },
-    follow: async function* () { yield { cursor: 1, at: 0, event: { type: "end", state: "done" } }; },
-  });
+  const { transport } = fakeService({ chats: storage, answer: (turn) => { turns.push(turn); return {}; } });
   const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, searches: (model) => model === "can" });
   await Promise.all([engine.verify(), engine.load()]);
   const send = async (model: string) => { engine.send({ text: "Hi" }, model); await settle(); };
@@ -89,14 +86,7 @@ test("a chat asks for searches only when the user turned them on and the model c
 test("each run is asked with the level of thinking that its model has at that moment", async () => {
   const turns: Turn[] = [];
   const storage = memoryStorage();
-  const transport = idleService({
-    start: async (turn) => {
-      turns.push(turn);
-      for (const record of turn.store!.records) await storage.write(record);
-      return { startedAt: 0, created: true };
-    },
-    follow: async function* () { yield { cursor: 1, at: 0, event: { type: "end", state: "done" } }; },
-  });
+  const { transport } = fakeService({ chats: storage, answer: (turn) => { turns.push(turn); return {}; } });
   const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, thinking: (model, chat) => model === "deep" ? chat.thinking?.deep ?? "" : undefined });
   await Promise.all([engine.verify(), engine.load()]);
   const send = async (model: string) => { engine.send({ text: "Hi" }, model); await settle(); };

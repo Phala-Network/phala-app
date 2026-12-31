@@ -68,7 +68,7 @@ export function createChatEngine(options: EngineOptions) {
   const { lifetime, state, publish, find, change, replyOf, messageOf, open, streaming, empty } = chats;
 
   const records = createRecords({
-    storage, account: options.account, find, update: change, onStored: options.onStored, shown: () => state().selectedId,
+    storage, account: options.account, find, update: change, onStored: options.onStored, shown: () => state().selectedId, retryDelay, signal: lifetime.signal,
     onUnsaved: (unsaved) => {
       if (Boolean(state().history.unsaved) !== unsaved) publish({ ...state(), history: { ...state().history, unsaved: unsaved || undefined } });
     },

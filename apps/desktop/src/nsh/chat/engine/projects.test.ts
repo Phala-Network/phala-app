@@ -12,7 +12,7 @@ const file = (id: string, text?: string): ProjectDraft["files"][number] => ({ id
 async function device(storage: ChatStorage) {
   const sent: Turn[] = [];
   const { transport } = fakeService({ chats: storage, answer: (turn) => { sent.push(turn); return {}; } });
-  const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {} });
+  const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, retryDelay: () => 20 });
   await Promise.all([engine.verify(), engine.load()]);
   const send = async (text: string) => {
     expect(engine.send({ text }, "m")).toBe(true);
@@ -118,4 +118,21 @@ test("an entry of a kind that a later version stores is no chat: it shows nowher
   engine.removeAll();
   await engine.saved();
   expect((await storage.heads()).filter(({ chat }) => chat !== "account")).toEqual([{ ...later, binnedUntil: undefined, deleteAt: undefined }]);
+});
+
+test("a project or chat that could not be deleted is deleted once it can be", async () => {
+  const storage = memoryStorage();
+  let broken = true;
+  const { engine, send, chats } = await device({ ...storage, remove: async (id) => { if (broken) throw new Error("No connection."); await storage.remove(id); } });
+  const project = await engine.saveProject({ name: "Kitchen", instructions: "", files: [file("a", "A")] });
+  engine.create({ project: project.id });
+  await send("Hello");
+  engine.removeProject(project.id);
+  engine.remove(chats()[0]!.id);
+  await engine.saved();
+  expect([engine.state().history.unsaved, (await storage.heads()).length]).toEqual([true, 2]);
+  broken = false;
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  await engine.saved();
+  expect([engine.state().history.unsaved, await storage.heads(), await storage.readBlob(project.id, "a")]).toEqual([undefined, [], undefined]);
 });

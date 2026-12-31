@@ -15,6 +15,9 @@ interface RecordsOptions {
   /** Takes over what another tab or device wrote. */
   update: (id: string, change: (conversation: Conversation) => Conversation) => void;
   onUnsaved: (unsaved: boolean) => void;
+  retryDelay: (attempts: number) => number;
+  /** Ends what is still repeated. */
+  signal: AbortSignal;
   /** The chat on the screen. */
   shown: () => string;
   /** Called once a message of the user is stored. */
@@ -29,6 +32,9 @@ interface News {
   gone: string[];
   settings?: ChatSettings;
 }
+
+/** Makes a change to the settings as they are stored: another device may have changed the rest. */
+type SettingsChange = (theirs: ChatSettings) => ChatSettings;
 
 /** How often to read a chat again that other devices write in at the same time. */
 const ERASE_TRIES = 5;
@@ -53,7 +59,7 @@ const imagesOf = ({ parts }: Message) => parts.flatMap((part) => part.type === "
 
 export type Records = ReturnType<typeof createRecords>;
 
-export function createRecords({ storage, account, find, update, onUnsaved, onStored, shown }: RecordsOptions) {
+export function createRecords({ storage, account, find, update, onUnsaved, onStored, shown, retryDelay, signal }: RecordsOptions) {
   const revisions = new Map<string, number>();
   /** What the last known revision holds. */
   const storedMessages = new Map<string, Message>();
@@ -67,8 +73,9 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     if (first && message.role === "user") onStored?.(message.id);
   };
   let settings: ChatSettings = { instructions: "" };
-  /** Memories added here that no write has taken along yet. */
-  const unstored = new Set<string>();
+  /** Changes to the settings that are not stored yet, oldest first. */
+  let waiting: readonly SettingsChange[] = [];
+  const withChanges = (theirs: ChatSettings, changes = waiting) => changes.reduce((changed, change) => change(changed), theirs);
   const known = ({ chat, id, revision }: ChatRecord) => revisions.set(place(chat, id), revision);
 
   // One write after another, so an older state never lands on a newer one.
@@ -77,6 +84,12 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
   const enqueue = (id: string, task: () => Promise<void>) => {
     writes = writes.then(task).then(() => unsaved.delete(id), () => unsaved.add(id)).then(() => onUnsaved(unsaved.size > 0));
   };
+
+  /** Repeats the task until it is done, so that what was deleted does not come back. It counts as unsaved until then. */
+  const insist = (id: string, task: () => Promise<void>, attempts = 0) => enqueue(id, () => task().catch((error) => {
+    setTimeout(() => { if (!signal.aborted) insist(id, task, attempts + 1); }, retryDelay(attempts));
+    throw error;
+  }));
 
   /** Runs after the writes before it. Who asked learns how it went. */
   const inTurn = <T>(task: () => Promise<T>): Promise<T> => {
@@ -176,11 +189,8 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     if (stored !== head) update(id, (current) => adopt(current, mergeHead(head, stored, headOf(current))));
   };
 
-  /** Only what changed counts: another device may have changed the rest. */
-  const putSettings = async (change: Partial<ChatSettings>, before: readonly Memory[] = []) => {
-    const on = (theirs: ChatSettings): ChatSettings => ({ ...theirs, ...change, ...(change.memories && { memories: mergeItems(before, change.memories, theirs.memories ?? []) }) });
-    settings = await put(account, account, on(settings), encode, on);
-    return settings;
+  const putSettings = async (changes: readonly SettingsChange[]) => {
+    settings = await put(account, account, withChanges(settings, changes), encode, (theirs) => withChanges(theirs, changes));
   };
 
   /** Every chat, also one this version cannot read, but nothing that only takes the place of one. */
@@ -271,7 +281,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
           if (chat === account) {
             if (isNew) settings = decode<ChatSettings>(head.data);
             known(head);
-            news.settings = settings;
+            news.settings = withChanges(settings);
             continue;
           }
           const stored = decode<Head | StoredProject>(head.data);
@@ -328,7 +338,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
           if (!record.binnedUntil) unreadable += 1;
         }
       }
-      return { conversations, projects: found, unfinished, settings, unreadable };
+      return { conversations, projects: found, unfinished, settings: withChanges(settings), unreadable };
     },
 
     /** The messages of each chat with their images, oldest first, and the summaries of them. A chat that cannot be read is missing. */
@@ -428,21 +438,19 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
 
     /** `before` is the list of memories that `change` was made to. `stored` gets what the service has then. */
     saveSettings(change: Partial<ChatSettings>, before: readonly Memory[] = [], stored?: (settings: ChatSettings) => void) {
-      const ids = new Set(change.memories?.map(({ id }) => id));
-      // One that was never stored is not gone: it is still to be saved.
-      const base = before.filter(({ id }) => !(unstored.has(id) && ids.has(id)));
-      for (const id of ids) if (!before.some((memory) => memory.id === id)) unstored.add(id);
-      enqueue(account, async () => {
-        const now = await putSettings(change, base);
-        for (const id of ids) unstored.delete(id);
-        stored?.(now);
+      waiting = [...waiting, (theirs) => ({ ...theirs, ...change, ...(change.memories && { memories: mergeItems(before, change.memories, theirs.memories ?? []) }) })];
+      insist(account, async () => {
+        const changes = waiting;
+        if (changes.length) await putSettings(changes);
+        waiting = waiting.slice(changes.length);
+        stored?.(settings);
       });
     },
 
     /** Gives every chat its date first, then stores the setting. */
     autoDelete: (days: number | undefined, now: number) => inTurn(async () => {
       await setDates(days, now);
-      await putSettings({ autoDeleteDays: days });
+      await putSettings([(theirs) => ({ ...theirs, autoDeleteDays: days })]);
     }),
 
     /** Gives every chat the date that the setting asks for. */
@@ -520,7 +528,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
     }),
 
     /** Deletes a chat, or a project with its files. */
-    remove: (id: string) => enqueue(id, () => storage.remove(id)),
+    remove: (id: string) => insist(id, () => storage.remove(id)),
 
     /** Stores a project, or the changes made to `seen`, with the texts of the files that are new. The files are there before the project names them. */
     saveProject: ({ id, ...project }: Project, texts: ReadonlyMap<string, string>, seen?: Project) => inTurn(async () => {

@@ -17,7 +17,7 @@ async function device(storage: ChatStorage, answer: () => string) {
     sent.push(turn);
     return { text: turn.store ? "Reply" : answer() };
   } });
-  const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {} });
+  const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, retryDelay: () => 20 });
   await Promise.all([engine.verify(), engine.load()]);
   return {
     engine, sent, memories: () => texts(engine.state().settings.memories),
@@ -106,6 +106,39 @@ test("a memory that could not be saved goes with the next one", async () => {
   engine.setMemory({ memories: [memory("a"), memory("b")] });
   await engine.saved();
   expect((await device(storage, () => "")).memories()).toEqual(["a", "b"]);
+});
+
+test("a memory whose deletion could not be saved is deleted once it can be, whatever is changed meanwhile", async () => {
+  const storage = memoryStorage();
+  let broken = false;
+  let tell = (_: HeadChange[]) => {};
+  const { engine, memories } = await device({
+    ...storage, changes: () => new Promise((resolve) => { tell = resolve; }),
+    write: async (record) => { if (broken) throw new Error("No connection."); await storage.write(record); },
+  }, () => "");
+  const stored = async () => (await device(storage, () => "")).engine.state().settings;
+  engine.setMemory({ memories: [memory("a"), memory("b")] });
+  await engine.saved();
+  broken = true;
+  engine.setMemory({ memories: [memory("b")] });
+  engine.setMemory({ memories: [memory("b"), memory("c")] });
+  engine.setInstructions("Be brief.");
+  await engine.saved();
+  expect([engine.state().history.unsaved, texts((await stored()).memories)]).toEqual([true, ["a", "b"]]);
+
+  // What another device writes meanwhile does not show it again.
+  const second = await device(storage, () => "");
+  second.engine.setMemory({ memories: [memory("a"), memory("b"), memory("d")] });
+  await second.engine.saved();
+  tell([{ chat: "account", head: (await storage.heads()).find(({ chat }) => chat === "account") }]);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(memories()).toEqual(["b", "c", "d"]);
+
+  broken = false;
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  await engine.saved();
+  const { instructions, memories: found } = await stored();
+  expect([engine.state().history.unsaved, instructions, texts(found)]).toEqual([undefined, "Be brief.", ["b", "c", "d"]]);
 });
 
 test("a memory deleted on another device stays deleted when the list changes here before that shows", async () => {

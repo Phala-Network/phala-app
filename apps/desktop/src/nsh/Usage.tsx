@@ -114,10 +114,11 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
   const pageIndex = () => cursors().length - 1;
   const position = () => {
     const current = page();
-    if (!current || current.items.length === 0) return t("usage.page", { page: cursors().length });
+    if (!current?.items.length) return "";
     const first = pageIndex() * pageSize() + 1;
-    return t("usage.position", { page: cursors().length, first: formatCount(first), last: formatCount(first + current.items.length - 1), total: formatCount(current.summary.requests) });
+    return t("usage.position", { first: formatCount(first), last: formatCount(first + current.items.length - 1), total: formatCount(current.summary.requests) });
   };
+  const paged = () => pageIndex() > 0 || Boolean(page()?.nextCursor);
   const calendarOpen = signal(false);
   const calendarHeight = signal<number | undefined>(undefined);
   const draft = signal<CalendarValue>(null);
@@ -227,21 +228,25 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
           <If when={(page()?.items.length ?? 0) > 0}>
             <UsageList items={page()?.items ?? []} onOpen={receipt.open} />
           </If>
-          <If when={page()?.items.length || cursors().length > 1}>
-            <View class="flex-row flex-wrap items-center justify-center gap-3 pt-1">
-              <View class="w-36">
-                <Select label={t("usage.rows")} value={String(pageSize())} disabled={loading()}
+          {/* All of a short list is in view, and the title counts it. */}
+          <If when={paged() || (page()?.summary.requests ?? 0) > USAGE_PAGE_SIZES[0]}>
+            <View class="flex-row items-center justify-end gap-6 @max-[480px]/usage:justify-between">
+              <View class="flex-row items-center gap-3 @max-[480px]/usage:hidden">
+                <Text class="text-sm text-muted-foreground" accessibilityElementsHidden>{t("usage.rows")}</Text>
+                <Select compact label={t("usage.rows")} value={String(pageSize())} disabled={loading()}
                   options={USAGE_PAGE_SIZES.map((size) => ({ value: String(size), label: String(size) }))}
                   onChange={(value) => { const size = USAGE_PAGE_SIZES.find((entry) => String(entry) === value); if (size) update({ rows: size }); }} />
               </View>
-              <View class="flex-row items-center gap-2">
-                <IconButton label={t("usage.previousPage")} icon={icons.chevronLeft} disabled={loading() || cursors().length === 1} onPress={() => cursors.update((stack) => stack.slice(0, -1))} />
-                <Text role="status" class="min-w-32 text-center text-sm text-muted-foreground">{position()}</Text>
-                <IconButton label={t("usage.nextPage")} icon={icons.chevronRight} disabled={loading() || !page()?.nextCursor} onPress={() => {
-                  const next = page()?.nextCursor;
-                  if (next) cursors.update((stack) => [...stack, next]);
-                }} />
-              </View>
+              <Text role="status" class="text-sm text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{position()}</Text>
+              <If when={paged()}>
+                <View class="flex-row items-center gap-1">
+                  <IconButton ghost label={t("usage.previousPage")} icon={icons.chevronLeft} disabled={loading() || pageIndex() === 0} onPress={() => cursors.update((stack) => stack.slice(0, -1))} />
+                  <IconButton ghost label={t("usage.nextPage")} icon={icons.chevronRight} disabled={loading() || !page()?.nextCursor} onPress={() => {
+                    const next = page()?.nextCursor;
+                    if (next) cursors.update((stack) => [...stack, next]);
+                  }} />
+                </View>
+              </If>
             </View>
           </If>
         </Card>

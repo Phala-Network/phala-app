@@ -166,18 +166,38 @@ export function createChatEngine(options: EngineOptions) {
     if (reply?.role === "assistant" && reply.run.state === "over") noteEnd(id, reply.id);
   };
 
+  type Found = Awaited<ReturnType<typeof records.messages>> | undefined;
+  /** The chat with what was read of it, if it could be read. */
+  const withFound = (conversation: Conversation, found: Found): Conversation => {
+    const { messages, compactions } = found?.get(conversation.id) ?? {};
+    return messages ? { ...conversation, body: undefined, compactions, messages: messages.map((message) =>
+      message.role === "assistant" && cancelling.has(message.run.id) && message.run.state === "open" ? stopping(message) : message) } : { ...conversation, body: "failed" };
+  };
+  /** Reads a chat that is opened. What this device has of it shows at once, and what is newer comes into its place. */
+  const readShown = (id: string) => {
+    if (!storage.changes || find(id)?.body !== "absent" || reading.has(id)) return void read(id);
+    const task = (async () => {
+      const found = await records.messages([id], true).catch(() => undefined);
+      if (!found?.get(id)?.messages.length) {
+        reading.delete(id);
+        return read(id);
+      }
+      change(id, (conversation) => ({ ...withFound(conversation, found), behind: true }));
+      // Without a connection these have to do. What fails is what cannot be read.
+      const whole = await records.catchUp(id).then(() => true, () => false);
+      reading.delete(id);
+      change(id, ({ behind: _, ...conversation }) => whole ? conversation : { ...conversation, messages: [], compactions: undefined, body: "failed" });
+      goOnWith(id);
+    })();
+    reading.set(id, task);
+  };
   /** Reads the messages of chats, once, and goes on with the runs they still wait for. */
   const read = async (...ids: string[]): Promise<void> => {
     const unread = new Set(ids.filter((id) => find(id)?.body && !reading.has(id)));
     if (unread.size) {
       const task = records.messages([...unread]).catch(() => undefined).then((found) => {
         for (const id of unread) reading.delete(id);
-        publish({ ...state(), conversations: state().conversations.map((conversation) => {
-          if (!unread.has(conversation.id)) return conversation;
-          const { messages, compactions } = found?.get(conversation.id) ?? {};
-          return messages ? { ...conversation, body: undefined, compactions, messages: messages.map((message) =>
-            message.role === "assistant" && cancelling.has(message.run.id) && message.run.state === "open" ? stopping(message) : message) } : { ...conversation, body: "failed" };
-        }) });
+        publish({ ...state(), conversations: state().conversations.map((conversation) => unread.has(conversation.id) ? withFound(conversation, found) : conversation) });
         found?.forEach((_, id) => goOnWith(id));
       });
       for (const id of unread) reading.set(id, task);
@@ -200,7 +220,7 @@ export function createChatEngine(options: EngineOptions) {
       conversations: (conversations === state().conversations ? state().conversations : conversations)
         .filter(({ id, temporary, messages, body }) => id === selectedId || (!temporary && (body || messages.length))),
     });
-    void read(selectedId);
+    readShown(selectedId);
     markRead(selectedId);
   };
   const markRead = (id: string) => {

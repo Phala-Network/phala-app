@@ -581,10 +581,15 @@ test("the list shows as this device has it while the service is slow, and what i
   connection.answer = (_, path) => { paths.push(path); return slow; };
   const chats = tab(copy);
   expect((await chats.heads(true)).map(({ chat }) => chat)).toEqual([id(100), id(102)]);
+  // A chat that was not opened here yet has nothing to show, and one that was does.
+  expect(await chats.records([id(100)], undefined, true)).toEqual([]);
   const news = chats.changes!();
   answer();
   expect((await news).map(({ chat }) => chat)).toEqual([id(104)]);
   expect(paths.length).toBe(1);
+  await chats.records([id(100)]);
+  expect((await chats.records([id(100)], undefined, true)).length).toBe(2);
+  expect(paths.length).toBe(2);
 });
 
 test("a page of many chats is kept with one write, and the list and a search read them with a few", async () => {

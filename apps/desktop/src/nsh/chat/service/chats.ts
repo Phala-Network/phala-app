@@ -492,10 +492,11 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       await sync();
       return news();
     },
-    async records(chats, known = () => 0) {
+    async records(chats, known = () => 0, here) {
       // Not with a request for each.
       const asked = chats.length === 1 ? chats[0] : ALL;
-      await syncIfPossible(asked);
+      if (!here) await syncIfPossible(asked);
+      else if (!(await cursors(asked)).length) return [];
       const found = await look(asked, async (now) => ({ abouts: await now.getItems(chats.map(chatAt)), records: await now.entriesOf(...chats.map((chat) => recordAt(chat))) }));
       const abouts = new Map(chats.map((chat, at) => { const about = found.abouts[at]; return [chat, about ? JSON.parse(about) : undefined]; }));
       return Promise.all(found.records.flatMap(([key, value]) => {

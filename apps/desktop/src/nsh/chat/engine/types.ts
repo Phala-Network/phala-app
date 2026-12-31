@@ -296,6 +296,8 @@ export interface Conversation {
   compactions?: readonly AssistantMessage[];
   /** Why `messages` is empty: they are read once the chat is opened. */
   body?: "absent" | "failed";
+  /** The messages are those that this device had, while the newer ones are being read. Nothing is sent meanwhile. */
+  behind?: boolean;
   /** The version shown under each parent, by parent id (`""` for the first message). The newest when unset. */
   chosen: Readonly<Record<string, string>>;
 }

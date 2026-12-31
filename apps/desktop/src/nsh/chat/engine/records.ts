@@ -309,6 +309,9 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
   };
 
   return {
+    /** Adds what other devices wrote to a chat whose messages are here. */
+    catchUp: (id: string) => inTurn(() => takeMessages(id)),
+
     /** Takes over what changed at the service, in the chats that are here too. */
     take: (changes: readonly HeadChange[]) => inTurn(async (): Promise<News> => {
       const news: News = { added: [], projects: [], gone: [] };
@@ -383,9 +386,9 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSto
       return { conversations, projects: found, unfinished, settings: withChanges(settings), unreadable };
     },
 
-    /** The messages of each chat with their images, oldest first, and the summaries of them. A chat that cannot be read is missing. */
-    async messages(chats: readonly string[]): Promise<Map<string, { messages: Message[]; compactions: AssistantMessage[] }>> {
-      const records = messagesByChat(await storage.records(chats), true);
+    /** The messages of each chat with their images, oldest first, and the summaries of them. A chat that cannot be read is missing. `here`: as this device has them. */
+    async messages(chats: readonly string[], here?: boolean): Promise<Map<string, { messages: Message[]; compactions: AssistantMessage[] }>> {
+      const records = messagesByChat(await storage.records(chats, undefined, here), true);
       const read = await Promise.all(chats.map(async (chat) => {
         try {
           const found = inOrder(await Promise.all((records.get(chat) ?? []).map(open)));

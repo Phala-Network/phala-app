@@ -779,6 +779,7 @@ for (const width of [1280, 360]) {
     await page.getByRole("textbox", { name: "Instructions" }).fill(`${"We are renovating a flat from 1965. ".repeat(150)}The end.`);
     await page.getByRole("button", { name: "Save", exact: true }).click();
     const chat = page.getByRole("button", { name: "Heat pump or gas boiler" }).last();
+    await expect(page.getByRole("button", { name: /^Show all \(/ })).toHaveCount(0);
     const top = async () => (await chat.boundingBox()).y;
     const all = page.getByRole("button", { name: "Show all", exact: true });
     await expect(all).toBeVisible();

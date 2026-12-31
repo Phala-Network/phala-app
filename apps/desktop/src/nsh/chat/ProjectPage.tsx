@@ -19,6 +19,8 @@ export function ProjectPage(props: {
   onOpenFile: (file: Attachment) => void;
   onChosen: (conversation: Conversation) => void;
 }) {
+  const allFiles = signal(false);
+  const files = () => allFiles() ? props.project.files : props.project.files.slice(0, FILES);
   const chats = () => chatsOf(props.store, props.project);
   /** The file pressed last, as long as this page shows: one that comes later must not open over something else. */
   let wanted: string | undefined;
@@ -52,10 +54,11 @@ export function ProjectPage(props: {
         <If when={props.project.files.length}>
           <Section plain title={t("project.files")}>
             <View class="flex-row flex-wrap gap-2">
-              <Each of={props.project.files} key={({ id }) => id}>
+              <Each of={files()} key={({ id }) => id}>
                 {(file) => <AttachmentChip attachment={{ ...file(), type: "file", text: "" }} onOpen={() => void open(file())} />}
               </Each>
             </View>
+            <If when={props.project.files.length > FILES}><More all={allFiles()} label={t("common.showAllOf", { count: props.project.files.length })} onToggle={() => allFiles.set(!allFiles())} /></If>
           </Section>
         </If>
         <Section plain title={t("list.chats")}>
@@ -77,8 +80,15 @@ export function ProjectPage(props: {
   );
 }
 
-/** How much of them shows at first: six lines. */
+/** How many files show at first. */
+const FILES = 6;
+/** How much of the instructions shows at first: six lines. */
 const folded = () => 120 * fontScale();
+
+/** Shows the rest, or less again. Its words begin where the text above them does. */
+function More(props: { all: boolean; label: string; onToggle: () => void }) {
+  return <View class="-ml-[13px] flex-row"><Button size="sm" variant="ghost" label={props.all ? t("common.showLess") : props.label} onPress={props.onToggle} /></View>;
+}
 
 /** Long ones leave the chats below in reach. */
 function Instructions(props: { text: string }) {
@@ -91,7 +101,7 @@ function Instructions(props: { text: string }) {
       </View>
     </View>
     <If when={height() > folded()}>
-      <View class="-ml-3 flex-row"><Button size="sm" variant="ghost" label={t(all() ? "common.showLess" : "common.showAll")} onPress={() => all.set(!all())} /></View>
+      <More all={all()} label={t("common.showAll")} onToggle={() => all.set(!all())} />
     </If>
   </>;
 }

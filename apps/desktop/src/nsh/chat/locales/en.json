@@ -13,6 +13,7 @@
   "common.tryAgain": "Try again",
   "common.export": "Export",
   "common.showAll": "Show all",
+  "common.showAllOf": "Show all (%{count})",
   "common.showLess": "Show less",
   "common.copied": "Copied",
   "common.copyFailed": "It could not be copied. Try again.",

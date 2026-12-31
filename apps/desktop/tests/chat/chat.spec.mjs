@@ -827,6 +827,44 @@ test("nothing is sent to a service that is not the released one", async ({ page 
   expect(sealed).toHaveLength(1);
 });
 
+test("the lock of a conversation says Encrypted only once the check has passed", async ({ page }) => {
+  await setUp(page, newUser());
+  // Everything the lock says from the start of a page on, however short.
+  await page.addInitScript(() => {
+    window.lockSaid = [];
+    new MutationObserver(() => {
+      const label = document.querySelector('[aria-label$="About this conversation\'s encryption"]')?.getAttribute("aria-label").split(".")[0];
+      if (label && label !== window.lockSaid.at(-1)) window.lockSaid.push(label);
+    }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-label"] });
+  });
+  const said = () => page.evaluate(() => window.lockSaid);
+  const lock = (state) => page.getByRole("button", { name: `${state}. About this conversation` });
+
+  // Without the service the chats open from this device, unchecked.
+  const connects = await standIn(page, "**/ohttp-gateway", (route) => route.abort());
+  await page.reload();
+  await expect(lock("Not connected")).toBeVisible();
+  let answer;
+  const held = new Promise((resolve) => { answer = resolve; });
+  // The question for the proof, which the check begins with.
+  await standIn(page, "**/ohttp-gateway", async (route) => {
+    if (route.request().method() === "GET") await held;
+    await route.continue();
+  });
+  connects();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(lock("Verifying")).toBeVisible();
+  expect(await said()).not.toContain("Encrypted");
+  answer();
+  await expect(encrypted(page)).toBeVisible();
+  expect((await said()).slice(-2)).toEqual(["Verifying", "Encrypted"]);
+
+  await withdraw(page);
+  await page.reload();
+  await expect(lock("Not verified")).toBeVisible();
+  expect(await said()).not.toContain("Encrypted");
+});
+
 test("a page that nobody sees asks for nothing, and shows what it missed once it is seen", async ({ page }) => {
   await setUp(page, newUser());
   await useModel(page, "Slow");

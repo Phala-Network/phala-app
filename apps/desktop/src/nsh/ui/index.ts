@@ -14,7 +14,7 @@ export { applyPlatform, isMobileApp, isPhone } from "./platform";
 export { LeadText } from "./LeadText";
 export { Menu, MenuItem, MenuSeparator, MenuText } from "./Menu";
 export { popup, SWAP } from "./motion";
-export { heightLeft, isLow } from "./room";
+export { heightLeft, isLow, keyboardRoom } from "./room";
 export { createRows } from "./rows";
 export { PICKER, PICKER_LIST, PickerItem, Segmented, Select } from "./Selection";
 export { Rise, StartMark } from "./Start";

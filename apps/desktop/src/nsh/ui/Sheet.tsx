@@ -7,7 +7,7 @@ import { labels } from "./labels";
 import { Layer } from "./Layer";
 import { Notifications } from "./Notifications";
 import { isMobileApp } from "./platform";
-import { isCramped, isLow } from "./room";
+import { isCramped, isLow, keyboardRoom } from "./room";
 
 /** A workspace can defer menu commands while a page owns a sheet. */
 export const PageSheets = context<(() => () => void) | undefined>(undefined);
@@ -68,7 +68,7 @@ function Panel(props: { open: boolean; title: string; wide?: boolean; full?: boo
       class={fills() ? `size-full bg-popover pt-[env(safe-area-inset-top)] ${SIDES}`
         : `m-auto max-h-[88%] w-[94%] ${props.wide ? "h-160 max-w-3xl" : "max-w-xl"} shrink overflow-hidden rounded-(--radius-dialog) border border-border bg-popover shadow-md`}
     >
-      <View class="min-h-0 shrink" classList={{ grow: fills() || !!props.wide }} style={{ paddingBottom: fills() ? Math.max(keyboardFrame().height, safeArea().bottom) : 0 }}>{props.children}</View>
+      <View class="min-h-0 shrink" classList={{ grow: fills() || !!props.wide }} style={{ paddingBottom: fills() ? Math.max(keyboardRoom(), safeArea().bottom) : 0 }}>{props.children}</View>
     </Dialog>
   );
 }

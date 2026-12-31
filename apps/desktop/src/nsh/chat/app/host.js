@@ -3,6 +3,7 @@
 export const createHost = (player) => {
   const microphone = createMicrophone(player);
   const voices = createVoices(player);
+  keepFieldInView();
   return {
     call(name, value) {
       if (name === "asset.url" && typeof value === "string" && value.startsWith("asset:/")) return new URL(player.asset(value), location.href).href;
@@ -27,6 +28,42 @@ export const createHost = (player) => {
     },
   };
 };
+
+/**
+ * The app lays itself out above a keyboard. A phone's browser also moves the page to where the
+ * field was before that, and leaves it there: the head of a sheet is out of sight then. So the
+ * page goes back, and the field scrolls into the room that is left. React Aria does so for
+ * Safari in `usePreventScroll`.
+ */
+function keepFieldInView() {
+  const view = window.visualViewport;
+  if (!view) return;
+  let settled;
+  let touched = false;
+  /** Something changed while a finger was moving the page. */
+  let waits = false;
+  const settle = () => {
+    clearTimeout(settled);
+    settled = setTimeout(() => {
+      waits = touched;
+      const field = document.activeElement;
+      // Without a keyboard nothing is covered: only `innerHeight` is a whole number, so a zoomed page may differ a little. Whoever has zoomed in with two fingers moves the page alone.
+      if (touched || innerHeight - view.height < 2 || view.scale > 1.01 || !field?.matches("input, textarea, [contenteditable]")) return;
+      if (view.offsetTop) document.getElementById("app").scrollIntoView();
+      // The app hears of it first, and has the new room a frame later.
+      requestAnimationFrame(() => requestAnimationFrame(() => field.scrollIntoView({ block: "nearest" })));
+    }, 150);
+  };
+  view.addEventListener("resize", settle);
+  document.addEventListener("focusin", settle);
+  // The end of a touch is not told of a button that went away with the press, but `pointerup` is.
+  for (const type of ["touchstart", "touchend", "touchcancel", "pointerup"]) {
+    document.addEventListener(type, ({ touches }) => {
+      touched = touches?.length > 0;
+      if (waits && !touched) settle();
+    }, { capture: true, passive: true });
+  }
+}
 
 /**
  * Whether a model's page may run in the frame at this address without a way out. Of the

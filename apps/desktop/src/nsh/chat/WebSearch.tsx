@@ -26,10 +26,10 @@ export async function turnSearchOn(store: ChatStore) {
 /** One search of a reply. The query is there word for word, whatever came of it. */
 export function WebSearch(props: { part: SearchPart; active: boolean; open: boolean; onToggle: () => void }) {
   const label = () => {
-    const { query, sources, error } = props.part;
+    const { query, sources, results, error } = props.part;
     if (error) return t(`webSearch.${error}`, { query });
     if (!sources) return t(props.active ? "webSearch.running" : "webSearch.unfinished", { query });
-    return countText("webSearch.done", sources.length, { query });
+    return results ? countText("webSearch.found", results.length, { query }) : countText("webSearch.done", sources.length, { query });
   };
   const sent = () => props.part.error !== "limit" && props.part.error !== "empty";
   return (
@@ -49,6 +49,9 @@ export function WebSearch(props: { part: SearchPart; active: boolean; open: bool
           </View>
           <If when={props.part.sources?.length}>
             <SourceList sources={props.part.sources!} />
+          </If>
+          <If when={props.part.results?.length}>
+            <SourceList title={t("webSearch.results")} sources={props.part.results!} />
           </If>
         </View>
       </If>

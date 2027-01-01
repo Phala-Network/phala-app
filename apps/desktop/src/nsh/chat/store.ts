@@ -2,6 +2,7 @@ import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked
 import { createDictations, type Speech } from "./dictation";
 import { createChatEngine, type ChatEngine } from "./engine/engine";
 import { linksIn, mayHoldSecret } from "./engine/links";
+import { LEAST_CONTEXT } from "./engine/research";
 import type { ChatStorage, KeyValues } from "./engine/storage";
 import { activePath } from "./engine/tree";
 import type { PhoneUser } from "./AppLock";
@@ -110,6 +111,11 @@ export function createChatStore(options: ChatStoreOptions) {
     onChange: (state) => publish(state),
     searches: (model) => untracked(() => searches(model)),
     readsLinks: (model) => untracked(() => readsLinks(model)),
+    asksResearch: (chat) => untracked(() => {
+      const asks = researching() === chat;
+      if (asks) researching.set(undefined);
+      return asks;
+    }),
     linksToOpen: (text) => untracked(() => state().settings.links && features()?.search?.links ? linksIn(text).filter((link) => decidedLinks.get(link) ?? !mayHoldSecret(link)) : []),
     usesComputer: (model) => untracked(() => usesComputer(model)),
     originalOf,
@@ -226,6 +232,10 @@ export function createChatStore(options: ChatStoreOptions) {
   /** Whether this model can search the web, and the service does it. */
   const takesTools = (id: string) => Boolean(models().find((listed) => listed.id === id)?.takesTools);
   const searches = (id: string) => Boolean(features()?.search) && takesTools(id);
+  /** The chat whose next message asks for a research. */
+  const researching = signal<string | undefined>(undefined);
+  /** Whether it can do a research, which takes more room than other work. */
+  const researches = (id: string) => Boolean(features()?.research) && takesTools(id) && (models().find((listed) => listed.id === id)?.contextLength ?? 0) >= LEAST_CONTEXT;
   /** Whether it can read the pages that the user links, and may. */
   const readsLinks = (id: string) => Boolean(features()?.search?.links && state().settings.links) && takesTools(id);
   /** What the user said of addresses that may hold a secret. Forgotten with the page: then such a one stays closed. */
@@ -388,7 +398,10 @@ export function createChatStore(options: ChatStoreOptions) {
       importing.set(undefined);
       return result;
     },
-    unsent, dictations, aloud, features: () => features() ?? {}, searches, linksToAsk,
+    unsent, dictations, aloud, features: () => features() ?? {}, searches, linksToAsk, researches,
+    /** Whether the next message of the open chat asks for a research. */
+    researching: () => researching() === selected().id,
+    setResearching: (on: boolean) => researching.set(on ? selected().id : undefined),
     /** For a message with links while it is not known yet what the service does or what the user said of links: resolves once it is, or after a while without. */
     linksWait: (text: string) => ((!features() && proving()) || state().history.state === "loading") && !linksGivenUp && linksIn(text).length
       ? Promise.race([Promise.all([connecting, loaded]), new Promise((resolve) => setTimeout(resolve, LINKS_WAIT))]).then(() => { linksGivenUp = true; }, () => { linksGivenUp = true; }) : undefined,

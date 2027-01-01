@@ -9,7 +9,7 @@ import { decode, decodeMessage, encode, encodeMessage, type StoredComputer } fro
 import { attachmentsOf, textOf } from "../engine/tree";
 import { type AssistantMessage, type ChannelCheckId, ChatError, type ChatModel, type ChatTransport, type MessagePart, type ReplyEvent, type RunEvent, type Source, type Turn, type Usage } from "../engine/types";
 import type { DemoState } from "./mock";
-import { computerSample, pageSample, sampleFor, searchSample } from "./samples";
+import { computerSample, pageSample, planSample, researchSample, sampleFor, searchSample } from "./samples";
 import { t } from "../i18n";
 
 interface SampleServiceOptions {
@@ -36,6 +36,7 @@ interface SampleRun {
   title?: string;
   search?: { query: string; sources: readonly Source[] };
   links?: readonly string[];
+  research?: readonly string[];
   computer?: boolean;
   reasoning: string;
   text: string;
@@ -118,7 +119,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
     listModels: async () => [...options.models()],
 
-    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100, links: true }, ...(options.computer !== false && { computer: { maxFileBytes: 10 * 1024 * 1024 } }), transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {} }),
+    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100, links: true }, research: { stepsPerDay: 18, maxSteps: 6 }, ...(options.computer !== false && { computer: { maxFileBytes: 10 * 1024 * 1024 } }), transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {} }),
 
     async transcribe({ data }, signal) {
       if (state() === "offline") throw new ChatError("network", "You are offline.");
@@ -171,6 +172,9 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
       await finish(id);
     },
 
+    // What a sample does is settled when it starts.
+    steer: async () => {},
+
     async check({ valid }, _model, signal) {
       await wait(PACE * 20, signal);
       return valid ? { state: "verified" } : { state: "failed", detail: t("demo.badReceipt") };
@@ -188,7 +192,7 @@ function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
     };
   }
   const asked = turn.messages.findLast(({ role }) => role === "user")!;
-  const sample = turn.computer && !turn.resume ? computerSample : turn.links && !turn.resume ? pageSample : turn.search && !turn.resume ? searchSample : sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));
+  const sample = turn.plan ? planSample : turn.research ? { ...planSample, text: researchSample.text, reasoning: "" } : turn.computer && !turn.resume ? computerSample : turn.links && !turn.resume ? pageSample : turn.search && !turn.resume ? searchSample : sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));
   const truncated = state === "cutOff" && !turn.resume;
   return {
     id: turn.id, model: turn.model,
@@ -196,7 +200,8 @@ function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
     startedAt, pace: PACE, truncated, verified: state !== "unverified",
     usage: { inputTokens: 400, outputTokens: 200 },
     title: turn.title ? sample.title : undefined,
-    links: turn.resume ? undefined : turn.links,
+    research: turn.research,
+    links: turn.resume || turn.research ? undefined : turn.links,
     search: turn.search && !turn.links && !turn.resume ? searchSample.search : undefined,
     computer: Boolean(turn.computer && !turn.resume),
     reasoning: turn.resume ? "" : thoughts(sample.reasoning ?? "", turn.thinking),
@@ -212,7 +217,7 @@ function thoughts(usual: string, level: string | undefined) {
 }
 
 /** Everything a run ever says and when: the same on each visit. */
-function timeline({ id, startedAt, pace, title, search, links = [], computer, reasoning, text, truncated, verified, usage }: SampleRun): RunEvent[] {
+function timeline({ id, startedAt, pace, title, search, links = [], research = [], computer, reasoning, text, truncated, verified, usage }: SampleRun): RunEvent[] {
   const events: RunEvent[] = [];
   let at = startedAt + pace * 10;
   const add = (event: ReplyEvent, steps: number) => {
@@ -232,12 +237,27 @@ function timeline({ id, startedAt, pace, title, search, links = [], computer, re
     for (const text of printed) add({ type: "tool_output", text }, 15);
     add({ type: "tool_result", error, ...output, ...(output?.file && { file: { ...output.file, blob: given(id) } }) }, 15);
   }
+  research.forEach((title, index) => {
+    const step = researchSample.steps[index % researchSample.steps.length]!;
+    const results = step.found.map((title, place) => ({ title, url: `https://example.com/${index + 1}/${place + 1}` }));
+    const called = () => add({ type: "receipt", receipt: { valid: verified } }, 5);
+    add({ type: "step", index, title }, 5);
+    add({ type: "search", query: step.query, usage: { inputTokens: 2000, outputTokens: 40 } }, 20);
+    called();
+    add({ type: "sources", sources: [], results }, 30);
+    add({ type: "page", address: results[0]!.url, usage: { inputTokens: 4000, outputTokens: 40 } }, 20);
+    called();
+    add({ type: "page_read", read: { ...pageSample.read, n: index + 1, ...results[0]! } }, 40);
+    called();
+    add({ type: "notes", text: step.notes, usage: { inputTokens: 9000, outputTokens: 300 } }, 40);
+  });
   links.slice(0, 2).forEach((address, index) => {
     add({ type: "page", address, usage: { inputTokens: 300, outputTokens: 20 } }, 5);
     add({ type: "receipt", receipt: { valid: verified } }, 5);
     add({ type: "page_read", ...(index ? { error: "signIn" } : { read: { ...pageSample.read, url: address } }) }, 55);
   });
   for (const piece of chunks(text)) add({ type: "text", text: piece }, 1);
+  research.slice(0, 2).forEach((_, index) => add({ type: "passage", n: index + 1, text: researchSample.steps[index]!.passage }, 0));
   if (links.length) for (const passage of pageSample.passages) add({ type: "passage", n: 1, text: passage }, 0);
   add({ type: "finish", truncated }, 0);
   add({ type: "receipt", receipt: { valid: verified } }, 5);

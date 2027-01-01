@@ -1,5 +1,6 @@
 // A conversation is a tree: editing a message or asking again adds a sibling,
 // and the page shows one path through it.
+import { onlyRead } from "./markdown";
 import type { Attachment, Conversation, Message, MessagePart, Source } from "./types";
 
 const key = (parentId: string | null) => parentId ?? "";
@@ -125,9 +126,12 @@ export function textOf(message: Pick<Message, "parts">): string {
 export const sourcesOf = (message: Message): Source[] => message.parts.flatMap((part) =>
   part.type === "search" ? part.sources ?? [] : part.type === "page" && part.read ? [{ n: part.read.n, url: part.read.url, title: part.read.title }] : []);
 
+/** The text, and of a research without numbers that stand for nothing that was read. */
+export const reportOf = (message: Message): string => message.parts.some(({ type }) => type === "step") ? onlyRead(textOf(message), sourcesOf(message)) : textOf(message);
+
 /** The text for reading elsewhere: with the sources that its `[n]` mean. */
 export const textWithSources = (message: Message): string =>
-  [textOf(message), sourcesOf(message).map(({ n, title, url }) => `- [${n}] ${title}: <${url}>`).join("\n")].filter(Boolean).join("\n\n");
+  [reportOf(message), sourcesOf(message).map(({ n, title, url }) => `- [${n}] ${title}: <${url}>`).join("\n")].filter(Boolean).join("\n\n");
 
 export function attachmentsOf(message: Message): Attachment[] {
   return message.parts.filter((part): part is Attachment => part.type === "image" || part.type === "file");

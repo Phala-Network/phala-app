@@ -4,6 +4,7 @@ import access from "../../../../../../services/chat/fixtures/access.json" with {
 import computerRuns from "../../../../../../services/chat/fixtures/computer-runs.json" with { type: "json" };
 import records from "../../../../../../services/chat/fixtures/records.json" with { type: "json" };
 import pageRuns from "../../../../../../services/chat/fixtures/page-runs.json" with { type: "json" };
+import researchRuns from "../../../../../../services/chat/fixtures/research-runs.json" with { type: "json" };
 import runs from "../../../../../../services/chat/fixtures/runs.json" with { type: "json" };
 import summaries from "../../../../../../services/chat/fixtures/summaries.json" with { type: "json" };
 import { fromBase64 } from "../service/bytes";
@@ -20,7 +21,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 /** What JSON keeps: members that are not set are not there. */
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 
-for (const run of [...runs, ...computerRuns, ...pageRuns]) {
+for (const run of [...runs, ...computerRuns, ...pageRuns, ...researchRuns]) {
   const record = run.record.value as unknown as AssistantMessage;
   const blank = { role: "assistant", id: record.id, parentId: record.parentId, createdAt: record.createdAt, model: run.model, status: "streaming", parts: [], responses: [], run: record.run } as AssistantMessage;
   const begun = beginRun(run.base ? run.base.value as unknown as AssistantMessage : blank, { id: run.run, startedAt: run.startedAt });

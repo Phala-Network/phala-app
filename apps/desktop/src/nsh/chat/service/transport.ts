@@ -65,7 +65,7 @@ export function serviceTransport({ service, inVault, chats, platform }: {
       const start = () => askRun(turn.id, {
         method: "PUT", signal,
         body: {
-          kind: turn.compaction ? "compaction" : undefined, model: turn.model, messages: contextOf(turn), title: turn.title, search: turn.search, links, store,
+          kind: turn.compaction ? "compaction" : undefined, model: turn.model, messages: contextOf(turn), title: turn.title, search: turn.search, links, store, research: turn.research && { steps: turn.research },
           computer: computer ? { chat_id: turn.computer, key: toBase64(computer) } : undefined,
           reasoning: thinking && reasoningOf(thinking),
           parts: turn.resume && !store ? turn.messages.at(-1)!.parts : undefined,
@@ -102,6 +102,7 @@ export function serviceTransport({ service, inVault, chats, platform }: {
       }
     },
     cancel: async (id) => void await readAll((await askRun(id, { method: "POST" }, "/cancel")).body),
+    steer: async (id, said) => void await readAll((await askRun(id, { method: "POST", body: said }, "/steer")).body),
     async check(receipt: Receipt, model) {
       const missing = lacking(receipt, model);
       if (missing) return { state: "failed", detail: missing };

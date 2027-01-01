@@ -340,6 +340,11 @@ export function ChatPage(props: {
               switchVersion: (message, step) => { endEditing(); store.engine.switchVersion(message.id, step); },
               quote: selected().binnedUntil ? undefined : (passage) => field?.quote(passage),
               remembered: (id) => store.settings().memories?.flatMap((kept) => kept.from === id ? kept.text : []) ?? [],
+              research: store.features().research && store.features().search && {
+                provider: store.features().search!.provider,
+                start: (plan, steps) => { store.engine.startResearch(plan.id, steps, t("research.startText")); backToMessage(); },
+                steer: (reply, said) => store.engine.steer(reply.id, said),
+              },
               openMemory: () => part.set("memory"),
               preview: opened.set,
               saveGiven: (file) => saveGiven(store, file),

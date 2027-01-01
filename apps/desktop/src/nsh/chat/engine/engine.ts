@@ -6,6 +6,7 @@ import { createProof } from "./proof";
 import { passagesOf } from "./quote";
 import { createRecords } from "./records";
 import { cutTitle } from "./reply";
+import { planText, workIn } from "./research";
 import { createRuns, type RunsOptions } from "./runs";
 import { createState, type NewChat } from "./state";
 import { BIN, type ChatStorage, type HeadChange } from "./storage";
@@ -22,6 +23,8 @@ interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "awaite
   account: string;
   /** The addresses in a text that models may have opened, now that the user sends it. */
   linksToOpen?: (text: string) => readonly string[];
+  /** Whether the message that is being sent to this chat asks for a research. */
+  asksResearch?: (chat: string) => boolean;
   /** Called with each new state; states are never changed in place. */
   onChange: (state: ChatState) => void;
   /** Called once a message the user sent is stored in its chat. */
@@ -597,11 +600,25 @@ export function createChatEngine(options: EngineOptions) {
       const { id } = conversation;
       const message: UserMessage = {
         role: "user", id: draft.id ?? newId(), parentId: activePath(conversation).at(-1)?.id ?? null, createdAt: now(), parts, links: linksOf(draft.text),
+        research: options.asksResearch?.(id) ? {} : undefined,
       };
       change(id, (current) => append({ ...current, title: current.title || firstLine(message) }, message));
       answer(id, message.id, model);
       return true;
     },
+
+    /** Starts the research of a plan, with the steps as the user left them. `start` begins the message that says so. */
+    startResearch(planId: string, steps: readonly string[], start: string) {
+      const id = state().selectedId;
+      const plan = replyOf(id, planId);
+      if (!plan || !free(id)) return;
+      const message: UserMessage = { role: "user", id: newId(), parentId: plan.id, createdAt: now(), parts: [{ type: "text", text: planText(start, steps) }], research: { steps } };
+      change(id, (current) => append(current, message));
+      answer(id, message.id, plan.model);
+    },
+
+    /** Tells the research that writes this reply something more, or to write the report now. */
+    steer: (replyId: string, said: { text?: string; finish?: boolean }) => transport.steer(replyOf(state().selectedId, replyId)!.run.id, said),
 
     /** Stops a conversation's reply, else the selected one's, and keeps what arrived. */
     stop: (id = state().selectedId) => stop(id),
@@ -623,7 +640,8 @@ export function createChatEngine(options: EngineOptions) {
     resume(replyId: string) {
       const id = state().selectedId;
       const reply = replyOf(id, replyId);
-      if (!reply || !(reply.truncated || reply.status === "interrupted") || activePath(find(id)!).at(-1)?.id !== replyId || !free(id)) return;
+      const goesOn = reply && (reply.truncated || reply.status === "interrupted" || (reply.status !== "done" && workIn(reply.parts) > 0));
+      if (!reply || !goesOn || activePath(find(id)!).at(-1)?.id !== replyId || !free(id)) return;
       const previous = followers.get(replyId);
       if (previous) close(previous);
       run(id, reply, { resume: true });

@@ -46,7 +46,7 @@ export function applyEvent(reply: AssistantMessage, { cursor, at, event }: RunEv
     case "sources": {
       const last = reply.parts.at(-1);
       return {
-        ...next, parts: last?.type === "search" ? replaceLast(reply.parts, { ...last, sources: event.sources, error: event.error }) : reply.parts,
+        ...next, parts: last?.type === "search" ? replaceLast(reply.parts, { ...last, sources: event.sources, error: event.error, ...(event.results && { results: event.results }) }) : reply.parts,
         // The model is called again.
         responses: [...reply.responses, { runId: run.id, model: reply.model }],
       };
@@ -61,6 +61,19 @@ export function applyEvent(reply: AssistantMessage, { cursor, at, event }: RunEv
         responses: [...reply.responses, { runId: run.id, model: reply.model }],
       };
     }
+    case "step":
+      return { ...next, parts: [...reply.parts, { type: "step", index: event.index, title: event.title }] };
+    case "notes": {
+      const at = reply.parts.findLastIndex(({ type }) => type === "step");
+      const noted = noteResponse(next, { usage: event.usage });
+      return {
+        ...noted, parts: reply.parts.map((part, index) => index === at && part.type === "step" ? { ...part, notes: event.text } : part),
+        // The model is called again.
+        responses: [...noted.responses, { runId: run.id, model: reply.model }],
+      };
+    }
+    case "steer":
+      return { ...next, parts: [...reply.parts, { type: "steer", text: event.text }] };
     case "passage": {
       const { n, text } = event;
       const at = reply.parts.findLastIndex((part) => part.type === "page" && part.read?.n === n);

@@ -1,0 +1,117 @@
+// Deep research: the plan, the run that works through it, and how it goes on after a fault.
+import { expect, test } from "nsh/test";
+import { createChatEngine } from "./engine";
+import { fakeService } from "./fake-service";
+import { costOf, doneIn, estimate, isNamed, openPlan, PLAN, stepsIn, withoutMarks, workIn } from "./research";
+import { memoryStorage, memoryValues } from "./storage";
+import { onlyRead } from "./markdown";
+import { activePath, textOf } from "./tree";
+import { type AssistantMessage, ChatError, type Turn } from "./types";
+import { contextOf } from "./wire";
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+test("a plan is read from what a model writes, and a question to the user is none", () => {
+  expect(stepsIn("1. One\n2. Two\n")).toEqual(["One", "Two"]);
+  expect(stepsIn("Here is the plan:\n\n1) **One**\n**2.** Two 3.5 times\n3、三")).toEqual(["One", "Two 3.5 times", "三"]);
+  expect(stepsIn(Array.from({ length: 9 }, (_, index) => `${index + 1}. Step`).join("\n"))!.length).toBe(6);
+  expect(stepsIn(`1. ${"a".repeat(900)}`)![0]!.length).toBe(500);
+  for (const text of ["", "Do you mean the harbour or the river?", "An answer\n\nof many\n\nparagraphs and\n\n1. a list"]) expect(stepsIn(text)).toBe(undefined);
+});
+
+/** A chat whose first message asked for a research. */
+async function planned(options: { answer?: (turn: Turn) => { text?: string } | undefined } = {}) {
+  const turns: Turn[] = [];
+  const storage = memoryStorage();
+  const service = fakeService({ chats: storage, answer: (turn) => { turns.push(turn); return options.answer ? options.answer(turn) : { text: turn.plan ? "1. One\n2. Two" : "Report" }; } });
+  let asks = true;
+  const engine = createChatEngine({
+    transport: service.transport, storage, account: "account", device: memoryValues(), onChange: () => {}, searches: () => true, usesComputer: () => true, readsLinks: () => true,
+    linksToOpen: () => ["https://example.com/"], asksResearch: () => { const now = asks; asks = false; return now; },
+  });
+  await Promise.all([engine.verify(), engine.load()]);
+  engine.setSearch(true);
+  engine.send({ text: "When is high tide?" }, "m");
+  await settle();
+  const chat = () => engine.state().conversations.find(({ id }) => id === engine.state().selectedId)!;
+  const last = () => activePath(chat()).at(-1) as AssistantMessage;
+  return { engine, service, turns, chat, last };
+}
+
+test("the plan comes first and sends nothing, and the research works through the steps as the user left them", async () => {
+  const { engine, turns, chat, last } = await planned();
+  expect([turns[0]!.plan, turns[0]!.search, turns[0]!.links, turns[0]!.research, turns[0]!.title]).toEqual([true, undefined, undefined, undefined, true]);
+  expect(contextOf(turns[0]!).at(-1)).toEqual({ role: "user", content: PLAN });
+  expect(openPlan(chat(), last(), textOf(last()))).toEqual(["One", "Two"]);
+  const plan = last();
+  engine.startResearch(plan.id, ["One", "Something else"], "Start:");
+  await settle();
+  const { research, search, computer, plan: again, title, links } = turns[1]!;
+  expect([research, search, computer, again, title, links]).toEqual([["One", "Something else"], undefined, undefined, undefined, undefined, ["https://example.com/"]]);
+  // Older versions and every model read the plan as text.
+  expect(contextOf(turns[1]!).at(-1)).toEqual({ role: "user", content: "Start:\n1. One\n2. Something else" });
+  expect(openPlan(chat(), plan, textOf(plan))).toBe(undefined);
+  // What is asked about the report is a message like any other.
+  engine.send({ text: "And at night?" }, "m");
+  await settle();
+  expect([turns[2]!.plan, turns[2]!.research, turns[2]!.search]).toEqual([undefined, undefined, true]);
+  engine.dispose();
+});
+
+test("a research that broke off goes on with its plan, and its report is written anew", async () => {
+  let answers = true;
+  const { engine, service, turns, last } = await planned({ answer: (turn) => turn.plan ? { text: "1. One\n2. Two" } : answers ? { text: "Report" } : undefined });
+  answers = false;
+  engine.startResearch(last().id, ["One", "Two"], "Start:");
+  await settle();
+  const run = service.requests.at(-1)!;
+  run.push({ type: "step", index: 0, title: "One" }, { type: "notes", text: "Known【1†L1】" }, { type: "text", text: "Half a rep" });
+  run.end("interrupted");
+  await settle();
+  expect([last().status, last().parts.length, workIn(last().parts)]).toEqual(["interrupted", 2, 1]);
+  answers = true;
+  engine.resume(last().id);
+  await settle();
+  const turn = turns.at(-1)!;
+  expect([turn.resume, turn.research]).toEqual([true, ["One", "Two"]]);
+  // The service has the notes. The model is not told to go on where its text ends.
+  expect(contextOf(turn).at(-1)).toEqual({ role: "user", content: "Start:\n1. One\n2. Two" });
+  engine.dispose();
+});
+
+test("what the user says to a research goes to its run, and a refusal is told", async () => {
+  const said: unknown[] = [];
+  const { engine, service, last } = await planned({ answer: (turn) => turn.plan ? { text: "1. One" } : undefined });
+  engine.startResearch(last().id, ["One"], "Start:");
+  await settle();
+  service.transport.steer = async (run, what) => { said.push([run, what]); if (said.length > 1) throw new ChatError("notFound", "Over."); };
+  await engine.steer(last().id, { text: "only in winter" });
+  expect(said).toEqual([[last().run.id, { text: "only in winter" }]]);
+  expect(await engine.steer(last().id, { finish: true }).then(() => "taken", () => "refused")).toBe("refused");
+  engine.dispose();
+});
+
+test("what was done is counted from the reply, and a step that began twice is one", () => {
+  const parts = [
+    { type: "step", index: 0, title: "One", notes: "" }, { type: "step", index: 1, title: "Two" }, { type: "search", query: "", error: "empty" }, { type: "search", query: "a", sources: [] },
+    { type: "page", address: "a", error: "refused" }, { type: "page", address: "b", read: { n: 1, url: "b", title: "", text: "" } }, { type: "step", index: 1, title: "Two", notes: "x" }, { type: "text", text: "So[1]" },
+  ] as const;
+  expect(doneIn(parts)).toEqual({ steps: 2, searches: 1, pages: 1 });
+  expect([workIn(parts), workIn(parts.slice(-1)), isNamed("So[1]", 1), isNamed("So[11]", 1)]).toEqual([7, 0, true, false]);
+  expect(withoutMarks("A【1†L4-L6】, B【12†L1】【注】")).toBe("A[1], B[12]【注】");
+});
+
+test("a report shows no number of a source that was not read", () => {
+  const sources = [{ n: 1, url: "https://example.com/", title: "" }];
+  expect(onlyRead("So[1], and[2][7]. `a[2]` [3](https://example.org/)\n```\nb[4]\n```", sources)).toBe("So[1], and. `a[2]` [3](https://example.org/)\n```\nb[4]\n```");
+});
+
+test("the cost is a range before the start, and by what was counted after it", () => {
+  const price = { input: 1, output: 10 };
+  const [from, to] = estimate(price, 3);
+  expect([from, to].map((cost) => cost.toFixed(2))).toEqual(["0.38", "0.74"]);
+  const usage = { inputTokens: 100_000, outputTokens: 10_000 };
+  const reply = (...usages: (typeof usage | undefined)[]) => ({ responses: usages.map((usage) => ({ runId: "r", model: "m", usage })) }) as unknown as AssistantMessage;
+  expect(costOf(reply(usage, usage), price)).toBe(0.4);
+  expect(costOf(reply(usage, undefined), price)).toBe(undefined);
+});

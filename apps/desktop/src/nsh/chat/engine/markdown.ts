@@ -36,6 +36,10 @@ export function citeSources(markdown: string, sources: readonly Source[]): strin
   })).join(""));
 }
 
+/** Takes each `[n]` out that names no source of the reply. Code stays as it is. */
+export const onlyRead = (markdown: string, sources: readonly Source[]): string => outsideCode(markdown, (line) => line.split(/(`+[^`]*`+)/).map((piece, index) =>
+  index % 2 ? piece : piece.replace(/\[(\d{1,3})\](?!\()/g, (mark, n) => sources.some((source) => source.n === Number(n)) ? mark : "")).join(""));
+
 /**
  * Models often write a display formula on one line, `$$x$$`, which the Markdown
  * view sets small like a formula inside a sentence. This puts the marks on lines

@@ -5,6 +5,7 @@ import { offeredLinks } from "./links";
 import { askMemory, memoryText, ownWords, withAnswer } from "./memory";
 import type { Records, Upload } from "./records";
 import { beginRun } from "./reply";
+import { isPlan, plannedFor, withoutReport } from "./research";
 import type { Start } from "./runs";
 import type { Chats } from "./state";
 import { mergeItems } from "./stored";
@@ -142,20 +143,25 @@ export function createAsking(options: AskingOptions) {
 
   /** Starts a run that writes a reply already in the conversation. */
   const run = (id: string, before: AssistantMessage, { resume, again }: { resume?: boolean; again?: Again } = {}) => {
+    const research = again ? undefined : plannedFor(find(id)!, before);
+    if (research && resume) before = withoutReport(before);
     const begun = beginRun(before, { id: uuidv7(now()), startedAt: now() });
     updateReply(id, before.id, () => ({ ...begun, verification: before.verification?.state === "failed" ? before.verification : { state: "verifying" } }));
     const conversation = find(id)!;
     const path = activePath(conversation);
     const { temporary } = conversation;
-    const { messages, compaction } = shortened(conversation, resume ? path : again?.messages ?? path.slice(0, -1));
-    const computer = Boolean(conversation.computer && !temporary && options.usesComputer?.(before.model));
+    const { messages, compaction } = shortened(conversation, resume && !research ? path : again?.messages ?? path.slice(0, -1));
+    const plan = (!again && !research && isPlan(conversation, before)) || undefined;
+    const alone = Boolean(plan || research);
+    const computer = Boolean(!alone && conversation.computer && !temporary && options.usesComputer?.(before.model));
     void follow(id, before.id, { before, computer, turn: {
       id: begun.run.id, model: before.model, resume, instructions: instructionsFor(conversation),
       messages, summary: compaction && textOf(compaction), wish: again?.wish,
-      search: (!computer && conversation.search && options.searches?.(before.model)) || undefined,
-      links: (!computer && options.readsLinks?.(before.model) && offeredLinks(messages)) || undefined,
+      search: (!computer && !alone && conversation.search && options.searches?.(before.model)) || undefined,
+      plan, research,
+      links: (!computer && !plan && options.readsLinks?.(before.model) && offeredLinks(messages)) || undefined,
       thinking: options.thinking?.(before.model, conversation) || undefined,
-      title: (conversation.messages.length === 2 && !conversation.renamed && !temporary) || undefined,
+      title: (!research && conversation.messages.length === 2 && !conversation.renamed && !temporary) || undefined,
     } });
   };
 

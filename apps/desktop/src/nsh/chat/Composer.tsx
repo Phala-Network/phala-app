@@ -300,11 +300,14 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     else if (wanted) notify(t("composer.unsent"), "neutral");
   };
   const canSearch = () => store.searches(store.model());
+  const canResearch = () => store.researches(store.model()) && !store.selected().temporary;
+  const researches = () => store.researching() && canResearch();
   const searches = () => Boolean(store.selected().search) && canSearch();
   const canCompute = () => store.usesComputer(store.model()) && !store.selected().temporary;
   const computes = () => Boolean(store.selected().computer) && canCompute();
   /** What a model may use besides what it knows, where the service has it. */
   const helpers = () => [
+    ...(store.features().research ? [{ label: t(store.selected().temporary ? "research.temporary" : !canResearch() ? "research.otherModel" : researches() ? "research.turnOff" : "research.title"), icon: icons.listChecks, symbol: "checklist" as const, disabled: !canResearch(), onSelect: () => { store.setResearching(!researches()); refocusAfter(); } }] : []),
     ...(store.features().search ? [{ label: t(!canSearch() ? "webSearch.otherModel" : searches() ? "webSearch.turnOff" : "webSearch.title"), icon: icons.globe, symbol: "globe" as const, disabled: !canSearch(), onSelect: () => void (searches() ? Promise.resolve(store.engine.setSearch(false)) : turnSearchOn(store)).then(refocusAfter) }] : []),
     ...(store.features().computer ? [{
       label: t(store.selected().temporary ? "computer.temporary" : !canCompute() ? "computer.otherModel" : computes() ? "computer.turnOff" : "computer.title"), icon: icons.monitor, symbol: "desktopcomputer" as const,
@@ -406,6 +409,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               <Icon source={icons.plus} />
             </ActionMenu>
           </If>
+          <If when={researches() && !props.editing}><TurnedOn icon={icons.listChecks} label={t("research.on")} off={t("research.turnOff")} onPress={() => { store.setResearching(false); refocus(); }} /></If>
           <If when={searches() && !props.editing}><TurnedOn icon={icons.globe} label={t("webSearch.on")} off={t("webSearch.turnOff")} onPress={() => { store.engine.setSearch(false); refocus(); }} /></If>
           <If when={computes() && !props.editing}><TurnedOn icon={icons.monitor} label={t("computer.on")} off={t("computer.turnOff")} onPress={() => { store.engine.setComputer(false); refocus(); }} /></If>
           <View class={`min-w-0 flex-1 ${isPhone ? "items-start" : "items-end"}`}><ModelPicker store={store} open={choosing} box={box()} onReady={(open) => { chooseModel = open; }} onChosen={refocusAfter} /></View>

@@ -612,6 +612,46 @@ test("links are read only after a yes, which is asked once, and the text that wa
   expect(elsewhere).toEqual([]);
 });
 
+test("a research begins with a plan that can be changed, shows all it does, and names only what it read", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const elsewhere = [];
+  page.on("request", (request) => { if (!/^(https:\/\/chat\.test\/|blob:|data:)/.test(request.url())) elsewhere.push(request.url()); });
+  await open(page);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByText("Deep research", { exact: true }).click();
+  await message.fill("How do the tides in the harbour work?");
+  await message.press("Enter");
+  const plan = page.getByRole("group", { name: "Research plan" });
+  await expect(plan).toBeVisible();
+  await expect(plan.getByText(/^It can take up to half an hour.*Estimated cost: \$.*not measured yet/)).toBeVisible();
+  // It is asked for with one message, and not with the next.
+  await expect(page.getByRole("button", { name: "Turn deep research off" })).toHaveCount(0);
+  await plan.getByRole("button", { name: "Remove step 3" }).click();
+  await plan.getByRole("textbox", { name: "Step 2" }).fill("How much does the wind add?");
+  await plan.getByRole("button", { name: "Start research" }).click();
+  await expect(plan).toHaveCount(0);
+  const line = page.getByRole("button", { name: /^Researching, step 1 of 2/ });
+  await expect(line).toBeVisible();
+  await expect(page.getByText("This step was not finished.")).toHaveCount(0);
+  const more = page.getByRole("textbox", { name: "Add something for the next step" });
+  await more.fill("Only in winter");
+  await more.press("Enter");
+  await expect(more).toHaveValue("");
+  await expect(page.getByRole("button", { name: /^Searched for “spring and neap tides harbour” · found 3 pages/ })).toBeVisible();
+  const done = page.getByRole("button", { name: /^Researched 2 steps · 2 searches · 2 pages read · about \$/ });
+  await expect(done).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("What stays open")).toBeVisible();
+  // The work is folded behind its line, and the sources are below the report.
+  const step = page.getByRole("button", { name: /^2\. How much does the wind add\?/ });
+  await expect(step).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /^1\. Tide tables for the harbour, example\.com/ })).toBeVisible();
+  await done.click();
+  await step.click();
+  await expect(page.getByText("West wind adds up to half a metre[2]. Duration unclear.")).toBeVisible();
+  expect(elsewhere).toEqual([]);
+});
+
 test("a queued question that goes out by itself leaves the page at the answer being read", async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 560 });
   await open(page);

@@ -17,6 +17,7 @@ export const idleService = (own: Partial<ChatTransport> = {}): ChatTransport => 
   follow: () => { throw new ChatError("network", "None."); },
   cancel: async () => {},
   check: async () => ({ state: "verified" }),
+  steer: async () => {},
   ...own,
 });
 
@@ -39,7 +40,7 @@ interface FakeServiceOptions {
   verify?: () => Promise<void>;
   chats?: ChatStorage;
   /** What a run writes. When it throws, the run does not start. */
-  answer?: (turn: Turn) => { text?: string; usage?: Usage };
+  answer?: (turn: Turn) => { text?: string; usage?: Usage } | undefined;
 }
 
 /**
@@ -90,7 +91,7 @@ export function fakeService({ verify, chats = memoryStorage(), answer }: FakeSer
         for (const event of added) events.push({ cursor: events.length + 1, at: 1000 + events.length, event });
         changed();
       },
-      end(state: "done" | "stopped" = "done", usage?: Usage) {
+      end(state: "done" | "stopped" | "interrupted" = "done", usage?: Usage) {
         if (over) return;
         over = true;
         events.push({ cursor: events.length + 1, at: 1000 + events.length, event: { type: "end", state, usage } });
@@ -139,6 +140,7 @@ export function fakeService({ verify, chats = memoryStorage(), answer }: FakeSer
       known(id)?.end("stopped");
       await known(id)?.stored;
     },
+    steer: async () => {},
     check: async ({ state }) => ({ state: state as "verified" | "failed" }),
   });
   /** The same chats, as a client may write them. */

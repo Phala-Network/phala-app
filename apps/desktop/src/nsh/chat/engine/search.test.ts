@@ -52,6 +52,11 @@ test("a stop explains only the receipt it cut off", () => {
   // The first call ended, and its receipt is missing for another reason.
   const lacking = searched.filter(({ type }) => type !== "receipt");
   expect(proofOf(replyOf(...lacking, { type: "text", text: "High" }, stopped))?.state).toBe("unproven");
+
+  // The reply goes on with a second run: its stop says nothing about the first one's call.
+  const goesOn = (...events: ReplyEvent[]) => events.map((event, index) => ({ cursor: index + 1, at: 1, event })).reduce(applyEvent, beginRun(early, { id: "second", startedAt: 1 }));
+  expect(proofOf(goesOn({ type: "text", text: " at six" }, stopped))?.state).toBe("unproven");
+  expect(proofOf(goesOn({ type: "text", text: " at six" }, { type: "receipt", receipt: { call: 2 } }, { type: "end", state: "done" }))?.state).toBe("unproven");
 });
 
 test("a snapshot stands for the receipts before it as well", () => {

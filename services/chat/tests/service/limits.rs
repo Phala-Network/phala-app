@@ -144,6 +144,11 @@ async fn a_run_keeps_to_its_own_limit_and_takes_no_place_from_messages(pool: PgP
     };
     assert_eq!(ended(filled).await, (json!("done"), Value::Null));
     assert_eq!(ended(timed).await, (json!("failed"), json!("timeout")));
+    // All of it is used by the first thought, and the model says nothing more.
+    let (used, status, _) = begin(&limited("stuck", 60, "Thinking.".len())).await;
+    assert_eq!(status, 201);
+    let soon = tokio::time::timeout(Duration::from_secs(10), ended(used));
+    assert_eq!(soon.await.unwrap(), (json!("done"), Value::Null));
     let events = device.follow(filled, 0).await.events().await;
     // Whoever comes later gets what was there as one event.
     let length = |part: &Value| part["text"].as_str().map_or(0, str::len);
@@ -161,8 +166,8 @@ async fn a_run_keeps_to_its_own_limit_and_takes_no_place_from_messages(pool: PgP
             .any(|event| event["event"]["truncated"] == true)
     );
 
-    // Ten a minute, and none of them counts for a message. Two were started.
-    for number in 2..10 {
+    // Ten a minute, and none of them counts for a message. Three were started.
+    for number in 3..10 {
         let (run, status, _) = begin(&small).await;
         assert_eq!(status, 201, "{number}");
         ended(run).await;

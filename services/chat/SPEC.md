@@ -11,7 +11,7 @@ Clients seal requests to an attested instance. It calls the verified gateway wit
 - Only who started a run can follow or cancel it in memory: the same issuer, user id and access secret, as that request proved them (§7).
 - `GET …/events?after=<cursor>` follows from an in-memory log. Disconnecting changes nothing. Deleting the chat wipes the log on every instance and ends its followers.
 - `POST …/cancel` keeps the partial text; tokens already produced are billed. An unknown id is recorded as stopped, so a late start never runs.
-- A run on the side, such as the one for questions to ask next, may bring a limit of its own. The service keeps to it, so nothing goes on and costs because a device went away.
+- A run on the side, for what to remember or to ask next, may bring a limit of its own. The service keeps to it, so nothing goes on and costs because a device went away. A client of somebody's own could use the separate count (below) for ordinary short messages. That is accepted: each is within those bounds, and who sends them pays for them.
 - A run names the reply revision it builds on. Continuing a reply appends to it. While a run is active, only the service writes that reply.
 - The partial reply is saved every 5 s, sealed with the chat key.
 

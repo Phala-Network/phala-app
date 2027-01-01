@@ -342,7 +342,8 @@ impl Job {
                 && chunk
                     .text
                     .is_none_or(|text| self.write(text, |text| Event::Text { text }));
-            if !fits {
+            // With nothing left, it does not wait for what the model does next.
+            if !fits || (left == 0 && chunk.finished.is_none()) {
                 return Err(self.cut_off());
             }
             if let Some(finish) = chunk.finished {

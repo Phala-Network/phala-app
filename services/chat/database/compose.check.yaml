@@ -1,10 +1,10 @@
-# The machine that restores the archive every 4 hours and looks at it: README.md. Of the
-# database's keys it has only that of the archive.
+# The machine that restores the archive every 4 hours: README.md. It may only read the store.
 services:
   check:
     image: ghcr.io/phala-network/phala-chat-database@sha256:DIGEST
     command: [check.sh]
     environment:
+      SYSTEM: ${SYSTEM}
       ARCHIVE: ${ARCHIVE}
       AWS_ENDPOINT: ${AWS_ENDPOINT}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}

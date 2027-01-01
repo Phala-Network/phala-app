@@ -55,7 +55,7 @@ use tokio::time::{MissedTickBehavior, interval, sleep};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-pub use database::{DatabaseError, DatabaseMachine, DatabaseMachines, through};
+pub use database::{DatabaseError, DatabaseIdentity, DatabaseSettings, connect_to};
 pub use guest::GuestError;
 pub use issuer::{ISSUERS, IssuerKind};
 pub use link::QuoteCheck;
@@ -66,8 +66,9 @@ pub use server::{check_open_files, serve};
 use releases::Releases;
 
 pub struct Config {
-    /// The database is to answer a commit only once a second machine has it.
-    pub two_machines: bool,
+    /// Which database it has to be, and then one that answers a commit only once a second
+    /// machine has it. Without one, any will do.
+    pub identity: Option<DatabaseIdentity>,
     /// This instance's public address. One process at a time uses it.
     pub instance: String,
     /// The addresses of all instances, for clients to choose from.
@@ -222,7 +223,7 @@ impl App {
         Self(Arc::new(State {
             instance: "here".into(),
             timing,
-            database: store::Database::new((*pool.connect_options()).clone(), false),
+            database: store::Database::new((*pool.connect_options()).clone(), None),
             gateway: gateway::Gateway::new(link.unwrap()),
             issuers: Vec::new(),
             transcription_model: None,
@@ -251,7 +252,7 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
     if config.source.is_unknown() {
         return Err(StartError::Incomplete);
     }
-    let database = store::Database::new(database, config.two_machines);
+    let database = store::Database::new(database, config.identity);
     // Whether it can be reached at all.
     drop(database.upkeep.acquire().await?);
     store::MIGRATOR.run(&database.upkeep).await?;

@@ -1,89 +1,75 @@
 # The database
 
-Postgres 18 on three machines of our own, in three places, and its archive at another company. Chats are ciphertext in it (SPEC §2, §4); what this folder is for is that none gets lost.
+Postgres 18 on three machines of our own, in three places, and its archive at another company. Chats are ciphertext in it (SPEC §2, §4). This folder is there so that none gets lost, and so that there are never two databases.
 
-| What happens | What is lost | What people notice |
+- **One main machine, two standbys**, with Postgres' own streaming replication. A commit is answered once one of the standbys has it on its disk. If none follows, nothing is answered.
+- **Nothing switches by itself.** If the main machine dies, the chat pauses, an alarm rings, and somebody runs [operate.sh](operate.sh). That takes a few minutes, and nobody has to guess whether the old machine is dead: the platform has to say that it is off.
+- **The service knows one database**: its address, its system identifier and its timeline, which goes up with each switch and each restore. It refuses every other one, a main machine from before included.
+- **Nothing makes a database by itself.** First start, standby and restore are commands of their own ([node.sh](node.sh)), and each wants an empty disk.
+
+| What happens | What is lost | The chat |
 | --- | --- | --- |
-| A machine dies, or is cut off | Nothing that was answered as saved | Nothing if another one leads; else no saving for about half a minute |
-| Two machines are gone | Nothing | No saving until one is back. Chats can be read where the leading one is left |
-| Somebody deletes or overwrites by mistake | Nothing from before it: any moment of the last 7 days comes back | The time of a restore |
-| All three are gone, or the whole platform | At most the last minute or two | The time of a restore, on machines anywhere |
+| A standby dies | Nothing | Goes on |
+| The main machine dies, or is cut off | Nothing that was answered as saved | Pauses until we switch |
+| Two machines are gone for good, the main one among them | Perhaps the last seconds: the standby that is left may lack what only the other one had. `switch … without` says so | Pauses until we switch |
+| Somebody deletes by mistake | Nothing from before it. Any recorded minute of the last 7 days comes back | Pauses for the restore |
+| All three are gone | What came after the last recorded minute. Usually that is one or two minutes, more if the archive was late | Pauses for the restore |
 
-## How it works
+## The archive
 
-- **[Patroni](https://patroni.readthedocs.io) decides who leads**, by a vote of the three machines in etcd. Who cannot reach a second machine does not lead. That is why there are three: of two, neither could tell whether the other is dead or only out of reach.
-- **A commit is answered when a second machine has it on its disk** (`synchronous_mode` with `synchronous_mode_strict`). A machine that was cut off and still takes itself for the leading one therefore cannot answer any. If no second one is there, nothing is saved, and nobody is told otherwise. The service looks for this on every connection, and uses no database that answers alone.
-- **Everything written goes to the archive** within about a minute, encrypted, with [WAL-G](https://github.com/wal-g/wal-g): base backups every 6 hours and all changes between them. All three machines send it, so nothing is missing when one dies; what is there already is compared and never written over. The image of Postgres with WAL-G is the one of [Phala Pay](https://github.com/Phala-Network/phala-pay), which that team keeps up to date.
-- **A fourth machine restores the archive every 4 hours** ([check.sh](check.sh)): only what came out of it again counts as a copy. It looks whether the newest state is less than 15 minutes old, of this database, with all tables, and reads every row, page and index.
-- **Each restore makes a new generation**, with an archive of its own that begins where the old one is read. Nothing ever writes to an older generation, and the repairs that a restored database needs ([after-restore.sql](../deploy/after-restore.sql)) are made by Patroni's start of it, before anybody reaches it. There is no command for them that could be given the wrong database.
+It is made with the image and the wrappers of [Phala Pay](https://github.com/Phala-Network/phala-pay) as they are: WAL-G, a base backup each day, all changes between them, encrypted before they leave. We looked at pgBackRest, which would replace some lines of ours. But it writes some of its files again and again, so a store that lets nobody overwrite or delete anything cannot keep it. That lock is the protection against whoever takes over a machine.
+
+- **The main machine records every minute how far the archive has come** ([watch.sh](watch.sh)): a named point, written down only when everything up to it has arrived. It raises the alarm when it cannot.
+- **A restore goes to such a point, or to a time**, and never just as far as it gets: if a file is missing on the way, Postgres refuses to start.
+- **A fourth machine restores the newest point every 4 hours** ([check.sh](check.sh)) and reads every row, page and index. It knows which database it belongs to, and refuses an old record.
+- After a switch, the time between the last point on the old main machine and the first base backup of the new one cannot be restored.
+
+The store has two rules: nobody deletes or overwrites anything in its first 7 days, and everything goes after 13 days. The base backups of 8 days are kept. The fourth machine raises the alarm if anything of any database is older than 15 days.
+
+**What was deleted stays in the archive for about two weeks.** Its ciphertext can also stay longer in free space of the database's files, and from there get into newer backups, until Postgres writes over it. So we promise no day.
 
 ## The way in
 
-The platform's gateway passes TLS on unopened (`<app>-5432s.<domain>`), so Postgres is asked for TLS from the first byte. All certificates come from an authority of our own ([certificates.sh](certificates.sh)). The service has its certificate in the measured settings and takes no other, a public one neither. Between the machines both sides show one.
+One port, 5432. The platform's gateway passes TLS on unopened (`<app>-5432s.<domain>`). All certificates come from an authority of our own ([certificates.sh](certificates.sh)).
 
-| Port | For | Who gets in |
+| Who | With what | May |
 | --- | --- | --- |
-| 5432 | Postgres | The service with its password; the other machines with password and certificate |
-| 8008 | Who leads | Anybody may ask; changes need a certificate of ours |
-| 2379, 2380 | The vote | Certificates of ours only |
+| The service | Password. It takes only the machine that our certificate names | Read and write chats |
+| A standby | Password and certificate | Copy everything |
+| The operator | Password and certificate | See how the machines are, promote a standby, tell a standby whom to follow |
 
-## What somebody could do
+No machine has a shell. What a machine does is changed by an update from the platform (`DO=…`), or by `operate.sh`.
 
-| Who | Can | Cannot |
+**What somebody could do.** Whoever runs the platform or takes over a machine sees what SPEC §4 lists, and can stop, delete, change, or go back to an older state. They cannot read a chat or pass for its owner (SPEC §7), and cannot remove the last 7 days of the archive without the company's account at the store. The store sees when something is written and how much. Whoever has the key of the archive as well sees what the platform sees.
+
+## Commands
+
+Each is an update of a machine with [compose.yaml](compose.yaml), and ends with `done: …` in its log. Then the same machine gets `DO=run` and `SYSTEM=<the system identifier it has said>`.
+
+| To do | On | With |
 | --- | --- | --- |
-| The platform's operator, or whoever takes over a machine | See what SPEC §4 lists; stop machines, delete or change rows, go back to an older state; read and, for 7 days from each upload, not delete the archive | Read a chat, or pass for its owner (SPEC §7) |
-| Whoever has the access to the store | See when something was written and how much; fill it | Read it; delete or overwrite anything younger than 7 days, as long as the lock of the bucket stands. The lock can be taken away only with the company's Cloudflare account |
-| Whoever has the key of the archive, and the access | See what the database's operator sees | Read a chat |
-| Somebody outside | Ask who leads; take up connections for 10 s each | Get in |
+| The very first start | `a` | `DO=first`, `ARCHIVE=s3://<bucket>/db/one`. Only where `db/` is empty |
+| A standby | The other two | `DO=copy`, `SYSTEM`, `PRIMARY=<address of the main machine>` |
+| A restore | `a`, with an empty disk | `DO=restore`, `FROM=<the archive until now>`, `ARCHIVE=<a new, empty one>`, `TARGET=minute-<seconds>` or a time. Then two standbys |
 
-## The store
+After a restore the service, the fourth machine and the other two get the new values. `operate.sh settings a` prints those of the service. It starts only when two standbys follow and `check.sh` has passed.
 
-An R2 bucket for this alone, with two rules on `db/`, and a key that may read and write its objects and not change its rules:
+**Update.** The standbys first, one after the other, with the same values and the new image. When `operate.sh status` shows that they follow, the main one in its place. The chat pauses while it starts anew, for a minute or two.
 
-- **Lock:** nobody deletes or overwrites an object in its first 7 days (604800 s).
-- **Expiry:** objects go after 7.5 days (648000 s). R2 takes up to a day for it, so a deleted chat is gone from the backups after 9 days at the latest. The fourth machine raises the alarm if something older is left.
+**The main machine is dead.**
 
-7 days back means a base backup from before that moment and all changes since, which is why they are kept a little longer.
+1. `operate.sh switch a`. It has the platform cut the power of `a`, waits until the platform says so, promotes the standby that has everything, and lets the other one follow. If one of them does not answer, it stops and changes nothing.
+2. It writes `database.json`. The service gets these settings. Releases for each possible next main machine are on the list beforehand ([make-compose.sh](../deploy/make-compose.sh)), so nobody waits for signatures.
+3. Delete the old machine, and make a new one of that name as a standby. Its address is another one, so it needs a new certificate: delete the old files first, the tool overwrites none.
 
-## Keys
+The old machine is never started again. If it is, it answers no save, as no standby follows it, and the service refuses it.
 
-| Key | Needed for | Kept |
-| --- | --- | --- |
-| Of the archive, 64 hex digits | Any restore. **Without it the archive is worth nothing** | In the company's secret store and, once more, offline |
-| `ca.key` | A certificate for a new machine | In the company's secret store |
-| Passwords of `chat` and `replicator` | Running | In the company's secret store, and with the machines |
-
-## Setting it up
-
-1. Three machines in three places (`phala nodes list`), with a small image first: the addresses are known only after they exist. They keep their disk (`--no-ephemeral-data-disk`). Ports 2379, 2380, 5432, 8008 and 8090.
-2. `machines.json` with the three addresses, `certificates.sh <directory> machines.json`, and the keys: `openssl rand -hex 32` for each.
-3. The bucket, with its rules. `HEARTBEAT_URL` for each machine, missed after 5 minutes; for the fourth, after 9 hours. None starts without.
-4. [compose.yaml](compose.yaml) on all three, with `GENERATION=1`. They find each other, and the first makes an empty database. It does so only where the archive is empty too.
-5. The chat service, which makes the tables. Then the fourth machine with [compose.check.yaml](compose.check.yaml).
-
-## Updating
-
-One machine after the other, those that follow first. Before each: `patronictl -c /tmp/patroni.json list` on any of them shows one leader and two that stream. A newer main version of Postgres is not an update, and needs a plan of its own.
-
-## Restoring
-
-Stop the chat service first. Choose the moment: an ISO time in UTC, or `latest`. What people see afterwards is in [deploy/README.md](../deploy/README.md#restoring-the-database).
-
-1. Use the image of the release that ran at that moment.
-2. Take all three machines down, and start them with `GENERATION` one higher and `RESTORE_TIME=<moment>`. They may be the same ones, and then need room for both databases, or new ones anywhere. Without room a restore does not begin, and says so. The archive and its key are enough. If the moment turns out to be the wrong one, do it again with the next number and `RESTORE_FROM=<the generation that you want to go back in>`.
-3. When one leads and two follow, start the chat service. Its settings change only if the addresses did.
-4. Take `RESTORE_TIME` away with the next update. The fourth machine finds the new generation by itself. The old one on the disks can go once all is well.
-
-## A machine is lost
-
-With its disk: make a new one, with the old name and a new certificate if its address is new (then all three and the service need the new `MACHINES`). On one that is well: `node.sh replace <name>`. Then start the new one with `REPLACED=yes`, and take that away when it follows. Without this it does not start, as a machine that has forgotten how it voted must not vote.
-
-If it still has its disk, just start it again.
+**A standby is dead**: step 3. **Certificates** hold for 5 years, and the alarm rings 30 days before. **Passwords**: `alter role` is for the superuser, whom nobody reaches from outside. So new ones come with a restore, or with a new image that sets them.
 
 ## Alarms
 
-[watch.sh](watch.sh) on each machine says every minute that all is well, or for what it is not: disk over 70%, a certificate with less than 30 days, a machine that does not follow or is behind, a save that is not answered or does not wait for a second machine, an archive later than 5 minutes, no base backup for 8 hours. A machine that says nothing is an alarm too.
+[watch.sh](watch.sh) says every minute that all is well, or what is not: disk over 70%, a certificate that runs out, a standby that does not follow or is behind, a save that is not answered, an archive more than 5 minutes late, no base backup for 26 hours. A machine that says nothing is an alarm too. Without an address for it, it does not start.
 
 ## Trying it
 
-[rehearse/run.sh](rehearse/run.sh) breaks all of this in containers, while others write, and counts every save that was answered.
+[rehearse/run.sh](rehearse/run.sh) does all of the above in containers, while a device saves chats through the real service, and then has the device look for each of them.

@@ -18,7 +18,7 @@ mod vaults;
 use std::time::Duration;
 
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{PgPool, Postgres, Transaction};
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
@@ -29,6 +29,7 @@ pub use runs::*;
 pub use shares::*;
 pub use vaults::*;
 
+use crate::database::{DatabaseIdentity, prove};
 use crate::error::{ErrorKind, Result};
 
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
@@ -58,9 +59,8 @@ pub struct Database {
 }
 
 impl Database {
-    /// With `two_machines` a connection is used only if an answered commit is on a second
-    /// machine too. Ours are set up so; this is for the day on which they are not.
-    pub fn new(options: PgConnectOptions, two_machines: bool) -> Self {
+    /// With an identity, a connection is used only after the database has proven it.
+    pub fn new(options: PgConnectOptions, identity: Option<DatabaseIdentity>) -> Self {
         // Whoever keeps others from a row or a connection does so for a short time.
         let options = options.options([("lock_timeout", "5s")]);
         let hurried = options.clone().options([("transaction_timeout", "30s")]);
@@ -68,13 +68,17 @@ impl Database {
             PgPoolOptions::new()
                 .max_connections(connections)
                 .acquire_timeout(Duration::from_secs(5))
-                .after_connect(move |connection, _| {
-                    Box::pin(async move {
-                        if two_machines {
-                            waits_for_another(connection).await?;
-                        }
-                        Ok(())
-                    })
+                .after_connect({
+                    let identity = identity.clone();
+                    move |connection, _| {
+                        let identity = identity.clone();
+                        Box::pin(async move {
+                            match &identity {
+                                Some(identity) => prove(connection, identity).await,
+                                None => Ok(()),
+                            }
+                        })
+                    }
                 })
                 .connect_lazy_with(options)
         };
@@ -87,20 +91,6 @@ impl Database {
             upkeep: pool(1, options),
         }
     }
-}
-
-async fn waits_for_another(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
-    let waits: bool = sqlx::query_scalar(
-        "select current_setting('synchronous_standby_names') <> ''
-            and current_setting('synchronous_commit') in ('on', 'remote_apply')",
-    )
-    .fetch_one(connection)
-    .await?;
-    if !waits {
-        tracing::error!("the database answers before a second machine has what it saved");
-        return Err(sqlx::Error::Configuration("one machine alone".into()));
-    }
-    Ok(())
 }
 
 /// What stored bytes count, so that many small ones do not fill the disk.
@@ -269,7 +259,7 @@ mod tests {
     #[sqlx::test(migrations = false)]
     async fn requests_are_hurried_and_upkeep_is_not(pool: PgPool) {
         let options = (*pool.connect_options()).clone();
-        let database = Database::new(options.options([("transaction_timeout", "1min")]), false);
+        let database = Database::new(options.options([("transaction_timeout", "1min")]), None);
         for (pool, time) in [(&database.requests, "30s"), (&database.upkeep, "1min")] {
             let set: String = sqlx::query_scalar("show transaction_timeout")
                 .fetch_one(pool)

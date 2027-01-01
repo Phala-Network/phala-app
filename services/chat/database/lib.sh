@@ -1,43 +1,45 @@
 # shellcheck shell=bash
 # Shared by node.sh, watch.sh and check.sh.
+# ARCHIVE is the archive of this one database: s3://<bucket>/<folder>/<name>.
 
 fail() { echo "$*" >&2; exit 1; }
-
-# The address of a port of a machine from outside. The platform's gateway passes TLS on to it
-# unopened (`s`), and finds the machine by the name that the client asks for in TLS.
-address() {
-    local machine
-    machine=$(jq -er --arg name "$1" '.[$name]' <<<"${MACHINES:?}")
-    echo "${machine%%.*}-$2s.${machine#*.}"
-}
-
-# Each generation of the database has an archive of its own, so that a restored one never
-# writes over what it was made from.
-archive_of() {
-    [[ $1 =~ ^[1-9][0-9]*$ ]] || fail "a generation is a number from 1, not \"$1\""
-    export WALG_S3_PREFIX="${ARCHIVE:?}/chat-$1"
-}
+trap 'echo "$0: line $LINENO failed" >&2' ERR
+db=/data/postgres
+bin=/usr/lib/postgresql/18/bin
+export PGHOST=/run/postgresql PGUSER=postgres PGDATA=$db
+export WALG_LIBSODIUM_KEY_TRANSFORM=hex WALG_BIN=wal-g WALG_OBSERVABILITY_DIR=/tmp/walg AWS_REGION=auto
+export WALG_PREVENT_WAL_OVERWRITE=true WALG_WAL_TIMEOUT_SECONDS=30 WALG_RETENTION_FULL=8
 
 storage() {
     : "${AWS_ENDPOINT:?}" "${AWS_ACCESS_KEY_ID:?}" "${AWS_SECRET_ACCESS_KEY:?}"
     [[ ${WALG_LIBSODIUM_KEY:?} =~ ^[0-9a-f]{64}$ ]] || fail "the key of the archive is 64 hex digits"
-    export WALG_LIBSODIUM_KEY_TRANSFORM=hex AWS_REGION="${AWS_REGION:-auto}" WALG_BIN=wal-g
-    # The three machines archive the same segments. Who comes later compares, and never writes over one.
-    export WALG_PREVENT_WAL_OVERWRITE=true WALG_WAL_TIMEOUT_SECONDS=30 WALG_OBSERVABILITY_DIR=/tmp/wal-g
+    [[ ${ARCHIVE:?} =~ ^s3://[a-z0-9.-]+/[a-z0-9-]+/[a-z0-9-]+$ ]] || fail "ARCHIVE is s3://<bucket>/<folder>/<name>"
 }
+# store <archive> <command of wal-g…>: answers in time, or not at all.
+store() { WALG_S3_PREFIX=$1 timeout --kill-after 5 "${STORE_TIME:-120}" wal-g "${@:2}" 2>/tmp/store.log || { tail -2 /tmp/store.log >&2; return 1; }; }
+sql() { psql -XAtq --set ON_ERROR_STOP=1 "$@"; }
+system() { "$bin/pg_controldata" "$1" | sed -n 's/^Database system identifier: *//p'; }
 
-# What the archive has. It answers within two minutes, or not at all.
-bases() { timeout --kill-after 5 120 wal-g backup-list --detail --json; }
-
-# fetch_base <to> <its name>. WAL-G would try for ever where the key is wrong.
-fetch_base() {
-    WALG_RESTORE_TIMEOUT_SECONDS=${FETCH_TIME:-7200} WALG_RESTORE_ATTEMPTS=1 walg-cron run restore backup-fetch "$1" "$2"
-}
-
-# The newest base backup that had ended by then: an ISO time, or `latest`.
-base_by() {
-    bases | jq -er --arg by "$1" '
-        def seconds: sub("[.][0-9]+"; "") | fromdateiso8601;
-        map(select($by == "latest" or (.finish_time | seconds) <= ($by | seconds)))
-        | if length == 0 then error("no base backup had ended by then") else max_by(.finish_time | seconds).backup_name end'
+# recover <to> <from archive> <target>: the state at that target, and nothing else. The target is a
+# point that the main machine has recorded, `minute-<seconds>`, or a time like 2027-01-31T18:00:00Z.
+# Postgres refuses to start if it does not get that far, as when a file is missing on the way.
+recover() {
+    local to=$1 from=$2 target=$3 by goal base
+    case $target in
+    minute-*) by=${target#minute-} goal="recovery_target_name=$target" ;;
+    20*Z) by=$(date -d "$target" +%s) goal="recovery_target_time=${target%Z}+00" ;;
+    *) fail "the target is minute-<seconds>, or a time like 2027-01-31T18:00:00Z" ;;
+    esac
+    base=$(store "$from" backup-list --detail --json | jq -er --argjson by "$by" 'map(.finish = (.finish_time | sub("[.][0-9]+"; "") | fromdateiso8601) | select(.finish < $by))
+        | if length == 0 then error("no base backup had ended by then") else max_by(.finish).backup_name end')
+    STORE_TIME=7200 store "$from" backup-fetch "$to" "$base"
+    chmod 700 "$to"
+    touch "$to/recovery.signal"
+    printf 'local all all trust\n' >/tmp/local.hba
+    # It reaches nobody, and nobody reaches it.
+    WALG_S3_PREFIX=$from "$bin/pg_ctl" --pgdata "$to" --wait --timeout 14400 --log /tmp/recover.log start --options "\
+        -c listen_addresses='' -c hba_file=/tmp/local.hba -c ssl=off -c archive_mode=off -c synchronous_standby_names='' -c max_connections=200 \
+        -c restore_command='walg-restore-command %f %p' -c $goal -c recovery_target_action=promote" >/dev/null ||
+        { grep -E "FATAL|ERROR|LOG:  (last|recovery)" /tmp/recover.log | tail -4 >&2; fail "$target is not reached"; }
+    until [ "$(sql -d postgres -c 'select pg_is_in_recovery()')" = f ]; do sleep 1; "$bin/pg_ctl" --pgdata "$to" status >/dev/null || { tail -4 /tmp/recover.log >&2; fail "$target is not reached"; }; done
 }

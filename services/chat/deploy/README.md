@@ -31,7 +31,7 @@ Measured on dstack 0.6.7 with 4 CPUs and 8 GB, as a guide for planning. The mach
 4. Ask the platform what it would run. `phala deploy --help` explains the options; three of them undo a default of the platform:
 
    ```sh
-   phala --profile <workspace> deploy --cvm-id <machine> --compose compose.json --env DATABASE_URL=… --env SEARCH_KEY=… \
+   phala --profile <workspace> deploy --cvm-id <machine> --compose compose.json --env DATABASE_PASSWORD=… --env SEARCH_KEY=… \
      --no-pre-launch-script --clear-init-scripts --secure-time --ephemeral-data-disk \
      --no-public-logs --no-public-sysinfo --no-public-tcbinfo --no-listed --prepare-only
    ```
@@ -49,13 +49,11 @@ A restore takes every vault back to an earlier moment: also its dates, and the n
 **Before the first restore** the clients in use must know `vaultDeleted` and `whole` ([openapi.yaml](../openapi.yaml)). Release them first.
 
 1. Stop all instances. Nothing may write to the old database, or read the new one yet: the upkeep of an instance begins as soon as it starts, and deletes what is due.
-2. Make the next generation of the database from its archive, at the moment you choose: [database/README.md](../database/README.md#restoring). Its start runs [after-restore.sql](after-restore.sql) once, before anybody reaches it. There is nothing to run by hand.
+2. Make a new database from the archive, at the moment you choose, and its two standbys: [database/README.md](../database/README.md#commands). The restore runs [after-restore.sql](after-restore.sql) once, before anybody reaches the database. There is nothing to run by hand.
 
    It makes every client read everything again, counts every vault as used today, withdraws the wishes to delete one without its key, lets no chat go in the next 7 days by its date or from the bin, and ends every link to a copy of a chat.
-3. Where sharing is on, and the old database can still be read, take over the ids of the links made since, so that no address is ever used again. On a machine of the database, with `old` a generation that runs beside it: `copy share_ids to stdout` there, and here into a temporary table, then `insert into share_ids select id from old_ids on conflict do nothing`. This only adds, so it harms nothing if it is done twice.
-
-   If it cannot be read, these addresses are free again. An id is made from the secret in its link, so only somebody who has that link can put another copy there, and whoever opens the link then sees that copy. Tell people that links made since that moment are void.
-4. Start the instances.
+3. Where sharing is on, and the old database can still be read, take over its `share_ids`, so that no address is ever used again. If it cannot, these addresses are free again. An id is made from the secret in its link, so only somebody who has that link can put another copy there, and whoever opens the link then sees that copy. Tell people that links made since that moment are void.
+4. Start the instances with the settings of the new database.
 
 What people see afterwards:
 

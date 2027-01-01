@@ -1,7 +1,7 @@
 //! One instance. `phala-chat-service <settings.json>`: the file is part of the
 //! measured compose, so that whoever checks the machine checks it too. From the
 //! environment, which its operator can change unseen, come only the secrets
-//! `DATABASE_URL` and `SEARCH_KEY`, the key of the search provider.
+//! `DATABASE_PASSWORD` and `SEARCH_KEY`, the key of the search provider.
 
 use std::io::IsTerminal;
 use std::net::SocketAddr;
@@ -10,12 +10,12 @@ use std::process::ExitCode;
 
 use axum::http::HeaderValue;
 use chat_service::{
-    ComputerConfig, Config, DatabaseMachines, GatewayRelease, ISSUERS, PROVIDER_ADDRESS,
+    ComputerConfig, Config, DatabaseSettings, GatewayRelease, ISSUERS, PROVIDER_ADDRESS,
     QuoteCheck, ReleaseList, ReleaseSource, SearchConfig, SourceProvenance, Timing,
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
-use sqlx::postgres::{PgConnectOptions, PgSslMode};
+use sqlx::postgres::PgConnectOptions;
 use tokio::net::TcpListener;
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -41,11 +41,10 @@ struct Settings {
     origins: Vec<String>,
     /// The web origin of the page that reads shared chats. Without it nobody shares.
     share_page: Option<String>,
-    /// Our own machines with the database. Without them `DATABASE_URL` says where it is, and
-    /// its certificate has to be a public one.
-    database: Option<DatabaseMachines>,
-    /// A throwaway machine: its database may be beside it, without TLS and a
-    /// verified certificate, and it may name gateway releases itself.
+    /// Needed by all but a throwaway machine. The password is in `DATABASE_PASSWORD`.
+    database: Option<DatabaseSettings>,
+    /// A throwaway machine: `DATABASE_URL` says which database it uses, beside
+    /// it or anywhere, and it may name gateway releases itself.
     #[serde(default)]
     test_machine: bool,
     gateway_releases: Accepted,
@@ -103,17 +102,23 @@ async fn serve() -> Result<(), Failure> {
     let path = std::env::args_os().nth(1);
     let settings = std::fs::read(path.ok_or("usage: phala-chat-service <settings.json>")?)?;
     let settings: Settings = serde_json::from_slice(&settings)?;
-    let database = std::env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is not set")?;
-    // Their own messages could repeat the address, which holds the password.
-    let mut database: PgConnectOptions = database
-        .parse()
-        .map_err(|_| "DATABASE_URL is not a database's address")?;
-    let two_machines = settings.database.is_some();
-    if let Some(machines) = settings.database {
-        database = chat_service::through(machines, database).await?;
-    } else if !settings.test_machine {
-        database = database.ssl_mode(PgSslMode::VerifyFull);
-    }
+    let (database, identity) = match settings.database {
+        Some(at) => {
+            let password = std::env::var("DATABASE_PASSWORD");
+            let password = password.map_err(|_| "DATABASE_PASSWORD is not set")?;
+            let options = chat_service::connect_to(&at, &password).await?;
+            (options, Some(at.identity))
+        }
+        None if settings.test_machine => {
+            let url = std::env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is not set")?;
+            // Their own messages could repeat the address, which holds the password.
+            let options: PgConnectOptions = url
+                .parse()
+                .map_err(|_| "DATABASE_URL is not a database's address")?;
+            (options, None)
+        }
+        None => return Err("the settings name no database".into()),
+    };
     let releases = match settings.gateway_releases {
         Accepted::List { url, root, state } => ReleaseSource::List(ReleaseList {
             url,
@@ -148,7 +153,7 @@ async fn serve() -> Result<(), Failure> {
     };
     let origins = settings.origins.iter();
     let config = Config {
-        two_machines,
+        identity,
         instance: settings.instance,
         instances: settings.instances,
         guest: settings.guest,

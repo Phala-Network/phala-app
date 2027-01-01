@@ -5,11 +5,11 @@
 mod common;
 mod compaction;
 mod computer;
-mod database;
 mod deletion;
 mod limits;
 mod program;
 mod proof;
+mod rehearsal;
 mod runs;
 mod search;
 mod shares;

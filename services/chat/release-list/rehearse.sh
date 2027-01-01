@@ -187,12 +187,12 @@ END
 chat_compose_is() {
     jq -n "$settings"' + {
         requirements: {ephemeral_data_disk: true},
-        allowed_envs: ["DATABASE_URL"],
+        allowed_envs: ["DATABASE_PASSWORD"],
         docker_compose_file: ({
             services: {chat: {
                 image: "chat@sha256:\("0" * 64)",
                 command: ["/settings.json"],
-                environment: {DATABASE_URL: "${DATABASE_URL}"},
+                environment: {DATABASE_PASSWORD: "${DATABASE_PASSWORD}"},
                 configs: [{source: "settings", target: "/settings.json"}],
                 volumes: ["/var/run/dstack.sock:/var/run/dstack.sock"]
             }},
@@ -239,8 +239,8 @@ chat_compose_is no "one more container" . '.services.other = .services.chat'
 chat_compose_is no "more rights" . '.services.chat.privileged = true'
 chat_compose_is no "a disk of the machine" . '.services.chat.volumes += ["/:/host"]'
 chat_compose_is no "a compose from elsewhere" . '.include = ["oci://example.com/other"]'
-chat_compose_is no "a secret under another name" . '.services.chat.environment.DATABASE_URL = "${SEARCH_KEY}"'
-chat_compose_is no "a value of the operator in the settings" . '.configs.settings.content = "${DATABASE_URL}"'
+chat_compose_is no "a secret under another name" . '.services.chat.environment.DATABASE_PASSWORD = "${SEARCH_KEY}"'
+chat_compose_is no "a value of the operator in the settings" . '.configs.settings.content = "${DATABASE_PASSWORD}"'
 
 step "Three holders, two of whom must sign"
 git init -q --bare --initial-branch=main "$work/origin"

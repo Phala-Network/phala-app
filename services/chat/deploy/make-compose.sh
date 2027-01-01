@@ -13,11 +13,13 @@
 #     "gateway": "https://<the TEE-only hostname>/v1",
 #     "transcription_model": "<model>",
 #     "searches_per_day": 50,
-#     "database": {"machines": "<machines.json>", "authority": "<ca.crt>"},
+#     "database": {"settings": "<database.json>", "authority": "<ca.crt>"},
 #     "list": {"url": "https://<host of the release list>", "root": "<file with its root metadata>"}
 #   }
 #
-# The two files of the database are those of database/README.md. Paths are relative to the settings.
+# `database.json` is what database/operate.sh prints, `ca.crt` the authority of its certificates.
+# For a switch there should be one release for each machine that can take over, listed beforehand:
+# the same with that address, and a timeline one higher. Paths are relative to the settings.
 #
 # It is written as JSON, which Compose reads too: release-list/check-compose.sh judges it so.
 # Sharing and computers are not here. Both need more first (SPEC §9).
@@ -29,7 +31,7 @@ file() {
     case $path in /*) echo "$path" ;; *) echo "$(dirname "$settings")/$path" ;; esac
 }
 root=$(file .list.root)
-machines=$(file .database.machines)
+database=$(file .database.settings)
 authority=$(file .database.authority)
 
 jq -e --arg instance "$instance" '
@@ -43,13 +45,13 @@ jq -e --arg instance "$instance" '
   and (.list.url | test("^https://"))' "$settings" >/dev/null ||
     { echo "$settings does not hold what this needs, or not this instance" >&2; exit 1; }
 
-jq -e 'length == 3 and all(.[]; test("^[0-9a-f]{40}[.][a-z0-9.-]+$"))' "$machines" >/dev/null ||
-    { echo "$machines does not name three machines" >&2; exit 1; }
+jq -e '(keys == ["address", "system", "timeline"]) and (.address | test("^[0-9a-f]{40}-5432s[.][a-z0-9.-]+:443$")) and (.system | test("^[0-9]{15,20}$")) and (.timeline | type == "number")' "$database" >/dev/null ||
+    { echo "$database does not name one machine of a database" >&2; exit 1; }
 openssl x509 -in "$authority" -noout -checkend 31536000 >/dev/null ||
     { echo "$authority is no certificate that holds for another year" >&2; exit 1; }
 
 # The root goes in as it is, byte for byte.
-jq --arg instance "$instance" --rawfile root "$root" --rawfile authority "$authority" --slurpfile machines "$machines" '
+jq --arg instance "$instance" --rawfile root "$root" --rawfile authority "$authority" --slurpfile database "$database" '
   {
     listen: "0.0.0.0:8080",
     instance: $instance,
@@ -60,11 +62,7 @@ jq --arg instance "$instance" --rawfile root "$root" --rawfile authority "$autho
     transcription_model,
     search: {per_day: .searches_per_day},
     origins,
-    database: {
-      # What the gateway of the platform passes on to a port without opening it (database/lib.sh).
-      machines: [$machines[0][] | capture("^(?<app>[^.]+)[.](?<domain>.+)$") | {postgres: "\(.app)-5432s.\(.domain):443", patroni: "\(.app)-8008s.\(.domain):443"}],
-      authority: $authority
-    },
+    database: ($database[0] + {authority: $authority}),
     gateway_releases: {list: {url: .list.url, root: "ROOT", state: "/release-list"}}
   } as $settings
   | ($settings | tojson | split("\"ROOT\"") | join($root | rtrimstr("\n"))) as $content
@@ -74,7 +72,7 @@ jq --arg instance "$instance" --rawfile root "$root" --rawfile authority "$autho
         image,
         command: ["/settings.json"],
         configs: [{source: "settings", target: "/settings.json"}],
-        environment: {DATABASE_URL: "${DATABASE_URL}", SEARCH_KEY: "${SEARCH_KEY}"},
+        environment: {DATABASE_PASSWORD: "${DATABASE_PASSWORD}", SEARCH_KEY: "${SEARCH_KEY}"},
         ports: ["8080:8080"],
         volumes: ["/var/run/dstack.sock:/var/run/dstack.sock"],
         cap_drop: ["ALL"],

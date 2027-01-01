@@ -192,6 +192,12 @@ async fn the_program_runs_from_its_settings(pool: PgPool) {
             .arg(&file)
             .env_clear()
             .env("DATABASE_URL", &url)
+            .env("DATABASE_PASSWORD", "test")
+            .envs(
+                settings
+                    .get("database")
+                    .map(|_| ("PGHOSTADDR", "192.0.2.1")),
+            )
             .stderr(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .kill_on_drop(true)
@@ -210,16 +216,25 @@ async fn the_program_runs_from_its_settings(pool: PgPool) {
         assert_eq!(ended.status.code(), Some(1));
         assert!(!ended.stderr.is_empty());
     }
-    // Only a test machine may use a database that does not prove itself.
+    // In production only the settings say where the database is. Not the address that a test
+    // machine uses, and nothing that the library would take from a variable.
     let mut real = settings(&guest_agent());
     real["test_machine"] = false.into();
     real["gateway_releases"] =
         json!({ "list": { "url": "https://127.0.0.1:1", "root": {}, "state": "/nowhere" } });
-    let ended = tokio::time::timeout(PATIENCE, start(real).wait_with_output());
-    let ended = ended.await.expect("it stops").unwrap();
-    assert_eq!(ended.status.code(), Some(1));
-    let said = String::from_utf8(ended.stderr).unwrap();
-    assert!(said.contains("the database could not be reached"), "{said}");
+    let mut named = real.clone();
+    named["database"] =
+        json!({ "address": "localhost:1", "authority": "", "system": "1", "timeline": 1 });
+    for (settings, why) in [
+        (real, "the settings name no database"),
+        (named, "PGHOSTADDR is set"),
+    ] {
+        let ended = tokio::time::timeout(PATIENCE, start(settings).wait_with_output());
+        let ended = ended.await.expect("it stops").unwrap();
+        assert_eq!(ended.status.code(), Some(1));
+        let said = String::from_utf8(ended.stderr).unwrap();
+        assert!(said.contains(why), "{said}");
+    }
     let _running = start(settings(&guest_agent()));
     let report = format!(
         "http://{address}/v1/aci/attestation?nonce={}",

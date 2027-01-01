@@ -347,11 +347,11 @@ async fn pass_on_changes(app: App, mut listener: PgListener) {
     loop {
         match listener.recv().await {
             Ok(note) => {
-                if let Ok(vault) = note.payload().parse() {
-                    if note.channel() != store::CHANGED {
-                        push::hear(&app, note.channel() == store::SEEN, vault);
-                        continue;
+                if note.channel() != store::CHANGED {
+                    if let Some(change) = store::read_name(note.payload()) {
+                        push::hear(&app, note.channel() == store::SEEN, change);
                     }
+                } else if let Ok(vault) = note.payload().parse() {
                     // Nobody may be waiting.
                     let _ = app.changed.send(vault);
                     let held = app.registry.held_by(vault);

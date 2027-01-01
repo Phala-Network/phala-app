@@ -6,6 +6,9 @@ create table push_addresses (
   id uuid not null,
   kind text not null check (kind in ('web')),
   address text not null,
+  -- SHA-256 of it: an address has one row, whoever says it. It can be longer than a unique
+  -- index takes.
+  address_hash bytea not null unique,
   -- Of the vault, when the device said it. After another one it counts for nothing.
   key_version int not null,
   -- The last day, in UTC, on which the device said that it still holds.
@@ -13,4 +16,3 @@ create table push_addresses (
   primary key (vault_id, id)
 );
 create index push_addresses_old on push_addresses (renewed_on);
-create index push_addresses_address on push_addresses using hash (address);

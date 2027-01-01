@@ -9,7 +9,6 @@ import { lacking } from "./receipts";
 import { type Ask, refusedWith, type Service, type VaultService } from "./service";
 
 const REPORT_WAIT = 5_000;
-/** Signing out waits for it. */
 const PUSH_TIME = 8_000;
 
 interface WireRun {

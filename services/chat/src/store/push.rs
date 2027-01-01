@@ -1,5 +1,6 @@
 //! Where push services reach the devices of a vault.
 
+use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
@@ -44,20 +45,25 @@ pub async fn keep_push(
     if writer.access_verifier != verifier {
         return Err(ErrorKind::Locked.into());
     }
-    sqlx::query("delete from push_addresses where address = $2 and (vault_id, id) <> ($1, $3)")
-        .bind(vault)
-        .bind(&device.address)
-        .bind(device.id)
-        .execute(&mut *writer.tx)
-        .await?;
+    let hash = Sha256::digest(&device.address);
     sqlx::query(
-        "insert into push_addresses (vault_id, id, kind, address, key_version) values ($1, $2, 'web', $3, $4)
-         on conflict (vault_id, id) do update
-           set address = excluded.address, key_version = excluded.key_version, renewed_on = excluded.renewed_on",
+        "delete from push_addresses where vault_id = $1 and id = $2 and address_hash <> $3",
+    )
+    .bind(vault)
+    .bind(device.id)
+    .bind(&hash[..])
+    .execute(&mut *writer.tx)
+    .await?;
+    // Of two vaults that say it at once, the later one has it.
+    sqlx::query(
+        "insert into push_addresses (vault_id, id, kind, address, address_hash, key_version) values ($1, $2, 'web', $3, $4, $5)
+         on conflict (address_hash) do update
+           set vault_id = excluded.vault_id, id = excluded.id, key_version = excluded.key_version, renewed_on = excluded.renewed_on",
     )
     .bind(vault)
     .bind(device.id)
     .bind(&device.address)
+    .bind(&hash[..])
     .bind(writer.key_version)
     .execute(&mut *writer.tx)
     .await?;
@@ -167,5 +173,34 @@ mod tests {
         assert_eq!(stranger.unwrap_err().kind, ErrorKind::Locked);
         delete_vault(&pool, vault, Some([1; 32])).await.unwrap();
         assert_eq!(kept().await, []);
+    }
+    #[sqlx::test]
+    async fn two_vaults_that_say_one_address_at_once_do_not_both_keep_it(pool: PgPool) {
+        let vaults = [a_vault(&pool).await, a_vault(&pool).await];
+        let verifier = async |vault| {
+            let writer = Writer::begin(&pool, vault).await.unwrap();
+            writer.access_verifier.clone()
+        };
+        let verifiers = [verifier(vaults[0]).await, verifier(vaults[1]).await];
+        for round in 0..40 {
+            let device = || PushAddress {
+                id: Uuid::now_v7(),
+                address: format!("address {round}"),
+            };
+            let (first, second) = (device(), device());
+            let (one, other) = tokio::join!(
+                keep_push(&pool, vaults[0], &verifiers[0], &first),
+                keep_push(&pool, vaults[1], &verifiers[1], &second),
+            );
+            one.unwrap();
+            other.unwrap();
+            let kept: i64 =
+                sqlx::query_scalar("select count(*) from push_addresses where address = $1")
+                    .bind(&first.address)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(kept, 1, "{round}");
+        }
     }
 }

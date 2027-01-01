@@ -37,6 +37,8 @@ pub struct ReplyStore {
     /// The last revision written, and what it counts.
     pub revision: i64,
     pub cost: i64,
+    /// The number of the last write among the changes of the vault.
+    pub seq: i64,
     /// How the last write began, if nobody said whether it was committed.
     pub unsure: Option<Vec<u8>>,
 }
@@ -490,7 +492,6 @@ impl Job {
         ));
         let is_reply = |store: &ReplyStore| store.kind == RunKind::Reply;
         let ready = state == EndState::Done && self.store.as_ref().is_some_and(is_reply);
-        let began = Instant::now();
         let mut ended = Err(ErrorKind::Service.into());
         for attempt in 0..SAVE_TRIES {
             sleep(Duration::from_millis(500) * attempt * attempt).await;
@@ -502,8 +503,8 @@ impl Job {
         }
         // Whoever hears of the end may start the next.
         drop(self.place);
-        if ready && matches!(ended, Ok(Ok(_))) {
-            push::notify(&self.app, self.vault, began);
+        if let (true, Ok(Ok(_)), Some(store)) = (ready, &ended, &self.store) {
+            push::notify(&self.app, self.vault, store.seq);
         }
         let event = match ended {
             Ok(Ok(revision)) => Event::End {
@@ -574,6 +575,8 @@ async fn write_and_commit(
     store.find_lost(&mut writer).await?;
     let before = (store.revision, store.cost);
     let begins = store.write(&mut writer, vault, content).await?;
+    // Also if nobody hears that it was committed.
+    store.seq = writer.seq();
     let committed = writer.commit().await;
     if committed.is_err() {
         (store.revision, store.cost) = before;

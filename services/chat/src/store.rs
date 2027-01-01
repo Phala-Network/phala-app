@@ -38,7 +38,7 @@ pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
 /// The channel on which instances tell each other which vault changed.
 pub const CHANGED: &str = "chat_vault_changed";
 /// The same for a vault in which something has become ready, and for one that somebody has
-/// looked at since.
+/// looked at since: with the number of that change (`named`).
 pub const READY: &str = "chat_vault_ready";
 pub const SEEN: &str = "chat_vault_seen";
 
@@ -120,14 +120,24 @@ async fn is_locked(error: Option<&sqlx::Error>, until: Instant) -> bool {
     locked
 }
 
+/// A change of a vault, as instances name it to each other.
+pub fn named(vault: Uuid, seq: i64) -> String {
+    format!("{vault} {seq}")
+}
+
+pub fn read_name(name: &str) -> Option<(Uuid, i64)> {
+    let (vault, seq) = name.split_once(' ')?;
+    Some((vault.parse().ok()?, seq.parse().ok()?))
+}
+
 pub async fn tell(
     connection: impl PgExecutor<'_>,
     channel: &str,
-    vault: Uuid,
+    what: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query("select pg_notify($1, $2)")
         .bind(channel)
-        .bind(vault.to_string())
+        .bind(what)
         .execute(connection)
         .await?;
     Ok(())
@@ -223,12 +233,10 @@ impl Writer {
         .await?;
         // Every instance is told once this commits, in this order: whoever then asks for the
         // change is known to have seen what is ready.
-        for channel in [self.ready.then_some(READY), Some(CHANGED)]
-            .into_iter()
-            .flatten()
-        {
-            tell(&mut *self.tx, channel, self.vault).await?;
+        if self.ready {
+            tell(&mut *self.tx, READY, &named(self.vault, self.seq)).await?;
         }
+        tell(&mut *self.tx, CHANGED, &self.vault.to_string()).await?;
         self.tx.commit().await?;
         Ok(())
     }
@@ -236,6 +244,11 @@ impl Writer {
     /// With this commit something is ready that its user may not be there for.
     pub fn is_ready(&mut self) {
         self.ready = true;
+    }
+
+    /// The number of the last change.
+    pub fn seq(&self) -> i64 {
+        self.seq
     }
 
     fn next_seq(&mut self) -> i64 {

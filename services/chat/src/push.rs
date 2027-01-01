@@ -79,9 +79,10 @@ pub struct Push {
     /// By origin: until when a token holds, and the header with it.
     tokens: Mutex<HashMap<String, (u64, String)>>,
     places: Semaphore,
-    /// Vaults in which something has become ready, and those somebody looked at since.
-    ready: Mutex<HashMap<Uuid, Instant>>,
-    seen: Mutex<HashMap<Uuid, Instant>>,
+    /// By the vault, the number of the last change that made something ready, and up to which
+    /// one somebody has looked; and when this was heard.
+    ready: Mutex<HashMap<Uuid, (i64, Instant)>>,
+    seen: Mutex<HashMap<Uuid, (i64, Instant)>>,
 }
 
 enum Answer {
@@ -235,13 +236,13 @@ fn is_public(ip: IpAddr) -> bool {
 }
 
 /// Tells the devices of this vault that something is ready, unless somebody looks at Phala
-/// on one of them: that one shows it by itself. `since` is from before it was saved.
+/// on one of them: that one shows it by itself. `seq` is the number of the change.
 ///
 /// All instances hear of it with the commit (`READY`). A page in front asks for the change at
 /// once, and the instance that it asks tells the others (`SEEN`). One that is hidden does
 /// not say that it is in front, and one that is gone asks nothing, however alive its
 /// connection looks. An instance that ends finishes its notices; a crash loses them.
-pub fn notify(app: &App, vault: Uuid, since: Instant) {
+pub fn notify(app: &App, vault: Uuid, seq: i64) {
     if app.push.is_none() {
         return;
     }
@@ -250,7 +251,7 @@ pub fn notify(app: &App, vault: Uuid, since: Instant) {
         let app = task;
         let Some(push) = &app.push else { return };
         sleep(app.timing.notice_after).await;
-        if push.was_seen(vault, since) {
+        if push.was_seen(vault, seq) {
             return;
         }
         let pool = &app.database.requests;
@@ -283,21 +284,22 @@ pub fn notify(app: &App, vault: Uuid, since: Instant) {
 }
 
 impl Push {
-    fn was_seen(&self, vault: Uuid, since: Instant) -> bool {
+    fn was_seen(&self, vault: Uuid, seq: i64) -> bool {
         let seen = self.seen.lock().expect("the lock is never poisoned");
-        seen.get(&vault).is_some_and(|at| *at >= since)
+        seen.get(&vault).is_some_and(|(up_to, _)| *up_to >= seq)
     }
 }
 
 /// What an instance said of this vault: something is ready there, or somebody has looked.
-pub fn hear(app: &App, seen: bool, vault: Uuid) {
+pub fn hear(app: &App, seen: bool, (vault, seq): (Uuid, i64)) {
     let Some(push) = &app.push else { return };
     let now = Instant::now();
     let heard = if seen { &push.seen } else { &push.ready };
     let mut heard = heard.lock().expect("the lock is never poisoned");
     // Nobody asks for what is older.
-    heard.retain(|_, at| now - *at < MEMORY);
-    heard.insert(vault, now);
+    heard.retain(|_, (_, at)| now - *at < MEMORY);
+    let last = heard.get(&vault).map_or(seq, |(last, _)| seq.max(*last));
+    heard.insert(vault, (last, now));
 }
 
 /// A page in front of its user asks what is new.
@@ -308,9 +310,10 @@ pub async fn look(app: &App, vault: Uuid) {
         .lock()
         .expect("the lock is never poisoned")
         .remove(&vault);
-    if was_ready.is_some() {
+    if let Some((seq, _)) = was_ready {
         // Without an answer the devices are told, which is no harm.
-        let _ = store::tell(&app.database.requests, store::SEEN, vault).await;
+        let seen = store::named(vault, seq);
+        let _ = store::tell(&app.database.requests, store::SEEN, &seen).await;
     }
 }
 

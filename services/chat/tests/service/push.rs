@@ -247,3 +247,33 @@ async fn an_address_belongs_to_one_vault_and_its_key(pool: PgPool) {
     reply(&bob).await;
     assert_eq!(names(&told(&upstream)), [""; 0]);
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_look_at_one_reply_does_not_hide_another_that_is_still_being_saved(pool: PgPool) {
+    let (upstream, _home, device) = setup_push(&pool).await;
+    register(&upstream, &device, "phone").await;
+    let begin = async || {
+        let (run, _, start) = ChatOnDevice::new(&device).first_run("quick", "Hello");
+        assert_eq!(device.put_run(run, &start).await.status, 201);
+        run
+    };
+    ends(&pool, begin().await).await;
+    tokio::time::sleep(LATER).await;
+    assert_eq!(names(&told(&upstream)), ["phone"]);
+    // The next one takes its time to be saved.
+    sqlx::raw_sql(
+        "create function take_time() returns trigger language plpgsql
+           as $$ begin perform pg_sleep(2); return new; end $$;
+         create trigger slow before update on runs for each row
+           when (new.state = 'done') execute function take_time();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let later = begin().await;
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    look(&device).await;
+    ends(&pool, later).await;
+    tokio::time::sleep(LATER).await;
+    assert_eq!(names(&told(&upstream)), ["phone"]);
+}

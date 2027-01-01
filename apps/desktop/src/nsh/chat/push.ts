@@ -26,6 +26,8 @@ interface Note {
   vault: string;
 }
 const NOTE = "chat.push";
+/** How long signing out waits for all of it together, in milliseconds. */
+const LIMIT = 4_000;
 async function noted(): Promise<Note | undefined> {
   const note = await Storage.getItem(NOTE);
   return note === null ? undefined : JSON.parse(note) as Note;
@@ -62,17 +64,29 @@ export function createPush({ device, account, vault, transport, features, on }: 
   const key = () => features()?.push?.web?.key;
   /** One after another, so that the last choice of the user holds. */
   let work = Promise.resolve();
-  const next = (task: () => Promise<void>) => work = work.then(task).catch(console.error);
-
-  const leave = async () => {
-    const note = await noted();
-    await endPush(device);
-    state.set("off");
-    // An address that is no more tells nobody, and the service forgets it then. So this may fail.
-    if (note?.vault === vault) await transport.forgetPush(note.id).catch(() => {});
+  /** Aborted when the address is to end: whatever still waits for an answer is given up. */
+  let wanted = new AbortController();
+  const next = (task: (until: AbortSignal) => Promise<void>) => {
+    const { signal: until } = wanted;
+    return work = work.then(() => until.aborted ? undefined : task(until)).catch((error) => { if (!until.aborted) console.error(error); });
   };
-  const say = async ({ id }: Note, address: string) => {
-    await transport.keepPush(id, address);
+
+  /** In the browser first, and at once. The service forgets by itself what is no address any more, so the rest has a limit and may fail. */
+  const end = async () => {
+    const note = await noted();
+    await within(LIMIT, (async () => {
+      await endPush(device);
+      state.set("off");
+      if (note?.vault === vault) await transport.forgetPush(note.id);
+    })()).catch(console.error);
+  };
+  const leave = () => {
+    wanted.abort();
+    wanted = new AbortController();
+    return next(end);
+  };
+  const say = async ({ id }: Note, address: string, until: AbortSignal) => {
+    await unless(until, transport.keepPush(id, address));
     // Another tab may have ended it meanwhile, with the account or without.
     if ((await noted())?.id === id) return state.set("on");
     await transport.forgetPush(id).catch(() => {});
@@ -80,19 +94,22 @@ export function createPush({ device, account, vault, transport, features, on }: 
   };
 
   effect(() => {
-    const [wanted, offered, words] = [on(), key(), t("notice.ready")];
+    const [isOn, offered, words] = [on(), key(), t("notice.ready")];
     const known = features();
-    if (!device || wanted === undefined) return;
-    untracked(() => void next(async () => {
-      const note = await noted();
-      if (!note) return state.set("off");
-      if (note.account !== account || note.vault !== vault || !wanted) return leave();
-      if (!known) return;
-      // At every start: the service forgets a device that it has not heard of for long, and the browser may have a new address.
-      const address = offered && await device.current(offered, words);
-      // Without an answer it stays unsure: the service most likely has it from before.
-      return address ? say(note, address) : leave();
-    }));
+    if (!device || isOn === undefined) return;
+    untracked(() => {
+      if (!isOn) return void leave();
+      void next(async (until) => {
+        const note = await noted();
+        if (!note) return state.set("off");
+        if (note.account !== account || note.vault !== vault) return end();
+        if (!known) return;
+        // At every start: the service forgets a device that it has not heard of for long, and the browser may have a new address.
+        const address = offered && await unless(until, device.current(offered, words));
+        // Without an answer it stays unsure: the service most likely has it from before.
+        return address ? say(note, address, until) : end();
+      });
+    });
   });
 
   return {
@@ -102,22 +119,36 @@ export function createPush({ device, account, vault, transport, features, on }: 
     /** Whether the service may tell this device, so that nothing here does too. Of all tabs, as it asks the device. */
     mayTell: async () => Boolean(device && await noted().catch(() => undefined)),
     /** When the user presses: nothing else makes an address. */
-    start: () => next(async () => {
+    start: () => next(async (until) => {
       const offered = key();
       if (!device || !offered) return;
-      await leave();
+      await end();
       const note = { id: uuidv7(Date.now()), account, vault };
       await Storage.setItem(NOTE, JSON.stringify(note));
       state.set("unsure");
       try {
-        await say(note, await device.start(offered, t("notice.ready")));
+        await say(note, await unless(until, device.start(offered, t("notice.ready"))), until);
       } catch (error) {
-        // Nobody knows whether the service has it. Then there is none.
-        await leave();
+        // Nobody knows whether the service has it. Then there is none. Whoever gave it up ends it.
+        if (!until.aborted) await end();
         throw error;
       }
     }),
-    /** When the user signs out. */
-    leave: () => next(leave),
+    /** When the user signs out. It takes no longer than `LIMIT`. */
+    leave,
   };
+}
+
+/** Gives the answer up when nobody wants it any more. */
+const unless = <T>(until: AbortSignal, answer: Promise<T>) => new Promise<T>((resolve, reject) => {
+  const giveUp = () => reject(new Error("Given up."));
+  if (until.aborted) giveUp();
+  until.addEventListener("abort", giveUp, { once: true });
+  void answer.then(resolve, reject).finally(() => until.removeEventListener("abort", giveUp));
+});
+
+async function within(ms: number, task: Promise<void>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("No answer in time.")), ms); });
+  await Promise.race([task, late]).finally(() => clearTimeout(timer));
 }

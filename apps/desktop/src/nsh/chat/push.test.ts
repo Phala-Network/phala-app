@@ -121,3 +121,28 @@ test("while that is unsure after a start, the page says nothing by itself", asyn
   const again = await setup({ fresh: false, at, lost: true });
   expect([again.push.active(), await again.push.mayTell(), reached(at)]).toEqual([false, true, ["alice"]]);
 });
+
+test("a start that hangs does not hold up who signs out: the address ends at once, and all the rest has one limit", async () => {
+  const { push, at } = await setup();
+  await push.start();
+  // The next start says the address again, and our service does not answer.
+  await setup({ fresh: false, at });
+  const hanging = { keepPush: () => new Promise<void>(() => {}), forgetPush: () => new Promise<void>(() => {}) };
+  const again = createPush({ device: at.device, account: "alice", vault: "alice's", features: () => ({ push: { web: { key: "key" } } }), on: () => true, transport: hanging });
+  await turn();
+  const began = Date.now();
+  const left = again.leave();
+  await turn();
+  expect(at.now.address).toBe(undefined);
+  await left;
+  expect(Date.now() - began).toBeLessThan(4_500);
+  // Nor does a press that hangs at the push service.
+  const stuck = { ...at.device, start: () => new Promise<string>(() => {}) };
+  const pressed = createPush({ device: stuck, account: "alice", vault: "alice's", features: () => ({ push: { web: { key: "key" } } }), on: () => true, transport: hanging });
+  void pressed.start();
+  await turn();
+  at.now.calls.length = 0;
+  void pressed.leave();
+  await turn();
+  expect(at.now.calls).toEqual(["end"]);
+});

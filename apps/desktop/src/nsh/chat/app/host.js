@@ -221,8 +221,11 @@ function createPush() {
   };
   document.addEventListener("visibilitychange", () => void clear().catch(() => {}));
   void clear().catch(() => {});
-  /** One after another, in all tabs: what is ended stays so, also when an earlier start was slow. */
-  const inTurn = (task) => navigator.locks.request("push", task);
+  /** One after another, in all tabs. Ending waits for nobody: what it overtakes finds that it `isOver`. */
+  const inTurn = (task, options = {}) => {
+    let over = false;
+    return navigator.locks.request("push", options, () => task(() => over)).catch((error) => { over = true; throw error; });
+  };
   /** The worker knows the words by its address. */
   const ready = async (words) => {
     await navigator.serviceWorker.register(`./notice.js?${new URLSearchParams({ words })}`);
@@ -233,9 +236,11 @@ function createPush() {
     .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") === key;
   return {
     offered,
-    start: ({ key, words }) => inTurn(async () => {
+    start: ({ key, words }) => inTurn(async (isOver) => {
       await endSubscription(await registered());
-      return (await (await ready(words)).subscribe({ userVisibleOnly: true, applicationServerKey: key })).endpoint;
+      const subscription = await (await ready(words)).subscribe({ userVisibleOnly: true, applicationServerKey: key });
+      if (isOver()) await subscription.unsubscribe();
+      return subscription.endpoint;
     }),
     current: ({ key, words }) => inTurn(async () => {
       const subscription = await (await registered())?.pushManager.getSubscription();
@@ -247,6 +252,6 @@ function createPush() {
       const registration = await registered();
       await endSubscription(registration);
       await registration?.unregister();
-    }),
+    }, { steal: true }),
   };
 }

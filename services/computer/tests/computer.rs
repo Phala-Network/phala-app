@@ -517,6 +517,22 @@ async fn output_and_files_arrive_as_they_are() {
         assert_eq!(owner.read(path).await.0, 422, "{path}");
     }
     assert_eq!(owner.write("new folder", vec![1]).await, 422);
+    // One takes the place of another in one step: without room the old one stays.
+    owner
+        .run(
+            "echo old > kept; chmod 700 kept; ln -s kept link; head -c 1070000000 /dev/zero > full || true",
+        )
+        .await;
+    assert_eq!(owner.write("link", vec![1; 9 << 20]).await, 422);
+    assert_eq!(
+        owner.run("cat kept; rm full; ! ls -A | grep new-").await,
+        "old\n"
+    );
+    assert_eq!(owner.write("link", b"new".into()).await, 204);
+    assert_eq!(
+        owner.run("cat kept; stat -c %a kept; readlink link").await,
+        "new700\nkept\n"
+    );
     for path in ["", "a\0b"] {
         assert_eq!(owner.read(path).await.0, 400);
     }

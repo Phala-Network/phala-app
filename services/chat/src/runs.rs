@@ -85,7 +85,11 @@ pub async fn start(
         return Err(ErrorKind::InvalidRequest.into());
     }
     let workspace = match computer {
-        Some(ComputerIn { chat_id, key, .. }) => Some(Workspace::new(chat_id, chat_key(&key)?)),
+        Some(ComputerIn {
+            chat_id,
+            key,
+            files,
+        }) => Some(Workspace::new(chat_id, chat_key(&key)?, files)),
         None => None,
     };
     if let Some(reasoning) = &request.reasoning {
@@ -227,6 +231,7 @@ pub async fn cancel(app: &App, owner: &Owner, vault: Uuid, id: Uuid) -> Result<R
             lease_seconds: 0.0,
         })
         .await?;
+    writer.delete_run_files(id).await?;
     writer.commit().await?;
     Ok(run)
 }
@@ -262,7 +267,7 @@ pub async fn keep_leases(app: &App) -> Result<()> {
 }
 
 /// A client-made UUIDv7 from the last 24 hours.
-fn check_id(id: Uuid) -> Result<()> {
+pub fn check_id(id: Uuid) -> Result<()> {
     let invalid = || Error::from(ErrorKind::InvalidRequest);
     let made = match (id.get_version_num(), id.get_timestamp()) {
         (7, Some(time)) => Duration::from_secs(time.to_unix().0),

@@ -28,7 +28,7 @@ pub struct Tools {
     second: Option<Tool>,
 }
 
-/// What the model is told of both, if it has both.
+/// What the model is told with the search, if it has both.
 const EITHER: &str = " In one reply you can use either the web search or the computer: the \
     first that you use takes the other away.";
 
@@ -87,10 +87,8 @@ impl Tools {
     pub fn offer(self) -> Vec<Value> {
         let mut offer: Vec<Value> = self.all().flat_map(Tool::offer).collect();
         if self.second.is_some() {
-            for tool in &mut offer {
-                let about = &mut tool["function"]["description"];
-                *about = [about.as_str().unwrap_or_default(), EITHER].concat().into();
-            }
+            let about = &mut offer[0]["function"]["description"];
+            *about = [about.as_str().unwrap_or_default(), EITHER].concat().into();
         }
         offer
     }
@@ -202,7 +200,7 @@ mod tests {
             let about = offer.map(|tool| tool["function"]["description"].to_string());
             about.filter(|about| about.contains(EITHER)).count()
         };
-        assert_eq!((about(tools), about(computer.into())), (5, 0));
+        assert_eq!((about(tools), about(computer.into())), (1, 0));
         assert_eq!(Tools::new(false, None), None);
         assert_eq!(Tools::new(true, None), Some(Tool::Search.into()));
     }

@@ -268,6 +268,10 @@ async function devices(chats: number[]) {
       for (const date of dates) rows.set(date.id, { ...rows.get(date.id)!, ...date, seq: ++seq });
       return [200, { chats: dates }];
     }
+    if (path.startsWith("/v1/runs/")) {
+      asked.push(`${method} ${path} ${toBase64(body!)}`);
+      return [200, {}];
+    }
     const row = rows.get(chat ?? "");
     if (method !== "GET") asked.push(`${method} ${path}`);
     if (method === "GET") {
@@ -844,6 +848,19 @@ test("a computer deleted without a connection waits for the service, also after 
   for (let tries = 0; tries < 100 && !third.state().computer; tries++) await pause();
   expect([await third.removeComputer(), about(third), rows.get(id(50))!.deleted]).toEqual([undefined, [false, undefined], true]);
   third.dispose();
+});
+
+test("a file goes out for its run, and never without the key of the computer", async () => {
+  const { tab, asked } = await devices([]);
+  const storage = tab();
+  const file = { id: id(41), data: utf8("month,amount") };
+  const { signal } = new AbortController();
+  const send = () => storage.sendRunFile!(id(7), id(40), file, signal).catch(({ kind }: ChatError) => kind);
+  expect([await send(), asked]).toEqual(["notFound", []]);
+  await storage.write({ chat: id(40), id: id(40), revision: 1, data: encode({ kind: "computer" }) });
+  asked.length = 0;
+  await send();
+  expect(asked.map((line) => line.split(" ").slice(0, 2))).toEqual([["PUT", `/v1/runs/${id(7)}/files/${id(41)}`]]);
 });
 
 test("without room to note it, a computer is deleted only as long as the page is open, and the app says so", async () => {

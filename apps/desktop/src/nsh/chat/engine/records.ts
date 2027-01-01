@@ -39,14 +39,6 @@ interface News {
   settingsUnreadable?: boolean;
 }
 
-/** A file for the user's computer. */
-export interface Upload {
-  /** That of the attachment. */
-  id: string;
-  name: string;
-  content: () => Bytes;
-}
-
 /** How often to read a chat again that other devices write in at the same time. */
 const ERASE_TRIES = 5;
 
@@ -67,9 +59,6 @@ function messagesByChat(records: readonly ChatRecord[], summaries = false) {
   return chats;
 }
 const imagesOf = ({ parts }: Message) => parts.flatMap((part) => part.type === "image" ? part.id : part.type === "tool" ? part.output?.file?.blob ?? [] : []);
-type ComputerUpload = NonNullable<StoredComputer["uploads"]>[number];
-/** How long a file waits for a step that uses it. */
-const UNUSED = 24 * 60 * 60_000;
 /** What a deletion of a computer that waits is noted as. */
 const COMPUTER: StoredComputer["kind"] = "computer";
 /** What the device needs so that an account's devices end up with one computer: the same choice, whatever the order. */
@@ -88,8 +77,6 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
   /** One, unless two devices each made the first. */
   const computers = new Map<string, StoredComputer>();
   const place = (chat: string, id: string) => `${chat}/${id}`;
-  /** The attachments that were or are being put on a computer since the app opened, by computer. */
-  const uploaded = new Map<string, Promise<void>>();
   const noteStored = (message: Message) => {
     const first = !storedMessages.has(message.id);
     storedMessages.set(message.id, message);
@@ -485,7 +472,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       const news: News = { added: [], projects: [], gone: [] };
       for (const { chat, head } of changes) {
         if (!head) {
-          if (computers.delete(chat)) uploaded.clear();
+          computers.delete(chat);
           if (heads.delete(chat) || projects.delete(chat)) news.gone.push(chat);
           continue;
         }
@@ -812,55 +799,23 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
     computer(): SavedComputer | undefined {
       const all = [...computers.values()];
       const files = firstComputer(computers)?.[1].files;
-      const attached = all.some(({ uploads }) => uploads?.length);
-      if (!files && !attached && !all.some(({ pending }) => pending?.length)) return undefined;
-      return { files: files && { size: files.size, savedAt: files.savedAt }, attached };
+      if (!files && !all.some(({ pending }) => pending?.length)) return undefined;
+      return { files: files && { size: files.size, savedAt: files.savedAt } };
     },
 
-    /**
-     * The user's computer, made if there is none, with these files for its next step. Those it was given before are not
-     * sent again, by any device. Others that no step has used for a day go: most questions about a file need no computer.
-     */
-    async prepareComputer(files: readonly Upload[]): Promise<string> {
-      const change = async (id: string, next: (stored: StoredComputer) => StoredComputer) =>
-        void computers.set(id, await put(id, id, next(computers.get(id) ?? { kind: "computer" }), encode, next));
-      const id = await inTurn(async () => {
-        const id = firstComputer(computers)?.[0] ?? newId();
-        if (!computers.has(id)) await change(id, (stored) => stored);
-        const wanted = new Set(files.map((file) => file.id));
-        const unused = (upload: ComputerUpload) => upload.at !== undefined && upload.at < Date.now() - UNUSED && !wanted.has(upload.file ?? "");
-        const old = computers.get(id)!.uploads?.filter(unused) ?? [];
-        if (old.length) {
-          await change(id, (stored) => ({ ...stored, uploads: stored.uploads?.filter((upload) => !old.some(({ blob }) => blob === upload.blob)) }));
-          for (const { blob, file } of old) {
-            uploaded.delete(place(id, file ?? ""));
-            // What stays behind only takes room.
-            await storage.removeBlob(id, blob).catch(() => {});
-          }
-        }
-        return id;
-      });
-      const upload = async ({ id: file, name, content }: Upload) => {
-        if (computers.get(id)?.uploads?.some((there) => there.file === file)) return;
-        const blob = newId();
-        if (!storage.writeFile) throw new Error("This storage takes no files.");
-        // Not in turn: a large file on a slow line would hold up every other chat.
-        await storage.writeFile(id, blob, content());
-        await inTurn(async () => {
-          if (!computers.has(id)) throw new ChatError("notFound", "The computer was deleted.");
-          await change(id, (stored) => ({ ...stored, uploads: [...stored.uploads ?? [], { blob, name, file, at: Date.now() }] }));
-        });
-      };
-      for (const file of files) {
-        const key = place(id, file.id);
-        let done = uploaded.get(key);
-        if (!done) {
-          uploaded.set(key, done = upload(file));
-          done.catch(() => uploaded.delete(key));
-        }
-        await done;
-      }
+    /** Where the files of the user's computer are stored. */
+    computerPlace: (): Promise<string> => inTurn(async () => {
+      const id = firstComputer(computers)?.[0] ?? newId();
+      if (!computers.has(id)) computers.set(id, await put(id, id, { kind: "computer" }, encode, (stored) => stored));
       return id;
+    }),
+    sendRunFile: storage.sendRunFile,
+
+    /** Asks the service for the settings as they are now. Rejects when that is not possible, or this version cannot read them. */
+    async hearSettings() {
+      const record = await storage.record(account, account);
+      if (record && record.revision > (revisions.get(place(account, account)) ?? 0)) takeSettings(record);
+      onSettings(settingsNew());
     },
 
     /** Deletes the computer with all its files. Tells how that waits, unless the service has done it. */
@@ -872,7 +827,6 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
             if (!await storage.removing?.(COMPUTER)) throw error;
           });
           computers.delete(id);
-          uploaded.clear();
         }
       });
       return storage.removing?.(COMPUTER, true);

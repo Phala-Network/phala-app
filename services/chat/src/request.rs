@@ -16,7 +16,7 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::gateway::{Reasoning, ReplyRequest};
 use crate::registry::Registry;
 use crate::reply::ENTRY;
-use crate::store::{RECORD_LIMIT, RunKind};
+use crate::store::{RECORD_LIMIT, RUN_FILES, RunKind};
 use crate::title;
 use crate::tools::{Tool, Tools};
 
@@ -55,9 +55,16 @@ struct RunStart<'a> {
 pub struct ComputerIn {
     pub chat_id: Uuid,
     pub key: SecretText,
-    /// The client knows the step `edit_file`.
-    #[serde(default)]
-    pub edits: bool,
+    /// What the message brought, as the client stored it for this run. Absent from an
+    /// older client, which does not know the step that edits a file either.
+    pub files: Option<Vec<RunFile>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunFile {
+    pub id: Uuid,
+    pub name: String,
 }
 
 #[derive(Deserialize)]
@@ -122,6 +129,16 @@ pub struct RecordIn {
     pub ciphertext: Vec<u8>,
 }
 
+impl RunFile {
+    /// A name is one step of a path, and nothing else.
+    fn is_valid(&self) -> bool {
+        let Self { name, .. } = self;
+        (1..=255).contains(&name.len())
+            && ![".", ".."].contains(&name.as_str())
+            && !name.contains(|char: char| char == '/' || char.is_control())
+    }
+}
+
 impl RunStart<'_> {
     /// A compaction is always a record of its own, from a copy of the chat whose age
     /// is known.
@@ -183,7 +200,13 @@ pub fn prepare(
     let computer = match (&start.computer, &start.store) {
         (None, _) => None,
         (Some(computer), Some(store)) if computer.chat_id != store.chat_id => {
-            let edits = computer.edits;
+            let files = computer.files.as_deref();
+            if !files.unwrap_or_default().iter().all(RunFile::is_valid)
+                || files.is_some_and(|files| files.len() > RUN_FILES)
+            {
+                return Err(ErrorKind::InvalidRequest.into());
+            }
+            let edits = files.is_some();
             Some(Tool::Computer { edits })
         }
         // Never for a temporary chat.

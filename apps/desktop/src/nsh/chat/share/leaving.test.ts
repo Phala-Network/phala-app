@@ -53,7 +53,7 @@ test("who deletes a chat without a connection is told that its link goes on unti
 });
 
 test("who deletes something for good is told of files on the computer only where it may have some from there", () => {
-  const store = (on: boolean, computer?: object) => ({ features: () => on ? { computer: { maxFileBytes: 1 } } : {}, computer: () => computer }) as unknown as ChatStore;
+  const store = (on: boolean, computer?: object) => ({ features: () => on ? { workspace: { maxFileBytes: 1, maxFiles: 1 } } : {}, computer: () => computer }) as unknown as ChatStore;
   const asked = { role: "user", parts: [{ type: "file" }] } as unknown as Message;
   const step = { role: "assistant", parts: [{ type: "tool" }] } as unknown as Message;
   const chat = (messages: readonly Message[], more?: Partial<Conversation>) => [{ messages, ...more } as Conversation];
@@ -62,7 +62,7 @@ test("who deletes something for good is told of files on the computer only where
   // Not where the service has none, or this person none.
   expect([says(store(true, {}), used), says(store(false, {}), used), says(store(true), used)]).toEqual([true, false, false]);
   const there = store(true, {});
-  expect([says(there, chat([asked])), says(there, chat([step])), says(there, used, [step])]).toEqual([true, false, false]);
+  expect([says(there, chat([asked])), says(there, chat([step])), says(there, used, [step])]).toEqual([false, false, false]);
   // Its messages were not read yet, so there may be some.
   expect(says(there, chat([], { body: "absent" }))).toBe(true);
 });

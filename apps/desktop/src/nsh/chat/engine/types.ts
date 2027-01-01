@@ -82,6 +82,8 @@ export interface StepOutput {
   killed?: string;
   /** All that the command wrote, in bytes, if `text` has less. */
   length?: number;
+  /** In how many places a file was changed. */
+  places?: number;
   file?: GivenFile;
 }
 
@@ -390,8 +392,6 @@ export type RemovalWaits = "kept" | "page";
 export interface SavedComputer {
   /** Bytes of the last save, and when that was. Absent before the first. */
   files?: { size: number; savedAt: number };
-  /** There are files that the user attached and no save has yet. */
-  attached: boolean;
 }
 
 export interface ChatState {
@@ -413,6 +413,8 @@ export interface ChatState {
     state: "loading" | "ready" | "failed";
     /** Saved chats that this version cannot read. They are left as they are. */
     unreadable: number;
+    /** The service has confirmed the settings since somebody looks here. Without it another device may have changed them. */
+    settingsHeard?: true;
     /** So are the settings, and what is shown of them is not what is stored. */
     settingsUnreadable?: boolean;
     /** The list is the one this device had, and the service was not heard yet: a chat that is not in it may be there. */
@@ -461,10 +463,8 @@ export interface Turn {
   wish?: string;
   /** The model may search the web. */
   search?: boolean;
-  /** The model may use the user's computer, whose files are stored in the place of this chat. */
-  computer?: string;
-  /** It may also change a part of a file there. */
-  edits?: boolean;
+  /** The model may use the user's computer. `chat`: where its files are stored. `files`: what the message brings, which waits at the service for this run. */
+  computer?: { chat: string; files: readonly { id: string; name: string }[] };
   /** One of the model's `thinking.levels`. Absent, the model does as usual. */
   thinking?: string;
   /** Also give the conversation a short title. */
@@ -532,8 +532,8 @@ export interface Transcript {
 export interface Features {
   /** `provider`: who gets the queries, by the name to show. */
   search?: { provider: string; perDay: number };
-  /** A computer that the user's models may use. `maxFileBytes`: of a file for it. An older service does not take a step that edits a file, or a web search in the same run. */
-  computer?: { maxFileBytes: number; edits?: boolean; withSearch?: boolean };
+  /** A computer that the user's models may use. `maxFileBytes`, `maxFiles`: what a message may bring for it. */
+  workspace?: { maxFileBytes: number; maxFiles: number };
   transcription?: { model: string; maxBytes: number; maxSeconds: number };
   /** Copies of chats for whoever has their link. `page`: the origin that shows them. */
   shares?: { page: string; maxBytes: number; maxDays: number };

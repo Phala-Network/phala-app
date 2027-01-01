@@ -11,6 +11,7 @@
 mod chats;
 mod computers;
 mod deletion;
+mod run_files;
 mod runs;
 mod shares;
 mod vaults;
@@ -25,6 +26,7 @@ use uuid::Uuid;
 pub use chats::*;
 pub use computers::*;
 pub use deletion::*;
+pub use run_files::*;
 pub use runs::*;
 pub use shares::*;
 pub use vaults::*;

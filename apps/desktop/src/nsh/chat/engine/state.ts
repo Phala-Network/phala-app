@@ -14,6 +14,10 @@ export type NewChat = Pick<Conversation, "temporary" | "project">;
 
 export type Chats = ReturnType<typeof createState>;
 
+/** Whether models may use the computer. Off unless it is known that the user did not turn it off, here or elsewhere. */
+export const allowsComputer = ({ history, settings }: Pick<ChatState, "history" | "settings">) =>
+  history.state === "ready" && Boolean(history.settingsHeard) && !history.settingsUnreadable && settings.computer !== false;
+
 export function createState(options: StateOptions) {
   const { now, newId } = options;
   const empty = (kind: NewChat = {}): Conversation => ({

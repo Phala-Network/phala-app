@@ -2,6 +2,7 @@ import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked
 import { createDictations, type Speech } from "./dictation";
 import { createChatEngine, type ChatEngine } from "./engine/engine";
 import type { ChatStorage, KeyValues } from "./engine/storage";
+import { allowsComputer } from "./engine/state";
 import { activePath } from "./engine/tree";
 import type { PhoneUser } from "./AppLock";
 import { originalOf, type ShrinkPicture, type TakePhoto } from "./attachments";
@@ -105,7 +106,7 @@ export function createChatStore(options: ChatStoreOptions) {
     contextLength: (model) => untracked(() => models().find(({ id }) => id === model)?.contextLength),
     onChange: (state) => publish(state),
     searches: (model) => untracked(() => searches(model)),
-    computerFor: (model) => untracked(() => takesTools(model) ? features()?.computer : undefined),
+    computerFor: (model) => untracked(() => takesTools(model) ? features()?.workspace : undefined),
     originalOf,
     nameOf: (model) => untracked(() => models().find(({ id }) => id === model)?.name),
     thinking: (model, chat) => untracked(() => thinking.wanted(chat, model)),
@@ -219,7 +220,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const takesTools = (id: string) => Boolean(models().find((listed) => listed.id === id)?.takesTools);
   const searches = (id: string) => Boolean(features()?.search) && takesTools(id);
   /** Whether the model of the open chat can use the user's computer there. */
-  const canCompute = () => Boolean(features()?.computer) && state().settings.computer !== false && !selected().temporary && takesTools(model());
+  const canCompute = () => Boolean(features()?.workspace) && allowsComputer(state()) && !selected().temporary && takesTools(model());
 
   const thinking = createThinking({ models, offered: () => features() && Boolean(features()!.reasoning), ask: askFeatures, device: options.device });
 

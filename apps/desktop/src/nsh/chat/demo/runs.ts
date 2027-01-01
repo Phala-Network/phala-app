@@ -93,7 +93,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
   const saveComputer = async (computer: string, { id, store }: Turn, savedAt: number) => {
     await chats.writeFile?.(store!.chat, given(id, "report.csv"), utf8("total\n3560.75\n"));
     const record = await chats.record(computer, computer);
-    if (record) await write({ ...record, revision: record.revision + 1, data: encode({ ...decode<StoredComputer>(record.data), uploads: [], files: { size: 48_200, savedAt } }) });
+    if (record) await write({ ...record, revision: record.revision + 1, data: encode({ ...decode<StoredComputer>(record.data), files: { size: 48_200, savedAt } }) });
   };
 
   return {
@@ -118,7 +118,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
     listModels: async () => [...options.models()],
 
-    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100 }, ...(options.computer !== false && { computer: { maxFileBytes: 10 * 1024 * 1024, edits: true, withSearch: true } }), transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {} }),
+    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100 }, ...(options.computer !== false && { workspace: { maxFileBytes: 10 * 1024 * 1024, maxFiles: 10 } }), transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {} }),
 
     async transcribe({ data }, signal) {
       if (state() === "offline") throw new ChatError("network", "You are offline.");
@@ -138,7 +138,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
       if (state() === "modelGone") throw new ChatError("modelUnavailable", "This model is not available. Choose another model.");
       const startedAt = Date.now();
       await storeStart({ ...chats, write }, turn, startedAt);
-      if (usesComputer(turn)) await saveComputer(turn.computer!, turn, startedAt);
+      if (usesComputer(turn)) await saveComputer(turn.computer!.chat, turn, startedAt);
       await place(turn.id).setItem(RUN + turn.id, JSON.stringify(record(turn, state(), startedAt)));
       return { startedAt, created: true };
     },
@@ -203,7 +203,7 @@ function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
     startedAt, pace: PACE, truncated, verified: state !== "unverified",
     usage: { inputTokens: 400, outputTokens: 200 },
     title: turn.title ? sample.title : undefined,
-    search: turn.search && !turn.resume ? searchSample.search : undefined,
+    search: turn.search && !turn.resume && !computer ? searchSample.search : undefined,
     computer,
     reasoning: turn.resume ? "" : thoughts(sample.reasoning ?? "", turn.thinking),
     text: sample.text.slice(turn.resume ? textOf(turn.messages.at(-1)!).length : 0, truncated ? Math.min(420, sample.text.length - 40) : undefined),

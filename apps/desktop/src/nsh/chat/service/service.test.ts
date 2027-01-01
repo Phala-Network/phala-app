@@ -221,3 +221,29 @@ test("a message goes out without its level of thinking when an instance does not
   expect(await start("max", refused("reasoningUnsupported"))).toEqual({ result: "reasoningUnsupported", asked: [{ effort: "max" }] });
   expect(await start(undefined, refused("invalidRequest"))).toEqual({ result: "invalidRequest", asked: [undefined] });
 });
+
+test("a message goes out without the computer where an older instance takes it over, and the search stays", async () => {
+  const refused = (kind: string): SealedReply => ({ status: 400, body: new Response(JSON.stringify({ error: { kind, message: kind } })).body! });
+  const begun = (): SealedReply => ({ status: 201, body: new Response(JSON.stringify({ instance, started_at: 5 })).body! });
+  const start = async (...answers: SealedReply[]) => {
+    const asked: unknown[] = [];
+    const vault = inVault(answering(...answers).service, Promise.resolve("secret"), () => {});
+    const transport = serviceTransport({
+      service: { leaveDraining: async () => true } as unknown as Service, chats: { keyOf: async () => new Uint8Array(1) } as unknown as VaultChats, platform: {} as ServicePlatform,
+      inVault: { ...vault, open: (ask) => {
+        const { computer, reasoning, search } = ask.body as { computer?: { files: unknown }; reasoning?: unknown; search?: boolean };
+        asked.push([ask.path, computer?.files, Boolean(reasoning), search]);
+        return vault.open({ ...ask, instance });
+      } } as VaultService,
+    });
+    const computer = { chat: "c", files: [{ id: "f", name: "a.csv" }] };
+    await transport.start({ id: "run", model: "m", messages: [], thinking: "max", search: true, computer }, new AbortController().signal);
+    return asked;
+  };
+  const [path, files] = ["/v1/runs/run", [{ id: "f", name: "a.csv" }]];
+  expect(await start(begun())).toEqual([[path, files, true, true]]);
+  // The new instance drains, and the older one knows neither the files nor the level of thinking.
+  expect(await start(refused("service"), refused("invalidRequest"), refused("invalidRequest"), begun())).toEqual([
+    [path, files, true, true], [path, files, true, true], [path, undefined, true, true], [path, undefined, false, true],
+  ]);
+});

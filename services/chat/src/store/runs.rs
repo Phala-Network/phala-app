@@ -297,6 +297,9 @@ impl Writer {
         .execute(&mut *self.tx)
         .await?;
         if updated.rows_affected() == 1 {
+            if state != RunState::Running {
+                self.delete_run_files(id).await?;
+            }
             return Ok(Ok(()));
         }
         let state: Option<RunState> =

@@ -269,7 +269,7 @@ export function ChatSettings(props: ChatSettingsProps) {
           <SettingRow title={t("bin.title")} description={store.bin().length ? countText("bin.count", store.bin().length) : none("bin.none")}>
             <If when={store.bin().length}><Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("bin.title") })} {...opens("bin")} /></If>
           </SettingRow>
-          <If when={store.features().computer}><ComputerSwitch store={store} /><ComputerSetting store={store} /></If>
+          <If when={store.features().workspace}><ComputerSwitch store={store} /><ComputerSetting store={store} /></If>
           <SettingRow title={t("settings.deleteAll")} description={t("settings.deleteAllAbout")} last>
             <Button variant="danger" label={t("common.delete")} disabled={empty() && !store.history().unreadable} onPress={() => void binAll(store)} />
           </SettingRow>

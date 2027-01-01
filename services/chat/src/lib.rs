@@ -302,6 +302,7 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
     listener.listen(store::CHANGED).await?;
     tokio::spawn(pass_on_changes(app.clone(), listener));
     tokio::spawn(keep_leases(app.clone()));
+    tokio::spawn(each_minute(app.clone()));
     tokio::spawn(hourly(app.clone(), releases));
     let router = ohttp::router(key, proof, config.instances, app.clone(), config.origins);
     Ok(Instance { app, router })
@@ -346,6 +347,16 @@ async fn keep_leases(app: App) {
         tick.tick().await;
         // A failure is logged where it happens, and the next turn tries again.
         let _ = runs::keep_leases(&app).await;
+    }
+}
+
+async fn each_minute(app: App) {
+    let mut tick = interval(Duration::from_secs(60));
+    tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        // A failure is logged where it happens, and the next turn tries again.
+        let _ = store::purge_run_files(&app.database.requests).await;
     }
 }
 

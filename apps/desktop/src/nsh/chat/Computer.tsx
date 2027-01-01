@@ -7,7 +7,7 @@ import { notify } from "../ui/Notifications";
 import { formatBytes } from "./attachments";
 import { uploadNames } from "./engine/asking";
 import type { AssistantMessage, GivenFile, ToolPart } from "./engine/types";
-import { sentences, t, type TextKey } from "./i18n";
+import { countText, sentences, t, type TextKey } from "./i18n";
 import { savedName } from "./save-file";
 import { SettingRow } from "./SettingRow";
 import type { ChatStore } from "./store";
@@ -17,7 +17,7 @@ const timeFormat = inLanguage((language) => new Intl.DateTimeFormat(language, { 
 
 /** The reply under which this device says what the computer is: the first one with a step that is seen here. `null`: none yet. */
 const told = signal<string | null | undefined>(undefined);
-void Storage.getItem(TOLD).then(told.set, () => {});
+void Storage.getItem(TOLD).then(told.set, () => told.set(null));
 
 /** After these the model could not go on with the computer. */
 const ENDS = ["busy", "noneFree", "files", "deleted", "lost", "unavailable"] as const;
@@ -47,6 +47,7 @@ function noteOf({ error, output, shortened }: ToolPart): string {
     error === "tooLarge" ? t("computer.tooLarge") : error === "storageFull" ? t("computer.storageFull") : error === "limit" ? t("computer.limit") : undefined,
     limit && t(`computer.killed.${limit}`),
     Boolean(output?.exit) && t("computer.exit", { code: String(output!.exit) }),
+    output?.places !== undefined && countText("computer.places", output.places),
     (shortened || output?.length !== undefined) && t("computer.beginning"),
   );
 }
@@ -140,9 +141,12 @@ export function filesNote(message: AssistantMessage): string | undefined {
 
 const hasStep = ({ parts }: AssistantMessage) => parts.some(({ type }) => type === "tool");
 
-/** Under a reply: while the computer is at work, that it is, with a way to stop it, and under the first one with a step what it is. */
+/** Under a reply: while a step is under way, that it is, with a way to stop it, and under the first one with a step what it is. */
 export function ComputerUse(props: { message: AssistantMessage; working: boolean; onStop?: () => void }) {
-  const inUse = () => props.working && props.message.parts.findLast(({ type }) => type !== "reasoning")?.type === "tool";
+  const inUse = () => {
+    const last = props.message.parts.at(-1);
+    return props.working && last?.type === "tool" && last.state === "input-available";
+  };
   effect(() => {
     const { message } = props;
     if (told() !== null || !hasStep(message)) return;
@@ -157,7 +161,7 @@ export function ComputerUse(props: { message: AssistantMessage; working: boolean
           <If when={props.onStop}>{(stop) => <Button size="xs" label={t("composer.stop")} icon={icons.stop} onPress={() => stop()()} />}</If>
         </View>
       </If>
-      <If when={told() === props.message.id && hasStep(props.message)}><Text class="text-xs leading-4 text-muted-foreground">{t("computer.about")}</Text></If>
+      <If when={told() === props.message.id && hasStep(props.message)}><Text role="status" class="text-xs leading-4 text-muted-foreground">{t("computer.about")}</Text></If>
     </>
   );
 }
@@ -181,8 +185,8 @@ export function ComputerSetting(props: { store: ChatStore }) {
     if (waits) return t(waits === "page" ? "computer.waitsHere" : "computer.waits");
     const stored = store.computer();
     if (!stored) return t("computer.none");
-    const { files, attached } = stored;
-    return files ? t("computer.saved", { size: formatBytes(files.size), time: timeFormat().format(files.savedAt) }) : t(attached ? "computer.attached" : "computer.part");
+    const { files } = stored;
+    return files ? t("computer.saved", { size: formatBytes(files.size), time: timeFormat().format(files.savedAt) }) : t("computer.part");
   };
   const remove = async () => {
     if (!await confirmed({ title: t("computer.deleteTitle"), description: t("computer.deleteAbout"), note: t("delete.how"), confirm: t("common.delete"), cancel: t("common.cancel") })) return;

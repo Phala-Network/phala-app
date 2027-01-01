@@ -43,7 +43,7 @@ use crate::search::PROVIDER;
 use crate::shares::{self, SHARE_LIMIT};
 use crate::store::{
     self, BLOB_LIMIT, Changes, ChangesFilter, Chat, DeleteDate, Erasure, KeyWrap, NewShare,
-    NewVault, RECORD_LIMIT, Run, Vault, Writer,
+    NewVault, RECORD_LIMIT, RUN_FILES, Run, Vault, Writer,
 };
 use crate::transcription::{self, Form, RECORDING_LIMIT, RECORDING_SECONDS, Transcript};
 use crate::workspace::FILE_LIMIT;
@@ -110,6 +110,10 @@ pub fn router(app: App) -> Router {
             put(start_run)
                 .layer(DefaultBodyLimit::max(REQUEST_LIMIT))
                 .get(run),
+        )
+        .route(
+            "/v1/runs/{run}/files/{file}",
+            put(write_run_file).layer(DefaultBodyLimit::max(BLOB_LIMIT + OVERHEAD)),
         )
         .route("/v1/runs/{run}/events", get(follow_run))
         .route("/v1/runs/{run}/cancel", post(cancel_run))
@@ -433,8 +437,7 @@ async fn features(State(app): State<App>, _member: Member) -> Json<Value> {
         features["search"] = json!({ "provider": PROVIDER, "perDay": search.per_day() });
     }
     if app.computers.is_some() {
-        features["computer"] =
-            json!({ "maxFileBytes": FILE_LIMIT, "edits": true, "withSearch": true });
+        features["workspace"] = json!({ "maxFileBytes": FILE_LIMIT, "maxFiles": RUN_FILES });
     }
     if let Some(model) = &app.transcription_model {
         features["transcription"] = json!({
@@ -868,6 +871,20 @@ async fn run(
         .await?
         .ok_or(ErrorKind::NotFound)?;
     Ok(Json(run))
+}
+
+/// Stores what a message brings for the computer, before its run starts.
+async fn write_run_file(
+    State(app): State<App>,
+    member: Member,
+    Params((run, file)): Params<(Uuid, Uuid)>,
+    Content(body): Content,
+) -> Result<StatusCode> {
+    runs::check_id(run)?;
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    writer.write_run_file(run, file, &body).await?;
+    writer.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn cancel_run(

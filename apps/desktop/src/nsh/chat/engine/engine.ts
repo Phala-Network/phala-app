@@ -87,7 +87,8 @@ export function createChatEngine(options: EngineOptions) {
     transport, chats, records, proof, stopKey, now, answered, retryDelay, resting: () => resting,
     device: options.device, onReply: options.onReply, awaited: options.awaited, schedule: options.schedule,
     filesFor: (conversation) => asking.filesFor(conversation),
-    prepareComputer: (conversation, before) => asking.prepareComputer(conversation, before),
+    prepareComputer: (...question) => asking.prepareComputer(...question),
+    computerNow: (id, model) => asking.computerNow(id, model),
     remember: (id, replyId) => asking.remember(id, replyId),
     goOn: (id, compaction) => asking.goOn(id, compaction),
     makeRoom: (id, reply) => asking.makeRoom(id, reply),
@@ -105,7 +106,21 @@ export function createChatEngine(options: EngineOptions) {
     if (computerWaits !== state().computerWaits) publish({ ...state(), computerWaits });
   };
 
+  /** Counts up with each question, so that only the answer to the last one counts. */
+  let hearing = 0;
+  const doubtSettings = () => {
+    hearing++;
+    if (state().history.settingsHeard) publish({ ...state(), history: { ...state().history, settingsHeard: undefined } });
+  };
+  const hearSettings = async () => {
+    const asked = ++hearing;
+    await records.hearSettings().then(() => {
+      if (asked === hearing) publish({ ...state(), history: { ...state().history, settingsHeard: true } });
+    }, () => {});
+  };
+
   const load = async () => {
+    doubtSettings();
     publish({ ...state(), history: { ...state().history, state: "loading", unreadable: 0 } });
     // First, so that none of these runs is followed.
     const stops = await options.device.keys().catch(() => []);
@@ -121,6 +136,7 @@ export function createChatEngine(options: EngineOptions) {
       await lookAtComputer();
       renewDates();
       records.saveNoted();
+      if (!storage.changes && !resting) void hearSettings();
       void watch();
       await Promise.all(unfinished.map((id) => read(id).then(() => catchUp(id))));
     } catch {
@@ -149,6 +165,7 @@ export function createChatEngine(options: EngineOptions) {
       }
       try {
         if (!open()) throw new ChatError("network", "There is no channel.");
+        if (!state().history.settingsHeard) void hearSettings();
         const { changes, heard } = await storage.changes();
         attempts = 0;
         records.saveNoted();
@@ -161,6 +178,7 @@ export function createChatEngine(options: EngineOptions) {
         if (!renewed) renewDates();
         renewed = true;
       } catch {
+        doubtSettings();
         if (state().channel.state !== "verifying") listed(true);
         await new Promise((resolve) => setTimeout(resolve, retryDelay(attempts++)));
       }
@@ -328,7 +346,9 @@ export function createChatEngine(options: EngineOptions) {
     rest(value: boolean) {
       if (resting === value) return;
       resting = value;
-      if (value) return;
+      // What another device changes meanwhile may not arrive here.
+      if (value) return doubtSettings();
+      if (state().history.state === "ready") void hearSettings();
       wake();
       goOn();
     },

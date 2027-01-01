@@ -2067,16 +2067,22 @@ test("a question for the computer shows each step, what is used and how to stop 
   await page.getByRole("button", { name: "Changed report.py", exact: true }).click();
   await expect(page.getByText("uploads/sales-2026.csv", { exact: true })).toBeVisible();
   await expect(page.getByText("Before", { exact: true })).toBeVisible();
+  await expect(page.getByText("Changed in 1 place.", { exact: true })).toBeVisible();
   await expect(page.getByText("This is a sample reply. No computer was used", { exact: false })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText("Using the computer", { exact: true })).toHaveCount(0);
 
   // The second reply with a step does not say it again. This one is stopped beside the steps.
   await page.keyboard.press("Control+Shift+O");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByText("Search the web", { exact: true }).click();
+  await page.getByRole("button", { name: "Turn on", exact: true }).click();
   await page.getByRole("button", { name: "Chart from numbers", exact: true }).click();
   await message.press("Enter");
   const inUse = page.getByText("Using the computer", { exact: true });
   await expect(inUse).toBeVisible();
   await expect(about).toHaveCount(0);
+  // A reply has the one or the other.
+  await expect(page.getByText("example of a short search query", { exact: false })).toHaveCount(0);
   await page.getByTestId("transcript").getByRole("button", { name: "Stop the reply", exact: true }).click();
   await expect(inUse).toHaveCount(0);
   await expect(page.getByTestId("transcript").getByText("You stopped this reply.", { exact: true })).toBeVisible();

@@ -2,14 +2,14 @@
 import { isUsable, nextToCover, shortened } from "./compaction";
 import { uuidv7 } from "./ids";
 import { askMemory, memoryText, ownWords, withAnswer } from "./memory";
-import type { Records, Upload } from "./records";
+import type { Records } from "./records";
 import { beginRun } from "./reply";
 import type { Start } from "./runs";
-import type { Chats } from "./state";
+import { allowsComputer, type Chats } from "./state";
 import { mergeItems } from "./stored";
 import { activePath, append, attachmentsOf, textOf, versionsOf } from "./tree";
-import { type Bytes, fromBase64, utf8 } from "../service/bytes";
-import { type AssistantMessage, type Attachment, ChatError, type ChatErrorKind, type ChatSettings, type ChatTransport, type Conversation, type Features, type FilePart, type Memory, type Message, type Turn } from "./types";
+import { type Bytes, utf8 } from "../service/bytes";
+import type { AssistantMessage, ChatSettings, ChatTransport, Conversation, Features, FilePart, Memory, Turn } from "./types";
 
 export interface AskingOptions {
   transport: ChatTransport;
@@ -18,7 +18,7 @@ export interface AskingOptions {
   /** Whether this model can search the web now. Without it none can. */
   searches?: (model: string) => boolean;
   /** The user's computer, as far as the service lets this model use it. */
-  computerFor?: (model: string) => Features["computer"];
+  computerFor?: (model: string) => Features["workspace"];
   /** A document as the user attached it, if it is still at hand. */
   originalOf?: (attachment: string) => Bytes | undefined;
   /** How long the user wants this model to think in this chat, empty for as usual. Without it, or without an answer, that cannot be chosen. */
@@ -52,16 +52,8 @@ export function uploadNames(names: readonly string[]): string[] {
   });
 }
 
-/** What the user attached since a model last used the computer: one with saved files has everything from before. */
-function newAttachments(messages: readonly Message[], saved: boolean): Attachment[] {
-  const last = !saved ? -1 : messages.findLastIndex((message) => message.role === "assistant" && message.parts.some(({ type }) => type === "tool"));
-  return messages.slice(last + 1).flatMap((message) => message.role === "user" ? attachmentsOf(message) : []);
-}
-
 /** After this a question goes without the computer. */
-const SETTINGS_WAIT = 10_000;
-/** Why a file does not get to the computer, now or later. */
-const WITHOUT: ReadonlySet<ChatErrorKind> = new Set(["storageFull", "tooLarge", "notFound"]);
+const FILES_TIME = 60_000;
 
 /** A reply to write again: the messages down to it, and what should be different. */
 type Again = Required<Pick<Turn, "messages" | "wish">>;
@@ -87,32 +79,39 @@ export function createAsking(options: AskingOptions) {
       return { ...file, type: "file" as const, text: await text };
     })) : undefined;
   };
-  /** Whether the user lets models use the computer. Right after the start that is not known yet, here or on a new device. */
-  const allowsComputer = async () => {
-    const asked = () => state().history.state === "loading" || state().history.behind;
-    for (const end = Date.now() + SETTINGS_WAIT; asked() && Date.now() < end && !lifetime.signal.aborted;) await new Promise((resolve) => setTimeout(resolve, 50));
-    const { history, settings } = state();
-    return history.state === "ready" && !history.behind && !history.settingsUnreadable && settings.computer !== false;
-  };
-  /** The computer gets files as they were. Of a document that is not at hand any more, it gets the text. */
-  const prepareComputer = async (conversation: Conversation | undefined, before: AssistantMessage) => {
-    if (!await allowsComputer()) return undefined;
-    const path = conversation ? activePath(conversation) : [];
-    const files = newAttachments(path.slice(0, path.findIndex(({ id }) => id === before.id)), Boolean(records.computer()?.files)).map((part): Upload => {
-      if (part.type === "image") return { id: part.id, name: part.name, content: () => fromBase64(part.dataUrl.slice(part.dataUrl.indexOf(",") + 1)) };
+  /** What this model may use of the computer in this chat now. */
+  const computerNow = (id: string, model: string) => find(id)?.temporary !== true && allowsComputer(state()) ? options.computerFor?.(model) : undefined;
+  /**
+   * Sends the documents of the question to the service, for this run alone, as they were attached. Of one that is not
+   * at hand any more it gets the text. Whatever goes wrong, the question goes without the computer.
+   */
+  const prepareComputer = async (id: string, { parentId, model }: AssistantMessage, run: string, signal: AbortSignal): Promise<Turn["computer"]> => {
+    const offered = computerNow(id, model);
+    const question = find(id)?.messages.find((message) => message.id === parentId);
+    if (!offered || !question) return undefined;
+    const files = attachmentsOf(question).flatMap((part) => {
+      if (part.type !== "file") return [];
       const original = options.originalOf?.(part.id);
-      const whole = original ?? utf8(part.text);
-      return { id: part.id, name: original || whole.length === part.size ? part.name : `${part.name}.txt`, content: () => whole };
-    });
+      const data = original ?? utf8(part.text);
+      return [{ id: part.id, name: original || data.length === part.size ? part.name : `${part.name}.txt`, data }];
+    }).filter(({ data }) => data.length <= offered.maxFileBytes).slice(0, offered.maxFiles);
     const names = uploadNames(files.map(({ name }) => name));
+    const late = new AbortController();
+    const timer = setTimeout(() => late.abort(), FILES_TIME);
+    const abandon = () => late.abort();
+    signal.addEventListener("abort", abandon);
     try {
-      return await records.prepareComputer(files.map((file, index) => ({ ...file, name: names[index]! })));
-    } catch (error) {
-      // It is on for everybody: what it has no room for, or that it was deleted just now, keeps no question from its answer.
-      if (error instanceof ChatError && WITHOUT.has(error.kind)) return undefined;
-      throw error;
+      const chat = await answered(records.computerPlace());
+      for (const file of files) {
+        if (late.signal.aborted || !computerNow(id, model) || !records.sendRunFile) return undefined;
+        await records.sendRunFile(run, chat, file, late.signal);
+      }
+      return { chat, files: files.map((file, index) => ({ id: file.id, name: names[index]! })) };
+    } catch {
+      return undefined;
     } finally {
-      publish({ ...state(), computer: records.computer() });
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abandon);
     }
   };
   const instructionsFor = (conversation: Conversation) =>
@@ -164,14 +163,10 @@ export function createAsking(options: AskingOptions) {
     const path = activePath(conversation);
     const { temporary } = conversation;
     const { messages, compaction } = shortened(conversation, resume ? path : again?.messages ?? path.slice(0, -1));
-    const searches = Boolean(conversation.search && options.searches?.(before.model));
-    const offered = temporary ? undefined : options.computerFor?.(before.model);
-    // The user turned the search on for this chat.
-    const computer = offered && (!searches || offered.withSearch) ? offered : undefined;
-    void follow(id, before.id, { before, computer: Boolean(computer), turn: {
+    void follow(id, before.id, { before, turn: {
       id: begun.run.id, model: before.model, resume, instructions: instructionsFor(conversation),
       messages, summary: compaction && textOf(compaction), wish: again?.wish,
-      search: searches || undefined, edits: computer?.edits,
+      search: (conversation.search && options.searches?.(before.model)) || undefined,
       thinking: options.thinking?.(before.model, conversation) || undefined,
       title: (conversation.messages.length === 2 && !conversation.renamed && !temporary) || undefined,
     } });
@@ -235,5 +230,5 @@ export function createAsking(options: AskingOptions) {
     return open();
   };
 
-  return { wishes, filesFor, prepareComputer, setMemory, remember, makeRoom, goOn, answer, run, free };
+  return { wishes, filesFor, computerNow, prepareComputer, setMemory, remember, makeRoom, goOn, answer, run, free };
 }

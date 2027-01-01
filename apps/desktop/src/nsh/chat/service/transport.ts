@@ -59,27 +59,32 @@ export function serviceTransport({ service, inVault, chats, platform }: {
     transcribe: ({ type, data }, signal) => inVault.ask({ method: "POST", path: "/v1/transcriptions", body: data, type, once: true, signal }),
     async start(turn, signal) {
       const store = turn.store && await chats.sealTurn(turn.store, turn.resume ?? false);
+      const key = turn.computer && await chats.keyOf(turn.computer.chat);
       // Without a key it was deleted meanwhile.
-      const computer = turn.computer && await chats.keyOf(turn.computer);
+      let computer = key && { chat_id: turn.computer!.chat, key: toBase64(key), files: turn.computer!.files };
       let { thinking } = turn;
       const start = () => askRun(turn.id, {
         method: "PUT", signal,
         body: {
           kind: turn.compaction ? "compaction" : undefined, model: turn.model, messages: contextOf(turn), title: turn.title, search: turn.search, store,
-          computer: computer ? { chat_id: turn.computer, key: toBase64(computer), edits: turn.edits } : undefined,
-          reasoning: thinking && reasoningOf(thinking),
+          computer, reasoning: thinking && reasoningOf(thinking),
           parts: turn.resume && !store ? turn.messages.at(-1)!.parts : undefined,
         },
       });
-      const reply = await start().catch(async (error) => {
-        if (refusedWith(error, "service") && await service.leaveDraining()) return start();
-        // While the service is updated, an older instance may not know the setting. The message matters more.
-        if (thinking && refusedWith(error, "invalidRequest")) {
-          thinking = undefined;
-          return start();
+      let moved = false;
+      const reply = await (async () => {
+        for (;;) {
+          try {
+            return await start();
+          } catch (error) {
+            if (!moved && refusedWith(error, "service") && await service.leaveDraining()) moved = true;
+            // While the service is updated, an older instance may not know the computer as it is now, or the setting. The message matters more.
+            else if (computer && refusedWith(error, "invalidRequest")) computer = undefined;
+            else if (thinking && refusedWith(error, "invalidRequest")) thinking = undefined;
+            else throw error;
+          }
         }
-        throw error;
-      });
+      })();
       const run: WireRun = JSON.parse(fromUtf8(await readAll(reply.body)));
       instances.set(turn.id, run.instance);
       const created = reply.status === 201;

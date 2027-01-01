@@ -208,7 +208,8 @@ export function vaultChats({ service, key: account, cipher, copy }: {
    * not have were deleted with it. One with a cursor of its own may still be read by another tab.
    */
   const tidy = async (chat: string, to: ManyValues) => {
-    if (chat !== ALL) return await keptChat(chat, to) ? undefined : forget(chat, to);
+    // The settings are there once somebody changed them. Until then only a note may be here.
+    if (chat !== ALL) return chat === vault || await keptChat(chat, to) ? undefined : forget(chat, to);
     const here = new Set(await chatsIn(to));
     const gone = new Set((await to.keysOf("record/", "blob/")).map((key) => key.split("/")[1]!).filter((id) => !here.has(id)));
     for (const id of gone) if (await to.getItem(cursorAt(id)) === null) await forget(id, to);
@@ -735,10 +736,12 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       const [key, sealed] = [await knownKey(chat), await fetchBlob(chat, id)];
       return key && sealed && new Uint8Array(await cipher.openBlob(key, { vault, chat, blob: id }, sealed));
     },
-    async writeFile(chat, id, data) {
-      // It never makes the chat again that another device, or the user meanwhile, deleted.
-      if (!await knownKey(chat)) throw new ChatError("notFound", "The chat is gone.");
-      await storeBlob(chat, id, data);
+    async sendRunFile(run, chat, { id, data }, signal) {
+      const key = await knownKey(chat);
+      if (!key) throw new ChatError("notFound", "The computer is gone.");
+      const sealed = await cipher.sealBlob(key, { vault, chat, blob: id }, data);
+      signal.throwIfAborted();
+      await send({ method: "PUT", path: `/v1/runs/${run}/files/${id}`, body: sealed, signal });
     },
     async removeBlob(chat, id) {
       await send({ method: "DELETE", path: `/v1/chats/${chat}/blobs/${id}` });

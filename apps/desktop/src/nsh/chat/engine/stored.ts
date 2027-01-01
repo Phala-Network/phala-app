@@ -40,8 +40,6 @@ export const isProject = (stored: Entry): stored is StoredProject => "kind" in s
 /** The user's computer takes the place of a chat too. The service writes the files into it, and what is not named here. */
 export interface StoredComputer {
   kind: "computer";
-  /** Files that the user attached, as blobs of this entry, until a save of the computer has them. */
-  uploads?: readonly { blob: string; name: string; /** The attachment that it is. */ file?: string; /** When it was put there. */ at?: number }[];
   /** The last save. */
   files?: { size: number; savedAt: number };
   /** Blobs of a save that is under way or broke off. */

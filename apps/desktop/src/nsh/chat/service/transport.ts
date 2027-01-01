@@ -57,14 +57,18 @@ export function serviceTransport({ service, inVault, chats, platform }: {
     listModels: async (signal) => chatModels(await service.ask({ method: "GET", path: "/v1/models", signal })),
     features: (signal) => inVault.ask({ method: "GET", path: "/v1/features", signal }),
     transcribe: ({ type, data }, signal) => inVault.ask({ method: "POST", path: "/v1/transcriptions", body: data, type, once: true, signal }),
-    async start(turn, signal) {
+    async start(turn, signal, computerOff) {
       const store = turn.store && await chats.sealTurn(turn.store, turn.resume ?? false);
       const key = turn.computer && await chats.keyOf(turn.computer.chat);
       // Without a key it was deleted meanwhile.
       let computer = key && { chat_id: turn.computer!.chat, key: toBase64(key), files: turn.computer!.files };
       let { thinking } = turn;
+      // What is being sealed or sent with the computer ends when that is turned off. If it had left, the service
+      // has the run, and answers the next try with it.
+      const withComputer = new AbortController();
+      const giveUp = () => withComputer.abort();
       const start = () => askRun(turn.id, {
-        method: "PUT", signal,
+        method: "PUT", signal: computer ? withComputer.signal : signal,
         body: {
           kind: turn.compaction ? "compaction" : undefined, model: turn.model, messages: contextOf(turn), title: turn.title, search: turn.search, limit: turn.limit, store,
           computer, reasoning: thinking && reasoningOf(thinking),
@@ -72,11 +76,15 @@ export function serviceTransport({ service, inVault, chats, platform }: {
         },
       });
       let moved = false;
+      for (const one of [signal, computerOff]) one?.addEventListener("abort", giveUp);
       const reply = await (async () => {
         for (;;) {
+          if (computerOff?.aborted) computer = undefined;
+          signal.throwIfAborted();
           try {
             return await start();
           } catch (error) {
+            if (computer && computerOff?.aborted && !signal.aborted) continue;
             if (!moved && refusedWith(error, "service") && await service.leaveDraining()) moved = true;
             // While the service is updated, an older instance may not know the computer as it is now, or the setting. The message matters more.
             else if (computer && refusedWith(error, "invalidRequest")) computer = undefined;
@@ -84,7 +92,7 @@ export function serviceTransport({ service, inVault, chats, platform }: {
             else throw error;
           }
         }
-      })();
+      })().finally(() => { for (const one of [signal, computerOff]) one?.removeEventListener("abort", giveUp); });
       const run: WireRun = JSON.parse(fromUtf8(await readAll(reply.body)));
       instances.set(turn.id, run.instance);
       const created = reply.status === 201;

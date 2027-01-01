@@ -197,6 +197,9 @@ impl Edit {
                 false => part.clone(),
             }
         });
+        if new.contains('\0') {
+            return Err("new_string holds a NUL, which no text has.".into());
+        }
         if old.is_empty() || old == new {
             return Err("old_string has to be a text that differs from new_string.".into());
         }
@@ -1056,6 +1059,7 @@ mod tests {
         assert_eq!(made("ééé".as_bytes(), "éé", "e", false), None);
         assert_eq!(made(b"one\0two", "two", "2", false), None);
         assert_eq!(made(b"one\xfftwo", "two", "2", false), None);
+        assert_eq!(made(b"one two", "two", "\0", false), None);
         // Line ends are those of the file, unless it has both kinds.
         assert_eq!(
             made(b"a\r\nb\r\n", "a\nb", "a\nc\nb", false),

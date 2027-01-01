@@ -176,6 +176,7 @@ export function createChatStore(options: ChatStoreOptions) {
   effect(() => {
     if (!online()) {
       again = true;
+      untracked(engine.disconnected);
       return;
     }
     untracked(() => {
@@ -227,7 +228,10 @@ export function createChatStore(options: ChatStoreOptions) {
   const takesTools = (id: string) => Boolean(models().find((listed) => listed.id === id)?.takesTools);
   const searches = (id: string) => Boolean(features()?.search) && takesTools(id);
   /** Whether the model of the open chat can use the user's computer there. */
-  const canCompute = () => Boolean(features()?.workspace) && allowsComputer(state()) && !selected().temporary && takesTools(model());
+  const mayCompute = computed(() => Boolean(features()?.workspace) && allowsComputer(state()));
+  const canCompute = () => mayCompute() && Boolean(state().computerReady) && !selected().temporary && takesTools(model());
+  // Ahead of the first question, which does not wait for it.
+  effect(() => { if (mayCompute()) untracked(() => void engine.makeComputer()); });
 
   const thinking = createThinking({ models, offered: () => features() && Boolean(features()!.reasoning), ask: askFeatures, device: options.device });
 

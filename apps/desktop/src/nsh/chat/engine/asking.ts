@@ -35,6 +35,8 @@ export interface AskingOptions {
   answered: <T>(task: Promise<T>) => Promise<T>;
   follow: (id: string, replyId: string, begin: Start) => Promise<void>;
   reconnect: () => void;
+  /** Has the place for the computer made, which takes a while. */
+  makeComputer: () => void;
 }
 
 /** Names of 255 bytes at most, each a single step of a path that reads as it is, and no two alike. */
@@ -86,12 +88,18 @@ export function createAsking(options: AskingOptions) {
   const computerNow = (id: string, model: string) => find(id)?.temporary !== true && allowsComputer(state()) ? options.computerFor?.(model) : undefined;
   /**
    * Sends the documents of the question to the service, for this run alone, as they were attached. Of one that is not
-   * at hand any more it gets the text. Whatever goes wrong, the question goes without the computer.
+   * at hand any more it gets the text. It ends with each of the signals. Whatever goes wrong, the question goes without the computer.
    */
-  const prepareComputer = async (id: string, { parentId, model }: AssistantMessage, run: string, signal: AbortSignal): Promise<Turn["computer"]> => {
+  const prepareComputer = async (id: string, { parentId, model }: AssistantMessage, run: string, signals: readonly AbortSignal[]): Promise<Turn["computer"]> => {
     const offered = computerNow(id, model);
     const question = find(id)?.messages.find((message) => message.id === parentId);
     if (!offered || !question) return undefined;
+    const chat = records.computerPlace();
+    if (!chat) {
+      // For the next question.
+      options.makeComputer();
+      return undefined;
+    }
     const files = attachmentsOf(question).flatMap((part) => {
       if (part.type !== "file") return [];
       const original = options.originalOf?.(part.id);
@@ -102,11 +110,10 @@ export function createAsking(options: AskingOptions) {
     const late = new AbortController();
     const timer = setTimeout(() => late.abort(), FILES_TIME);
     const abandon = () => late.abort();
-    signal.addEventListener("abort", abandon);
+    for (const signal of signals) signal.addEventListener("abort", abandon);
     try {
-      const chat = await answered(records.computerPlace());
       for (const file of files) {
-        if (late.signal.aborted || !computerNow(id, model) || !records.sendRunFile) return undefined;
+        if (late.signal.aborted || signals.some(({ aborted }) => aborted) || !records.sendRunFile) return undefined;
         await records.sendRunFile(run, chat, file, late.signal);
       }
       return { chat, files: files.map((file, index) => ({ id: file.id, name: names[index]! })) };
@@ -114,7 +121,7 @@ export function createAsking(options: AskingOptions) {
       return undefined;
     } finally {
       clearTimeout(timer);
-      signal.removeEventListener("abort", abandon);
+      for (const signal of signals) signal.removeEventListener("abort", abandon);
     }
   };
   const instructionsFor = (conversation: Conversation) =>

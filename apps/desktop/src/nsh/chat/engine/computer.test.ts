@@ -33,6 +33,8 @@ async function device(storage: ChatStorage) {
   });
   await Promise.all([engine.verify(), engine.load()]);
   await settle();
+  // As the app does once it knows that there are computers.
+  await engine.makeComputer();
   const ask = (text: string, attachments: Attachment[] = [], model = "m") => engine.send({ text, attachments }, model);
   const send = async (...question: Parameters<typeof ask>) => {
     ask(...question);
@@ -134,8 +136,8 @@ test("off counts at once, also while a file is on its way", async () => {
   engine.setComputer(false);
   arrive();
   await settle();
-  // The question goes, and the second file does not.
-  expect([turns.map(({ computer }) => computer), [...sent.values()].map(({ size }) => size)]).toEqual([[undefined], [1]]);
+  // The question goes, and no file does.
+  expect([turns.map(({ computer }) => computer), [...sent.values()].map(({ size }) => size)]).toEqual([[undefined], []]);
 });
 
 test("a question that is stopped while its file is on its way starts nothing, and the service is told", async () => {
@@ -174,7 +176,10 @@ test("every device uses the same computer, and what the service wrote about it s
   expect([later.engine.state().computer, (await later.send("Three")).computer!.chat]).toEqual([{ files: { size: 7, savedAt: 9 } }, chat]);
   await later.engine.removeComputer();
   expect([later.engine.state().computer, (await storage.heads()).filter(({ data }) => data.includes('"kind"')).length]).toEqual([undefined, 0]);
-  expect((await later.send("Four")).computer!.chat === chat).toBe(false);
+  // A new one is made beside the next question.
+  expect((await later.send("Four")).computer).toBe(undefined);
+  const { computer } = await later.send("Five");
+  expect([Boolean(computer), computer!.chat === chat]).toEqual([true, false]);
 });
 
 test("a deleted message takes the file it gave along, and a copy of the chat does not name it", async () => {
@@ -204,4 +209,47 @@ test("names for the computer are single, readable steps of a path", () => {
   expect(uploadNames(["a.csv", "a.csv", "..", "x/y\\z\n", "p\u202Efdp.exe", ""])).toEqual(["a.csv", "a (2).csv", "file", "x_y_z_", "p_fdp.exe", "file (2)"]);
   const [long] = uploadNames([`${"长".repeat(200)}.pdf`]);
   expect([utf8(long!).length <= 255, long!.endsWith("长.pdf")]).toEqual([true, true]);
+});
+
+test("the first question does not wait for the computer, and the next one has it", async () => {
+  const storage = memoryStorage();
+  let made = () => {};
+  const slow: ChatStorage = { ...storage, write: async (record) => {
+    if (record.data.includes('"computer"')) await new Promise<void>((resolve) => { made = resolve; });
+    return storage.write(record);
+  } };
+  const turns: Turn[] = [];
+  const { transport } = fakeService({ chats: slow, answer: (turn) => { turns.push(turn); return {}; } });
+  const engine = createChatEngine({ transport, storage: slow, account: "account", device: memoryValues(), onChange: () => {}, computerFor: () => OFFER });
+  await Promise.all([engine.verify(), engine.load()]);
+  await settle();
+  engine.send({ text: "One" }, "m");
+  await settle();
+  expect([turns.map(({ computer }) => Boolean(computer)), Boolean(engine.state().computerReady)]).toEqual([[false], false]);
+  made();
+  await settle();
+  engine.send({ text: "Two" }, "m");
+  await settle();
+  expect([turns.map(({ computer }) => Boolean(computer)), engine.state().computerReady]).toEqual([[false, true], true]);
+});
+
+test("files that an earlier version left with the computer go once, also where nothing else is saved of it", async () => {
+  const storage = memoryStorage();
+  const blobs = ["b1", "b2"];
+  const old = { kind: "computer", uploads: blobs.map((blob) => ({ blob, name: blob })) };
+  await storage.write({ chat: "c", id: "c", revision: 1, data: encode(old) });
+  for (const blob of blobs) await storage.writeFile!("c", blob, utf8("old"));
+  const removed: string[] = [];
+  let works = false;
+  const counted: ChatStorage = { ...storage, removeBlob: async (chat, blob) => {
+    if (!works) throw new ChatError("network", "No.");
+    removed.push(blob);
+    await storage.removeBlob(chat, blob);
+  } };
+  await device(counted);
+  expect(decode((await storage.record("c", "c"))!.data)).toEqual(old);
+  works = true;
+  await device(counted);
+  await device(counted);
+  expect([removed, decode((await storage.record("c", "c"))!.data)]).toEqual([blobs, { kind: "computer" }]);
 });

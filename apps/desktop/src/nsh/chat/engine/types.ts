@@ -399,8 +399,10 @@ export interface SavedComputer {
 export interface ChatState {
   conversations: readonly Conversation[];
   projects: readonly Project[];
-  /** Absent until a run is to use it. */
+  /** Absent while nothing is saved of it. */
   computer?: SavedComputer;
+  /** It has its place at the service, so runs can use it. */
+  computerReady?: boolean;
   /** One was deleted here, and the service has not confirmed it. */
   computerWaits?: RemovalWaits;
   selectedId: string;
@@ -571,8 +573,8 @@ export interface ChatTransport {
   features(signal: AbortSignal): Promise<Features>;
   /** Turns a recording into text in the verified hardware. The service keeps neither. */
   transcribe(recording: Recording, signal: AbortSignal): Promise<Transcript>;
-  /** Starts the turn's run and stores its records with it. With an id the service already knows, cancelled ones included, it does nothing. */
-  start(turn: Turn, signal: AbortSignal): Promise<StartedRun>;
+  /** Starts the turn's run and stores its records with it. With an id the service already knows, cancelled ones included, it does nothing. Once `computerOff` aborts, nothing leaves any more with `turn.computer`: the turn goes without. */
+  start(turn: Turn, signal: AbortSignal, computerOff?: AbortSignal): Promise<StartedRun>;
   /**
    * The run's events after this cursor, then new ones as they happen, up to its
    * `end`. `alive` passes on that the service wrote to say it is still there.

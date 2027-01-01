@@ -32,9 +32,19 @@ export function createState(options: StateOptions) {
   };
   const state = () => latest;
 
+  const watchers = new Set<() => void>();
   const publish = (next: ChatState) => {
     latest = next;
+    for (const look of watchers) look();
     if (!lifetime.signal.aborted) options.onChange(latest);
+  };
+  /** Its signal aborts for good with the first state in which this does not hold. */
+  const whileTrue = (holds: () => boolean) => {
+    const over = new AbortController();
+    const look = () => { if (!holds()) over.abort(); };
+    watchers.add(look);
+    look();
+    return { signal: over.signal, end: () => void watchers.delete(look) };
   };
   const find = (id: string) => state().conversations.find((conversation) => conversation.id === id);
   const change = (id: string, update: (conversation: Conversation) => Conversation) => publish({
@@ -54,5 +64,5 @@ export function createState(options: StateOptions) {
   const streaming = (id: string) => Boolean(find(id)?.messages.some((message) => message.role === "assistant" && message.status === "streaming"));
   const messageOf = (id: string, messageId: string) => find(id)?.messages.find((message) => message.id === messageId);
 
-  return { lifetime, state, publish, find, change, updateReply, replyOf, messageOf, open, streaming, empty };
+  return { lifetime, state, publish, whileTrue, find, change, updateReply, replyOf, messageOf, open, streaming, empty };
 }

@@ -192,7 +192,8 @@ pub async fn read_file(app: App, path: String) -> Result<Bytes> {
 pub async fn write_file(app: App, path: String, content: Bytes) -> Result<()> {
     // In one step, so that what breaks off leaves the file as it was. A link is followed.
     let script = r#"
-        [[ $1 != */ ]] && file=$(realpath -m -- "$1") || { echo "$1: no name of a file" >&2; exit 1; }
+        [[ $1 != */ ]] && IFS= read -r -d '' file < <(realpath -mz -- "$1") ||
+            { echo "$1: no name of a file" >&2; exit 1; }
         mkdir -p -- "${file%/*}/" && new=$(mktemp -- "${file%/*}/.new-XXXXXX") || exit 1
         trap 'rm -f -- "$new"' EXIT
         cat > "$new" || exit 1

@@ -501,7 +501,7 @@ async fn output_and_files_arrive_as_they_are() {
     );
 
     let content: Vec<u8> = (0..10 << 20).map(|i: u32| (i % 251) as u8).collect();
-    for path in ["-n", "new folder/ü'$(id).bin", "/workspace/a"] {
+    for path in ["-n", "new folder/ü'$(id).bin", "/workspace/a", "line\n"] {
         assert_eq!(owner.write(path, content.clone()).await, 204, "{path}");
         let (status, read) = owner.read(path).await;
         assert!(status == 200 && read == content, "{path}: {status}");

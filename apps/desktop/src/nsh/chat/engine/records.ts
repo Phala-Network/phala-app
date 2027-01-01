@@ -76,6 +76,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
   const projects = new Map<string, StoredProject>();
   /** One, unless two devices each made the first. */
   const computers = new Map<string, StoredComputer>();
+  let making: Promise<void> | undefined;
   const place = (chat: string, id: string) => `${chat}/${id}`;
   const noteStored = (message: Message) => {
     const first = !storedMessages.has(message.id);
@@ -803,12 +804,23 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       return { files: files && { size: files.size, savedAt: files.savedAt } };
     },
 
-    /** Where the files of the user's computer are stored. */
-    computerPlace: (): Promise<string> => inTurn(async () => {
-      const id = firstComputer(computers)?.[0] ?? newId();
-      if (!computers.has(id)) computers.set(id, await put(id, id, { kind: "computer" }, encode, (stored) => stored));
-      return id;
-    }),
+    /** Where the files of the user's computer are stored, once there is a place. */
+    computerPlace: () => firstComputer(computers)?.[0],
+    /** Makes that place if there is none, beside all other writes: no message waits for it. */
+    makeComputer: (): Promise<void> => making ??= (async () => {
+      if (computers.size) return;
+      const id = newId();
+      computers.set(id, await put(id, id, { kind: "computer" }, encode, (stored) => stored));
+    })().finally(() => { making = undefined; }),
+    /** Removes the attached files that an earlier version stored with the computer. What fails is done the next time. */
+    async removeUploads() {
+      for (const [id, { uploads }] of computers) {
+        if (!uploads?.length) continue;
+        for (const { blob } of uploads) await storage.removeBlob(id, blob);
+        const without = ({ uploads: _, ...stored }: StoredComputer): StoredComputer => stored;
+        computers.set(id, await put(id, id, without(computers.get(id)!), encode, without));
+      }
+    },
     sendRunFile: storage.sendRunFile,
 
     /** Asks the service for the settings as they are now. Rejects when that is not possible, or this version cannot read them. */
@@ -820,6 +832,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
 
     /** Deletes the computer with all its files. Tells how that waits, unless the service has done it. */
     async removeComputer(): Promise<RemovalWaits | undefined> {
+      await making?.catch(() => {});
       await inTurn(async () => {
         for (const id of [...computers.keys()]) {
           await storage.remove(id, undefined, COMPUTER).catch(async (error) => {

@@ -3,6 +3,7 @@ import { addPhoto, receive } from "./Composer";
 import { expect, test } from "nsh/test";
 import { fakeService, idleService } from "./engine/fake-service";
 import { type ChatStorage, type HeadChange, type HeadNews, memoryStorage, memoryValues } from "./engine/storage";
+import { encode } from "./engine/stored";
 import { activePath, textOf } from "./engine/tree";
 import { ChatError, type Features, type Turn } from "./engine/types";
 import { chatModels } from "./engine/wire";
@@ -374,3 +375,32 @@ test("what is deleted in one tab goes from the edits and drafts of another", asy
   expect(await onDevice(kept)).not.toContain("Rolls");
   expect(await onDevice(kept)).not.toContain("Butter");
 });
+
+test("after the connection was lost the computer waits for what another device saved", async () => {
+  const storage = memoryStorage();
+  const online = signal(true);
+  const turns: Turn[] = [];
+  let hear = () => {};
+  let slow = false;
+  const service = fakeService({ chats: storage, answer: (turn) => { turns.push(turn); return {}; } });
+  const model = { id: "m", name: "M", fullName: "M", uncensored: false, acceptsImages: false, takesTools: true };
+  const store = createChatStore({
+    account: "account", device: memoryValues(), online, model: "m",
+    // The list waits for changes, and does not notice that the connection is gone.
+    storage: { ...storage, changes: () => new Promise(() => {}), record: async (chat, id) => { if (slow && id === "account") await new Promise<void>((resolve) => { hear = resolve; }); return storage.record(chat, id); } },
+    transport: { ...service.transport, listModels: async () => [model], features: async () => ({ workspace: { maxFileBytes: 1, maxFiles: 1 } }) },
+  });
+  const until = async (ready: () => boolean) => { for (let tries = 0; tries < 200 && !ready(); tries++) await new Promise((resolve) => setTimeout(resolve, 5)); };
+  const ask = async (text: string) => { const before = turns.length; store.engine.send({ text }, "m"); await until(() => turns.length > before); return Boolean(turns.at(-1)!.computer); };
+  await until(store.canCompute);
+  expect(await ask("One")).toBe(true);
+  online.set(false);
+  await storage.write({ chat: "account", id: "account", revision: 1, data: encode({ instructions: "", computer: false }) });
+  slow = true;
+  online.set(true);
+  expect(await ask("Two")).toBe(false);
+  hear();
+  await until(() => store.settings().computer === false);
+  expect([store.settings().computer, await ask("Three")]).toEqual([false, false]);
+});
+

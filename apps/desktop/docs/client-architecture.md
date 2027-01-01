@@ -189,14 +189,19 @@ What the service does, stores and sees, and which claims hold, is in its
     other window gets the lock, goes on with its records, writes each with its own name, and
     then frees the lock. A draft goes into the field if that is empty, otherwise into the
     queue for the user. Windows tell each other when they open, so each waits for the end of
-    every other. Phones and the desktop app have one window and no lock.
+    every other. Phones and the desktop app have one window; who opens an account again there
+    waits in the same way for the last words of the one before. No record is written without
+    an owner, and a window that is closed takes no lock any more.
   - *On its way.* The record says `sending` before the request leaves. A Send shows at once;
-    only the request waits for that note, and no longer than 2 seconds if nothing could come
-    back without it. After a restart the chat is asked for the id of every message, also of
+    only the request waits for that note. If the device fails, or does not answer for 2
+    seconds, the page says so, and the message goes all the same. It stays and waits for the
+    user only if something else could come back: what it took in, or the old words of a
+    waiting message that was changed. After a restart the chat is asked for the id of every message, also of
     drafts. What it has is removed here; what it does not have is shown as not sent, and
     never goes by itself.
   - *A lock that was lost.* Each write and removal names the revision that it follows, in one
-    storage transaction, so a page that another one went on from changes nothing. Each time a
+    storage transaction, so a page that another one went on from changes nothing. A record that is
+    written again after its removal does not count from 1 again. Each time a
     page shows again it asks who holds its lock. If that is not itself, it begins anew as
     another window and keeps only words that were never written, as a message of their own.
   - *Nothing is removed on a hint.* Words leave the device only because the chat has them, or
@@ -208,7 +213,10 @@ What the service does, stores and sees, and which claims hold, is in its
   - *A picture that is missing* is kept as missing. The message waits and says so; it never
     goes without the picture unless the user removes it.
   - *Words taken into another message* ("Add to draft", a new wording). The new record names
-    those that it `replaces`. From then on they do not count, and only afterwards are they removed.
+    those that it `replaces`. From then on they do not count, and only afterwards are they removed. While a picture of
+    theirs cannot be read, the new record is not written and the old ones stay.
+  - *Several edits of one message that came back* wait one behind the other, at the version that
+    the page shows. Cancel and Send act on the one whose words are in the field.
   - Records that cannot be read stay as they are. What versions before kept in one record for
     each place is turned into these at the start, each message by itself and the old record
     last, so it goes on after a cut. Those versions do not show the new records, but leave them alone.

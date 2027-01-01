@@ -2823,6 +2823,47 @@ test("an edit that came back is in one of two tabs, and what is written there is
   await expect(edit(second)).toHaveCount(0);
 });
 
+test("of two edits of one message that came back, each is sent or given up by itself", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, "Bread");
+  await answered(page, "Bread");
+  await replyEnded(page);
+  await expect(chatRow(page, "A title from the model")).toBeVisible();
+  const edit = (at) => at.getByRole("textbox", { name: "Edit message" });
+  const [second, third] = [await page.context().newPage(), await page.context().newPage()];
+  for (const tab of [second, third]) await openChat(tab, "Bread");
+  // Two tabs each send an edit without a connection, and close.
+  for (const [tab, text] of [[page, "Rolls"], [second, "Croissants"]]) {
+    const field = await rewrite(tab, "Bread", text);
+    await standIn(tab, "**/ohttp-gateway", (route) => route.abort());
+    await field.press("Enter");
+    await expect(tab.getByRole("heading", { name: `You: ${text}`, exact: true })).toBeVisible();
+    await tab.waitForTimeout(800);
+  }
+  await second.close();
+  await page.close();
+  await expect(edit(third)).toHaveCount(1);
+  await third.waitForTimeout(1000);
+  const first = await edit(third).inputValue();
+  const next = first === "Rolls" ? "Croissants" : "Rolls";
+  await shot(third, "two-edits-first");
+  await expect(third.getByRole("button", { name: "Send", exact: true }).first()).toBeEnabled();
+  await edit(third).press("Enter");
+  // The other one is at the version that shows now.
+  await expect(third.getByText(`You said: ${first}`)).toBeVisible();
+  await expect(edit(third)).toHaveValue(next);
+  await shot(third, "two-edits-next");
+  await third.waitForTimeout(1000);
+  await third.reload();
+  await expect(edit(third)).toHaveValue(next);
+  await edit(third).press("Escape");
+  await expect(edit(third)).toHaveCount(0);
+  await third.waitForTimeout(500);
+  await third.reload();
+  await expect(third.getByText(/^[12]\/2$/)).toBeVisible();
+  await expect(edit(third)).toHaveCount(0);
+});
+
 test("an edit that is still on its way in one tab is not offered in another", async ({ page }) => {
   await setUp(page, newUser());
   await send(page, "Bread");

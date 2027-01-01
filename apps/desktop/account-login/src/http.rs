@@ -47,15 +47,23 @@ impl From<RequestError> for Error {
     }
 }
 
+/// The status stands even when the body cannot be read.
 pub(super) async fn receive(
     request: reqwest::RequestBuilder,
-) -> Result<(StatusCode, HeaderMap, Vec<u8>), RequestError> {
+) -> Result<(StatusCode, HeaderMap, Result<Vec<u8>, RequestError>), Error> {
     let response = request
         .send()
         .await
-        .map_err(|_| RequestError::Unanswered("Account service could not be reached"))?;
+        .map_err(|_| "Account service could not be reached")?;
     let (status, headers) = (response.status(), response.headers().clone());
-    Ok((status, headers, body(response).await?))
+    Ok((status, headers, body(response).await))
+}
+
+/// What a refusal says of itself: nothing when its body is cut off, too large or no JSON.
+pub(super) fn refusal(body: Result<Vec<u8>, RequestError>) -> Value {
+    body.ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
 }
 
 pub(super) fn decode(status: StatusCode, bytes: &[u8]) -> Result<Value, Error> {
@@ -72,7 +80,11 @@ pub(super) async fn request_json(
     request: reqwest::RequestBuilder,
 ) -> Result<(StatusCode, Value), Error> {
     let (status, _, bytes) = receive(request).await?;
-    Ok((status, decode(status, &bytes)?))
+    match bytes {
+        Ok(bytes) => Ok((status, decode(status, &bytes)?)),
+        Err(error) if status.is_success() => Err(error.into()),
+        Err(_) => Err(rejected(status)),
+    }
 }
 
 /// Bound untrusted account responses and never include bodies, tokens or URLs in errors.

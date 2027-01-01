@@ -210,6 +210,7 @@ struct Making {
 impl Making {
     async fn pause(&self, pause: Duration) -> Result<(), Error> {
         tokio::select! {
+            biased;
             () = self.stop.cancelled() => Err("The sign-in was cancelled.".into()),
             () = tokio::time::sleep(pause) => {
                 #[cfg(test)]
@@ -259,7 +260,7 @@ impl PendingLogin {
             return Err(Error::Refused(Reason::SignInEnded));
         }
         if self.deadline <= Instant::now() {
-            return Err(Error::Refused(Reason::Expired));
+            return Err(Error::Account(Reason::Expired));
         }
         Ok(())
     }
@@ -312,6 +313,12 @@ impl PendingLogin {
             .resolve()
             .await?
             .ok_or(Error::Refused(Reason::SignInUnfinished))?;
+        if profile.provider == ServiceProvider::Phala && funding.is_some() {
+            return Err(
+                "Choose the Phala billing method on the Phala Cloud approval page when signing in."
+                    .into(),
+            );
+        }
         if profile.provider != ServiceProvider::Redpill && funding.is_some() {
             return Err("Billing method selection is only available for RedPill".into());
         }
@@ -537,12 +544,15 @@ impl Waiting {
         let (url, user_code, expires, codes) = match profile.provider {
             ServiceProvider::Phala => {
                 let (api, page) = phala_at();
-                let data = response(
+                let (status, data) = request_json(
                     client
                         .post(endpoint(api, &["api", "v1", "auth", "device", "code"])?)
                         .json(&json!({"client_id":app, "scope":"redpill:api-key"})),
                 )
                 .await?;
+                if !status.is_success() {
+                    return Err(phala_error(status, &data));
+                }
                 let device = string(&data, "device_code")?;
                 let code = string(&data, "user_code")?;
                 let url = data
@@ -634,7 +644,7 @@ impl Waiting {
                         redpill(&client, &oauth, &device, userinfo.as_str(), ACCOUNT_URL).await
                     })
                     .await
-                    .map_err(|_| "Authorization expired; sign in again.".to_string())?
+                    .map_err(|_| Error::Account(Reason::Expired))?
                 })
             }
         };
@@ -665,8 +675,28 @@ pub mod test_support {
         SystemTime::now() + Duration::from_secs(900)
     }
 
+    /// Ends the whole sign-in, as 15 minutes would.
+    pub fn expire(pending: &mut PendingLogin) {
+        pending.deadline = Instant::now();
+    }
+
     /// A sign-in at the Phala that is at `base`.
     pub fn phala_login(base: String, expires: SystemTime) -> PendingLogin {
+        let profile = ConfidentialProfileInput {
+            id: "chat".into(),
+            name: "Chat".into(),
+            provider: ServiceProvider::Phala,
+            remote_url: String::new(),
+        };
+        phala_login_for(profile, base, expires)
+    }
+
+    /// As [`phala_login`], for this profile.
+    pub fn phala_login_for(
+        profile: ConfidentialProfileInput,
+        base: String,
+        expires: SystemTime,
+    ) -> PendingLogin {
         let api = base.clone();
         let making = Making::default();
         let seen = making.clone();
@@ -687,12 +717,6 @@ pub mod test_support {
             id: "login".into(),
             url: String::new(),
             user_code: None,
-        };
-        let profile = ConfidentialProfileInput {
-            id: "chat".into(),
-            name: "Chat".into(),
-            provider: ServiceProvider::Phala,
-            remote_url: String::new(),
         };
         PendingLogin {
             making,

@@ -86,7 +86,7 @@ fn parse_key_usage(data: &Value) -> Option<AccountBalance> {
         used_percent,
         resets_at,
         plan_name,
-        subscription_inactive,
+        subscription_inactive: Some(subscription_inactive),
         funding: None,
         overflow_to_credits: None,
     })
@@ -112,7 +112,7 @@ mod tests {
         assert_eq!(balance.plan_name.as_deref(), Some("Pro"));
         assert_eq!(balance.balance_usd, None);
         assert_eq!(balance.scope, AccountScope::default());
-        assert!(!balance.subscription_inactive);
+        assert_eq!(balance.subscription_inactive, Some(false));
     }
 
     #[test]
@@ -143,7 +143,7 @@ mod tests {
             "expires_at": "2026-11-30T08:00:00.000Z"
         }))
         .unwrap();
-        assert!(balance.subscription_inactive);
+        assert_eq!(balance.subscription_inactive, Some(true));
         assert_eq!(balance.used_percent, None);
         assert_eq!(balance.balance_usd, None);
     }

@@ -111,7 +111,7 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
         workspaceId = Number(chosen.place);
       } else {
         const funding = auth.funding ?? undefined;
-        payer = { id: payerId(auth.scope?.workspaceSlug ?? "", funding), workspace: auth.scope?.workspace ?? "", funding };
+        payer = { id: payerId(auth.scope?.workspaceSlug ?? auth.scope?.workspace ?? "", funding), workspace: auth.scope?.workspace ?? "", funding };
       }
       const used = await api.finish({ id, account: person.id, name: auth.accountName ?? undefined, payer: payer.id, profile, workspaceId, funding: provider === "redpill" ? payer.funding : undefined });
       if (!used) return undefined;

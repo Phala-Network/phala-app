@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs a released package and the Chat trial side by side, as one user, in a new
 # container (as root): check-trial-beside-linux.sh <released.deb> <trial.deb>
-# It needs Xvfb, openbox, a session bus, xdotool, jq and ss. With SHOTS=<folder> it leaves pictures.
+# The container needs SYS_PTRACE, to see what another user runs as real root does, and
+# Xvfb, openbox, a session bus, xdotool, jq and ss. With SHOTS=<folder> it leaves pictures.
 set -euo pipefail
 [ -e /.dockerenv ] || { echo "Not outside a container: this installs and removes packages." >&2; exit 1; }
 released="$(realpath "$1")" trial="$(realpath "$2")"
@@ -12,7 +13,7 @@ old_settings=$home/.config/private-ai-proxy new_settings=$home/.config/phala-cha
 step() { printf '\n== %s\n' "$*"; }
 install() { DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$1" >/dev/null; }
 remove() { DEBIAN_FRONTEND=noninteractive apt-get remove -y "$1" >/dev/null; }
-as() { runuser -u "$user" -- env HOME="$home" DISPLAY=:7 DBUS_SESSION_BUS_ADDRESS="$bus" XDG_RUNTIME_DIR=/run/user/1000 "$@"; }
+as() { runuser -u "$user" -- env HOME="$home" DISPLAY=:7 DBUS_SESSION_BUS_ADDRESS="$bus" XDG_RUNTIME_DIR=/run/user/1500 "$@"; }
 running() { # the process that runs this executable
   local process
   for process in /proc/[0-9]*; do
@@ -41,9 +42,8 @@ test -z "$shared"
 echo "No file in common, and no new package source"
 
 step "Start both"
-useradd --create-home --uid 1000 "$user"
-install -d 2>/dev/null || true
-mkdir -p /run/user/1000 "$home/.codex" && chown "$user" /run/user/1000 && chmod 700 /run/user/1000
+useradd --create-home --uid 1500 "$user"
+mkdir -p /run/user/1500 "$home/.codex" && chown "$user" /run/user/1500 && chmod 700 /run/user/1500
 echo 'model = "mine"' > "$home/.codex/config.toml" && chown -R "$user" "$home/.codex"
 Xvfb :7 -screen 0 1500x1000x24 >/dev/null 2>&1 &
 bus="$(runuser -u "$user" -- dbus-daemon --session --fork --print-address)"
@@ -53,8 +53,8 @@ open_old
 open_new
 until_true window 'Phala Chat Trial'
 until_true window 'Private AI Proxy|^Phala$'
-ss -Hltn | awk '{print $4}' | sort
-ss -Hltn | grep -q '127.0.0.1:4180 ' && ss -Hltn | grep -q '127.0.0.1:4190 '
+ports="$(ss -Hltn | awk '{print $4}' | sort | tee /dev/stderr | xargs)"
+test "$ports" = '127.0.0.1:4180 127.0.0.1:4190'
 shot both
 echo "Both windows are open, and each has its own background service and port"
 
@@ -75,9 +75,10 @@ echo "Each change is in its own app alone"
 
 step "The trial connects no agent"
 codex="$(sums "$home/.codex")"
-if as "$new_cli" --yes agents connect codex; then echo "It connected one" >&2; exit 1; fi
-as "$new_cli" --json agents list | jq -ce .
+test "$(as "$old_cli" --json agents list | jq length)" -gt 0
+test "$(as "$new_cli" --json agents list)" = '[]'
 test "$codex" = "$(sums "$home/.codex")"
+echo "The released app offers agents, the trial none, and Codex is as it was"
 
 step "Remove the trial: the released app goes on"
 old_pids="$(running "$old_app") $(running "$old_service")"

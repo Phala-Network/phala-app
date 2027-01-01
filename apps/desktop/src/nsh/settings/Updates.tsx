@@ -9,9 +9,9 @@ import { parentDirectory } from "../../shared/lib/format";
 import { formatList } from "../../shared/lib/intl";
 import { afterReset, changeChannel, checkForUpdates, checks, ready, restartable, restartToUpdate, statusLabel, updates } from "./update-state";
 import { Code, confirm, failure, Link, List, Notice, operation, Row, SectionTitle } from "./controls";
+import { PRODUCT } from "../product";
 import { t } from "../i18n";
 
-const PRODUCT_NAME = "Phala";
 const confirmingRestart = signal(false);
 /** The app restarts into a release it already downloaded; the web UI has the service install one. */
 const updateLabel = () => isWeb ? t("updates.install") : t("menus.restart");
@@ -58,7 +58,7 @@ export function About(): JSX.Element {
   return <View>
     <SectionTitle title={t("updates.about")} />
     <List>
-      <Row title={PRODUCT_NAME}>
+      <Row title={PRODUCT}>
         <Text class="text-sm font-medium tabular-nums text-card-foreground">{updates.installedVersion() ?? updates.info()?.currentVersion ? `v${updates.installedVersion() ?? updates.info()?.currentVersion}` : t("updates.noVersion")}</Text>
         <If when={isWeb || !restartable() || Boolean(updates.activity())}>
           <Text class="max-w-full select-text text-sm text-muted-foreground" role="status">{statusLabel()}</Text>
@@ -75,7 +75,7 @@ export function About(): JSX.Element {
         {(url) => <Row title={t("updates.aur")} description={url()} />}
       </If>
       <If when={instructions()}>
-        {(text) => <Row title={manual()?.upgradeCommands.length ? (isWeb ? t("updates.run") : t("updates.quitRun", { app: PRODUCT_NAME })) : t("updates.extract")}>
+        {(text) => <Row title={manual()?.upgradeCommands.length ? (isWeb ? t("updates.run") : t("updates.quitRun", { app: PRODUCT })) : t("updates.extract")}>
           <Code text={text()} />
           <Button label={t("common.copy")} onPress={() => void api.copyText(text()).then(() => notify(t("common.copied")), (error: unknown) => ops.error.set(failure(t("common.couldNotCopy"), error)))} />
         </Row>}

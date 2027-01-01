@@ -30,7 +30,7 @@ export async function stageTrialProject(scratch, manifest, { productName, identi
   manifest.window.title = productName;
   const project = await stageProject(scratch, manifest, "trial", ["node_modules/pdfjs-dist", "node_modules/@mermaid-js"]);
   await writeFile(path.join(project, "App.tsx"), entry);
-  await writeFile(path.join(project, "src/nsh/product.ts"), `export const PRODUCT = ${JSON.stringify(productName)};\n`);
+  await writeFile(path.join(project, "src/nsh/product.ts"), `import mark from "./assets/app-icon-light.png";\nexport const PRODUCT = ${JSON.stringify(productName)};\nexport const MARK = mark;\n`);
   await cp(own("icons/icon.png"), path.join(project, "src-tauri/icons/icon.png"));
   await cp(own("tray"), path.join(project, "assets/tray"), { recursive: true });
   for (const look of ["light", "dark"]) await cp(own(`app-icon-${look}.png`), path.join(project, `src/nsh/assets/app-icon-${look}.png`));

@@ -19,7 +19,9 @@ pub(crate) const CAPABILITIES: DistributionCapabilities = DistributionCapabiliti
     account_portal_links: !APP_STORE,
     sandbox_home_access: APP_STORE && cfg!(target_os = "macos"),
     launch_at_login: true,
-    background_at_login: !APP_STORE && !TRIAL && cfg!(any(target_os = "linux", target_os = "macos")),
+    background_at_login: !APP_STORE
+        && !TRIAL
+        && cfg!(any(target_os = "linux", target_os = "macos")),
     notifications: true,
     web_ui: !APP_STORE && !TRIAL,
     agents: !TRIAL,

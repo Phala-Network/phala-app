@@ -4,7 +4,7 @@
 import { Image, platform, safeAreaInsets, Scroll, signal, Storage, Text, untracked, View, type JSX, type ViewRef } from "nsh";
 import { createNavStack, NavPage, NavStack, Sheet } from "nsh/base";
 import { titleBar } from "nsh/desktop";
-import phala from "../assets/service-phala.svg";
+import { MARK, PRODUCT } from "../product";
 import { Button, IconButton, icons, isMobileApp, isTiny } from "../ui";
 import { Layer } from "../ui/Layer";
 import { windowMaterial } from "../ui/platform";
@@ -62,8 +62,8 @@ const AttentionDot = (props: { class?: string }) => <View accessibilityElementsH
 export function SidebarTop(props: { children?: JSX.Element }) {
   return (
     <View desktop={{ windowDrag: true }} class="h-12 flex-row items-center gap-2 pr-2" style={{ paddingLeft: titleBar().left ? titleBar().left + 8 : 18 }}>
-      <Image src={phala} accessibilityElementsHidden class="size-5" />
-      <Text class="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">Phala</Text>
+      <Image src={MARK} accessibilityElementsHidden class="size-5" />
+      <Text class="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{PRODUCT}</Text>
       {props.children}
     </View>
   );

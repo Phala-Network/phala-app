@@ -156,6 +156,10 @@ What the service does, stores and sees, and which claims hold, is in its
   `ext/chat-host/src/sealed_values.rs`). Without such a store they stay in memory and
   the app says so; nothing is written unsealed. The copy of the chats is the service's
   ciphertext. It may fail or be deleted, and is then read again.
+- **Whole or not at all.** What was read in part never counts as all there is: a first read
+  that broke off, or a record that does not open, makes the chat or the list unread and not
+  short. A revision is noted only once everything read beside it has been taken over. Nothing
+  is deleted that the person was not shown, or that this version cannot tell what it is.
 - **Queue** (`unsent.ts`). A message written during a reply goes once that reply is whole,
   or once it was stopped before the message was written. Otherwise it waits for the user. One sent while the connection is being proven goes
   by itself after the proof. That permission belongs to the one message, is never

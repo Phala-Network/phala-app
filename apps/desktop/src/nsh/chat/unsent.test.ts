@@ -861,6 +861,31 @@ test("the words that one window takes back are its own until they are written, a
   expect([first.draft().text, second.draft().text, (await read()).drafts]).toEqual(["earlier\n\ntyped", "", ["earlier\n\ntyped"]]);
 });
 
+test("what is still being written while a window closes is there before another window goes on with it", async () => {
+  const disk = locked();
+  let refused = Infinity;
+  const write = async (record: Parameters<ChatStorage["write"]>[0]) => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    if (refused++ < 1) throw new Error("Full");
+    await disk.write(record);
+  };
+  const lifetime = new AbortController();
+  const first = await (await device()).start(Promise.resolve({ ...disk, write }), memoryStorage(), lifetime);
+  const second = await (await device()).start(Promise.resolve(disk));
+  first.write("old");
+  await first.flush();
+  const third = await (await device()).start(Promise.resolve(disk));
+  first.write("new");
+  refused = 0;
+  // The page is hidden in the moment that it is closed, and the first write fails.
+  lifetime.abort();
+  await first.flush();
+  await settle();
+  await settle();
+  await Promise.all([second.flush(), third.flush()]);
+  expect([[second.draft().text, third.draft().text].join(""), (await itemsOn(disk)).drafts]).toEqual(["new", ["new"]]);
+});
+
 test("a draft that is typed on while another one is written stays on the device until the new words are there", async () => {
   const { disk } = await saved({ text: "one", sending: [] }, "chat");
   await saved({ text: "two", sending: [] }, "other", disk);

@@ -153,6 +153,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     later(pause = Math.min(pause * 2, 60_000));
   };
   const save = async (id: string) => {
+    if (ended) return;
     const next = untracked(() => toStore(id));
     dirty.delete(id);
     try {
@@ -172,7 +173,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     writes = done.then(() => {}, () => {});
     return done;
   };
-  /** Other windows may go on with what was here. */
+  /** Other windows may go on with what was here, so nothing is written any more. */
   let ended = false;
   const flush = async () => {
     await kept;
@@ -308,7 +309,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     if (error instanceof KeyLost) startOver.set(error.startOver);
     return recordsIn(undefined);
   }).catch(() => recordsIn(undefined));
-  lifetime.addEventListener("abort", () => void flush().then(() => dirty.size ? flush() : undefined).finally(() => { ended = true; close(); [...held.keys()].forEach(free); }), { once: true });
+  lifetime.addEventListener("abort", () => void flush().then(flush).then(() => inTurn(async () => { ended = true; })).finally(() => { close(); [...held.keys()].forEach(free); }), { once: true });
 
   // What goes, and when.
 
@@ -520,7 +521,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       unsure.delete(id);
       // Nobody needs to ask for what was taken in again, once it is gone from the device.
       for (const message of messages()) if (message.replaces?.some((taken) => taken.id === id)) void inTurn(async () => {
-        if (dirty.has(message.id) || find(message.id) !== message) return;
+        if (ended || dirty.has(message.id) || find(message.id) !== message) return;
         await records?.save(id, undefined, true);
         messages.update((all) => all.map((one) => one === message ? { ...one, replaces: one.replaces!.filter((taken) => taken.id !== id) } : one));
       }).catch(() => {});

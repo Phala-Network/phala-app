@@ -2000,6 +2000,36 @@ test("the menu of the message box stays open, with its place, when the box goes 
   await expect(add).toBeFocused();
 });
 
+test("the settings keep the keyboard's place when their names go from a column to a list", async ({ page }) => {
+  const size = (width) => page.setViewportSize({ width, height: 844 });
+  await size(825);
+  await open(page);
+  await page.keyboard.press("Control+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const [close, tabs] = [settings.getByRole("button", { name: "Close" }), settings.getByRole("tab")];
+  await expect(close).toBeFocused();
+  await size(590);
+  await expect(tabs).toHaveCount(0);
+  await expect(close).toBeFocused();
+  await size(825);
+  await expect(tabs).toHaveCount(4);
+  await expect(close).toBeFocused();
+  // A name that goes away hands it on to what stands for it.
+  await tabs.first().focus();
+  for (const at of [1, 2]) {
+    await page.keyboard.press("ArrowDown");
+    await expect(tabs.nth(at)).toBeFocused();
+  }
+  await size(590);
+  await expect(settings.getByRole("button", { name: "Back to Settings" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  const chat = settings.getByRole("button", { name: "Chat", exact: true });
+  await expect(chat).toBeFocused();
+  // Beside the column one part is always open, here the first.
+  await size(825);
+  await expect(tabs.first()).toBeFocused();
+});
+
 test("from the empty message field, a key edits the last message and another regenerates the reply", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 640 });
   await open(page);

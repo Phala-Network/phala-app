@@ -17,7 +17,7 @@ export const PageSheets = context<(() => () => void) | undefined>(undefined);
 const Title = context((): string => "");
 
 /** The head of the sheet around it, and how many take it along: a new part of it may come before the old one is gone. */
-const Head = context<{ /** None where what the sheet holds brings its own. */ head: () => JSX.Element | undefined; taken: Signal<number> } | undefined>(undefined);
+const Head = context<{ head: () => JSX.Element; taken: Signal<number>; /** How high the head is where it stands beside a column. */ room: () => number; /** Whether it does. */ beside: () => boolean } | undefined>(undefined);
 
 /** At the top of what scrolls in a sheet: its head, where that and a field do not fit together. A finger moves nothing but what scrolls. */
 export function SheetHead(): JSX.Element {
@@ -25,7 +25,13 @@ export function SheetHead(): JSX.Element {
   if (!frame) return null;
   frame.taken.update((count) => count + 1);
   cleanup(() => frame.taken.update((count) => count - 1));
-  return <If when={isTiny()}>{frame.head()}</If>;
+  return <If when={isTiny() && !frame.beside()}>{frame.head()}</If>;
+}
+
+/** The place of a head that stands beside a column, over the part it names. */
+export function SheetHeadRoom(): JSX.Element {
+  const frame = Head();
+  return <View class="shrink-0" style={{ height: frame?.room() ?? 0 }} />;
 }
 
 interface FrameProps {
@@ -39,8 +45,8 @@ interface FrameProps {
   actions?: JSX.Element;
   /** For a column beside its content: wider, and as high as it may be whatever it shows. */
   wide?: boolean;
-  /** What it holds brings a head of its own, as the settings do beside their column. */
-  bare?: boolean;
+  /** The width of a column as high as the sheet, which the head stands beside. The head stays the same one without it. What is beside the column starts with a `SheetHeadRoom`. */
+  column?: number;
   /** Over the whole screen, for a page of its own on a phone. */
   full?: boolean;
   /** At full height from the start on iPhone, for a question to be seen whole: at half height the rest is behind the buttons, with no hint of it. */
@@ -99,8 +105,11 @@ export function SheetFrame(props: FrameProps): JSX.Element {
   /** The first control has the focus at first, and Enter must not do one of the actions by surprise. */
   const focusClose = (close: ViewRef) => { if (props.actions && platform.desktop) requestAnimationFrame(() => close.focus()); };
   const taken = signal(0);
-  const head = () => props.bare ? undefined : (
-    <View class="gap-1 px-4 md:px-7" classList={{ "pb-2 pt-5": !isLow(), "py-1": isLow() }}>
+  const room = signal(0);
+  const notices = signal(0);
+  const beside = () => props.column !== undefined;
+  const head = () => (
+    <View class="gap-1 px-4 md:px-7" classList={{ "pb-2 pt-5": !isLow(), "py-1": isLow(), "absolute right-0 z-10": beside() }} style={{ left: props.column, top: beside() ? notices() : undefined }} onLayout={({ bounds }) => room.set(bounds.size.height)}>
       <View class="flex-row items-center justify-between gap-2">
         {props.mark}
         <Text role="header" class="min-w-0 flex-1 text-xl font-semibold tracking-[-0.015em] text-foreground" style={{ numberOfLines: isCramped() ? 1 : undefined }}>{props.heading ?? props.title}</Text>
@@ -113,9 +122,9 @@ export function SheetFrame(props: FrameProps): JSX.Element {
   );
   return (
     <Panel open={props.open} title={props.title} wide={props.wide} full={props.full} tall={props.tall} onClose={props.onClose}>
-      <If when={!(isTiny() && taken())}>{head()}</If>
-      <If when={props.open}><Notifications inSheet /></If>
-      <Title.Provider value={() => props.title}><Head.Provider value={{ head, taken }}>{props.children}</Head.Provider></Title.Provider>
+      <If when={!(isTiny() && taken() && !beside())}>{head()}</If>
+      <If when={props.open}><View onLayout={({ bounds }) => notices.set(bounds.size.height)}><Notifications inSheet /></View></If>
+      <Title.Provider value={() => props.title}><Head.Provider value={{ head, taken, room, beside }}>{props.children}</Head.Provider></Title.Provider>
     </Panel>
   );
 }

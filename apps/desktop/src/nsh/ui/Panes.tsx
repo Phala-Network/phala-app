@@ -1,6 +1,6 @@
 // The parts of the settings, the same in the app and on the web: their names in
 // a column beside the open one, or without the room, a list that opens one at a time.
-import { effect, Scroll, Text, View, type JSX } from "nsh";
+import { cleanup, effect, Scroll, Text, untracked, View, type JSX, type ViewRef } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { IconButton, LIT, LIT_PLACE, OPEN_PLACE, PressTarget } from "./Button";
 import { Icon } from "./Icon";
@@ -15,10 +15,14 @@ export const panesFit = (width: number) => width >= 640;
 
 /** A row of the list was pressed, so the keyboard goes along to the way back. */
 let chosen = false;
+/** The way back while there is one. */
+let back: ViewRef | undefined;
 
 /** The way from a part to the list. Whatever holds the parts has it in its head, before the name of the open one. */
 export function PaneBack(props: { label: string; onPress: () => void }): JSX.Element {
-  return <IconButton ghost ref={(button) => { if (chosen) requestAnimationFrame(() => button.focus()); chosen = false; }} label={props.label} icon={icons.chevronLeft} onPress={props.onPress} />;
+  let own: ViewRef | undefined;
+  cleanup(() => { if (back === own) back = undefined; });
+  return <IconButton ghost ref={(button) => { back = own = button; if (chosen) requestAnimationFrame(() => button.focus()); chosen = false; }} label={props.label} icon={icons.chevronLeft} onPress={props.onPress} />;
 }
 
 export function Panes<Name extends string>(props: {
@@ -37,22 +41,37 @@ export function Panes<Name extends string>(props: {
   columnWidth?: number;
   /** Over the column, and over the open part beside it. */
   columnTop?: () => JSX.Element;
-  top?: (title: string) => JSX.Element;
+  top?: () => JSX.Element;
 }): JSX.Element {
   const shown = () => props.panes.find(({ name }) => name === props.value) ?? (props.column ? props.panes[0] : undefined);
   /** Its row has the keyboard again when the list comes back. */
   let last: Name | undefined;
   effect(() => { if (props.value) last = props.value; });
+  // The names are a column or a list, and the keyboard goes along from one to the other, or to the way back.
+  const names = new Map<Name, ViewRef>();
+  const named = (name: Name) => (row: ViewRef) => { names.set(name, row); cleanup(() => { if (names.get(name) === row) names.delete(name); }); };
+  let within = false;
+  let before = untracked(() => props.column);
+  /** One that is taken away loses the focus first. */
+  const left = () => { const was = before; requestAnimationFrame(() => { if (was === before) within = false; }); };
+  effect(() => {
+    const column = props.column;
+    if (column === before) return;
+    before = column;
+    if (!within) return;
+    const name = untracked(() => shown()?.name) ?? last ?? props.panes[0]?.name;
+    requestAnimationFrame(() => (column || untracked(() => !props.value) ? name && names.get(name) : back)?.focus());
+  });
   return (
     <View class="min-h-0 flex-1" classList={{ "flex-row": props.column }}>
       <If when={props.column}>
-        <View class="shrink-0 grow-0" classList={{ "bg-sidebar": !!props.toned }} style={{ width: props.columnWidth ?? PANES }}>{props.columnTop?.()}<Scroll class="min-h-0 flex-1">
+        <View class="shrink-0 grow-0" classList={{ "bg-sidebar": !!props.toned }} onFocusIn={() => { within = true; }} onFocusOut={left} style={{ width: props.columnWidth ?? PANES }}>{props.columnTop?.()}<Scroll class="min-h-0 flex-1">
           <Tabs accessibilityLabel={props.label} orientation="vertical" class={`gap-0.5 px-2.5 ${props.columnTop ? "py-1" : "py-2.5"}`}>
             <Each of={props.panes} key={({ name }) => name}>
               {(pane) => {
                 const open = () => shown()?.name === pane().name;
                 return (
-                  <Tab selected={open()} onPress={() => props.onChange(pane().name)} classList={{ [OPEN_PLACE]: open(), [LIT_PLACE]: !open() }}
+                  <Tab ref={named(pane().name)} selected={open()} onPress={() => props.onChange(pane().name)} classList={{ [OPEN_PLACE]: open(), [LIT_PLACE]: !open() }}
                     class="min-h-(--height-nav) pointer-coarse:min-h-(--touch) flex-row items-center gap-3 rounded-(--radius-nav) px-2.5 py-1 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
                     <Icon source={pane().icon} />
                     <Text class="min-w-0 flex-1 text-sm text-foreground">{pane().title()}</Text>
@@ -65,10 +84,10 @@ export function Panes<Name extends string>(props: {
       </If>
       <If when={shown()} else={
         <Scroll class="min-h-0 flex-1" keyboardShouldPersistTaps="handled">
-          <View role="group" accessibilityLabel={props.label} class="px-2 py-2">
+          <View role="group" accessibilityLabel={props.label} onFocusIn={() => { within = true; }} onFocusOut={left} class="px-2 py-2">
             <Each of={props.panes} key={({ name }) => name}>
               {(pane) => (
-                <PressTarget ref={(row) => { if (last === pane().name) requestAnimationFrame(() => row.focus()); }} accessibilityLabel={pane().title()} onPress={() => { chosen = true; props.onChange(pane().name); }}
+                <PressTarget ref={(row) => { named(pane().name)(row); if (last === pane().name) requestAnimationFrame(() => row.focus()); }} accessibilityLabel={pane().title()} onPress={() => { chosen = true; props.onChange(pane().name); }}
                   class={`min-h-(--height-row) flex-row items-center gap-3 rounded-(--radius-item) px-3 ${LIT}`}>
                   <Icon source={pane().icon} muted />
                   <Text class="min-w-0 flex-1 text-sm font-medium text-foreground">{pane().title()}</Text>
@@ -80,7 +99,7 @@ export function Panes<Name extends string>(props: {
         </Scroll>
       }>
         <View class="min-h-0 min-w-0 flex-1">
-          {props.column ? props.top?.(shown()!.title()) : undefined}
+          {props.column ? props.top?.() : undefined}
           {/* Each starts at its top. */}
           <Each of={props.panes.filter((pane) => pane === shown()).map(({ name }) => name)}>{(name) => <>{props.view(name())}</>}</Each>
         </View>

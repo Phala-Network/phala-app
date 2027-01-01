@@ -192,17 +192,28 @@ What the service does, stores and sees, and which claims hold, is in its
   - *Several windows.* Three browser locks: `send/<id>` from the note until the chat has the
     message, `window/<id>` as long as a window lives, `old` for the change of old records. Each
     window has a draft of its own. When it closes, its draft goes to another one: into the
-    field if that is empty, otherwise into the queue for the user.
+    field if that is empty, otherwise into the queue for the user. Windows tell each other
+    that they are there when they open, so each can wait for the end of every other.
   - *One comparison.* A window writes a shared message only if the device still has what it
     last saw. If not, the other window's stays, and new words become a message of their own
     that waits for the user.
+  - *Nothing is removed on a hint.* Words leave the device only because the chat has exactly
+    them, or because a person sent, moved or deleted them. If a message arrived and its words
+    were changed since, the change stays as a message of its own. An old record is removed
+    only if it is still the one that was read. That a chat is absent says nothing.
+  - *An edit that came back* keeps its id when it is sent again, so two windows cannot send it twice.
+  - *A picture that is missing* is kept as missing. The message waits and says so; it never
+    goes without the picture unless the user removes it.
   - *Words taken into another message* ("Add to draft", a new wording). The new record names
     those that it `replaces`. From then on they do not count, and only afterwards are they removed.
   - Records that cannot be read stay as they are. What versions before kept in one record for
     each place is turned into these at the start, each message by itself and the old record
     last, so it goes on after a cut. Those versions do not show the new records, but leave them alone.
-  - What was not sent for a chat stays on the device, sealed, as long as the chat can be
-    brought back, and waits for the user then. It goes once the service has the chat no more.
+  - What was not sent for a chat that is deleted while the app runs stays on the device,
+    sealed, as long as the chat can be brought back, and waits for the user then. After that
+    it is removed. If the app only finds at its start that the service has no such chat, it
+    cannot tell a deleted one from one that never came to be: the words then wait on the page
+    for a new chat.
 - **What to ask next** (`next-questions.ts`). Under a reply that ended in front of the
   user, up to three questions. Only the device that sent the message asks for them, once
   the reply is proven, and only where a message could be sent. It asks the reply's model in

@@ -50,6 +50,11 @@ export function createMove({ storage, chats: { state, find, change }, records, s
     const id = here?.id ?? await storage.idFor(`RedPill chat ${old.id}`);
     await storage.sync?.(id);
     const stored = await storage.records([id]);
+    if (stored.partial?.has(id)) {
+      // What is missing would be added once more.
+      if (stored.failure) throw stored.failure;
+      return "unread";
+    }
     const there = new Map<string, Message>();
     try {
       for (const record of stored) if (record.id !== id) there.set(record.id, decodeMessage(record.data));

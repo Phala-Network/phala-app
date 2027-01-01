@@ -14,6 +14,29 @@ const TIME_LIMIT = 60_000;
 export type OfficeKind = "docx" | "pptx" | "xlsx";
 
 export async function readOffice(file: Uint8Array, kind: OfficeKind, signal: AbortSignal): Promise<DocumentText> {
+  const document = await within(file, signal, { docx: word, pptx: slides, xlsx: sheets }[kind]);
+  if (!document.pieces.some((piece) => piece)) throw new DocumentError("noText");
+  return document;
+}
+
+export interface Sheet {
+  name: string;
+  hidden: boolean;
+  /** The values of its rows that have any, as the file keeps them. */
+  rows: string[][];
+}
+
+/** The sheets of a workbook to look at. What a model reads of it is `readOffice`. */
+export const readSheets = (file: Uint8Array, signal: AbortSignal): Promise<Sheet[]> => within(file, signal, async (parts) => {
+  const all: Sheet[] = [];
+  for await (const { name, hidden, text } of eachSheet(parts)) {
+    all.push({ name: name ?? String(all.length + 1), hidden, rows: text.split("\n").filter((row) => row.trim()).map((row) => row.split("\t")) });
+  }
+  return all;
+});
+
+/** Reads with an end to the time, and says every trouble in the same words. */
+async function within<T>(file: Uint8Array, signal: AbortSignal, read: (parts: Parts) => Promise<T>): Promise<T> {
   // An encrypted file is wrapped in the container of the formats before 2007.
   if (file[0] === 0xd0 && file[1] === 0xcf) throw new DocumentError("password");
   const deadline = Date.now() + TIME_LIMIT;
@@ -22,9 +45,7 @@ export async function readOffice(file: Uint8Array, kind: OfficeKind, signal: Abo
     if (Date.now() > deadline) throw new DocumentError("tooSlow");
   };
   try {
-    const document = await { docx: word, pptx: slides, xlsx: sheets }[kind](unzip(file, goOn));
-    if (!document.pieces.some((piece) => piece)) throw new DocumentError("noText");
-    return document;
+    return await read(unzip(file, goOn));
   } catch (error) {
     signal.throwIfAborted();
     // An address that is none, for example.
@@ -178,6 +199,18 @@ async function slides(parts: Parts): Promise<DocumentText> {
 }
 
 async function sheets(parts: Parts): Promise<DocumentText> {
+  const pieces: string[] = [];
+  let filled = false;
+  for await (const { name, hidden, text } of eachSheet(parts)) {
+    const rows = tidy(text);
+    filled ||= Boolean(rows);
+    pieces.push(`[Sheet: ${name ?? pieces.length + 1}${hidden ? " (hidden)" : ""}]\n${rows}`.trimEnd());
+  }
+  return { unit: "sheet", pieces: filled ? pieces : [], of: pieces.length };
+}
+
+/** The sheets with their rows as lines. */
+async function* eachSheet(parts: Parts): AsyncGenerator<{ name?: string; hidden: boolean; text: string }> {
   const main = "xl/workbook.xml";
   const list = await parts(main);
   if (list === undefined) throw new DocumentError("damaged");
@@ -186,22 +219,19 @@ async function sheets(parts: Parts): Promise<DocumentText> {
   const shared = await sharedStrings(await parts(at("sharedStrings")) ?? []);
   const dates = await dateStyles(await parts(at("styles")) ?? []);
   const add = limited();
-  const pieces: string[] = [];
   let since1904 = false;
-  let filled = false;
   for await (const batch of list) {
     for (const { kind, name, value } of batch) {
       if (kind !== "open") continue;
       if (name === "workbookPr") since1904 = /^(1|true)$/.test(attribute(value, "date1904") ?? "");
       const path = name === "sheet" ? targets.get(relation(value) ?? "")?.path : undefined;
       if (!path) continue;
-      const rows = tidy(await cells(await parts(path) ?? [], { shared, dates, since1904, add }));
-      filled ||= Boolean(rows);
-      const hidden = attribute(value, "state")?.toLowerCase().includes("hidden") ? " (hidden)" : "";
-      pieces.push(`[Sheet: ${attribute(value, "name") ?? pieces.length + 1}${hidden}]\n${rows}`.trimEnd());
+      yield {
+        name: attribute(value, "name"), hidden: Boolean(attribute(value, "state")?.toLowerCase().includes("hidden")),
+        text: await cells(await parts(path) ?? [], { shared, dates, since1904, add }),
+      };
     }
   }
-  return { unit: "sheet", pieces: filled ? pieces : [], of: pieces.length };
 }
 
 async function sharedStrings(xml: Xml): Promise<string[]> {

@@ -13,7 +13,7 @@ const TIME_LIMIT = 60_000;
 
 type Report = { of: number; text: string } | { trouble: Trouble | undefined };
 
-const address = async (asset: string) => String(await host.call("asset.url", asset));
+export const address = async (asset: string) => String(await host.call("asset.url", asset));
 
 export const readPdf: ReadPdf = async (file, { room, signal, onPage }) => {
   const [start, ...rest] = await Promise.all([thread, pdf, worker, maps].map(address));

@@ -46,6 +46,13 @@ for (const name of ["pdf", "pdf.worker"]) await cp(path.join(root, PDFJS, `legac
 const maps = (await readdir(path.join(root, PDFJS, "cmaps"))).filter((file) => file.endsWith(".bcmap"));
 await writeFile(path.join(app, PDFJS, "cmaps.json"), JSON.stringify(Object.fromEntries(await Promise.all(maps.map(async (file) =>
   [file.slice(0, -".bcmap".length), await readFile(path.join(root, PDFJS, "cmaps", file), "base64")])))));
+// What only some PDFs need to be drawn: two fonts of signs, and how JPEG 2000 and JBIG2 are unpacked. All under BSD or Apache licenses, which go along.
+const PARTS = ["standard_fonts/FoxitSymbol.pfb", "standard_fonts/FoxitDingbats.pfb", "wasm/openjpeg.wasm", "wasm/jbig2.wasm"];
+const LICENSES = ["standard_fonts/LICENSE_FOXIT", "wasm/LICENSE_OPENJPEG", "wasm/LICENSE_PDFJS_OPENJPEG", "wasm/LICENSE_JBIG2", "wasm/LICENSE_PDFJS_JBIG2"];
+await writeFile(path.join(app, PDFJS, "parts.json"), JSON.stringify(Object.fromEntries([
+  ...await Promise.all(PARTS.map(async (file) => [path.basename(file), await readFile(path.join(root, PDFJS, file), "base64")])),
+  ...await Promise.all(LICENSES.map(async (file) => [path.basename(file), await readFile(path.join(root, PDFJS, file), "utf8")])),
+])));
 // The contract's samples stay where they are, two directories further up from here.
 const contract = path.join(app, "src/nsh/chat/engine/contract.test.ts");
 await writeFile(contract, (await readFile(contract, "utf8")).replaceAll("../services/", "../../../services/"));

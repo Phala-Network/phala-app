@@ -429,9 +429,11 @@ test("what is wrong shows beside a new chat, also without the sidebar, and its p
     await open(page, { scene });
     await expect(place(page), scene).toHaveAccessibleName(`Protection: ${words}`);
   }
+  // The sidebar goes and comes back. Each has to be over, or a press begins on the row of the one that goes.
   await page.keyboard.press("Control+Shift+S");
-  // While the sidebar slides away, its own is there too.
-  await button(page.getByRole("region", { name: "New chat" }), "Show or hide the sidebar, Protection needs your attention").click();
+  await expect(page.getByRole("navigation")).toHaveCount(0);
+  await button(page, "Show or hide the sidebar, Protection needs your attention").click();
+  await expect(button(page, "Show or hide the sidebar")).toBeFocused();
   await place(page).click(NAME);
   await page.getByRole("button", { name: /Start.*Service/ }).click();
   await expect(place(page)).toHaveAccessibleName("Protection: Protected");

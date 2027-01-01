@@ -891,11 +891,11 @@ export function createChatEngine(options: EngineOptions) {
       }
       change(id, (current) => {
         const next = eraseFrom(current, gone);
-        // An automatic title is made from how the chat began.
-        const first = (messageId: string | null) => messageId === null || conversation.messages.some((message) => message.id === messageId && message.parentId === null);
-        if (current.renamed || !conversation.messages.some((message) => gone.has(message.id) && first(message.parentId))) return next;
-        const question = activePath(next).find((message) => message.role === "user" && !message.erased);
-        return { ...next, title: question?.role === "user" ? firstLine(question) : NO_TITLE };
+        // An automatic title is made from the first question and its replies. Whoever deletes another version of it keeps the title.
+        const about = firstQuestion(conversation);
+        if (current.renamed || !conversation.messages.some((message) => gone.has(message.id) && about && [message.id, message.parentId].includes(about.id))) return next;
+        const question = firstQuestion(next);
+        return { ...next, title: question ? firstLine(question) : NO_TITLE };
       });
       save(id);
       if (isEmpty) await this.bin(id);
@@ -966,6 +966,9 @@ export function createChatEngine(options: EngineOptions) {
 }
 
 const NO_TITLE = "New chat";
+/** The oldest question that is left. */
+const firstQuestion = ({ messages }: Conversation) => messages.reduce<UserMessage | undefined>((first, message) =>
+  message.role === "user" && !message.erased && !(first && first.createdAt <= message.createdAt) ? message : first, undefined);
 /** So many chats are read at a time, for a search or an export of all. */
 const AT_ONCE = 200;
 /** So many imported chats come into the list at a time. */

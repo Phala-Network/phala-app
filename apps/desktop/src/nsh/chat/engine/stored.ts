@@ -256,3 +256,29 @@ export function mergeMessage(theirs: Message, ours: Message): Message {
   if (theirs.run.state !== "over") return ours.run.state === "over" ? ours : theirs;
   return ours.verification && !theirs.verification ? { ...theirs, verification: ours.verification } : theirs;
 }
+
+export const MAX_STORED = 300_000;
+
+export interface StoredDocument {
+  role: "document";
+  id: string;
+  from: string;
+  session: string;
+  text: string;
+  copy?: true;
+  erased?: never;
+}
+type Deleted = Pick<StoredDocument, "role" | "id"> & { erased: true };
+
+export function validDocument(item: StoredDocument) {
+  return item.role === "document" && typeof item.id === "string" && typeof item.from === "string"
+    && typeof item.session === "string" && typeof item.text === "string" && item.text.length <= MAX_STORED
+    && (item.copy === undefined || item.copy === true) && item.erased === undefined;
+}
+
+export function documentIn({ id, data }: ChatRecord) {
+  const item = decode<StoredDocument | Deleted>(data);
+  if (item.role !== "document") return undefined;
+  if (item.id !== id || (!item.erased && !validDocument(item))) throw new Error("This document is damaged.");
+  return item;
+}

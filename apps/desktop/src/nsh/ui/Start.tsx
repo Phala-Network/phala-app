@@ -26,11 +26,13 @@ export function StartMark(props: { size: number }) {
 
 /** Where the strokes begin on that grid, and how much of it they take. */
 const [LEFT, TOP, SPAN] = [11, 10.7, 27] as const;
+/** The mark has four pieces: its first and fourth stroke are one. */
+const PIECE = [0, 1, 2, 0, 3] as const;
 const DIM = 0.28;
 
 /**
- * The mark where an icon stands: while `working` a light goes through its strokes as they
- * are written, and rests before it starts again. After that it is an icon like the others.
+ * The mark where an icon stands: while `working` a light goes through its pieces in the
+ * order they are written, and rests before it starts again. After that it is an icon like the others.
  * Only the light moves, natively and at a low rate, as this can take minutes.
  */
 export function WorkingMark(props: { working: boolean; size?: number }) {
@@ -42,7 +44,7 @@ export function WorkingMark(props: { working: boolean; size?: number }) {
         const motion = createMotion();
         effect(() => {
           if (!props.working || reduceMotion()) return motion.reset();
-          const from = index * 0.08;
+          const from = PIECE[index]! / 9;
           void motion.play({
             keyframes: { opacity: [DIM, { offset: from, value: DIM }, { offset: from + 0.14, value: 1 }, { offset: from + 0.3, value: 1 }, { offset: from + 0.55, value: DIM }, DIM] },
             duration: 1800, easing: "easeInOut", iterations: "infinite", frameRate: 24,
@@ -54,8 +56,8 @@ export function WorkingMark(props: { working: boolean; size?: number }) {
   );
 }
 
-/** What opens below a line, in the place it then has. */
-export function Unfold(props: { class?: string; children?: JSX.Element }) {
-  const motion = createMotion({ enter: SWAP });
+/** What opens below a line or joins the page, in the place it then has. `still` for one that was there before. */
+export function Unfold(props: { class?: string; still?: boolean; children?: JSX.Element }) {
+  const motion = createMotion(untracked(() => props.still) ? {} : { enter: SWAP });
   return <View class={props.class} style={motion.style}>{props.children}</View>;
 }

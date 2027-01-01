@@ -1,5 +1,5 @@
-import { announce, batch, type Bounds, cleanup, computed, effect, keymap, List, Overlay, platform, reduceMotion, signal, untracked, View, type ListRef } from "nsh";
-import { Button, IconButton, icons, isMobileApp, isPhone } from "../ui";
+import { announce, batch, type Bounds, cleanup, computed, createMotion, effect, keymap, List, Overlay, platform, reduceMotion, signal, untracked, View, type ListRef } from "nsh";
+import { Button, IconButton, icons, isMobileApp, isPhone, SWAP, Unfold } from "../ui";
 import { compactionBelow } from "./engine/compaction";
 import { textOf, versionsOf } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
@@ -75,6 +75,7 @@ export function Transcript(props: {
   onEditLast: (edit: (back: () => void) => void) => void;
 }) {
   let list: ListRef | undefined;
+  const writing = () => { const reply = props.messages.at(-1); return reply?.role === "assistant" && reply.status === "streaming"; };
   const { places, conversation: { id: conversationId } } = props;
   /**
    * NSH opens at the end with as many rows as it estimates would fill the page, and puts older ones behind them in
@@ -82,6 +83,8 @@ export function Transcript(props: {
    * drawn in one go: Firefox and Safari would go through it with Tab in the order of the document.
    */
   const estimate = props.messages.length > SHORT ? 600 : 160;
+  /** The first question of a chat takes the place of the start page, which would be a hard cut. */
+  const begins = createMotion(untracked(() => props.messages.length === 2 && writing()) ? { enter: SWAP } : {});
   // Read now, as opening at the end already counts as scrolling.
   const place = places.get(conversationId);
   const offset = signal(0);
@@ -190,7 +193,6 @@ export function Transcript(props: {
   const release = () => { held = false; follow(); };
   cleanup(() => cancelAnimationFrame(frame));
   let far = false;
-  const writing = () => { const reply = props.messages.at(-1); return reply?.role === "assistant" && reply.status === "streaming"; };
   const away = computed(() => far = toEnd() > (!writing() || below() ? FOLLOW : far ? NEAR : FAR));
 
   const moving = signal(false);
@@ -319,7 +321,7 @@ export function Transcript(props: {
           onStep={(step) => { const { length } = matches(); if (length) goTo((at() + step + length) % length); }}
           onField={(field) => { findField = field; }} onClose={() => { finding.set(false); query.set(""); props.onFindEnd(); }} />
       </If>
-      <View selectable class="min-h-0 flex-1" contextMenu={platform.os === "android" ? undefined : [{ role: "copy" }, { role: "selectAll" }, ...props.actions.quote ? [{ label: t("message.quote"), onSelect: quote }] : []]} onSelectionChange={(event) => {
+      <View selectable class="min-h-0 flex-1" style={begins.style} contextMenu={platform.os === "android" ? undefined : [{ role: "copy" }, { role: "selectAll" }, ...props.actions.quote ? [{ label: t("message.quote"), onSelect: quote }] : []]} onSelectionChange={(event) => {
         const text = event.text.trim();
         selection.set(text);
         if (text) marked.set(!event.dragging && event.pageBounds ? { text, bounds: event.pageBounds } : undefined);
@@ -408,11 +410,11 @@ export function Transcript(props: {
         )}
       </If>
       <If when={away()}>
-        <View class="absolute bottom-3 left-0 right-0 flex-row justify-center gap-2" style={{ pointerEvents: "box-none" }}>
+        <View class="absolute bottom-3 left-0 right-0 flex-row justify-center" style={{ pointerEvents: "box-none" }}><Unfold class="flex-row gap-2">
           {/* The one below the reply may be out of view. */}
           <If when={props.aloud.isReadingIn(props.messages)}><IconButton label={t("aloud.stop")} icon={icons.stop} onPress={props.aloud.stop} /></If>
           <If when={!following()}><IconButton label={t("message.latest")} icon={icons.arrowDown} onPress={() => following.set(true)} /></If>
-        </View>
+        </Unfold></View>
       </If>
     </View>
   );

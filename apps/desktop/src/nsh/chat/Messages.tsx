@@ -273,6 +273,17 @@ export function createUnfolded() {
 /** Whether its earlier messages are being summarised. */
 export const makingRoom = (chat?: Conversation) => Boolean(chat?.compactions?.some(({ status }) => status === "streaming"));
 
+/** Whether what this names goes on for more than half a second. */
+function takesLong(what: () => string | undefined) {
+  const long = linkedSignal(() => { what(); return false; });
+  effect(() => {
+    if (!what()) return;
+    const timer = setTimeout(() => long.set(true), 500);
+    return () => clearTimeout(timer);
+  });
+  return long;
+}
+
 /** A reply shown so soon after it was asked for was asked for here. */
 const NEW = 2000;
 
@@ -343,13 +354,12 @@ export function Reply(props: {
   const proof = () => shownProof(props.message);
   /** The reply whose check has yet to end. */
   const unchecked = computed(() => proof()?.state === "verifying" ? props.message.id : undefined);
-  /** The check takes long enough to say so. Until then its place stays empty, as a word that shows for a moment only flickers. */
-  const slow = linkedSignal(() => { unchecked(); return false; });
-  effect(() => {
-    if (!unchecked()) return;
-    const timer = setTimeout(() => slow.set(true), 500);
-    return () => clearTimeout(timer);
-  });
+  /** These take long enough to say so. Until then their place stays empty, as words that show for a moment only flicker. */
+  const slow = takesLong(unchecked);
+  const stopsSlowly = takesLong(() => stopping() ? props.message.id : undefined);
+  /** Whether the reader saw it being written, and so sees its foot come. */
+  let seen = false;
+  effect(() => { if (streaming()) seen = true; });
   /** The last reply shows what can be done with it, one that is read aloud how to stop that, and one without a proof that it lacks it. */
   const revealed = () => props.last || reading() || (proof() && proof()?.state !== "verified") ? "" : REVEALED;
   return (
@@ -364,7 +374,7 @@ export function Reply(props: {
       {/* As high as the lines that may take its place, with the mark where theirs is. */}
       <If when={streaming() && !stopping() && thinking()}><View class="min-h-8 pointer-coarse:min-h-(--touch) justify-center"><WorkingMark working /></View></If>
       <If when={streaming() && !stopping() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
-      <If when={stopping()}><Note text={t(props.reconnecting ? "message.stopsLater" : "message.stopping")} /></If>
+      <If when={stopping() && (props.reconnecting || stopsSlowly())}><Note text={t(props.reconnecting ? "message.stopsLater" : "message.stopping")} /></If>
       <If when={filesNote(props.message)}>{(note) => <View role="status"><Note text={note()} /></View>}</If>
       <If when={early()}>
         <View class="flex-row flex-wrap items-center gap-2">
@@ -398,7 +408,7 @@ export function Reply(props: {
         )}
       </If>
       <If when={!streaming() || proof()}>
-        <View class={`-ml-2 flex-row flex-wrap items-center ${revealed()}`}>
+        <Unfold still={!seen}><View class={`-ml-2 flex-row flex-wrap items-center ${revealed()}`}>
           <If when={!streaming()}>
             <If when={props.actions}>{(actions) => <Versions message={props.message} version={props.version} actions={actions()} />}</If>
             <If when={text()}>
@@ -419,7 +429,7 @@ export function Reply(props: {
               </View>
             )}
           </If>
-        </View>
+        </View></Unfold>
       </If>
     </View>
   );

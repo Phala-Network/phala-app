@@ -140,7 +140,8 @@ replace)
     keys
     lost=${2:?which machine?}
     [ "$lost" != "${MACHINE:?}" ] && address "$lost" 2380 >/dev/null || fail "not this machine"
-    id=$(voters "$MACHINE" member list --write-out fields | awk -v name="\"$lost\"" '/^"ID"/ { id = $3 } /^"Name"/ && $3 == name { printf "%x\n", id }')
+    # "<id>, started, <name>, …"
+    id=$(voters "$MACHINE" member list | awk -F ', ' -v name="$lost" '$3 == name { print $1 }')
     [ -z "$id" ] || voters "$MACHINE" member remove "$id"
     voters "$MACHINE" member add "$lost" --peer-urls "https://$(address "$lost" 2380):443"
     echo "Start the new machine $lost with REPLACED=yes, and take that away once it follows."

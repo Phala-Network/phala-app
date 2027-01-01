@@ -1,0 +1,160 @@
+name: Phone with the real service
+on:
+  push:
+    branches: [feat/chat-phone-real-25]
+permissions: { actions: read, contents: read }
+defaults: { run: { shell: bash, working-directory: apps/desktop } }
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+  CARGO_PROFILE_RUNNER_LTO: "off"
+  CARGO_PROFILE_RUNNER_CODEGEN_UNITS: 16
+  CARGO_PROFILE_RUNNER_OPT_LEVEL: 1
+  CARGO_PROFILE_DEV_DEBUG: 0
+  # The run that has the apps, where only the tests changed since.
+  APPS: ""
+  KEPT: "1"
+  WINDOW: "1"
+  LOOKS: "1"
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  service:
+    if: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          cargo build --locked --manifest-path tests/chat/Cargo.toml
+          cp ../../services/chat/target/debug/chat-stand-in "$RUNNER_TEMP/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: service-linux, path: "${{ runner.temp }}/chat-stand-in", retention-days: 7 }
+
+  android-app:
+    if: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm, cache-dependency-path: apps/desktop/package-lock.json }
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
+        with: { version: v0.12.0, components: android }
+      - run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" < <(yes) > /dev/null
+          rustup target add x86_64-linux-android
+          # Packaging also builds the modules for this computer, where the recorder needs ALSA.
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libasound2-dev > /dev/null
+          npm ci --ignore-scripts
+          echo '{"addresses":["http://127.0.0.1:1"],"releases":{"service":[],"gateway":[]}}' > "$RUNNER_TEMP/none.json"
+          node scripts/stage-phone.mjs --service "$RUNNER_TEMP/none.json"
+          node tests/chat/phone/stage.mjs
+          rm -f ~/.android/debug.keystore
+          (cd .nsh/phone-service && nsh package . --target android --abi x86_64 --out "$RUNNER_TEMP/out")
+          node scripts/package-crates.mjs .nsh/phone-service phone/Cargo.lock
+          # Against an empty list it must fail, or it did not run at all.
+          if node scripts/package-crates.mjs .nsh/phone-service /dev/null 2> "$RUNNER_TEMP/crates.txt"; then echo "CRATES the check does nothing"; exit 1; fi
+          grep -q "^Error: Built with crates" "$RUNNER_TEMP/crates.txt"
+          echo "CRATES ok with Node $(node --version): $(grep -c '^source = ' .nsh/phone-service/.nsh/rust-describe/Cargo.lock) crates, all in phone/Cargo.lock"
+          cp "$(find "$RUNNER_TEMP/out" -name '*.apk')" "$RUNNER_TEMP/app.apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: app-android, path: "${{ runner.temp }}/app.apk", retention-days: 7 }
+
+  android:
+    needs: [service, android-app]
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env: { DATABASE_URL: "postgres://postgres:test@127.0.0.1/postgres" }
+    steps:
+      - *checkout
+      - *node
+      - name: Get the app and the service, and allow KVM
+        run: |
+          docker run --detach --name chat-db --publish 127.0.0.1:5432:5432 --env POSTGRES_PASSWORD=test postgres:18
+          for name in app-android service-linux; do gh run download "${APPS:-$GITHUB_RUN_ID}" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$RUNNER_TEMP"; done
+          chmod +x "$RUNNER_TEMP/chat-stand-in"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          until docker exec chat-db pg_isready --quiet --host 127.0.0.1; do sleep 1; done
+      - uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          working-directory: apps/desktop
+          script: node tests/chat/phone/drive.mjs android "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/chat-stand-in" "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with: { name: pictures-android, path: "${{ runner.temp }}/shots", if-no-files-found: ignore }
+
+  iphone-app:
+    if: true
+    # One Mac at a time, also with the job before this workflow.
+    concurrency: { group: phone-try, cancel-in-progress: false }
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - *checkout
+      - *node
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1
+        with: { version: v0.12.0 }
+      - run: |
+          rustup target add aarch64-apple-ios-sim
+          npm ci --ignore-scripts
+          echo '{"addresses":["http://127.0.0.1:1"],"releases":{"service":[],"gateway":[]}}' > "$RUNNER_TEMP/none.json"
+          node scripts/stage-phone.mjs --service "$RUNNER_TEMP/none.json"
+          node tests/chat/phone/stage.mjs
+          # First: an hour of building the app would hide that the service does not build here.
+          cargo build --locked --manifest-path tests/chat/Cargo.toml
+          cp ../../services/chat/target/debug/chat-stand-in "$RUNNER_TEMP/"
+          phone/share/build.sh .nsh/phone-service
+          (cd .nsh/phone-service && nsh package . --target ios-simulator --out "$RUNNER_TEMP/chat")
+          node scripts/package-crates.mjs .nsh/phone-service phone/Cargo.lock
+          # Against an empty list it must fail, or it did not run at all.
+          if node scripts/package-crates.mjs .nsh/phone-service /dev/null 2> "$RUNNER_TEMP/crates.txt"; then echo "CRATES the check does nothing"; exit 1; fi
+          grep -q "^Error: Built with crates" "$RUNNER_TEMP/crates.txt"
+          echo "CRATES ok with Node $(node --version): $(grep -c '^source = ' .nsh/phone-service/.nsh/rust-describe/Cargo.lock) crates, all in phone/Cargo.lock"
+          tar -czf "$RUNNER_TEMP/iphone.tar.gz" -C "$RUNNER_TEMP" chat chat-stand-in
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: app-iphone, path: "${{ runner.temp }}/iphone.tar.gz", retention-days: 7, compression-level: 0 }
+
+  iphone:
+    needs: iphone-app
+    concurrency: { group: phone-try, cancel-in-progress: false }
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    env: { DATABASE_URL: "postgres://postgres@127.0.0.1/postgres" }
+    steps:
+      - *checkout
+      - *node
+      - name: Postgres, the app and AXe
+        run: |
+          brew install --quiet postgresql@18
+          bin="$(brew --prefix postgresql@18)/bin"
+          "$bin/initdb" -D "$RUNNER_TEMP/db" -U postgres -A trust > /dev/null
+          "$bin/pg_ctl" -D "$RUNNER_TEMP/db" -o "-h 127.0.0.1 -p 5432 -k /tmp" -l "$RUNNER_TEMP/db.log" -w start
+          gh run download "${APPS:-$GITHUB_RUN_ID}" --repo "$GITHUB_REPOSITORY" --name app-iphone --dir "$RUNNER_TEMP"
+          tar -xzf "$RUNNER_TEMP/iphone.tar.gz" -C "$RUNNER_TEMP"
+          mkdir "$RUNNER_TEMP/bin" "$RUNNER_TEMP/axe"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/axe.tar.gz" https://github.com/cameroncooke/AXe/releases/download/v1.8.0/AXe-macOS-v1.8.0-universal.tar.gz
+          echo "7b76340b72e90d0f211bc7c4636f15009076eff07acef2f2b632b175debd8834  $RUNNER_TEMP/axe.tar.gz" | shasum -a 256 -c
+          tar -xzf "$RUNNER_TEMP/axe.tar.gz" -C "$RUNNER_TEMP/axe"
+          printf '#!/bin/sh\nexec "%s" "$@"\n' "$(find "$RUNNER_TEMP/axe" -name axe -type f -perm +111 | head -1)" > "$RUNNER_TEMP/bin/axe"
+          chmod +x "$RUNNER_TEMP/bin/axe"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          device=$(xcrun simctl list devices available -j | jq -r '.devices["com.apple.CoreSimulator.SimRuntime.iOS-26-2"][] | select(.name == "iPhone 17 Pro Max") | .udid')
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          xcrun simctl bootstatus "$device" -b
+      - run: node tests/chat/phone/drive.mjs ios "$(echo "$RUNNER_TEMP"/chat/*.app)" "$RUNNER_TEMP/chat-stand-in" "$RUNNER_TEMP/shots"
+      - if: ${{ failure() }}
+        run: find ~/Library/Logs/DiagnosticReports -name 'Phala*.ips' -exec cp {} "$RUNNER_TEMP/shots" \;
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with: { name: pictures-iphone, path: "${{ runner.temp }}/shots", if-no-files-found: ignore }

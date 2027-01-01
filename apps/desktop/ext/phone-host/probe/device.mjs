@@ -110,6 +110,8 @@ function android(app) {
       try {
         tree = dump();
       } catch (error) {
+        // An app that is just starting has no window to read yet.
+        if (error.message.includes("null root node")) return [];
         // The emulator may end the tool itself, as seen when the app's first web view starts.
         if (!/^Killed/m.test(error.message)) throw error;
         console.log("  uiautomator was killed, and is asked once more");
@@ -329,6 +331,18 @@ function ios(app) {
     holdAt: (x, y) => axe("touch", "-x", String(Math.round(x)), "-y", String(Math.round(y)), "--down", "--up", "--delay", "1.2"),
     drag: (x, from, to) => axe("swipe", "--start-x", String(Math.round(x)), "--start-y", String(Math.round(from)), "--end-x", String(Math.round(x)), "--end-y", String(Math.round(to)), "--duration", "0.5"),
     type: (text) => axe("type", text),
+    /** The system's question before the window for signing in, which belongs to no app. */
+    allowSignIn: () => reach(/^Continue$/, [0.7, 0.5, 0.3], { from: 0.4, to: 0.75, step: 20, seconds: 40 }),
+    /** What the app copied. */
+    pasted: () => simctl("pbpaste", udid),
+    /** On the keys of the screen: those of a Mac's keyboard put them away for good. */
+    tapKeys(text) {
+      const nodes = this.nodes(), named = (name) => nodes.findLast(({ label }) => label.toLowerCase() === name);
+      axe("batch", ...[...text].flatMap((letter) => {
+        const { x, y, width, height } = named(letter);
+        return ["--step", `tap -x ${Math.round(x + width / 2)} -y ${Math.round(y + height / 2)}`, "--step", "sleep 0.2"];
+      }));
+    },
     back: () => axe("gesture", "swipe-from-left-edge"),
     screenshot: (file) => simctl("io", udid, "screenshot", file),
     dark: (on) => simctl("ui", udid, "appearance", on ? "dark" : "light"),

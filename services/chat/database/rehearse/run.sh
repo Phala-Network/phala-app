@@ -9,7 +9,7 @@
 # service: cargo test --no-run --test service.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-export IMAGE=${IMAGE:-phala-chat-database:test} NETWORK=stage-wan OPERATOR_PASSWORD=operator-test REPLICATION_PASSWORD=replication-test
+export IMAGE=${IMAGE:-phala-chat-database:test} NETWORK=stage-wan REPLICATION_PASSWORD=replication-test OPERATOR_PASSWORD=operator-test
 work=${WORK:-$(mktemp -d)}
 store=s3://archive/db
 
@@ -33,15 +33,27 @@ names() { jq -r '.[].address | sub("[.]"; "-5432s.")' "$work/machines.json"; }
 plug_in() { # shellcheck disable=SC2046
     docker network connect --alias s3 --alias alarms.test $(names | sed 's/^/--alias /') "stage-$1" stage-door; }
 unplug() { docker network disconnect "stage-$1" stage-door; }
-door() {
+door_settings() {
     local m
     {
         printf 'defaults\n mode tcp\n timeout connect 5s\n timeout client 10m\n timeout server 10m\nresolvers d\n parse-resolv-conf\n hold valid 1s\n'
         printf 'frontend tls\n bind :443\n tcp-request inspect-delay 5s\n tcp-request content accept if { req.ssl_hello_type 1 }\n'
         jq -r 'to_entries[] | " use_backend \(.key) if { req.ssl_sni -i \(.value.address | sub("[.]"; "-5432s.")) }"' "$work/machines.json"
         for m in a b c; do printf 'backend %s\n server s machine-%s:5432 resolvers d init-addr none\n' $m $m; done
-        printf 'listen s3\n bind :9000\n server s store:9000 resolvers d init-addr none\nlisten alarms\n bind :8000\n server s alarms:8000 resolvers d init-addr none\n'
+        printf 'listen s3\n bind :9000\n'
+        # The store takes its time, or takes no calls.
+        case ${1:-well} in slow) printf ' tcp-request inspect-delay 4s\n tcp-request content accept if WAIT_END\n' ;; refuses) printf ' tcp-request connection reject\n' ;; esac
+        printf ' server s store:9000 resolvers d init-addr none\nlisten alarms\n bind :8000\n server s alarms:8000 resolvers d init-addr none\n'
     } >"$work/door.cfg"
+}
+# archive well|slow|refuses|hangs. Whoever is connected already stays so.
+archive() {
+    docker unpause stage-store >/dev/null 2>&1 || true
+    if [ "$1" = hangs ]; then docker pause stage-store >/dev/null; else door_settings "$1"; docker kill -s USR2 stage-door >/dev/null; sleep 2; fi
+}
+door() {
+    local m
+    door_settings
     docker rm -f stage-door >/dev/null 2>&1 || true
     # shellcheck disable=SC2046
     run -d --name stage-door --network stage-wan $(names | sed 's/^/--network-alias /') --sysctl net.ipv4.ip_unprivileged_port_start=0 -v "$work/door.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro" haproxy:3.2
@@ -50,24 +62,29 @@ door() {
 # certificate <name> [address]
 certificate() { docker run --rm --user "$(id -u):$(id -g)" -v "$work/keys:/k" "$IMAGE" certificates.sh /k "$@" >/dev/null; }
 set_stage() {
-    mkdir -p "$work"/{keys,alarms,bin,notes}
+    mkdir -p "$work"/{keys,alarms,bin,notes,logs}; rm -f "$work"/logs/*
     openssl rand -hex 32 >"$work/archive_key"
     jq -n '[["a", "aaaa.west.test"], ["b", "bbbb.east.test"], ["c", "cccc.middle.test"]] | map({key: .[0], value: {cvm: "cvm-\(.[0])", address: .[1]}}) | from_entries' >"$work/machines.json"
     certificate operator; for m in a b c; do certificate $m "$(address $m)"; docker network create --label stage --internal stage-$m >/dev/null; done
+    jq 'to_entries | map({key: .value.cvm, value: "\(.value.address | split(".")[0]) \(.key)"}) | from_entries' "$work/machines.json" >"$work/bin/platform.json"
     docker network create --label stage --internal stage-wan >/dev/null
     run -d --name stage-store --network stage-wan --network-alias store --tmpfs /store:size=4g --entrypoint sh rclone/rclone:1 \
-        -c 'mkdir -p /store/archive && exec rclone serve s3 --addr :9000 --auth-key key,secret --vfs-cache-mode writes --dir-cache-time 1s --cache-dir /tmp /store'
+        -c 'mkdir -p /store/archive && exec rclone serve s3 --addr :9000 --auth-key key,store-secret-test --vfs-cache-mode writes --dir-cache-time 1s --cache-dir /tmp /store'
     run -d --user "$(id -u):$(id -g)" --name stage-alarms --network stage-wan --network-alias alarms -v "$here:/here:ro" -v "$work/alarms:/alarms" --entrypoint python3 python:3.13-slim-bookworm /here/alarms.py
     door
     # The platform, as operate.sh asks it. With the file `silent` it says nothing of use.
     cat >"$work/bin/phala" <<'END'
 #!/usr/bin/env bash
 [ "$1 $2 $3" = "--profile phala cvms" ] || exit 2
-id=${*: -1}; on=stage-${id#cvm-}-on watch=stage-${id#cvm-}-watch
-[ ! -e "$(dirname "$0")/silent" ] || { [ "$4" = stop ] || echo '{"status": "unknown"}'; exit 0; }
+id=${*: -1}; here=$(dirname "$0")
+# <app id> <machine>, and no machine for one that was replaced.
+read -r app m < <(jq -er --arg id "$id" '.[$id]' "$here/platform.json") || exit 1
+status=stopped
+[ -z "$m" ] || [ "$(docker inspect -f '{{.State.Running}}' "stage-$m-on")" = false ] || status=running
+[ ! -e "$here/silent" ] || status=unknown
 case $4 in
-stop) docker kill -s KILL "$on" "$watch" >/dev/null ;;
-get) docker inspect -f '{"status": "{{if .State.Running}}running{{else}}stopped{{end}}"}' "$on" ;;
+stop) [ $status != running ] || docker kill -s KILL "stage-$m-on" "stage-$m-watch" >/dev/null ;;
+get) jq -n --arg app "$app" --arg status $status '{app_id: $app, status: $status}' ;;
 esac
 END
     chmod +x "$work/bin/phala"
@@ -78,20 +95,22 @@ disk() {
     docker volume create --label stage --opt type=tmpfs --opt device=tmpfs --opt o=size=1m,uid=999,gid=999,mode=700 "stage-socket-$1" >/dev/null
     run -d --init --name "stage-$1" --network "stage-$1" --network-alias "machine-$1" -v "stage-disk-$1:/data" -v "stage-socket-$1:/run/postgresql" --entrypoint sleep "$IMAGE" infinity
 }
+# What a container has said so far, before it goes.
+keep_logs() { local one; for one in "$@"; do docker logs "$one" >>"$work/logs/$one" 2>&1 || true; done; }
 both() { echo "stage-$1-on stage-$1-watch"; }
 # shellcheck disable=SC2046
 die() { docker kill -s KILL $(both "$1") >/dev/null 2>&1 || true; }
 # shellcheck disable=SC2046
 revive() { docker start $(both "$1") >/dev/null; }
 lose_disk() { # shellcheck disable=SC2046
-    docker rm -f $(both "$1") "stage-$1" >/dev/null 2>&1 || true; docker volume rm "stage-disk-$1" "stage-socket-$1" >/dev/null; }
-secrets() { printf -- '-e %s ' AWS_ENDPOINT=http://s3:9000 AWS_S3_FORCE_PATH_STYLE=true AWS_ACCESS_KEY_ID=key AWS_SECRET_ACCESS_KEY=secret WALG_LIBSODIUM_KEY="$(cat "$work/archive_key")" SYSTEM="$(cat "$work/system")" ARCHIVE="$(cat "$work/archive")"; }
+    keep_logs $(both "$1"); docker rm -f $(both "$1") "stage-$1" >/dev/null 2>&1 || true; docker volume rm "stage-disk-$1" "stage-socket-$1" >/dev/null; }
+secrets() { printf -- '-e %s ' AWS_ENDPOINT=http://s3:9000 AWS_S3_FORCE_PATH_STYLE=true AWS_ACCESS_KEY_ID=key AWS_SECRET_ACCESS_KEY=store-secret-test WALG_LIBSODIUM_KEY="$(cat "$work/archive_key")" SYSTEM="$(cat "$work/system")" ARCHIVE="$(cat "$work/archive")"; }
 # machine <name> <DO> [more environment…]: an update of the machine, with what it is to do. Two
 # containers, as in compose.yaml.
 machine() {
     local m=$1 what=$2 part command; shift 2
     # shellcheck disable=SC2046
-    docker stop -t 80 $(both "$m") >/dev/null 2>&1 || true; docker rm $(both "$m") >/dev/null 2>&1 || true
+    docker stop -t 80 $(both "$m") >/dev/null 2>&1 || true; keep_logs $(both "$m"); docker rm $(both "$m") >/dev/null 2>&1 || true
     for part in on watch; do
         command=(node.sh "$what"); [ $part = on ] || command=(watch.sh)
         # shellcheck disable=SC2046
@@ -100,7 +119,7 @@ machine() {
             -e CHAT_PASSWORD=chat-test -e OPERATOR_PASSWORD -e REPLICATION_PASSWORD -e SHARED_BUFFERS=128MB -e WATCH_EVERY=4 -e ARCHIVE_LATE=45 -e HEARTBEAT_URL=http://alarms.test:8000/$m "$@" "$IMAGE" "${command[@]}"
     done
 }
-said() { docker logs "stage-$1-on" 2>&1 | grep -q "$2"; }
+said() { grep -q "$2" < <(docker logs "stage-$1-on" 2>&1); }
 ended() { said "$1" "^done: " || [ "$(docker inspect -f '{{.State.Running}}' "stage-$1-on")" = false ]; }
 # made <name> <DO> [environment…]: one of the commands that end by themselves, and then `run`.
 made() {
@@ -130,11 +149,14 @@ check() { # shellcheck disable=SC2046
 
 point_service() { # <settings that operate.sh gave>
     jq --rawfile ca "$work/keys/ca.crt" '. + {authority: $ca}' "$1" >"$work/settings.new"; mv "$work/settings.new" "$work/settings.json"; }
-service() {
-    rm -f "$work/end"; docker rm -f stage-service >/dev/null 2>&1 || true
+start_service() {
+    rm -f "$work/end"; : >"$work/notes/saved"; keep_logs stage-service; docker rm -f stage-service >/dev/null 2>&1 || true
     local program; program=$(find "${SERVICE_TESTS:?}" -maxdepth 1 -name 'service-*' -executable -type f -printf '%T@ %f\n' | sort -n | tail -1 | cut -d' ' -f2)
     run -d --init --name stage-service --network stage-wan --ulimit nofile=16384 -v "$SERVICE_TESTS:/tests:ro" -v "$work:/work" -e SETTINGS=/work/settings.json -e END=/work/end -e NOTES=/work/notes/saved \
         -e DATABASE_PASSWORD=chat-test rust:1.98.1 "/tests/$program" --ignored --exact rehearsal::saves_without_a_pause --nocapture
+}
+service() {
+    start_service
     until_ok 60 "the first saves" grep -q . "$work/notes/saved"
 }
 saved() { wc -l <"$work/notes/saved"; }
@@ -159,7 +181,7 @@ points_hold() {
         done; [ $n -gt 0 ]' || fail "a point was recorded too early"
     ok "behind every recorded point there is a base backup of its timeline"
 }
-count() { touch "$work/end"; until_ok 90 "the count" eval '[ "$(docker inspect -f "{{.State.Running}}" stage-service)" = false ]'; docker logs stage-service 2>&1 | grep -E "nothing was saved for|were answered" | sed 's/^/     /'; docker logs stage-service 2>&1 | grep -q " 0 of them are missing" || { docker logs stage-service 2>&1 | tail -15; fail "saves are missing"; }; }
+count() { touch "$work/end"; until_ok 90 "the count" eval '[ "$(docker inspect -f "{{.State.Running}}" stage-service)" = false ]'; docker logs stage-service 2>&1 | grep -E "nothing was saved for|were answered" | sed 's/^/     /'; grep -q " 0 of them are missing" < <(docker logs stage-service 2>&1) || { docker logs stage-service 2>&1 | tail -15; fail "saves are missing"; }; }
 
 begin() {
     step "The very first start"
@@ -169,7 +191,7 @@ begin() {
     made a first; until_ok 60 "Postgres" sql a -c 'select 1'
     for m in b c; do made $m copy -e PRIMARY="$(address a)" & done; wait
     settled; ok "one main machine, two standbys, a base backup and a first record in the archive"
-    refused_x() { docker run --rm --network stage-b --tmpfs /data:uid=999 $(secrets) -e DO=first -e MACHINE=c -e CA=eA== -e CERTIFICATE=eA== -e KEY=eA== "$@" 2>&1; }
+    refused_x() { docker run --rm --network stage-b --tmpfs /data:uid=999 $(secrets) -e DO=first -e MACHINE=c -e CA=eA== -e CERTIFICATE=eA== -e KEY=eA== -e REPLICATION_PASSWORD=x "$@" 2>&1; }
     [[ $(refused_x "$IMAGE" node.sh first || true) == *"there is something in $store"* ]] || fail "a second first database"; ok "where there is any archive, no second first one"
     machine c run -e SYSTEM=7; until_ok 60 "the end" ended c; said c "not 7" || fail "another database is started"; machine c run; settled; ok "a disk with another database is not started"
     [[ $(check || true) == *"of 13 tables"* ]] || fail "a database without tables is a good copy"; ok "a database that the service has never used is no copy"
@@ -177,13 +199,15 @@ begin() {
         -e CHAT_PASSWORD=x -e OPERATOR_PASSWORD=x -e REPLICATION_PASSWORD=x "$IMAGE" timeout -s INT 60 node.sh restore 2>&1; }
     said=$(unused || true); [[ $said == *"of 13 tables"* && $said != *"done: "* ]] || fail "it is restored without the repairs: $said"; ok "nor is it restored as if it had been repaired"
     operate settings a >"$work/database.json"; point_service "$work/database.json"; service; saves_again 30; count
-    { echo 'set role chat;'; cat "$here/fill.sql"; } | sql a -d chat >/dev/null
+    as chat chat "$(cat "$here/fill.sql")" >"$work/why" || fail "$(cat "$work/why")"
     ok "the service has made the tables, and they are filled: $(sql a -d chat -c "select pg_size_pretty(pg_database_size('chat'))" </dev/null)"
 }
 # A machine that is gone is replaced by a new one, with a new address and an empty disk.
 replace() {
     local m=$1; lose_disk "$m"; disk "$m"
-    jq --arg m "$m" --arg a "$m$RANDOM.new.test" '.[$m].address = $a' "$work/machines.json" >"$work/new.json"; mv "$work/new.json" "$work/machines.json"
+    local id new=$m$RANDOM; id=$(jq -r --arg m "$m" '.[$m].cvm' "$work/machines.json")
+    jq --arg m "$m" --arg new "$new" '.[$m] = {cvm: "cvm-\($new)", address: "\($new).new.test"}' "$work/machines.json" >"$work/new.json"; mv "$work/new.json" "$work/machines.json"
+    jq --arg old "$id" --arg m "$m" --arg new "$new" '.[$old] |= "\(split(" ")[0]) " | .["cvm-\($new)"] = "\($new) \($m)"' "$work/bin/platform.json" >"$work/new.json"; mv "$work/new.json" "$work/bin/platform.json"
     rm "$work/keys/$m".*; certificate "$m" "$(address "$m")"; door; until_ok 60 "the door" operate settings "$(main)"
     made "$m" copy -e PRIMARY="$(address "$(main)")"
 }
@@ -212,7 +236,12 @@ main_dies() {
     saves_nothing 12 "the old main machine is back"; ok "the old one comes back, and answers no save"
     jq -s '.[0] + {address: .[1].address}' "$work/database.json" "$work/before.json" >"$work/mixed.json"; point_service "$work/mixed.json"; saves_nothing 6 "it is another database"; ok "the service with the new settings refuses the old machine"
     die "$old"; point_service "$work/database.json"; saves_again 60; ok "the service goes on with $(main)"
-    replace "$old"; settled; all_well; saves_again 30; count; points_hold; ok "a new machine has taken the place of $old"
+    replace "$old"; settled; all_well; saves_again 30
+    # As if only the address had been changed in the list. The machine from before is off.
+    cp "$work/machines.json" "$work/right.json"; jq --arg m "$(main)" --arg id "$(jq -r 'to_entries[] | select(.value | endswith(" ")).key' "$work/bin/platform.json" | tail -1)" '.[$m].cvm = $id' "$work/right.json" >"$work/machines.json"
+    if operate switch "$(main)" >/dev/null 2>"$work/why"; then fail "it takes an old machine for the main one"; fi
+    grep -q "is the app" "$work/why"; mv "$work/right.json" "$work/machines.json"; saves_again 30; ok "an id that does not belong to the address stops a switch before anything is stopped"
+    count; points_hold; ok "a new machine has taken the place of $old"
 }
 standbys_die() {
     step "One standby dies, then both, and somebody cuts a waiting save off"
@@ -234,10 +263,13 @@ network_is_cut() {
     step "The network of the main machine is cut"
     local old; old=$(main); service; saves_again 30; unplug "$old"
     saves_nothing 15 "the main machine is cut off"
-    if REPLICATION_PASSWORD=wrong FOLLOW_TRIES=5 operate switch "$old" >"$work/why" 2>&1; then fail "a switch is done though nobody follows"; fi
+    local other m; other=$(others)
+    for m in $other; do docker exec "stage-$m-on" mv /tmp/keys/passfile /tmp/keys/away; done
+    if FOLLOW_TRIES=5 operate switch "$old" >"$work/why" 2>&1; then fail "a switch is done though nobody follows"; fi
     grep -q "DOES NOT FOLLOW" "$work/why" || fail "$(cat "$work/why")"; now_main
     if operate status >"$work/why" 2>&1; then fail "all is well without a standby"; fi
     grep -q "FOLLOWS NOBODY" "$work/why"; ok "a standby that does not follow stops the switch, and shows"
+    for m in $other; do docker exec "stage-$m-on" mv /tmp/keys/away /tmp/keys/passfile; done
     operate follow "$(others | grep -v "$old")" | sed 's/^/     /'; ok "and it follows when it is told again"
     plug_in "$old"; point_service "$work/database.json"; saves_again 60; replace "$old"; settled; all_well; count; ok "$(main) has taken over"
 }
@@ -249,6 +281,34 @@ two_are_lost() {
     grep -q "$other does not say" "$work/why"; [ "$(sql "$last" -c 'select pg_is_in_recovery()')" = t ]; ok "nothing is switched while a standby may have more than the other one"
     switch without "$other"; point_service "$work/database.json"; replace "$other"; replace "$old"; settled; all_well; service; saves_again 60; count; ok "$(main) goes on, and has two new standbys"
 }
+# The one standby has all that was answered as saved, and has just started. The other one lacks the last of it.
+better_one_restarts() {
+    step "The main machine and the better standby go down, and $1"
+    local how=$2 old better other i before; old=$(main); read -r better other <<<"$(others | tr '\n' ' ')"; service; saves_again 30
+    # It answers questions as soon as its files are consistent: here early, as it writes none out meanwhile.
+    sql "$better" -c 'alter system set bgwriter_lru_maxpages = 0' -c 'select pg_reload_conf()' >/dev/null
+    sql "$old" -d chat -c 'alter system set autovacuum = off' -c 'select pg_reload_conf()' -c 'vacuum (freeze, analyze)' >/dev/null
+    sql "$old" -c checkpoint; sleep 2; sql "$better" -c checkpoint
+    for i in 1 2 3 4 5 6; do
+        sql "$old" -c "select pg_logical_emit_message(true, 'filler', string_agg(md5(random()::text), '')) from generate_series(1, 500000)" >/dev/null
+        [ "$i" != 3 ] || { sleep 2; docker network disconnect "stage-$other" stage-door; sleep 1; }
+    done
+    saves_again 60; die "$old"; die "$better"; plug_in "$other"; before=$(saved); archive "$how"
+    if [ "$how" = slow ]; then
+        # It takes its time to read its own disk. In the stage that is otherwise done too fast to be seen.
+        printf '#!/bin/sh\nsleep 6\nexit 1\n' >"$work/slowly.sh"; chmod 755 "$work/slowly.sh"
+        machine "$better" run -v "$work/slowly.sh:/usr/local/share/chat-database/own-first.sh:ro"
+        until_ok 90 "$better answers" sql "$better" -c 'select 1'
+        if REST_TRIES=2 operate switch "$old" >"$work/why" 2>&1; then fail "it switches though $better does not know yet what it has: $(cat "$work/why")"; fi
+        grep -q "has not read its own disk" "$work/why" || fail "another reason: $(cat "$work/why")"
+        [ "$(sql "$better" -c 'select pg_is_in_recovery()')$(sql "$other" -c 'select pg_is_in_recovery()')" = tt ]; ok "while $better is still reading its own disk, nothing is switched"
+    fi
+    machine "$better" run; until_ok 90 "$better answers" sql "$better" -c 'select 1'
+    switch; [ "$(main)" = "$better" ] || fail "$other is the main machine, and lacks what was answered"; ok "$better is the main machine, which has every save"
+    point_service "$work/database.json"; saves_again 90; archive well; sql "$better" -c 'alter system reset bgwriter_lru_maxpages' -c 'select pg_reload_conf()' >/dev/null; replace "$old"; settled; all_well; count; ok "all $before saves from before are there, and $better goes on"
+}
+archive_is_slow() { better_one_restarts "the archive is slow" slow; }
+archive_hangs() { better_one_restarts "the archive does not answer at all" hangs; }
 disk_is_full() {
     step "The disk of the main machine is full"
     service; : >"$work/alarms/$(main)"; docker exec "stage-$(main)" sh -c 'head -c $(($(df --output=avail -B1 /data | tail -1) * 9 / 10)) /dev/zero >/data/filler'
@@ -259,15 +319,22 @@ disk_is_full() {
 }
 archive_is_away() {
     step "The store cannot be reached"
-    service; : >"$work/alarms/$(main)"; docker pause stage-store >/dev/null; saves_again 20; ok "chats are saved all the same"
+    service; : >"$work/alarms/$(main)"; archive hangs; saves_again 20; ok "chats are saved all the same"
     until_ok 150 "the alarm" alarm "$(main)" "the archive is"; ok "the alarm rings"
-    docker unpause stage-store >/dev/null; settled; count; check | sed 's/^/     /'; ok "the archive has caught up"
+    # A standby that loses the main machine looks for more in the archive.
+    local m how; for how in refuses hangs; do
+        archive $how; for m in $(others); do unplug "$m"; done; saves_nothing 25 "no standby is there"; for m in $(others); do plug_in "$m"; done
+        saves_again 90; ok "the archive $how: both standbys lose the main machine, and come back"
+    done
+    archive well; settled; count; check | sed 's/^/     /'; ok "the archive has caught up"
 }
 update() {
     step "All three machines are updated, the main one last and in its place"
     service; for m in $(others) "$(main)"; do machine "$m" run; settled; all_well; done; saves_again 30; count
     [ "$(as chat chat 'select 1')" = 1 ]; NEW_PASSWORD=another-one operate password "$(main)" chat >/dev/null
     [ "$(as chat chat 'select 1' || true)" != 1 ] || fail "the old password is still good"
+    if NEW_PASSWORD=short-1 operate password "$(main)" chat >/dev/null 2>&1; then fail "a password of 7 letters is taken"; fi
+    if NEW_PASSWORD=another-one operate password "$(others | head -1)" chat >/dev/null 2>&1; then fail "a standby takes a password"; fi
     NEW_PASSWORD=chat-test operate password "$(main)" chat >/dev/null; [ "$(as chat chat 'select 1')" = 1 ]; ok "the service's password is changed without a shell on the machine"
 }
 restore() {
@@ -291,7 +358,7 @@ restore() {
     for t in people key_wraps records blobs runs; do diff <(grep "^$t|" "$work/before") <(grep "^$t|" "$work/after") >/dev/null || fail "$t is not as it was"; done
     ok "every message, file and key is as it was ($(grep -cE '^(people|key_wraps|records|blobs|runs)\|' "$work/after") rows)"
     [ "$(sql a -d chat -c 'select (select count(*) from vaults where purged_seq <> seq or seq < 1e12) + (select count(*) from shares where ended_at is null) + (select count(*) from draining)')" = 0 ] || fail "the repairs were not made"
-    service; saves_nothing 5 "the settings are of the database before"; operate settings a >"$work/database.json"; point_service "$work/database.json"; saves_again 60; count; ok "the service takes it with its new settings, and only then"
+    start_service; until_ok 60 "the service tries" eval 'docker logs stage-service 2>&1 | grep "the service does not start"'; saves_nothing 5 "the settings are of the database before"; operate settings a >"$work/database.json"; point_service "$work/database.json"; saves_again 60; count; ok "the service takes it with its new settings, and only then"
     check | sed 's/^/     /'
 }
 archive_is_checked() {
@@ -301,7 +368,20 @@ archive_is_checked() {
     [[ $(check -e WALG_LIBSODIUM_KEY="$(openssl rand -hex 32)" -e STORE_TIME=20 || true) != *"is restored"* ]] || fail "another key reads it"; ok "another key reads nothing"
 }
 
+# Whoever reads the logs of a machine, of the service or of the store finds none of our secrets.
+no_secrets() {
+    step "The logs of everything that ran"
+    # shellcheck disable=SC2046
+    keep_logs $(docker ps -a --filter label=stage --format '{{.Names}}')
+    # Of a key its first two lines. In the third there is only its public half, which certificates have too.
+    { printf '%s\n' chat-test operator-test replication-test another-one short-1 store-secret-test; cat "$work/archive_key"; echo; for key in "$work"/keys/*.key; do base64 -w0 <"$key"; echo; grep -v -- ----- "$key" | head -2; done; } | grep . | sort -u >"$work/secrets"
+    [ "$(wc -l <"$work/secrets")" -gt 12 ] && grep -qs 'started streaming WAL' "$work"/logs/* || fail "there is nothing to search"
+    if grep -lFf "$work/secrets" "$work"/logs/*; then fail "a secret is in these logs"; fi
+    ok "no password or key is in $(cat "$work"/logs/* | wc -l) lines of $(find "$work/logs" -type f | wc -l) logs"
+}
+
 [ "${CONTINUE:-}" = yes ] || begin
-[ $# -gt 0 ] || set -- main_dies standbys_die network_is_cut two_are_lost disk_is_full archive_is_away update archive_is_checked restore
+[ $# -gt 0 ] || set -- main_dies standbys_die network_is_cut two_are_lost archive_is_slow archive_hangs disk_is_full archive_is_away update archive_is_checked restore
 for one in "$@"; do "$one"; done
+no_secrets
 step "Done"

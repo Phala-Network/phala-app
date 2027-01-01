@@ -30,17 +30,19 @@ checkpoint) [ -z "$follows" ] || read -r _ _ timeline _ <"$follows"; put ;;
 esac
 END
 echo '#!/usr/bin/env bash
-[ "$4" = stop ] || echo "{\"status\": \"stopped\"}"' >bin/phala
+[ "$4" != stop ] || { echo "${*: -1}" >>stopped; exit; }
+jq -e --arg id "${*: -1}" ".[\$id] | values | {app_id: ., status: \"stopped\"}" platform.json' >bin/phala
 echo '#!/usr/bin/env bash' >bin/sleep
 chmod +x bin/*
-export PATH="$work/bin:$PATH" OPERATOR_PASSWORD=x REPLICATION_PASSWORD=x IMAGE=x POWER_TRIES=1 FOLLOW_TRIES=2
+export PATH="$work/bin:$PATH" OPERATOR_PASSWORD=x IMAGE=x POWER_TRIES=1 FOLLOW_TRIES=2
 S=7000000000000000001
 failed=0
 # As before a switch: `a` was the main one.
 scene() {
-    rm -f ./*.silent ./*.says ./*.moves deaf promoted
+    rm -f ./*.silent ./*.says ./*.moves deaf promoted stopped
     echo "main $S 3 0/200 " >a; echo "standby $S 3 ${1:-0/80} a" >b; echo "standby $S 3 ${2:-0/80} a" >c
     jq -n '[["a", "aaaa.x.test"], ["b", "bbbb.y.test"], ["c", "cccc.z.test"]] | map({key: .[0], value: {cvm: "cvm-\(.[0])", address: .[1]}}) | from_entries' >machines.json
+    jq 'map({key: .cvm, value: (.address | split(".")[0])}) | from_entries' machines.json >platform.json
     jq -n --arg s $S '{address: "aaaa-5432s.x.test:443", system: $s, timeline: 3}' >database.json
 }
 # expect <what> <who is promoted> <yes, or what it says when it stops> <command…>
@@ -59,6 +61,13 @@ expect "unless it is given up" b yes switch a without c
 for says in "" "standby" "standby $S 3 " "standby $S  0/90" "main $S 3 0/90" "standby 7000000000000000002 3 0/90" "standby $S 2 0/90" "standby $S 4 0/90"; do
     scene; echo "$says" >c.says; expect "one says \"$says\"" "" "Nothing was promoted" switch a
 done
+scene 0/80 0/100; echo "standby $S 3 reading" >b.says; expect "one does not know yet what it has" "" "not read its own disk to the end" switch a
+scene; echo "main $S 3 reading" >a.says; expect "a main machine knows it" "" "does not say" settings a
+# not_stopped: the platform was never asked to stop anything.
+not_stopped() { if [ -e stopped ]; then echo "FAIL $(cat stopped) was stopped"; failed=1; fi; }
+scene; jq '.a.cvm = "cvm-old"' machines.json >m; mv m machines.json; jq '."cvm-old" = "dddd"' platform.json >m; mv m platform.json
+expect "the id in the list is that of another machine" "" "is the app dddd" switch a; not_stopped
+scene; jq 'del(."cvm-a")' platform.json >m; mv m platform.json; expect "the platform does not know that machine" "" "does not say which app" switch a; not_stopped
 scene; touch c.moves; expect "one is still reading" "" "still moving" switch a
 scene; jq '.c.address = .b.address' machines.json >m; mv m machines.json; expect "two names for one machine" "" "three different" switch a
 scene; jq 'del(.c)' machines.json >m; mv m machines.json; expect "a machine that is not in the list" "" "three different" switch a

@@ -16,7 +16,7 @@
 #   machines.json   {"a": {"cvm": "<its id>", "address": "<app id>.<gateway's domain>"}, "b": …, "c": …}
 #   database.json   the settings that the service runs with. A switch goes by them and writes the new ones
 #   keys/           ca.crt, operator.crt, operator.key (certificates.sh)
-# In the environment: OPERATOR_PASSWORD, REPLICATION_PASSWORD, IMAGE (of the database, for its psql)
+# In the environment: OPERATOR_PASSWORD, IMAGE (of the database, for its psql)
 #
 # An answer that does not come, or is not what was asked for, is never a yes: it stops.
 set -euo pipefail
@@ -26,7 +26,7 @@ of() { jq -er --arg name "$1" ".[\$name].$2" machines.json; }
 host() { local address; address=$(of "$1" address); echo "${address%%.*}-5432s.${address#*.}"; }
 # sql <machine> <options of psql…>
 sql() {
-    docker run --rm -i --network "${NETWORK:-bridge}" --user "$(id -u):$(id -g)" -v "$PWD/keys:/keys:ro" -e PGPASSWORD="$OPERATOR_PASSWORD" "$IMAGE" timeout 90 psql \
+    docker run --rm -i --network "${NETWORK:-bridge}" --user "$(id -u):$(id -g)" -v "$PWD/keys:/keys:ro" -e PGPASSWORD="$OPERATOR_PASSWORD" "$IMAGE" timeout "${PATIENCE:-90}" psql \
         "host=$(host "$1") port=443 dbname=postgres user=operator connect_timeout=10 sslmode=verify-full sslnegotiation=direct sslrootcert=/keys/ca.crt sslcert=/keys/operator.crt sslkey=/keys/operator.key" \
         -XAtq --set ON_ERROR_STOP=1 "${@:2}"
 }
@@ -35,13 +35,16 @@ jq -e '(keys == ["a", "b", "c"]) and all(.[]; (keys == ["address", "cvm"]) and (
 named() { [[ $1 =~ ^[abc]$ ]] || fail "\"$1\" is no machine: a, b or c"; }
 
 # facts <machine>: what it says of itself, `main` or `standby`, its system identifier, its
-# timeline, and the last position that is on its disk.
+# timeline, and the last position that is on its disk. A standby that has just started first reads
+# its disk, and until then knows less than it has: `reading`. Once it has come to the end it asks
+# the main machine for more, and only from then on Postgres has a position of what was received.
 facts() {
     local said
     said=$(sql "$1" -F ' ' -c "select case when pg_is_in_recovery() then 'standby' else 'main' end, (select system_identifier from pg_control_system()),
         case when pg_is_in_recovery() then (select timeline_id from pg_control_checkpoint()) else ('x' || substr(pg_walfile_name(pg_current_wal_insert_lsn()), 1, 8))::bit(32)::int end,
-        case when pg_is_in_recovery() then greatest(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn()) else pg_current_wal_flush_lsn() end") || return 1
-    [[ $said =~ ^(main|standby)\ [0-9]{15,20}\ [0-9]{1,9}\ [0-9A-F]{1,8}/[0-9A-F]{1,8}$ ]] || return 1
+        case when not pg_is_in_recovery() then pg_current_wal_flush_lsn()::text when pg_last_wal_receive_lsn() is null then 'reading' else greatest(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn())::text end") || return 1
+    [[ $said =~ ^(main|standby)\ [0-9]{15,20}\ [0-9]{1,9}\ ([0-9A-F]{1,8}/[0-9A-F]{1,8}|reading)$ ]] || return 1
+    [[ $said != main*reading ]] || return 1
     echo "$said"
 }
 # A position as a number. Compared here, where no question can fail.
@@ -75,7 +78,7 @@ follow() {
     said=$(facts "$name") || fail "$name does not say what it is"
     read -r role system _ _ <<<"$said"
     [ "$role $system" = "standby $known_system" ] || fail "$name is a $role of the database $system"
-    sql "$name" --set main="host=$(host "$to") port=443 user=replicator password=$REPLICATION_PASSWORD sslmode=verify-full sslnegotiation=direct sslrootcert=/tmp/keys/ca.crt sslcert=/tmp/keys/node.crt sslkey=/tmp/keys/node.key application_name=$name" \
+    sql "$name" --set main="host=$(host "$to") port=443 user=replicator passfile=/tmp/keys/passfile sslmode=verify-full sslnegotiation=direct sslrootcert=/tmp/keys/ca.crt sslcert=/tmp/keys/node.crt sslkey=/tmp/keys/node.key application_name=$name" \
         <<<"alter system set primary_conninfo = :'main'; select pg_reload_conf();" >/dev/null || return 1
     said=$(facts "$to") || return 1
     read -r _ _ timeline at <<<"$said"
@@ -90,7 +93,8 @@ follow() {
     done
     return 1
 }
-power() { phala --profile phala cvms get --json --cvm-id "$1" | jq -er .status; }
+# platform <id> <field>: what the platform says of a machine.
+platform() { phala --profile phala cvms get --json --cvm-id "$1" | jq -er ".$2"; }
 
 case ${1:-} in
 status)
@@ -123,7 +127,7 @@ password)
     echo "$3 has a new password"
     ;;
 follow)
-    named "${2:-}"; : "${REPLICATION_PASSWORD:?}"; known
+    named "${2:-}"; known
     to=$(jq -r --arg at "$known_address" 'to_entries[] | select((.value.address | sub("[.]"; "-5432s.")) + ":443" == $at).key' machines.json)
     named "$to"
     [ "$(settings "$to" | jq -S .)" = "$(jq -S '{address, system, timeline}' database.json)" ] || fail "$to is not what database.json says"
@@ -133,15 +137,19 @@ switch)
     old=${2:-} lost=
     named "$old"
     if [ $# -gt 2 ]; then [ "$3" = without ] || fail "without?"; lost=${4:-}; named "$lost"; [ "$lost" != "$old" ] || fail "$old is the main machine"; fi
-    : "${REPLICATION_PASSWORD:?}"
     known
     [ "$known_address" = "$(host "$old"):443" ] || fail "database.json names another main machine than $old: $known_address"
     id=$(of "$old" cvm)
+    # Somebody may have changed the address in machines.json and not the id. Then another machine
+    # would be stopped, or one that is off already would pass for the main one.
+    app=$(platform "$id" app_id) || fail "the platform does not say which app $id is. Nothing was changed"
+    address=$(of "$old" address)
+    [ "$app" = "${address%%.*}" ] || fail "$id is the app $app, and the address of $old is $address. Nothing was changed"
     # First of all, and before anything else is touched: the old one is off. What the platform
     # says counts, not that it does not answer here.
     phala --profile phala cvms stop "$id" >/dev/null || true
-    for _ in $(seq "${POWER_TRIES:-60}"); do [ "$(power "$id" || true)" != stopped ] || break; sleep 2; done
-    [ "$(power "$id" || true)" = stopped ] || fail "the platform does not say that $old is off. Nothing was changed"
+    for _ in $(seq "${POWER_TRIES:-60}"); do [ "$(platform "$id" status || true)" != stopped ] || break; sleep 2; done
+    [ "$(platform "$id" status || true)" = stopped ] || fail "the platform does not say that $old is off. Nothing was changed"
     echo "$old is off"
 
     best='' best_at='' rest=()
@@ -149,11 +157,12 @@ switch)
         [ "$name" != "$old" ] && [ "$name" != "$lost" ] || continue
         # Until it says the same twice: it may still be reading what it has.
         before='' said='' rests=''
-        for _ in $(seq 30); do
+        for _ in $(seq "${REST_TRIES:-30}"); do
             said=$(facts "$name") || fail "$name does not say what it has. It may have what the other one lacks. Nothing was promoted"
-            [ "$said" != "$before" ] || { rests=yes; break; }
+            [ "$said" != "$before" ] || [[ $said == *" reading" ]] || { rests=yes; break; }
             before=$said; sleep 2
         done
+        [[ $said != *" reading" ]] || fail "$name has not read its own disk to the end yet, and may have more than it knows. Nothing was promoted. Call it again in a minute"
         [ -n "$rests" ] || fail "$name is still moving. Nothing was promoted"
         read -r role system timeline at <<<"$said"
         echo "$name is a $role of $system, timeline $timeline, and has everything up to $at"
@@ -163,7 +172,8 @@ switch)
         else rest+=("$name"); fi
     done
     echo "$best has the most"
-    [ "$(sql "$best" -c 'select pg_promote(true, 60)')" = t ] || fail "$best did not say that it is promoted. Look with \`operate.sh status\`, and go on by README.md, \"If a switch stops\""
+    # While the archive is away, Postgres waits for it a few times on the way.
+    [ "$(PATIENCE=330 sql "$best" -c 'select pg_promote(true, 300)')" = t ] || fail "$best did not say that it is promoted. Look with \`operate.sh status\`, and go on by README.md, \"If a switch stops\""
     new=$(settings "$best")
     [ "$(jq -r .system <<<"$new")" = "$known_system" ] && [ "$(jq -r .timeline <<<"$new")" -gt "$known_timeline" ] || fail "$best is promoted, and says something else than it should: $new"
     echo "$new" >database.json.new; mv database.json.new database.json

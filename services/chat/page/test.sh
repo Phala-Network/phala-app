@@ -53,8 +53,10 @@ start --name page-test-ingress --network page-test-inside --network-alias ingres
     mkdir -p /etc/haproxy/certs; cat /tls/crt /tls/key >/etc/haproxy/certs/test.pem
     haproxy_emit_global; haproxy_emit_tls_frontend ":443$(haproxy_accept_proxy)"; haproxy_emit_backends
     exec haproxy -W -db -f /etc/haproxy/haproxy.cfg'
-start --name page-test-gateway --network page-test --network-alias chat.example.test --sysctl net.ipv4.ip_unprivileged_port_start=0 -v "$work/gateway.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro" haproxy:3.2
+# In both networks before it starts, as it looks for the ingress at once.
+docker create --label page-test --name page-test-gateway --network page-test --network-alias chat.example.test --sysctl net.ipv4.ip_unprivileged_port_start=0 -v "$work/gateway.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro" haproxy:3.2 >/dev/null
 docker network connect page-test-inside page-test-gateway
+docker start page-test-gateway >/dev/null
 for who in visitor other; do start --name page-test-$who --network page-test -v "$work/tls:/tls:ro" --entrypoint sleep curlimages/curl:8.17.0 infinity; done
 ask() { docker exec page-test-visitor curl -sS --max-time 20 --cacert /tls/crt "$@"; }
 head_of() { ask -o /dev/null -D - "${@:2}" "$site$1" | tr -d '\r'; }
@@ -62,6 +64,7 @@ head_of() { ask -o /dev/null -D - "${@:2}" "$site$1" | tr -d '\r'; }
 header() { head_of "$2" "${@:3}" | sed -n "s/^$1: //Ip" | paste -sd'|'; }
 status() { ask -o /dev/null -w '%{http_code}' "${@:2}" "$site$1"; }
 for _ in $(seq 60); do [ "$(status / 2>/dev/null || true)" != 200 ] || break; sleep 0.5; done
+[ "$(status /)" = 200 ] || { echo "FAIL the page does not answer"; docker logs page-test-gateway 2>&1 | tail -3; exit 1; }
 
 time=/list/metadata/timestamp.json
 check "the release list is there, and nobody keeps it" "$(ask "$site$time") $(header cache-control $time)" '{"version": 1} no-store'

@@ -7,6 +7,7 @@ Postgres 18 on three machines of our own, in three places, and its archive at an
 - **The service knows one database**: its address, its system identifier and its timeline, which goes up with each switch and each restore. It refuses every other one, a main machine from before included.
 - **Nobody can cut a waiting save off.** Postgres would make it visible although one machine alone has it. So no role that can come from outside may cancel or end what a connection does, and no time limit of the service reaches a commit. If it happens all the same, the service closes all its connections, and new ones wait until a standby has everything.
 - **An answer that does not come is never a yes.** The scripts stop, and say what they know.
+- **A standby counts only when it knows what it has.** One that has just started reads its own disk first, and until it has come to the end its position is too low. `operate.sh` waits for that, and stops if it takes too long. pg_auto_failover does the same: for a failover it starts each standby without the archive and the main machine, and only then compares. [own-first.sh](own-first.sh) makes it quick, whatever the archive does.
 - **Nothing makes a database by itself.** First start, standby and restore are commands of their own ([node.sh](node.sh)), and each wants an empty disk.
 
 | What happens | What is lost | The chat |
@@ -15,6 +16,7 @@ Postgres 18 on three machines of our own, in three places, and its archive at an
 | The main machine dies, or is cut off | Nothing that was answered as saved | Pauses until we switch |
 | Two machines are gone for good, the main one among them | Perhaps the last seconds: the standby that is left may lack what only the other one had. `switch … without` says so | Pauses until we switch |
 | Somebody deletes by mistake | Nothing from before it. Any recorded minute of the last 7 days comes back | Pauses for the restore |
+| The archive is slow or away | Nothing | Goes on, also if standbys lose the main machine or one has to take its place. The alarm rings |
 | All three are gone | What came after the last recorded minute. Usually that is one or two minutes, more if the archive was late | Pauses for the restore |
 
 ## The archive
@@ -46,7 +48,13 @@ No machine has a shell. What a machine does is changed by an update from the pla
 
 ## Commands
 
-Each is an update of a machine with [compose.yaml](compose.yaml) and `--no-public-logs`, as logs are public otherwise, and ends with `done: …` in its log. Then the same machine gets `DO=run` and `SYSTEM=<the system identifier it has said>`.
+**A new machine comes first as a placeholder**: its certificate names its address, and that exists only once the machine does.
+
+1. Make it with `--no-public-logs`, as logs are public otherwise, its disk, and an image that only waits. No secret is in it.
+2. Revoke every SSH key (`phala ssh-keys revoke`) while the placeholder runs, as they are written down at a start. `phala ssh-keys show` has to list none before the next one.
+3. Put its id and address into `machines.json`, and make its certificate: `certificates.sh keys a <address>`. For whoever runs `operate.sh` once `certificates.sh keys operator`.
+
+Each command is then an update of that machine with [compose.yaml](compose.yaml), again with `--no-public-logs`, and ends with `done: …` in its log. Then the same machine gets `DO=run` and `SYSTEM=<the system identifier it has said>`.
 
 | To do | On | With |
 | --- | --- | --- |
@@ -62,21 +70,20 @@ After a restore the service, the fourth machine and the other two get the new va
 
 **The main machine is dead.**
 
-1. `operate.sh switch a`. It has the platform cut the power of `a`, waits until the platform says so, promotes the standby that has everything, and lets the other one follow. It goes by `database.json`, the settings that the service runs with. If a standby does not answer, or says anything else than it should, it stops before it promotes one.
+1. `operate.sh switch a`. It makes sure that the id in `machines.json` is that of the address, has the platform cut the power of `a`, waits until the platform says so, promotes the standby that has everything, and lets the other one follow. It goes by `database.json`, the settings that the service runs with. If a standby does not answer, or says anything else than it should, it stops before it promotes one.
 2. It writes the new `database.json`. The service gets these settings. Releases for each possible next main machine are on the list beforehand ([make-compose.sh](../deploy/make-compose.sh)), so nobody waits for signatures.
-3. Delete the old machine, and make a new one of that name as a standby. Its address is another one, so it needs a new certificate: delete the old files first, the tool overwrites none.
-
+3. Delete the old machine, and make a new one of that name as a standby. Its id and its address are others: **change both in `machines.json`**. It needs a new certificate: delete the old files first, the tool overwrites none.
 4. **List the releases for the next switch**: one for each standby as it is now, with its address and a timeline one higher. Also after every machine with a new address, and after a restore. Without them the next switch waits for signatures.
 
 **If a switch stops**, it says where:
 
-- *Nothing was promoted*: remove the cause and call it again. If that standby is lost, `operate.sh switch a without b`.
+- *Nothing was promoted*: remove the cause and call it again. *Has not read its own disk to the end yet*: wait a minute and call it again. If that standby is lost, `operate.sh switch a without b`.
 - *b did not say that it is promoted*: `operate.sh status`. If `b` is MAIN, `operate.sh settings b`, and if that has the same `system` and a higher `timeline`, it is the new `database.json`. Then `operate.sh follow c`. If it is a standby still, call the switch again.
 - *c does not follow b*: `database.json` is right already. `operate.sh follow c`, or make `c` anew with `copy`. Until then nothing is saved.
 
 The old machine is never started again. If it is, it answers no save, as no standby follows it, and the service refuses it.
 
-**A standby is dead**: step 3. **Certificates** hold for 5 years, and the alarm rings 30 days before. **Passwords**: `operate.sh password a chat`, and then the service gets the new one. After a new one for `replicator`, each standby is made anew with `copy`, one after the other.
+**A standby is dead**: step 3. **Certificates** hold for 5 years, and the alarm rings 30 days before. **Passwords**: `operate.sh password a chat`, and then the service gets the new one. After a new one for `replicator`, each machine gets it by an update, the standbys first. It is in a file of its own there and in no setting of Postgres, which would write it into the log.
 
 ## Alarms
 
@@ -84,4 +91,4 @@ The old machine is never started again. If it is, it answers no save, as no stan
 
 ## Trying it
 
-[operate.test.sh](operate.test.sh) gives `operate.sh` wrong answers and none, in seconds. [rehearse/run.sh](rehearse/run.sh) does all of the above in containers, while a device saves chats through the real service, and then has the device look for each of them.
+[operate.test.sh](operate.test.sh) gives `operate.sh` wrong answers and none, in seconds. [rehearse/run.sh](rehearse/run.sh) does all of the above in containers, while a device saves chats through the real service, and then has the device look for each of them. At the end it searches all logs for our passwords and keys.

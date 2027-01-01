@@ -20,7 +20,7 @@ docker build --build-context site=<finished site> --build-arg LIST=https://<wher
 services/chat/page/test.sh phala-chat-page:test     # wants LIST=https://list.example.test/trial
 ```
 
-The site is what `apps/desktop/scripts/finish-web.mjs` leaves. Another page, or another place of the list, is another image. `test.sh` puts a stand-in for the platform's gateway and the real dstack-ingress in front.
+The site is what `apps/desktop/scripts/finish-web.mjs` leaves. Another page, or another place of the list, is another image. `test.sh` puts a stand-in for the platform's gateway and the real dstack-ingress in front. The workflow [chat-service.yml](../../../.github/workflows/chat-service.yml) does both with the page that its browsers have just used.
 
 ## Setting it up
 

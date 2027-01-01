@@ -15,7 +15,7 @@
 #                       that of the archive FROM, from database.json and not from the archive
 #   CA, CERTIFICATE, KEY   in base64, from certificates.sh
 #   CHAT_PASSWORD, OPERATOR_PASSWORD   for first and restore
-#   REPLICATION_PASSWORD               for first, restore and copy
+#   REPLICATION_PASSWORD               always
 #   PRIMARY             for copy: <app id>.<gateway's domain> of the main machine
 set -Eeuo pipefail
 . "$(dirname "$(readlink -f "$0")")/lib.sh"
@@ -26,6 +26,8 @@ for file in CA:ca.crt CERTIFICATE:node.crt KEY:node.key; do
     from=${file%:*}
     base64 -d <<<"${!from:?}" >"/tmp/keys/${file#*:}"
 done
+# Not in the settings of Postgres, which it writes into its log when they change.
+echo "*:*:*:replicator:$(sed 's/[\\:]/\\&/g' <<<"${REPLICATION_PASSWORD:?}")" >/tmp/keys/passfile
 
 empty_disk() { [ ! -e "$db" ] || fail "there is a database on this disk: system $(system "$db")"; }
 # nothing_in <folder of the store>. An answer that does not come is no empty folder.
@@ -58,12 +60,13 @@ hostssl replication replicator  all     scram-sha-256 clientcert=verify-ca
 hostssl postgres    operator    all     scram-sha-256 clientcert=verify-ca
 END
     export WALG_S3_PREFIX=$ARCHIVE
+    rm -f /tmp/asked
     # A commit is answered once one of the two others has it on its disk. If none follows,
     # it is not answered.
     exec postgres -D "$db" -c listen_addresses='*' -c unix_socket_directories=/run/postgresql -c hba_file=/tmp/access \
         -c ssl=on -c ssl_cert_file=/tmp/keys/node.crt -c ssl_key_file=/tmp/keys/node.key -c ssl_ca_file=/tmp/keys/ca.crt -c ssl_min_protocol_version=TLSv1.3 \
         -c synchronous_standby_names='ANY 1 (a, b, c)' -c synchronous_commit=on -c wal_keep_size=4GB \
-        -c archive_mode=on -c archive_command='walg-cron wal-push %p' -c restore_command='walg-restore-command %f %p' \
+        -c archive_mode=on -c archive_command='walg-cron wal-push %p' -c restore_command='own-first.sh %f %p' \
         -c wal_sender_timeout=10s -c wal_receiver_timeout=10s -c wal_retrieve_retry_interval=1s \
         -c max_connections=200 -c shared_buffers="${SHARED_BUFFERS:-2GB}" -c authentication_timeout=10s -c timezone=UTC -c log_checkpoints=off
     ;;
@@ -84,10 +87,15 @@ create role chat login connection limit 80;
 create role replicator login replication;
 -- For operate.sh: to look, to change which machine is the main one, and to change passwords.
 create role operator login in role pg_monitor, pg_checkpoint;
+-- A statement that fails goes into the log otherwise, and a new password with it.
+alter role operator set log_min_error_statement = 'panic';
 create function set_password(role text, password text) returns void language plpgsql security definer set search_path = pg_catalog as $$
 begin
     if role is null or password is null or role not in ('chat', 'replicator', 'operator') or length(password) < 8 then raise 'not this role, or no password'; end if;
     execute format('alter role %I password %L', role, password);
+exception when others then
+    -- What Postgres says of it names the whole statement.
+    raise 'the password was not changed (%)', sqlstate;
 end $$;
 revoke execute on function set_password from public;
 grant execute on function set_password to operator;
@@ -101,8 +109,7 @@ END
     ;;
 copy)
     empty_disk
-    # Without what does not fit into one line of settings: no quotes in passwords.
-    main="host=${PRIMARY%%.*}-5432s.${PRIMARY#*.} port=443 user=replicator password=${REPLICATION_PASSWORD:?} sslmode=verify-full sslnegotiation=direct sslrootcert=/tmp/keys/ca.crt sslcert=/tmp/keys/node.crt sslkey=/tmp/keys/node.key"
+    main="host=${PRIMARY%%.*}-5432s.${PRIMARY#*.} port=443 user=replicator passfile=/tmp/keys/passfile sslmode=verify-full sslnegotiation=direct sslrootcert=/tmp/keys/ca.crt sslcert=/tmp/keys/node.crt sslkey=/tmp/keys/node.key"
     rm -rf "$db.part"
     pg_basebackup --dbname "$main" --pgdata "$db.part" --checkpoint fast --wal-method stream
     [ "$(system "$db.part")" = "${SYSTEM:?}" ] || fail "that is $(system "$db.part"), not $SYSTEM"

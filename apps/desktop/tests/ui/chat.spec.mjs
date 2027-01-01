@@ -1,5 +1,5 @@
 import { resolve, sep } from "node:path";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { fakeVoices, LOCAL, REMOTE } from "./voices.mjs";
@@ -2040,6 +2040,15 @@ test("who asked for less motion sees no button shrink", async ({ page }) => {
   await page.mouse.down();
   await page.waitForTimeout(300);
   expect((await send.boundingBox()).width).toBe(width);
+});
+
+test("the licenses of the fonts go along with them", async () => {
+  const assets = resolve(import.meta.dirname, "../../.nsh/ui/chat/assets");
+  const files = (await readdir(assets, { recursive: true })).filter((file) => /-OFL.*\.txt$/.test(file));
+  const texts = await Promise.all(files.map((file) => readFile(resolve(assets, file), "utf8")));
+  for (const owner of ["The Figtree Project Authors", "The JetBrains Mono NL Project Authors"]) {
+    expect(texts.find((text) => text.includes(owner)), owner).toContain("SIL OPEN FONT LICENSE Version 1.1");
+  }
 });
 
 test("from the empty message field, a key edits the last message and another regenerates the reply", async ({ page }) => {

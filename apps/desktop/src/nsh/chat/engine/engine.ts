@@ -6,7 +6,7 @@ import { createProof } from "./proof";
 import { passagesOf } from "./quote";
 import { createRecords } from "./records";
 import { cutTitle } from "./reply";
-import { planText, workIn } from "./research";
+import { planText, plannedFor, workIn } from "./research";
 import { createRuns, type RunsOptions } from "./runs";
 import { createState, type NewChat } from "./state";
 import { BIN, type ChatStorage, type HeadChange } from "./storage";
@@ -23,8 +23,8 @@ interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "onAnsw
   account: string;
   /** The addresses in a text that models may have opened, now that the user sends it. */
   linksToOpen?: (text: string) => readonly string[];
-  /** Whether the message that is being sent to this chat asks for a research. */
-  asksResearch?: (chat: string) => boolean;
+  /** Whether this model can do a research now. */
+  researches?: (model: string) => boolean;
   /** Called with each new state; states are never changed in place. */
   onChange: (state: ChatState) => void;
   /** Called once a message the user sent is stored in its chat. */
@@ -46,6 +46,8 @@ export interface Draft {
   id?: string;
   text: string;
   attachments?: readonly Attachment[];
+  /** It asks for the plan of a research. */
+  research?: true;
 }
 
 /** Where the device notes the runs that the user stopped and the service has not confirmed. */
@@ -600,21 +602,21 @@ export function createChatEngine(options: EngineOptions) {
       const { id } = conversation;
       const message: UserMessage = {
         role: "user", id: draft.id ?? newId(), parentId: activePath(conversation).at(-1)?.id ?? null, createdAt: now(), parts, links: linksOf(draft.text),
-        research: options.asksResearch?.(id) ? {} : undefined,
+        research: draft.research && options.researches?.(model) ? {} : undefined,
       };
       change(id, (current) => append({ ...current, title: current.title || firstLine(message) }, message));
       answer(id, message.id, model);
       return true;
     },
 
-    /** Starts the research of a plan, with the steps as the user left them. `start` begins the message that says so. */
-    startResearch(planId: string, steps: readonly string[], start: string) {
+    /** Starts a research below its plan, with the steps as the user left them on the card. Again below the same plan it is another version. `start` begins the message that says so. */
+    startResearch(planId: string, steps: readonly string[], start: string, model: string) {
       const id = state().selectedId;
-      const plan = replyOf(id, planId);
+      const plan = messageOf(id, planId);
       if (!plan || !free(id)) return;
       const message: UserMessage = { role: "user", id: newId(), parentId: plan.id, createdAt: now(), parts: [{ type: "text", text: planText(start, steps) }], research: { steps } };
       change(id, (current) => append(current, message));
-      answer(id, message.id, plan.model);
+      answer(id, message.id, model);
     },
 
     /** Tells the research that writes this reply something more, or to write the report now. */
@@ -628,6 +630,8 @@ export function createChatEngine(options: EngineOptions) {
       const id = state().selectedId;
       const reply = replyOf(id, replyId);
       if (!reply?.parentId || messageOf(id, reply.parentId)?.erased || !free(id)) return;
+      // A research costs so much that it only starts from the card of its plan.
+      if (!wish?.trim() && plannedFor(find(id)!, reply)) return;
       const path = activePath(find(id)!);
       const again = wish?.trim() && textOf(reply)
         ? { wish: wish.trim(), messages: path.slice(0, path.findIndex((message) => message.id === replyId) + 1) }
@@ -653,7 +657,9 @@ export function createChatEngine(options: EngineOptions) {
       if (original?.role !== "user") return false;
       const parts = draftParts({ text, attachments: attachmentsOf(original) });
       if (!parts.length || !free(id)) return false;
-      const message: UserMessage = { ...original, id: newVersion, createdAt: now(), undated: undefined, parts, links: linksOf(text) };
+      const message: UserMessage = { ...original, id: newVersion, createdAt: now(), undated: undefined, parts, links: linksOf(text),
+        // The steps are those of the old text. With another one it is a message like any other.
+        research: original.research?.steps ? undefined : original.research };
       change(id, (current) => append(current, message));
       answer(id, message.id, model);
       return true;

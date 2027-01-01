@@ -971,13 +971,16 @@ paths:
 
         - Each step begins with the chat, the plan and the notes of the steps before it.
           The model searches, reads pages that it found, and ends with notes. In a step
-          4 searches with 8 results each, and 4 pages of which it gets 20 KiB as JSON.
+          4 searches with 8 results each, and 4 pages of which it gets 16 KiB as JSON.
         - A page is read by its number in the results or in `links`, never by an address
           that the model writes. Only a page that was read has an `n`. A mark in the report
-          that names another one is left out.
+          that names another one, or lines that are not there, is left out.
         - After 20 minutes, without room in the record, or when the person's steps of the
           day are used up, no more is looked up and the report is written from the notes
-          there are. Without any notes the run fails with `researchLimit`, or is stopped.
+          there are. An `outcome` part says how far it came and why no further. Without any
+          page that was read there is no report: the run fails with `researchLimit` or
+          `nothingFound`.
+        - Once the chat is in the bin, nothing more is looked up and the run is stopped.
         - The reply is saved after each step. A run with `append` goes on behind the last
           notes of the same plan, and writes the report anew. So what a restart breaks off
           is one step at most.
@@ -1500,12 +1503,16 @@ components:
           required: [type, index, title]
           properties: {type: {const: step}, index: {type: integer, description: From 0.}, title: {type: string}}
         - type: object
-          description: "The step is over. Sets `notes` of the last `step` part. The model is called again: the next call begins here."
+          description: "The step is over. Sets `notes` of the last `step` part, unless they are empty. The model is called again: the next call begins here."
           required: [type, text]
           properties:
             type: {const: notes}
             text: {type: string}
             usage: {$ref: "#/components/schemas/Usage", description: Of that call. Absent when the model did not say.}
+        - type: object
+          description: The research looks nothing more up, and the report comes next. Adds an `outcome` part.
+          required: [type, done, of]
+          properties: {type: {const: outcome}, done: {type: integer}, of: {type: integer}, reason: {$ref: "#/components/schemas/Shortfall"}}
         - type: object
           description: The research took up what the user added. Starts a `steer` part.
           required: [type, text]
@@ -1880,6 +1887,10 @@ components:
         url: {type: string, format: uri, maxLength: 2048, description: Always `http` or `https`.}
         title: {type: string, maxLength: 300}
         published: {type: string, format: date-time}
+    Shortfall:
+      type: string
+      description: "`room`: the reply has no room for more. `time`. `limit`: the person's steps of today are used up. `user`: they wanted the report. `empty`: in some steps the model noted nothing. Others may be added."
+      enum: [room, time, limit, user, empty]
     Hit:
       type: object
       description: A page that a research found. It is no source until it is read.
@@ -1916,7 +1927,7 @@ components:
         Of `notLinked`, `again`, `noRoom`, `unavailable`, `private` and `limit` nothing left. Others may be added.
       enum: [notLinked, again, noRoom, private, limit, unavailable, signIn, refused, notFound, empty, tooLarge, unreachable]
     Part:
-      description: One piece of a message, in the order it was written. Replies have `text`, `reasoning`, `search`, `page`, `step`, `steer` and `tool`.
+      description: One piece of a message, in the order it was written. Replies have `text`, `reasoning`, `search`, `page`, `step`, `steer`, `outcome` and `tool`.
       anyOf:
         - type: object
           required: [type, text]
@@ -1972,6 +1983,10 @@ components:
             index: {type: integer}
             title: {type: string}
             notes: {type: string, description: "What the model noted for itself, 8 KiB at most as JSON, with marks such as `【3†L4-L6】` for source 3. A client shows it as text."}
+        - type: object
+          description: "How far a research came: `done` of `of` steps have notes. `reason` says why not all."
+          required: [type, done, of]
+          properties: {type: {const: outcome}, done: {type: integer}, of: {type: integer}, reason: {$ref: "#/components/schemas/Shortfall"}}
         - type: object
           description: What the user added while the research went on.
           required: [type, text]
@@ -2067,6 +2082,7 @@ components:
         - quota
         - rateLimit
         - researchLimit
+        - nothingFound
         - busy
         - wrongInstance
         - resync

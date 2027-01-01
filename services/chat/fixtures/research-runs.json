@@ -124,6 +124,16 @@
       },
       {
         "cursor": 11,
+        "at": 1767100001300,
+        "event": {
+          "type": "outcome",
+          "done": 1,
+          "of": 2,
+          "reason": "time"
+        }
+      },
+      {
+        "cursor": 12,
         "at": 1767100001700,
         "event": {
           "type": "text",
@@ -131,7 +141,7 @@
         }
       },
       {
-        "cursor": 12,
+        "cursor": 13,
         "at": 1767100001700,
         "event": {
           "type": "passage",
@@ -141,7 +151,7 @@
         }
       },
       {
-        "cursor": 13,
+        "cursor": 14,
         "at": 1767100001800,
         "event": {
           "type": "finish",
@@ -149,7 +159,7 @@
         }
       },
       {
-        "cursor": 14,
+        "cursor": 15,
         "at": 1767100001900,
         "event": {
           "type": "receipt",
@@ -161,7 +171,7 @@
         }
       },
       {
-        "cursor": 15,
+        "cursor": 16,
         "at": 1767100002000,
         "event": {
           "type": "end",
@@ -179,7 +189,7 @@
         "after": 0,
         "events": [
           {
-            "cursor": 12,
+            "cursor": 13,
             "at": 1767100001700,
             "event": {
               "type": "snapshot",
@@ -220,6 +230,12 @@
                 {
                   "type": "steer",
                   "text": "Only in winter"
+                },
+                {
+                  "type": "outcome",
+                  "done": 1,
+                  "of": 2,
+                  "reason": "time"
                 },
                 {
                   "type": "text",
@@ -283,7 +299,7 @@
             }
           },
           {
-            "cursor": 13,
+            "cursor": 14,
             "at": 1767100001800,
             "event": {
               "type": "finish",
@@ -291,7 +307,7 @@
             }
           },
           {
-            "cursor": 14,
+            "cursor": 15,
             "at": 1767100001900,
             "event": {
               "type": "receipt",
@@ -303,7 +319,7 @@
             }
           },
           {
-            "cursor": 15,
+            "cursor": 16,
             "at": 1767100002000,
             "event": {
               "type": "end",
@@ -321,7 +337,7 @@
         "after": 9,
         "events": [
           {
-            "cursor": 12,
+            "cursor": 13,
             "at": 1767100001700,
             "event": {
               "type": "snapshot",
@@ -362,6 +378,12 @@
                 {
                   "type": "steer",
                   "text": "Only in winter"
+                },
+                {
+                  "type": "outcome",
+                  "done": 1,
+                  "of": 2,
+                  "reason": "time"
                 },
                 {
                   "type": "text",
@@ -425,7 +447,7 @@
             }
           },
           {
-            "cursor": 13,
+            "cursor": 14,
             "at": 1767100001800,
             "event": {
               "type": "finish",
@@ -433,7 +455,7 @@
             }
           },
           {
-            "cursor": 14,
+            "cursor": 15,
             "at": 1767100001900,
             "event": {
               "type": "receipt",
@@ -445,7 +467,7 @@
             }
           },
           {
-            "cursor": 15,
+            "cursor": 16,
             "at": 1767100002000,
             "event": {
               "type": "end",
@@ -460,10 +482,10 @@
         ]
       },
       {
-        "after": 11,
+        "after": 12,
         "events": [
           {
-            "cursor": 12,
+            "cursor": 13,
             "at": 1767100001700,
             "event": {
               "type": "passage",
@@ -473,7 +495,7 @@
             }
           },
           {
-            "cursor": 13,
+            "cursor": 14,
             "at": 1767100001800,
             "event": {
               "type": "finish",
@@ -481,7 +503,7 @@
             }
           },
           {
-            "cursor": 14,
+            "cursor": 15,
             "at": 1767100001900,
             "event": {
               "type": "receipt",
@@ -493,7 +515,7 @@
             }
           },
           {
-            "cursor": 15,
+            "cursor": 16,
             "at": 1767100002000,
             "event": {
               "type": "end",
@@ -556,6 +578,12 @@
             "text": "Only in winter"
           },
           {
+            "type": "outcome",
+            "done": 1,
+            "of": 2,
+            "reason": "time"
+          },
+          {
             "type": "text",
             "text": "At noon[1]"
           }
@@ -616,7 +644,7 @@
         ],
         "run": {
           "id": "01941a00-0000-7000-8000-000000000031",
-          "cursor": 15,
+          "cursor": 16,
           "at": 1767100002000,
           "state": "over"
         }

@@ -1,19 +1,21 @@
 // Messages not sent yet. They stay on this device, and one that was sent stays
 // until its chat has stored it, so closing the app at any moment loses nothing.
-import type { Draft } from "./engine";
+import type { Draft as OwnDraft } from "./engine";
 import { type ChatStorage, RevisionConflict } from "./storage";
 import { decode, encode } from "./stored";
 import type { Attachment } from "./types";
 
+type Draft = Required<Omit<OwnDraft, "research">> & Pick<OwnDraft, "research">;
+
 /** A message on its way: in its chat here or about to be, and not known to be stored. */
-export interface Sending extends Required<Draft> {
+export interface Sending extends Draft {
   chat: string;
   /** The message that this is another wording of. */
   edits?: string;
 }
 
 /** A message that waits for the reply before it, or for the proof of the connection. */
-export interface Queued extends Required<Draft> {
+export interface Queued extends Draft {
   /** Empty when the models were not known yet. */
   model: string;
 }
@@ -22,6 +24,7 @@ export interface Queued extends Required<Draft> {
 export interface Kept {
   text: string;
   attachments: readonly Attachment[];
+  research?: true;
   sending: readonly Sending[];
   queue: readonly Queued[];
 }
@@ -48,9 +51,10 @@ const attachmentsIn = ({ attachments, sending, queue }: Kept) => [attachments, .
 
 const GAP = "\n\n";
 /** One after the other, as when a message that was not sent comes back into a field already written in. */
-export const joinDrafts = (first: Draft, second: Draft) => ({
+export const joinDrafts = (first: OwnDraft, second: OwnDraft) => ({
   text: [first.text, second.text].filter((text) => text.trim()).join(GAP),
   attachments: [...first.attachments ?? [], ...second.attachments ?? []],
+  ...(first.research || second.research) && { research: true as const },
 });
 
 /** Takes out again what `joinDrafts` put in, unless the user changed it since. */
@@ -88,7 +92,7 @@ export function createDrafts({ storage, isStored, isThere, pause = 300 }: Drafts
       stored.add(id);
     }
     const bare = (attachments: readonly Attachment[]) => attachments.map((part) => part.type === "image" ? { ...part, dataUrl: "" } : part);
-    const all = <T extends Required<Draft>>(messages: readonly T[]) => messages.map((message) => ({ ...message, attachments: bare(message.attachments) }));
+    const all = <T extends Draft>(messages: readonly T[]) => messages.map((message) => ({ ...message, attachments: bare(message.attachments) }));
     const data = encode({ ...kept, attachments: bare(kept.attachments), sending: all(kept.sending), queue: all(kept.queue) });
     for (;;) {
       const revision = (revisions.get(place) ?? 0) + 1;
@@ -130,7 +134,7 @@ export function createDrafts({ storage, isStored, isThere, pause = 300 }: Drafts
       try {
         const kept = decode<Kept>(data);
         revisions.set(place, revision);
-        let draft = { text: kept.text, attachments: await fill(place, kept.attachments) };
+        let draft: Pick<Kept, "text" | "attachments" | "research"> = { text: kept.text, attachments: await fill(place, kept.attachments), ...kept.research && { research: kept.research } };
         const edits: Sending[] = [];
         const joined: Sending[] = [];
         for (const message of [...kept.sending].reverse()) {

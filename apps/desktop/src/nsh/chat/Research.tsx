@@ -1,40 +1,61 @@
 // Deep research in a chat: the card of the plan, what a run does while it goes on, and
 // what the user can say to it.
-import { signal, Text, View } from "nsh";
+import { effect, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { formatMoney } from "../../shared/lib/intl";
 import { Button, CONTROL_TEXT, Icon, IconButton, icons, LIT_QUIET, PressTarget } from "../ui";
 import { notify } from "../ui/Notifications";
-import { doneIn, estimate, isNamed, MOST_STEPS, STEP_LENGTH, withoutMarks } from "./engine/research";
+import { chatTokens, doneIn, isNamed, MOST_STEPS, roundedEstimate, STEP_LENGTH, withoutMarks } from "./engine/research";
 import { sourcesOf, textOf } from "./engine/tree";
-import type { AssistantMessage, ChatModel, StepPart } from "./engine/types";
+import type { AssistantMessage, ChatModel, Conversation, OutcomePart, StepPart } from "./engine/types";
 import { countText, sentences, t } from "./i18n";
 import { SourceList } from "./SourceList";
 
 const FIELD = `min-w-0 flex-1 rounded-(--radius-control) border border-input bg-field px-2.5 py-1.5 ${CONTROL_TEXT} text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/30`;
 
+/** Where a research may start, and with which model. */
+interface Place {
+  conversation: Conversation;
+  /** The plan, which the research stands below. */
+  planId: string;
+  models: readonly ChatModel[];
+  model: string;
+}
+
 export interface ResearchOffer {
   provider: string;
   price?: ChatModel["price"];
+  /** Tokens of the chat, which the model reads in each of its calls. */
+  chat: number;
   /** Whether it can start now. */
   ready: boolean;
+  /** Whether the model can do it at all. */
+  able: boolean;
   start: (steps: readonly string[]) => void;
 }
 
-/** The plan, to be changed and started. Until then nothing was searched. */
-export function PlanCard(props: { steps: readonly string[]; offer: ResearchOffer }) {
-  const steps = signal(props.steps.map((text, index) => ({ id: index, text })));
-  let next = props.steps.length;
+export const offerAt = ({ conversation, planId, models, model }: Place, rest: Omit<ResearchOffer, "price" | "chat">): ResearchOffer =>
+  ({ ...rest, price: models.find(({ id }) => id === model)?.price, chat: chatTokens(conversation, planId) });
+
+/** What was changed on a card that was left, by its plan. Kept while the app runs. */
+const changedPlans = new Map<string, readonly string[]>();
+
+/** The plan, to be changed and started. Until then nothing was searched. `id`: of what it is for, to keep what is changed on it. */
+export function PlanCard(props: { id: string; steps: readonly string[]; offer: ResearchOffer; /** In a sheet, which has the frame and the title. */ bare?: boolean }) {
+  const steps = signal((changedPlans.get(props.id) ?? props.steps).map((text, index) => ({ id: index, text })));
+  let next = steps().length;
+  effect(() => { const now = steps().map(({ text }) => text); untracked(() => changedPlans.set(props.id, now)); });
   const written = () => steps().map(({ text }) => text.trim()).filter(Boolean);
   const change = (id: number, text: string) => steps.update((all) => all.map((step) => step.id === id ? { id, text } : step));
   const cost = () => {
     if (!props.offer.price || !written().length) return t("research.costUnknown");
-    const [from, to] = estimate(props.offer.price, written().length);
-    return t("research.cost", { from: formatMoney(Number(from.toPrecision(1))), to: formatMoney(Number(to.toPrecision(1))) });
+    const [from, to] = roundedEstimate(props.offer.price, written().length, props.offer.chat);
+    return t("research.cost", { from: formatMoney(from), to: formatMoney(to) });
   };
+  const start = () => { changedPlans.delete(props.id); props.offer.start(written()); };
   return (
-    <View role="group" accessibilityLabel={t("research.plan")} class="gap-3 rounded-(--radius-group) border border-border bg-card p-4">
-      <View class="flex-row items-center gap-2"><Icon source={icons.listChecks} muted /><Text role="header" accessibilityLevel={3} class="text-sm font-semibold text-foreground">{t("research.plan")}</Text></View>
+    <View role="group" accessibilityLabel={t("research.plan")} class={props.bare ? "gap-3" : "gap-3 rounded-(--radius-group) border border-border bg-card p-4"}>
+      <If when={!props.bare}><View class="flex-row items-center gap-2"><Icon source={icons.listChecks} muted /><Text role="header" accessibilityLevel={3} class="text-sm font-semibold text-foreground">{t("research.plan")}</Text></View></If>
       <View class="gap-2">
         <Each of={steps()} key={({ id }) => id}>
           {(step, index) => (
@@ -52,18 +73,24 @@ export function PlanCard(props: { steps: readonly string[]; offer: ResearchOffer
       <View class="gap-1">
         <Text class="text-xs leading-4 text-muted-foreground">{t("research.leaves", { provider: props.offer.provider })}</Text>
         <Text class="text-xs leading-4 text-muted-foreground">{sentences(t("research.time"), cost())}</Text>
+        <If when={!props.offer.able}><Text role="status" class="text-xs leading-4 text-foreground">{t("research.otherModel")}</Text></If>
       </View>
-      <View class="items-start"><Button variant="primary" label={t("research.start")} disabled={!props.offer.ready || !written().length} onPress={() => props.offer.start(written())} /></View>
+      <View class="items-start"><Button variant="primary" label={t("research.start")} disabled={!props.offer.ready || !props.offer.able || !written().length} onPress={start} /></View>
     </View>
   );
 }
 
-/** What a research has done, in one line that shows or hides the whole of it. */
+const REASONS = ["room", "time", "limit", "user", "empty"] as const;
+
+/** What a research has done, in one line that shows or hides the whole of it, and why it ended before its plan. */
 export function WorkLine(props: { message: AssistantMessage; of?: number; cost?: number; open: boolean; onToggle: () => void }) {
+  const outcome = () => props.message.parts.find((part): part is OutcomePart => part.type === "outcome");
+  const why = () => { const reason = outcome()?.reason; return reason && t(`research.why.${REASONS.find((known) => known === reason) ?? "room"}`); };
   const label = () => {
     const { steps, searches, pages } = doneIn(props.message.parts);
-    const begun = props.message.status === "streaming" ? t("research.running", { step: Math.min(steps + 1, props.of ?? steps + 1), of: props.of ?? steps + 1 }) : countText("research.done", steps);
-    return [begun, countText("research.searches", searches), countText("research.pages", pages), props.cost !== undefined && t("research.costWas", { cost: formatMoney(Number(props.cost.toPrecision(2))) })].filter(Boolean).join(" · ");
+    const of = outcome()?.of ?? props.of ?? steps;
+    const begun = props.message.status === "streaming" && !outcome() ? t("research.running", { step: Math.min(steps + 1, of || 1), of: of || 1 }) : t("research.done", { done: outcome()?.done ?? steps, of });
+    return [begun, why(), countText("research.searches", searches), countText("research.pages", pages), props.cost !== undefined && t("research.costWas", { cost: formatMoney(Number(props.cost.toPrecision(2))) })].filter(Boolean).join(" · ");
   };
   return (
     <PressTarget accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}

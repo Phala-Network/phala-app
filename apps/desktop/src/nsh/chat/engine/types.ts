@@ -45,6 +45,16 @@ export interface StepPart {
   notes?: string;
 }
 
+/** How far a research came, before its report. */
+export interface OutcomePart {
+  type: "outcome";
+  /** So many steps have notes, */
+  done: number;
+  of: number;
+  /** and why not all: `room`, `time`, `limit`, `user`, `empty`, or what a later service says. */
+  reason?: string;
+}
+
 /** What the user added while a research went on. */
 export interface SteerPart {
   type: "steer";
@@ -153,7 +163,7 @@ export interface ToolPart {
 }
 
 /** One piece of a message, in the order it was written. A later version may add kinds: they are kept as they are, and whoever reads parts skips them. */
-export type MessagePart = TextPart | ReasoningPart | SearchPart | PagePart | StepPart | SteerPart | ToolPart | Attachment;
+export type MessagePart = TextPart | ReasoningPart | SearchPart | PagePart | StepPart | SteerPart | OutcomePart | ToolPart | Attachment;
 
 export interface ChatModel {
   id: string;
@@ -201,6 +211,8 @@ export type ChatErrorKind =
   | "rateLimit"
   /** The person's steps of research for today are used up. */
   | "researchLimit"
+  /** A research read no page, so there is no report. */
+  | "nothingFound"
   | "unauthorized"
   | "forbidden"
   /** The provider does not tell the service which user this is. Signing in again changes nothing. */
@@ -555,6 +567,8 @@ export type ReplyEvent =
   | { type: "step"; index: number; title: string }
   /** That step is over, with these notes. The model is called again. */
   | { type: "notes"; text: string; usage?: Usage }
+  /** The research looks nothing more up, and writes its report. */
+  | { type: "outcome"; done: number; of: number; reason?: string }
   /** The research took up what the user added. */
   | { type: "steer"; text: string }
   /** The text so far rests on these words of page `n`. */

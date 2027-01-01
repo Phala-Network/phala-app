@@ -103,8 +103,9 @@ export function createAsking(options: AskingOptions) {
     publish({ ...state(), computer: records.computer() });
     return id;
   };
-  const instructionsFor = (conversation: Conversation) =>
-    [state().settings.instructions, projectOf(conversation)?.instructions, state().settings.remember && !conversation.temporary && memoryText(state().settings.memories ?? [])].filter(Boolean).join("\n\n") || undefined;
+  /** What is remembered of other chats stays out of a research, whose words leave as queries. */
+  const instructionsFor = (conversation: Conversation, alone = false) =>
+    [state().settings.instructions, projectOf(conversation)?.instructions, !alone && state().settings.remember && !conversation.temporary && memoryText(state().settings.memories ?? [])].filter(Boolean).join("\n\n") || undefined;
 
   /** `seen` is the list that was edited, when that took a while: what changed since stays changed. */
   const setMemory = (change: Pick<ChatSettings, "remember" | "memories" | "links">, seen?: readonly Memory[]) => {
@@ -160,7 +161,7 @@ export function createAsking(options: AskingOptions) {
     const alone = Boolean(plan || research);
     const computer = Boolean(!alone && conversation.computer && !temporary && options.usesComputer?.(before.model));
     void follow(id, before.id, { before, computer, turn: {
-      id: begun.run.id, model: before.model, resume, instructions: instructionsFor(conversation),
+      id: begun.run.id, model: before.model, resume, instructions: instructionsFor(conversation, alone),
       messages, summary: compaction && textOf(compaction), wish: again?.wish,
       search: (!computer && !alone && conversation.search && options.searches?.(before.model)) || undefined,
       plan, research,
@@ -199,7 +200,9 @@ export function createAsking(options: AskingOptions) {
     const reply = replyOf(id, waiting.get(compaction.id) ?? "");
     waiting.delete(compaction.id);
     if (!reply || !isUsable(compaction) || reply.error?.kind !== "contextTooLong" || activePath(find(id)!).at(-1)?.id !== reply.id || !free(id)) return;
-    run(id, { ...reply, parts: [], responses: [] }, { again: wishes.get(reply.id) });
+    // A research has its finished steps, and repeats none of them.
+    if (plannedFor(find(id)!, reply)) run(id, reply, { resume: true });
+    else run(id, { ...reply, parts: [], responses: [] }, { again: wishes.get(reply.id) });
   };
 
   /** Asks for a reply to the message shown last. */

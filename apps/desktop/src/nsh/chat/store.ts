@@ -116,11 +116,7 @@ export function createChatStore(options: ChatStoreOptions) {
     onChange: (state) => publish(state),
     searches: (model) => untracked(() => searches(model)),
     readsLinks: (model) => untracked(() => readsLinks(model)),
-    asksResearch: (chat) => untracked(() => {
-      const asks = researching() === chat;
-      if (asks) researching.set(undefined);
-      return asks;
-    }),
+    researches: (model) => untracked(() => researches(model)),
     linksToOpen: (text) => untracked(() => {
       if (!state().settings.links || !features()?.search?.links) return [];
       return linksIn(text).flatMap((found) => {
@@ -249,8 +245,6 @@ export function createChatStore(options: ChatStoreOptions) {
   /** Whether this model can search the web, and the service does it. */
   const takesTools = (id: string) => Boolean(models().find((listed) => listed.id === id)?.takesTools);
   const searches = (id: string) => Boolean(features()?.search) && takesTools(id);
-  /** The chat whose next message asks for a research. */
-  const researching = signal<string | undefined>(undefined);
   /** Whether it can do a research, which takes more room than other work. */
   const researches = (id: string) => Boolean(features()?.research) && takesTools(id) && (models().find((listed) => listed.id === id)?.contextLength ?? 0) >= LEAST_CONTEXT;
   /** Whether it can read the pages that the user links, and may. */
@@ -434,8 +428,8 @@ export function createChatStore(options: ChatStoreOptions) {
     next: { ...next, ask: (question: string) => next.usable() && !unsent.writing() && unsent.sendTo(selected().id, question, model(), selected().id) },
     unsent, dictations, aloud, features: () => features() ?? {}, searches, linksToAsk, researches,
     /** Whether the next message of the open chat asks for a research. */
-    researching: () => researching() === selected().id,
-    setResearching: (on: boolean) => researching.set(on ? selected().id : undefined),
+    researching: () => Boolean(unsent.draft().research),
+    setResearching: (on: boolean) => unsent.writeDraft(({ research: _, ...draft }) => on ? { ...draft, research: true } : draft),
     /** For a message with links while it is not known yet what the service does or what the user said of links: resolves once it is, or after a while without. */
     linksWait: (text: string) => ((!features() && proving()) || state().history.state === "loading") && !linksGivenUp && linksIn(text).length
       ? Promise.race([Promise.all([connecting, loaded]), new Promise((resolve) => setTimeout(resolve, LINKS_WAIT))]).then(() => { linksGivenUp = true; }, () => { linksGivenUp = true; }) : undefined,

@@ -109,7 +109,7 @@ async fn a_research_reads_its_sources_and_reports(pool: PgPool) {
         let begins = begins[1]["content"].as_str().unwrap();
         assert!(begins.contains("On spring tides: high at noon") && !begins.contains("Low at six"));
         assert_eq!(calls.searches[0]["type"], "auto");
-        assert_eq!(calls.pages[0]["text"]["maxCharacters"], 20 * 1024 + 1);
+        assert_eq!(calls.pages[0]["text"]["maxCharacters"], 16 * 1024 + 1);
     }
     // None of it counts as a search.
     let counted: (i32, i32) =
@@ -276,6 +276,7 @@ async fn a_person_has_so_many_steps_a_day(pool: PgPool) {
         (of_type(&reply, "step").len(), &reply["status"]),
         (1, &json!("done"))
     );
+    assert_eq!(outcome(&reply), json!([1, 2, "limit"]));
     // In another vault too.
     let other = device.with_other_vault([5; 32]);
     other.make_vault().await;
@@ -332,7 +333,16 @@ async fn a_research_has_its_conditions(pool: PgPool) {
     let mut research = planned(&device, &["nowhere"]);
     research.start["messages"][0]["content"] = "See https://example.com/tides".into();
     research.start["links"] = json!(["https://example.com/tides"]);
-    device.run(research.run, &research.start).await;
+    assert_eq!(
+        device.put_run(research.run, &research.start).await.status,
+        201
+    );
+    let end = device.ended(research.run).await;
+    // Without a page there is no report.
+    assert_eq!(
+        (&end["state"], &end["error"]),
+        (&json!("failed"), &json!("nothingFound"))
+    );
     let calls = upstream.calls.lock().unwrap();
     let about = calls.replies[0]["tools"][1]["function"]["description"]
         .as_str()
@@ -348,6 +358,10 @@ async fn a_full_plan_fits_a_reply(pool: PgPool) {
     let research = planned(&device, &titles);
     device.run(research.run, &research.start).await;
     let reply = research.chat.read(&device, research.reply).await;
+    // With receipts of 3 KiB for each call it would fit as well.
+    let length = reply.to_string().len();
+    let calls = reply["responses"].as_array().unwrap().len();
+    assert!(length + calls * 3 * 1024 < 864 * 1024, "{length} {calls}");
     let steps = of_type(&reply, "step");
     assert_eq!(
         steps
@@ -357,5 +371,102 @@ async fn a_full_plan_fits_a_reply(pool: PgPool) {
         6
     );
     assert_eq!(upstream.calls.lock().unwrap().pages.len(), 24);
-    assert_eq!(reply["status"], "done");
+    assert_eq!(
+        (&reply["status"], outcome(&reply)),
+        (&json!("done"), json!([6, 6, null]))
+    );
+}
+
+/// Why the research of this reply ended, and after how many of its steps.
+fn outcome(reply: &Value) -> Value {
+    let [outcome] = &of_type(reply, "outcome")[..] else {
+        panic!("one outcome")
+    };
+    json!([outcome["done"], outcome["of"], outcome["reason"]])
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_report_rests_on_pages_and_says_how_far_it_came(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let research = planned(&device, &["silent one", "tides"]);
+    device.run(research.run, &research.start).await;
+    let reply = research.chat.read(&device, research.reply).await;
+    assert_eq!(outcome(&reply), json!([1, 2, "empty"]));
+    assert!(of_type(&reply, "step")[0].get("notes").is_none());
+
+    let silent = planned(&device, &["silent one", "silent two"]);
+    assert_eq!(device.put_run(silent.run, &silent.start).await.status, 201);
+    assert_eq!(device.ended(silent.run).await["error"], "nothingFound");
+    let reply = silent.chat.read(&device, silent.reply).await;
+    assert_eq!(text_of(&reply), "");
+    let asked = upstream.calls.lock().unwrap().replies.clone();
+    let reports = asked.iter().filter(|call| {
+        let last = call["messages"].as_array().unwrap().last().unwrap();
+        last["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("The research is over")
+    });
+    assert_eq!(reports.count(), 1);
+}
+
+#[sqlx::test(migrations = false)]
+async fn what_the_user_adds_in_the_last_step_counts_for_the_report(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let research = planned(&device, &["slow"]);
+    assert_eq!(
+        device.put_run(research.run, &research.start).await.status,
+        201
+    );
+    // Its last call is under way.
+    until("the notes are being written", || {
+        upstream.calls.lock().unwrap().replies.len() == 3
+    })
+    .await;
+    assert_eq!(
+        steer(&device, research.run, json!({ "text": "only in winter" })).await,
+        204
+    );
+    assert_eq!(device.ended(research.run).await["state"], "done");
+    let reply = research.chat.read(&device, research.reply).await;
+    assert_eq!(of_type(&reply, "steer")[0]["text"], "only in winter");
+    assert_eq!(outcome(&reply), json!([1, 1, null]));
+    let calls = upstream.calls.lock().unwrap();
+    let report = calls.replies.last().unwrap()["messages"].to_string();
+    assert!(report.contains("The research is over") && report.contains("only in winter"));
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_bin_stops_a_research(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let research = planned(&device, &["slow", "second"]);
+    assert_eq!(
+        device.put_run(research.run, &research.start).await.status,
+        201
+    );
+    until("the notes are being written", || {
+        upstream.calls.lock().unwrap().replies.len() == 3
+    })
+    .await;
+    let bin = format!("/v1/chats/{}/bin", research.chat.id);
+    assert_eq!(device.send("PUT", &bin, b"").await.status, 200);
+    assert_eq!(device.ended(research.run).await["state"], "stopped");
+    let calls = upstream.calls.lock().unwrap();
+    assert_eq!((calls.searches.len(), calls.replies.len()), (1, 3));
+}
+
+#[sqlx::test(migrations = false)]
+async fn without_steps_a_day_there_is_no_research(pool: PgPool) {
+    let upstream = upstream().await;
+    let off = |config: &mut Config| config.search.as_mut().unwrap().research_steps = 0;
+    let home = Instance::start_with(&upstream, &pool, off).await;
+    let device = Device::new(home.address, "redpill", "sk-alice").await;
+    device.make_vault().await;
+    let features = device.get("/v1/features").await.json().await;
+    assert!(features.get("research").is_none() && features["search"].is_object());
+    let research = planned(&device, &["a"]);
+    assert_eq!(
+        device.put_run(research.run, &research.start).await.status,
+        400
+    );
 }

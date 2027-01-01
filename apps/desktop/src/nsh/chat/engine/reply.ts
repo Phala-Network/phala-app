@@ -67,10 +67,14 @@ export function applyEvent(reply: AssistantMessage, { cursor, at, event }: RunEv
       const at = reply.parts.findLastIndex(({ type }) => type === "step");
       const noted = noteResponse(next, { usage: event.usage });
       return {
-        ...noted, parts: reply.parts.map((part, index) => index === at && part.type === "step" ? { ...part, notes: event.text } : part),
+        ...noted, parts: reply.parts.map((part, index) => index === at && part.type === "step" ? { ...part, ...(event.text && { notes: event.text }) } : part),
         // The model is called again.
         responses: [...noted.responses, { runId: run.id, model: reply.model }],
       };
+    }
+    case "outcome": {
+      const { type, done, of, reason } = event;
+      return { ...next, parts: [...reply.parts, { type, done, of, ...(reason && { reason }) }] };
     }
     case "steer":
       return { ...next, parts: [...reply.parts, { type: "steer", text: event.text }] };

@@ -1,5 +1,5 @@
 import { announce, cleanup, computed, effect, keyboardFrame, platform, safeAreaInsets, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
-import { Button, fetchIcons, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame } from "../ui";
+import { Button, fetchIcons, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame, SheetScroll } from "../ui";
 import { hasMenu } from "../ui/Layer";
 import { noticeAbove, noticeField, Notifications } from "../ui/Notifications";
 import { AccountMenu, SignInSheet } from "./Account";
@@ -24,6 +24,8 @@ import { NewChat } from "./NewChat";
 import { ProjectPage } from "./ProjectPage";
 import { askAboutLinks, asksAboutLinks } from "./LinkedPage";
 import { type FileItem, fileOf, givenItem } from "./preview/file";
+import { offerAt, PlanCard } from "./Research";
+import { plannedFor } from "./engine/research";
 import type { PreviewItem } from "./preview/find";
 import { WithPreview } from "./preview/Preview";
 import { MoveSheet, ProjectSheet } from "./Projects";
@@ -131,7 +133,21 @@ export function ChatPage(props: {
   cleanup(() => { if (noticeField.focus === backToMessage) { noticeAbove.set(0); noticeField.focus = undefined; } });
   let find: (() => void) | undefined;
   let editLast: ((back: () => void) => void) | undefined;
-  const retry = (reply: AssistantMessage, wish?: string) => { endEditing(); store.engine.retry(reply.id, store.model(), wish); backToMessage(); };
+  /** The research whose card is open once more, and the model it would be for. */
+  const cardAgain = signal<{ start: UserMessage; model: string } | undefined>(undefined);
+  const offerFor = (planId: string, model: string) => offerAt({ conversation: selected(), planId, models: store.models(), model }, {
+    provider: store.features().search?.provider ?? "", ready: !store.streaming() && store.ready(), able: store.researches(model),
+    start: (steps) => { cardAgain.set(undefined); store.engine.startResearch(planId, steps, t("research.startText"), model); backToMessage(); },
+  });
+  /** Asks for another version. A research costs so much that the user sees its card and the price first. */
+  const askOnceMore = (reply: AssistantMessage, model: string, wish?: string) => {
+    endEditing();
+    const start = selected().messages.find(({ id }) => id === reply.parentId);
+    if (!wish && start?.role === "user" && start.research?.steps) return cardAgain.set({ start, model });
+    store.engine.retry(reply.id, model, wish);
+    backToMessage();
+  };
+  const retry = (reply: AssistantMessage, wish?: string) => askOnceMore(reply, store.model(), wish);
   const regenerate = () => {
     const messages = store.messages();
     const reply = messages.at(-1);
@@ -342,7 +358,7 @@ export function ChatPage(props: {
               unreadable: (message) => store.unreadable(attachmentsOf(message)),
               retry,
               thinking: () => store.thinking()?.levels.filter(({ value }) => value !== (store.thinking()?.chosen ?? store.thinking()?.usual)) ?? [],
-              rethink: (reply, level) => { endEditing(); store.chooseThinking(level); store.engine.retry(reply.id, store.model()); backToMessage(); },
+              rethink: (reply, level) => { store.chooseThinking(level); askOnceMore(reply, store.model()); },
               chooseModel: choosing.set,
               sayWish: (reply) => { endEditing(); wishing.set(reply); },
               resume: (reply) => { store.engine.resume(reply.id); backToMessage(); },
@@ -350,8 +366,8 @@ export function ChatPage(props: {
               quote: selected().binnedUntil ? undefined : (passage) => field?.quote(passage),
               remembered: (id) => store.settings().memories?.flatMap((kept) => kept.from === id ? kept.text : []) ?? [],
               research: store.features().research && store.features().search && {
-                provider: store.features().search!.provider,
-                start: (plan, steps) => { store.engine.startResearch(plan.id, steps, t("research.startText")); backToMessage(); },
+                offer: offerFor,
+                again: (start) => cardAgain.set({ start, model: store.model() }),
                 steer: (reply, said) => store.engine.steer(reply.id, said),
               },
               openMemory: () => part.set("memory"),
@@ -405,8 +421,17 @@ export function ChatPage(props: {
       <If when={choosing()}>
         {(reply) => (
           <SheetFrame open title={t("again.modelTitle")} onClose={() => choosing.set(undefined)}>
-            <ModelList store={store} once current={reply().model} images={store.messages().some((message) => attachmentsOf(message).some(({ type }) => type === "image"))}
-              onCancel={() => choosing.set(undefined)} onSelect={(id) => { const { id: replyId } = reply(); choosing.set(undefined); endEditing(); store.engine.retry(replyId, id); }} />
+            <ModelList store={store} once current={reply().model} only={plannedFor(selected(), reply()) ? store.researches : undefined} images={store.messages().some((message) => attachmentsOf(message).some(({ type }) => type === "image"))}
+              onCancel={() => choosing.set(undefined)} onSelect={(id) => { const again = reply(); choosing.set(undefined); askOnceMore(again, id); }} />
+          </SheetFrame>
+        )}
+      </If>
+      <If when={cardAgain()}>
+        {(again) => (
+          <SheetFrame open title={t("research.plan")} onClose={() => cardAgain.set(undefined)}>
+            <SheetScroll>
+              <PlanCard bare id={again().start.id} steps={again().start.research?.steps ?? []} offer={offerFor(again().start.parentId ?? "", again().model)} />
+            </SheetScroll>
           </SheetFrame>
         )}
       </If>

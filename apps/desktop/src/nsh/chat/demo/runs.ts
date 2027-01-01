@@ -257,6 +257,7 @@ function timeline({ id, startedAt, pace, title, search, links = [], research = [
     called();
     add({ type: "notes", text: step.notes, usage: { inputTokens: 9000, outputTokens: 300 } }, 40);
   });
+  if (research.length) add({ type: "outcome", done: research.length, of: research.length }, 0);
   links.slice(0, 2).forEach((address, index) => {
     add({ type: "page", address, usage: { inputTokens: 300, outputTokens: 20 } }, 5);
     add({ type: "receipt", receipt: { valid: verified } }, 5);

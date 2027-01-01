@@ -32,6 +32,8 @@ pub enum ErrorKind {
     RateLimit,
     /// The steps of research of today are used up.
     ResearchLimit,
+    /// A research read no page, so there is nothing to report.
+    NothingFound,
     Busy,
     WrongInstance,
     Resync,
@@ -60,6 +62,7 @@ impl ErrorKind {
             Self::Quota => "The credit is used up.",
             Self::RateLimit => "Too many requests.",
             Self::ResearchLimit => "The research of today is used up.",
+            Self::NothingFound => "Nothing was found that could be read.",
             Self::Busy => "Another reply is still being written.",
             Self::WrongInstance => "Another instance holds this run.",
             Self::Resync => "Read all changes again.",
@@ -80,7 +83,8 @@ impl ErrorKind {
             Self::InvalidRequest
             | Self::ContextTooLong
             | Self::ModelUnavailable
-            | Self::ReasoningUnsupported => StatusCode::BAD_REQUEST,
+            | Self::ReasoningUnsupported
+            | Self::NothingFound => StatusCode::BAD_REQUEST,
             Self::Conflict | Self::Binned | Self::Busy => StatusCode::CONFLICT,
             Self::TooLarge | Self::StorageFull => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Quota => StatusCode::PAYMENT_REQUIRED,

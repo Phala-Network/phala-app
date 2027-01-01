@@ -398,11 +398,8 @@ impl Job {
             }
             if let Some(finish) = chunk.finished {
                 finished = true;
-                let text = self.links.rest();
-                self.write_plain(Plain {
-                    text,
-                    ..Plain::default()
-                });
+                let rest = self.links.rest();
+                self.write_plain(rest);
                 if !wishes {
                     self.push(Event::Finish {
                         truncated: finish.truncated,

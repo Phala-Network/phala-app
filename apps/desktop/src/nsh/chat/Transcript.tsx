@@ -202,13 +202,10 @@ export function Transcript(props: {
 
   /** What can be done with a plan or a research here. */
   const researchOf = (message: AssistantMessage) => {
-    const { research, busy, ready } = props.actions;
+    const { research } = props.actions;
     return {
       chat: props.conversation, steer: research && ((said: { text?: string; finish?: boolean }) => research.steer(message, said)),
-      offer: research && {
-        provider: research.provider, price: props.models.find(({ id }) => id === message.model)?.price, ready: !busy() && ready(),
-        start: (steps: readonly string[]) => research.start(message, steps),
-      },
+      offer: research && (() => research.offer(message.id, message.model)),
     };
   };
 

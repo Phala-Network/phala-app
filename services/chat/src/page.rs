@@ -74,6 +74,9 @@ pub struct Links {
     held: String,
     /// The source that the text so far ends with.
     last: Option<usize>,
+    /// The last sign of it, and whether it is within code.
+    before: Option<char>,
+    in_code: bool,
     named: HashSet<(usize, Range<usize>)>,
 }
 
@@ -113,6 +116,8 @@ impl Links {
             pages: Vec::new(),
             held: String::new(),
             last: None,
+            before: None,
+            in_code: false,
             named: HashSet::new(),
         }
     }
@@ -133,6 +138,11 @@ impl Links {
             self.offered.len() - 1
         });
         (at + 1, self.opened.contains(&at))
+    }
+
+    /// Whether any page was read.
+    pub fn has_read(&self) -> bool {
+        !self.pages.is_empty()
     }
 
     /// A page that an earlier run of the same reply read.
@@ -203,7 +213,19 @@ impl Links {
     /// The model marks what it takes from a page with the lines, in the form that
     /// open models learned for browsing (`【1†L4-L6】`). The reply says `[1]` instead,
     /// as for a search, and keeps the words of those lines beside the page.
+    ///
+    /// The report of a research names nothing that was not read, and no lines that are not
+    /// there. So such a mark is left out, and so is a plain `[7]` behind a word.
     pub fn plain(&mut self, text: String) -> Plain {
+        self.read_marks(text, false)
+    }
+
+    /// What is left at the end of the text, where no mark goes on any more.
+    pub fn rest(&mut self) -> Plain {
+        self.read_marks(String::new(), true)
+    }
+
+    fn read_marks(&mut self, text: String, ends: bool) -> Plain {
         let mut plain = Plain::default();
         if self.pages.is_empty() && !self.research {
             plain.text = text;
@@ -211,43 +233,87 @@ impl Links {
         }
         let text = std::mem::take(&mut self.held) + &text;
         let mut rest = text.as_str();
-        while let Some(at) = rest.find('【') {
+        let signs: &[char] = if self.research {
+            &['【', '[', '`']
+        } else {
+            &['【']
+        };
+        while let Some(at) = rest.find(signs) {
             self.say(&mut plain, &rest[..at]);
             rest = &rest[at..];
-            let mark: String = rest.chars().take(MARK_LENGTH).collect();
-            match mark.find('】') {
-                Some(end) => {
-                    let inner = &mark['【'.len_utf8()..end];
-                    let whole = &mark[..end + '】'.len_utf8()];
-                    if !self.cite(&mut plain, inner) {
-                        self.say(&mut plain, whole);
-                    }
-                    rest = &rest[whole.len()..];
+            let step = match rest.chars().next() {
+                Some('【') => self.read_mark(&mut plain, rest, ends),
+                Some('[') => self.read_number(rest, ends),
+                _ => {
+                    let ticks = rest.len() - rest.trim_start_matches('`').len();
+                    // More of them may follow.
+                    (ends || ticks < rest.len()).then(|| {
+                        self.in_code = !self.in_code;
+                        (ticks, true)
+                    })
                 }
-                None if mark.len() == rest.len() && mark.chars().count() < MARK_LENGTH => {
-                    self.held = mark;
-                    return plain;
-                }
-                None => {
-                    let (sign, after) = rest.split_at('【'.len_utf8());
-                    self.say(&mut plain, sign);
-                    rest = after;
-                }
+            };
+            let Some((length, stays)) = step else {
+                self.held = rest.to_owned();
+                return plain;
+            };
+            if stays {
+                self.say(&mut plain, &rest[..length]);
             }
+            rest = &rest[length..];
         }
         self.say(&mut plain, rest);
         plain
     }
 
-    /// What is left at the end of the text, where no mark ends any more.
-    pub fn rest(&mut self) -> String {
-        std::mem::take(&mut self.held)
+    /// How long a mark is at the beginning of this text, and whether it stays as it is.
+    /// Nothing while it may go on.
+    fn read_mark(&mut self, plain: &mut Plain, text: &str, ends: bool) -> Option<(usize, bool)> {
+        let sign = '【'.len_utf8();
+        let most = text
+            .char_indices()
+            .nth(MARK_LENGTH)
+            .map_or(text.len(), |(at, _)| at);
+        match text[..most].find('】') {
+            Some(end) => {
+                let stays = !self.cite(plain, &text[sign..end]);
+                Some((end + '】'.len_utf8(), stays))
+            }
+            None if most == text.len() && !ends => None,
+            None => Some((sign, true)),
+        }
+    }
+
+    /// The same for a number in brackets.
+    fn read_number(&self, text: &str, ends: bool) -> Option<(usize, bool)> {
+        static NUMBER: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"^\[(\d{1,3})\]").expect("the pattern is valid"));
+        static BEGINS: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"^\[(?:\d{1,3}\]?)?$").expect("the pattern is valid"));
+        if BEGINS.is_match(text) && !ends {
+            return None;
+        }
+        let Some(found) = NUMBER.captures(text) else {
+            return Some((1, true));
+        };
+        let length = found[0].len();
+        let n: usize = found[1].parse().unwrap_or_default();
+        // `[0]` is no source, a link has an address behind it, and code is code.
+        let named = n > 0
+            && !self.in_code
+            && !text[length..].starts_with(['(', ':'])
+            && self
+                .before
+                .is_some_and(|before| !before.is_whitespace() && !"([{|*_#>".contains(before));
+        let read = self.pages.iter().any(|page| page.n == n);
+        Some((length, read || !named))
     }
 
     fn say(&mut self, plain: &mut Plain, text: &str) {
-        if !text.is_empty() {
+        if let Some(before) = text.chars().next_back() {
             plain.text += text;
             self.last = None;
+            self.before = Some(before);
         }
     }
 
@@ -262,22 +328,26 @@ impl Links {
         let Ok(n) = number.trim().parse::<usize>() else {
             return false;
         };
-        // A report names no source that was not read.
-        if self.research && !self.pages.iter().any(|page| page.n == n) {
+        let page = self.pages.iter().find(|page| page.n == n);
+        let named: Vec<_> = LINES
+            .captures_iter(lines)
+            .filter_map(|found| {
+                let line = |group: usize| found.get(group)?.as_str().parse::<usize>().ok();
+                page?.passage(line(1)?, line(2))
+            })
+            .collect();
+        if self.research && named.is_empty() {
             return true;
         }
         if self.last != Some(n) {
             let _ = write!(plain.text, "[{n}]");
             self.last = Some(n);
+            self.before = Some(']');
         }
-        let Some(page) = self.pages.iter().find(|page| page.n == n) else {
+        let Some(page) = page else {
             return true;
         };
-        for found in LINES.captures_iter(lines) {
-            let line = |group: usize| found.get(group)?.as_str().parse::<usize>().ok();
-            let Some(passage) = line(1).and_then(|from| page.passage(from, line(2))) else {
-                continue;
-            };
+        for passage in named {
             let named = self.named.iter().filter(|(page, _)| *page == n).count();
             if named < PASSAGES && self.named.insert((n, passage.clone())) {
                 plain.passages.push(Passage {
@@ -593,10 +663,8 @@ impl Job {
             address: shown.or(link.clone()).unwrap_or_default(),
             usage,
         });
-        // As for a search: the user finds it whatever happens then, and it can be counted.
-        if matches!(self.save().await, Ok(false)) {
-            return Err(Outcome::Stopped);
-        }
+        // The user finds it whatever happens then. So nothing leaves that is not stored.
+        self.save_step(deadline).await?;
         let come = async {
             match &address {
                 Some(_) if room < LEAST_ROOM => Err(PageError::NoRoom),
@@ -780,7 +848,7 @@ mod tests {
             all.text += &text;
             all.passages.extend(passages);
         }
-        all.text += &links.rest();
+        all.text += &links.rest().text;
         all
     }
 

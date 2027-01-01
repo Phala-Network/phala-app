@@ -31,10 +31,10 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
   const refuses = signal(false);
   const engine = {
     state,
-    send(draft: { text: string; id?: string }, model: string) {
+    send(draft: { text: string; id?: string; research?: true }, model: string) {
       const id = draft.id ?? crypto.randomUUID();
       const parentId = state().conversations[0]!.messages.at(-1)?.id ?? null;
-      sent.push(`${draft.text} (${model})`);
+      sent.push(`${draft.text} (${model})${draft.research ? " as a research" : ""}`);
       add({ role: "user", id, parentId, createdAt: 0, parts: [{ type: "text", text: draft.text }] });
       add({ role: "assistant", id: `${id}-reply`, parentId: id, createdAt: 0, model, status: "streaming", parts: [], responses: [], run: { id, cursor: 0, at: 0, state: "open" } });
       return true;
@@ -291,4 +291,26 @@ test("another wording of a message that never arrived takes its place in the dra
   await flush();
   const again = await (await device({ ...first, state: () => before })).start();
   expect([again.draft().text, again.returned()]).toEqual(["two", {}]);
+});
+
+test("the wish for a research goes with its own message, also out of the queue and after the app was closed", async () => {
+  const { start, sent, online, reply, values, secret, state } = await device();
+  const unsent = await start();
+  unsent.write("First");
+  unsent.sendDraft("m");
+  unsent.write("Waiting");
+  unsent.enqueueDraft("m");
+  unsent.writeDraft((draft) => ({ ...draft, text: "Later", research: true }));
+  online.set(true);
+  reply("done", "over");
+  await settle();
+  await settle();
+  expect(sent).toEqual(["First (m)", "Waiting (m)"]);
+  await unsent.flush();
+  const again = await device({ values, secret, state });
+  const next = await again.start();
+  expect([next.draft().text, next.draft().research]).toEqual(["Later", true]);
+  again.reply("done", "over");
+  next.sendDraft("m");
+  expect(again.sent).toEqual(["Later (m) as a research"]);
 });

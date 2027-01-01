@@ -69,9 +69,10 @@ export interface MessageActions {
   signIn: () => void;
   /** Absent where the service does no research. */
   research?: {
-    /** Who gets the queries. */
-    provider: string;
-    start: (plan: AssistantMessage, steps: readonly string[]) => void;
+    /** For the card of a plan: this one, or that of a research. */
+    offer: (planId: string, model: string) => ResearchOffer;
+    /** Opens the card of a research again, to change or repeat it. */
+    again: (start: UserMessage) => void;
     steer: (reply: AssistantMessage, said: { text?: string; finish?: boolean }) => Promise<void>;
   };
 }
@@ -198,6 +199,8 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
   const editing = () => props.edits.text(props.message.id) !== undefined;
   let pencil: ViewRef | undefined;
   const edit = () => {
+    // The steps are changed on their card, which says what they cost.
+    if (props.message.research?.steps && props.actions.research) return props.actions.research.again(props.message);
     if (isPhone) return props.actions.edit(props.message);
     props.edits.begin(props.message.id, text());
   };
@@ -342,7 +345,7 @@ export function Reply(props: {
   /** What can be done with it besides copying and hearing it. Absent beside the page. */
   actions?: MessageActions;
   /** For a plan or a research: the chat it is in, and what can be done there. */
-  research?: { chat: Conversation; offer?: ResearchOffer; steer?: (said: { text?: string; finish?: boolean }) => Promise<void> };
+  research?: { chat: Conversation; offer?: () => ResearchOffer; steer?: (said: { text?: string; finish?: boolean }) => Promise<void> };
   /** In place of showing its proof here. */
   onProof?: () => void;
 }) {
@@ -363,14 +366,16 @@ export function Reply(props: {
   const work = computed(() => workIn(parts()));
   /** Open while it goes on, and folded behind its line once the report is there, unless the user says otherwise. */
   const workOpen = () => props.unfolded.has(props.message.id, WORK) !== (streaming() || !text());
-  const shown = () => planned() ? [] : parts().map((_, index) => index).filter((index) => index >= work() || workOpen());
+  /** Where the model wrote more than the plan, that shows above the card. */
+  const onlyPlan = () => Boolean(planned()) && text().split("\n").filter((line) => line.trim()).length === planned()!.length;
+  const shown = () => onlyPlan() ? [] : parts().map((_, index) => index).filter((index) => index >= work() || workOpen());
   const brokenStep = (index: number) => {
     const step = parts()[index];
     return step?.type === "step" && step.notes === undefined && (!streaming() || parts().slice(index + 1).some(({ type }) => type === "step"));
   };
   /** The linked pages that the finished reply was written without. */
   const unread = () => { const chat = props.research?.chat; return chat && props.message.status === "done" && !isPlan(chat, props.message) ? unreadLinks(linksFor(chat, props.message), parts()) : []; };
-  const price = () => props.research?.offer?.price;
+  const price = () => props.research?.offer?.().price;
   /** A research that broke off goes on behind its last notes. */
   const goesOn = () => props.last && work() > 0 && !streaming() && props.message.status !== "done";
   const sources = computed(() => sourcesOf(props.message));
@@ -414,11 +419,12 @@ export function Reply(props: {
       <View class="min-h-8 justify-center">
         <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
       </View>
-      <If when={planned()}>{(steps) => <PlanCard steps={steps()} offer={props.research!.offer!} />}</If>
       <If when={work()}><WorkLine message={props.message} of={props.research && plannedFor(props.research.chat, props.message)?.length} cost={streaming() || !price() ? undefined : costOf(props.message, price()!)} open={workOpen()} onToggle={() => props.unfolded.toggle(props.message.id, WORK)} /></If>
       <Each of={shown()}>
         {(index) => <Part part={parts()[index()]} broken={brokenStep(index())} sources={sources()} active={active(index())} complete={props.message.status === "done"} onFlow={index() === parts().length - 1 ? flows.set : undefined} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} onText={props.actions && ((page) => props.actions!.preview(readingOf(props.message.id, page)))} found={props.found?.(index())} instead={instead} />}
       </Each>
+      <If when={planned()}>{(steps) => <PlanCard id={props.message.id} steps={steps()} offer={props.research!.offer!()} />}</If>
+      <If when={settled() && props.last && !planned() && props.research && isPlan(props.research.chat, props.message) && props.message.status === "done"}><Note text={t("research.noPlan")} /></If>
       <If when={streaming() && !stopping() && work() === parts().length && work() ? props.research?.steer : undefined}>{(steer) => <SteerBar steer={steer()} />}</If>
       <If when={settled() && unread().length}><UnreadLinks links={unread()} /></If>
       <If when={settled() && work() && text()}><ReadSources message={props.message} /></If>

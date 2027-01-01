@@ -2,7 +2,7 @@
 import { expect, test } from "nsh/test";
 import { type ChatEngine, createChatEngine } from "./engine";
 import { fakeService } from "./fake-service";
-import { costOf, doneIn, estimate, isNamed, openPlan, PLAN, stepsIn, withoutMarks, workIn } from "./research";
+import { costOf, doneIn, estimate, roundedEstimate, isNamed, openPlan, PLAN, stepsIn, withoutMarks, workIn } from "./research";
 import { memoryStorage, memoryValues } from "./storage";
 import { activePath, textOf } from "./tree";
 import { type AssistantMessage, ChatError, type Turn, type Usage } from "./types";
@@ -15,6 +15,7 @@ test("a plan is read from what a model writes, and a question to the user is non
   expect(stepsIn("Here is the plan:\n\n1) **One**\n**2.** Two 3.5 times\n3、三")).toEqual(["One", "Two 3.5 times", "三"]);
   expect(stepsIn(Array.from({ length: 9 }, (_, index) => `${index + 1}. Step`).join("\n"))!.length).toBe(6);
   expect(stepsIn(`1. ${"a".repeat(900)}`)![0]!.length).toBe(500);
+  expect(stepsIn("Gladly.\n\nHere is\n\nthe plan\n\n1. One\n   1. below it\n   - and this\n2. Two\n\nShall I?")).toEqual(["One", "Two"]);
   for (const text of ["", "Do you mean the harbour or the river?", "An answer\n\nof many\n\nparagraphs and\n\n1. a list"]) expect(stepsIn(text)).toBe(undefined);
 });
 
@@ -23,15 +24,14 @@ async function planned(options: { answer?: (turn: Turn) => { text?: string; usag
   const turns: Turn[] = [];
   const storage = memoryStorage();
   const service = fakeService({ chats: storage, answer: (turn) => { turns.push(turn); return options.answer ? options.answer(turn) : { text: turn.plan ? "1. One\n2. Two" : "Report" }; } });
-  let asks = true;
   const engine = createChatEngine({
     transport: service.transport, storage, account: "account", device: memoryValues(), onChange: () => {}, contextLength: () => options.contextLength, searches: () => true, usesComputer: () => true, readsLinks: () => true,
-    linksToOpen: () => ["https://example.com/"], asksResearch: () => { const now = asks; asks = false; return now; },
+    linksToOpen: () => ["https://example.com/"], researches: (model) => model === "m",
   });
   await Promise.all([engine.verify(), engine.load()]);
   options.before?.(engine);
   engine.setSearch(true);
-  engine.send({ text: "When is high tide?" }, "m");
+  engine.send({ text: "When is high tide?", research: true }, "m");
   await settle();
   const chat = () => engine.state().conversations.find(({ id }) => id === engine.state().selectedId)!;
   const last = () => activePath(chat()).at(-1) as AssistantMessage;
@@ -91,6 +91,25 @@ test("what the user says to a research goes to its run, and a refusal is told", 
   engine.dispose();
 });
 
+test("a research starts only from its card, and a model that cannot do one gets an ordinary message", async () => {
+  const { engine, turns, last } = await planned();
+  engine.startResearch(last().id, ["One"], "Start:", "m");
+  await settle();
+  const report = last();
+  engine.retry(report.id, "m");
+  engine.retry(report.id, "other");
+  await settle();
+  expect(turns.length).toBe(2);
+  // Another wording of the report is no research.
+  engine.retry(report.id, "m", "Shorter");
+  await settle();
+  expect([turns.length, turns.at(-1)!.research, turns.at(-1)!.wish]).toEqual([3, undefined, "Shorter"]);
+  engine.send({ text: "More", research: true }, "other");
+  await settle();
+  expect(turns.at(-1)!.plan).toBe(undefined);
+  engine.dispose();
+});
+
 test("what was done is counted from the reply, and a step that began twice is one", () => {
   const parts = [
     { type: "step", index: 0, title: "One", notes: "" }, { type: "step", index: 1, title: "Two" }, { type: "search", query: "", error: "empty" }, { type: "search", query: "a", sources: [] },
@@ -103,8 +122,11 @@ test("what was done is counted from the reply, and a step that began twice is on
 
 test("the cost is a range before the start, and by what was counted after it", () => {
   const price = { input: 1, output: 10 };
-  const [from, to] = estimate(price, 3);
-  expect([from, to].map((cost) => cost.toFixed(2))).toEqual(["0.38", "0.74"]);
+  expect(estimate(price, 3, 0).map((cost) => cost.toFixed(2))).toEqual(["0.35", "0.84"]);
+  // The whole chat is in each call: 50,000 tokens over 6 steps are up to 2.75 million.
+  expect(estimate({ input: 1, output: 0 }, 6, 50_000).map((cost) => cost.toFixed(2))).toEqual(["2.58", "3.73"]);
+  expect(roundedEstimate({ input: 1, output: 0 }, 6, 50_000)).toEqual([2.5, 3.8]);
+  expect(roundedEstimate({ input: 0, output: 0 }, 1, 0)).toEqual([0, 0]);
   const usage = { inputTokens: 100_000, outputTokens: 10_000 };
   const reply = (...usages: (typeof usage | undefined)[]) => ({ responses: usages.map((usage) => ({ runId: "r", model: "m", usage })) }) as unknown as AssistantMessage;
   expect(costOf(reply(usage, usage), price)).toBe(0.4);

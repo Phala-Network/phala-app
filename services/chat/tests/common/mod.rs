@@ -512,8 +512,8 @@ fn researcher(request: &Value) -> Result<(&'static str, Value), String> {
         .map(content)
         .collect();
     let last = results.last().cloned().unwrap_or_default();
-    if request.get("tools").is_none() {
-        return Err("Notes in a hurry.".into());
+    if title.starts_with("silent") {
+        return Err(String::new());
     }
     if title.starts_with("deep") {
         // As much as a step may look up, and the longest pages.
@@ -528,6 +528,9 @@ fn researcher(request: &Value) -> Result<(&'static str, Value), String> {
             done if done % 2 == 0 => Ok(("web_search", json!({ "query": title }))),
             _ => Ok(("read_page", json!({ "page": newest.max().unwrap() }))),
         };
+    }
+    if request.get("tools").is_none() {
+        return Err("Notes in a hurry.".into());
     }
     match results.len() {
         0 => Ok(("web_search", json!({ "query": title }))),

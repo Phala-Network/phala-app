@@ -23,6 +23,8 @@ const LEAST_ROOM: usize = 64 * 1024;
 const STEP_ROOM: usize = 128 * 1024;
 /// The same for a research, whose pages are shorter but whose report is long.
 const RESEARCH_ROOM: usize = 160 * 1024;
+/// What a research may add to a reply: a full plan with long pages, and a report.
+const RESEARCH_LIMIT: usize = 864 * 1024;
 /// Kept free in the record for the last receipts, the title and how the run ended.
 const END_ROOM: usize = 160 * 1024;
 /// More than any part's members besides its text.
@@ -89,6 +91,22 @@ pub enum SearchError {
     Empty,
     /// No usable answer from the provider.
     Unreachable,
+}
+
+/// Why a research ends before its plan does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[serde(rename_all = "camelCase")]
+pub enum Shortfall {
+    /// The reply has no room for more.
+    Room,
+    Time,
+    /// The person's steps of today are used up.
+    Limit,
+    /// The user wanted the report.
+    User,
+    /// The model noted nothing in a step.
+    Empty,
 }
 
 /// A page that a research found, and may not have read.
@@ -258,6 +276,14 @@ pub enum Event {
         #[serde(skip_serializing_if = "Option::is_none")]
         usage: Option<Usage>,
     },
+    /// No more is looked up, and the report comes next: how many steps of the plan have
+    /// notes, and why not all.
+    Outcome {
+        done: usize,
+        of: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<Shortfall>,
+    },
     /// What the user added while the research went on, now that it is taken up.
     Steer {
         text: String,
@@ -384,6 +410,8 @@ pub struct ReplyLog {
     written: usize,
     /// How many more bytes of JSON the record may take.
     room: usize,
+    /// How many of them a run may add.
+    most: usize,
     /// About what `value`, all responses and the parts hold in memory.
     weight: usize,
     gone: bool,
@@ -419,6 +447,7 @@ impl ReplyLog {
             forgotten: 0,
             written: 0,
             room: TEXT_LIMIT,
+            most: TEXT_LIMIT,
             gone: false,
         };
         log.begin_call();
@@ -487,8 +516,13 @@ impl ReplyLog {
             .checked_sub(content.len())
             .filter(|room| *room >= LEAST_ROOM)
             .ok_or(FullError)?;
-        self.room = room.min(TEXT_LIMIT);
+        self.room = room.min(self.most);
         Ok(content)
+    }
+
+    /// Gives a research the room that it needs. To be told before `limit`.
+    pub fn allow_research(&mut self) {
+        self.most = RESEARCH_LIMIT;
     }
 
     /// Whether a research may look something more up, and still write its notes and a
@@ -559,6 +593,14 @@ impl ReplyLog {
             Event::Notes { text, .. } => {
                 self.add_notes(text);
                 self.begin_call();
+                true
+            }
+            Event::Outcome { done, of, reason } => {
+                let mut part = json!({ "type": "outcome", "done": done, "of": of });
+                if let Some(reason) = reason {
+                    part["reason"] = json!(reason);
+                }
+                self.add_part(part);
                 true
             }
             Event::Steer { text } => {
@@ -674,8 +716,11 @@ impl ReplyLog {
         self.parts.push(part);
     }
 
-    /// Completes the last step.
+    /// Completes the last step. One without notes stays unfinished.
     fn add_notes(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
         if let Some(part) = self.parts.iter_mut().rfind(|part| part["type"] == "step") {
             let before = weigh(part);
             part["notes"] = text.into();
@@ -686,11 +731,9 @@ impl ReplyLog {
 
     /// A research that goes on writes its report anew. Takes what there is of it away.
     pub fn drop_report(&mut self) {
-        while self
-            .parts
-            .last()
-            .is_some_and(|part| part["type"] == "text" || part["type"] == "reasoning")
-        {
+        while self.parts.last().is_some_and(|part| {
+            ["text", "reasoning", "outcome"].contains(&part["type"].as_str().unwrap_or_default())
+        }) {
             if let Some(mut part) = self.parts.pop() {
                 self.weight -= weigh(&part);
                 wipe_value(&mut part);
@@ -797,7 +840,7 @@ impl ReplyLog {
                         Event::ToolResult { result } => {
                             result.file.as_ref().map_or(0, |file| file.name.len())
                         }
-                        Event::Unsaved { .. } => 0,
+                        Event::Unsaved { .. } | Event::Outcome { .. } => 0,
                         // Never kept.
                         Event::Snapshot { .. } | Event::End { .. } => 0,
                     }

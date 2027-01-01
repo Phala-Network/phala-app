@@ -93,7 +93,12 @@ pub async fn start(
         Some(Tools::Web(_)) => app.search.is_some(),
         Some(Tools::Computer) => app.computers.is_some(),
     };
-    if !offered || (research.is_some() && app.search.is_none()) {
+    // Off means refused, whatever the client was told before.
+    let may_research = app
+        .search
+        .as_ref()
+        .is_some_and(|search| search.research_steps() > 0);
+    if !offered || (research.is_some() && !may_research) {
         return Err(ErrorKind::InvalidRequest.into());
     }
     let workspace = match computer {
@@ -173,6 +178,7 @@ pub async fn start(
     };
     let research = research.map(|plan| {
         log.drop_report();
+        log.allow_research();
         Research::new(plan, log.parts(), &mut links)
     });
     let content = Zeroizing::new(log.limit().map_err(|_| ErrorKind::TooLarge)?);

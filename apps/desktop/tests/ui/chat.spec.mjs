@@ -679,7 +679,7 @@ test("a research begins with a plan that can be changed, shows all it does, and 
   await more.press("Enter");
   await expect(more).toHaveValue("");
   await expect(page.getByRole("button", { name: /^Searched for “spring and neap tides harbour” · found 3 pages/ })).toBeVisible();
-  const done = page.getByRole("button", { name: /^Researched 2 steps · 2 searches · 2 pages read · about \$/ });
+  const done = page.getByRole("button", { name: /^Researched 2 of 2 steps · 2 searches · 2 pages read · about \$/ });
   await expect(done).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText("What stays open")).toBeVisible();
   // The work is folded behind its line, and the sources are below the report.
@@ -689,6 +689,21 @@ test("a research begins with a plan that can be changed, shows all it does, and 
   await done.click();
   await step.click();
   await expect(page.getByText("West wind adds up to half a metre[2]. Duration unclear.")).toBeVisible();
+  // To repeat or change it, its card opens first, with the steps and the price, and nothing starts by itself.
+  const replies = page.getByRole("button", { name: /^Researched 2 of 2 steps/ });
+  await page.getByRole("button", { name: "Regenerate", exact: true }).last().click();
+  await page.getByRole("menuitem", { name: "Try again" }).click();
+  const again = page.getByRole("dialog", { name: "Research plan" });
+  await expect(again.getByRole("textbox", { name: "Step 2" })).toHaveValue("How much does the wind add?");
+  await expect(again.getByText(/Estimated cost/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(again).toHaveCount(0);
+  await page.getByRole("heading", { name: /^You: Start the research with this plan/ }).hover();
+  await page.getByRole("button", { name: "Edit message", exact: true }).last().click();
+  await again.getByRole("button", { name: "Remove step 2" }).click();
+  await expect(replies).toHaveCount(1);
+  await again.getByRole("button", { name: "Start research" }).click();
+  await expect(page.getByRole("button", { name: /^Researching, step 1 of 1/ })).toBeVisible();
   expect(elsewhere).toEqual([]);
 });
 

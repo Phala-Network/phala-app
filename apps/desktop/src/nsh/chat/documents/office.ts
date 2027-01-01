@@ -22,15 +22,30 @@ export async function readOffice(file: Uint8Array, kind: OfficeKind, signal: Abo
 export interface Sheet {
   name: string;
   hidden: boolean;
-  /** The values of its rows that have any, as the file keeps them. */
+  /** Its rows from the first column on, with what is in the cells. */
   rows: string[][];
+  /** The file has more rows or columns. */
+  cut: boolean;
+  /** Some cells have formulas. Their results are those that were saved. */
+  formulas: boolean;
+  /** Of some of them no result was saved: the formula stands there. */
+  unsaved: boolean;
 }
 
-/** The sheets of a workbook to look at. What a model reads of it is `readOffice`. */
-export const readSheets = (file: Uint8Array, signal: AbortSignal): Promise<Sheet[]> => within(file, signal, async (parts) => {
+/** The sheets of a workbook to look at, as far as `most` goes. What a model reads of it is `readOffice`. */
+export const readSheets = (file: Uint8Array, signal: AbortSignal, most: { rows: number }): Promise<Sheet[]> => within(file, signal, async (parts) => {
   const all: Sheet[] = [];
-  for await (const { name, hidden, text } of eachSheet(parts)) {
-    all.push({ name: name ?? String(all.length + 1), hidden, rows: text.split("\n").filter((row) => row.trim()).map((row) => row.split("\t")) });
+  for await (const { name, hidden, rows } of eachSheet(parts)) {
+    const sheet: Sheet = { name: name ?? String(all.length + 1), hidden, rows: [], cut: false, formulas: false, unsaved: false };
+    all.push(sheet);
+    for await (const { cells, beyond, formulas, unsaved } of rows) {
+      if (!cells.some(Boolean) && !beyond.length) continue;
+      if (sheet.rows.length === most.rows) { sheet.cut = true; break; }
+      sheet.rows.push(cells);
+      sheet.cut ||= beyond.length > 0;
+      sheet.formulas ||= formulas;
+      sheet.unsaved ||= unsaved;
+    }
   }
   return all;
 });
@@ -201,16 +216,26 @@ async function slides(parts: Parts): Promise<DocumentText> {
 async function sheets(parts: Parts): Promise<DocumentText> {
   const pieces: string[] = [];
   let filled = false;
-  for await (const { name, hidden, text } of eachSheet(parts)) {
-    const rows = tidy(text);
-    filled ||= Boolean(rows);
-    pieces.push(`[Sheet: ${name ?? pieces.length + 1}${hidden ? " (hidden)" : ""}]\n${rows}`.trimEnd());
+  for await (const { name, hidden, rows } of eachSheet(parts)) {
+    const lines: string[] = [];
+    let [formulas, unsaved] = [false, false];
+    for await (const row of rows) {
+      formulas ||= row.formulas;
+      unsaved ||= row.unsaved;
+      // So far to the right a cell says where it is: tabs would be too many, and fewer would put it below another title.
+      lines.push([...row.cells, ...row.beyond.map(({ at, text }) => `[column ${at}] ${text}`)].join("\t"));
+    }
+    // The mark keeps the empty cells at the beginning.
+    const text = tidy(`|\n${lines.join("\n")}`).slice(1).replace(/^\n+/, "");
+    filled ||= Boolean(text);
+    const notes = [hidden && "hidden", formulas && "formulas show their last saved result", unsaved && "a formula in brackets has no saved result"].filter(Boolean).join("; ");
+    pieces.push(`[Sheet: ${name ?? pieces.length + 1}${notes && ` (${notes})`}]\n${text}`.trimEnd());
   }
   return { unit: "sheet", pieces: filled ? pieces : [], of: pieces.length };
 }
 
-/** The sheets with their rows as lines. */
-async function* eachSheet(parts: Parts): AsyncGenerator<{ name?: string; hidden: boolean; text: string }> {
+/** The sheets with their rows. Those of one are read before the next is asked for. */
+async function* eachSheet(parts: Parts): AsyncGenerator<{ name?: string; hidden: boolean; rows: AsyncIterable<Row> }> {
   const main = "xl/workbook.xml";
   const list = await parts(main);
   if (list === undefined) throw new DocumentError("damaged");
@@ -228,11 +253,14 @@ async function* eachSheet(parts: Parts): AsyncGenerator<{ name?: string; hidden:
       if (!path) continue;
       yield {
         name: attribute(value, "name"), hidden: Boolean(attribute(value, "state")?.toLowerCase().includes("hidden")),
-        text: await cells(await parts(path) ?? [], { shared, dates, since1904, add }),
+        rows: rowsOf(await parts(path) ?? [], { shared, dates, since1904, add }),
       };
     }
   }
 }
+
+/** A cell is one place in one line. */
+const inOneLine = (text: string) => text.replace(/\s+/g, " ");
 
 async function sharedStrings(xml: Xml): Promise<string[]> {
   const strings: string[] = [];
@@ -245,26 +273,40 @@ async function sharedStrings(xml: Xml): Promise<string[]> {
       if (kind === "text") { if (reading && !phonetic) text += decode(value); }
       else if (name === "t") reading = kind === "open";
       else if (name === "rPh") phonetic = kind === "open";
-      else if (name === "si") { if (kind === "close") strings.push(text); text = ""; }
+      // Once here and not in each cell: thousands of cells may have the same long text.
+      else if (name === "si") { if (kind === "close") strings.push(inOneLine(text)); text = ""; }
     }
   }
   return strings;
 }
 
-/** For each cell style, whether it shows its number as a date. */
-async function dateStyles(xml: Xml): Promise<boolean[]> {
-  const custom = new Map<number, boolean>();
-  const styles: boolean[] = [];
+/** How a style shows a number: as a day, as a time of the day, or as a length of time that may be longer than one. */
+type Dated = "day" | "time" | "length" | undefined;
+
+/** Of a format in the file: letters in quotes, in brackets or after a backslash are shown as they are. */
+function datedAs(format: string): Dated {
+  const bare = format.replace(/"[^"]*"|[\\_*]./g, "").split(";", 1)[0]!;
+  if (/\[(?:h+|m+|s+)\]/i.test(bare)) return "length";
+  const letters = bare.replace(/\[[^\]]*\]/g, "").replace(/general/gi, "");
+  return /[dy]/i.test(letters) ? "day" : /[hs]/i.test(letters) ? "time" : /m/i.test(letters) ? "day" : undefined;
+}
+
+/** Of those that every spreadsheet has: ECMA-376 part 1, 18.8.30, with those of East Asia. */
+const usuallyDated = (id: number): Dated => id === 46 ? "length" : id >= 18 && id <= 21 || id === 32 || id === 33 || id === 45 || id === 47 ? "time"
+  : id >= 14 && id <= 22 || id >= 27 && id <= 36 || id >= 50 && id <= 58 ? "day" : undefined;
+
+/** For each cell style, how it shows its number. */
+async function dateStyles(xml: Xml): Promise<Dated[]> {
+  const custom = new Map<number, Dated>();
+  const styles: Dated[] = [];
   let used = false;
   for await (const batch of xml) {
     for (const { kind, name, value } of batch) {
       if (name === "cellXfs") used = kind === "open";
       if (kind !== "open") continue;
       const id = Number(attribute(value, "numFmtId"));
-      // Letters in quotes, in brackets or after a backslash are shown as they are.
-      if (name === "numFmt") custom.set(id, /[dmyhs]/i.test((attribute(value, "formatCode") ?? "").replace(/"[^"]*"|\[[^\]]*\]|[\\_*]./g, "").replace(/general/gi, "")));
-      // The dates among the formats that every spreadsheet has: ECMA-376 part 1, 18.8.30, with those of East Asia.
-      else if (name === "xf" && used) styles.push(custom.get(id) ?? (id >= 14 && id <= 22 || id >= 27 && id <= 36 || id >= 45 && id <= 47 || id >= 50 && id <= 58));
+      if (name === "numFmt") custom.set(id, datedAs(attribute(value, "formatCode") ?? ""));
+      else if (name === "xf" && used) styles.push(custom.has(id) ? custom.get(id) : usuallyDated(id));
     }
   }
   return styles;
@@ -272,43 +314,77 @@ async function dateStyles(xml: Xml): Promise<boolean[]> {
 
 interface Workbook {
   shared: readonly string[];
-  dates: readonly boolean[];
+  dates: readonly Dated[];
   since1904: boolean;
   add: (text: string) => string;
 }
 
-/** The rows as lines, their cells between tabs. */
-async function cells(xml: Xml, { shared, dates, since1904, add }: Workbook): Promise<string> {
-  let out = "";
+interface Row {
+  /** Each at its column, up to the last one that has something. */
+  cells: string[];
+  /** Further to the right than `COLUMNS`, by their names in the sheet. */
+  beyond: { at: string; text: string }[];
+  formulas: boolean;
+  unsaved: boolean;
+}
+
+/** So many columns keep their places. */
+export const COLUMNS = 100;
+
+async function* rowsOf(xml: Xml, { shared, dates, since1904, add }: Workbook): AsyncGenerator<Row> {
+  let row: Row | undefined;
   let column = 0;
   let type = "";
   let style = 0;
   let text = "";
-  let reading = false;
+  let formula = "";
+  /** What the cell has: `f` a formula, `v` a value, even an empty one. */
+  let has = { f: false, v: false };
+  let reading: "text" | "formula" | undefined;
   let phonetic = false;
+  const shown = () => {
+    if (has.f && !has.v) return `[=${inOneLine(formula).trim() || "…"}]`;
+    if (type === "s") return shared[Number(text)] ?? "";
+    if (type === "b") return text === "1" ? "TRUE" : "FALSE";
+    const dated = type === "n" && text ? dates[style] : undefined;
+    return dated ? date(Number(text), dated, since1904) : inOneLine(text);
+  };
   for await (const batch of xml) {
+    const whole: Row[] = [];
     for (const { kind, name, value } of batch) {
-      if (kind === "text") { if (reading && !phonetic) text += decode(value); }
-      else if (name === "v" || name === "t") reading = kind === "open";
-      else if (name === "rPh") phonetic = kind === "open";
-      else if (name === "row") { if (kind === "open") column = 0; else out += "\n"; }
-      else if (name === "c" && kind === "open") {
-        const next = columnOf(attribute(value, "r")) || column + 1;
-        // One cell far to the right is no reason for thousands of tabs.
-        out += add("\t".repeat(Math.min(Math.max(next - Math.max(column, 1), 0), 64)));
-        column = next;
+      if (kind === "text") {
+        if (reading === "formula") formula += decode(value);
+        else if (reading && !phonetic) text += decode(value);
+      } else if (name === "v" || name === "t") {
+        reading = kind === "open" ? "text" : undefined;
+        has.v = true;
+      } else if (name === "f") {
+        reading = kind === "open" ? "formula" : undefined;
+        has.f = true;
+      } else if (name === "rPh") phonetic = kind === "open";
+      else if (name === "row") {
+        if (kind === "open") { row = { cells: [], beyond: [], formulas: false, unsaved: false }; column = 0; }
+        else if (row) { whole.push(row); add("\n"); row = undefined; }
+      } else if (name === "c" && kind === "open") {
+        column = columnOf(attribute(value, "r")) || column + 1;
         type = attribute(value, "t") ?? "n";
         style = Number(attribute(value, "s") ?? 0);
-        text = "";
-      } else if (name === "c") {
-        const shown = type === "s" ? shared[Number(text)] ?? "" : type === "b" ? (text === "1" ? "TRUE" : "FALSE")
-          : type === "n" && text && dates[style] ? date(Number(text), since1904) : text;
-        // A cell is one place in one line.
-        out += add(shown.replace(/\s+/g, " "));
+        text = formula = "";
+        has = { f: false, v: false };
+      } else if (name === "c" && row) {
+        const said = add(shown());
+        row.formulas ||= has.f;
+        row.unsaved ||= has.f && !has.v;
+        if (!said) continue;
+        if (column > COLUMNS) { row.beyond.push({ at: nameOf(column), text: said }); continue; }
+        // Empty ones count too, as each is a tab.
+        if (column > row.cells.length) add("\t".repeat(column - row.cells.length));
+        while (row.cells.length < column) row.cells.push("");
+        row.cells[column - 1] = said;
       }
     }
+    yield* whole;
   }
-  return out;
 }
 
 const columnOf = (reference = "") => {
@@ -317,10 +393,19 @@ const columnOf = (reference = "") => {
   return column;
 };
 
-/** Days since the workbook's first day as a date, a time, or both. */
-function date(days: number, since1904: boolean): string {
-  const at = new Date(Math.round((days + (since1904 ? 1462 : 0) - 25_569) * 86_400) * 1000);
+const nameOf = (column: number): string => column > 0 ? nameOf(Math.floor((column - 1) / 26)) + String.fromCharCode(65 + (column - 1) % 26) : "";
+
+/** Days since the workbook's first day as a date, a time, or both. What a spreadsheet does not show as one stays a number. */
+function date(days: number, dated: NonNullable<Dated>, since1904: boolean): string {
+  if (!Number.isFinite(days) || days < 0 && dated !== "length") return String(days);
+  const clock = (seconds: number) => [seconds / 3600, seconds / 60 % 60, seconds % 60].map((part) => String(Math.floor(part)).padStart(2, "0")).join(":");
+  if (dated === "length") return `${days < 0 ? "-" : ""}${clock(Math.round(Math.abs(days) * 86_400))}`;
+  if (days < 1 && (dated === "time" || !since1904)) return clock(Math.round(days * 86_400) % 86_400);
+  // The first spreadsheets took 1900 for a leap year, and all have kept its February 29.
+  const shift = since1904 ? 1462 : days < 60 ? 1 : 0;
+  const at = new Date(Math.round((days + shift - 25_569) * 86_400) * 1000);
   if (Number.isNaN(at.getTime())) return String(days);
   const [day, time] = at.toISOString().slice(0, 19).split("T") as [string, string];
-  return days < 1 ? time : Number.isInteger(days) ? day : `${day} ${time}`;
+  const named = !since1904 && days >= 60 && days < 61 ? "1900-02-29" : day;
+  return Number.isInteger(days) ? named : `${named} ${time}`;
 }

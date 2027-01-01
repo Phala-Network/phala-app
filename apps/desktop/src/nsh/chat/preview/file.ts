@@ -4,7 +4,8 @@ import { extentOf } from "../AttachmentChip";
 import { originalOf } from "../attachments";
 import { languageOf } from "../code-language";
 import { DocumentError, type Trouble } from "../documents/document";
-import { type OfficeKind, readOffice, readSheets } from "../documents/office";
+import { COLUMNS, type OfficeKind, readOffice, readSheets } from "../documents/office";
+import { isWholeFile } from "../engine/tree";
 import type { Attachment, GivenFile } from "../engine/types";
 import { fits, isHeic, MAX_MEGAPIXELS, sidesOf, withoutMetadata } from "../image-metadata";
 import { fromBase64, toBase64, utf8 } from "../service/bytes";
@@ -36,15 +37,19 @@ export function fileOf(messageId: string, attachment: Attachment): FileItem {
     return { kind: "file", messageId, id, name, size: bytes.length, load: async () => bytes };
   }
   const text = utf8(attachment.text);
-  const whole = originalOf(id) ?? (text.length === attachment.size ? text : undefined);
+  const whole = originalOf(id) ?? (isWholeFile(attachment) ? text : undefined);
   return { kind: "file", messageId, id, name, size: attachment.size, load: async () => whole ?? text, extract: whole ? undefined : attachment.extent ? extentOf(attachment) : "" };
 }
 
 export interface Table {
   name?: string;
   rows: readonly (readonly string[])[];
+  hidden?: boolean;
   /** There is more in the file. */
   cut: boolean;
+  /** Some cells show the results of formulas that were saved, and others formulas without one. */
+  formulas?: boolean;
+  unsaved?: boolean;
 }
 
 export type FileContent =
@@ -63,7 +68,7 @@ export const MOST_BYTES = 10 * 1024 * 1024;
 export const MOST_TEXT = 200_000;
 const MOST_LINES = 5000;
 export const MOST_ROWS = 5000;
-export const MOST_COLUMNS = 100;
+export const MOST_COLUMNS = COLUMNS;
 const MOST_IN_CELL = 500;
 /** Of a table that is text. The app waits while it is read, and NSH's own engine ends what takes two seconds. */
 const MOST_TABLE = 1_000_000;
@@ -109,32 +114,37 @@ function separatorOf(text: string): string {
   return [...counts].reduce((most, next) => next[1] > most[1] ? next : most)[0];
 }
 
+const isLong = (cell: string) => cell.length > MOST_IN_CELL;
+const shortened = (cell: string) => isLong(cell) ? `${cell.slice(0, MOST_IN_CELL)}…` : cell;
+
 /** Rows of cells (RFC 4180). It reads forward once, and no further than can be shown. */
 export function readTable(whole: string, separator = separatorOf(whole)): Table {
   const text = whole.slice(0, MOST_TABLE);
   const rows: string[][] = [];
   const quoted = /"([^"]*(?:""[^"]*)*)"?/y;
+  const toEnd = new RegExp(`[^\\n${separator === "\t" ? "\\t" : `\\${separator}`}]*`, "y");
   let row: string[] = [];
   let cut = text.length < whole.length;
-  const toEnd = new RegExp(`[^\\n${separator === "\t" ? "\\t" : `\\${separator}`}]*`, "y");
   for (let at = 0, steps = 0; at <= text.length; at++) {
     if (++steps > MOST_STEPS) return { rows: row.length ? [...rows, row] : rows, cut: true };
     // An empty line is no row.
     if (!row.length && text[at] === "\n") continue;
-    const fits = row.length < MOST_COLUMNS;
     let cell = "";
     if (text[at] === '"') {
       // Up to the quote that is not doubled.
       quoted.lastIndex = at;
-      const inside = quoted.exec(text)![1]!;
-      if (fits) cell = inside.slice(0, 2 * MOST_IN_CELL).replaceAll('""', '"');
+      cell = quoted.exec(text)![1]!;
       at = quoted.lastIndex;
     }
     toEnd.lastIndex = at;
     const rest = toEnd.exec(text)![0];
     at += rest.length;
-    if (fits) row.push(shortened((cell + rest.slice(0, 2 * MOST_IN_CELL)).replace(/\s+/g, " ").trim()));
-    else cut = true;
+    if (row.length < MOST_COLUMNS) {
+      // Without the spaces first: what is left out counts only if it is something.
+      cell = (cell.replaceAll('""', '"') + rest).replace(/\s+/g, " ").trim();
+      cut ||= isLong(cell);
+      row.push(shortened(cell));
+    } else cut = true;
     if (at < text.length && text[at] !== "\n") continue;
     if (row.length > 1 || row[0]) {
       if (rows.length === MOST_ROWS) return { rows, cut: true };
@@ -144,8 +154,6 @@ export function readTable(whole: string, separator = separatorOf(whole)): Table 
   }
   return { rows, cut };
 }
-
-const shortened = (cell: string) => cell.length > MOST_IN_CELL ? `${cell.slice(0, MOST_IN_CELL)}…` : cell;
 
 function pictureIn(bytes: Uint8Array): FileContent | undefined {
   const picture = withoutMetadata(bytes);
@@ -158,10 +166,8 @@ function pictureIn(bytes: Uint8Array): FileContent | undefined {
 
 async function officeOf(bytes: Uint8Array, kind: OfficeKind, signal: AbortSignal): Promise<FileContent> {
   if (kind === "xlsx") {
-    const tables = (await readSheets(bytes, signal)).map(({ name, rows }): Table => ({
-      name, cut: rows.length > MOST_ROWS || rows.some(({ length }) => length > MOST_COLUMNS),
-      rows: rows.slice(0, MOST_ROWS).map((row) => row.slice(0, MOST_COLUMNS).map(shortened)),
-    }));
+    const tables = (await readSheets(bytes, signal, { rows: MOST_ROWS })).map(({ rows, cut, ...sheet }): Table =>
+      ({ ...sheet, cut: cut || rows.some((row) => row.some(isLong)), rows: rows.map((row) => row.map(shortened)) }));
     return tables.some(({ rows }) => rows.length) ? { type: "table", tables } : { type: "none", why: "noText" };
   }
   const { pieces } = await readOffice(bytes, kind, signal);

@@ -1,8 +1,12 @@
 import { expect, test } from "nsh/test";
 import { zip } from "../documents/zip-fixture";
 import { utf8 } from "../service/bytes";
-import { beginning, contentOf, fileOf, MOST_COLUMNS, MOST_ROWS, readTable } from "./file";
+import { sourceOf } from "../attachments";
+import { attachmentsOf } from "../engine/tree";
+import { pack, unpack } from "../share/copy";
+import { beginning, contentOf, fileOf, givenItem, MOST_COLUMNS, MOST_ROWS, readTable } from "./file";
 import { shortName } from "./name";
+import { saveItem } from "./save";
 
 const read = (name: string, content: string | Uint8Array) => contentOf({ name }, typeof content === "string" ? utf8(content) : content, new AbortController().signal);
 const rows = (text: string) => readTable(text).rows;
@@ -39,6 +43,12 @@ test("the cells of a table stay in their places", () => {
   expect(rows("a;b\n1,5;2")).toEqual([["a", "b"], ["1,5", "2"]]);
   expect(rows('a,b\n"never ends, 1\n2')).toEqual([["a", "b"], ["never ends, 1 2"]]);
   expect(rows("")).toEqual([]);
+});
+
+test("what is left out of a cell is said, and spaces before it count for nothing", () => {
+  expect(readTable(`a\n"${" ".repeat(1000)}PAY 1200"`)).toEqual({ rows: [["a"], ["PAY 1200"]], cut: false });
+  const long = readTable(`a\n${"x".repeat(501)}`);
+  expect([long.rows[1]![0]!.length, long.cut]).toEqual([501, true]);
 });
 
 test("a table made to hang the app ends at its limits", async () => {
@@ -81,6 +91,33 @@ test("an attachment is the file itself only if the chat has all of it", async ()
   const pdf = fileOf("m", { ...part, name: "a.pdf", size: 90_000, extent: { unit: "page", read: 2, of: 5 } });
   expect(pdf.extract).toBe("Only pages 1–2 of 5");
   expect(await contentOf(pdf, await pdf.load(), new AbortController().signal)).toMatchObject({ type: "text", text: "ä,b" });
+});
+
+test("text that another app read of a document is never saved as the document", () => {
+  const part = { type: "file", id: "a", text: "Invoice", size: 7 } as const;
+  for (const [name, mediaType] of [["invoice.pdf", "text/plain"], ["invoice", "application/pdf"], ["a.DOCX", ""]] as const) expect(fileOf("m", { ...part, name, mediaType }).extract).toBe("");
+  expect(fileOf("m", { ...part, name: "a.txt", mediaType: "text/plain", extent: { unit: "percent", read: 100, of: 100 } }).extract).toBe("7 B");
+  expect(fileOf("m", { ...part, name: "a.txt", mediaType: "text/plain" }).extract).toBe(undefined);
+});
+
+test("a name cannot pass for another kind of file, wherever it comes from", async () => {
+  const name = "invoice\u202efdp.html", clean = "invoice_fdp.html";
+  const part = { type: "file", id: "a", name, mediaType: "text/html", text: "x", size: 1 } as const;
+  expect(attachmentsOf({ role: "user", id: "m", parentId: null, createdAt: 0, parts: [part] })[0]!.name).toBe(clean);
+  expect(sourceOf(new File(["x"], name)).name).toBe(clean);
+  expect(givenItem("m", { name, blob: "b", size: 1 }, async () => new Uint8Array()).name).toBe(clean);
+  const shared = pack({ title: "", sharedAt: 1, expiresAt: 2, messages: [{ role: "user", text: "", attachments: [{ type: "file", name, text: "x" }], sources: [] }] });
+  expect(unpack(shared).messages[0]!.attachments[0]).toMatchObject({ name: clean });
+});
+
+test("a file is saved as it is, and a page with scripts with a warning", async () => {
+  const saved: [string, string | Uint8Array][] = [];
+  const save = (name: string, content: string | Uint8Array) => { saved.push([name, content]); return true; };
+  const page = utf8("<script>x</script>ä\r\n");
+  expect(await saveItem({ name: "a.html", load: async () => page }, save)).toBe(true);
+  expect([saved[0]![0].endsWith(".html"), saved[0]![1]]).toEqual([true, page]);
+  expect(await saveItem({ name: "a.html", load: async () => { throw new Error("gone"); } }, save)).toBe(false);
+  expect(saved.length).toBe(1);
 });
 
 test("a long name is cut in its middle", () => {

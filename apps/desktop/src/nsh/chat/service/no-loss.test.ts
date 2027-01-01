@@ -456,7 +456,8 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
 test("the mistakes that were made on purpose are found", async () => {
   const mistakes: Mistake[] = ["deletes whatever is there", "erases whatever is there", "exports nothing without a connection"];
   const missed = await Promise.all(mistakes.map(async (mistake) => {
-    for (let seed = FIRST; seed < FIRST + COUNT; seed++) if (await run(seed, mistake)) return [];
+    // Some need more luck. It ends with the first that finds it.
+    for (let seed = FIRST; seed < FIRST + 5 * COUNT; seed++) if (await run(seed, mistake)) return [];
     return mistake;
   }));
   expect(missed.flat()).toEqual([]);

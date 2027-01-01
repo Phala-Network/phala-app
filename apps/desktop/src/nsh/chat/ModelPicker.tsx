@@ -42,8 +42,7 @@ export function ModelPicker(props: { store: ChatStore; /** Whether the list is o
   const button = (onPress?: () => void) => (
     <View role="button" focusable accessibilityLabel={[t("models.label", { name: label() }), store.selectedModel() && TEE, thinking() && t("thinking.label", { level: thinking()! })].filter(Boolean).join(", ")} onPress={onPress}
       class="min-h-(--height-input) pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 rounded-(--radius-control) px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
-      {/* A narrow composer has room for the name alone, and what else is chosen below it. */}
-      <If when={narrow() ? undefined : row()?.model.id ?? store.model()}>{(id) => <ModelMark id={id()} />}</If>
+      {/* In a narrow composer, what else is chosen stands below the name. */}
       <View class="min-w-0 shrink" classList={{ "flex-row items-center gap-1.5": !narrow() }}>
         <Text class={`min-w-0 shrink text-foreground ${narrow() ? "text-xs leading-4" : "text-sm"}`} style={{ numberOfLines: 1 }}>{store.selectedModel() ? plainName(store.selectedModel()!) : label()}</Text>
         {/* Apart from the name, so that a long name is cut before this is. */}

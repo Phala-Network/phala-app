@@ -203,19 +203,30 @@ struct Making {
     stop: CancellationToken,
     /// An app that ended has asked before.
     again: bool,
-    /// All pauses together. A test's paused clock also moves while a request is on its way.
+    /// All pauses together.
     #[cfg(test)]
     paused: Arc<std::sync::Mutex<Duration>>,
+    /// A test counts the pauses and waits for none. A paused clock would also move while a
+    /// request is on its way, and end it.
+    #[cfg(test)]
+    only_counted: bool,
 }
 
 const CANCELLED: &str = "The sign-in was cancelled.";
 
 impl Making {
     async fn pause(&self, pause: Duration) -> Result<(), Error> {
+        let wait = pause;
+        #[cfg(test)]
+        let wait = if self.only_counted {
+            Duration::ZERO
+        } else {
+            wait
+        };
         tokio::select! {
             biased;
             () = self.stop.cancelled() => Err(CANCELLED.into()),
-            () = tokio::time::sleep(pause) => {
+            () = tokio::time::sleep(wait) => {
                 #[cfg(test)]
                 {
                     *self.paused.lock().unwrap() += pause;

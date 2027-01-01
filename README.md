@@ -20,6 +20,7 @@ Releases are also published
 - [`private-ai-proxy` crate](apps/desktop/cli/README.md)
 - [Codex model catalog](apps/desktop/docs/codex-catalog.md)
 - [Live end-to-end tests](apps/desktop/e2e/README.md)
+- [Chat service](services/chat/SPEC.md)
 - [Changelog](apps/desktop/CHANGELOG.md)
 
 ## Releases

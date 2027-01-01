@@ -4,7 +4,7 @@ import { BIN, type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate,
 import { ChatError, type TurnStore } from "../engine/types";
 import { type Bytes, fromBase64, fromUtf8, readAll, randomBytes, toBase64, toHex, utf8 } from "./bytes";
 import { type RecordCipher, Unanswered } from "./channel";
-import { type AccountKey, idFrom, unwrapChatKey, wrapChatKey } from "./keys";
+import { type AccountKey, unwrapChatKey, wrapChatKey } from "./keys";
 import { refusedWith, shutOut, type VaultService } from "./service";
 import { sha256, sumOf } from "./sum";
 
@@ -890,17 +890,6 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       return { changes: await news(true), heard };
     },
     sync,
-    idFor: async (name, chat) => idFrom(chat ? await keyFor(chat) : account, name),
-    async stored(chat) {
-      const pages = await pagesOf(chat);
-      const about = pages.flatMap(({ chats }) => chats).findLast(({ id, deleted }) => id === chat && !deleted);
-      const records = pages.flatMap(({ records }) => records).filter(({ ciphertext }) => ciphertext);
-      return Promise.all(records.map(({ id, revision, ciphertext }) => open(chat, id, { revision: revision!, ciphertext: ciphertext! }, about)));
-    },
-    async storedBlob(chat, id) {
-      const [key, sealed] = [await knownKey(chat), await fetchBlob(chat, id)];
-      return key && sealed && fromUtf8(await cipher.openBlob(key, { vault, chat, blob: id }, sealed));
-    },
     deliver: deliverAll,
     delivered: allDelivered,
     async gone(chats) {

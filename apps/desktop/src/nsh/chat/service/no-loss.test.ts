@@ -7,7 +7,6 @@ import { expect, test } from "nsh/test";
 import { type Asked, type AskedMessage, createChatEngine } from "../engine/engine";
 import { fakeService } from "../engine/fake-service";
 import { type ChatStorage, type ManyValues, memoryValues, unshared } from "../engine/storage";
-import type { OldChat } from "../engine/import-redpill";
 import { decode, decodeMessage, type Head } from "../engine/stored";
 import { textOf } from "../engine/tree";
 import { ChatError, type Conversation } from "../engine/types";
@@ -58,7 +57,6 @@ async function run(seed: number): Promise<string | undefined> {
   /** The same for a message, by its text. */
   const agreedMessages = new Map<string, Set<string>>();
   const note = (all: Map<string, Set<string>>, key: string, value: string) => void all.set(key, (all.get(key) ?? new Set()).add(value));
-  const erased = new Set<string>();
   /** Messages that a device was told are stored, by their chat. */
   const stored = new Map<string, { chat: string; text: string }>();
   const onRemoval = ({ chat, binned, head, messages }: Removal) => {
@@ -67,7 +65,6 @@ async function run(seed: number): Promise<string | undefined> {
         const message = decodeMessage(contentOf(record));
         if (!agreedMessages.get(record.id)?.has(textOf(message))) wrong.push(`message ${textOf(message)} of ${chat} was erased, and nobody said so`);
         stored.delete(record.id);
-        erased.add(textOf(message));
       }
       return;
     }
@@ -158,12 +155,6 @@ async function run(seed: number): Promise<string | undefined> {
   const settled = () => sleep(12);
 
   // --- What people do ---
-  const oldMessage = (chat: OldChat, text: string): OldChat["messages"][number] => ({
-    role: "user", id: `${chat.id}-${chat.messages.length}`, parentId: chat.messages.at(-1)?.id ?? null, createdAt: chat.messages.length + 1,
-    parts: [{ type: "text", text }], origin: { id: `${chat.id}-${chat.messages.length}`, hash: text },
-  });
-  const oldChats = ["a", "b"].map((id): OldChat => ({ id, title: `Old ${id}`, createdAt: 1, updatedAt: 1, chosen: {}, messages: [], imported: { from: "RedPill", id, at: 1 } }));
-  for (const chat of oldChats) chat.messages.push(oldMessage(chat, `First of ${chat.id}`));
   const backups: (() => void)[] = [];
   let count = 0;
   const say = (kind: string) => `${kind} ${++count}`;
@@ -253,25 +244,6 @@ async function run(seed: number): Promise<string | undefined> {
       const chat: Conversation = { id, title: text, createdAt: 1, updatedAt: 1, chosen: {}, messages: [{ role: "user", id: message, parentId: null, createdAt: 1, parts: [{ type: "text", text }] }] };
       const { imported } = await on.app.engine.importChats([chat], [], new AbortController().signal, () => {});
       if (imported) stored.set(message, { chat: id, text });
-    }],
-    // The old app goes on with them meanwhile, and every device may take them over.
-    "takes over the old chats": [2, async (on) => {
-      const grown = one(oldChats);
-      if (random() < 0.5) grown?.messages.push(oldMessage(grown, say("Old")));
-      const { engine } = on.app;
-      const moved = await engine.moveChats(oldChats, async (id) => structuredClone(oldChats.find((old) => old.id === id)!), [], new AbortController().signal, () => {}).catch((error) => {
-        if (!(error instanceof ChatError)) throw error;
-        return undefined;
-      });
-      if (!moved?.whole || moved.leftOut.length) return;
-      const texts = new Set([...model.records.values()].flatMap((record) => {
-        try {
-          return record.id === record.chat_id ? [] : textOf(decodeMessage(contentOf(record)));
-        } catch {
-          return [];
-        }
-      }));
-      for (const text of oldChats.flatMap(({ messages }) => messages.map(textOf))) if (!texts.has(text) && !erased.has(text)) wrong.push(`device ${on.name} said that the old chats are here, and ${text} is not`);
     }],
     "exports": [5, (on) => exported(on)],
     "opens the app again": [3, restart],

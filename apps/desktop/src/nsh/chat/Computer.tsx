@@ -42,8 +42,6 @@ function labelOf(part: ToolPart, active: boolean): string {
   const file = nameOf(part);
   if (name === "write_file" && file) return t(`computer.write.${stage}`, { name: file });
   if (name === "give_file" && file) return t(`computer.give.${stage}`, { name: file });
-  // A tool of another app, in a chat that was taken over.
-  if (!error && !["run_command", "write_file", "give_file"].includes(name)) return t("computer.otherTool", { name });
   return t("computer.invalid");
 }
 
@@ -61,7 +59,7 @@ function noteOf({ error, output, shortened }: ToolPart): string {
 /** One step of a reply. Models and programs wrote what is in it, so it is shown as text and nothing else. */
 export function ComputerStep(props: { part: ToolPart; active: boolean; open: boolean; onToggle: () => void; onSave?: (file: GivenFile) => Promise<void> }) {
   const label = () => labelOf(props.part, props.active);
-  const input = () => (words(props.part.input.command) || words(props.part.input.content) || (Object.keys(props.part.input).length && !nameOf(props.part) ? JSON.stringify(props.part.input, null, 2) : "")).trimEnd();
+  const input = () => (words(props.part.input.command) || words(props.part.input.content)).trimEnd();
   const written = () => props.part.output?.text?.replace(/\n$/, "") ?? "";
   const note = () => noteOf(props.part);
   const opens = () => Boolean(input() || written() || note());

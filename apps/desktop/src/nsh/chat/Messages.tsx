@@ -1,7 +1,6 @@
 import { type ClipboardItem, computed, effect, type InputRef, linkedSignal, platform, signal, Text, untracked, View, type ViewRef, type JSX } from "nsh";
 import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
-import { PictureInReply } from "./AttachmentSheet";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
 import { attachmentsOf, sourcesOf, textOf, textWithSources } from "./engine/tree";
@@ -461,9 +460,7 @@ function Part(props: { part?: MessagePart; sources: readonly Source[]; active: b
   const search = () => props.part?.type === "search" ? props.part : undefined;
   const smooth = smoothText({ text: () => text() ?? reasoning()?.text ?? "", live: () => props.active, fresh: untracked(() => props.fresh), lost: () => props.lost });
   const step = () => props.part?.type === "tool" ? props.part : undefined;
-  const picture = () => props.part?.type === "image" ? props.part : undefined;
   const line = () => <>
-    <If when={picture()}>{(part) => <PictureInReply picture={part()} />}</If>
     <If when={search()}>{(part) => <WebSearch part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>
     <If when={step()}>{(part) => <ComputerStep part={part()} active={props.active} open={props.open} onToggle={props.onToggle} onSave={props.onSave} />}</If>
   </>;

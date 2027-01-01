@@ -4,8 +4,6 @@ import { type AskingOptions, createAsking } from "./asking";
 import { isUsable } from "./compaction";
 import { createProof } from "./proof";
 import { passagesOf } from "./quote";
-import type { OldChat } from "./import-redpill";
-import { createMove, type Moved } from "./move";
 import { createRecords, readsAs, whyUnread } from "./records";
 import { cutTitle } from "./reply";
 import { createRuns, type RunsOptions } from "./runs";
@@ -57,8 +55,7 @@ const SILENCE = 45_000;
 const REST_TRIES = 10;
 
 /** The text of a file is there only when it is new. */
-/** With an `id` only for one that is made under it. */
-export type ProjectDraft = Pick<Project, "name" | "instructions"> & { id?: string } & { files: readonly (ProjectFile & { text?: string })[] };
+export type ProjectDraft = Pick<Project, "name" | "instructions"> & { files: readonly (ProjectFile & { text?: string })[] };
 
 export type ChatEngine = ReturnType<typeof createChatEngine>;
 
@@ -360,11 +357,6 @@ export function createChatEngine(options: EngineOptions) {
     return left ? "left" : unknown ? "unknown" : "done";
   };
 
-  const move = createMove({
-    storage, chats, records, save,
-    list: (added) => publish({ ...state(), conversations: [...state().conversations, ...added.filter(({ id }) => !find(id))] }),
-  });
-
   return {
     state,
 
@@ -502,7 +494,7 @@ export function createChatEngine(options: EngineOptions) {
       if (seen && !state().projects.some(({ id }) => id === seen.id)) throw new ChatError("notFound", "The project was deleted.");
       const added = new Map(files.flatMap((file) => file.text === undefined ? [] : [[file.id, file.text] as const]));
       const saved = await records.saveProject({
-        id: draft.id ?? newId(), createdAt: now(), ...seen, name: draft.name.trim(), instructions: draft.instructions.trim(),
+        id: newId(), createdAt: now(), ...seen, name: draft.name.trim(), instructions: draft.instructions.trim(),
         files: files.map(({ text: _, ...file }) => file),
       }, added, seen);
       publish({ ...state(), projects: [...state().projects.filter(({ id }) => id !== saved.id), saved] });
@@ -606,31 +598,6 @@ export function createChatEngine(options: EngineOptions) {
       list();
       renewDates();
       return { imported, refused, whole: !over && !waiting.length };
-    },
-
-    /**
-     * Takes over the chats of the old RedPill Chat: those that are not here, and what came to the others
-     * since. Needs the service, as it reads each of them back from there. Rejects when it cannot be asked.
-     */
-    async moveChats(chats: readonly { id: string; title: string }[], read: (id: string) => Promise<OldChat>, projects: readonly WholeProject[], signal: AbortSignal, onProgress: (done: number) => void): Promise<Moved> {
-      // Another device may have begun with it.
-      if (!await records.sync("all")) throw new ChatError("network", "The service could not be asked.");
-      await take(await records.all());
-      const places = new Map<string, string>();
-      for (const { id, files, ...project } of projects) {
-        if (signal.aborted) break;
-        const own = await storage.idFor(`RedPill folder ${id}`);
-        const same = state().projects.find((here) => here.id === own) ?? state().projects.find(({ name, instructions }) => name === project.name && instructions === project.instructions);
-        // One that was deleted here stays so, and its chats come without it.
-        const made = same ?? await this.saveProject({ ...project, id: own, files: files.map((file) => ({ ...file, id: newId() })) }).catch((error) => {
-          if (error instanceof ChatError && ["conflict", "tooLarge", "invalidRequest"].includes(error.kind)) return undefined;
-          throw error;
-        });
-        if (made) places.set(id, made.id);
-      }
-      const moved = await move(chats, read, (folder) => places.get(folder), AbortSignal.any([signal, lifetime.signal]), onProgress);
-      renewDates();
-      return moved;
     },
 
     /** Takes a chat out of the list, or puts it back. Nothing is deleted. */
@@ -798,7 +765,7 @@ export function createChatEngine(options: EngineOptions) {
       if (original?.role !== "user") return false;
       const parts = draftParts({ text, attachments: attachmentsOf(original) });
       if (!parts.length || !free(id)) return false;
-      const message: UserMessage = { ...original, id: newVersion, createdAt: now(), parts, origin: undefined };
+      const message: UserMessage = { ...original, id: newVersion, createdAt: now(), parts };
       change(id, (current) => append(current, message));
       answer(id, message.id, model);
       return true;

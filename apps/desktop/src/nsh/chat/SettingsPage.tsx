@@ -13,15 +13,14 @@ import type { ChatStore } from "./store";
 import type { VaultStore } from "./vault-store";
 
 /** The sheet of one part. */
-export function SettingsPartSheet(props: { part: SettingsPart | undefined; store: ChatStore; accounts: AccountStore; account: Account; vault?: VaultStore; /** A chat was chosen in a list. */ onChosen: () => void; /** The recovery code was put off. */ onLater?: () => void; /** The code is to be saved first. */ onSaveCode?: () => void; onClose: () => void }) {
+export function SettingsPartSheet(props: { part: SettingsPart | undefined; store: ChatStore; accounts: AccountStore; account: Account; vault?: VaultStore; /** A chat was chosen in a list. */ onChosen: () => void; /** The recovery code was put off. */ onLater?: () => void; onClose: () => void }) {
   const { store } = props;
-  const codeMissing = () => { const state = props.vault?.state(); return state?.state === "open" && state.codeMissing; };
   return <>
     <If when={props.part === "memory"}><MemorySheet store={store} onClose={props.onClose} /></If>
     <If when={props.part === "links"}><LinksSheet store={store} onClose={props.onClose} /></If>
     <If when={props.part === "archive"}><ArchiveSheet store={store} onChosen={props.onChosen} onClose={props.onClose} /></If>
     <If when={props.part === "bin"}><BinSheet store={store} onChosen={props.onChosen} onClose={props.onClose} /></If>
-    <If when={props.part === "import"}><ImportSheet store={store} account={props.account} codeMissing={codeMissing()} onSaveCode={props.onSaveCode} onClose={props.onClose} /></If>
+    <If when={props.part === "import"}><ImportSheet store={store} onClose={props.onClose} /></If>
     <If when={props.part === "payer"}><PayerSheet store={props.accounts} account={props.account} onClose={props.onClose} /></If>
     <If when={props.part === "code" ? props.vault : undefined}>{(vault) => <RecoveryCodeSheet vault={vault()} saveFile={store.saveFile} copySecret={store.copySecret} onLater={props.onLater} onClose={props.onClose} />}</If>
   </>;
@@ -33,7 +32,7 @@ export function SettingsPage(props: Omit<ChatSettingsProps, "onOpen" | "onSignOu
   const leaving = signal<Leaving | undefined>(undefined);
   return <>
     <ChatSettings {...props} onOpen={part.set} onSignOut={() => void props.askLeaving(() => part.set("code")).then(leaving.set)} />
-    <SettingsPartSheet part={part()} store={props.store} accounts={props.accounts} account={props.account} vault={props.vault} onChosen={props.onChosen} onLater={props.onLater} onSaveCode={() => part.set("code")} onClose={() => part.set(undefined)} />
+    <SettingsPartSheet part={part()} store={props.store} accounts={props.accounts} account={props.account} vault={props.vault} onChosen={props.onChosen} onLater={props.onLater} onClose={() => part.set(undefined)} />
     <If when={leaving()}>{(question) => <SignOutSheet leaving={question()} onClose={() => leaving.set(undefined)} />}</If>
   </>;
 }

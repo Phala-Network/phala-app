@@ -244,8 +244,6 @@ interface MessageBase {
   parts: readonly MessagePart[];
   /** It was deleted. Only its place is left, for the messages after it. */
   erased?: boolean;
-  /** What it was made from in another app, if that app's chats may be taken over again: its id there, and a hash of what it said. */
-  origin?: { id: string; hash: string };
 }
 
 export interface UserMessage extends MessageBase {
@@ -297,8 +295,8 @@ export interface AssistantMessage extends MessageBase {
 
 export type Message = UserMessage | AssistantMessage;
 
-/** `Phala`: the file that "Export all chats" saves. `RedPill`: the package of the old RedPill Chat. */
-export type ImportSource = "ChatGPT" | "Claude" | "Phala" | "RedPill";
+/** `Phala`: the file that "Export all chats" saves. */
+export type ImportSource = "ChatGPT" | "Claude" | "Phala";
 
 export interface Conversation {
   id: string;

@@ -22,7 +22,8 @@ fingerprint() { # <database machine> <to>
     sql "$1" --dbname chat -f - <"$here/fingerprint.sql" | grep -v '^saves|' >"$WORK/$2"; }
 # leads_beside <machine>: one of the two others takes itself for the one that leads.
 leads_beside() { local m; for m in $(others "$1"); do [ "$(sql "$m" -c 'select pg_is_in_recovery()' </dev/null)" != f ] || return 0; done; return 1; }
-based() { said "$(leader)" watch "a base backup was made"; }
+# The one that leads knows of a base backup of this generation, its own or an earlier one.
+based() { on "$(leader)" test -f /tmp/watch/base </dev/null; }
 well() {
     local m
     for m in a b c; do

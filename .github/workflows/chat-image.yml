@@ -1,6 +1,6 @@
 # The images of the chat service and of its database, for a tag `chat-service-v<number>`.
 #
-# What is published are the very archives that were compared and rehearsed here, and only of a
+# What is published are the very archives that were compared, and for the database rehearsed, here, and only of a
 # commit that somebody approved: the environment `chat-image` lets nothing through but such
 # tags, needs a reviewer, and names the commit in APPROVED_COMMIT (services/chat/deploy/README.md).
 # A tag that is published already is never given another image. A pull request that touches the
@@ -89,11 +89,14 @@ jobs:
           database=$(services/chat/deploy/image-digest.sh images/database-first/database.oci.tar)
           [ "$service" = "$again" ]
           printf 'service=%s\ndatabase=%s\n' "$service" "$database" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
-      - name: Break the database in every way, with these images
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.98.1
+      - name: Break this image of the database in every way, while the service of this commit saves through it
         run: |
-          skopeo copy oci-archive:images/service-first/service.oci.tar docker-daemon:chat-service:built
           skopeo copy oci-archive:images/database-first/database.oci.tar docker-daemon:chat-database:built
-          SERVICE=chat-service:built IMAGE=chat-database:built services/chat/database/rehearse/run.sh
+          cargo test --locked --no-run --test service --manifest-path services/chat/Cargo.toml
+          IMAGE=chat-database:built SERVICE_TESTS=$PWD/services/chat/target/debug/deps services/chat/database/rehearse/run.sh
 
   publish:
     name: Publish

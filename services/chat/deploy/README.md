@@ -25,8 +25,8 @@ Measured on dstack 0.6.7 with 4 CPUs and 8 GB, as a guide for planning. The mach
 
 ## Making a release
 
-1. Somebody other than its author approves the commit: in the repository's environment `chat-image` they set `APPROVED_COMMIT` to it. That environment lets in tags `chat-service-v*` alone and asks for a reviewer, and a rule of the repository lets nobody change or delete such a tag.
-2. Tag the commit `chat-service-v<number>`. The workflow [Chat image](../../../.github/workflows/chat-image.yml) builds the service on two machines and compares, loses the database in every way with exactly these images, and then publishes them. Whoever signs the release builds the service once more with [build-image.sh](build-image.sh) and compares the digest.
+1. Somebody other than its author approves the commit: in the repository's environment `chat-image` they set `APPROVED_COMMIT` to it. That environment lets in tags `chat-service-v*` alone and asks for a reviewer, a rule of the repository lets nobody change or delete such a tag, and only this workflow may write these packages: the look whether a name is taken comes before the push, and another writer could come between.
+2. Tag the commit `chat-service-v<number>`. The workflow [Chat image](../../../.github/workflows/chat-image.yml) builds the service on two machines and compares, breaks exactly this image of the database in every way, and then publishes both. Whoever signs the release builds the service once more with [build-image.sh](build-image.sh) and compares the digest.
 3. Write the compose of each instance with [make-compose.sh](make-compose.sh). The address of an instance is known only after its machine exists, so a new machine first runs any small image, made with the same options as below.
 4. Ask the platform what it would run. `phala deploy --help` explains the options; three of them undo a default of the platform:
 

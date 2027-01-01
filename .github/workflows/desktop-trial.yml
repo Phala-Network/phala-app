@@ -1,0 +1,144 @@
+name: Desktop Chat trial
+
+# Packages of "Phala Chat Trial" for colleagues, started by hand only. It publishes
+# nothing: its token only reads, no secret of a release channel reaches it, and the
+# files it leaves are encrypted, because everybody can download the files of a public
+# repository's jobs. See "Chat trial" in apps/desktop/docs/distribution.md.
+on:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: JSON array of platforms to build, such as ["macos-arm64"]. Empty for all.
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-trial
+  cancel-in-progress: false
+
+env:
+  CARGO_BUILD_JOBS: 2
+  CARGO_TARGET_DIR: ${{ github.workspace }}/apps/desktop/target
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.include }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: matrix
+        env:
+          PLATFORMS: ${{ inputs.platforms || '[]' }}
+        run: |
+          jq -cr --argjson platforms "$PLATFORMS" '
+            "include=\(.targets | map(
+              {platform: "\(.platform)-\(.arch)", os: .runner, target: (.rustTarget // "")} |
+              select(.platform as $platform | $platforms == [] or ($platforms | index($platform)))
+            ) | if length > 0 then tojson else error("No such platform") end)"
+          ' apps/desktop/packaging/distribution.json >> "$GITHUB_OUTPUT"
+
+  package:
+    name: Package (${{ matrix.platform }})
+    needs: prepare
+    environment: desktop-trial
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    env:
+      PAP_BUILD_TARGET: ${{ matrix.target }}
+      PAP_BUNDLE_DIR: ${{ github.workspace }}/apps/desktop/target/nsh/trial/${{ matrix.target && format('{0}/', matrix.target) || '' }}release/bundle
+      PAP_TRIAL_BUILD: ${{ github.run_number }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/desktop-rust-toolchain
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkitgtk-6.0-dev libgtk-4-dev librsvg2-dev libasound2-dev dbus-x11 binutils rpm cmake
+          bash scripts/install-nfpm.sh
+      - uses: ./.github/actions/desktop-node
+      - name: Write the settings of the chat service
+        env:
+          TRIAL_SERVICE: ${{ secrets.TRIAL_SERVICE }}
+          TRIAL_RECIPIENT: ${{ vars.TRIAL_RECIPIENT }}
+        run: |
+          set -euo pipefail
+          test -n "$TRIAL_RECIPIENT"
+          printf '%s' "$TRIAL_SERVICE" > "$RUNNER_TEMP/trial-service.json"
+          # The service has no list of guests, so its address is not for the public log.
+          # Node expands the template literal.
+          # shellcheck disable=SC2016
+          node -e '
+            const { addresses = [], releases = {} } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+            for (const url of [...addresses, releases.url].filter(Boolean)) console.log(`::add-mask::${new URL(url).host}`);
+          ' "$RUNNER_TEMP/trial-service.json"
+      - name: Prepare Apple notarization key
+        if: runner.os == 'macOS'
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$APPLE_API_KEY" && test -n "$APPLE_API_PRIVATE_KEY"
+          umask 077
+          printf '%s' "$APPLE_API_PRIVATE_KEY" > "$RUNNER_TEMP/trial-notary.p8"
+          echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/trial-notary.p8" >> "$GITHUB_ENV"
+      - name: Build the signed macOS package
+        if: runner.os == 'macOS'
+        env:
+          TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: npm run dist:trial -- --service "$RUNNER_TEMP/trial-service.json"
+      - name: Notarize and check the macOS disk image
+        if: runner.os == 'macOS'
+        env:
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: |
+          set -euo pipefail
+          dmg="$(find "$PAP_BUNDLE_DIR/dmg" -type f -name '*.dmg' -print -quit)"
+          xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait
+          xcrun stapler staple "$dmg"
+          bash scripts/check-trial-macos.sh "$PAP_BUNDLE_DIR/macos/Phala Chat Trial.app" "$dmg"
+      - name: Build the Windows or Linux package
+        if: runner.os != 'macOS'
+        run: npm run dist:trial -- --service "$RUNNER_TEMP/trial-service.json"
+      - name: Encrypt the packages
+        env:
+          TRIAL_RECIPIENT: ${{ vars.TRIAL_RECIPIENT }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          packages=("$PAP_BUNDLE_DIR"/dmg/*.dmg "$PAP_BUNDLE_DIR"/nsis/*.exe release/phala-chat-trial-*)
+          test "${#packages[@]}" -eq ${{ runner.os == 'Linux' && 2 || 1 }}
+          bash scripts/seal-trial.sh release/sealed "${packages[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: phala-chat-trial-${{ matrix.platform }}-encrypted
+          if-no-files-found: error
+          retention-days: 3
+          path: apps/desktop/release/sealed/*.cms
+      - name: Remove keys and settings
+        if: always()
+        run: rm -f "$RUNNER_TEMP/trial-notary.p8" "$RUNNER_TEMP/trial-service.json"

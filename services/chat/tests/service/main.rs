@@ -172,7 +172,7 @@ async fn two_devices_converge(pool: PgPool) {
     let mut padded = b"sealed image".to_vec();
     padded.resize(4096, 0);
     assert_eq!(answer.bytes().await, padded);
-    assert_eq!(laptop.delete(&chat_path).await.status, 204);
+    assert_eq!(laptop.delete_chat(chat.id).await.status, 204);
     let after = phone.changes(&format!("after={}", seen["cursor"])).await;
     assert_eq!(after["chats"][0]["deleted"], true);
     assert!(after["chats"][0].get("wrapped_key").is_none());

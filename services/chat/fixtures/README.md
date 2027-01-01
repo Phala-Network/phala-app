@@ -10,6 +10,7 @@ Samples of the contract in [openapi.yaml](../openapi.yaml). The service and ever
 | `summaries.json` | A summary, the stored messages `after` what it covers, and the `messages` of a request for an answer | It builds the same `messages` | |
 | `sealed.json` | A key, and a sealed record and blob with their associated data | It opens and refuses them as the service does | It opens the record, and only at its place |
 | `sizes.json` | Lengths, and what each is `padded` to | It adds as many zeros to its requests | It fills its answers up to the same sizes |
+| `inventory.json` | Records by id and revision, in no order, and the `sum` of them | It gives the same sum | The same |
 | `access.json` | An account key, and the access secret and its verifier for one account and key version | It derives the same secret and verifier | The secret opens its verifier, and no other |
 
 `sealed.json` was made with libsodium. Its key and fixed nonce are for tests only.

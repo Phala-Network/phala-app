@@ -42,7 +42,7 @@ use crate::runs::{self, Started};
 use crate::search::PROVIDER;
 use crate::shares::{self, SHARE_LIMIT};
 use crate::store::{
-    self, BLOB_LIMIT, Changes, ChangesFilter, Chat, DeleteDate, Erasure, KeyWrap, NewShare,
+    self, BLOB_LIMIT, Changes, ChangesFilter, Chat, Erasure, KeyWrap, NewDeleteDate, NewShare,
     NewVault, RECORD_LIMIT, Run, Vault, Writer,
 };
 use crate::transcription::{self, Form, RECORDING_LIMIT, RECORDING_SECONDS, Transcript};
@@ -85,6 +85,7 @@ pub fn router(app: App) -> Router {
             put(add_wrap).delete(remove_wrap),
         )
         .route("/v1/changes", get(changes))
+        .route("/v1/inventory", get(inventory))
         .route("/v1/chats/{chat}", put(create_chat).delete(delete_chat))
         .route("/v1/chats/delete-at", post(set_delete_dates))
         .route("/v1/chats/{chat}/bin", put(bin_chat).delete(restore_chat))
@@ -616,6 +617,24 @@ async fn changes(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InventoryOf {
+    chat: Option<Uuid>,
+}
+
+async fn inventory(
+    State(app): State<App>,
+    member: Member,
+    Asked(InventoryOf { chat }): Asked<InventoryOf>,
+) -> Result<Json<Value>> {
+    // For as many chats as there can be.
+    let most = chat.map_or(store::CHATS as usize, |_| 1);
+    member.asker.make_room(&app, most * 288)?;
+    let chats = store::inventory(&app.database.requests, member.vault.id, chat).await?;
+    Ok(Json(json!({ "chats": chats })))
+}
+
 async fn create_chat(
     State(app): State<App>,
     member: Member,
@@ -630,14 +649,22 @@ async fn create_chat(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// What the user was shown before they confirmed.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Shown {
+    state: i64,
+}
+
 async fn delete_chat(
     State(app): State<App>,
     member: Member,
     Params(chat): Params<Uuid>,
+    Asked(shown): Asked<Shown>,
 ) -> Result<StatusCode> {
     let requests = &app.database.requests;
     let mut writer = Writer::begin(requests, member.vault.id).await?;
-    writer.delete_chat(chat).await?;
+    writer.delete_shown(chat, shown.state).await?;
     writer.commit().await?;
     clear_deleted(&app, member.vault.id).await
 }
@@ -669,7 +696,7 @@ async fn restore_chat(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DeleteDates {
-    chats: Vec<DeleteDate>,
+    chats: Vec<NewDeleteDate>,
 }
 
 async fn set_delete_dates(
@@ -681,7 +708,8 @@ async fn set_delete_dates(
         return Err(ErrorKind::TooLarge.into());
     }
     let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
-    let chats = writer.set_delete_dates(&body.chats).await?;
+    let dates = writer.dates_that_fit(body.chats).await?;
+    let chats = writer.set_delete_dates(&dates).await?;
     writer.commit().await?;
     Ok(Json(json!({ "chats": chats })))
 }

@@ -55,7 +55,8 @@ async fn limits_hold_for_runs_too(pool: PgPool) {
         let vault = device.get("/v1/vault").await.json().await;
         vault["stored_bytes"].as_i64().unwrap()
     };
-    let other = format!("/v1/chats/{}", Uuid::now_v7());
+    let id = Uuid::now_v7();
+    let other = format!("/v1/chats/{id}");
     device.put(&other, &chat.created()).await;
     assert_eq!(stored_bytes().await, 60);
     // What is small counts as much as it takes to store it.
@@ -67,7 +68,7 @@ async fn limits_hold_for_runs_too(pool: PgPool) {
     assert_eq!(stored_bytes().await, 60 + 2 * 4096);
     assert_eq!(device.delete(&blob).await.status, 204);
     assert_eq!(stored_bytes().await, 60 + 4096);
-    device.delete(&other).await;
+    device.delete_chat(id).await;
     assert_eq!(stored_bytes().await, 0);
 
     // A reply is cut off where its record is full, however it is written.

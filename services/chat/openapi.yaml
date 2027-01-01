@@ -523,12 +523,41 @@ paths:
                   more: {type: boolean}
                   chats: {type: array, items: {$ref: "#/components/schemas/Chat"}}
                   records: {type: array, items: {$ref: "#/components/schemas/Record"}}
+                  inventory:
+                    $ref: "#/components/schemas/Inventory"
+                    description: With `chat`, when `more` is false and the chat is there.
+                  sum:
+                    type: string
+                    description: |
+                      Without `chat`, when `more` is false, also when nothing changed. Of
+                      the list of chats: as `Inventory.sum`, but over `<chat id> <revision>`
+                      for each chat that is not deleted, with the revision of the record
+                      that has the chat's id, or 0 without one.
         "410":
           description: |
             The cursor is older than the deletion markers. The client reads everything again from 0, with `whole` from the second page on.
 
             With `restored`, the database went back to an older state since the client read it. Then the client keeps what it has from after that state before its copy goes, and offers to store it again.
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/inventory:
+    get:
+      operationId: inventory
+      tags: [sealed]
+      summary: What there is of every chat that is not deleted
+      description: For an export, and before a chat is deleted. As one consistent state.
+      parameters:
+        - {name: chat, in: query, description: Only this chat., schema: {$ref: "#/components/schemas/Id"}}
+      responses:
+        "200":
+          description: All of them, by id, the chat of the settings too.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [chats]
+                properties:
+                  chats: {type: array, items: {$ref: "#/components/schemas/Inventory"}}
         default: {$ref: "#/components/responses/Error"}
   /v1/chats/{chat}:
     parameters: [{$ref: "#/components/parameters/Chat"}]
@@ -555,8 +584,13 @@ paths:
         moment nobody can read any of it. The answer comes when all is
         removed, which takes half a minute for each GB. Whoever does not wait may
         leave, or ask again: the service finishes it within an hour.
+      parameters:
+        - {name: state, in: query, required: true, description: "`Inventory.state` of the chat when the user was asked.", schema: {type: integer}}
       responses:
-        "204": {description: Deleted. An id-only marker tells other devices.}
+        "204": {description: "Deleted, now or before. An id-only marker tells other devices."}
+        "409":
+          description: Anything in the chat changed since, the bin too. Nothing is deleted, and `chat` says how it is now.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         default: {$ref: "#/components/responses/Error"}
   /v1/chats/{chat}/bin:
     parameters: [{$ref: "#/components/parameters/Chat"}]
@@ -620,11 +654,28 @@ paths:
 
         All of one call is set together, and the answer says what now holds. A date
         less than 24 hours ahead, from a wrong clock, is not refused but set to 24
-        hours ahead. A chat that is deleted or unknown is missing from the answer. Of
-        two devices the later call wins.
+        hours ahead. A chat that is deleted or unknown is missing from the answer, and
+        so is one that changed after the `state` that its date was worked out from,
+        unless it has that very date already: the client reads it and works the date
+        out again.
       requestBody:
         required: true
-        content: {application/json: {schema: {$ref: "#/components/schemas/DeleteDates"}}}
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [chats]
+              properties:
+                chats:
+                  type: array
+                  maxItems: 1000
+                  items:
+                    type: object
+                    required: [id, state, delete_at]
+                    properties:
+                      id: {$ref: "#/components/schemas/Id"}
+                      state: {type: integer, description: As `Inventory.state`.}
+                      delete_at: {$ref: "#/components/schemas/DeleteAt"}
       responses:
         "200":
           description: The chats and their dates as they are now.
@@ -648,13 +699,14 @@ paths:
         - `compactions`: every compaction whose `parentId` is a deleted message or
           comes after one, that is, has it on its path up to the first message. Usable
           or not. Their records are removed and leave a marker (`Record.deleted`).
-        - `read_to`: the cursor up to which the client has read this chat's changes.
+        - `state`: `Inventory.state` of the chat when the user was asked.
 
-        The service sees to what the client cannot know. It stops an active compaction
-        of this chat, whatever it covers, and removes its record. If another one ended
-        after `read_to` and is not named, nothing happens and the answer is `conflict`
-        without `current`: the client reads the changes and asks again. A compaction
-        that starts later from an old copy of the chat is refused (see `startRun`).
+        If anything in the chat changed after `state`, nothing happens and the answer is
+        `conflict` with `chat`: the client reads the changes, and asks the user again if
+        what they confirmed is no longer what there is. The same request once more, after
+        an answer that was lost, is no conflict. The service stops an active compaction
+        of this chat, whatever it covers, and removes its record. A compaction that
+        starts later from an old copy of the chat is refused (see `startRun`).
 
         A client also drops the content from what it keeps itself, and from the
         chat's title when that was made from it. Needs the access secret.
@@ -664,9 +716,9 @@ paths:
           application/json:
             schema:
               type: object
-              required: [read_to, messages]
+              required: [state, messages]
               properties:
-                read_to: {type: integer, minimum: 0}
+                state: {type: integer}
                 messages:
                   type: array
                   minItems: 1
@@ -1211,6 +1263,34 @@ components:
           description: >-
             Present while the chat is in the bin. The service deletes it for good at
             this time or at `delete_at`, whichever is first, within an hour.
+    Inventory:
+      type: object
+      description: |
+        What there is of a chat. A client compares it with what it holds, before it takes
+        its own copy for the whole chat, and names `state` when it asks for a deletion.
+      required: [id, state, sum]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        state:
+          type: integer
+          description: |
+            The greatest change number of anything in the chat: its row, with the bin, the
+            key and the date, and its records. After a restore of the database it is
+            greater than any before, so no two contents ever have the same.
+        sum:
+          type: string
+          description: |
+            SHA-256, in lowercase hex, over a line `<id> <revision>` with a line feed for each record
+            of the chat that is not `deleted`, sorted by id. `fixtures/inventory.json` has
+            examples.
+        head:
+          type: string
+          description: |
+            SHA-256, in lowercase hex, of the ciphertext of the record that has the chat's id, if
+            there is one. By it a client knows whether a chat is as the list showed it to the
+            user. A revision cannot tell that: after a restore of the database it may come back
+            with other content.
+        binned_until: {type: string, format: date-time, description: As in `Chat`.}
     DeleteAt:
       type: [string, "null"]
       format: date-time
@@ -1888,6 +1968,7 @@ components:
             retry_after: {type: integer, description: Seconds.}
         run: {$ref: "#/components/schemas/Run"}
         vault: {$ref: "#/components/schemas/Id", description: "With `vaultDeleted`: which one."}
+        chat: {$ref: "#/components/schemas/Inventory", description: "With `conflict`, if the chat is not as `state` in the request says: how it is now."}
         restored:
           type: object
           description: With `resync`, if an older state of the vault was restored since the cursor was given out.

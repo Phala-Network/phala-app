@@ -592,7 +592,7 @@ async fn a_fault_of_ours_wastes_no_computers(pool: PgPool) {
 async fn nothing_of_a_deleted_computer_comes_back(pool: PgPool) {
     let (_upstream, _home, device, files) = setup(&pool).await;
     let delete = async |files: &Files| {
-        assert_eq!(device.delete(&files.0.path()).await.status, 204);
+        assert_eq!(device.delete_chat(files.0.id).await.status, 204);
     };
     // While a command runs, and while the files are being saved.
     for in_save in [false, true] {

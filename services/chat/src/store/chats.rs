@@ -16,7 +16,7 @@ pub const RECORD_CONTENT_LIMIT: usize = RECORD_LIMIT - OVERHEAD;
 pub const BLOB_LIMIT: usize = 10 * 1024 * 1024;
 
 /// How many chats a vault may hold, with the markers of those deleted.
-const CHATS: i64 = 20_000;
+pub const CHATS: i64 = 20_000;
 const CHANGES_PAGE: usize = 500;
 const CHANGES_BYTES: i64 = 8 * 1024 * 1024;
 
@@ -81,6 +81,57 @@ pub struct Changes {
     pub more: bool,
     pub chats: Vec<Chat>,
     pub records: Vec<Record>,
+    /// Of the chat that was asked for, at the end of a read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inventory: Option<Inventory>,
+    /// Of the list, at the end of a read of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sum: Option<String>,
+}
+
+/// What there is of a chat, for a device to compare with what it has and with what its
+/// user was shown.
+#[derive(Debug, Serialize, FromRow)]
+pub struct Inventory {
+    pub id: Uuid,
+    /// Greater with every change of anything in the chat, and with a restore of the
+    /// database: no two contents ever have the same.
+    pub state: i64,
+    /// SHA-256 over a line `<id> <revision>` for each record with content, by id.
+    pub sum: String,
+    /// SHA-256 of the record that describes the chat, if there is one. Unlike its
+    /// revision it never stands for other content, whatever was restored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub binned_until: Option<OffsetDateTime>,
+}
+
+pub(super) const INVENTORY: &str = "select chats.id, chats.binned_until,
+    encode(sha256((select head.ciphertext from records head
+      where head.vault_id = chats.vault_id and head.chat_id = chats.id and head.id = chats.id)), 'hex') as head,
+    greatest(chats.seq, max(records.seq), (select restored_next from vaults where vaults.id = $1)) as state,
+    encode(sha256(convert_to(coalesce(string_agg(records.id::text || ' ' || records.revision || e'\n', '' order by records.id)
+      filter (where records.ciphertext is not null), ''), 'UTF8')), 'hex') as sum
+  from chats left join records on records.vault_id = chats.vault_id and records.chat_id = chats.id
+  where chats.vault_id = $1 and chats.deleted_at is null and ($2::uuid is null or chats.id = $2)
+  group by chats.vault_id, chats.id order by chats.id";
+
+/// The same over a line `<chat> <revision of the record that describes it, or 0>` for each chat.
+const LIST_SUM: &str = "select encode(sha256(convert_to(coalesce(string_agg(chats.id::text || ' ' || coalesce(records.revision, 0) || e'\n', '' order by chats.id), ''), 'UTF8')), 'hex')
+  from chats left join records on records.vault_id = chats.vault_id and records.chat_id = chats.id and records.id = chats.id
+  where chats.vault_id = $1 and chats.deleted_at is null";
+
+/// Of every chat or of one, as one consistent state.
+pub async fn inventory(pool: &PgPool, vault: Uuid, chat: Option<Uuid>) -> Result<Vec<Inventory>> {
+    Ok(sqlx::query_as(INVENTORY)
+        .bind(vault)
+        .bind(chat)
+        .fetch_all(pool)
+        .await?)
 }
 
 /// The state of a vault that took the place of a newer one.
@@ -164,17 +215,37 @@ pub async fn changes(
         bytes += size;
         taken += 1;
     }
+    let more = taken < index.len();
+    let inventory = match filter.chat {
+        Some(chat) if !more => {
+            sqlx::query_as(INVENTORY)
+                .bind(vault)
+                .bind(chat)
+                .fetch_optional(&mut *tx)
+                .await?
+        }
+        _ => None,
+    };
+    let sum = if filter.chat.is_none() && !more {
+        sqlx::query_scalar(LIST_SUM)
+            .bind(vault)
+            .fetch_one(&mut *tx)
+            .await?
+    } else {
+        None
+    };
     let Some(&(last, _)) = index[..taken].last() else {
         return Ok(Changes {
             cursor: seq.max(after),
             more: false,
             chats: Vec::new(),
             records: Vec::new(),
+            inventory,
+            sum,
         });
     };
     // In base64, and with what else is said of each.
     room(bytes as usize / 3 * 4 + taken * 512)?;
-    let more = taken < index.len();
     let chats = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{CHAT} where vault_id = $1 and seq > $2 and seq <= $3 and ($4::uuid is null or id = $4)
          order by seq"
@@ -204,6 +275,8 @@ pub async fn changes(
         more,
         chats,
         records,
+        inventory,
+        sum,
     })
 }
 
@@ -295,6 +368,23 @@ impl Writer {
             Some(_) => Err(ErrorKind::Binned.into()),
             None => Ok(()),
         }
+    }
+
+    /// Refuses unless the chat is as the user was shown it, and says how it is now.
+    pub async fn require_state(&mut self, id: Uuid, state: i64) -> Result<()> {
+        let now: Option<Inventory> = sqlx::query_as(INVENTORY)
+            .bind(self.vault)
+            .bind(id)
+            .fetch_optional(&mut *self.tx)
+            .await?;
+        let now = now.ok_or(ErrorKind::NotFound)?;
+        if now.state == state {
+            return Ok(());
+        }
+        Err(Error {
+            chat: Some(Box::new(now)),
+            ..ErrorKind::Conflict.into()
+        })
     }
 
     pub async fn record(&mut self, chat: Uuid, id: Uuid) -> Result<Option<Record>> {

@@ -597,7 +597,7 @@ async fn a_run_needs_a_chat_that_exists(pool: PgPool) {
     let run = format!("/v1/runs/{run}");
     assert_eq!(device.put(&run, &start).await.status, 404);
     device.put(&path, &chat.created()).await;
-    device.delete(&path).await;
+    device.delete_chat(chat.id).await;
     assert_eq!(device.put(&run, &start).await.status, 404);
     let rows: i64 =
         sqlx::query_scalar("select (select count(*) from records) + (select count(*) from runs)")

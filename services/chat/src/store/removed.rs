@@ -160,7 +160,7 @@ impl Writer {
 
     /// Makes room for so much by removing the oldest of what is hidden, and nothing else.
     pub(super) async fn evict(&mut self, need: i64) -> Result<()> {
-        // The database lets nothing else take it early (migration 0010).
+        // The database lets nothing else take it early (migration 0012).
         self.makes_room(true).await?;
         let freed: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "with few as materialized (

@@ -491,5 +491,6 @@ function sourceParts(message: Old, { lose }: Context): MessagePart[] {
   }
   if (found.size) lose("passages");
   const sources = [...found.values()].filter((source) => source !== undefined);
-  return sources.length ? [{ type: "search", query: [...asked].join(", "), sources }] : [];
+  // Some answers do not say what was searched for, and then it is named by what was found.
+  return sources.length ? [{ type: "search", query: [...asked].join(", ") || sources[0]!.title, sources }] : [];
 }

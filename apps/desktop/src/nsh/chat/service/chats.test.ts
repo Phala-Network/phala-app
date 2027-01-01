@@ -1298,8 +1298,8 @@ async function withEngine(chats: Conversation[], page?: number) {
   for (const one of chats) for (const record of recordsOf(one)) await elsewhere.write(record);
   const values = memoryValues();
   const copy = sharedCopy(values, async () => {});
-  const open = async () => {
-    const engine = createChatEngine({ transport: idleService(), storage: made.tab(copy), account: VAULT, device: memoryValues(), retryDelay: () => 5, onChange: () => {} });
+  const open = async (retryDelay = 5) => {
+    const engine = createChatEngine({ transport: idleService(), storage: made.tab(copy), account: VAULT, device: memoryValues(), retryDelay: () => retryDelay, onChange: () => {} });
     await Promise.all([engine.load(), engine.verify()]);
     await pause();
     return { engine, chat: (n: number) => engine.state().conversations.find((one) => one.id === id(n)) };
@@ -1809,7 +1809,8 @@ test("an export without a connection has every chat of this device, though it lo
 test("a chat that was deleted and brought back elsewhere shows all of itself, also when the connection broke between two pages of it", async () => {
   const texts = ["1", "2", "3", "4", "5", "6", "7", "8"];
   const { open, elsewhere, connection } = await withEngine([saying(10, ...texts)], 3);
-  const { engine, chat } = await open();
+  // It stops asking after some tries. The connection is back long before that.
+  const { engine, chat } = await open(100);
   engine.select(id(10));
   for (let tries = 0; tries < 100 && textsOf(chat(10))?.length !== 8; tries++) await pause();
   engine.create();

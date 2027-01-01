@@ -158,7 +158,7 @@ test("what is remembered of other chats stays out of a research and its plan", a
 });
 
 test("a research that had no room left goes on from its finished steps once the chat is summarised", async () => {
-  const { engine, service, turns, last, chat } = await planned({ contextLength: 1000, answer: (turn) =>
+  const { engine, service, turns, last, chat } = await planned({ contextLength: 1000, before: (engine) => engine.setMemory({ remember: true, memories: [{ id: "a", text: "Has diabetes.", createdAt: 0 }] }), answer: (turn) =>
     turn.plan ? { text: "1. One\n2. Two", usage: { inputTokens: 500, outputTokens: 10 } } : turn.compaction ? { text: "Summary", usage: { inputTokens: 500, outputTokens: 10 } } : undefined });
   engine.startResearch(last().id, ["One", "Two"], "Start:", "m");
   await settle();
@@ -167,9 +167,13 @@ test("a research that had no room left goes on from its finished steps once the 
   run.fail({ kind: "contextTooLong", message: "" });
   await settle();
   await settle();
-  expect(turns.map(({ plan, compaction, research, resume }) => [plan, compaction, research, resume])).toEqual([
+  // Without those that ask what to remember.
+  const stored = turns.filter(({ store }) => store);
+  expect(stored.map(({ plan, compaction, research, resume }) => [plan, compaction, research, resume])).toEqual([
     [true, undefined, undefined, undefined], [undefined, undefined, ["One", "Two"], undefined], [undefined, true, undefined, undefined], [undefined, undefined, ["One", "Two"], true],
   ]);
+  // The summary goes into the research, so nothing of other chats is in what it is made from.
+  expect(JSON.stringify(contextOf(stored[2]!))).not.toContain("diabetes");
   expect((last().parts[0] as { notes?: string }).notes).toBe("Known");
   expect(chat().compactions?.length).toBe(1);
   engine.dispose();

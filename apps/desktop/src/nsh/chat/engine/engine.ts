@@ -48,6 +48,8 @@ export interface Draft {
   attachments?: readonly Attachment[];
   /** It asks for the plan of a research. */
   research?: true;
+  /** A model proposed it. So no address in it is the user's own word. */
+  suggested?: true;
 }
 
 /** Where the device notes the runs that the user stopped and the service has not confirmed. */
@@ -601,7 +603,7 @@ export function createChatEngine(options: EngineOptions) {
       if (!conversation || conversation.body || !parts.length || !free(conversation.id)) return false;
       const { id } = conversation;
       const message: UserMessage = {
-        role: "user", id: draft.id ?? newId(), parentId: activePath(conversation).at(-1)?.id ?? null, createdAt: now(), parts, links: linksOf(draft.text),
+        role: "user", id: draft.id ?? newId(), parentId: activePath(conversation).at(-1)?.id ?? null, createdAt: now(), parts, links: draft.suggested ? undefined : linksOf(draft.text),
         research: draft.research && options.researches?.(model) ? {} : undefined,
       };
       change(id, (current) => append({ ...current, title: current.title || firstLine(message) }, message));

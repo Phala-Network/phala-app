@@ -162,9 +162,9 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   });
 
   /** Sends to a chat, and remembers the message at `key` until that chat has stored it. */
-  const send = (key: string, chat: string, draft: Pick<ComposerDraft, "text" | "attachments" | "research">, model: string) => {
+  const send = (key: string, chat: string, draft: Pick<ComposerDraft, "text" | "attachments" | "research">, model: string, suggested?: true) => {
     const message = { id: crypto.randomUUID(), ...contentOf(draft) };
-    if (!engine.send(message, model, chat)) return false;
+    if (!engine.send({ ...message, suggested }, model, chat)) return false;
     if (!conversationOf(chat)?.temporary) sending = { ...sending, [key]: [...sending[key] ?? [], { ...message, chat }] };
     return true;
   };
@@ -378,9 +378,9 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       keep(from);
       return true;
     }),
-    /** Sends a message beside the draft, which stays. The draft at `key` gets the text back if it is lost: that for a new chat, unless the chat is open. */
-    sendTo(chat: string, text: string, model: string, key = NEW) {
-      const sent = send(key, chat, { text, attachments: [] }, model);
+    /** Sends a message beside the draft, which stays. The draft at `key` gets the text back if it is lost: that for a new chat, unless the chat is open. `suggested`: a model proposed it. */
+    sendTo(chat: string, text: string, model: string, key = NEW, suggested?: true) {
+      const sent = send(key, chat, { text, attachments: [] }, model, suggested);
       if (sent) keep(key);
       return sent;
     },

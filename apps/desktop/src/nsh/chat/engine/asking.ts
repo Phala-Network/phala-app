@@ -186,10 +186,13 @@ export function createAsking(options: AskingOptions) {
         role: "assistant", compaction: true, id: newId(), parentId, createdAt: now(), model, status: "streaming", parts: [], responses: [],
         run: { id: uuidv7(now()), cursor: 0, at: now(), state: "open" },
       };
+      // What it says goes into the research that waits for it.
+      const reply = replyOf(id, replyId)!;
+      const alone = Boolean(plannedFor(conversation, reply)) || isPlan(conversation, reply);
       compaction = beginRun(before, { id: before.run.id, startedAt: now() });
       change(id, (current) => ({ ...current, compactions: [...current.compactions ?? [], compaction!] }));
       void follow(id, compaction.id, { before: compaction, turn: {
-        id: compaction.run.id, model, compaction: true, messages, summary: earlier && textOf(earlier), instructions: instructionsFor(conversation),
+        id: compaction.run.id, model, compaction: true, messages, summary: earlier && textOf(earlier), instructions: instructionsFor(conversation, alone),
       } });
     }
     if (refused) waiting.set(compaction.id, replyId);

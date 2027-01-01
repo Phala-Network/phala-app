@@ -425,7 +425,7 @@ export function createChatStore(options: ChatStoreOptions) {
       return result;
     },
     /** What the user may want to ask next. `ask` sends one of them, and the draft stays. */
-    next: { ...next, ask: (question: string) => next.usable() && !unsent.writing() && unsent.sendTo(selected().id, question, model(), selected().id) },
+    next: { ...next, ask: (question: string) => next.usable() && !unsent.writing() && unsent.sendTo(selected().id, question, model(), selected().id, true) },
     unsent, dictations, aloud, features: () => features() ?? {}, searches, linksToAsk, researches,
     /** Whether the next message of the open chat asks for a research. */
     researching: () => Boolean(unsent.draft().research),

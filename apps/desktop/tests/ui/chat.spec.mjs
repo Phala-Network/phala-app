@@ -670,6 +670,17 @@ test("links are read only after a yes, which is asked once, and the text that wa
   await expect(panel.getByRole("link")).toHaveCount(0);
   // Where nobody can tell the end of an address, the user sees both, and which pages were left out.
   await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+  // Who goes back at the second question is asked the first one again.
+  await send("https://example.com/a?token=abcdefgh1234 https://example.com/b?token=abcdefgh1234");
+  const asked = page.getByRole("alertdialog");
+  await expect(asked.getByText("https://example.com/a?token=abcdefgh1234")).toBeVisible();
+  await page.getByRole("button", { name: "Open it anyway", exact: true }).click();
+  await expect(asked.getByText("https://example.com/b?token=abcdefgh1234")).toBeVisible();
+  await page.getByRole("button", { name: "Back to the message", exact: true }).click();
+  await message.press("Enter");
+  await expect(asked.getByText("https://example.com/a?token=abcdefgh1234")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(asked).toHaveCount(0);
   await send("看https://example.com/a这篇 https://example.com/b https://example.com/c");
   await expect(page.getByText("Which address is it?")).toBeVisible();
   await expect(page.getByRole("alertdialog").getByText("2. https://example.com/a这篇")).toBeVisible();

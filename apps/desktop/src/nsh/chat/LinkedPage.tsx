@@ -25,6 +25,8 @@ export async function askAboutLinks(store: ChatStore, text: string): Promise<boo
     if (!links) return false;
     store.engine.setLinks(links === "yes");
   }
+  // Kept only once all are answered: who goes back has said nothing yet.
+  const answers: (() => void)[] = [];
   for (const found of store.linksToAsk(text)) {
     const { link, longer } = found;
     const warning = (mayHoldSecret(link) || (longer && mayHoldSecret(longer))) && t("links.secret", { provider });
@@ -33,8 +35,9 @@ export async function askAboutLinks(store: ChatStore, text: string): Promise<boo
       ? await choose({ title: t("links.whichTitle"), description: [t("links.which", { provider }), `1. ${link}`, `2. ${longer}`, warning].filter(Boolean).join("\n\n"), cancel, answers: [{ id: "link", label: t("links.openFirst") }, { id: "longer", label: t("links.openSecond") }, not] })
       : await choose({ title: t("links.secretTitle"), description: [link, warning].filter(Boolean).join("\n\n"), cancel, answers: [{ id: "link", label: t("links.secretYes") }, not] });
     if (!opens) return false;
-    store.decideLink(found, opens === "link" ? link : opens === "longer" ? longer! : false);
+    answers.push(() => store.decideLink(found, opens === "link" ? link : opens === "longer" ? longer! : false));
   }
+  for (const keep of answers) keep();
   return true;
 }
 

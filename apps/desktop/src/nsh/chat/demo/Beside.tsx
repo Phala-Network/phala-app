@@ -10,7 +10,7 @@ const other: AppPage = { title: () => "Other", trailing: () => null, view: () =>
 const page = signal<AppPage | undefined>(undefined);
 const none = () => {};
 const app: Surround = {
-  places: () => null, foot: () => null, page, onChat: () => page.set(undefined), onSettings: none, onUsage: none, attention: () => false, signIn: () => none, opened: () => none,
+  places: () => null, foot: () => null, page, onChat: () => page.set(undefined), onSettings: none, attention: () => false, signIn: () => none, opened: () => none,
 };
 
 mount(() => {

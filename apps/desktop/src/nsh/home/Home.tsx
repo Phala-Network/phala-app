@@ -11,7 +11,7 @@ import { Models } from "../Models";
 import { Overview } from "../Overview";
 import { PageContent, pageInset } from "../pages/PageContent";
 import { ProtectionStatus, ProtectionSwitch, protectionTone } from "../pages/protection";
-import { chatProvider, lastPage, navigate, page, protectionPages, setSettingsWindow, settingsListed, settingsPane, titleOf, type Page } from "../session";
+import { chatProvider, lastPage, navigate, openPane, page, protectionPages, setSettingsWindow, settingsListed, settingsPane, titleOf, type Page } from "../session";
 import { RestartButton } from "../settings/Updates";
 import type { HomeProps } from "../shell";
 import { FoldButton, Hint, Icon, IconButton, icons, pressRow, RowControl, TONE_TEXT, toneColor } from "../ui";
@@ -107,10 +107,10 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
     </>;
   };
   const around: Surround = {
-    places: (onChosen) => <Protection onChosen={onChosen} />, page: shown, attention: needsAttention, onUsage: openUsage,
+    places: (onChosen) => <Protection onChosen={onChosen} />, page: shown, attention: needsAttention,
     foot: () => <View class="px-2"><RestartButton sidebar /></View>,
     onChat: () => props.request("chat"),
-    onSettings: () => navigate("settings"),
+    onSettings: (pane) => { if (pane) openPane(pane); navigate("settings"); },
     signIn() {
       signIn.set(true);
       return () => signIn.set(false);

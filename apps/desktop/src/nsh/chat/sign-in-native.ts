@@ -3,6 +3,7 @@
 import { type AccountBalance, type AccountLoginDetails, type ConfidentialProfileInput, type DesktopApi, type LoginPresentation, SERVICE_PROVIDERS } from "../../shared/contracts";
 import { type Account, type AccountProvider, type AccountService, type Adding, AnswerLost, type Funding, PAGE_GONE, type PayerFacts, type PayerPlace, type Unfinished } from "./account-store";
 import type { SealedValues } from "./device-native";
+import { planFacts, refreshFacts } from "./payer-facts";
 import { choosePayer, payerId, UNKNOWN_PLACE } from "./payer-choice";
 
 /** The app's side of it. */
@@ -29,14 +30,13 @@ const POLL_MS = 1_000;
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, POLL_MS));
 
 function factsOf(provider: AccountProvider, balance: AccountBalance | null, funding: Funding | undefined): PayerFacts {
-  if (!balance) return {};
-  const { balanceUsd, planName, usedPercent, resetsAt, overflowToCredits } = balance;
+  if (!balance) return { withoutBilling: true };
+  const { balanceUsd, planName, usedPercent, resetsAt, overflowToCredits, subscriptionInactive } = balance;
   return {
     // Phala says only its own part there, and not the Balance that its website shows.
     balance: provider === "phala" || balanceUsd === null ? undefined : { amount: Number(balanceUsd), currency: "USD" },
-    plan: funding !== "subscription" ? undefined : {
-      name: planName ?? undefined, usedPercent: usedPercent ?? undefined, resetsAt: resetsAt ? new Date(resetsAt) : undefined, overflows: overflowToCredits || undefined,
-    },
+    withoutBilling: balance.canTopUp === false || undefined,
+    plan: planFacts(funding, planName, usedPercent, resetsAt, overflowToCredits, subscriptionInactive),
   };
 }
 
@@ -102,8 +102,8 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       let payer: PayerPlace;
       let workspaceId: number | undefined;
       if (provider === "redpill") {
-        const left = await api.getAccountBalance({ kind: "login", id }).catch(() => null);
-        // Only who has a plan is told how much of it is used.
+        // When adding a payer, missing usage cannot rule out a subscription in another workspace.
+        const left = adding ? undefined : await api.getAccountBalance({ kind: "login", id }).catch(() => null);
         const chosen = await choosePayer({ workspaces, hasPlan: left ? left.usedPercent !== null : undefined }, same?.account, choose, adding);
         signal.throwIfAborted();
         if (!chosen) {
@@ -124,6 +124,7 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       const slug = provider === "phala" ? auth.scope?.workspaceSlug : auth.scope?.organizationSlug;
       const others = same?.account.payers.filter((other) => other.id !== payer.id) ?? [];
       if (!same) facts.clear();
+      else facts.delete(payer.id);
       const billing = { ...same?.billing };
       if (slug) billing[payer.id] = slug;
       else delete billing[payer.id];
@@ -148,6 +149,7 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       const held = await api.payers();
       const payers = account.payers.filter(({ id }) => held.includes(id));
       const paying = payers.find(({ id }) => id === held[0]);
+      facts.clear();
       kept = paying && { account: { ...account, payers, paying: paying.id }, billing };
       return shown();
     },
@@ -170,17 +172,14 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       },
       async remove(id) {
         await api.removePayer(id);
+        facts.delete(id);
         return change(({ payers }) => ({ payers: payers.filter((payer) => payer.id !== id) }));
       },
       end: async (tell) => tell(await api.endKeys()),
-      async refresh() {
+      async refresh(notice) {
         if (!kept) return undefined;
         const { provider, payers } = kept.account;
-        await Promise.all(payers.map(async ({ id, funding }) => {
-          // Old numbers are worse than none.
-          facts.set(id, factsOf(provider, await api.balance(id).catch(() => null), funding));
-        }));
-        return shown();
+        return refreshFacts(facts, payers, async ({ id, funding }) => factsOf(provider, await api.balance(id), funding), shown, notice);
       },
     },
     async signOut(tell) {
@@ -195,7 +194,7 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
     },
     async openBilling() {
       const place = kept?.billing[kept.account.paying];
-      if (kept && place) await api.openTopUp(kept.account.provider, place);
+      if (kept && place && !facts.get(kept.account.paying)?.withoutBilling) await api.openTopUp(kept.account.provider, place);
     },
     openKeys: (provider) => api.openApiKeyPage(provider),
   };

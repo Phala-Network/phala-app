@@ -392,6 +392,8 @@ export function createChatStore(options: ChatStoreOptions) {
     /** Whether the models are being read. */
     listing: () => listings() > 0,
     settings: () => state().settings,
+    // Unsubmitted text belongs to this open account, even while its settings are closed.
+    memoryDraft: { added: signal(""), editing: signal<string | undefined>(undefined), edited: signal("") },
     /** Whether `settings` are the stored ones. Until then nothing may be written over them. */
     settingsState: (): "loading" | "ready" | "failed" | "unreadable" => {
       const { state: read, settingsUnreadable, behind } = state().history;

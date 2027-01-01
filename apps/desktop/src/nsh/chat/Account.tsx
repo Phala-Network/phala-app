@@ -6,7 +6,6 @@ import { ActionMenu, BrandMark, Button, Icon, icons, LIT_PLACE, providerMark, Sh
 import { type Account, type AccountProvider, type AccountStore, payerOf } from "./account-store";
 import { planOrPlace, whatIsLeft } from "./account-usage";
 import { t } from "./i18n";
-import { PayerSheet } from "./Payers";
 import { SignInCode } from "./SignInCode";
 import { StartPage, Step } from "./StartPage";
 import { Around } from "./surround";
@@ -71,19 +70,15 @@ export function AccountAvatar(props: { account: Account; small?: boolean }) {
     fallbackClass={`items-center justify-center rounded-full font-medium text-muted-foreground ${props.small ? "bg-accent pt-0.5 text-[10px] leading-4" : "bg-muted text-xs"}`} />;
 }
 
-export function AccountMenu(props: { store: AccountStore; account: Account; onSettings: () => void; onSignOut: () => void; onShortcuts?: () => void }) {
+export function AccountMenu(props: { store: AccountStore; account: Account; onSettings: () => void; onPlan: () => void; onSignOut: () => void; onShortcuts?: () => void }) {
   const { store } = props;
   const switching = signal(false);
-  const paying = signal(false);
   const payer = () => payerOf(props.account);
   const paidBy = () => planOrPlace(payer());
-  const around = Around();
   const sections = () => [
     { title: props.account.email ?? labelOf(props.account.provider), actions: [] },
     { actions: [
-      ...(around ? [{ label: t("common.usage"), value: whatIsLeft(payer()), icon: icons.chartNoAxesColumn, onSelect: around.onUsage }] : []),
-      ...(payer().withoutBilling ? [] : [{ label: t("common.billing"), value: around ? undefined : whatIsLeft(payer()), icon: icons.creditCard, symbol: "creditcard", onSelect: () => void store.openBilling() }]),
-      ...(store.severalPayers ? [{ label: t("payer.title"), value: payer().workspace, icon: icons.wallet, symbol: "wallet.pass", onSelect: () => paying.set(true) }] : []),
+      { label: t("settings.plan"), value: whatIsLeft(payer()), icon: icons.chartNoAxesColumn, symbol: "chart.bar", onSelect: props.onPlan },
       { label: t("common.settings"), icon: icons.settings, symbol: "gearshape", onSelect: props.onSettings },
       ...(props.onShortcuts ? [{ label: t("keys.title"), icon: icons.keyboard, onSelect: props.onShortcuts }] : []),
       { label: t("account.switch"), icon: icons.users, symbol: "person.2", onSelect: () => switching.set(true) },
@@ -103,7 +98,6 @@ export function AccountMenu(props: { store: AccountStore; account: Account; onSe
         </View>
         <Icon source={icons.chevronDown} size={12} muted />
       </ActionMenu>
-      <If when={paying()}><PayerSheet store={store} account={props.account} onClose={() => paying.set(false)} /></If>
       <If when={switching()}><SignInSheet account={store} title={t("account.switch")} description={t("account.switchAbout")} onClose={() => switching.set(false)} /></If>
     </View>
   );

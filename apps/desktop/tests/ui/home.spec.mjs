@@ -106,9 +106,8 @@ test("the row of Protection opens its page with those under it, and only its arr
   // From a page under it the row leads to its own.
   await place(page).press("Enter");
   await expect(place(page)).toHaveAttribute("aria-current", "page");
-  // The account menu leads to the same usage, and the last choice stays on the device.
-  await page.getByRole("button", { name: /^Account: / }).click();
-  await page.getByRole("menuitem", { name: /^Usage/ }).click();
+  // The last choice stays on the device.
+  await under("Usage").click();
   await expect(under("Usage")).toHaveAttribute("aria-current", "page");
   await button(page, "New chat").first().click();
   await reload(page);
@@ -392,15 +391,14 @@ test("a message turns the home into a chat, and New chat brings the home back", 
   await expect(box(page)).toBeFocused();
 });
 
-test("the account menu says what is left, in the app on the way to Usage", async ({ page }) => {
-  await open(page);
-  await page.getByRole("button", { name: /^Account: / }).click();
-  await page.getByRole("menuitem", { name: "Usage, 62% left" }).click();
-  await expect(page.getByRole("region", { name: "Usage" })).toContainText("Usage history");
-  await open(page, { app: "chat" });
-  await page.getByRole("button", { name: /^Account: / }).click();
-  await expect(page.getByRole("menuitem", { name: "Billing, 62% left" })).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: /^Usage/ })).toHaveCount(0);
+test("the account menu says what is left, on the way to the plan in the settings", async ({ page }) => {
+  for (const [app, settings] of [["home", page.getByRole("region", { name: "Settings" })], ["chat", page.getByRole("dialog", { name: "Settings" })]]) {
+    await open(page, { app });
+    await page.getByRole("button", { name: /^Account: / }).click();
+    await page.getByRole("menuitem", { name: "Plan and usage, 62% left" }).click();
+    await expect(page.getByRole("tab", { name: "Plan and usage" })).toHaveAttribute("aria-selected", "true");
+    await expect(settings.getByText("38% used", { exact: true })).toBeVisible();
+  }
 });
 
 test("a draft survives a look at Protection", async ({ page }) => {
@@ -485,15 +483,15 @@ test("the settings are one page in parts, open with the last one, and lists open
   const part = (name) => page.getByRole("tab", { name, exact: true });
   await openSettings();
   await expect(part("General")).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("tab")).toHaveText(["General", "Account", "Chat", "Data", "Connections", "Advanced"]);
+  await expect(page.getByRole("tab")).toHaveText(["General", "Account", "Plan and usage", "Chat", "Memory", "Privacy and security", "Connections", "Advanced"]);
   // Beside Chat, what a preview shows may be the user's own.
   const sample = page.getByRole("region", { name: "Settings" }).getByText("Sample data");
   await expect(sample).toBeVisible();
   await part("Chat").click();
   await expect(sample).toHaveCount(0);
   await page.getByRole("textbox", { name: "Custom instructions" }).fill("Be brief.");
-  await button(page, "Open: What is remembered").click();
-  await expect(page.getByRole("dialog", { name: "What is remembered" })).toBeVisible();
+  await button(page, "Import chats").click();
+  await expect(page.getByRole("dialog", { name: "Import chats" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Custom instructions" })).toHaveValue("Be brief.");

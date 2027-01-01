@@ -1,5 +1,5 @@
 // The signed-in account, as the chat needs it. The host app owns the sign-in.
-import { batch, cleanup, signal } from "nsh";
+import { batch, cleanup, platform, signal } from "nsh";
 import type { ServiceProvider } from "../../shared/contracts";
 import { NotKept } from "./engine/storage";
 import type { TextKey } from "./i18n";
@@ -33,14 +33,20 @@ export interface PayerPlace {
 
 /** What the provider says of it now. What it does not say is absent. */
 export interface PayerFacts {
-  plan?: { name?: string; usedPercent?: number; resetsAt?: Date; /** Goes on with the balance by itself, as the user chose at the provider. */ overflows?: boolean };
+  plan?: { name?: string; usedPercent?: number; resetsAt?: Date; /** Goes on with the balance by itself, as the user chose at the provider. */ overflows?: boolean; /** It covers no more requests. */ inactive?: boolean };
+  /** The provider says that the workspace has none. */
+  withoutPlan?: boolean;
   balance?: { amount: number; currency: string };
+  /** No billing destination, or the provider denied access. */
+  withoutBilling?: boolean;
+  billingSlug?: string;
+  reading?: boolean;
+  failed?: boolean;
 }
 
-export interface Payer extends PayerPlace, PayerFacts {
-  /** The provider has no billing page for it. */
-  withoutBilling?: boolean;
-}
+export type Payer = PayerPlace & PayerFacts;
+
+export const offersBilling = (payer: Payer) => platform.os !== "ios" && !payer.withoutBilling;
 
 export interface Account {
   /** Unique over both providers. Chats are kept per account. */
@@ -106,7 +112,7 @@ export interface AccountService {
         again with the next start while somebody is signed in. */
     end(tell: TellKeysLeft): Promise<void>;
     /** Asks the provider what is left. */
-    refresh(): Promise<Account | undefined>;
+    refresh(notice?: (account: Account | undefined) => void): Promise<Account | undefined>;
   };
   /** Forgets the sign-in here, then ends it at the providers. Where the page goes away meanwhile, the next start does it, and tells. */
   signOut(tell: TellKeysLeft): Promise<void>;
@@ -171,7 +177,7 @@ export function createAccountStore(service: AccountService, device: AccountDevic
   }));
   /** What an answer is about may have changed while it was on its way. */
   const update = (next: Account | undefined) => { if (next && next.id === account()?.id && !leaving()) account.set(next); };
-  const refresh = async () => update(await service.payers?.refresh().catch(() => undefined));
+  const refresh = async () => update(await service.payers?.refresh(update).catch(() => undefined));
 
   const tell: TellKeysLeft = (keys) => { if (keys.length) device.onKeysLeft?.(keys); };
   const endKeys = async () => { await service.payers?.end(tell).catch(console.error); };

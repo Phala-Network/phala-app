@@ -169,7 +169,7 @@ What the service does, stores and sees, and which claims hold, is in its
   list and the app says so. Deleting messages never deletes a chat: one with nothing left
   goes into the bin.
 - **A mistake can be repaired.** What is deleted, erased or replaced stays at the service for 7
-  days (SPEC, section 4), and Settings > Data > "Recently deleted" brings it back (`RemovedSheet.tsx`).
+  days (SPEC, section 4), and Settings > Privacy and security > "Recently deleted" brings it back (`RemovedSheet.tsx`).
   Texts say "deleted", how long it can be brought back, and how long backups have it, and
   never that something is gone at once.
 - **Few ways to delete.** `engine/trial.ts` has those that are not offered yet: by date, all chats,
@@ -207,7 +207,9 @@ What the service does, stores and sees, and which claims hold, is in its
   service has them (`HeadNote`, `SettingsNote` in `engine/stored.ts`). Only the fields
   that changed are sent, and of two changes the one that reaches the service last
   counts. A note that does not open is set aside, never replaced, and the settings say so. The id of a deleted memory stays for a year (`forgotten`), so that no other
-  device brings it back.
+  device brings it back. Unsaved edits in Memory stay in the open chat store when
+  Settings closes. App lock closes that store, so Memory warns about losing edits
+  when the lock is enabled.
 - **Ways to pay** ("Paid by", `account-store.ts`, `Payers.tsx`). Each has a key of its
   own; a switch counts from the next request, and the app never pays from the balance
   by itself. On the desktop the keys stay in Rust (`ext/chat-host/src/sign_in.rs`), and

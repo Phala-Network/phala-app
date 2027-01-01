@@ -33,26 +33,67 @@ for (const platform of ["ios", "android"] as const) {
 }
 
 for (const platform of ["ios", "android"] as const) {
+  test(platform + ": the last Memory editor and Save can scroll above the keyboard", async () => {
+    const height = 874, keyboard = 335;
+    const app = await open(ENTRY, { platform, width: 402, height });
+    await app.waitFor("id:composer", { timeout: 20_000 });
+    await app.keyboard.press("mod+,");
+    await app.press("role:button[Memory]");
+    for (let i = 1; i <= 9; i++) {
+      await app.type("label:Add to the list", "Memory " + i);
+      await app.press("role:button[Add]");
+    }
+    const editor = "label:Edit: Memory 1";
+    await app.scroll("label:Add to the list", height);
+    await app.press(editor);
+    await app.setKeyboardHeight(keyboard);
+    await app.type(editor, " updated");
+    await app.scroll("role:button[Save]", height);
+    for (const selector of ["role:button[Save]", editor]) {
+      const rect = app.layout(selector);
+      if (!rect || rect.clipped) throw new Error(selector + " is out of view");
+      expect(rect.y + rect.height).toBeLessThanOrEqual(height - keyboard);
+    }
+    await app.press("role:button[Save]");
+    await app.waitFor("text:Memory 1 updated");
+  }, 60_000);
+
   test(`${platform}: the settings are a page, with the way back to the chat`, async () => {
     const app = await start(platform);
     await app.type("id:composer", "half a thought");
     const open = async () => {
       // The menu they are in is the phone's own.
       await app.keyboard.press("mod+,");
-      await app.waitFor("text:Custom instructions");
+      await app.waitFor("role:button[General]");
+      for (const pane of ["Account", "Plan and usage", "Chat", "Memory", "Privacy and security"]) {
+        expect(app.shows(`role:button[${pane}]`)).toBe(true);
+      }
+      expect(app.shows("text:Custom instructions")).toBe(false);
     };
     await open();
     expect(app.shows("role:dialog")).toBe(false);
-    await app.type("label:Custom instructions", "Be brief.");
-    // A list opens over them, and closes to them.
-    await app.press("label:Open: What is remembered");
+    await app.press("role:button[Plan and usage]");
+    await app.waitFor("text:Allowance");
+    expect(app.shows("label:Open: Billing")).toBe(platform === "android");
+    // The payer sheet closes to the same pane. The next Back leads to the list.
+    await app.press("label:Change");
     await app.waitFor("role:dialog");
     await app.back();
-    await app.waitFor("text:Custom instructions");
+    await app.waitFor("text:Allowance");
+    await app.back();
+    await app.press("role:button[Privacy and security]");
+    await app.waitFor("text:Your data");
+    expect(app.shows("text:What is remembered")).toBe(false);
+    await app.back();
+    await app.press("role:button[Chat]");
+    await app.type("label:Custom instructions", "Be brief.");
+    await app.back();
+    await app.waitFor("role:button[General]");
     await app.back();
     expect(app.shows("text:Custom instructions")).toBe(false);
     expect(app.value("id:composer")).toBe("half a thought");
     await open();
+    await app.press("role:button[Chat]");
     expect(app.value("label:Custom instructions")).toBe("Be brief.");
   }, 60_000);
 }

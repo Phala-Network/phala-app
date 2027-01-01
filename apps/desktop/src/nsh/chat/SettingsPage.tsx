@@ -13,8 +13,8 @@ import { type Leaving, SignOutSheet } from "./sign-out";
 import type { ChatStore } from "./store";
 import type { VaultStore } from "./vault-store";
 
-/** The sheet of one part. */
-export function SettingsPartSheet(props: { part: SettingsPart | undefined; store: ChatStore; accounts: AccountStore; account: Account; vault?: VaultStore; /** A chat was chosen in a list. */ onChosen: () => void; /** The recovery code was put off. */ onLater?: () => void; onClose: () => void }) {
+/** The sheet of one part, or what is remembered, which opens from a reply. */
+export function SettingsPartSheet(props: { part: SettingsPart | "memory" | undefined; store: ChatStore; accounts: AccountStore; account: Account; vault?: VaultStore; /** A chat was chosen in a list. */ onChosen: () => void; /** The recovery code was put off. */ onLater?: () => void; onClose: () => void }) {
   const { store } = props;
   return <>
     <If when={props.part === "memory"}><MemorySheet store={store} onClose={props.onClose} /></If>

@@ -24,13 +24,23 @@ async function openSettings(app: App) {
   await app.waitFor(FIELD);
 }
 
-const others = ["label:Remember things across chats", "label:Open: What is remembered"];
+const others = ["label:Remember things across chats", "label:Add to the list"];
+/** Whether they can be changed: the instructions, and what is remembered in the part beside. */
+async function enabled(app: App) {
+  const instructions = app.enabled(FIELD);
+  await app.press("role:tab[Memory]");
+  await app.waitFor(others[0]!);
+  return [instructions, ...others.map((what) => app.enabled(what))];
+}
 
 test("the instructions that are stored are shown, and can be changed", async () => {
   const app = await open("./demo/Bare.tsx", { ...options, storage: await kept(encode({ instructions: "Be brief." })) });
   await app.waitFor("label:/^Account: /", { timeout: 20_000 });
   await openSettings(app);
-  expect([app.value(FIELD), ...[FIELD, ...others].map((what) => app.enabled(what))]).toEqual(["Be brief.", true, true, true]);
+  expect(app.value(FIELD)).toBe("Be brief.");
+  expect(await enabled(app)).toEqual([true, true, true]);
+  await app.press("role:tab[Chat]");
+  await app.waitFor(FIELD);
   await app.type(FIELD, " And kind.");
   await app.press("label:Close");
   await app.waitUntil(() => Object.values(app.storage()).some((value) => value.includes("Be brief. And kind.")));
@@ -44,7 +54,7 @@ for (const [state, told] of [["Chats loading", "Loading your settings…"], ["Ch
     await app.press(`text:${state}`);
     await openSettings(app);
     await app.waitFor(`text:${told}`);
-    expect([FIELD, ...others].map((what) => app.enabled(what))).toEqual([false, false, false]);
+    expect(await enabled(app)).toEqual([false, false, false]);
   }, 60_000);
 }
 
@@ -55,7 +65,7 @@ test("nothing can be written over settings of a newer version", async () => {
   await app.waitFor("label:/^Account: /", { timeout: 20_000 });
   await openSettings(app);
   await app.waitFor("text:/saved by another version of this app/");
-  expect([FIELD, ...others].map((what) => app.enabled(what))).toEqual([false, false, false]);
+  expect(await enabled(app)).toEqual([false, false, false]);
 }, 60_000);
 
 /** Chooses a file with a chat, instructions and a memory, and turns on all that can be. */
@@ -66,7 +76,7 @@ async function chooseFile(app: App) {
   await app.press("label:/^Account: /");
   await app.waitFor("text:Settings");
   await app.press("text:Settings");
-  await app.press("role:tab[Data]");
+  await app.press("role:tab[Chat]");
   await app.press("label:Import chats");
   await app.press("label:Choose file");
   await app.waitFor("text:Also in the file");

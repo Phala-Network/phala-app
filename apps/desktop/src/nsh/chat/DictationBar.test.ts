@@ -17,7 +17,7 @@ const inChat = (app: App, text: string) => app.waitFor(`id:transcript >> text:${
 test("what is sent while a reply is written waits in the queue", async () => {
   // Its menus are drawn by the app. The reply goes on with the test's clock, however slow the computer is.
   const app = await start("linux", { clock: {} });
-  await app.type(FIELD, "Heat pump or gas boiler for a small old house?");
+  await app.type(FIELD, "Which kind of database fits a growing online shop? Compare cost and speed.");
   await app.submit(FIELD);
   await record(app);
   await app.press("label:Send");
@@ -76,7 +76,8 @@ test("with a used-up plan nothing is sent, from the page or the small window", a
   // Its menus are drawn by the app.
   const app = await start("linux");
   await app.press("label:/^Account: /");
-  await app.press("text:Paid by");
+  await app.press("text:Plan and usage");
+  await app.press("label:Change");
   await app.press("label:/^Example studio · Pro plan/");
   await app.keyboard.press("escape");
   await app.waitFor("text:/^Your plan is used up/");

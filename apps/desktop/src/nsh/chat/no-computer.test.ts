@@ -10,8 +10,8 @@ for (const [demo, there] of [["Bare", true], ["NoComputer", false]] as const) {
     await app.press("label:/^Account: /");
     await app.waitFor("text:Settings");
     await app.press("text:Settings");
-    await app.press("role:tab[Data]");
-    await app.waitFor("label:Import chats");
+    await app.press("role:tab[Privacy and security]");
+    await app.waitFor("text:Your data");
     expect(app.count("text:Files on the computer")).toBe(there ? 1 : 0);
     expect(app.count("role:switch[Let Chat use the computer]")).toBe(there ? 1 : 0);
   }, 60_000);

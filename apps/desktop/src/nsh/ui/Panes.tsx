@@ -34,6 +34,29 @@ export function PaneBack(props: { label: string; onPress: () => void }): JSX.Ele
   return <View {...holds("back")}><IconButton ghost ref={(button) => { back = own = button; if (chosen) requestAnimationFrame(() => button.focus()); chosen = false; }} label={props.label} icon={icons.chevronLeft} onPress={props.onPress} /></View>;
 }
 
+/** The same list opens a pane in a narrow window or pushes a page on a phone. */
+export function PaneList<Name extends string>(props: {
+  label: string;
+  panes: readonly Pane<Name>[];
+  onChoose: (name: Name) => void;
+  onRow?: (name: Name, row: ViewRef) => void;
+}) {
+  return (
+    <View role="group" accessibilityLabel={props.label} class="px-2 py-2">
+      <Each of={props.panes} key={({ name }) => name}>
+        {(pane) => (
+          <PressTarget ref={(row) => props.onRow?.(pane().name, row)} accessibilityLabel={pane().title()} onPress={() => props.onChoose(pane().name)}
+            class={`min-h-(--height-row) flex-row items-center gap-3 rounded-(--radius-item) px-3 ${LIT}`}>
+            <Icon source={pane().icon} muted />
+            <Text class="min-w-0 flex-1 text-sm font-medium text-foreground">{pane().title()}</Text>
+            <Icon source={icons.chevronRight} muted />
+          </PressTarget>
+        )}
+      </Each>
+    </View>
+  );
+}
+
 export function Panes<Name extends string>(props: {
   /** Names the column, and the list. */
   label: string;
@@ -92,17 +115,9 @@ export function Panes<Name extends string>(props: {
       </If>
       <If when={shown()} else={
         <Scroll class="min-h-0 flex-1" keyboardShouldPersistTaps="handled">
-          <View role="group" accessibilityLabel={props.label} {...holds("names")} class="px-2 py-2">
-            <Each of={props.panes} key={({ name }) => name}>
-              {(pane) => (
-                <PressTarget ref={(row) => { named(pane().name)(row); if (last === pane().name) requestAnimationFrame(() => row.focus()); }} accessibilityLabel={pane().title()} onPress={() => { chosen = true; props.onChange(pane().name); }}
-                  class={`min-h-(--height-row) flex-row items-center gap-3 rounded-(--radius-item) px-3 ${LIT}`}>
-                  <Icon source={pane().icon} muted />
-                  <Text class="min-w-0 flex-1 text-sm font-medium text-foreground">{pane().title()}</Text>
-                  <Icon source={icons.chevronRight} muted />
-                </PressTarget>
-              )}
-            </Each>
+          <View {...holds("names")}>
+            <PaneList label={props.label} panes={props.panes} onChoose={(name) => { chosen = true; props.onChange(name); }}
+              onRow={(name, row) => { named(name)(row); if (last === name) requestAnimationFrame(() => row.focus()); }} />
           </View>
         </Scroll>
       }>

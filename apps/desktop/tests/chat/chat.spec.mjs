@@ -91,7 +91,7 @@ async function alone(task) {
 async function openCodeSheet(page, user) {
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
-  await page.getByRole("tab", { name: "Account", exact: true }).click();
+  await page.getByRole("tab", { name: "Privacy and security", exact: true }).click();
   await page.getByRole("button", { name: "Save your recovery code" }).click();
 }
 
@@ -837,7 +837,7 @@ test("the settings go on after a new recovery code, with another account and aft
   await setUp(page, first);
   await settings(first, "Chat");
   await instructions.fill("Of the first account");
-  await page.getByRole("tab", { name: "Account", exact: true }).click();
+  await page.getByRole("tab", { name: "Privacy and security", exact: true }).click();
   await page.getByRole("button", { name: "Replace", exact: true }).click();
   await page.getByRole("button", { name: "Make a new code" }).click();
   await recoveryCode(page);
@@ -879,7 +879,7 @@ test("a new recovery code takes the place of the old one", async ({ page, browse
   await expect(before.getByText("You said: Before")).toBeVisible();
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
-  await page.getByRole("tab", { name: "Account", exact: true }).click();
+  await page.getByRole("tab", { name: "Privacy and security", exact: true }).click();
   await page.getByRole("button", { name: "Replace", exact: true }).click();
   await page.getByRole("button", { name: "Make a new code" }).click();
   const code = await recoveryCode(page);
@@ -1013,7 +1013,7 @@ test("imported chats are saved, each once, and open on another device", async ({
   }));
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
-  await page.getByRole("tab", { name: "Data", exact: true }).click();
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
   await page.getByRole("button", { name: "Import chats" }).click();
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Choose file" }).click();
@@ -1089,7 +1089,7 @@ test("a device that still has the chats open gives the way back in when the pass
 
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
-  await page.getByRole("tab", { name: "Account", exact: true }).click();
+  await page.getByRole("tab", { name: "Privacy and security", exact: true }).click();
   await page.getByRole("button", { name: "Replace", exact: true }).click();
   await page.getByRole("button", { name: "Make a new code" }).click();
   const code = await recoveryCode(page);
@@ -1132,7 +1132,7 @@ test("who lost the only passkey makes a new code on a device that is still open"
   await declinePasskey(page);
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
-  await page.getByRole("tab", { name: "Account", exact: true }).click();
+  await page.getByRole("tab", { name: "Privacy and security", exact: true }).click();
   await expect(page.getByRole("group", { name: "Settings" }).getByText(/^Saved · made on /)).toBeVisible();
   await expect(page.getByText("Not saved yet")).toHaveCount(0);
 
@@ -1268,10 +1268,10 @@ async function rename(page, from, to) {
   await expect(chatRow(page, to)).toBeVisible();
 }
 /** Opens the settings where the chats are. */
-async function openData(page, user) {
+async function openData(page, user, part = "Chat") {
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
-  await page.getByRole("tab", { name: "Data", exact: true }).click();
+  await page.getByRole("tab", { name: part, exact: true }).click();
   return page.getByRole("dialog", { name: "Settings" });
 }
 /** What this device still has of a chat. */
@@ -1401,7 +1401,7 @@ test("a deleted chat goes from every device, and comes back on another one from 
   await expect(chatRow(other, "Tides")).toHaveCount(0, { timeout: 60_000 });
   await expect.poll(() => keptOf(page, chat)).toEqual([]);
 
-  const data = await openData(other, user);
+  const data = await openData(other, user, "Privacy and security");
   // Neither of these is offered yet.
   for (const text of ["Delete all chats", "Delete old chats"]) await expect(data.getByText(text)).toHaveCount(0);
   await data.getByRole("button", { name: "Open: Recently deleted" }).click();
@@ -1938,7 +1938,7 @@ test("a device whose chats were deleted on another one keeps nothing of them", a
 
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
-  await page.getByRole("tab", { name: "Data", exact: true }).click();
+  await page.getByRole("tab", { name: "Privacy and security", exact: true }).click();
   await page.getByRole("button", { name: /^Delete everything: Chats since/ }).click();
   await page.getByRole("button", { name: "Delete everything", exact: true }).click();
   for (const each of [page, other]) await expect(withCode(each)).toBeVisible();
@@ -1952,7 +1952,9 @@ const accountMenu = (page, user) => page.getByRole("button", { name: `Account: $
 /** Opens the list. The row tells what pays now. */
 async function paidBy(page, user, workspace) {
   await accountMenu(page, user);
-  await page.getByRole("menuitem", { name: `Paid by, ${workspace}` }).click();
+  await page.getByRole("menuitem", { name: /^Plan and usage/ }).click();
+  await expect(page.getByRole("dialog", { name: "Settings" }).getByText(workspace, { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Change", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Paid by" })).toBeVisible();
 }
 const closeSheet = (page) => page.keyboard.press("Escape");
@@ -2009,7 +2011,7 @@ test("neither the account key nor the recovery code ever leaves a device", async
   // Here a new code, with a new key behind it, and signed out and in again by passkey.
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
-  await page.getByRole("tab", { name: "Account", exact: true }).click();
+  await page.getByRole("tab", { name: "Privacy and security", exact: true }).click();
   await page.getByRole("button", { name: "Replace", exact: true }).click();
   await page.getByRole("button", { name: "Make a new code" }).click();
   expect(await recoveryCode(page)).not.toBe(code);
@@ -2057,7 +2059,7 @@ async function addBalance(page, user) {
   await expect(encrypted(page)).toBeVisible();
 }
 
-/** Two clicks from the account's menu. */
+/** Three clicks from the account's menu. */
 async function switchToPlan(page, user) {
   await paidBy(page, user, "Default");
   await expect(page.getByRole("radio", { name: "Default · Balance, $12.40" })).toBeChecked();
@@ -2066,7 +2068,7 @@ async function switchToPlan(page, user) {
   await closeSheet(page);
 }
 
-test("RedPill: switching what pays takes two clicks and counts from the next message", async ({ page }) => {
+test("RedPill: switching what pays takes three clicks and counts from the next message", async ({ page }) => {
   const user = newUser("team");
   await withPlan(page, user);
   await addBalance(page, user);
@@ -2422,7 +2424,7 @@ test("whoever has the link reads the copy without an account, until it is turned
   // Another of the owner's devices, which was open before the link was made, has it too, and ends it.
   await other.getByRole("button", { name: `Account: ${user}` }).click();
   await other.getByRole("menuitem", { name: "Settings" }).click();
-  await other.getByRole("tab", { name: "Data", exact: true }).click();
+  await other.getByRole("tab", { name: "Privacy and security", exact: true }).click();
   await other.getByRole("button", { name: "Open: Shared links" }).click();
   await expect(other.getByRole("button", { name: "Copy the link to A title from the model" })).toBeVisible();
   await other.getByRole("button", { name: "Turn off: A title from the model" }).click();

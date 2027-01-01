@@ -5,6 +5,7 @@
 mod common;
 mod compaction;
 mod computer;
+mod database;
 mod deletion;
 mod limits;
 mod program;

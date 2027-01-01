@@ -10,8 +10,8 @@ use std::process::ExitCode;
 
 use axum::http::HeaderValue;
 use chat_service::{
-    ComputerConfig, Config, GatewayRelease, ISSUERS, PROVIDER_ADDRESS, QuoteCheck, ReleaseList,
-    ReleaseSource, SearchConfig, SourceProvenance, Timing,
+    ComputerConfig, Config, DatabaseMachines, GatewayRelease, ISSUERS, PROVIDER_ADDRESS,
+    QuoteCheck, ReleaseList, ReleaseSource, SearchConfig, SourceProvenance, Timing,
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -41,6 +41,9 @@ struct Settings {
     origins: Vec<String>,
     /// The web origin of the page that reads shared chats. Without it nobody shares.
     share_page: Option<String>,
+    /// Our own machines with the database. Without them `DATABASE_URL` says where it is, and
+    /// its certificate has to be a public one.
+    database: Option<DatabaseMachines>,
     /// A throwaway machine: its database may be beside it, without TLS and a
     /// verified certificate, and it may name gateway releases itself.
     #[serde(default)]
@@ -105,7 +108,10 @@ async fn serve() -> Result<(), Failure> {
     let mut database: PgConnectOptions = database
         .parse()
         .map_err(|_| "DATABASE_URL is not a database's address")?;
-    if !settings.test_machine {
+    let two_machines = settings.database.is_some();
+    if let Some(machines) = settings.database {
+        database = chat_service::through(machines, database).await?;
+    } else if !settings.test_machine {
         database = database.ssl_mode(PgSslMode::VerifyFull);
     }
     let releases = match settings.gateway_releases {
@@ -142,6 +148,7 @@ async fn serve() -> Result<(), Failure> {
     };
     let origins = settings.origins.iter();
     let config = Config {
+        two_machines,
         instance: settings.instance,
         instances: settings.instances,
         guest: settings.guest,

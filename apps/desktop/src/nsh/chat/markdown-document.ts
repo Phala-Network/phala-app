@@ -1,6 +1,5 @@
 // How a text in Markdown becomes what is shown, searched, copied and read aloud.
 import { type TextViewBlock, type TextViewDocument, type TextViewInline, TextView } from "nsh/base";
-import { citeSources, displayMath } from "./engine/markdown";
 import type { Source } from "./engine/types";
 
 /** What a part takes to draw, against a word in bold. Most of these have a view of their own. */
@@ -43,13 +42,14 @@ export const isHeavy = (markdown: string) => load(markdown).left <= 0;
 
 /** `isHeavy` for a reply that is being written, with what its next line could make of the text before. It asks again only when so much has come that the answer could be another. */
 export function heavyWhileWritten(): (markdown: string) => boolean {
-  let asked = 0;
+  let asked = "";
   let room = 0;
   let heavy = false;
   return (markdown) => {
-    if (markdown.length < asked || (!heavy && markdown.length >= asked + room)) {
+    // Another text is asked about anew, whatever its length.
+    if (!markdown.startsWith(asked) || (!heavy && markdown.length >= asked.length + room)) {
       room = roomAfter(markdown);
-      asked = markdown.length;
+      asked = markdown;
       heavy = room <= 0;
     }
     return heavy;
@@ -154,9 +154,92 @@ export const asDocument = (text: string): TextViewDocument => ({ blocks: [{
   type: "paragraph", content: text.split("\n").flatMap((line, index) => [...(index ? [{ type: "break" as const }] : []), { type: "text" as const, text: line }]),
 }] });
 
-/** The Markdown as NSH reads it, with a link for each `[n]` that names a source. */
-export const viewMarkdown = (text: string, sources: readonly Source[] = []) => citeSources(displayMath(text), sources);
+/**
+ * For each formula in `$$…$$` that is alone on a line, whether it is so each time the text has it. Models often write
+ * a display formula like this, which NSH sets small, as one inside a sentence, and does not tell from it.
+ */
+function aloneOnLine(text: string): Map<string, boolean[]> {
+  const times = new Map<string, boolean[]>();
+  if (!text.includes("$$")) return times;
+  const lines = text.split("\n").map((line) => ({ parts: line.split(/\$+|\\[()]/).slice(1, -1).map((part) => part.trim()), alone: /^\$\$[^$]+\$\$$/.test(line.trim()) }));
+  for (const { parts, alone } of lines) if (alone) times.set(parts.join(""), []);
+  for (const { parts, alone } of lines) for (const part of parts) times.get(part)?.push(alone);
+  return times;
+}
+
+/** A passage without the room at its ends, where there were line breaks. */
+const trimmed = (content: TextViewInline[]): TextViewInline[] => content.flatMap((part, index): TextViewInline[] => {
+  if (part.type !== "text") return [part];
+  const end = index === content.length - 1 ? part.text.trimEnd() : part.text;
+  const text = index ? end : end.trimStart();
+  return text ? [{ ...part, text }] : [];
+});
+
+/**
+ * The Markdown as NSH reads it, with a link for each `[n]` that names a source, and with formulas that are alone on
+ * their line on their own. Both are put into what was read and never into the text, so code stays as it was written.
+ */
+export function readReply(text: string, sources: readonly Source[] = [], options?: { streaming: boolean }): TextViewDocument {
+  const links = new Map(sources.filter(({ url }) => /^https?:/i.test(url)).map((source) => [source.n, source]));
+  const alone = aloneOnLine(text);
+  // At the end of a text that is still written NSH leaves out the marks of what could become a link.
+  const document = TextView.parse(options?.streaming && text.endsWith("]") ? `${text}\n` : text, options);
+  if (!links.size && !alone.size) return document;
+  const large = new Set<TextViewInline>();
+  const citedText = (words: string): TextViewInline[] => {
+    const parts: TextViewInline[] = [];
+    let from = 0;
+    for (const { 0: mark, 1: n, index } of words.matchAll(/\[(\d{1,3})\]/g)) {
+      const source = links.get(Number(n));
+      if (!source) continue;
+      if (index > from) parts.push({ type: "text", text: words.slice(from, index) });
+      // The view shows the title over the address while the pointer rests on the number.
+      const title = source.title.trim().replace(/\s+/g, " ");
+      parts.push({ type: "link", url: source.url, ...(title && { title }), content: [{ type: "text", text: mark }] });
+      from = index + mark.length;
+    }
+    if (from < words.length) parts.push({ type: "text", text: words.slice(from) });
+    return parts;
+  };
+  const cited = (content: TextViewInline[]): TextViewInline[] => content.flatMap((part): TextViewInline[] => {
+    if (part.type === "text") return citedText(part.text);
+    if (part.type === "math" && alone.get(part.tex.trim())?.shift()) large.add(part);
+    return [part.type !== "link" && "content" in part && part.content ? { ...part, content: cited(part.content) } : part];
+  });
+  const arranged = (blocks: TextViewBlock[]): TextViewBlock[] => blocks.flatMap((block): TextViewBlock[] => {
+    switch (block.type) {
+      case "paragraph": {
+        const content = cited(block.content);
+        const parts: TextViewBlock[] = [];
+        let from = 0;
+        const passage = (to: number) => {
+          const inline = trimmed(content.slice(from, to));
+          if (inline.length) parts.push({ ...block, content: inline });
+        };
+        content.forEach((part, index) => {
+          if (part.type !== "math" || !large.has(part)) return;
+          passage(index);
+          parts.push({ type: "math", tex: part.tex.trim() });
+          from = index + 1;
+        });
+        if (!from) return [{ ...block, content }];
+        passage(content.length);
+        return parts;
+      }
+      case "heading": return [{ ...block, content: cited(block.content) }];
+      case "blockquote": return [{ ...block, children: arranged(block.children) }];
+      case "list": return [{ ...block, items: block.items.map((item) => ({ ...item, children: arranged(item.children) })) }];
+      case "table": {
+        const row = (cells: typeof block.head) => cells.map((cell) => ({ ...cell, content: cited(cell.content) }));
+        return [{ ...block, head: row(block.head), ...(block.rows && { rows: block.rows.map(row) }) }];
+      }
+      case "details": return [{ ...block, summary: cited(block.summary), children: arranged(block.children) }];
+      default: return [block];
+    }
+  });
+  return { ...document, blocks: arranged(document.blocks), ...(document.footnotes && { footnotes: document.footnotes.map((note) => ({ ...note, children: arranged(note.children) })) }) };
+}
 
 /** What a reply shows. */
 export const readMarkdown = (text: string, sources?: readonly Source[]): TextViewDocument =>
-  isHeavy(text) ? asDocument(text) : TextView.parse(viewMarkdown(text, sources));
+  isHeavy(text) ? asDocument(text) : readReply(text, sources);

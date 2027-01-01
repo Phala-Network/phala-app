@@ -4,12 +4,12 @@ import { storeStart } from "../engine/fake-service";
 import { isMemoryAsk } from "../engine/memory";
 import { isNextAsk } from "../next-questions";
 import { applyEvent } from "../engine/reply";
-import { utf8 } from "../service/bytes";
 import { type ChatStorage, type KeyValues, memoryValues, RevisionConflict } from "../engine/storage";
 import { decode, decodeMessage, encode, encodeMessage, type StoredComputer } from "../engine/stored";
 import { attachmentsOf, textOf } from "../engine/tree";
 import { type AssistantMessage, type ChannelCheckId, ChatError, type ChatModel, type ChatTransport, type MessagePart, type ReplyEvent, type RunEvent, type Source, type Turn, type Usage } from "../engine/types";
 import type { DemoState } from "./mock";
+import { demoFiles } from "./files";
 import { computerSample, sampleFor, searchSample } from "./samples";
 import { t } from "../i18n";
 
@@ -89,9 +89,9 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
   const write = (record: Parameters<ChatStorage["write"]>[0]) =>
     chats.write(record).catch((error) => { if (!(error instanceof RevisionConflict)) throw error; });
 
-  /** The file that the run gives, and what is saved of the computer. A real service does it once the reply is written. */
+  /** The files that the run gives, and what is saved of the computer. A real service does it once the reply is written. */
   const saveComputer = async (computer: string, { id, store }: Turn, savedAt: number) => {
-    await chats.writeFile?.(store!.chat, given(id), utf8("total\n3560.75\n"));
+    for (const [name, make] of Object.entries(demoFiles)) await chats.writeFile?.(store!.chat, given(id, name), make());
     const record = await chats.record(computer, computer);
     if (record) await write({ ...record, revision: record.revision + 1, data: encode({ ...decode<StoredComputer>(record.data), uploads: [], files: { size: 48_200, savedAt } }) });
   };
@@ -180,7 +180,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
   };
 }
 
-const given = (run: string) => `file-${run}`;
+const given = (run: string, name: string) => `file-${run}-${name}`;
 
 function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
   if (!turn.store && isMemoryAsk(turn.instructions)) {
@@ -234,7 +234,7 @@ function timeline({ id, startedAt, pace, title, search, computer, reasoning, tex
     add({ type: "tool", call_id: String(events.length), name, input, usage: { inputTokens: 300, outputTokens: 40 } }, 10);
     add({ type: "receipt", receipt: { valid: verified } }, 5);
     for (const text of printed) add({ type: "tool_output", text }, 15);
-    add({ type: "tool_result", error, ...output, ...(output?.file && { file: { ...output.file, blob: given(id) } }) }, 15);
+    add({ type: "tool_result", error, ...output, ...(output?.file && { file: { ...output.file, blob: given(id, output.file.name) } }) }, 15);
   }
   for (const piece of chunks(text)) add({ type: "text", text: piece }, 1);
   add({ type: "finish", truncated }, 0);

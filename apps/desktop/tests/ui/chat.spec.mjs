@@ -1,4 +1,5 @@
 import { resolve, sep } from "node:path";
+import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { fakeVoices, LOCAL, REMOTE } from "./voices.mjs";
@@ -30,9 +31,12 @@ const route = async (page) => {
 
 test.beforeEach(({ page }) => route(page));
 
+/** How long the first start may take. Every test starts anew, which takes a busy computer several seconds. */
+const START = { timeout: 15_000 };
+
 async function open(page) {
   await page.goto("https://chat.test/");
-  await expect(page.getByRole("button", { name: "Encrypted. About this conversation's encryption" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Encrypted. About this conversation's encryption" })).toBeVisible(START);
   // The chats come from the storage a moment later.
   await expect(page.locator('.nsh-empty[aria-label="Chats"]')).toHaveCount(0);
 }
@@ -77,7 +81,7 @@ test("tabs opened at the same moment on a first visit all show the sample chats"
   await Promise.all(tabs.map(route));
   await Promise.all(tabs.map((tab) => tab.goto("https://chat.test/")));
   for (const tab of tabs) {
-    await expect(tab.getByRole("button", { name: "Tip calculator", exact: true })).toBeVisible();
+    await expect(tab.getByRole("button", { name: "Tip calculator", exact: true })).toBeVisible(START);
     await expect(tab.getByText("Your saved chats could not be read.")).toHaveCount(0);
   }
 });
@@ -224,6 +228,29 @@ test("a screen reader finds the question as a heading, and hears the formulas in
   await page.keyboard.press("Control+c");
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("The quadratic formula solves $ax^2 + bx + c = 0$:");
 });
+
+for (const reducedMotion of ["no-preference", "reduce"]) {
+  test(`new words come in ${reducedMotion === "reduce" ? "at once" : "softly"}, and what is finished stays as it is, with motion: ${reducedMotion}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await open(page);
+    await ask(page);
+    const first = page.getByTestId("transcript").getByLabel("The quadratic formula solves", { exact: false }).first();
+    await first.waitFor();
+    await first.evaluate((element) => {
+      const seen = window.seen = { element, thin: 0 };
+      const look = () => {
+        seen.thin += [...document.querySelectorAll('[data-testid="transcript"] .nsh-run')].filter((run) => /^rgba\(/.test(getComputedStyle(run).color)).length;
+        seen.frame = requestAnimationFrame(look);
+      };
+      look();
+    });
+    await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible();
+    expect(await page.evaluate(() => window.seen.thin > 0)).toBe(reducedMotion !== "reduce");
+    // The last words are there wholly soon after the end.
+    await expect.poll(() => page.evaluate(() => { const { thin } = window.seen; window.seen.thin = 0; return thin; })).toBe(0);
+    expect(await first.evaluate((element) => element === window.seen.element && element.isConnected)).toBe(true);
+  });
+}
 
 test("a notice stays while the keyboard or the pointer is on it", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -609,6 +636,10 @@ test("the search keeps its place while a reply is written, and typing starts at 
   await open(page);
   await page.getByRole("button", { name: "The quadratic formula", exact: true }).click({ force: true });
   await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeFocused();
+  // The sample reply follows the clock, so it is written as far as the test lets it.
+  let now = await page.evaluate(() => Date.now());
+  const write = (time) => page.clock.setFixedTime(now += time);
+  await write(0);
   await page.keyboard.press("Alt+r");
   const stop = page.getByRole("button", { name: "Stop the reply", includeHidden: true });
   await expect(stop).toHaveCount(1);
@@ -619,16 +650,21 @@ test("the search keeps its place while a reply is written, and typing starts at 
   const place = () => list.evaluate((element) => element.scrollTop);
   await expect.poll(place).toBeGreaterThan(100);
   const before = await place();
-  await page.waitForTimeout(1000);
-  expect(await place()).toBe(before);
+  for (let step = 0; step < 10; step++) {
+    await write(100);
+    await page.waitForTimeout(100);
+    expect(await place()).toBe(before);
+  }
   await expect(stop).toHaveCount(1);
   await page.mouse.move(1, 1);
   await page.keyboard.type("heat pump");
   await expect(list.getByRole("option")).toHaveCount(2);
+  await write(60_000);
+  await expect(stop).toHaveCount(0);
   await page.waitForTimeout(500);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Heat pump or gas boiler", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Heat pump or gas boiler");
 });
 
 test("the parts of the settings are beside the open one, and on a phone a list that opens one at a time", async ({ page }) => {
@@ -1001,6 +1037,21 @@ test("whoever has not moved in the search is on the chat with the word in its ti
   await expect(page.locator(":focus")).toHaveAttribute("aria-activedescendant", titled);
 });
 
+test("the first chat found is marked, whichever rows were drawn before", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await open(page);
+  await page.getByRole("button", { name: "The quadratic formula", exact: true }).click({ force: true });
+  await page.keyboard.press("Control+k");
+  const found = page.getByRole("dialog").getByRole("option");
+  await expect(found.first()).toBeVisible();
+  await page.keyboard.type("hea");
+  const first = found.filter({ hasText: /^Heat pump or gas boiler/ });
+  await expect(first).toBeVisible();
+  // The highlight went to another row a frame or two later.
+  await page.waitForTimeout(500);
+  await expect(page.locator(":focus")).toHaveAttribute("aria-activedescendant", await first.getAttribute("id"));
+});
+
 test("in a window without room for the bar, a check that failed is named before what else keeps a chat from going on", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
@@ -1356,7 +1407,7 @@ test("a picture and a file open as a whole, in the box and above the sent messag
   const text = "<img src=\"https://example.com/a.png\" onerror=\"document.title='ran'\">\n  **two** [link](https://example.com)";
   await add("Add images", { name: "Photo.png", mimeType: "image/png", buffer: await page.screenshot() });
   await add("Add files", { name: "page.html", mimeType: "text/html", buffer: Buffer.from(text) });
-  const look = async () => {
+  const look = async (sent) => {
     await page.getByRole("button", { name: "Open Photo.png" }).click();
     const picture = page.getByRole("dialog", { name: "Photo.png" });
     // Whole: the page's own picture, higher than wide, in the room that the sheet has.
@@ -1365,6 +1416,11 @@ test("a picture and a file open as a whole, in the box and above the sent messag
     await expect(picture).toHaveCount(0);
     await page.getByRole("button", { name: "Open page.html" }).click({ force: true });
     const file = page.getByRole("dialog", { name: "page.html" });
+    // A sent page shows in the closed frame first.
+    if (sent) {
+      await expect(file.frameLocator("iframe").frameLocator("iframe").getByText("**two** [link]")).toBeVisible();
+      await file.getByRole("radio", { name: "Source" }).click();
+    }
     for (const line of text.split("\n")) await expect(file.getByText(line)).toBeVisible();
     await expect(file.getByRole("link")).toHaveCount(0);
     await expect(file.getByRole("img")).toHaveCount(0);
@@ -1374,7 +1430,7 @@ test("a picture and a file open as a whole, in the box and above the sent messag
   await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.getByRole("button", { name: "Regenerate" })).toBeVisible({ timeout: 20_000 });
-  await look();
+  await look(true);
   expect(elsewhere).toEqual([]);
   expect(await page.title()).not.toBe("ran");
 });
@@ -1813,8 +1869,8 @@ test("what is remembered is a list: entries are added, changed, deleted and brou
   await field.fill("Has a  dog.");
   await field.press("Enter");
   await expect(field).toHaveValue("");
-  // The reply adds its own meanwhile.
-  await expect.poll(entries, { timeout: 30_000 }).toEqual(["Lives in Lisbon.", "Has a dog."]);
+  // The reply adds its own meanwhile, before or after this one.
+  await expect.poll(async () => (await entries()).sort(), { timeout: 20_000 }).toEqual(["Has a dog.", "Lives in Lisbon."]);
   await field.fill("Has a dog.");
   await expect(sheet.getByRole("alert")).toHaveText("This is already in the list.");
   await expect(sheet.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
@@ -1999,9 +2055,9 @@ test.describe("before the chats", () => {
     await expect(page.getByRole("heading", { name: "Unlock with a passkey next time" })).toBeFocused();
   });
 
-  test("the recovery code is offered in a line after the first answer, which leaves the focus alone and stays until it is answered", async ({ page }) => {
-    const code = page.getByText("SAMP1-ECODE-N0TRE-A1234-56789A");
-    const begin = async () => {
+  test.describe("the recovery code is offered in a line after the first answer", () => {
+    const CODE = "SAMP1-ECODE-N0TRE-A1234-56789A";
+    const begin = async (page) => {
       await show(page, "First sign-in");
       await button(page, "Continue with Face ID, fingerprint or passkey").click();
       const message = page.getByRole("textbox", { name: "Message", exact: true });
@@ -2014,38 +2070,165 @@ test.describe("before the chats", () => {
       await expect(page.getByRole("dialog")).toHaveCount(0);
       return message;
     };
-    let message = await begin();
-    await button(page, "New chat").first().click();
-    await expect(button(page, "Later")).toBeVisible();
-    // Closing the sheet is no answer, and "Later" in it is one, as in the line.
-    const sheet = page.getByRole("dialog");
-    await button(page, "Show recovery code").click();
-    await sheet.getByRole("button", { name: "Close", exact: true }).click();
-    await expect(sheet).toHaveCount(0);
-    await button(page, "Show recovery code").click();
-    await sheet.getByRole("button", { name: "Later", exact: true }).click();
-    await expect(sheet).toHaveCount(0);
-    await expect(button(page, "Later")).toHaveCount(0);
 
-    await page.evaluate(() => localStorage.clear());
-    await begin();
-    await button(page, "Later").click();
-    await expect(button(page, "Later")).toHaveCount(0);
-    await expect(message).toBeFocused();
+    test("and stays in a new chat until it is answered, which closing its sheet is not", async ({ page }) => {
+      await begin(page);
+      await button(page, "New chat").first().click();
+      await expect(button(page, "Later")).toBeVisible();
+      const sheet = page.getByRole("dialog");
+      await button(page, "Show recovery code").click();
+      await sheet.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(sheet).toHaveCount(0);
+      await button(page, "Show recovery code").click();
+      await sheet.getByRole("button", { name: "Later", exact: true }).click();
+      await expect(sheet).toHaveCount(0);
+      await expect(button(page, "Later")).toHaveCount(0);
+    });
 
-    await page.evaluate(() => localStorage.clear());
-    message = await begin();
-    await button(page, "Show recovery code").click();
-    await expect(sheet.getByText("SAMP1-ECODE-N0TRE-A1234-56789A")).toBeVisible();
-    await expect(sheet.locator(":focus")).toHaveCount(1);
-    await expect(button(page, "Continue")).toHaveCount(0);
-    await expect(button(page, "I wrote it down")).toBeVisible();
-    await button(page, "Copy").click();
-    await button(page, "Continue").click();
-    await expect(code).toHaveCount(0);
-    await expect(button(page, "Later")).toHaveCount(0);
-    await expect(message).toHaveValue("And");
+    test("and put off there, it leaves the focus in the message", async ({ page }) => {
+      const message = await begin(page);
+      await button(page, "Later").click();
+      await expect(button(page, "Later")).toHaveCount(0);
+      await expect(message).toBeFocused();
+    });
+
+    test("and is gone once it is written down, with the message as it was", async ({ page }) => {
+      const message = await begin(page);
+      const sheet = page.getByRole("dialog");
+      await button(page, "Show recovery code").click();
+      await expect(sheet.getByText(CODE)).toBeVisible();
+      await expect(sheet.locator(":focus")).toHaveCount(1);
+      await expect(button(page, "Continue")).toHaveCount(0);
+      await expect(button(page, "I wrote it down")).toBeVisible();
+      await button(page, "Copy").click();
+      await button(page, "Continue").click();
+      await expect(page.getByText(CODE)).toHaveCount(0);
+      await expect(button(page, "Later")).toHaveCount(0);
+      await expect(message).toHaveValue("And");
+    });
   });
+});
+
+/** A chat in which the sample computer gave three files. */
+async function givenFiles(page) {
+  await open(page);
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByText("Use a computer", { exact: true }).click();
+  await page.getByRole("button", { name: "Turn on", exact: true }).click();
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await message.fill("Make a report");
+  await message.press("Enter");
+  await expect(page.getByText("The numbers and the files are made up.")).toBeVisible({ timeout: 20_000 });
+  return page.getByRole("group", { name: "Files of this reply" });
+}
+
+test("the files of a reply stand together below it, and open beside the chat", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const files = await givenFiles(page);
+  const cards = files.getByRole("button", { name: /^Open / });
+  await expect(cards).toHaveCount(3);
+  const boxes = await Promise.all([0, 1, 2].map((place) => cards.nth(place).boundingBox()));
+  expect(new Set(boxes.map(({ width }) => Math.round(width))).size).toBe(1);
+  expect(boxes[0].y).toBeGreaterThan((await page.getByText("The numbers and the files are made up.").boundingBox()).y);
+  // Nothing opens by itself.
+  await expect(page.getByRole("region", { name: /^Preview: / })).toHaveCount(0);
+
+  await files.getByRole("button", { name: "Open sales.csv" }).click({ force: true });
+  const table = page.getByRole("region", { name: "Preview: sales.csv" });
+  await expect(table.getByText("Short month, one holiday")).toBeVisible();
+  await expect(table.getByText("160 B")).toBeVisible();
+  await expect(table.getByRole("table", { name: "sales.csv" }).getByRole("row").nth(2).getByRole("cell")).toHaveText(["February", "33", "950.50", "Short month, one holiday"]);
+  const results = await new AxeBuilder({ page }).include('[aria-label="Preview: sales.csv"]').analyze();
+  expect(results.violations.flatMap(({ id, nodes }) => nodes.filter(({ html }) => !KNOWN.some(([rule, what]) => rule === id && what.test(html))).map(({ html }) => `${id} ${html}`))).toEqual([]);
+  await table.getByRole("radio", { name: "Source" }).click({ force: true });
+  await expect(table.getByText('"Short month, one holiday"')).toBeVisible();
+  const download = async (button) => {
+    const saved = page.waitForEvent("download");
+    await button.click();
+    return { name: (await saved).suggestedFilename(), content: await readFile(await (await saved).path()) };
+  };
+  // From the panel and from the card it is the same file, byte for byte.
+  const first = await download(table.getByRole("button", { name: "Save the file" }));
+  expect(first.name).toBe("sales.csv");
+  expect(first.content.toString()).toBe('month,orders,amount,note\nJanuary,41,1200.00,\nFebruary,33,950.50,"Short month, one holiday"\nMarch,48,1410.25,\nApril,45,1322.00,\nMay,52,1580.75,\nJune,39,1104.40,\n');
+  const second = await download(files.getByRole("button", { name: "Save sales.csv" }));
+  expect(second.content.equals(first.content)).toBe(true);
+  // The card itself saves without opening.
+  const other = page.waitForEvent("download");
+  await files.getByRole("button", { name: "Save make_report.py" }).click();
+  expect((await other).suggestedFilename()).toBe("make_report.py");
+  await expect(table).toBeVisible();
+
+  await files.getByRole("button", { name: "Open make_report.py" }).click({ force: true });
+  const code = page.getByRole("region", { name: "Preview: make_report.py" });
+  await expect(code.getByText("def main() -> None:")).toBeVisible();
+  await code.getByRole("button", { name: "Close the preview" }).click();
+  await expect(code).toHaveCount(0);
+});
+
+test("the pages of a PDF show on the whole screen of a phone, and one that cannot be drawn says so", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  // The worker itself has tests of its own in tests/preview: this one draws the first page and refuses the second.
+  await page.route(/pdf-thread/, (route) => route.fulfill({ contentType: "text/javascript", body: `
+    onmessage = async ({ data }) => {
+      if (!data.page) return postMessage({ of: 300, sizes: [1, 1] });
+      if (data.page === 2) return postMessage({ page: 2 });
+      const canvas = new OffscreenCanvas(data.width, data.width);
+      canvas.getContext("2d").fillRect(0, 0, 50, 50);
+      postMessage({ page: 1, text: "First words", picture: new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer()) });
+    };` }));
+  const files = await givenFiles(page);
+  await files.getByRole("button", { name: /^Open sales-report/ }).click({ force: true });
+  const sheet = page.getByRole("dialog", { name: "Preview: sales-report-january-to-june-2026.pdf" });
+  expect((await sheet.boundingBox()).width).toBe(390);
+  const first = sheet.getByRole("img", { name: "Page 1 of 300. First words" });
+  await expect(first).toBeVisible();
+  await expect(sheet.getByText("Only the first 2 of 300 pages are shown.")).toBeVisible();
+  const before = (await first.boundingBox()).width;
+  await sheet.getByRole("button", { name: "Larger" }).click();
+  await expect.poll(async () => (await first.boundingBox()).width).toBeCloseTo(before * 1.5, -1);
+  await sheet.getByRole("button", { name: "Smaller" }).click();
+  await sheet.getByText("Page 2 cannot be shown.").scrollIntoViewIfNeeded();
+  await expect(sheet.getByText("Page 2 cannot be shown.")).toBeInViewport();
+});
+
+test("closing a PDF that is still being opened leaves nothing running", async ({ page }) => {
+  await page.route(/pdf-thread/, (route) => route.fulfill({ contentType: "text/javascript", body: "onmessage = () => {};" }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const files = await givenFiles(page);
+  const readers = () => page.workers().filter((worker) => /pdf-thread/.test(worker.url())).length;
+  await files.getByRole("button", { name: /^Open sales-report/ }).click({ force: true });
+  await expect.poll(readers).toBe(1);
+  await page.getByRole("button", { name: "Close the preview" }).click();
+  await expect.poll(readers, { timeout: 1000 }).toBe(0);
+});
+
+test("a screen reader gets the rows of a long table in order, all of a page, and its columns by their titles", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Add files" }).click();
+  const rows = Array.from({ length: 450 }, (_, row) => Array.from({ length: 30 }, (_, column) => `${row}-${column}`).join(","));
+  await (await chooser).setFiles({ name: "long.csv", mimeType: "text/csv", buffer: Buffer.from(rows.join("\n")) });
+  await expect(page.getByRole("button", { name: "Remove long.csv" })).toBeVisible();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: "Open long.csv" }).last().click({ force: true });
+  const table = page.getByRole("table", { name: "long.csv" });
+  const firstCells = () => table.getByRole("row").evaluateAll((all) => all.map((row) => row.querySelector("[role=cell], [role=columnheader]").textContent));
+  const numbers = (from, to, column) => [`0-${column}`, ...Array.from({ length: to - from + 1 }, (_, at) => `${from + at}-${column}`)];
+  await expect.poll(firstCells).toEqual(numbers(1, 50, 0));
+  // To the end of what shows, and back: the order stays.
+  await table.getByText("50-0", { exact: true }).scrollIntoViewIfNeeded();
+  expect(await firstCells()).toEqual(numbers(1, 50, 0));
+  const turn = (name) => page.getByRole("button", { name, exact: true });
+  for (let at = 0; at < 8; at++) await turn("Later rows").click();
+  await expect(page.getByText("Rows 401–449 of 449")).toBeVisible();
+  await expect.poll(firstCells).toEqual(numbers(401, 449, 0));
+  await expect(turn("Later rows")).toBeDisabled();
+  await turn("Columns to the right").click();
+  await expect.poll(firstCells).toEqual(numbers(401, 449, 24));
+  await expect(table.getByRole("row").first().getByRole("columnheader")).toHaveCount(6);
 });
 
 test("under a new reply up to three questions can be asked next, until one is pressed or the chat is left", async ({ page }) => {

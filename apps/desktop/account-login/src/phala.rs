@@ -154,7 +154,9 @@ pub(super) async fn approved_key(
                     Ok(Ok((status, _, Ok(bytes)))) if status.is_success() => {
                         (status, decode(status, &bytes)?, Duration::ZERO)
                     }
-                    Ok(Ok((status, _, body))) if status.is_client_error() => {
+                    Ok(Ok((status, _, body)))
+                        if status.is_client_error() && status != StatusCode::TOO_MANY_REQUESTS =>
+                    {
                         (status, refusal(body), Duration::ZERO)
                     }
                     // Nobody knows now whether there is a key.

@@ -2,7 +2,7 @@ import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
 import { fakeService, proof } from "./fake-service";
 import { groupConversations, searchConversations, toJson, toMarkdown } from "./history";
-import { displayMath, openFormula, openTable } from "./markdown";
+import { liveText } from "./live-text";
 import { cutTitle } from "./reply";
 import { sseData } from "./sse";
 import { type ChatStorage, type KeyValues, memoryStorage, memoryValues, plainStorage } from "./storage";
@@ -770,13 +770,6 @@ function chat(id: string, title: string, updatedAt: number, texts: string[] = []
   };
 }
 
-test("a formula alone on its line becomes a display formula, but not in code or in a sentence", () => {
-  expect(displayMath("So:\n$$x^2$$\nand $$y$$ here")).toBe("So:\n$$\nx^2\n$$\nand $$y$$ here");
-  expect(displayMath("1. a\n   $$x$$")).toBe("1. a\n   $$\n   x\n   $$");
-  const code = "```tex\n$$x$$\n```\n$$\ny\n$$";
-  expect(displayMath(code)).toBe(code);
-});
-
 test("messages that follow themselves do not hang the page", () => {
   const { messages, ...rest } = chat("a", "Loop", 1, ["one", "two"]);
   const damaged = { ...rest, messages: [...messages, { ...messages[0]!, parentId: "a1" }] };
@@ -869,7 +862,7 @@ const OPEN_FORMULAS: Record<string, string> = {
   "Over: $3 \\cdot 2\nNext": "Over: $3 \\cdot 2\nNext",
 };
 for (const [written, shown] of Object.entries(OPEN_FORMULAS)) {
-  test(`while written, ${JSON.stringify(written)} shows no open formula`, () => { expect(openFormula(written)).toBe(shown); });
+  test(`while written, ${JSON.stringify(written)} shows no open formula`, () => { expect(liveText(written).shown).toBe(shown); });
 }
 
 const OPEN_TABLES: Record<string, string> = {
@@ -878,14 +871,15 @@ const OPEN_TABLES: Record<string, string> = {
   "Costs:\n| Kind | Cost |\n| --- |": "Costs:",
   "| Kind | Cost |\n| --- | -": "| Kind | Cost |\n| --- | -",
   "| a \\| b | c |\n|:-:|-": "| a \\| b | c |\n|:-:|-",
-  "| Kind | Cost |\n| --- | --- |\n| On": "| Kind | Cost |\n| --- | --- |\n| On",
+  "| Kind | Cost |\n| --- | --- |\n| On": "| Kind | Cost |\n| --- | --- |\n|",
+  "| Kind | Cost |\n| --- | --- |\n| One \\| two | T": "| Kind | Cost |\n| --- | --- |\n| One \\| two |",
   "| Kind | Cost |\n| --- | --- |\n|": "| Kind | Cost |\n| --- | --- |\n|",
   "|x| is the size of x.\nThen": "|x| is the size of x.\nThen",
   "```\n| not a table": "```\n| not a table",
   "| One line |\nof text": "| One line |\nof text",
 };
 for (const [written, shown] of Object.entries(OPEN_TABLES)) {
-  test(`while written, ${JSON.stringify(written)} shows no marks of a table`, () => { expect(openTable(written)).toBe(shown); });
+  test(`while written, ${JSON.stringify(written)} shows no marks of a table`, () => { expect(liveText(written).shown).toBe(shown); });
 }
 
 test("a long title ends after a whole word, where there are words", () => {

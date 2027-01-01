@@ -233,7 +233,6 @@ pub struct PendingLogin {
     deadline: Instant,
     saved: bool,
     making: Making,
-    waiting: Option<Waiting>,
     /// The API of the Phala that the sign-in is at.
     pub phala: String,
 }
@@ -251,7 +250,6 @@ impl PendingLogin {
             deadline: Instant::now() + LOGIN_TIMEOUT,
             saved: false,
             making: Making::default(),
-            waiting: None,
             phala: phala_at().0.into(),
         }
     }
@@ -375,13 +373,6 @@ impl PendingLogin {
         self.saved = true;
     }
 
-    /// What [`unused_key`](Self::unused_key) needs to be asked again by an app that starts anew,
-    /// where it can find anything.
-    pub fn waiting(&self) -> Option<&Waiting> {
-        let waiting = self.waiting.as_ref();
-        waiting.filter(|waiting| !self.saved && waiting.profile.provider == ServiceProvider::Phala)
-    }
-
     /// Gives the sign-in up, and tells the key that Phala made for it. RedPill makes one only
     /// for `credential`. Fails when Phala can have made one that does not come.
     pub async fn unused_key(mut self) -> Result<Option<(ServiceProvider, String)>, Error> {
@@ -465,7 +456,8 @@ async fn end_at(
 ) -> Result<(), Error> {
     let status = |request: reqwest::RequestBuilder| async {
         let sent = request.send().await.ok().map(|answer| answer.status());
-        let status = sent.filter(|status| !status.is_server_error());
+        let status = sent
+            .filter(|status| !status.is_server_error() && *status != StatusCode::TOO_MANY_REQUESTS);
         status.ok_or("The provider could not be asked to end the key.")
     };
     let revoked = status(revoke).await?;
@@ -633,7 +625,6 @@ impl Waiting {
     pub fn follow(self, app: &'static str, again: bool) -> Result<PendingLogin, Error> {
         let left = self.expires.duration_since(SystemTime::now());
         let left = left.map_err(|_| Error::Account(Reason::Expired))?;
-        let waiting = Some(self.clone());
         let client = client()?;
         let making = Making {
             again,
@@ -667,7 +658,6 @@ impl Waiting {
         };
         Ok(PendingLogin {
             making,
-            waiting,
             ..PendingLogin::new(self.presentation, self.profile, worker)
         })
     }

@@ -1,14 +1,14 @@
 // The user's computer: turning it on for a chat, what a reply shows of each step there, and its files.
 import { signal, Storage, Text, View } from "nsh";
 import { inLanguage } from "../../shared/lib/intl";
-import { Button, Icon, icons, LIT, PressTarget } from "../ui";
+import { Button, Icon, icons, PressTarget, Unfold, WorkingMark } from "../ui";
 import { choose, confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
 import { formatBytes } from "./attachments";
-import { uploadNames } from "./engine/asking";
 import type { AssistantMessage, GivenFile, ToolPart } from "./engine/types";
 import { sentences, t, type TextKey } from "./i18n";
-import { savedName } from "./save-file";
+import { savedAs } from "./preview/FileCards";
+import { saveItem } from "./preview/save";
 import { SettingRow } from "./SettingRow";
 import type { ChatStore } from "./store";
 
@@ -57,28 +57,28 @@ function noteOf({ error, output, shortened }: ToolPart): string {
 }
 
 /** One step of a reply. Models and programs wrote what is in it, so it is shown as text and nothing else. */
-export function ComputerStep(props: { part: ToolPart; active: boolean; open: boolean; onToggle: () => void; onSave?: (file: GivenFile) => Promise<void> }) {
+export function ComputerStep(props: { part: ToolPart; active: boolean; open: boolean; onToggle: () => void }) {
   const label = () => labelOf(props.part, props.active);
   const input = () => (words(props.part.input.command) || words(props.part.input.content)).trimEnd();
   const written = () => props.part.output?.text?.replace(/\n$/, "") ?? "";
   const note = () => noteOf(props.part);
   const opens = () => Boolean(input() || written() || note());
-  const file = () => props.part.output?.file;
   return (
-    <If when={!file()} else={<FileCard file={file()!} onSave={props.onSave} />}>
+    // A file that it gave is among those below the reply.
+    <If when={!props.part.output?.file}>
       <View class="gap-2">
         <PressTarget disabled={!opens()} accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
           class="min-h-8 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control)">
-          <Icon source={icons.monitor} size={14} muted />
+          <If when={props.active && props.part.state === "input-available"} else={<Icon source={icons.monitor} size={14} muted />}><WorkingMark working /></If>
           <Text class="line-clamp-2 min-w-0 shrink text-sm leading-5 text-muted-foreground">{label()}</Text>
           <If when={opens()}><Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted /></If>
         </PressTarget>
         <If when={props.open && opens()}>
-          <View class="gap-3 border-l-2 border-border pl-3">
+          <Unfold class="gap-3 border-l-2 border-border pl-3">
             <If when={input()}><Passage title={t(props.part.name === "run_command" ? "computer.command" : "computer.content")} text={input()} /></If>
             <If when={written()}><Passage title={t("computer.output")} text={written()} /></If>
             <If when={note()}><Text class="text-xs leading-4 text-muted-foreground">{note()}</Text></If>
-          </View>
+          </Unfold>
         </If>
       </View>
     </If>
@@ -94,39 +94,9 @@ function Passage(props: { title: string; text: string }) {
   );
 }
 
-/** A file that the model gave, to be saved. */
-function FileCard(props: { file: GivenFile; onSave?: (file: GivenFile) => Promise<void> }) {
-  const saving = signal(false);
-  const can = () => Boolean(props.file.blob && props.onSave);
-  const size = () => formatBytes(props.file.size);
-  // As it is saved: a name can hold characters that make it read as another type of file.
-  const name = () => uploadNames([props.file.name])[0]!;
-  const save = async () => {
-    saving.set(true);
-    await props.onSave!(props.file);
-    saving.set(false);
-  };
-  return (
-    <PressTarget disabled={!can() || saving()} accessibilityLabel={can() ? t("computer.save", { name: `${name()} ${size()}` }) : `${name()} ${t("computer.elsewhere")}`} onPress={() => void save()}
-      class={`min-h-16 max-w-60 flex-row items-center gap-2.5 self-start rounded-(--radius-chip) border border-border bg-card pl-3 pr-4 ${LIT}`}>
-      <Icon source={icons.fileText} size={20} muted />
-      <View class="min-w-0 shrink gap-0.5 py-1.5">
-        <Text class="truncate text-sm font-medium text-foreground">{name()}</Text>
-        <Text class="text-xs text-muted-foreground">{can() ? size() : t("computer.elsewhere")}</Text>
-      </View>
-      <If when={can()}><Icon source={icons.download} size={14} muted /></If>
-    </PressTarget>
-  );
-}
-
 /** Saves a file that a model gave in the open chat where the user chooses. */
-export async function saveGiven(store: ChatStore, { blob, name }: GivenFile) {
-  try {
-    const content = await store.engine.givenFile(blob!);
-    await store.saveFile?.(savedName(uploadNames([name])[0]!), content);
-  } catch {
-    notify(t("computer.saveFailed"), "danger");
-  }
+export async function saveGiven(store: ChatStore, file: GivenFile) {
+  if (store.saveFile) await saveItem({ name: savedAs(file), load: () => store.engine.givenFile(file.blob!) }, store.saveFile);
 }
 
 /** Whether the service saves the files after this reply: it had the computer to the end. */

@@ -881,6 +881,7 @@ async fn a_last_look_that_does_not_settle_it_is_told() {
     };
     for (answer, is_lost) in [
         (&["503"], true),
+        (&["429"], true),
         (&["broken"], true),
         (&["slow_down"], true),
         (&["temporarily_unavailable"], true),

@@ -212,6 +212,17 @@ What the service does, stores and sees, and which claims hold, is in its
   (Chromium 152 on a computer): a policy alone stops neither WebRTC nor name lookups, so
   do not offer scripts anywhere else. After a change to the script in `frame.html` run
   `node src/nsh/chat/preview/hash.mjs --write`.
+- **Files beside the chat** (`preview/file.ts`, `FileView.tsx`). A file that a model gave, or that
+  was attached, is as hostile as its page. It is judged by its bytes, every kind has a limit, and
+  what can be framed goes into the same closed frame. In a browser pdf.js draws the pages of a PDF
+  as pictures, in the worker that also reads its text (`documents/pdf-thread.js`); it gets the file
+  and no address, runs nothing of it, and is ended when a page takes 20 seconds. The installed
+  apps show a PDF's text alone. Of Word, PowerPoint and Excel files the text or the values show,
+  and the view says so. Never show them as if that were their look. `tests/preview/pdf.spec.mjs`
+  has the hostile PDFs. Where pdf.js leaves a part of a page out it only warns in the console;
+  `pdf-warnings.js` stands before its worker and passes that on, so that the page says it. The
+  reader of Excel files (`documents/office.ts`) is the same for the model and for the eye: a cell
+  keeps its column or names it, and a formula without a saved result says so.
 - **Colors of code** come from NSH, and in a browser from a worker with the same parser
   (`chat-colors`). A new version of NSH needs `chat-colors` and `code-language.ts` to
   follow; `chat-web/build.mjs` stops until they do.

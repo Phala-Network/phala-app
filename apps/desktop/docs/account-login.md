@@ -70,9 +70,10 @@ was made for it, in the background; replacing the key of a profile or
 removing one only discards the local credential, and such a key must be managed in
 the Phala dashboard. The keys of the chat are ended too, and tried again after a
 failure. The background service ends the key of a cancelled sign-in itself, whether the app
-that cancelled it is still there or not. `local-state.json` keeps the sign-in until that is
-settled, so that the next start goes on after an end of the service, and a key that Phala could
-not be asked to end goes into the retry queue below. The app tells the user to look for an unused
+that cancelled it is still there or not. It writes the key to `local-state.json` before it asks
+Phala to end it, and tries again with pauses that grow up to an hour, also after a restart. A key
+that Phala makes while the service itself ends, before it arrived, is not ended: it stays unused
+in the Phala console. The app tells the user to look for an unused
 key where Phala did not end it, or where nobody knows whether one was made: no clear answer came
 after a lost one or after `temporarily_unavailable`. The runtime ends a key with `POST /oauth/revoke` and then checks that
 `/private_ai/self` refuses it, because an older server gives the same answer
@@ -82,7 +83,7 @@ RedPill device profiles derive an installation UUID from the local installation
 (the owner-only `installation-id` file, written once and atomically) and
 profile IDs. RedPill owns its managed credential lifecycle, including activation,
 revocation and expiry of abandoned pending credentials. The retry queue below
-is for RedPill, and for the keys of cancelled sign-ins at Phala.
+applies to RedPill only.
 
 Save validates the configuration and credential format. It writes the new key
 to `credentials.toml`, then the profile to `config.toml`

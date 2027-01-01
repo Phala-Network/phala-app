@@ -4,7 +4,7 @@ import { hasMenu } from "../ui/Layer";
 import { noticeAbove, noticeField, Notifications } from "../ui/Notifications";
 import { AccountMenu, SignInSheet } from "./Account";
 import { announceReply } from "./announce-reply";
-import { type Account, type AccountStore, payerOf } from "./account-store";
+import { type Account, type AccountStore, offersBilling, payerOf } from "./account-store";
 import { isUsedUp, usedUpText, useBalanceText } from "./account-usage";
 import { ChatLayout, createChatNavigation } from "./ChatLayout";
 import { balanceBeside } from "./payer-choice";
@@ -247,7 +247,7 @@ export function ChatPage(props: {
   );
   if (around) cleanup(around.opened({ settings: settingsPage, provider: props.account.provider }));
   const settingsPaged = () => settings() && isMobileApp && !wide();
-  effect(() => navigation.showSettings(settingsPaged()));
+  effect(() => navigation.showSettings(settingsPaged(), place.pane));
   /** The sign-in has expired: everything here stays for the next one. */
   const signingIn = signal(false);
   if (props.vault) tellDeletionStopped(props.vault);
@@ -389,7 +389,7 @@ export function ChatPage(props: {
                 focusMessage();
               },
               remove: (message) => void deleteMessage(store, message).then((deleted) => { if (deleted) { endEditing(); backToMessage(); } }),
-              openBilling: payerOf(props.account).withoutBilling ? undefined : () => void props.accounts.openBilling(),
+              openBilling: offersBilling(payerOf(props.account)) ? () => void props.accounts.openBilling() : undefined,
               signIn: () => signingIn.set(true),
             }} />
             </If>
@@ -410,7 +410,7 @@ export function ChatPage(props: {
   return (
     <View class="flex-1">
       <WithPreview item={preview()} messages={store.messages()} readers={{ drawPdf: store.drawPdf, readPdf: store.readPdf }} saveFile={store.saveFile} onItem={opened.set} onClose={() => { opened.set(undefined); backToMessage(); }}>
-        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} trouble={store.history().unsaved ? t("list.unsaved") : undefined} onCreate={create} onSkip={focusMessage} list={list} settings={() => settingsPage(place.pane)} onSettingsClose={closeSettings} chat={chat} heading={heading} trailing={trailing} />
+        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} trouble={store.history().unsaved ? t("list.unsaved") : undefined} onCreate={create} onSkip={focusMessage} list={list} settings={settingsPage} onPane={(pane) => { place.pane = pane; }} onSettingsClose={closeSettings} chat={chat} heading={heading} trailing={trailing} />
       </WithPreview>
       <If when={signingIn()}>
         <SignInSheet account={props.accounts} title={t("account.again")} description={t("account.againAbout")} onClose={() => { signingIn.set(false); void store.connect(); }} />

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "nsh/test";
+import { isUsedUp, payerState, whatIsLeft } from "./account-usage";
 import type { ChatStorage } from "./engine/storage";
 import type { KeyLeft, TellKeysLeft } from "./account-store";
 import { type SignInConfig, webSignIn } from "./sign-in-web";
@@ -121,16 +122,84 @@ test("what the provider does not say is left out", async () => {
   expect(account?.payers[0]?.withoutPlan).toBeUndefined();
 });
 
-test("that there is no plan is known only where RedPill says so", async () => {
-  const said = async (by: "phala" | "redpill", data: object) => {
-    saved = JSON.stringify({ kept: { person: { ...person, provider: by }, held: [held("1")], paying: "1" }, dropped: [] });
+test("denied billing stays hidden, while unknown permission keeps the provider link", async () => {
+  const service = start();
+  await service.restore();
+  const read = async (response: Response) => {
+    provider = async () => response.clone();
+    return (await service.payers?.refresh())?.payers[0];
+  };
+  expect((await read(Response.json({ balance_usd: 3 })))?.withoutBilling).toBeUndefined();
+  expect(await read(Response.json({ balance_usd: 3, can_top_up: false }))).toMatchObject({ withoutBilling: true, balance: { amount: 3 } });
+  expect((await read(new Response(null, { status: 403 })))?.withoutBilling).toBe(true);
+  expect((await read(new Response(null, { status: 503 })))?.failed).toBe(true);
+  expect((await read(Response.json({ can_top_up: true })))?.withoutBilling).toBeUndefined();
+});
+
+test("a missing or invalid percentage says nothing about plan ownership", async () => {
+  saved = JSON.stringify({ kept: { person, held: [held("1"), { ...held("2"), funding: "subscription" }], paying: "2" }, dropped: [] });
+  const service = start();
+  await service.restore();
+  const read = async (data: object) => {
     provider = async () => Response.json(data);
+    const account = await service.payers?.refresh();
+    if (!account?.payers[1]) throw new Error("Missing plan payer");
+    expect(account.payers.map(({ withoutPlan }) => withoutPlan)).toEqual([undefined, undefined]);
+    return account.payers[1];
+  };
+  for (const used_percent of [null, -1, 101, 9.5, "25"]) {
+    expect((await read({ used_percent })).plan?.usedPercent).toBeUndefined();
+  }
+  for (const used_percent of [0, 100]) expect((await read({ used_percent })).plan?.usedPercent).toBe(used_percent);
+  const resets_at = "2027-01-04T00:00:00Z";
+  expect((await read({ resets_at })).plan?.resetsAt?.toISOString()).toBe("2027-01-04T00:00:00.000Z");
+});
+
+test("an inactive subscription has no figures in the menu or used-up prompt", async () => {
+  saved = JSON.stringify({ kept: { person, held: [{ ...held("1"), funding: "subscription" }], paying: "1" }, dropped: [] });
+  provider = async () => Response.json({ subscription_inactive: true, used_percent: 100, resets_at: "2027-01-04T00:00:00Z", overflow_to_credits: true });
+  const service = start();
+  await service.restore();
+  const inactive = (await service.payers?.refresh())?.payers[0];
+  if (!inactive) throw new Error("Missing payer");
+  expect([inactive.plan?.inactive, inactive.plan?.overflows, whatIsLeft(inactive), payerState(inactive), isUsedUp(inactive)])
+    .toEqual([true, undefined, undefined, "", false]);
+});
+
+test("a slow alternate payer does not delay the selected one or overwrite a newer read", async () => {
+  const service = start();
+  await service.restore();
+  let finish: (response: Response) => void = () => {};
+  const slow = new Promise<Response>((resolve) => { finish = resolve; });
+  provider = async (init) => new Headers(init?.headers).get("authorization") === "Bearer sk-1" ? Response.json({ balance_usd: 4 }) : slow;
+  let ready = () => {};
+  const first = new Promise<void>((resolve) => { ready = resolve; });
+  const old = service.payers?.refresh((account) => {
+    if (account?.payers[0]?.balance?.amount === 4 && account.payers[1]?.reading) ready();
+  });
+  await first;
+  provider = async () => Response.json({ balance_usd: 8 });
+  await service.payers?.refresh();
+  finish(new Response(null, { status: 503 }));
+  expect((await old)?.payers.map((payer) => payer.balance?.amount)).toEqual([8, 8]);
+});
+
+test("a read in flight cannot follow another member or a replacement key into the same workspace", async () => {
+  for (const replacement of [{ user: "redpill-2", key: "new" }, { user: person.id, key: "replacement" }]) {
+    saved = JSON.stringify({ kept: { person, held: [held("1")], paying: "1" }, dropped: [] });
     const service = start();
     await service.restore();
-    return (await service.payers!.refresh())?.payers[0]?.withoutPlan;
-  };
-  expect([await said("redpill", { used_percent: null }), await said("redpill", { used_percent: 4 }), await said("redpill", { used_percent: null, subscription_inactive: true }), await said("phala", { used_percent: null })])
-    .toEqual([true, undefined, undefined, undefined]);
+    let finish = () => {};
+    provider = () => new Promise((resolve) => { finish = () => resolve(Response.json({ balance_usd: 999 })); });
+    const old = service.payers?.refresh();
+    saved = JSON.stringify({ kept: { person: { ...person, id: replacement.user }, held: [{ ...held("1"), key: replacement.key }], paying: "1" }, dropped: [] });
+    const changed = new Promise<void>((resolve) => { service.onChange?.(() => resolve()); });
+    await start().payers?.use("1");
+    await changed;
+    finish();
+    expect((await old)?.payers[0]?.balance).toBeUndefined();
+    expect((await service.payers?.use("1"))?.payers[0]?.balance).toBeUndefined();
+  }
 });
 
 test("the Balance of a Phala account has no amount, as Phala says only a part of it", async () => {

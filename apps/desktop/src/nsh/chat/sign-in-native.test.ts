@@ -1,4 +1,5 @@
 import { expect, test } from "nsh/test";
+import type { AccountBalance } from "../../shared/contracts";
 import { ServiceError } from "../../shared/lib/error-message";
 import { type Account, createAccountStore, PAGE_GONE } from "./account-store";
 import type { SealedValues } from "./device-native";
@@ -232,4 +233,52 @@ test("a sign-in whose page went away waits, and the next page goes on with it", 
   while (store.account()?.paying !== "1/credits") await new Promise((resolve) => setTimeout(resolve, 100));
   expect(ways(store.account())).toEqual(["1/subscription", "1/credits"]);
   expect([store.waiting(), state.cancelled]).toEqual([undefined, 0]);
+});
+
+const balance: AccountBalance = {
+  balanceUsd: "12.40", canTopUp: false, organizationId: "1", grantedUsd: null,
+  scope: { organization: "Alex", workspace: "Default", workspaceId: 1 },
+  usedPercent: null, resetsAt: null, planName: null, funding: "subscription", overflowToCredits: null,
+};
+
+test("a stored billing address gives no permission and a null percentage says nothing about plan ownership", async () => {
+  let result: AccountBalance | null = balance;
+  const opened: string[] = [];
+  const service = device({ balance: async () => result, openTopUp: async (provider) => void opened.push(provider) }).start();
+  await service.signIn("redpill", signal, async () => "1/subscription");
+  const read = async () => (await service.payers?.refresh())?.payers[0];
+  const payer = await read();
+  expect(payer?.withoutPlan).toBeUndefined();
+  expect(payer?.withoutBilling).toBe(true);
+  await service.openBilling();
+  result = null;
+  expect((await read())?.withoutBilling).toBe(true);
+  await service.openBilling();
+  expect(opened).toEqual([]);
+  result = { ...balance, canTopUp: true };
+  expect((await read())?.withoutBilling).toBeUndefined();
+  await service.openBilling();
+  expect(opened).toEqual(["redpill"]);
+});
+
+test("native balance reads that finish late cannot overwrite a newer result or another member", async () => {
+  let finish = () => {};
+  const slow = () => new Promise<AccountBalance>((resolve) => { finish = () => resolve(balance); });
+  let read = slow;
+  const { state, start } = device({ balance: () => read() });
+  const service = start();
+  const signIn = () => service.signIn("redpill", signal, async () => "1/subscription");
+  await signIn();
+  const old = service.payers?.refresh();
+  read = async () => ({ ...balance, balanceUsd: "25" });
+  await service.payers?.refresh();
+  finish();
+  expect((await old)?.payers[0]?.balance?.amount).toBe(25);
+  read = slow;
+  const previous = service.payers?.refresh();
+  state.user = "2";
+  await signIn();
+  finish();
+  expect((await previous)?.payers[0]?.balance).toBeUndefined();
+  expect((await service.payers?.use("1/subscription"))?.payers[0]?.balance).toBeUndefined();
 });

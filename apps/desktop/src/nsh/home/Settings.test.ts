@@ -4,13 +4,13 @@ import { LOADING_STATE, type AppState } from "../../shared/contracts";
 const state: AppState = { ...LOADING_STATE, backendConnected: true, protection: { phase: "notProtected", title: "Not protected", tone: "neutral", action: { operation: "start", label: "Start Protection", enabled: true } } };
 
 /** The desktop app with Chat, over a background service that knows only what the settings ask. */
-async function start(platform: "macos" | "windows") {
+async function start(platform: "macos" | "windows", storage?: Record<string, string>) {
   let launch = { openAtLogin: true, backgroundAtLogin: true, connectOnLaunch: true };
   const answers: Record<string, (params: never) => unknown> = {
     get_state: () => state, tray_available: () => true, get_appearance: () => "system", get_launch_preferences: () => launch, list_agents: () => [],
     set_launch_preference: ({ name, enabled }: { name: string; enabled: boolean }) => (launch = { ...launch, [name]: enabled }), get_app_version: () => "1.0.0",
   };
-  const app = await open("../AppWithChat.tsx", { platform, width: 1052, height: 844, modules: {
+  const app = await open("../AppWithChat.tsx", { platform, storage, width: 1052, height: 844, modules: {
     "pap-host": {
       "PapHost.call": async (method: string, params: string) => { return JSON.stringify({ result: answers[method]?.(JSON.parse(params) as never) ?? null }); },
       "PapHost.drainEvents": async () => "[]",
@@ -309,6 +309,13 @@ test("an editor in the settings keeps no page and no editor of the main window w
   await app.waitUntil(() => !app.shows("text:Recent usage"));
   expect(app.value("label:Port")).toBe("4999");
 }, 90_000);
+
+test("a saved Data pane opens Privacy and security", async () => {
+  const app = await start("windows", { "settings-pane": "data" });
+  await app.keyboard.press("mod+,");
+  await app.waitFor("text:Your data");
+  expect(app.shows("text:Protect on launch")).toBe(false);
+}, 60_000);
 
 test("on Windows they are a page of the only window", async () => {
   const app = await start("windows");

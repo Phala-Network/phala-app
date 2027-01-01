@@ -26,12 +26,12 @@ test("signs in with the browser flow, sends, switches what pays, the account and
   await app.press("role:button[Add another…]");
   // The list closes with it, and the menu's foot tells what pays.
   await app.waitFor("text:· Studio", long);
-  await app.press("label:/^Account: /");
-  await app.press("text:Plan and usage");
   await app.press("label:Change");
   await app.waitFor("label:Studio · Balance", long);
   await app.press("label:Test · Balance");
   await app.press("label:Close");
+  await app.press("text:A title from the model");
+  await app.waitFor("id:composer", long);
   await app.type("id:composer", "Paid by the first");
   await app.press("role:button[Send]");
   await app.waitFor("text:You said: Paid by the first", long);

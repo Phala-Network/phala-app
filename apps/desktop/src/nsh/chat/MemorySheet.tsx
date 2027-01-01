@@ -1,5 +1,5 @@
 // What is remembered across chats, where the user reads and changes it.
-import { effect, type InputRef, platform, signal, Text, untracked, View } from "nsh";
+import { effect, type InputRef, platform, Text, untracked, View } from "nsh";
 import { Button, createRows, Field, Icon, IconButton, icons, LIT_QUIET, Muted, PressTarget, Sheet } from "../ui";
 import { labels } from "../ui/labels";
 import { notify } from "../ui/Notifications";
@@ -19,9 +19,7 @@ export function MemoryList(props: { store: ChatStore; /** How to keep what is wr
   const { store } = props;
   const memories = () => store.settings().memories ?? [];
   const change = (next: readonly Memory[]) => store.engine.setMemory({ memories: [...next] });
-  const added = signal("");
-  const editing = signal<string | undefined>(undefined);
-  const edited = signal("");
+  const { added, editing, edited } = store.memoryDraft;
   /** Its button gets the focus once it is there again. */
   let changed: string | undefined;
   let field: InputRef | undefined;
@@ -70,11 +68,12 @@ export function MemoryList(props: { store: ChatStore; /** How to keep what is wr
       notify(t("memory.gone", { text: inOneLine(edited()) }), "neutral");
     });
   });
-  props.finish?.(() => {
+  const finish = () => {
     const memory = memories().find(({ id }) => id === editing());
     if (memory) save(memory);
     add();
-  });
+  };
+  props.finish?.(finish);
   return (
     <View class="gap-4">
       <Muted text={t("memory.listAbout")} />
@@ -86,6 +85,9 @@ export function MemoryList(props: { store: ChatStore; /** How to keep what is wr
           </View>
           <Button size="md" label={t("common.add")} disabled={unknown() || !inOneLine(added()) || isFull() || isKnown(inOneLine(added()))} onPress={add} />
         </View>
+        <If when={!props.finish && editing() && inOneLine(added())}>
+          <View class="items-end"><Button label={labels.done()} onPress={finish} /></View>
+        </If>
         <If when={isFull()} else={<Twice shown={isKnown(inOneLine(added()))} />}><Muted text={t("memory.full", { count: MAX_MEMORIES })} /></If>
       </View>
       <If when={memories().length} else={<If when={!unknown()}><Muted text={t("memory.none")} /></If>}>

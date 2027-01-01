@@ -141,8 +141,8 @@ saved RedPill profiles load their workspace options using their managed key.
 Choosing another workspace and clicking Save starts fresh authorization.
 Review the organization and workspace, then click **Save** to finish.
 Only a personal organization with an active plan can choose Subscription
-and optionally use balance beyond the plan. RedPill reports weekly usage
-for these plans, including 0% at the start of a week. Other organizations
+and optionally use balance beyond the plan. RedPill reports the percentage
+used in the fullest allowance window and its reset time. Other organizations
 use Balance. If billing details are unavailable, retry the lookup or choose
 **Save with Balance**. Use **Switch**
 in the account menu to reconnect with a different billing method. Subscription
@@ -175,17 +175,17 @@ refresh:
 | `plan_name` | Plan name |
 | `subscription_inactive` | The subscription no longer covers requests |
 
-Older Phala servers omit them all, and Cloud omits any it does not know; the
-app then shows what it showed before (workspace balance and promotional
-credits) and assumes no billing method. An unknown `funding` value or a
-malformed field stays unknown, including `subscription_inactive`. Plan fields count only for a subscription key.
+Older Phala servers omit these fields. The app leaves the billing method
+unknown in that case. Phala reports only part of the available funds, so the
+app hides the amount and links to Phala Cloud for billing. An unknown
+`funding` value or a malformed field stays unknown, including
+`subscription_inactive`. Plan fields count only for a subscription key.
 The current report takes precedence over the billing method saved with the
 profile, so a stale profile shows the key's actual billing. A key's billing never
 changes, so the last report stays when a later refresh fails or omits it, until
-the credential is replaced. Phala's presentation
-reuses RedPill's: weekly usage and reset for Subscription, the balance button
-for Balance, and **Subscription inactive** when the plan has lapsed. The profile
-editor shows the billing method and balance use as text, with a line saying that
+the credential is replaced. For Subscription the app shows usage and reset
+when available, or **Subscription inactive** when the plan has lapsed. The
+profile editor shows the billing method and balance use as text, explaining that
 they were chosen in Phala Cloud and that signing in again changes them.
 
 Phala refusals name what to do in Phala Cloud. A declined approval, which Cloud
@@ -214,16 +214,25 @@ profile settings or hold the authorization lock during network requests. The ren
 
 Loading and unavailable states never masquerade as a zero balance. Balance
 failures stay local to this display and
-cannot interrupt protection. RedPill shows weekly subscription usage as a
-percentage with the reset time, and so does Phala for a key that its plan pays.
-The profile list shows the same for each signed-in profile. Balance-funded profiles and older servers
-continue to show the organization's credit balance in USD. The local API
+cannot interrupt protection. Both providers can report subscription usage as a
+percentage with a reset time. RedPill also reports the organization's credit
+balance in USD to members with billing access. The local API
 relays RedPill's subscription refusals and reset times to agents, and the
 Usage view records the documented refusal messages. Saved app keys require current live Clerk
 billing-read and workspace permissions, so a later permission grant no longer
 requires another sign-in. The API limits balance requests to ten per minute per
 bearer credential across workers using Redis; Redis failure only makes balance
-unavailable. Phala shows workspace balance and promotional credits separately.
+unavailable.
+
+In Chat, **Settings › Plan and usage** shows the selected workspace and
+payment method. **Change** opens the approved payers. The selected payer's
+figures refresh independently. A missing percentage can mean a missing seat
+or allowance window. Only a confirmed absence for that payer warrants
+**No plan yet**. An inactive subscription has no usage or reset display.
+Using Balance after the allowance runs out requires the user's consent.
+The billing link opens the provider's website. Chat hides it on iOS and when
+the provider denies billing access or top-up permission. **Settings › Account ›
+Signed-in devices** opens key management. A device can have several keys.
 
 There is one authorization session per runtime, not per account. Repeated clicks
 are blocked in the hook; another window receives an explicit instruction to
@@ -305,11 +314,11 @@ permission denials. Balance request failures hide the balance entry and retry on
 the normal refresh schedule; they do not add a form error. RedPill account and
 balance responses require organization IDs and slugs; balance responses also
 require explicit billing permissions. Billing links use
-`/{organizationSlug}/credits`,
+`/orgs/{organizationSlug}/credits`,
 so the browser's previously selected organization cannot redirect the user's
 intended billing scope. The billing website still authorizes all mutations.
 
-Manage opens `/{organizationSlug}`. Account and balance responses must supply
+Manage opens `/orgs/{organizationSlug}`. Account and balance responses must supply
 `organization_slug` for these links; missing slugs do not fall back to another tenant.
 
 ## Readiness and returning from authorization

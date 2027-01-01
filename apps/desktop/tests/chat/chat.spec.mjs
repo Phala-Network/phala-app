@@ -2045,7 +2045,7 @@ async function addBalance(page, user) {
   await expect(encrypted(page)).toBeVisible();
 }
 
-/** Two clicks from the account's menu. */
+/** Three clicks from the account's menu. */
 async function switchToPlan(page, user) {
   await paidBy(page, user, "Default");
   await expect(page.getByRole("radio", { name: "Default · Balance, $12.40" })).toBeChecked();
@@ -2054,7 +2054,7 @@ async function switchToPlan(page, user) {
   await closeSheet(page);
 }
 
-test("RedPill: switching what pays takes two clicks and counts from the next message", async ({ page }) => {
+test("RedPill: switching what pays takes three clicks and counts from the next message", async ({ page }) => {
   const user = newUser("team");
   await withPlan(page, user);
   await addBalance(page, user);

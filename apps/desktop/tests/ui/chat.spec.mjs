@@ -931,7 +931,7 @@ test("the plan is only read, says nothing that is not known, and its website is 
     await expect(settings.getByRole("heading", { name: "Plan", exact: true })).toBeVisible();
   };
   await openPlan();
-  for (const text of ["Pro", "38% used", "$12.40"]) await expect(settings.getByText(text, { exact: true })).toBeVisible();
+  for (const text of ["Pro", "Allowance used", "38% used", "$12.40", "View billing on RedPill's website."]) await expect(settings.getByText(text, { exact: true })).toBeVisible();
   await expectAccessible(page, "the plan");
   const choose = async (name) => {
     await settings.getByRole("button", { name: "Change", exact: true }).click();
@@ -942,9 +942,9 @@ test("the plan is only read, says nothing that is not known, and its website is 
   await choose(/^Example studio · Pro plan/);
   await expect(settings.getByText("Used up", { exact: true })).toBeVisible();
   await choose(/^Personal · Balance/);
-  await expect(settings.getByText("Your messages are paid from your Balance.")).toBeVisible();
+  await expect(settings.getByText("Balance selected")).toBeVisible();
   // Neither a week nor a free plan where no plan pays.
-  await expect(settings.getByText(/This week|% used|Free/)).toHaveCount(0);
+  await expect(settings.getByText(/Allowance used|% used|Free/)).toHaveCount(0);
   await expect(settings.getByRole("button", { name: "Open: Billing" })).toBeVisible();
 });
 
@@ -2322,6 +2322,13 @@ test("what is remembered is a list: entries are added, changed, deleted and brou
   const entry = sheet.getByRole("textbox", { name: "Edit: Has a dog." });
   await expect(entry).toBeFocused();
   await entry.fill("Has two dogs.");
+  await field.fill("Likes tea.");
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await openSettings();
+  await expect(entry).toHaveValue("Has two dogs.");
+  await expect(field).toHaveValue("Likes tea.");
+  await field.fill("");
   await sheet.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(entries).toEqual(["Has two dogs.", "Lives in Lisbon."]);
   await expect(sheet.getByRole("button", { name: "Edit: Has two dogs." })).toBeFocused();

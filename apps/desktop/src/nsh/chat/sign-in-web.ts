@@ -7,6 +7,7 @@ import { API_KEY_PAGES } from "../../shared/contracts";
 import { type Account, type AccountProvider, type AccountService, type Adding, type ChoosePayer, type Funding, type KeyLeft, LAST_REPLY, type PayerFacts, type PayerPlace } from "./account-store";
 import { type ChatStorage, NotKept } from "./engine/storage";
 import { ChatError } from "./engine/types";
+import { planFacts, refreshFacts } from "./payer-facts";
 import { choosePayer, payerId } from "./payer-choice";
 import { randomBytes, toBase64Url, utf8 } from "./service/bytes";
 import type { Credential } from "./service/platform-web";
@@ -124,26 +125,18 @@ const numberOf = (value: unknown): number | undefined => {
   return typeof number === "number" && Number.isFinite(number) ? number : undefined;
 };
 
-function factsOf(funding: Funding | undefined, balance: unknown, data: Record<string, unknown>): PayerFacts {
-  const amount = numberOf(balance);
-  const resets = typeof data.resets_at === "string" ? new Date(data.resets_at) : undefined;
-  return {
-    balance: amount === undefined ? undefined : { amount, currency: "USD" },
-    plan: funding !== "subscription" ? undefined : {
-      name: typeof data.plan_name === "string" ? data.plan_name : undefined,
-      usedPercent: numberOf(data.used_percent),
-      resetsAt: resets && !Number.isNaN(resets.getTime()) ? resets : undefined,
-      overflows: data.overflow_to_credits === true || undefined,
-      inactive: data.subscription_inactive === true || undefined,
-    },
-  };
-}
-
 /** `page` is the page's address. `storage` is this device's sealed one, so that no key lies there in the open. */
 export function webSignIn(config: SignInConfig, page: URL, storage: Promise<ChatStorage>): AccountService & { credential: (account: string) => Credential } {
   let kept: Kept | undefined;
   /** By the id of the payer. Read from the provider, and never stored. */
   const facts = new Map<string, PayerFacts>();
+  const replace = (next?: Kept) => {
+    if (next?.person.id !== kept?.person.id) facts.clear();
+    else for (const { id, key } of kept?.held ?? []) {
+      if (!next?.held.some((other) => other.id === id && other.key === key)) facts.delete(id);
+    }
+    kept = next;
+  };
   const redirect = `${page.origin}${page.pathname}`;
 
   // Each read tells of it.
@@ -166,14 +159,13 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
     // Taking it away needs no room, so that signing out works on a full device too.
     if (!next && !left.length) await device.removeBlob(...PLACE);
     else await device.writeBlob(...PLACE, JSON.stringify({ kept: next, dropped: left } satisfies State)).catch((error) => { throw new NotKept(error); });
-    kept = next;
+    replace(next);
     tabs.postMessage(null);
   });
   /** What the tabs left, in its turn, so that nothing older comes over it. */
   const follow = (): Promise<void> => navigator.locks.request(LEAVING, async () => {
     const { kept: next } = await read();
-    if (next?.person.id !== kept?.person.id) facts.clear();
-    kept = next;
+    replace(next);
   });
   const shown = (): Account | undefined => kept && {
     ...kept.person, paying: kept.paying,
@@ -282,7 +274,7 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
       return { issuer: kept.person.provider, token: held.key };
     },
     async restore() {
-      ({ kept } = await read());
+      replace((await read()).kept);
       // Without an answer it is tried again with the next start.
       void Promise.all(kept?.held.map(confirm) ?? []).catch(() => {});
       return shown();
@@ -370,24 +362,25 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
           ...state, dropped: state.dropped.flatMap((one) => ended.get(one.key) || !state.kept && ended.has(one.key) ? [] : [ended.has(one.key) ? { ...one, told: true as const } : one]),
         })).catch(console.error);
       }),
-      async refresh() {
+      async refresh(notice) {
         if (!kept) return undefined;
         const { person: { provider }, held } = kept;
-        await Promise.all(held.map(async ({ id, key, funding }) => {
-          try {
-            const data = await answer(provider === "phala" ? config.phala.account : config.redpill.balance, { headers: bearer(key) });
-            // Phala says only its own part there, and not the Balance that its website shows.
-            facts.set(id, {
-              ...factsOf(funding, provider === "phala" ? undefined : data.balance_usd, data),
-              // Phala does not say it of a plan that does not pay with this key.
-              withoutPlan: provider === "redpill" && data.used_percent === null && data.subscription_inactive !== true || undefined,
-            });
-          } catch {
-            // Old numbers are worse than none.
-            facts.delete(id);
-          }
-        }));
-        return shown();
+        return refreshFacts(facts, held, async ({ key, funding }) => {
+          const response = await fetch(provider === "phala" ? config.phala.account : config.redpill.balance, {
+            credentials: "omit", signal: AbortSignal.timeout(ANSWER_TIME), headers: bearer(key),
+          });
+          if (response.status === 401 || response.status === 403) return { withoutBilling: true };
+          if (!response.ok) throw new Error("Could not read billing details.");
+          const data: Record<string, unknown> = await response.json();
+          // Phala says only its own part there, and not the Balance that its website shows.
+          const amount = provider === "redpill" ? numberOf(data.balance_usd) : undefined;
+          return {
+            balance: amount === undefined ? undefined : { amount, currency: "USD" },
+            withoutBilling: data.can_top_up === false || undefined,
+            billingSlug: typeof data.organization_slug === "string" ? data.organization_slug : undefined,
+            plan: planFacts(funding, data.plan_name, data.used_percent, data.resets_at, data.overflow_to_credits, data.subscription_inactive),
+          };
+        }, shown, notice);
       },
     },
     async signOut(tell) {
@@ -416,7 +409,15 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
       return () => tabs.removeEventListener("message", listen);
     },
     async openBilling() {
-      window.open(kept?.person.provider === "phala" ? "https://cloud.phala.com" : "https://redpill.ai", "_blank", "noopener");
+      if (!kept) return;
+      const payer = facts.get(kept.paying);
+      if (payer?.withoutBilling) return;
+      const phala = kept.person.provider === "phala";
+      const slug = phala ? kept.held.find(({ id }) => id === kept?.paying)?.place : payer?.billingSlug;
+      const scoped = slug && slug.length <= 255 && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug);
+      const address = phala ? "https://cloud.phala.com" : "https://redpill.ai";
+      const path = phala ? `/${slug}/billing` : `/orgs/${slug}/credits`;
+      window.open(scoped ? address + path : address, "_blank", "noopener");
     },
     async openKeys(provider) { window.open(API_KEY_PAGES[provider], "_blank", "noopener"); },
   };

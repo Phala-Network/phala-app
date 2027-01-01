@@ -52,13 +52,21 @@ test("on an iPhone the button of a sheet with little in it stands at the foot, r
   await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });
   // The menu they are in is the phone's own.
   await app.keyboard.press("mod+,");
-  await app.waitFor("text:Custom instructions");
-  await app.press("label:Open: What is remembered");
+  await app.waitFor("role:button[Memory]");
+  await app.press("role:button[Memory]");
+  await app.press("role:switch[Remember things across chats]");
+  await app.back();
+  await app.back();
+  await app.type("id:composer", "I live in Lisbon. Where can I swim?");
+  await app.press("role:button[Send]");
+  await app.waitFor("label:/^Remembered: /", { timeout: 20_000 });
+  await app.press("label:/^Remembered: /");
   await app.waitFor("role:button[Done]");
   await app.setKeyboardHeight(keyboard);
   const { y, height: tall } = app.layout("role:button[Done]")!;
   const room = height - keyboard - y - tall;
-  expect([room >= 0, room < 20]).toEqual([true, true]);
+  // The footer has the same 20 points of padding above the keyboard as above the safe area.
+  expect(room).toBe(20);
 }, 60_000);
 
 test("the list of models stays open when the keyboard for its search comes on a phone on its side", async () => {

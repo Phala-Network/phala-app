@@ -26,7 +26,7 @@ test("what cannot be exported is named before anything is", async () => {
   await app.press("label:/^Account: /");
   await app.waitFor("text:Settings");
   await app.press("text:Settings");
-  await app.press("role:tab[Data]");
+  await app.press("role:tab[Privacy and security]");
   await app.press("label:Export");
   await app.waitFor("text:Not everything can be exported");
   const told = app.texts().find((text) => text.includes("not be read: Half"))!;

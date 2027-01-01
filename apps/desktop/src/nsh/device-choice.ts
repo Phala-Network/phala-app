@@ -9,7 +9,7 @@ interface DeviceChoice<Value extends string> {
 }
 
 /** A setting of this device, not of the account. The first value holds until the user picks another. `apply` puts it into effect. */
-export function deviceChoice<Value extends string>(key: string, values: readonly [Value, ...Value[]], apply = (_value: Value) => {}): DeviceChoice<Value> {
+export function deviceChoice<Value extends string>(key: string, values: readonly [Value, ...Value[]], apply = (_value: Value) => {}, aliases?: Readonly<Record<string, Value>>): DeviceChoice<Value> {
   const chosen = signal(values[0]);
   const show = (choice: string | null) => {
     const value = values.find((known) => known === choice) ?? values[0];
@@ -24,7 +24,8 @@ export function deviceChoice<Value extends string>(key: string, values: readonly
       void (value === values[0] ? Storage.removeItem(key) : Storage.setItem(key, value)).catch(() => {});
     },
     async restore() {
-      show(await Storage.getItem(key).catch(() => null));
+      const saved = await Storage.getItem(key).catch(() => null);
+      show(saved ? aliases?.[saved] ?? saved : saved);
     },
   };
 }

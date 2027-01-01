@@ -235,13 +235,19 @@ await test("the sheet for protection, and the page of the settings with the syst
   await shot("account-menu");
   await press("Settings");
   await shot("settings");
-  // A notice that goes by itself, sooner than a slow phone is looked at and pressed.
-  await press("Billing");
-  await see("Dismiss");
-  await shot("settings-notice");
-  await until(() => !find("Dismiss"), "the notice stays");
+  await press("Plan and usage");
+  await see("Allowance used");
+  if (platform === "ios") assert.equal(find("Open: Billing"), undefined);
+  else {
+    await pressSetting("Open: Billing");
+    await see("Dismiss");
+    await shot("settings-notice");
+    await until(() => !find("Dismiss"), "the notice stays");
+  }
   phone.back();
-  await until(() => !find("Custom instructions") && find(MESSAGE), "the settings stay");
+  await see("General");
+  phone.back();
+  await until(() => !find("General") && find(MESSAGE), "the settings stay");
   // It would be the system's own screen if that had left the app.
   await see("Demo");
 });
@@ -250,11 +256,12 @@ await test("a list opens over the settings", async () => {
   await toList();
   await press(/^Account: /);
   await press("Settings");
-  await see("Custom instructions");
+  await press("Plan and usage");
+  await see("Allowance used");
   phone.dark(true);
   await shot("settings-dark");
   phone.dark(false);
-  await pressSetting("Open: What is remembered");
+  await pressSetting("Change");
   await see(/^(Close|Done)$/);
   await shot("settings-list");
   phone.dark(true);
@@ -439,7 +446,8 @@ await test("the app locks, and shows nothing of the chats until it is opened", a
   await toList();
   await press(/^Account: /);
   await press("Settings");
-  await see("Custom instructions");
+  await press("Privacy and security");
+  await see("App lock");
   await pressSetting("Off");
   await shot("settings-lock");
   await press("After 1 min away");
@@ -453,7 +461,7 @@ await test("the app locks, and shows nothing of the chats until it is opened", a
   await sleep(4000);
   await phone.refuse();
   await see("Phala is locked");
-  assert.deepEqual(phone.nodes().filter(({ label }) => /^(Settings|Custom instructions)$/.test(label)), []);
+  assert.deepEqual(phone.nodes().filter(({ label }) => /^(Settings|Privacy and security|App lock)$/.test(label)), []);
   assert.equal(find(MESSAGE), undefined);
   await shot("locked-over-settings");
   await press("Unlock");
@@ -478,7 +486,8 @@ await test("the app locks, and shows nothing of the chats until it is opened", a
   await toList();
   await press(/^Account: /);
   await press("Settings");
-  await see("Custom instructions");
+  await press("Privacy and security");
+  await see("App lock");
   await pressSetting("After 1 min away");
   await press("Off");
   await until(() => !find("After 1 min away"), "the lock stays on");

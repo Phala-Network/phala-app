@@ -6,6 +6,8 @@ import { createNavStack, NavPage, NavStack, Sheet } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import phala from "../assets/service-phala.svg";
 import { Button, IconButton, icons, isMobileApp, isTiny, SLIDE, slideNext } from "../ui";
+import { PaneList } from "../ui/Panes";
+import { CHAT_PANES, type ChatPane } from "./SettingsSheet";
 import { Layer } from "../ui/Layer";
 import { windowMaterial } from "../ui/platform";
 import { UnreadDot } from "./ConversationList";
@@ -24,13 +26,14 @@ export function createChatNavigation(onChat?: () => void) {
   let sliding: ReturnType<typeof setTimeout> | undefined;
   let begins = 0;
   void Storage.getItem(HIDDEN).then((value) => { for (const each of [hidden, gone, beside]) each.set(value === "1"); }, () => {});
-  const stack = createNavStack<"chat" | "settings">(["chat"]);
+  const stack = createNavStack<"conversation" | "settings" | ChatPane>(["conversation"]);
   return {
     stack,
     /** The user's way back takes the page away by itself. */
-    showSettings(shown: boolean) {
+    showSettings(shown: boolean, pane?: ChatPane) {
       if (shown === untracked(stack.routes).includes("settings")) return;
-      if (shown) stack.push("settings"); else stack.remove("settings");
+      if (!shown) stack.popToRoot();
+      else stack.setRoutes(pane ? ["conversation", "settings", pane] : ["conversation", "settings"]);
     },
     menu,
     hidden: () => hidden(),
@@ -104,7 +107,8 @@ export function ChatLayout(props: {
   list: (top?: () => JSX.Element) => JSX.Element;
   chat: () => JSX.Element;
   /** The settings as a page of their own, on phones. */
-  settings: () => JSX.Element;
+  settings: (pane: ChatPane) => JSX.Element;
+  onPane: (pane?: ChatPane) => void;
   onSettingsClose: () => void;
   onCreate: () => void;
   /** Puts the focus into the message field, where there is one. */
@@ -152,7 +156,13 @@ export function ChatLayout(props: {
         <NavStack state={stack} class="min-h-0 flex-1">
           {(route) => route === "settings" ? (
             <NavPage title={t("common.settings")} headerClass={HEADER} onDismiss={props.onSettingsClose} class="flex-1 bg-background">
-              <Scroll class="flex-1" keyboardShouldPersistTaps="handled"><View class="px-4 pt-4" style={{ paddingBottom: insets().bottom + 16 }}>{props.settings()}</View></Scroll>
+              <Scroll class="flex-1"><View style={{ paddingBottom: insets().bottom }}>
+                <PaneList label={t("settings.panes")} panes={CHAT_PANES} onChoose={(pane) => { props.onPane(pane); stack.push(pane); }} />
+              </View></Scroll>
+            </NavPage>
+          ) : route !== "conversation" ? (
+            <NavPage title={CHAT_PANES.find(({ name }) => name === route)?.title()} headerClass={HEADER} onDismiss={() => props.onPane()} class="flex-1 bg-background">
+              <Scroll class="flex-1" keyboardShouldPersistTaps="handled"><View class="px-4 pt-4" style={{ paddingBottom: insets().bottom + 16 }}>{props.settings(route)}</View></Scroll>
             </NavPage>
           ) : (
             <NavPage title={title()} headerClass={HEADER} headerLeft={<View class={HEADER_ITEM}>{opener()}</View>} headerRight={<View class={HEADER_ITEM}>{trailing()}</View>}

@@ -1,0 +1,11 @@
+{
+  "addresses": ["https://192.0.2.1"],
+  "releases": {
+    "service": [
+      { "schema": "sealed-service-measurements/v1", "app": { "compose_hash": "0000000000000000000000000000000000000000000000000000000000000000" } }
+    ],
+    "gateway": [
+      { "schema": "gateway-measurements/v2", "app": { "compose_hash": "0000000000000000000000000000000000000000000000000000000000000000" } }
+    ]
+  }
+}

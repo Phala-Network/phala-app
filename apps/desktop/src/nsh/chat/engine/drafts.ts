@@ -40,10 +40,15 @@ export const joinDrafts = (first: OwnDraft, second: OwnDraft) => ({
   attachments: [...first.attachments ?? [], ...second.attachments ?? []],
   ...(first.research || second.research) && { research: true as const },
 });
-/** Takes out again what `joinDrafts` put first, unless the user changed it since. */
+const without = (all: string, text: string) => {
+  const framed = GAP + all + GAP;
+  const at = text.trim() ? framed.indexOf(GAP + text + GAP) : -1;
+  return at < 0 ? all : (framed.slice(0, at) + framed.slice(at + GAP.length + text.length)).slice(GAP.length, -GAP.length);
+};
+/** Takes out again what `joinDrafts` put in, unless the user changed it since. Another one may have been put before it. */
 export const withoutTaken = <T extends Pick<Draft, "text" | "attachments">>(from: T, { text, files }: Taken): T => ({
   ...from,
-  text: from.text === text ? "" : text.trim() && from.text.startsWith(text + GAP) ? from.text.slice(text.length + GAP.length) : from.text,
+  text: without(from.text, text),
   attachments: from.attachments.filter(({ id }) => !files.includes(id)),
 });
 

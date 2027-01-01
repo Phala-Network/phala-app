@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { createRecords, type Unsent } from "./drafts";
+import { createRecords, type Unsent, withoutTaken } from "./drafts";
 import { sealedStorage } from "./sealed";
 import { type ChatStorage, inTurns, type KeyValues, memoryStorage, memoryValues, plainStorage } from "./storage";
 import { decode, encode } from "./stored";
@@ -99,6 +99,11 @@ test("what a tab of the version before writes later is turned over too, and repl
   const { messages } = await createRecords(disk, "a").load();
   expect(textsOf(messages).sort()).toEqual(["draft draft 2", converted[0], converted[1], converted[2], "waiting queued 2", converted[3]].sort());
   expect(messages.find(({ text }) => text === "queued 2")?.held).toBe(true);
+});
+
+test("words that were taken in and had arrived are taken out wherever they stand, and changed ones stay", () => {
+  const left = (text: string) => withoutTaken({ text, attachments: [] }, { id: "x", text: "sent", files: [] }).text;
+  expect(["sent", "sent\n\nb", "a\n\nsent", "a\n\nsent\n\nb", "sent too\n\nb", "a sent"].map(left)).toEqual(["", "b", "a", "a\n\nb", "sent too\n\nb", "a sent"]);
 });
 
 test("a picture that two messages have stays with the one that is left", async () => {

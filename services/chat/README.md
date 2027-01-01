@@ -13,4 +13,6 @@ export DATABASE_URL=postgres://postgres:test@localhost/postgres
 cargo test                      # each test makes a database of its own
 ```
 
+`tests/previous.sh <commit>` runs the tests of an earlier service on the migrations of this one, as both run side by side during an update. CI does it against the base of a pull request that changes them; before a release, run it against the commit of the release that is in use. A new migration also needs rows in `tests/service/upgrade.rs`, so that the ones after it are tried on a filled database, and what a release has written stays readable: see [Frozen](fixtures/README.md#frozen).
+
 The gateway, the issuers and the machine are stand-ins in `tests/common`, on machines of `apps/desktop/test-hardware`, whose quotes no hardware signed. The feature `stand-ins` lets tests skip that signature, and only that; a release build refuses the feature.

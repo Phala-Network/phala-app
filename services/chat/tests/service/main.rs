@@ -12,6 +12,7 @@ mod proof;
 mod runs;
 mod search;
 mod shares;
+mod upgrade;
 mod vaults;
 
 use std::net::SocketAddr;

@@ -13,3 +13,14 @@ Samples of the contract in [openapi.yaml](../openapi.yaml). The service and ever
 | `access.json` | An account key, and the access secret and its verifier for one account and key version | It derives the same secret and verifier | The secret opens its verifier, and no other |
 
 `sealed.json` was made with libsodium. Its key and fixed nonce are for tests only.
+
+## Frozen
+
+`frozen/` holds what a released form left in people's vaults and files. Unlike the samples above, **a file there never changes**: every later client and service must still open and read it. Whoever raises a version, of the records, the seals or the wraps, keeps these and adds a file for the new form.
+
+| File | Holds | A client checks | The service checks |
+| --- | --- | --- | --- |
+| `v1.json` | A whole vault: the recovery code and a passkey's output, the account key and its wraps, and chats, a project, a computer and settings with their keys, sealed records and blobs | The code and the passkey open the key, the key every chat, and all of it reads as it did | It stands in a database that was filled under each earlier migration, and is served and written on |
+| `export-v1.json` | The file that "Export all chats" saves | It imports whole | |
+
+`v1.json` was made with libsodium and OpenSSL, not with our code. All keys and contents are made up.

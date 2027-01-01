@@ -61,6 +61,8 @@ pub struct Timing {
     pub off_after: Duration,
     /// After that its own switch-off must have failed, even if it still answers.
     pub stuck_after: Duration,
+    /// How long there may be no free computer before it is an error in the log.
+    pub none_for: Duration,
     /// Before it tries again to make one. It doubles with every failure.
     pub pause: Duration,
     pub longest_pause: Duration,
@@ -74,6 +76,7 @@ impl Default for Timing {
             silent_for: Duration::from_secs(5 * 60),
             off_after: Duration::from_secs(4 * 60),
             stuck_after: Duration::from_secs(60 * 60),
+            none_for: Duration::from_secs(10 * 60),
             pause: Duration::from_secs(10),
             longest_pause: Duration::from_secs(10 * 60),
         }
@@ -105,6 +108,8 @@ pub struct Pool {
     silent: HashMap<String, (Instant, u32)>,
     failures: u32,
     next_try: Instant,
+    /// Since when nobody could have got a computer, or since the last word of that.
+    none_since: Option<Instant>,
 }
 
 /// A machine as the database notes it.
@@ -217,13 +222,15 @@ impl Pool {
             silent: HashMap::new(),
             failures: 0,
             next_try: Instant::now(),
+            none_since: None,
         }))
     }
 
     /// Compares what there is with what should be, and does what is missing.
     pub async fn round(&mut self) -> Result<(), Error> {
-        let listed = self.platform.list().await?;
+        let mut listed = self.platform.list().await?;
         self.settings.fit(&listed)?;
+        self.add_unlisted(&mut listed).await?;
         let settings = self.settings.clone();
         let is_foreign = |one: &&Machine| !settings.is_ours(one) && !settings.is_template(one);
         for machine in listed.iter().filter(is_foreign) {
@@ -347,6 +354,8 @@ impl Pool {
             }
         }
 
+        self.tell_if_none_is_free(spent).await?;
+
         // One that is noted and not listed may still be on its way.
         let is_listed = |note: &Note| listed.iter().any(|one| one.name == note.name);
         notes.retain(|note| !is_listed(note));
@@ -370,6 +379,27 @@ impl Pool {
         Ok(())
     }
 
+    /// A list may lack a machine. So one is gone only when the platform says so of its
+    /// UUID. An error there ends the round before anything is done.
+    async fn add_unlisted(&mut self, listed: &mut Vec<Machine>) -> Result<(), Error> {
+        let handed_over: Vec<(String, String)> = sqlx::query_as(
+            "select name, machine from pool_machines where machine is not null order by name",
+        )
+        .fetch_all(&mut self.database)
+        .await?;
+        for (name, uuid) in handed_over {
+            if listed.iter().any(|one| one.vm_uuid.as_ref() == Some(&uuid)) {
+                continue;
+            }
+            if let Some(machine) = self.platform.find(&uuid).await? {
+                tracing::warn!(name, "the list lacks a machine that is there");
+                listed.push(machine);
+            }
+        }
+        // That, too, has to be our app.
+        self.settings.fit(listed)
+    }
+
     /// Counts what the machines have cost since the last time, today. Whether they were
     /// on is not asked, so it is rather too much. Returns today's sum.
     async fn count(&mut self, machines: usize) -> Result<f64, Error> {
@@ -386,6 +416,24 @@ impl Pool {
         .fetch_one(&mut self.database)
         .await?;
         Ok(spent)
+    }
+
+    /// An error in the log, for an alarm: people ask for a computer and get none.
+    async fn tell_if_none_is_free(&mut self, spent: f64) -> Result<(), Error> {
+        let free = sqlx::query_scalar("select exists (select from pool_computers where not taken)")
+            .fetch_one(&mut self.database)
+            .await?;
+        if free || self.settings.ready == 0 {
+            self.none_since = None;
+            return Ok(());
+        }
+        let since = *self.none_since.get_or_insert_with(Instant::now);
+        if since.elapsed() >= self.timing.none_for {
+            let limit = self.settings.dollars_per_day;
+            tracing::error!(spent, limit, self.failures, "no computer has been free");
+            self.none_since = Some(Instant::now());
+        }
+        Ok(())
     }
 
     /// Removes the notes, and the computers, of machines that are gone. Returns the
@@ -440,9 +488,10 @@ impl Pool {
     async fn hand_over(&mut self, machine: &Machine, host: &str) -> Result<(), Error> {
         let address = format!("{host}:{}", self.port);
         let mut change = self.database.begin().await?;
-        sqlx::query("update pool_machines set address = $2 where name = $1")
+        sqlx::query("update pool_machines set address = $2, machine = $3 where name = $1")
             .bind(&machine.name)
             .bind(&address)
+            .bind(&machine.vm_uuid)
             .execute(&mut *change)
             .await?;
         sqlx::query("insert into pool_computers (address) values ($1) on conflict do nothing")

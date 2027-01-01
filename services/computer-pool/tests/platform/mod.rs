@@ -9,7 +9,7 @@ use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use reqwest::Client;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
@@ -60,6 +60,10 @@ pub struct Inside {
     up: Vec<String>,
     made: usize,
     asked: usize,
+    /// A machine that is there, but not in the list.
+    pub list_lacks: Option<String>,
+    /// What it says when it is asked for one machine.
+    pub find_refusal: Option<(u16, &'static str)>,
     deleted: BTreeSet<String>,
 }
 
@@ -174,7 +178,7 @@ impl Cloud {
         let routes = Router::new()
             .route("/api/v1/apps/{app}/cvms", get(list))
             .route("/api/v1/apps/{app}/instances", post(make))
-            .route("/api/v1/cvms/{id}", delete(remove))
+            .route("/api/v1/cvms/{id}", get(find).delete(remove))
             .layer(from_fn(only_with_key))
             .with_state(inside.clone());
         tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
@@ -264,13 +268,34 @@ async fn list(State(inside): State<Shared>, Path(app): Path<String>) -> Response
     }
     let listed = inside.machines.iter();
     let any = inside.lists_any_app;
+    let lacks = inside.list_lacks.as_deref();
     let listed: Vec<_> = listed
         .filter(|one| any || one["app_id"] == app)
+        .filter(|one| lacks.is_none_or(|name| one["name"] != name))
         .cloned()
         .collect();
     // What it deletes is listed for a while, and then gone.
     inside.machines.retain(|one| one["status"] != "deleting");
     Json(listed).into_response()
+}
+
+async fn find(State(inside): State<Shared>, Path(uuid): Path<String>) -> Response {
+    let inside = inside.lock().unwrap();
+    if let Some((status, body)) = inside.find_refusal {
+        return (StatusCode::from_u16(status).unwrap(), body).into_response();
+    }
+    let machine = inside.machines.iter().find(|one| one["vm_uuid"] == uuid);
+    match machine {
+        Some(machine) => Json(machine.clone()).into_response(),
+        None => no_machine(),
+    }
+}
+
+fn no_machine() -> Response {
+    let body = json!({ "detail": {
+        "error_code": "ERR-03-001", "message": "The requested CVM was not found",
+    } });
+    (StatusCode::NOT_FOUND, Json(body)).into_response()
 }
 
 async fn make(
@@ -318,10 +343,7 @@ async fn remove(State(inside): State<Shared>, Path(id): Path<String>) -> Respons
         .iter_mut()
         .find(|one| one["id"] == id.as_str());
     let Some(machine) = machine else {
-        let body = json!({ "detail": {
-            "error_code": "ERR-03-001", "message": "The requested CVM was not found",
-        } });
-        return (StatusCode::NOT_FOUND, Json(body)).into_response();
+        return no_machine();
     };
     machine["status"] = "deleting".into();
     StatusCode::NO_CONTENT.into_response()

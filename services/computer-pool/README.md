@@ -17,7 +17,8 @@ Every 10 seconds it compares what the platform lists with what the database note
 | The chat service has it no more, as it failed its checks or its owner is gone | Deleted |
 | A blank one does not answer for 5 minutes, is of another release, or is too many | Taken back if it is still blank, and deleted |
 | A machine with a name of this program and without a note, while there are other notes | Deleted |
-| A note without a machine for 10 minutes | Forgotten |
+| A note without a machine for 10 minutes | Forgotten. Should the machine come after all, nobody knows it, and it is deleted |
+| A computer that the list lacks | Asked for by its UUID. Only if the platform has none by that, it is gone |
 
 The platform learns only within the hour that a machine switched itself off. So this program looks for itself: a used one does so 3 minutes after its last request. One that a run has is never deleted, and one that still answers only after an hour: then its own switch-off has failed.
 
@@ -31,6 +32,18 @@ It works from the list and counts what is on its way, as the warm pool of [agent
 
 **If it is gone for good:** used machines switch themselves off after 3 minutes, blank ones after 24 hours. Their disks cost money until somebody deletes them, or this program runs again.
 
+## Alarms
+
+It writes to its log and does nothing else. Watch for these:
+
+| In the log | Means |
+| --- | --- |
+| `no computer has been free` (error, every 10 minutes) | People get none. `spent` at `limit`: the limit of the day. `failures` above 0: the platform makes none, or they do not start |
+| `nothing was done` (error) | The settings do not fit the app, or the database is another one |
+| No line `works` after a start, or the program does not run | Nobody replaces or deletes computers. They still switch themselves off |
+
+The spending alert of the workspace is a second one, as it does not depend on this program.
+
 ## Limits
 
 - `max` machines, those in use included. At most 200, as the platform lists no more than 300.
@@ -40,7 +53,7 @@ It works from the list and counts what is on its way, as the warm pool of [agent
 
 ## Set up
 
-1. **App and template.** The accepted release names one app ID, so all computers are machines of one app, which holds nothing else. Create its first machine from the released compose, with port 8443 in its `port_policy`. New ones are made like it. They get its SSH keys too: it must have none (`phala ssh-keys show <machine>`, then `phala ssh-keys revoke`). Give it a name of another form than `<name>-<number>`, or the program refuses to work. Then stop it. It must stay, and costs its disk.
+1. **App and template.** The accepted release names one app ID, so all computers are machines of one app, which holds nothing else. Create its first machine from the released compose, with port 8443 in its `port_policy`, on a host whose processor and version the release was measured on (`phala deploy --node …`): on another kind it does not start, or the chat service refuses it and all that are made like it. New ones are made like it. They get its SSH keys too: it must have none (`phala ssh-keys show <machine>`, then `phala ssh-keys revoke`). Give it a name of another form than `<name>-<number>`, or the program refuses to work. Then stop it. It must stay, and costs its disk.
 2. **Key.** In the dashboard, make a service account and a key for it, with access to **this app only**, the scopes `apps:write`, `cvms:write` and `cvms_delete:write`, and an IP rule for the address of this program. Only a person can do that.
 3. **Database user.** It sees which addresses are taken, whether a run has them, and when it was last. Like every user of the database it can also listen when the chat service tells its instances that something changed. It does not learn whose a computer is or what changed for whom, nor anything else.
 

@@ -8,6 +8,8 @@ use serde_json::json;
 
 pub const API: &str = "https://cloud-api.phala.com/api/v1";
 const VERSION: &str = "2026-06-23";
+/// Its code for a machine that there is not. Another 404 may mean a wrong path.
+const NO_MACHINE: &str = "ERR-03-001";
 /// A machine is made while this request waits.
 const TIME: Duration = Duration::from_secs(120);
 
@@ -107,6 +109,17 @@ impl Platform {
     pub async fn list(&self) -> Result<Vec<Machine>, Failure> {
         let request = self.request(Method::GET, &format!("/apps/{}/cvms", self.app));
         Ok(answered(request).await?.json().await?)
+    }
+
+    /// One machine by its UUID. None only if the platform says that there is none.
+    pub async fn find(&self, uuid: &str) -> Result<Option<Machine>, Failure> {
+        match answered(self.request(Method::GET, &format!("/cvms/{uuid}"))).await {
+            Ok(response) => Ok(Some(response.json().await?)),
+            Err(Failure::Refused(StatusCode::NOT_FOUND, why)) if why.contains(NO_MACHINE) => {
+                Ok(None)
+            }
+            Err(failure) => Err(failure),
+        }
     }
 
     /// Makes one more machine of the app, like those it has.

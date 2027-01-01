@@ -30,6 +30,7 @@ fn timing() -> Timing {
         silent_for: Duration::from_millis(300),
         off_after: Duration::from_secs(240),
         stuck_after: Duration::from_secs(3600),
+        none_for: Duration::from_secs(600),
         pause: Duration::from_millis(100),
         longest_pause: Duration::from_millis(400),
     }
@@ -179,6 +180,39 @@ async fn no_good_ones_are_deleted(pool: PgPool) {
     // Not another one at once.
     keeper.round().await.unwrap();
     assert_eq!(cloud.names(), ["computer-1"]);
+}
+
+/// Gone is only what the platform does not find by its UUID.
+#[sqlx::test(migrations = "../chat/migrations")]
+async fn a_list_that_lacks_a_machine_deletes_nothing(pool: PgPool) {
+    let cloud = Cloud::start().await;
+    let mut keeper = start(&cloud, &pool, settings()).await.unwrap();
+    fill(&mut keeper).await;
+    let used = take(&pool).await;
+    fill(&mut keeper).await;
+    let (had, asked) = (computers(&pool).await, cloud.asked());
+    assert_eq!(had.len(), 2);
+    for (name, taken) in [("computer-1", true), ("computer-2", false)] {
+        assert!(had.contains(&(cloud.address(name), taken)));
+        cloud.set(|state| state.list_lacks = Some(name.into()));
+        fill(&mut keeper).await;
+        // Nor while it does not say, or says something else.
+        for refusal in [(502, ""), (404, r#"{"detail":"Not Found"}"#)] {
+            cloud.set(|state| state.find_refusal = Some(refusal));
+            assert!(matches!(keeper.round().await, Err(Error::Platform(_))));
+        }
+        cloud.set(|state| state.find_refusal = None);
+        assert_eq!(computers(&pool).await, had, "{name}");
+        assert_eq!((cloud.deletions(), cloud.asked()), (0, asked), "{name}");
+    }
+    // One that is really gone is replaced.
+    cloud.set(|state| {
+        state.list_lacks = None;
+        state.vanish("computer-2");
+    });
+    fill(&mut keeper).await;
+    assert_eq!(cloud.names().len(), 2);
+    assert!(computers(&pool).await.contains(&(used, true)));
 }
 
 /// The platform learns only within the hour that a machine switched itself off.
@@ -364,6 +398,13 @@ async fn an_answer_that_is_lost_leaves_nothing_behind(pool: PgPool) {
 #[sqlx::test(migrations = "../chat/migrations")]
 async fn it_may_end_at_any_point(pool: PgPool) {
     let cloud = Cloud::start().await;
+    // The steps go through several rounds, however slow this computer is.
+    let mut first = start(&cloud, &pool, settings()).await.unwrap();
+    fill(&mut first).await;
+    let began = std::time::Instant::now();
+    first.round().await.unwrap();
+    let slice = (began.elapsed() / 6).max(Duration::from_micros(400));
+    drop(first);
     for step in 0..60 {
         let mut keeper = loop {
             // The database frees the lock when it sees that the connection is gone.
@@ -372,7 +413,7 @@ async fn it_may_end_at_any_point(pool: PgPool) {
                 None => sleep(Duration::from_millis(5)).await,
             }
         };
-        let within = Duration::from_micros(step * 400);
+        let within = slice * step;
         let round = tokio::time::timeout(within, async {
             loop {
                 keeper.round().await.unwrap();
@@ -390,7 +431,7 @@ async fn it_may_end_at_any_point(pool: PgPool) {
     }
     sleep(timing().noted_for).await;
     let mut keeper = start(&cloud, &pool, settings()).await.unwrap();
-    for _ in 0..4 {
+    for _ in 0..6 {
         keeper.round().await.unwrap();
     }
     let names = cloud.names();

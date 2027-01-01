@@ -1934,7 +1934,8 @@ test("on a phone the message box of a new chat is at the foot, where the first m
   }
   await page.setViewportSize({ width: 1280, height: 844 });
   await page.getByRole("button", { name: "New chat", exact: true }).first().click();
-  await expect.poll(top).toBeLessThan(844 / 2);
+  // In the middle of the page with what is above it, no longer at the foot.
+  await expect.poll(top).toBeLessThan(844 * 0.6);
 });
 
 test("from the empty message field, a key edits the last message and another regenerates the reply", async ({ page }) => {

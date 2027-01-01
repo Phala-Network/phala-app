@@ -11,7 +11,7 @@ import { Formula } from "./Formula";
 import { createStretches, fadedIn, growingDocument, piecesOf, thinned } from "./growing-document";
 import { tableHtml, toCsv, toTsv } from "./formats";
 import { t } from "./i18n";
-import { asDocument, heavyWhileWritten, isHeavy, viewMarkdown } from "./markdown-document";
+import { asDocument, heavyWhileWritten, isHeavy, readReply } from "./markdown-document";
 import { openLink } from "./open-link";
 import type { SaveFile } from "./save-file";
 import { onBeats } from "./smooth-text";
@@ -227,7 +227,10 @@ function Written(props: MarkdownProps & { /** What of it shows while it is writt
       }}
     />
   );
-  const whole = () => ({ markdown: viewMarkdown(props.live?.shown ?? props.text, props.sources) });
+  // One that is too long to be read anew in each frame is read by NSH as it grows, and its sources become links at its
+  // end. What is looked for has its places in the whole reading.
+  const whole = computed(() => inPieces() ? {} : props.live && !props.found ? { markdown: props.live.shown }
+    : { document: readReply(props.live?.shown ?? props.text, props.sources, { streaming: Boolean(props.live) }) });
   return (
     <If when={inPieces()} else={view(whole, () => true)}><Each of={places()}>{pieceAt}</Each></If>
   );

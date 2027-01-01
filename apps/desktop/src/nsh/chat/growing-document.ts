@@ -1,8 +1,8 @@
 // A reply's Markdown while it is written: read anew only where it can still change, its newest words coming in softly.
-import { type TextViewBlock, type TextViewDocument, type TextViewInline, TextView } from "nsh/base";
+import type { TextViewBlock, TextViewDocument, TextViewInline } from "nsh/base";
 import type { LiveText } from "./engine/live-text";
 import type { Source } from "./engine/types";
-import { viewMarkdown } from "./markdown-document";
+import { readReply } from "./markdown-document";
 
 /** How long a new word takes to come in. */
 export const FADE = 180;
@@ -41,7 +41,7 @@ export function growingDocument(least = PIECE) {
   let now: Grown | undefined;
   /** It is too long to be read anew in each frame, and cannot be taken apart. */
   let beyond = false;
-  const parse = (text: string, streaming: boolean) => TextView.parse(viewMarkdown(text, cited), { streaming });
+  const parse = (text: string, streaming: boolean) => readReply(text, cited, { streaming });
   return {
     /** While it is written. */
     grow({ shown, settled }: LiveText, sources: readonly Source[] = []): Grown | undefined {

@@ -8,7 +8,7 @@ interface Lines {
   /** A block of code at the outer level, from its first line on. */
   fence?: { mark: string; from: number; body: number; language: string };
   /** One within a list or a quote, which ends with that at the latest. */
-  inner?: { mark: string; quoted: boolean };
+  inner?: { mark: string; quotes: number };
   /** Where the text of the outer list's entry begins, in letters from the left. 0 outside of lists. */
   item: number;
   /** A formula on lines of its own. */
@@ -56,8 +56,17 @@ function closes(line: string, mark: string): boolean {
   return marks.length >= mark.length && marks === mark[0]!.repeat(marks.length) && indentOf(line) <= 3;
 }
 
-/** The line without the marks of quotes and lists before its text, as far as anyone nests them. */
-const bare = (line: string) => line.slice(/^[ >\t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t][ >\t]*){0,16}/.exec(line)![0].length);
+/** The marks of quotes and lists before the text of a line, as far as anyone nests them. */
+const marksOf = (line: string) => /^[ >\t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t][ >\t]*){0,16}/.exec(line)![0];
+/** The line without them. */
+const bare = (line: string) => line.slice(marksOf(line).length);
+
+/** The line without the marks of so many quotes, and nothing else: all after them is code. */
+function inQuotes(line: string, quotes: number): string {
+  let text = line;
+  for (let time = 0; time < quotes && text.trimStart().startsWith(">"); time++) text = text.trimStart().slice(1);
+  return text.trimStart();
+}
 
 /** The places of the marks that part the cells of a row. One with a backslash is text. */
 function partings(row: string): number[] {
@@ -100,7 +109,11 @@ function after(before: Lines, line: string, from: number): Lines {
     now.item = 0;
     now.inner = undefined;
   }
-  if (now.inner?.quoted && !quoted) now.inner = undefined;
+  if (now.inner?.quotes && !line.trimStart().startsWith(">")) now.inner = undefined;
+  const inList = now.item > 0 && indent >= now.item;
+  const opening = !inList && indent <= 3 ? opens(line.slice(indent)) : undefined;
+  // What looked like the start of a formula was none: code comes first.
+  if (now.display && opens(bare(line))) { now.display = undefined; now.lost = true; }
   if (now.display) {
     const text = line.trim();
     if (text.includes(now.display.end)) {
@@ -109,8 +122,6 @@ function after(before: Lines, line: string, from: number): Lines {
     }
     return now;
   }
-  const inList = now.item > 0 && indent >= now.item;
-  const opening = !inList && indent <= 3 ? opens(line.slice(indent)) : undefined;
   if (opening) {
     now.item = 0;
     now.inner = undefined;
@@ -124,14 +135,14 @@ function after(before: Lines, line: string, from: number): Lines {
     now.inner = undefined;
     now.item = item[1]!.length + item[2]!.length + (item[3]!.length >= 1 && item[3]!.length <= 4 ? item[3]!.length : 1);
   }
-  const text = bare(line);
   if (now.inner) {
-    if (closes(text, now.inner.mark)) now.inner = undefined;
+    if (closes(inQuotes(line, now.inner.quotes), now.inner.mark)) now.inner = undefined;
     return now;
   }
+  const text = bare(line);
   const within = opens(text);
   if (within && (inList || item || quoted)) {
-    now.inner = { mark: within.mark, quoted };
+    now.inner = { mark: within.mark, quotes: marksOf(line).split(">").length - 1 };
     return now;
   }
   // The name of a link or a footnote changes what stands anywhere, and a tag what follows it.
@@ -152,18 +163,6 @@ function after(before: Lines, line: string, from: number): Lines {
 
 /** Whether a line is code, or a mark around it. */
 const isCode = (before: Lines, now: Lines) => Boolean(before.fence || now.fence || before.inner || now.inner);
-
-/** Changes each line that is not code. */
-export function outsideCode(markdown: string, change: (line: string) => string): string {
-  let lines = START;
-  let from = 0;
-  return markdown.split("\n").map((line) => {
-    const before = lines;
-    lines = after(before, line, from);
-    from += line.length + 1;
-    return isCode(before, lines) ? line : change(line);
-  }).join("\n");
-}
 
 /**
  * NSH shows a formula whose end is yet to come, but not one that begins with a number, which could be a price: the
@@ -229,13 +228,14 @@ export function createLiveText() {
         from = searched = end + 1;
       }
       const last = markdown.slice(from);
-      const now = after(lines, last, from);
-      looked += last.length;
+      // What a line is shows at its start. One that does not end is not gone over again with each letter.
+      const now = after(lines, last.slice(0, MOST_HELD), from);
+      looked += Math.min(last.length, MOST_HELD);
       const { fence } = now;
       if (!fence) return { shown: shownOf(markdown, lines, now, last, from), settled: now.settled };
       // The start of its last line may be that of its end.
       const ends = lines.fence && from > fence.body && last.trim() && closes(last.trim().padEnd(fence.mark.length, last.trim()[0]), fence.mark) && indentOf(last) <= 3;
-      return { shown: markdown, settled: now.settled, code: { from: fence.from, language: fence.language, code: markdown.slice(fence.body, ends ? from - 1 : undefined) } };
+      return { shown: markdown, settled: now.settled, code: { from: fence.from, language: fence.language, code: lines.fence ? markdown.slice(fence.body, ends ? from - 1 : undefined) : "" } };
     },
   };
 }

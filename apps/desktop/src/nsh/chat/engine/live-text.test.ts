@@ -35,6 +35,13 @@ test("a text is taken apart only where nothing that follows belongs to what is b
   expect(settled("One\n\nTwo [id]: /a\n\nThree")).toBe(5);
 });
 
+test("code begins also where a formula seemed to be open, and ends only at its own marks", () => {
+  expect(liveText("\\[example] is literal\n```js\nitems[1]").code).toEqual({ from: 22, language: "js", code: "items[1]" });
+  // In the quoted code the line with a dash is none of its marks.
+  expect(shown("> ```\n> - ```\n> $$\n> x")).toBe("> ```\n> - ```\n> $$\n> x");
+  expect(shown("- \\[example] is literal\n  ```js\n  items[1]")).toBe("- \\[example] is literal\n  ```js\n  items[1]");
+});
+
 test("a text that is another one is looked at anew", () => {
   const live = createLiveText();
   expect(live.read("1. One\n\nNext").settled).toBe(8);
@@ -67,6 +74,8 @@ test("each line is looked at once, and after that the last one alone", () => {
     `${"Some prose ".repeat(965)}\n\n${TABLE}`, `${"Some prose\n".repeat(965)}\n${TABLE}`, `${"\\|".repeat(5000)}\n\n|${"\\|".repeat(900)}`,
     `${"$".repeat(3000)}\n\n${"$1".repeat(900)}`, `${"`".repeat(9999)}\n\n${"` ".repeat(900)}`, "> ".repeat(5000), " ".repeat(20_000), "- ".repeat(5000), "]:\n".repeat(4000), "$$\n".repeat(4000),
   ];
+  // Nor is a line without an end gone over again and again.
+  expect(work("a".repeat(20_000)) < 3_000_000).toBe(true);
   for (const text of hostile) {
     // The last line can be all of the text: then it is looked at once for each piece that comes.
     const line = Math.max(...text.split("\n").map(({ length }) => length));

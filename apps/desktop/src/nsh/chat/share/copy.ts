@@ -1,6 +1,7 @@
 // The frozen copy of a chat that a link leads to: what is in it, and its bytes.
 // SPEC.md of services/chat describes the form.
 import { type Bytes, fromBase64, fromUtf8, toBase64, utf8 } from "../service/bytes";
+import { cleanName } from "../engine/names";
 import { attachmentsOf, sourcesOf, textOf } from "../engine/tree";
 import type { Attachment, Message, Source } from "../engine/types";
 import { canShow } from "../image-metadata";
@@ -113,7 +114,7 @@ export function unpack(whole: Bytes): SharedChat {
   const attachment = (value: unknown): SharedAttachment => {
     const part = fields(value, "attachment");
     if (part.type === "image") return picture(part);
-    if (part.type === "file") return { type: "file", name: text(part.name, "file"), text: text(part.text, "file") };
+    if (part.type === "file") return { type: "file", name: cleanName(text(part.name, "file")), text: text(part.text, "file") };
     if (part.type === "omitted" && (part.kind === "image" || part.kind === "file")) return { type: "omitted", kind: part.kind };
     return refuse("attachment");
   };

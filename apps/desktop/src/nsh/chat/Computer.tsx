@@ -8,7 +8,7 @@ import { formatBytes } from "./attachments";
 import type { AssistantMessage, GivenFile, ToolPart } from "./engine/types";
 import { sentences, t, type TextKey } from "./i18n";
 import { savedAs } from "./preview/FileCards";
-import { savedName } from "./save-file";
+import { saveItem } from "./preview/save";
 import { SettingRow } from "./SettingRow";
 import type { ChatStore } from "./store";
 
@@ -96,12 +96,7 @@ function Passage(props: { title: string; text: string }) {
 
 /** Saves a file that a model gave in the open chat where the user chooses. */
 export async function saveGiven(store: ChatStore, file: GivenFile) {
-  try {
-    const content = await store.engine.givenFile(file.blob!);
-    await store.saveFile?.(savedName(savedAs(file)), content);
-  } catch {
-    notify(t("computer.saveFailed"), "danger");
-  }
+  if (store.saveFile) await saveItem({ name: savedAs(file), load: () => store.engine.givenFile(file.blob!) }, store.saveFile);
 }
 
 /** Whether the service saves the files after this reply: it had the computer to the end. */

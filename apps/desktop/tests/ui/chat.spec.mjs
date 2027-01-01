@@ -2042,6 +2042,37 @@ test("who asked for less motion sees no button shrink", async ({ page }) => {
   expect((await send.boundingBox()).width).toBe(width);
 });
 
+test("each button under a question answers over its whole height", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).first().click({ force: true });
+  for (const name of ["Copy message", "Edit message"]) {
+    const button = page.getByRole("button", { name, exact: true }).last();
+    await button.scrollIntoViewIfNeeded();
+    await button.hover();
+    expect(await button.evaluate((node) => {
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return Array.from({ length: Math.floor(height) }, (_, at) => document.elementFromPoint(x + width / 2, y + at + 0.5)).filter((hit) => !node.contains(hit)).length;
+    }), name).toBe(0);
+  }
+});
+
+test("the name of the model stands over a reply while it is written and after, without the pointer", async ({ page }) => {
+  await open(page);
+  await ask(page);
+  const name = page.getByRole("heading", { level: 2, name: /DeepSeek V4\.1 Flash/ }).last();
+  const shown = () => name.evaluate((node) => {
+    for (let at = node; at; at = at.parentElement) if (getComputedStyle(at).opacity !== "1") return false;
+    const { x, y, height } = node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(x + 4, y + height / 2));
+  });
+  await expect(page.getByRole("button", { name: "Stop the reply" })).toBeVisible();
+  await expect.poll(shown).toBe(true);
+  await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
+  await page.mouse.move(1, 1);
+  await expect.poll(shown).toBe(true);
+});
+
 test("the licenses of the fonts go along with them", async () => {
   const assets = resolve(import.meta.dirname, "../../.nsh/ui/chat/assets");
   const files = (await readdir(assets, { recursive: true })).filter((file) => /-OFL.*\.txt$/.test(file));

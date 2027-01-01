@@ -1,5 +1,5 @@
 import { type ClipboardItem, computed, createMotion, effect, type InputRef, linkedSignal, platform, signal, Text, untracked, View, type ViewRef, type JSX } from "nsh";
-import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, SENT, toneColor, type IconSource, Unfold, WorkingMark, WRITING } from "../ui";
+import { ActionMenu, type ActionSection, BUBBLE, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, SENT, toneColor, type IconSource, Unfold, WorkingMark, WRITING } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
@@ -222,7 +222,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
       </If>
       <If when={!editing()} else={<EditedMessage message={props.message} edits={props.edits} actions={props.actions} onCancel={cancel} />}>
       <If when={text()}>
-        <View class="max-w-[78%] gap-2 rounded-(--radius-bubble) bg-accent px-[18px] py-2.5">
+        <View class={BUBBLE}>
           <Each of={passagesOf(text())}>
             {(passage, index) => (
               <View classList={{ "border-l-2 border-input pl-3": passage().quote }}>
@@ -240,7 +240,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
           </Each>
         </View>
       </If>
-      <View class={`-mb-4 pointer-coarse:mb-0 -mr-2 flex-row items-center ${REVEALED}`}>
+      <View class={`-mr-2 flex-row items-center ${REVEALED}`}>
         <MessageTime message={props.message} />
         <Versions message={props.message} version={props.version} actions={props.actions} />
         <If when={text()}>
@@ -422,10 +422,7 @@ export function Reply(props: {
   const revealed = () => props.last || reading() || (proof() && proof()?.state !== "verified") ? "" : REVEALED;
   return (
     <View class="group/message gap-2 pb-2">
-      {/* For screen readers, which go from heading to heading. To the eye the name stands at the foot. */}
-      <View class="-mb-2 h-px overflow-hidden">
-        <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
-      </View>
+      <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
       <If when={work()}><WorkLine message={props.message} of={props.research && plannedFor(props.research.chat, props.message)?.length} cost={streaming() || !price() ? undefined : costOf(props.message, price()!)} open={workOpen()} onToggle={() => props.unfolded.toggle(props.message.id, WORK)} /></If>
       <Each of={shown().map(({ index }) => index)}>
         {(index, place) => <Part part={shown()[place()]?.part} broken={brokenStep(index())} sources={sources()} active={active(place())} complete={props.message.status === "done"} onFlow={place() === shown().length - 1 ? flows.set : undefined} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} onText={props.actions && ((page) => props.actions!.preview(readingOf(props.message.id, page)))} found={props.found?.(index())} instead={instead} />}
@@ -499,7 +496,6 @@ export function Reply(props: {
               </View>
             )}
           </If>
-          <If when={!streaming()}><Text accessibilityElementsHidden class="px-1.5 text-xs text-muted-foreground">{props.modelName}</Text></If>
           <If when={!streaming()}><MessageTime message={props.message} /></If>
         </View></Unfold>
       </If>

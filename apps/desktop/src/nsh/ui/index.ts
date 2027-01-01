@@ -1,7 +1,7 @@
 import "./fonts";
 export { type Action, ActionArea, ActionMenu, type ActionSection } from "./Actions";
 export { Button, FoldButton, IconButton, LIT, LIT_PLACE, LIT_QUIET, OPEN_PLACE, pressRow, PressTarget, RowControl } from "./Button";
-export { Card, CardHeader, Section, SECTION_TITLE, SURFACE } from "./Card";
+export { BUBBLE, Card, CardHeader, Section, SECTION_TITLE, SURFACE } from "./Card";
 export { Badge, Detail, Divider, Empty, Label, Muted, StateLabel, Stat, TEE, TeeMark, TONE_TEXT, toneColor, Value } from "./Display";
 export { Dialog } from "./Dialog";
 export { Disclosure } from "./Disclosure";

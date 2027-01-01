@@ -1,7 +1,7 @@
 // A shared copy as its readers see it: on the page the link leads to, and in the
 // preview before the link is made. It only shows; a page of a reply stays source code.
 import { List, signal, Text, View, type JSX } from "nsh";
-import { Icon, icons, LIT_QUIET, PressTarget } from "../../ui";
+import { BUBBLE, Icon, icons, LIT_QUIET, PressTarget } from "../../ui";
 import { passagesOf } from "../engine/quote";
 import { t } from "../i18n";
 import { Markdown } from "../Markdown";
@@ -59,7 +59,7 @@ export function SharedChatView(props: {
 
 function Sent(props: { text: string }) {
   return (
-    <View class="max-w-[78%] gap-2 rounded-(--radius-bubble) bg-accent px-[18px] py-2.5">
+    <View class={BUBBLE}>
       <Each of={passagesOf(props.text)}>
         {(passage) => (
           <View classList={{ "border-l-2 border-input pl-3": passage().quote }}>

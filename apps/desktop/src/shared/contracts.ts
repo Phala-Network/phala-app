@@ -53,6 +53,15 @@ export interface DesktopApi {
   getCliRegistration(): Promise<CliRegistration>;
   setCliRegistration(installed: boolean): Promise<CliRegistration>;
   takeSupervisionNotice(): Promise<string | null>;
+  /** The copy of the macOS app from before its bundle identifier changed; absent elsewhere. */
+  previousApp: {
+    /** "running" when the background service that runs is its own; "idle" when it is not, or that is unknown. */
+    status(): Promise<"absent" | "idle" | "running">;
+    /** Quits it, moves it to the Trash and restarts this app. */
+    replace(): Promise<void>;
+    /** Whether to ask about Open at Login, which macOS turned off with the change; true once. */
+    takeLoginQuestion(): Promise<boolean>;
+  } | undefined;
   stopAllAndQuit(): Promise<void>;
   // Desktop-only capabilities are absent in the web UI.
   /** Closes the window as its close button does; the app keeps running. */

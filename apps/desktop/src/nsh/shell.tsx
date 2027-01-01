@@ -17,6 +17,7 @@ import { DesktopMenus } from "./menus";
 import { windowMaterial } from "./ui/platform";
 import { followAgents } from "./pages/agents";
 import { cancelConfirmations } from "./confirm";
+import { finishMoveFromPreviousApp } from "./previous-app";
 import { Overview } from "./Overview";
 import { Models } from "./Models";
 import { Agents } from "./Agents";
@@ -146,6 +147,7 @@ function Workspace(props: { focus?: () => void; chat?: Chat }) {
     if (backendConnected()) untracked(() => void checkForUpdates());
   });
   cleanup(cancelConfirmations);
+  finishMoveFromPreviousApp();
   followAgents();
   const usageCache: UsageCache = {};
   const { request, resume, registerPageSheet } = createMenuNavigation();
@@ -198,7 +200,7 @@ function setupDesktopWindow() {
   const focus = () => void mainWindow.focus(win).catch(report);
   cleanup(Application.on("reopen", focus));
   cleanup(UrlScheme.on("open", ({ url }) => {
-    if (url === "org.dstack.private-ai-proxy://oauth/return") focus();
+    if (url.endsWith("://oauth/return")) focus();
   }));
   cleanup(win.on("closePress", () => {
     if (status() === "ready") void api.closeWindow?.().catch(report);

@@ -199,10 +199,10 @@ mod platform {
     pub fn is_enabled() -> Result<bool, String> {
         match unsafe { SMAppService::mainAppService().status() } {
             SMAppServiceStatus::Enabled => Ok(true),
-            SMAppServiceStatus::NotRegistered | SMAppServiceStatus::RequiresApproval => Ok(false),
-            SMAppServiceStatus::NotFound => {
-                Err("Open at Login is unavailable for this installation".to_string())
-            }
+            // macOS answers NotFound for an app that it has never registered.
+            SMAppServiceStatus::NotRegistered
+            | SMAppServiceStatus::NotFound
+            | SMAppServiceStatus::RequiresApproval => Ok(false),
             _ => Err("Open at Login returned an unknown system status".to_string()),
         }
     }
@@ -235,7 +235,10 @@ mod platform {
             if unsafe { service.status() } != SMAppServiceStatus::Enabled {
                 return Err("Open at Login could not be enabled".to_string());
             }
-        } else if current != SMAppServiceStatus::NotRegistered {
+        } else if !matches!(
+            current,
+            SMAppServiceStatus::NotRegistered | SMAppServiceStatus::NotFound
+        ) {
             unsafe { service.unregisterAndReturnError() }.map_err(|error| {
                 tracing::warn!(
                     "Cannot unregister Open at Login: {}",

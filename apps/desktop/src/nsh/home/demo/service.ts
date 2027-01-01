@@ -234,7 +234,7 @@ const answers: { [M in UiMethod]?: (params: UiRequests[M]) => UiResponses[M] } =
 const platform: UiPlatform = {
   getAppVersion: async () => VERSION, setUpdateChannel: async (channel) => channel,
   prepareUpdate: async () => ({ enabled: true, systemManaged: false, packageManagerChannel: false, currentVersion: VERSION, channel: "stable", version: null, upgradeCommands: [] }),
-  restartToUpdate: elsewhere, takeSupervisionNotice: async () => null, setCliRegistration: elsewhere,
+  restartToUpdate: elsewhere, takeSupervisionNotice: async () => null, previousApp: undefined, setCliRegistration: elsewhere,
   getCliRegistration: async () => ({ command: "phala-ai", executable: "", commandPath: "/usr/local/bin/phala-ai", installed: true, onPath: true, systemManaged: false }),
   stopAllAndQuit: async () => undefined, closeWindow: undefined, quit: undefined, relaunch: elsewhere,
   copyText: async (text) => void await Clipboard.writeText(text),

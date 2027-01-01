@@ -43,7 +43,7 @@ fn notice_once(marker: &str, message: Text) -> Option<Message> {
     }
 }
 
-fn record_notice(data: &Path, marker: &str) -> io::Result<bool> {
+pub(crate) fn record_notice(data: &Path, marker: &str) -> io::Result<bool> {
     desktop_core::private_fs::create_private_dir(data)?;
     match desktop_core::private_fs::write_private(&data.join(marker), "") {
         Ok(()) => Ok(true),

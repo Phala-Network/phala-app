@@ -255,7 +255,8 @@ verification timestamp exists. The main view, profile list, tray and CLI use tha
 rule. Saving a profile does not perform attestation; starting protection does.
 
 Device authorization completes by polling, so the browser never returns to the
-app. The scheme in `nsh.json` lets NSH receive `{bundle identifier}://oauth/return`.
+app. The schemes in `nsh.json` let NSH receive `com.phala.app://oauth/return`, and the
+same link with the previous identifier `org.dstack.private-ai-proxy`.
 That link only focuses the app and open account editor. It carries no code or
 token and cannot finish authorization.
 

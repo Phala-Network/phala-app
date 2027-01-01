@@ -80,9 +80,9 @@ pub(super) fn sandbox(name: &str) -> Sandbox {
     let data_dir = if cfg!(target_os = "macos") {
         home.join("Library")
             .join("Application Support")
-            .join(APP_IDENTIFIER)
+            .join(DATA_IDENTIFIER)
     } else {
-        home.join(APP_IDENTIFIER)
+        home.join(DATA_IDENTIFIER)
     };
     let staged = data_dir.join("helpers").join(helper_binary_name());
     write(&staged, "#!/bin/sh\n");

@@ -317,7 +317,7 @@ only at startup, such as Codex's app server, needs a restart to see them
 
 Product identity is committed where each consumer reads it:
 
-- `nsh.json` names the app, window title, identifier and URL scheme. Keep
+- `nsh.json` names the app, window title, identifier and URL schemes. Keep
   `src-tauri/tauri.conf.json` in sync for the installer metadata, publisher,
   artwork and DMG layout. `core/src/brand.rs` defines the product name,
   install name, identifier and publisher for Rust, and its unit test fails when
@@ -327,8 +327,14 @@ Product identity is committed where each consumer reads it:
   WinGet package names, so changing it would install a second copy beside the
   first. People still see "Phala" everywhere: `tauri.macos.conf.json` names the
   app `Phala.app`, and `installer/windows.nsh` names the shortcuts and the
-  Installed apps entry. The identifier names the data directory and
-  credential namespace, so a mismatch would split user data.
+  Installed apps entry.
+- The app has two identifiers. `APP_IDENTIFIER` (`com.phala.app`) is what the
+  system knows the app by: the macOS bundle identifier, the Windows
+  AppUserModelID and the Linux desktop entry. `DATA_IDENTIFIER`
+  (`org.dstack.private-ai-proxy`) was both through 0.17.0 and still names what
+  an installation keeps: data directories, the login service, the Windows pipe
+  and `/usr/lib` on Linux. Changing it would lose user data. See
+  [Application identity](docs/client-architecture.md#application-identity).
 - `core/src/brand.rs` also holds the tagline and the support link, and derives
   the default service from `ServiceProvider::DEFAULT`; the renderer receives
   the tagline and the providers as generated contracts. The tagline is "Private
@@ -357,9 +363,8 @@ npm exec tauri icon brand/phala/icon/app-icon.png -- -o /tmp/icons
 ```
 
 A second brand updates the manifest, installer config, `brand.rs`, app assets
-and support contact together. Its identifier gives it a separate data and credential
-namespace. The default identifier `org.dstack.private-ai-proxy` also differs
-from earlier beta builds.
+and support contact together. Its own `DATA_IDENTIFIER` gives it a separate data
+and credential namespace.
 
 ## Packaging And Releases
 

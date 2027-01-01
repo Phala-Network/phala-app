@@ -695,5 +695,15 @@
   "web.linkUnavailable": "This link is unavailable",
   "web.linkInsecure": "Only secure external links are allowed",
   "listener.invalid.port": "Enter a port from %{min} to 65535.",
-  "error.fromService": "%{text}"
+  "error.fromService": "%{text}",
+  "previous.title": "Replace the earlier version of Phala?",
+  "previous.text": "Private AI Proxy, the earlier version, is still installed, and Phala can't run beside it. Phala will quit it, move it to the Trash and restart. Your settings are kept.",
+  "previous.confirm": "Move to Trash",
+  "previous.later": "Not Now",
+  "previous.installed": "The earlier version is still installed.",
+  "previous.installedText": "Private AI Proxy is using the background service, and Phala can't run beside it. Replace it to continue.",
+  "previous.replace": "Replace Earlier Version…",
+  "previous.login": "Open Phala at login?",
+  "previous.loginText": "To macOS this version is a new app, so Open at Login is off. Turn it on if you used it before.",
+  "previous.loginConfirm": "Open at Login"
 }

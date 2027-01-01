@@ -251,6 +251,8 @@ async fn host() -> Native {
         if let Err(error) = blocking(autostart::enable_default).await {
             tracing::warn!("Cannot enable the default Open at Login setting: {error}");
         }
+        #[cfg(all(target_os = "macos", not(feature = "mac-app-store")))]
+        previous::login::skip_on_first_install();
         let (send, receive) = oneshot::channel();
         *NOTICE.lock().await = Some(receive);
         let client =
@@ -418,6 +420,18 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
             prepare_exit().await;
             desktop::quit();
         }
+        #[cfg(all(target_os = "macos", not(feature = "mac-app-store")))]
+        "replace_previous_app" => {
+            runtime()?
+                .spawn(async {
+                    let client = host().await.0;
+                    blocking(move || previous::copy::replace(&client)).await
+                })
+                .await
+                .map_err(|_| FAILED)??;
+            prepare_exit().await;
+            desktop::restart();
+        }
         "relaunch_app" => {
             prepare_exit().await;
             desktop::restart();
@@ -545,6 +559,16 @@ async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
                 None
             };
             return Ok(json!(cli::registration(client, installed).await?));
+        }
+        #[cfg(all(target_os = "macos", not(feature = "mac-app-store")))]
+        "previous_app_status" => {
+            return Ok(json!(
+                blocking(move || Ok(previous::copy::status(&client))).await?
+            ));
+        }
+        #[cfg(all(target_os = "macos", not(feature = "mac-app-store")))]
+        "take_login_question" => {
+            return Ok(json!(blocking(previous::login::take_question).await?));
         }
         "stop_all_and_quit" => {
             blocking(move || client.shutdown()).await?;

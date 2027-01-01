@@ -6,7 +6,7 @@ import { ServiceError } from "../shared/lib/error-message";
 let PapHost: typeof import("pap-host").PapHost;
 import { createDesktopApi, type Backend, type UiPlatform, type UiTransport } from "../shared/backends/create-api";
 import { UNAVAILABLE_STATE } from "../shared/contracts";
-import type { DownloadEvent, TextCode, UiEvent, UiEventPayloads } from "../shared/contracts";
+import type { DistributionCapabilities, DownloadEvent, TextCode, UiEvent, UiEventPayloads } from "../shared/contracts";
 
 async function invoke<T>(method: string, params: object = {}): Promise<T> {
   const reply: { result: T } | { error: { message: string; messageCode?: TextCode } } = JSON.parse(await PapHost.call(method, JSON.stringify(params)));
@@ -48,6 +48,7 @@ function eventStream(onProgress: (event: DownloadEvent) => void): UiTransport["s
 
 export async function createBackend(): Promise<Backend> {
   ({ PapHost } = await import("pap-host"));
+  const capabilities: DistributionCapabilities = JSON.parse(PapHost.distribution());
   let download: ((event: DownloadEvent) => void) | undefined;
   async function closeWindow() {
     const win = Window.get("main");
@@ -78,6 +79,11 @@ export async function createBackend(): Promise<Backend> {
     getCliRegistration: () => invoke("get_cli_registration"),
     setCliRegistration: (installed) => invoke("set_cli_registration", { installed }),
     takeSupervisionNotice: () => invoke("take_supervision_notice"),
+    previousApp: device.os === "macos" && capabilities.nativeUpdates ? {
+      status: () => invoke("previous_app_status"),
+      replace: () => invoke("replace_previous_app"),
+      takeLoginQuestion: () => invoke("take_login_question"),
+    } : undefined,
     // The host exits once the background service has stopped.
     stopAllAndQuit: () => invoke("stop_all_and_quit"),
     closeWindow,
@@ -114,7 +120,7 @@ export async function createBackend(): Promise<Backend> {
   };
   return {
     desktopApi: createDesktopApi(transport, platform),
-    distributionCapabilities: JSON.parse(PapHost.distribution()),
+    distributionCapabilities: capabilities,
     session: undefined,
     dispose() {
       stopQuit();

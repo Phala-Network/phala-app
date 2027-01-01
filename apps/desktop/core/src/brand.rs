@@ -33,12 +33,18 @@ pub const SERVICE_DEFAULT_URL: &str = match ServiceProvider::DEFAULT.preset_url(
 #[macro_export]
 macro_rules! app_identifier {
     () => {
-        "org.dstack.private-ai-proxy"
+        "com.phala.app"
     };
 }
-/// `identifier` in src-tauri/tauri.conf.json. It names the per-user app data
-/// directory and credential namespace on every platform.
+/// `id` in nsh.json and `identifier` in src-tauri/tauri.conf.json: the macOS
+/// bundle identifier, the Windows AppUserModelID and the Linux desktop entry. The
+/// Mac App Store build overrides it in src-tauri/tauri.appstore.conf.json.
 pub const APP_IDENTIFIER: &str = app_identifier!();
+/// The app's identifier through 0.17.0. It names what an installation keeps: the
+/// app data and agent directories, the login service, the Windows pipe and
+/// `DATA_IDENTIFIER` in src-tauri/installer/windows.nsh. The app still opens
+/// links with it as their scheme. Changing it would lose existing data.
+pub const DATA_IDENTIFIER: &str = "org.dstack.private-ai-proxy";
 
 /// A project resource Settings, the Help menu and the tray link to. The
 /// renderer receives the URLs as generated constants.
@@ -75,7 +81,8 @@ mod tests {
         assert_eq!(shell["name"], PRODUCT_NAME);
         assert_eq!(shell["window"]["title"], PRODUCT_NAME);
         assert_eq!(shell["id"], APP_IDENTIFIER);
-        assert_eq!(shell["schemes"], serde_json::json!([APP_IDENTIFIER]));
+        let schemes = serde_json::json!([APP_IDENTIFIER, DATA_IDENTIFIER]);
+        assert_eq!(shell["schemes"], schemes);
 
         let config: serde_json::Value =
             serde_json::from_str(include_str!("../../src-tauri/tauri.conf.json"))
@@ -84,8 +91,20 @@ mod tests {
         assert_eq!(config["identifier"], APP_IDENTIFIER);
         assert_eq!(
             config["plugins"]["deep-link"]["desktop"]["schemes"],
-            serde_json::json!([APP_IDENTIFIER])
+            schemes
         );
         assert_eq!(config["bundle"]["publisher"], ORGANIZATION_NAME);
+
+        // The App Store app keeps its bundle identifier until its own move.
+        let store: serde_json::Value =
+            serde_json::from_str(include_str!("../../src-tauri/tauri.appstore.conf.json"))
+                .expect("tauri.appstore.conf.json is valid JSON");
+        assert_eq!(store["identifier"], DATA_IDENTIFIER);
+
+        // A Windows checkout ends the lines with CRLF.
+        let define = format!("!define DATA_IDENTIFIER \"{DATA_IDENTIFIER}\"");
+        assert!(include_str!("../../src-tauri/installer/windows.nsh")
+            .lines()
+            .any(|line| line == define));
     }
 }

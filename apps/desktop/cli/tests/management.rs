@@ -316,7 +316,7 @@ impl LinuxInstall {
         let bin = root.join("bin");
         let data = home
             .join(".local/share")
-            .join(desktop_core::brand::APP_IDENTIFIER);
+            .join(desktop_core::brand::DATA_IDENTIFIER);
         let runtime = root.join("runtime");
         fs::create_dir_all(&data).unwrap();
         desktop_core::private_fs::create_private_dir(&runtime).unwrap();
@@ -439,7 +439,7 @@ fn verified_backend_fixture(
     let state = serde_json::to_string(&desktop_core::contracts::AppStateWire::from(state)).unwrap();
     let mut version = json!({
         "apiVersion": desktop_core::protocol::API_VERSION,
-        "product": desktop_core::brand::APP_IDENTIFIER,
+        "product": desktop_core::brand::DATA_IDENTIFIER,
         "version": desktop_core::protocol::BUILD_VERSION,
         "instanceId": "test-instance",
         "processId": std::process::id(),
@@ -1071,7 +1071,7 @@ impl NewerBackend {
         let process = KillOnDrop::spawn(std::process::Command::new("sleep").arg("60"));
         let version = json!({
             "apiVersion": desktop_core::protocol::API_VERSION,
-            "product": desktop_core::brand::APP_IDENTIFIER,
+            "product": desktop_core::brand::DATA_IDENTIFIER,
             "version": "999.0.0",
             "instanceId": "newer-instance",
             "processId": process.0.id(),
@@ -2370,7 +2370,7 @@ async fn an_old_backend_falls_back_during_uninstall_cleanup() {
     fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
     let data = home
         .join(".local/share")
-        .join(desktop_core::brand::APP_IDENTIFIER);
+        .join(desktop_core::brand::DATA_IDENTIFIER);
     fs::create_dir_all(&data).unwrap();
     let bin = root.join("bin");
     fs::create_dir_all(&bin).unwrap();
@@ -2382,7 +2382,7 @@ async fn an_old_backend_falls_back_during_uninstall_cleanup() {
     let process = KillOnDrop::spawn(Command::new("sleep").arg("60"));
     let version = json!({
         "apiVersion": protocol::API_VERSION,
-        "product": desktop_core::brand::APP_IDENTIFIER,
+        "product": desktop_core::brand::DATA_IDENTIFIER,
         "version": "0.10.0",
         "instanceId": "old-backend",
         "processId": process.0.id(),

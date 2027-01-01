@@ -64,7 +64,7 @@ test("the Native Shell payload and dependencies ship with signed updater package
   const root = await mkdtemp(path.join(os.tmpdir(), "pap-package-linux-"));
   try {
     const payload = path.join(root, "payload");
-    const identifier = "org.dstack.private-ai-proxy";
+    const identifier = "com.phala.app";
     const sidecars = path.join(root, "sidecars");
     const triple = process.arch === "arm64" ? "aarch64-unknown-linux-gnu" : "x86_64-unknown-linux-gnu";
     await mkdir(sidecars);
@@ -73,7 +73,7 @@ test("the Native Shell payload and dependencies ship with signed updater package
     await writeFile(path.join(payload, "PrivateAIProxy"), "runner", { mode: 0o755 });
     await writeFile(path.join(payload, "nsh/bundle.nshc"), "bytecode");
     await writeFile(path.join(payload, "nsh/assets/tray.png"), "asset");
-    await writeFile(path.join(payload, identifier + ".desktop"), "[Desktop Entry]\nExec=PrivateAIProxy %u\n");
+    await writeFile(path.join(payload, identifier + ".desktop"), "[Desktop Entry]\nExec=PrivateAIProxy %u\nStartupWMClass=com.phala.app\n");
     await writeFile(path.join(payload, identifier + ".png"), "icon");
     execFileSync(process.execPath, [path.join(appRoot, "node_modules/@tauri-apps/cli/tauri.js"), "signer", "generate", "--ci", "-p", "", "-w", path.join(root, "key")], { stdio: "ignore" });
 
@@ -99,7 +99,7 @@ test("the Native Shell payload and dependencies ship with signed updater package
     assert.match(debListing(deb), /-rwxr-xr-x root\/root .* \.\/usr\/libexec\/private-ai-proxy\/restart-user-service$/m);
     const expectedStart = /^ExecStart=\/usr\/bin\/private-ai-proxy-service --supervised$/m;
     const payloadTar = execFileSync("dpkg-deb", ["--fsys-tarfile", deb]);
-    const prefix = "usr/lib/" + identifier;
+    const prefix = "usr/lib/org.dstack.private-ai-proxy";
     for (const [name, value] of [["private-ai-proxy-desktop", "runner"], ["nsh/bundle.nshc", "bytecode"], ["nsh/assets/tray.png", "asset"]]) {
       const file = path.join(prefix, name);
       assert.equal(execFileSync("bsdtar", ["-xOf", "-", "./" + file], { input: payloadTar, encoding: "utf8" }), value);
@@ -114,7 +114,16 @@ test("the Native Shell payload and dependencies ship with signed updater package
     assert.match(debListing(deb), /\.\/usr\/bin\/pap -> private-ai-proxy$/m);
     assert.match(debListing(deb), /\.\/usr\/bin\/phala-ai -> private-ai-proxy$/m);
     assert.match(debListing(deb), /\.\/usr\/bin\/aci -> private-ai-proxy$/m);
-    assert.match(debListing(deb), /\.\/usr\/share\/applications\/org\.dstack\.private-ai-proxy\.desktop$/m);
+    const applications = "usr/share/applications";
+    for (const [id, entry] of [
+      [identifier, "[Desktop Entry]\nExec=private-ai-proxy-desktop %u\nStartupWMClass=com.phala.app\n"],
+      // Launchers pinned before the identifier changed keep working, without a second menu entry.
+      ["org.dstack.private-ai-proxy", "[Desktop Entry]\nExec=private-ai-proxy-desktop %u\nNoDisplay=true\n"],
+    ]) {
+      assert.equal(execFileSync("bsdtar", ["-xOf", "-", `./${applications}/${id}.desktop`], { input: payloadTar, encoding: "utf8" }), entry);
+      assert.equal(member(rpm, `./${applications}/${id}.desktop`), entry);
+      assert.equal(member(arch, `${applications}/${id}.desktop`), entry);
+    }
     const tauri = JSON.parse(await readFile(path.join(appRoot, "src-tauri/tauri.conf.json"), "utf8"));
     // Debian Policy 5.6.2: a name and an email address, in every format.
     assert.equal(output("dpkg-deb", ["-f", deb, "Maintainer"]), maintainer);

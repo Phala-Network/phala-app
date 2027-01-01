@@ -1,6 +1,6 @@
 {
   "name": "Phala",
-  "id": "org.dstack.private-ai-proxy",
+  "id": "com.phala.app",
   "version": "0.17.0",
   "entry": "src/nsh/App.tsx",
   "theme": "src/nsh/theme.json",
@@ -12,6 +12,7 @@
     "web": "brand/phala/icon/default.png"
   },
   "schemes": [
+    "com.phala.app",
     "org.dstack.private-ai-proxy"
   ],
   "dependencies": {

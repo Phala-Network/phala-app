@@ -60,7 +60,7 @@ pub(crate) fn version() -> &'static Version {
             .unwrap_or_default();
         Version {
             api_version: API_VERSION,
-            product: desktop_core::brand::APP_IDENTIFIER.into(),
+            product: desktop_core::brand::DATA_IDENTIFIER.into(),
             version: BUILD_VERSION.into(),
             instance_id: format!("{}-{started}", std::process::id()),
             process_id: std::process::id(),

@@ -82,6 +82,7 @@ const platform: UiPlatform = {
   restartToUpdate: installUpdate,
   getCliRegistration: unavailable,
   takeSupervisionNotice: async () => null,
+  previousApp: undefined,
   setCliRegistration: unavailable,
   stopAllAndQuit: async () => undefined,
   closeWindow: undefined,

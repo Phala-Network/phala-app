@@ -856,5 +856,15 @@
   "service.fileNotSaved": "无法保存文件，请检查文件夹是否可写。",
   "service.pageNotOpened": "无法在浏览器中打开页面",
   "service.notificationSettingsManual": "请在桌面环境的设置中打开“通知”。",
-  "service.runsInBackground": "Phala 现在在后台运行，重启后仍保持保护；可在“设置”中关闭。"
+  "service.runsInBackground": "Phala 现在在后台运行，重启后仍保持保护；可在“设置”中关闭。",
+  "previous.title": "替换旧版 Phala？",
+  "previous.text": "旧版应用 Private AI Proxy 仍在这台 Mac 上，Phala 无法与它同时运行。Phala 会退出旧版，将其移到废纸篓，然后重新启动。你的设置会保留。",
+  "previous.confirm": "移到废纸篓",
+  "previous.later": "以后",
+  "previous.installed": "旧版应用仍未移除。",
+  "previous.installedText": "Private AI Proxy 正在使用后台服务，Phala 无法与它同时运行。替换旧版后即可继续。",
+  "previous.replace": "替换旧版…",
+  "previous.login": "登录时打开 Phala？",
+  "previous.loginText": "对 macOS 来说，这个版本是一个新应用，因此“登录时打开”已关闭。如果你以前用过，可以重新打开。",
+  "previous.loginConfirm": "登录时打开"
 }

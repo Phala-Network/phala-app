@@ -807,6 +807,24 @@ impl Client {
         self.shutdown_owned(Some(&installed_backend()?), ShutdownMode::UpdateRestart)
     }
 
+    /// Whether the running backend was started from `service`.
+    pub fn runs(&self, service: &Path) -> Result<bool, Message> {
+        match block_on(open())? {
+            Ok(connection) => Ok(executable_matches(&connection.version.executable, service)?),
+            Err(error) if absent(&error) => Ok(false),
+            Err(error) => Err(connection_error(error)),
+        }
+    }
+
+    /// Stops the backend of a copy of this app that this one replaces, as
+    /// [`Self::stop_for_restart`] does. `service` is the executable it started from.
+    pub fn stop_replaced(&self, service: &Path) -> Result<(), Message> {
+        if self.is_running()? {
+            self.shutdown_owned(Some(service), ShutdownMode::UpdateRestart)?;
+        }
+        Ok(())
+    }
+
     pub fn restart_service(&self) -> Result<(), Message> {
         self.refuse_if_outdated()?;
         let expected = installed_backend()?;
@@ -1138,7 +1156,7 @@ async fn open_at(endpoint: &Path, timeout: Duration) -> io::Result<Connection> {
             .filter(|version| {
                 status == StatusCode::OK
                     && version.api_version == protocol::API_VERSION
-                    && version.product == crate::brand::APP_IDENTIFIER
+                    && version.product == crate::brand::DATA_IDENTIFIER
             })
             .ok_or_else(|| {
                 io::Error::new(
@@ -1399,7 +1417,7 @@ mod tests {
             request_headers(&mut stream).await;
             let version = serde_json::json!({
                 "apiVersion": crate::protocol::API_VERSION,
-                "product": crate::brand::APP_IDENTIFIER,
+                "product": crate::brand::DATA_IDENTIFIER,
                 "version": crate::protocol::BUILD_VERSION,
                 "instanceId": "test-instance",
                 "processId": 1,
@@ -1523,7 +1541,7 @@ mod tests {
     fn backend(version: &str, executable: &std::path::Path) -> crate::protocol::Version {
         crate::protocol::Version {
             api_version: crate::protocol::API_VERSION,
-            product: crate::brand::APP_IDENTIFIER.into(),
+            product: crate::brand::DATA_IDENTIFIER.into(),
             version: version.into(),
             instance_id: "instance".into(),
             process_id: 1,

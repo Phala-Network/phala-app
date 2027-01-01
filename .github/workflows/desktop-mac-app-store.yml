@@ -301,7 +301,7 @@ jobs:
             cat "$APPLE_API_KEY_ROOT/auth.json" >&2
             exit 1
           fi
-          bundle_id="$(jq -er '.identifier | select(type == "string" and length > 0)' apps/desktop/src-tauri/tauri.conf.json)"
+          bundle_id="$(jq -er '.identifier | select(type == "string" and length > 0)' apps/desktop/src-tauri/tauri.appstore.conf.json)"
           asc --read-only apps list --bundle-id "$bundle_id" --paginate --output json > "$APPLE_API_KEY_ROOT/apps.json"
           app_id="$(jq -er --arg bundle_id "$bundle_id" '
             if (.data | length) != 1

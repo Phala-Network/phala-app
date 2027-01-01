@@ -14,6 +14,58 @@ Manual keys and ordinary profile edits use Save. Persistence does not start gate
 browser authorization, verification and `credentials.toml`; the renderer only
 receives presentation and non-secret account metadata.
 
+## Short-lived sign-in for Chat
+
+Web and desktop builds opt in independently for each issuer. Set
+`CHAT_PHALA_SHORT_TOKENS=1` or `CHAT_REDPILL_SHORT_TOKENS=1` when staging the web
+app or compiling the desktop app. Both default to off. The web settings for
+RedPill need the scopes `openid profile user:org:read`. RedPill refuses a
+sign-in without `user:org:read` (HTTP 401). These settings leave
+manual keys, proxy profiles and phone sign-in alone. Allow the app's origin
+first. List the client as a browser client only when you enable the
+corresponding switch in the app. For a listed client, RedPill refuses to
+activate a long-lived secret and returns 404 `not_available` on new key
+requests when token issuance is off. An unconfirmed key expires after an hour.
+Browser requests to providers refuse redirects even with both switches off.
+Browser sessions expire after 30 idle days or 90 days total. Desktop sessions
+expire after 90 idle days or 365 days total.
+
+Phala Chat adds `offline_access` to its PKCE or device request. RedPill Chat
+continues to obtain a managed key through Clerk. When a new or existing sign-in
+has only a key, Chat tries the issuer's exchange under the device lock. An
+exchange failure leaves that key usable. Chat tries again after a pause, as for
+renewals: it doubles from one second up to a minute, or lasts as long as the
+issuer asks. A desktop without a key store skips exchange and requests Phala sign-in without
+`offline_access`. If the first save fails, Chat keeps using the original key.
+If a later save fails, Chat uses the access token while it is valid and keeps
+asking with the stored refresh token.
+
+Chat stores the pair alongside the key and opens the sealed record again
+before proving possession. Phala takes the first renewal as proof, even if
+its answer is lost. RedPill takes activation with the new access token.
+Chat discards the old key only after a successful answer and a verified save.
+
+Before sending, Chat renews with less than 31 minutes left and retries once
+after a 401. If the issuer grants 31 minutes or less at the end of a session,
+Chat uses that token until expiry. During a temporary renewal failure, Chat
+can still use unexpired access unless the service refused it or the issuer
+disabled the device. A second 401 offers sign-in again.
+
+For a renewable session, only the access token goes to the attested Chat
+service. The refresh token stays in the device's sealed sign-in store and goes
+only to the issuer for renewal or revocation. An uncertain renewal retries the stored
+refresh token. Failed revocations stay queued for reconnect or restart.
+Switching off new issuance leaves previously stored sessions renewable.
+Keep server support available until all such sessions have ended.
+
+Returning to an app version without renewal uses the access token as an
+ordinary key. The user must sign in again when it expires, within an hour.
+On desktop that version also drops the refresh token on its first save.
+Saved chats stay on the device.
+
+From this directory, `node tests/chat/short-tokens.mjs` checks both issuers
+in two tabs using Playwright's Chromium, Firefox and WebKit and local stand-ins.
+
 ## Authorization
 
 Phala uses device authorization at `cloud-api.phala.com`, with

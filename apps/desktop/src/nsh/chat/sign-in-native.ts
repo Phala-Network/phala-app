@@ -7,7 +7,7 @@ import { planFacts, refreshFacts } from "./payer-facts";
 import { choosePayer, payerId, UNKNOWN_PLACE } from "./payer-choice";
 
 /** The app's side of it. */
-export type ChatSignIn = Pick<DesktopApi, "pollAccountLogin" | "getAccountBalance" | "openTopUp" | "openApiKeyPage"> & NonNullable<DesktopApi["chatSignIn"]> & {
+export type ChatSignIn = Pick<DesktopApi, "pollAccountLogin" | "getAccountBalance" | "openTopUp" | "openApiKeyPage"> & Omit<NonNullable<DesktopApi["chatSignIn"]>, "beginAccountLogin" | "pollAccountLogin"> & {
   beginAccountLogin(profile: ConfidentialProfileInput, adding?: Adding): Promise<LoginPresentation>;
   /** Where the app keeps a sign-in that waits, for a page that went away: goes on with it, if there is one. */
   resume?(): Promise<(LoginPresentation & { provider: AccountProvider; adding?: Adding }) | null>;
@@ -139,6 +139,7 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
     return shown();
   };
   return {
+    retryRevocations: api.retryRevocations,
     async restore() {
       const { state, items } = await files.open(PLACE);
       if (state === "locked") throw new Error("This device does not give its keys now.");

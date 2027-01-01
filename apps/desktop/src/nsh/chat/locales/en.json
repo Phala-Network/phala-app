@@ -995,6 +995,8 @@
   "error.rateLimit": "Too many requests. Wait a moment, then try again.",
   "error.researchLimit": "Your deep research for today is used up. It is there again tomorrow.",
   "error.unauthorized": "Your sign-in has expired. Sign in again.",
+  "error.deviceDisabled": "This device has been disabled. Enable it in the dashboard to send messages.",
+  "error.renewal": "Could not renew your sign-in. Try sending again later.",
   "error.accountUnsupported": "Chat is not available for this account yet",
   "error.forbidden": "This account is not allowed to do this.",
   "error.invalidRequest": "The service could not accept this message. Try again, or change it.",

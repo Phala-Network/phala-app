@@ -89,6 +89,7 @@ export class AnswerLost extends Error {}
 export const ALL_PROVIDERS: readonly AccountProvider[] = ["phala", "redpill"];
 
 export interface AccountService {
+  retryRevocations?: boolean;
   /** Where one can sign in now. Without it at all. */
   providers?: readonly AccountProvider[];
   /** The account of the last session, if it is still signed in. */
@@ -181,6 +182,12 @@ export function createAccountStore(service: AccountService, device: AccountDevic
 
   const tell: TellKeysLeft = (keys) => { if (keys.length) device.onKeysLeft?.(keys); };
   const endKeys = async () => { await service.payers?.end(tell).catch(console.error); };
+  if (service.retryRevocations) {
+    const online = () => void endKeys();
+    globalThis.addEventListener?.("online", online);
+    const timer = setInterval(online, 60_000);
+    cleanup(() => { clearInterval(timer); globalThis.removeEventListener?.("online", online); });
+  }
   let ending: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => clearTimeout(ending));
   /** One that has just paid ends later. */

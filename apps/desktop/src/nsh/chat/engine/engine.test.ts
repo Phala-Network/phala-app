@@ -906,3 +906,20 @@ test("a long title ends after a whole word, where there are words", () => {
   expect(cutTitle("帮".repeat(70))).toBe(`${"帮".repeat(59)}…`);
   expect(cutTitle("Short")).toBe("Short");
 });
+
+test("a running reply reconnects through lost connectivity and a temporary renewal failure", async () => {
+  const service = fakeService();
+  const { follow } = service.transport;
+  let opened = 0;
+  service.transport.follow = (id, after, signal) => {
+    if (++opened === 1) throw new ChatError("network", "Disconnected.");
+    if (opened === 2) throw new ChatError("renewal", "Try again later.");
+    return follow(id, after, signal);
+  };
+  const { engine, requests, last, answer } = await ready({ service });
+  engine.send({ text: "one" }, "m");
+  await settle();
+  await settle();
+  await answer("Here.");
+  expect([opened, requests.length, textOf(last()), last().status]).toEqual([3, 1, "Here.", "done"]);
+});

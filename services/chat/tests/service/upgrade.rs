@@ -121,6 +121,14 @@ async fn fill(pool: &PgPool, migration: i64) {
             .await
             .unwrap();
         }
+        4 => {
+            sqlx::query(
+                "update vaults set restored_to = now(), restored_seq = 5, restored_next = 6",
+            )
+            .execute(pool)
+            .await
+            .unwrap();
+        }
         other => panic!("fill here what migration {other} made, so that later ones meet it"),
     }
 }

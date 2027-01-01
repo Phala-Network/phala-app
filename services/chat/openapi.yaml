@@ -524,7 +524,10 @@ paths:
                   chats: {type: array, items: {$ref: "#/components/schemas/Chat"}}
                   records: {type: array, items: {$ref: "#/components/schemas/Record"}}
         "410":
-          description: The cursor is older than the deletion markers. The client reads everything again from 0, with `whole` from the second page on.
+          description: |
+            The cursor is older than the deletion markers. The client reads everything again from 0, with `whole` from the second page on.
+
+            With `restored`, the database went back to an older state since the client read it. Then the client keeps what it has from after that state before its copy goes, and offers to store it again.
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         default: {$ref: "#/components/responses/Error"}
   /v1/chats/{chat}:
@@ -1868,3 +1871,10 @@ components:
             retry_after: {type: integer, description: Seconds.}
         run: {$ref: "#/components/schemas/Run"}
         vault: {$ref: "#/components/schemas/Id", description: "With `vaultDeleted`: which one."}
+        restored:
+          type: object
+          description: With `resync`, if an older state of the vault was restored since the cursor was given out.
+          required: [to, cursor]
+          properties:
+            to: {type: string, format: date-time, description: When the last thing in that state was written.}
+            cursor: {type: integer, description: "The last change number of that state. Who had read further has also read every deletion up to it: a chat that they have and the service does not was made later, or deleted later by another device."}

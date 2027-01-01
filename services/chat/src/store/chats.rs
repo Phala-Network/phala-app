@@ -83,6 +83,16 @@ pub struct Changes {
     pub records: Vec<Record>,
 }
 
+/// The state of a vault that took the place of a newer one.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct Restored {
+    /// When the last thing in it was written.
+    #[serde(with = "time::serde::rfc3339")]
+    pub to: OffsetDateTime,
+    /// Its last change number. A device that had read further has seen what came after.
+    pub cursor: i64,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ChangesFilter {
     pub chat: Option<Uuid>,
@@ -117,7 +127,17 @@ pub async fn changes(
             .await?
             .ok_or(ErrorKind::NotFound)?;
     if after > 0 && after < purged && !filter.whole {
-        return Err(ErrorKind::Resync.into());
+        let restored = sqlx::query_as(
+            "select restored_to as \"to\", restored_seq as cursor from vaults where id = $1 and $2 < restored_next",
+        )
+        .bind(vault)
+        .bind(after)
+        .fetch_optional(&mut *tx)
+        .await?;
+        return Err(Error {
+            restored: restored.map(Box::new),
+            ..ErrorKind::Resync.into()
+        });
     }
     let index: Vec<(i64, i64)> = sqlx::query_as(
         "select seq, coalesce(octet_length(wrapped_key), 0)::bigint as size from chats

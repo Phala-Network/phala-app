@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::store::{Record, Run};
+use crate::store::{Record, Restored, Run};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -115,6 +115,8 @@ pub struct Error {
     pub current: Option<Box<Record>>,
     /// The vault that was deleted.
     pub vault: Option<Uuid>,
+    /// The older state of the vault that was restored since the device read it.
+    pub restored: Option<Box<Restored>>,
 }
 
 impl From<ErrorKind> for Error {
@@ -125,6 +127,7 @@ impl From<ErrorKind> for Error {
             run: None,
             current: None,
             vault: None,
+            restored: None,
         }
     }
 }
@@ -166,6 +169,9 @@ impl IntoResponse for Error {
         }
         if let Some(vault) = self.vault {
             body["vault"] = json!(vault);
+        }
+        if let Some(restored) = self.restored {
+            body["restored"] = json!(restored);
         }
         (self.kind.status(), Json(body)).into_response()
     }

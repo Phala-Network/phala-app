@@ -36,7 +36,7 @@ A restore takes every vault back to an earlier moment: also its dates, and the n
    psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f after-restore.sql
    ```
 
-   It makes every client read everything again, counts every vault as used today, withdraws the wishes to delete one without its key, lets no chat go in the next 7 days by its date or from the bin, and ends every link to a copy of a chat.
+   It makes every client read everything again and tells it to which state the database went back, counts every vault as used today, withdraws the wishes to delete one without its key, lets no chat go in the next 7 days by its date or from the bin, and ends every link to a copy of a chat.
 3. If the old database can still be read, take over the ids of the links made since, so that no address is ever used again:
 
    ```sh

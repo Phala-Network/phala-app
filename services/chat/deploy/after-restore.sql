@@ -6,6 +6,10 @@ update vaults set
   -- number given out before, also after an earlier restore.
   seq = greatest(seq, (extract(epoch from now()) * 1000)::bigint),
   purged_seq = greatest(seq, (extract(epoch from now()) * 1000)::bigint),
+  -- And is told of which state this is, so that it can offer what it has from after it.
+  restored_to = (select greatest(max(updated_at), vaults.created_at) from records where vault_id = vaults.id),
+  restored_seq = seq,
+  restored_next = greatest(seq, (extract(epoch from now()) * 1000)::bigint),
   -- Nobody can tell whether it was used since, or a wish to delete it withdrawn.
   used_on = (now() at time zone 'utc')::date,
   deletion_asked_on = null;

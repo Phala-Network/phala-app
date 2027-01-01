@@ -207,7 +207,7 @@ Everything visible in the database, besides ciphertext sizes:
 
 ```sql
 people   (issuer, subject, vaults_made, searches, searched_on)
-vaults   (id, issuer, subject, seq, purged_seq, key_version, access_verifier, limit_bytes, stored_bytes, shares_made, shares_made_on, created_at, used_on, deletion_asked_on, deleted_at, deletion_mark)
+vaults   (id, issuer, subject, seq, purged_seq, key_version, access_verifier, limit_bytes, stored_bytes, shares_made, shares_made_on, restored_to, restored_seq, restored_next, created_at, used_on, deletion_asked_on, deleted_at, deletion_mark)
 key_wraps(vault_id, id, kind, wrapped, removal_verifier, created_at)
 chats    (vault_id, id, wrapped_key, key_version, seq, created_at, updated_at, delete_at, binned_until, erased_seq, deleted_at)
 records  (vault_id, chat_id, id, compaction, revision, seq, ciphertext, updated_at)
@@ -362,7 +362,7 @@ For sharing, before `share_page` is set in production:
 Rollout and rollback:
 
 - Set `share_page` only when every instance runs a version with sharing. Instances of an older one do not have the routes.
-- A version from before migration 0002 does not start on a database that has it. So a rollback is a new release that goes forward with the fault repaired; without `share_page` it offers no sharing. The same holds for migration 0003, which every release with the computer's code applies, whether `computer` is set or not: an older service does not start on that database afterwards. The other way is to restore the database to a moment before the migration (§4), which loses every chat and change since then. The steps are those of every restore ([deploy/README.md](deploy/README.md#restoring-the-database)).
+- A version from before migration 0002 does not start on a database that has it. So a rollback is a new release that goes forward with the fault repaired; without `share_page` it offers no sharing. The same holds for 0004, and for 0003, which every release with the computer's code applies, whether `computer` is set or not: an older service does not start on that database afterwards. The other way is to restore the database to a moment before the migration (§4), which loses every chat and change since then. The steps are those of every restore ([deploy/README.md](deploy/README.md#restoring-the-database)).
 
 Open: whether and how one person can be kept from sharing. This version removes single copies.
 

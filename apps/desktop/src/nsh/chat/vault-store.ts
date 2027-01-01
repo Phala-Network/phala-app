@@ -14,7 +14,7 @@ import { copyOnly, createService, inVault, shutOut } from "./service/service";
 import { type Shares, vaultShares } from "./service/shares";
 import { serviceTransport } from "./service/transport";
 import type { ErasedNews } from "./unsent";
-import { addWrap, askDeletion, deleteVault, listVaults, makeVault, replaceKey, standingOf, Tampered, unlock, type Vault } from "./service/vaults";
+import { addWrap, askDeletion, deleteVault, listVaults, makeVault, replaceKey, standingOf, Tampered, unlock, useInvitation, type Vault } from "./service/vaults";
 
 /** What this device keeps for the chats of each account. */
 export interface VaultDevice {
@@ -82,6 +82,8 @@ export type VaultState =
   | { state: "expired" }
   /** The service cannot have chats for this account, whatever the sign-in. */
   | { state: "unsupported" }
+  /** Only invited people may use the service for now. `refused`: the code they gave is none, or all its places are taken. */
+  | { state: "uninvited"; refused?: boolean }
   /** The service could not be verified. Nothing was sent. */
   | { state: "failed"; detail: string; /** The check that failed, if it was one of them, or what kept one from passing: the time of this device, or a part of the app that did not load. */ check?: ChannelCheckId | "clock" | "unloaded" }
   /** The service answered for another set of chats than the one unlocked. There is no way on. */
@@ -285,6 +287,7 @@ export function createVaultStore({ account, name, addresses, platform, device, p
     else if (failure instanceof NotVerified) show({ state: "failed", detail: failure.message, check: failure.check });
     else if (failure instanceof ChatError && (failure.kind === "clock" || failure.kind === "unloaded")) show({ state: "failed", detail: failure.message, check: failure.kind });
     else if (failure instanceof ChatError && failure.kind === "accountUnsupported") show({ state: "unsupported" });
+    else if (failure instanceof ChatError && failure.kind === "notInvited") show({ state: "uninvited" });
     else show({ state: failure instanceof ChatError && failure.kind === "unauthorized" ? "expired" : "unreachable" });
   };
 
@@ -430,6 +433,17 @@ export function createVaultStore({ account, name, addresses, platform, device, p
     /** Whether one of the locked sets has a recovery code. */
     hasCode: () => state().state === "locked" && vaults.some(({ id }) => !lacksCode(id)),
     retry: () => void check(),
+    /** Somebody gave an invitation code. */
+    invite: (code: string) => act(async () => {
+      try {
+        await useInvitation(service, code);
+      } catch (failure) {
+        if (!(failure instanceof ChatError) || failure.kind !== "notInvited") throw failure;
+        show({ state: "uninvited", refused: true });
+        return;
+      }
+      await check();
+    }),
     /** Opens the copy of the locked chats, to read. `retry` leaves it. */
     readCopy: () => act(readCopy),
     /** What only this device has of the chats is lost with its key. */

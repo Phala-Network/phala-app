@@ -14,6 +14,7 @@
 #     "transcription_model": "<model>",
 #     "searches_per_day": 50,
 #     "database": {"settings": "<database.json>", "authority": "<ca.crt>"},
+#     "guests": {"code_sha256": "<of the invitation code>", "places": 30},      (only for a trial)
 #     "list": {"url": "https://<host of the release list>", "root": "<file with its root metadata>"}
 #   }
 #
@@ -36,7 +37,7 @@ authority=$(file .database.authority)
 
 jq -e --arg instance "$instance" '
   def https: test("^https://[a-z0-9.-]+$");
-  (keys - ["commit", "database", "gateway", "image", "instances", "list", "origins", "searches_per_day", "transcription_model"] == [])
+  (keys - ["commit", "database", "gateway", "guests", "image", "instances", "list", "origins", "searches_per_day", "transcription_model"] == [])
   and (.image | test("^[a-z0-9./-]+@sha256:[0-9a-f]{64}$"))
   and (.commit | test("^[0-9a-f]{40}$"))
   and (.instances | length > 1 and all(https) and index($instance) != null)
@@ -52,7 +53,7 @@ openssl x509 -in "$authority" -noout -checkend 31536000 >/dev/null ||
 
 # The root goes in as it is, byte for byte.
 jq --arg instance "$instance" --rawfile root "$root" --rawfile authority "$authority" --slurpfile database "$database" '
-  {
+  ({
     listen: "0.0.0.0:8080",
     instance: $instance,
     instances,
@@ -64,7 +65,7 @@ jq --arg instance "$instance" --rawfile root "$root" --rawfile authority "$autho
     origins,
     database: ($database[0] + {authority: $authority}),
     gateway_releases: {list: {url: .list.url, root: "ROOT", state: "/release-list"}}
-  } as $settings
+  } + (if .guests then {guests} else {} end)) as $settings
   | ($settings | tojson | split("\"ROOT\"") | join($root | rtrimstr("\n"))) as $content
   | ($content | fromjson | .gateway_releases.list.root.signed._type == "root") as $good
   | if $good then {

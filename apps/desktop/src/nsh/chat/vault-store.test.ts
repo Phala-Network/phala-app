@@ -78,6 +78,18 @@ test("an account that the service cannot have chats for is told as that, and not
   expect([...fresh.lost, ...known.lost]).toEqual([]);
 });
 
+test("who is not invited is asked for a code, and goes on with a good one", async () => {
+  const { store, settled, lost, take, end } = await setup({ key: false, refusal: { status: 403, kind: "notInvited" } });
+  expect(await settled()).toBe("uninvited");
+  await store.invite("wrong");
+  expect(store.state()).toEqual({ state: "uninvited", refused: true });
+  take();
+  await store.invite("good");
+  expect(await settled()).toBe("new");
+  expect(lost).toEqual([]);
+  end();
+});
+
 test("a request under way while somebody signs in to another account takes nothing from the first one", async () => {
   const { store, settled, lost, hold, take, signIn, end } = await setup({ key: true });
   await settled();

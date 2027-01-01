@@ -17,6 +17,7 @@ mod database;
 mod error;
 mod gateway;
 mod guest;
+mod guests;
 mod issuer;
 mod job;
 mod link;
@@ -57,6 +58,7 @@ use zeroize::Zeroizing;
 
 pub use database::{DatabaseError, DatabaseIdentity, DatabaseSettings, connect_to};
 pub use guest::GuestError;
+pub use guests::GuestSettings;
 pub use issuer::{ISSUERS, IssuerKind};
 pub use link::QuoteCheck;
 pub use releases::ReleaseSource;
@@ -69,6 +71,8 @@ pub struct Config {
     /// Which database it has to be, and then one that answers a commit only once a second
     /// machine has it. Without one, any will do.
     pub identity: Option<DatabaseIdentity>,
+    /// For a trial. Without it everybody with an account may use the service.
+    pub guests: Option<GuestSettings>,
     /// This instance's public address. One process at a time uses it.
     pub instance: String,
     /// The addresses of all instances, for clients to choose from.
@@ -166,6 +170,7 @@ struct State {
     instance: String,
     timing: Timing,
     database: store::Database,
+    guests: Option<guests::Guests>,
     gateway: gateway::Gateway,
     issuers: Vec<issuer::Issuer>,
     transcription_model: Option<String>,
@@ -223,6 +228,7 @@ impl App {
         Self(Arc::new(State {
             instance: "here".into(),
             timing,
+            guests: None,
             database: store::Database::new((*pool.connect_options()).clone(), None),
             gateway: gateway::Gateway::new(link.unwrap()),
             issuers: Vec::new(),
@@ -287,6 +293,7 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
     let app = App(Arc::new(State {
         instance: config.instance,
         timing: config.timing,
+        guests: config.guests.map(guests::Guests::new),
         gateway: gateway::Gateway::new(link.ok_or(StartError::Gateway)?),
         issuers,
         transcription_model: config.transcription_model,

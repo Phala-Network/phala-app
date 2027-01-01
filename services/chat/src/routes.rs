@@ -69,6 +69,7 @@ const ERASED_BLOBS: usize = 10_000;
 
 pub fn router(app: App) -> Router {
     Router::new()
+        .route("/v1/invitation", put(invitation))
         .route("/v1/vaults", get(vaults))
         .route("/v1/vaults/{vault}", put(create_vault))
         .route("/v1/vaults/{vault}/deletion", post(ask_deletion))
@@ -161,7 +162,19 @@ struct SignIn {
 }
 
 impl SignIn {
+    /// Of somebody who may use the service.
     async fn of(parts: &Parts, app: &App) -> Result<Self> {
+        let sign_in = Self::of_anybody(parts, app).await?;
+        if let Some(guests) = &app.guests {
+            let requests = &app.database.requests;
+            guests
+                .check(requests, sign_in.issuer, &sign_in.subject)
+                .await?;
+        }
+        Ok(sign_in)
+    }
+
+    async fn of_anybody(parts: &Parts, app: &App) -> Result<Self> {
         let headers = &parts.headers;
         let (Some(issuer), Some(credential)) =
             (Self::issuer(app, headers), Self::credential(headers))
@@ -220,6 +233,21 @@ impl FromRequestParts<App> for Caller {
             _turn: sign_in.allowance(parts, app, None).turn().await?,
             sign_in,
         })
+    }
+}
+
+/// Somebody with a sign-in key who may not be let in yet.
+struct Newcomer(Caller);
+
+impl FromRequestParts<App> for Newcomer {
+    type Rejection = Error;
+
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
+        let sign_in = SignIn::of_anybody(parts, app).await?;
+        Ok(Self(Caller {
+            _turn: sign_in.allowance(parts, app, None).turn().await?,
+            sign_in,
+        }))
     }
 }
 
@@ -343,6 +371,26 @@ fn check_wrap(wrap: &KeyWrap) -> Result<()> {
 #[serde(deny_unknown_fields)]
 struct VaultsQuery {
     after: Option<Uuid>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Invitation {
+    code: String,
+}
+
+/// Where nobody needs an invitation, any code is good.
+async fn invitation(
+    State(app): State<App>,
+    Newcomer(caller): Newcomer,
+    Body(body): Body<Invitation>,
+) -> Result<StatusCode> {
+    if let Some(guests) = &app.guests {
+        let (issuer, subject) = caller.sign_in.user();
+        let requests = &app.database.requests;
+        guests.invite(requests, issuer, subject, &body.code).await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// To unlock one, so before there is an access secret.

@@ -10,8 +10,9 @@ use std::process::ExitCode;
 
 use axum::http::HeaderValue;
 use chat_service::{
-    ComputerConfig, Config, DatabaseSettings, GatewayRelease, ISSUERS, PROVIDER_ADDRESS,
-    QuoteCheck, ReleaseList, ReleaseSource, SearchConfig, SourceProvenance, Timing,
+    ComputerConfig, Config, DatabaseSettings, GatewayRelease, GuestSettings, ISSUERS,
+    PROVIDER_ADDRESS, QuoteCheck, ReleaseList, ReleaseSource, SearchConfig, SourceProvenance,
+    Timing,
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -43,6 +44,8 @@ struct Settings {
     share_page: Option<String>,
     /// Needed by all but a throwaway machine. The password is in `DATABASE_PASSWORD`.
     database: Option<DatabaseSettings>,
+    /// For a trial: only whoever once gave the code may use the service.
+    guests: Option<GuestSettings>,
     /// A throwaway machine: `DATABASE_URL` says which database it uses, beside
     /// it or anywhere, and it may name gateway releases itself.
     #[serde(default)]
@@ -154,6 +157,7 @@ async fn serve() -> Result<(), Failure> {
     let origins = settings.origins.iter();
     let config = Config {
         identity,
+        guests: settings.guests,
         instance: settings.instance,
         instances: settings.instances,
         guest: settings.guest,

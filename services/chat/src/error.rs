@@ -19,6 +19,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub enum ErrorKind {
     Unauthorized,
     AccountUnsupported,
+    NotInvited,
     Forbidden,
     Locked,
     VaultDeleted,
@@ -46,6 +47,7 @@ impl ErrorKind {
         match self {
             Self::Unauthorized => "Sign in again.",
             Self::AccountUnsupported => "Chat is not available for this account yet.",
+            Self::NotInvited => "Chat is open to invited people only for now.",
             Self::Forbidden => "This is not allowed.",
             Self::Locked => "Unlock your chats first.",
             Self::VaultDeleted => "These chats were deleted.",
@@ -72,7 +74,9 @@ impl ErrorKind {
     fn status(self) -> StatusCode {
         match self {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
-            Self::AccountUnsupported | Self::Forbidden | Self::Locked => StatusCode::FORBIDDEN,
+            Self::AccountUnsupported | Self::NotInvited | Self::Forbidden | Self::Locked => {
+                StatusCode::FORBIDDEN
+            }
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::InvalidRequest
             | Self::ContextTooLong

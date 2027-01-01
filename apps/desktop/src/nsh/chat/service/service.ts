@@ -13,7 +13,7 @@ const PASSED_OVER = 60_000;
 const TIME_LIMIT = 60_000;
 
 const KINDS: ReadonlySet<string> = new Set<ChatErrorKind>([
-  "quota", "rateLimit", "unauthorized", "forbidden", "accountUnsupported", "invalidRequest", "busy", "conflict", "binned", "tooLarge", "storageFull", "timeout",
+  "quota", "rateLimit", "unauthorized", "forbidden", "accountUnsupported", "notInvited", "invalidRequest", "busy", "conflict", "binned", "tooLarge", "storageFull", "timeout",
   "modelUnavailable", "reasoningUnsupported", "contextTooLong", "verification", "notFound", "service",
 ]);
 

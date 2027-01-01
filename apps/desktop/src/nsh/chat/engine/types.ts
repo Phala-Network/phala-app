@@ -155,6 +155,8 @@ export type ChatErrorKind =
   | "forbidden"
   /** The provider does not tell the service which user this is. Signing in again changes nothing. */
   | "accountUnsupported"
+  /** Only invited people may use the service for now, and this account has not used a code yet. */
+  | "notInvited"
   | "invalidRequest"
   /** The service has too many runs of this chat or account, or writes this reply itself right now. */
   | "busy"

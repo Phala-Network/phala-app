@@ -70,6 +70,7 @@ async fn main() {
     for (listener, instance) in listeners.into_iter().zip(&instances) {
         let config = Config {
             identity: None,
+            guests: None,
             instance: instance.clone(),
             instances: instances.clone(),
             guest: socket.to_str().unwrap().into(),

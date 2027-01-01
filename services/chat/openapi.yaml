@@ -140,6 +140,22 @@ paths:
                             this only of itself, so ask the one that refused.
         default: {$ref: "#/components/responses/Error"}
 
+  /v1/invitation:
+    put:
+      operationId: useInvitation
+      tags: [sealed]
+      security: [{account: []}]
+      summary: Let this account in with an invitation code
+      description: >-
+        While the service is open to invited people only, everything else answers
+        `notInvited` to an account that has not done this once. Repeating it
+        changes nothing. Where nobody needs an invitation, any code is good.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, additionalProperties: false, required: [code], properties: {code: {type: string}}}}}
+      responses:
+        "204": {description: This account may use the service.}
+        default: {$ref: "#/components/responses/Error"}
   /v1/vaults:
     get:
       operationId: vaults
@@ -1835,6 +1851,7 @@ components:
       enum:
         - unauthorized
         - accountUnsupported
+        - notInvited
         - forbidden
         - locked
         - vaultDeleted

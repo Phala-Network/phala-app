@@ -6,6 +6,7 @@ mod common;
 mod compaction;
 mod computer;
 mod deletion;
+mod guests;
 mod limits;
 mod program;
 mod proof;

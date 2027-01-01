@@ -1,8 +1,10 @@
-# The images of the chat service and of its second copy, for a tag `chat-service-v*`.
+# The images of the chat service and of its database, for a tag `chat-service-v<number>`.
 #
-# The image of the service is built twice, on two machines. It is published only if both give
-# the same digest, as whoever signs the release builds it once more and expects that one too
-# (services/chat/SPEC.md §6). A pull request that touches the build runs the same without publishing.
+# What is published are the very archives that were compared and rehearsed here, and only of a
+# commit that somebody approved: the environment `chat-image` lets nothing through but such
+# tags, needs a reviewer, and names the commit in APPROVED_COMMIT (services/chat/deploy/README.md).
+# A tag that is published already is never given another image. A pull request that touches the
+# build runs everything but the publishing.
 name: Chat image
 
 on:
@@ -13,8 +15,10 @@ on:
       - '.github/workflows/chat-image.yml'
       - 'services/chat/Cargo.lock'
       - 'services/chat/Cargo.toml'
-      - 'services/chat/backup/**'
+      - 'services/chat/database/**'
       - 'services/chat/deploy/**'
+      - 'services/chat/migrations/**'
+      - 'services/chat/src/database.rs'
       - 'apps/desktop/Cargo.toml'
       - 'apps/desktop/*/Cargo.toml'
 
@@ -25,66 +29,79 @@ concurrency:
   group: chat-image-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+defaults:
+  run:
+    # Named, GitHub runs it with `pipefail`. Unnamed, a failure before a pipe is lost.
+    shell: bash
+
 jobs:
   build:
-    name: Build (${{ matrix.machine }})
+    name: Build (${{ matrix.image }}, ${{ matrix.machine }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       matrix:
-        machine: [first, second]
+        include:
+          - { image: service, machine: first }
+          - { image: service, machine: second }
+          - { image: database, machine: first }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - run: services/chat/deploy/build-image.sh chat-service.oci.tar | tee "digest-${{ matrix.machine }}"
+      - name: Build
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: services/chat/deploy/build-image.sh "$IMAGE" "$IMAGE.oci.tar"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: digest-${{ matrix.machine }}
-          path: digest-${{ matrix.machine }}
-          if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.machine == 'first'
-        with:
-          name: chat-service
-          path: chat-service.oci.tar
+          name: ${{ matrix.image }}-${{ matrix.machine }}
+          path: ${{ matrix.image }}.oci.tar
           if-no-files-found: error
           retention-days: 7
 
-  rehearse:
-    name: Lose the database and restore it
+  prove:
+    name: Compare, and lose the database
+    needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 60
+    outputs:
+      service: ${{ steps.digests.outputs.service }}
+      database: ${{ steps.digests.outputs.database }}
+    services:
+      registry:
+        image: registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+        ports: ['5000:5000']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: services/chat/backup/rehearse.sh
-
-  compare:
-    name: The same image from both
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      digest: ${{ steps.compare.outputs.digest }}
-    steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: digest-*
-          merge-multiple: true
-      - id: compare
+          path: images
+      - run: services/chat/deploy/publish-image.test.sh localhost:5000
+      - name: The same service from both machines
+        id: digests
         run: |
-          cmp digest-first digest-second
-          echo "digest=$(cat digest-first)" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+          service=$(services/chat/deploy/image-digest.sh images/service-first/service.oci.tar)
+          again=$(services/chat/deploy/image-digest.sh images/service-second/service.oci.tar)
+          database=$(services/chat/deploy/image-digest.sh images/database-first/database.oci.tar)
+          [ "$service" = "$again" ]
+          printf 'service=%s\ndatabase=%s\n' "$service" "$database" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+      - name: Break the database in every way, with these images
+        run: |
+          skopeo copy oci-archive:images/service-first/service.oci.tar docker-daemon:chat-service:built
+          skopeo copy oci-archive:images/database-first/database.oci.tar docker-daemon:chat-database:built
+          SERVICE=chat-service:built IMAGE=chat-database:built services/chat/database/rehearse/run.sh
 
   publish:
     name: Publish
     if: github.event_name == 'push'
-    needs: [compare, rehearse]
+    needs: prove
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    environment: chat-image
     permissions:
       attestations: write
       contents: read
@@ -92,38 +109,40 @@ jobs:
       packages: write
     env:
       SERVICE: ghcr.io/phala-network/phala-chat-service
-      BACKUP: ghcr.io/phala-network/phala-chat-backup
-      DIGEST: ${{ needs.compare.outputs.digest }}
+      DATABASE: ghcr.io/phala-network/phala-chat-database
+      SERVICE_DIGEST: ${{ needs.prove.outputs.service }}
+      DATABASE_DIGEST: ${{ needs.prove.outputs.database }}
       TAG: ${{ github.ref_name }}
     steps:
+      - name: Only what was approved
+        env:
+          APPROVED_COMMIT: ${{ vars.APPROVED_COMMIT }}
+        run: |
+          [[ $TAG =~ ^chat-service-v[0-9]+$ ]]
+          [[ $APPROVED_COMMIT =~ ^[0-9a-f]{40}$ ]]
+          [ "$APPROVED_COMMIT" = "$GITHUB_SHA" ]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: chat-service
+          path: images
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Push what was compared
+      - name: Push the archives that were proven
         run: |
-          skopeo copy --preserve-digests oci-archive:chat-service.oci.tar "docker://$SERVICE:$TAG"
-          test "$(skopeo inspect --format '{{.Digest}}' "docker://$SERVICE:$TAG")" = "$DIGEST"
-      - name: Push the image of the second copy
-        id: backup
-        run: |
-          docker build --file services/chat/backup/Dockerfile --tag "$BACKUP:$TAG" services/chat
-          docker push "$BACKUP:$TAG"
-          echo "digest=$(skopeo inspect --format '{{.Digest}}' "docker://$BACKUP:$TAG")" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+          services/chat/deploy/publish-image.sh images/service-first/service.oci.tar "$SERVICE_DIGEST" "$SERVICE:$TAG"
+          services/chat/deploy/publish-image.sh images/database-first/database.oci.tar "$DATABASE_DIGEST" "$DATABASE:$TAG"
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.SERVICE }}
-          subject-digest: ${{ env.DIGEST }}
+          subject-digest: ${{ env.SERVICE_DIGEST }}
           push-to-registry: true
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ${{ env.BACKUP }}
-          subject-digest: ${{ steps.backup.outputs.digest }}
+          subject-name: ${{ env.DATABASE }}
+          subject-digest: ${{ env.DATABASE_DIGEST }}
           push-to-registry: true

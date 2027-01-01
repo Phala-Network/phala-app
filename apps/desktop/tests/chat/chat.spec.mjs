@@ -59,6 +59,11 @@ async function answered(page, text) {
   await expect(page.getByRole("heading", { name: `You: ${text}`, exact: true })).toBeVisible();
   await expect(reply(page, "Encrypted")).toHaveCount(1);
 }
+/** The last reply has ended. One that is still open notices a lost connection at once, and then nothing can be edited until it is back. */
+async function replyEnded(page) {
+  await expect(page.getByRole("button", { name: "Add to the queue" })).toHaveCount(0);
+  await expect(reply(page, "Encrypted").last()).toBeInViewport();
+}
 /** Sends another wording of the first message. */
 async function editMessage(page, from, to) {
   await page.getByRole("heading", { name: `You: ${from}`, exact: true }).hover();
@@ -592,6 +597,7 @@ test("an edit in the middle of a chat that never arrived comes back in its place
   // So long that the edit is far out of view at the end.
   await send(page, "Butter\n".repeat(80));
   await said(page, "Butter");
+  await replyEnded(page);
   const connect = await cutOff(page);
   await page.getByText("You said: Butter").hover();
   await page.mouse.wheel(0, -50_000);
@@ -625,6 +631,7 @@ test("what never arrived and is deleted without a connection is gone, also after
   await setUp(page, newUser());
   await send(page, "Bread");
   await said(page, "Bread");
+  await replyEnded(page);
   await expect(chatRow(page, "A title from the model")).toBeVisible();
   const other = await page.context().newPage();
   const openThere = async () => {
@@ -650,11 +657,16 @@ test("what never arrived and is deleted without a connection is gone, also after
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(rolls).toHaveCount(0);
   await expect(edited).toHaveCount(0);
+  // The title is about the version that stays.
+  const title = (at) => expect(at.getByRole("heading", { level: 1, name: "A title from the model" })).toBeVisible();
+  await title(page);
 
   await page.reload();
   await expect(page.getByText("You said: Bread")).toBeVisible();
+  await title(page);
   await expect(page.getByRole("textbox", { name: "Edit message" })).toHaveCount(0);
   await openThere();
+  await title(other);
   await expect(edited).toHaveCount(0);
 });
 
@@ -2219,7 +2231,7 @@ for (const provider of ["RedPill", "Phala"]) {
     await expect(page.getByText(/^You said: \w+ subscription$/)).toBeVisible();
     // Leaving while a proof is read would make the verifier try another address.
     await expect(reply(page, "Encrypted")).toBeVisible();
-    await page.getByRole("button", { name: "Use your balance ($12.40)" }).click();
+    await page.getByRole("button", { name: provider === "Phala" ? "Use your balance" : "Use your balance ($12.40)", exact: true }).click();
     // The balance of the same workspace is filled in.
     await agree(page, user);
     await expect(encrypted(page)).toBeVisible();

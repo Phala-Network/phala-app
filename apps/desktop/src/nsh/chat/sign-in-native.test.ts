@@ -62,7 +62,7 @@ test("ways to pay are added, switched and removed, and a new start has them as t
 
   expect((await service.payers!.use("2/subscription")).paying).toBe("2/subscription");
   const read = await service.payers!.refresh();
-  expect(read?.payers[0]).toMatchObject({ plan: { name: "Pro", usedPercent: 62 } });
+  expect(read?.payers[0]).toMatchObject({ plan: { name: "Pro", usedPercent: 62 }, balance: { amount: 12.4 } });
   expect(read?.payers[1]?.plan).toBeUndefined();
   // The app ended before it could write down what the keys had become.
   state.held = ["1/credits", "2/subscription"];
@@ -88,6 +88,8 @@ test("workspaces of Phala without a slug keep their own keys, and have no billin
   for (const _ of workspaces) account = await service.signIn("phala", signal, async () => undefined, {});
   expect(new Set(state.held).size).toBe(3);
   expect(ways(account)?.length).toBe(3);
+  // What Phala says of the money is only a part of it.
+  expect((await service.payers!.refresh())?.payers.map(({ balance }) => balance)).toEqual([undefined, undefined, undefined]);
   const billed = (of?: Account) => of?.payers.map(({ withoutBilling }) => !withoutBilling);
   expect([billed(account), billed(await start().restore())]).toEqual([[true, false, false], [true, false, false]]);
   await service.openBilling();

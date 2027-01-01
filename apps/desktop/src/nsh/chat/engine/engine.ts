@@ -871,13 +871,15 @@ export function createChatEngine(options: EngineOptions) {
       if (!conversation || !messageOf(id, messageId)) return;
       if (streaming(id)) throw new ChatError("busy", "A reply is being written.");
       const local = following ? withFollowing(conversation.messages, messageId).map((one) => one.id) : [messageId];
-      const stored = conversation.temporary ? { ids: [], others: false } : await records.erase(id, messageId, following, shown).catch(async (error) => {
+      const stored = conversation.temporary ? { ids: [], others: false } : await records.erase(id, messageId, following, shown, local).catch(async (error) => {
         // Whoever asks again shows what there is now.
         if (error instanceof ChatError && error.kind === "conflict") await settle(id);
         throw error;
       });
       const gone = new Set([...local, ...stored.ids]);
       if (!conversation.temporary) await options.onErase?.([...gone]);
+      // Another device may have brought it back already.
+      for (const one of gone) if (records.isThere(one)) gone.delete(one);
       // They hold what earlier messages said.
       for (const [replyId, { messages }] of wishes) if (messages.some((message) => gone.has(message.id))) wishes.delete(replyId);
       const isEmpty = !stored.others && find(id)?.messages.every((message) => message.erased || gone.has(message.id));

@@ -1072,3 +1072,20 @@ fn unread(error: Error) -> ToolError {
         kind => kind.into(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whoever tries models with the same tools reads them there.
+    #[test]
+    fn the_fixture_has_the_tools_as_models_are_told_of_them() {
+        let offered = json!(tools(true));
+        let fixture = include_str!("../fixtures/computer-tools.json");
+        let fixture: Value = serde_json::from_str(fixture).unwrap_or_default();
+        assert!(fixture == offered, "{offered:#}");
+        let mut older = offered.as_array().unwrap().clone();
+        older.retain(|tool| tool["function"]["name"] != "edit_file");
+        assert_eq!(tools(false), older);
+    }
+}

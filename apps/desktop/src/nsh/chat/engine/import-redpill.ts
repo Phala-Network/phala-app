@@ -23,7 +23,7 @@ export type Loss = typeof LOSSES[number];
 export type Losses = Partial<Record<Loss, number>>;
 
 /** Why a chat of the account does not come along. `elsewhere`: it is in another part of the package. */
-export type Unread = "locked" | "failed" | "damaged" | "tooLarge" | "elsewhere";
+export type Unread = "locked" | "failed" | "damaged" | "tooLarge" | "memory" | "elsewhere";
 
 export interface OldChats {
   source: "RedPill";
@@ -77,7 +77,6 @@ const SMALL = 2048;
 const DOCUMENTS = 600 * 1024;
 /** What one entry may be, unpacked, and all of them: each is held whole while it is read. */
 const MAX_ENTRY = 64 * MiB;
-const DEPTH = 512;
 
 /** The file is not what its manifest says, or is too large. Nothing of it is used. */
 export class PackageError extends Error {
@@ -144,26 +143,40 @@ export async function readOldPackage(zip: Zip, options: OldOptions): Promise<Old
   const damaged: string[] = [];
   const data = new Map<string, unknown>();
   const owners = new Set<string>();
-  const blobs = new Map<string, Uint8Array>();
+  const pending = new Map<string, () => Promise<Uint8Array | undefined>>();
+  const verified = new Set<string>();
+  let unpack = room;
   // Read small chat descriptions before large attachments can use up the unpack budget.
   const priority = (path: string) => path.startsWith("chats/") ? 0 : path.startsWith("files/") ? 2 : 1;
   for (const [path, sum] of [...entries].sort(([a, x], [b, y]) => priority(a) - priority(b) || x.size - y.size)) {
-    if (sum.size > MAX_ENTRY || sum.size > room) { oversized.add(path); continue; }
+    if (sum.size > MAX_ENTRY || sum.size > unpack) { oversized.add(path); continue; }
+    const read = async () => {
+      try {
+        const bytes = await zip.read(path, Math.max(1, sum.size));
+        isSound(bytes && bytes.length === sum.size && await hashOf(bytes) === sum.sha256);
+        verified.add(path);
+        return bytes;
+      } catch (error) {
+        if (error instanceof DocumentError && error.trouble === "unpacked") oversized.add(path);
+        else damaged.push(path);
+        return undefined;
+      }
+    };
+    unpack -= sum.size;
+    if (path.startsWith("files/")) { pending.set(path.slice(6), read); continue; }
+    const bytes = await read();
+    if (!bytes) continue;
+    charge(bytes.length);
     try {
-      const bytes = await zip.read(path, Math.max(1, sum.size));
-      isSound(bytes && bytes.length === sum.size && await hashOf(bytes) === sum.sha256);
-      charge(bytes.length);
-      if (path.startsWith("files/")) blobs.set(path.slice(6), bytes);
-      else if (path.endsWith(".json")) {
+      if (path.endsWith(".json")) {
         const value = jsonOf(bytes);
         data.set(path, value);
         // The server's internal user id differs from the sign-in id in the manifest.
         const owner = path.startsWith("chats/") && words(row(row(value).row).user_id);
         if (owner) owners.add(owner);
       }
-    } catch (error) {
-      if (error instanceof DocumentError && error.trouble === "unpacked") oversized.add(path);
-      else damaged.push(path);
+    } catch {
+      damaged.push(path);
     }
   }
   isSound(owners.size <= 1);
@@ -183,7 +196,26 @@ export async function readOldPackage(zip: Zip, options: OldOptions): Promise<Old
   };
   const files = byId("files.json");
   const folders = byId("folders.json");
-  const badFiles = new Set(damaged);
+  // Keep only the rendered picture between uses. The ZIP and the rendered output
+  // each have a limit, and every occurrence counts towards the latter.
+  // Bound the cache separately too: a later message can cause the chat to be skipped.
+  const pictures = new Map<string, Picture | "memory" | undefined>();
+  let cacheRoom = room;
+  const picture = async (id: string) => {
+    const read = pending.get(id);
+    if (read) {
+      pending.delete(id);
+      const converted = await render(await read(), options.shrink);
+      if (converted && converted.size > cacheRoom) pictures.set(id, "memory");
+      else {
+        cacheRoom -= converted?.size ?? 0;
+        pictures.set(id, converted);
+      }
+    }
+    const saved = pictures.get(id);
+    if (saved === "memory") throw new PackageError("tooLarge");
+    return saved;
+  };
   const affected = new Map<string, Set<string>>();
   if (data.has("settings.json") && !isRow(data.get("settings.json"))) damaged.push("settings.json");
   const settings = row(data.get("settings.json"));
@@ -200,22 +232,24 @@ export async function readOldPackage(zip: Zip, options: OldOptions): Promise<Old
   }
   // Include every original referenced file, even where conversion failed or was lossy.
   const nameFiles = ({ used }: Context, title: string) => {
-    for (const id of used.keys()) {
+    for (const id of used) {
       const path = "files/" + id;
-      if (badFiles.has(path) || oversized.has(path)) affected.set(path, (affected.get(path) ?? new Set()).add(title));
+      if (entries.has(path) && !verified.has(path)) affected.set(path, (affected.get(path) ?? new Set()).add(title));
     }
   };
   const context = (own: Losses): Context => {
-    const used = new Map<string, unknown>();
+    const used = new Set<string>();
     return { ...options, files, folders, rated, prompt, account: account.id, lose: countIn(own), used,
-      charge, file(id) {
-        const bytes = blobs.get(id);
-        const meta = files.get(id);
-        used.set(id, [meta, bytes && entries.get("files/" + id)?.sha256]);
-        return bytes;
+      charge, picture,
+      originals() {
+        return [...used].map((id) => {
+          const path = "files/" + id;
+          return [id, [files.get(id), verified.has(path) ? entries.get(path)?.sha256 : undefined]] as const;
+        });
       },
     };
   };
+  const checked: { selected: Conversation; digest: () => Promise<string>; own: Losses }[] = [];
   const chats: Conversation[] = [];
   const unread: { id: string; title?: string; why: Unread }[] = [];
   for (const { id, failed, part: there } of listed) {
@@ -230,17 +264,30 @@ export async function readOldPackage(zip: Zip, options: OldOptions): Promise<Old
     const ctx = context(own);
     const chat = await chatOf(id, source, ctx).catch((error): NotRead => {
       if (!(error instanceof PackageError) && !(error instanceof RangeError)) throw error;
-      return { why: "tooLarge", title: titleOf(source)?.slice(0, 200) };
+      return { why: "memory", title: titleOf(source)?.slice(0, 200) };
     });
-    nameFiles(ctx, chat.title ?? id);
+    nameFiles(ctx, "why" in chat ? chat.title ?? id : chat.selected.title);
     rated.delete(id);
     if ("why" in chat) {
       room = before;
       unread.push({ id, ...chat, why: oversized.has("chats/" + id + ".json") ? "tooLarge" : chat.why });
     }
     else {
-      chats.push(chat);
-      if (Object.keys(own).length) lost.push({ title: chat.title, losses: own });
+      checked.push({ ...chat, own });
+    }
+  }
+  // Documents and unreferenced files need only their checksum. Finish all checks
+  // before taking the digests, including for files shared by photos and documents.
+  for (const read of pending.values()) await read();
+  for (const { selected, digest, own } of checked) {
+    try {
+      isSound(selected.imported);
+      selected.imported.digest = await digest();
+      chats.push(selected);
+      if (Object.keys(own).length) lost.push({ title: selected.title, losses: own });
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      unread.push({ id: selected.id, title: selected.title, why: "memory" });
     }
   }
   // Those of chats that are not here.
@@ -258,12 +305,13 @@ export async function readOldPackage(zip: Zip, options: OldOptions): Promise<Old
   countIn(losses)("saved", (list("prompts.json")).length);
   const projects: WholeProject[] = [];
   const unavailable = new Set<string>();
+  const paths = new Map<string, string>();
   for (const id of folders.keys()) {
     const own: Losses = {};
     const before = room;
     const ctx = context(own);
     const title = words(folders.get(id)?.name) ?? "folders.json/" + id;
-    const project = await projectOf(id, ctx).catch((error) => {
+    const project = await projectOf(id, ctx, paths).catch((error) => {
       if (error instanceof Damaged) { damaged.push(title); return null; }
       if (!(error instanceof PackageError) && !(error instanceof RangeError)) throw error;
     });
@@ -298,35 +346,38 @@ interface Context extends OldOptions {
   prompt: string;
   account: string;
   charge: (size: number) => void;
-  file: (id: string) => Uint8Array | undefined;
-  used: Map<string, unknown>;
+  picture: (id: string) => Promise<Picture | undefined>;
+  used: Set<string>;
+  originals: () => (readonly [string, readonly [Row | undefined, string | undefined]])[];
 }
 
 /** A folder in a folder is a project by both names. */
-async function projectOf(id: string, context: Context): Promise<WholeProject> {
+async function projectOf(id: string, context: Context, paths: Map<string, string>): Promise<WholeProject> {
   const { folders, files, account, lose } = context;
   const folder = folders.get(id);
   check(folder);
-  const names: string[] = [];
   const seen = new Set<string>();
-  for (let at: string | undefined = id; at && folders.has(at);) {
-    const current = folders.get(at);
-    check(current);
-    if (seen.size >= DEPTH) throw new PackageError("tooLarge");
+  let at: string | undefined = id;
+  while (at && folders.has(at) && !paths.has(at)) {
     check(!seen.has(at));
     seen.add(at);
-    names.unshift((words(current.name) ?? "").slice(0, 200));
-    at = words(current.parent_id);
+    at = words(folders.get(at)?.parent_id);
+  }
+  let path = paths.get(at ?? "") ?? "";
+  for (const key of [...seen].reverse()) {
+    const name = words(folders.get(key)?.name);
+    if (name) path = (path ? path + " / " + name : name).slice(0, 200);
+    paths.set(key, path);
   }
   if (words(row(folder.meta).background_image_url) || words(row(folder.meta).icon)) lose("folders");
   const instructions = (words(row(folder.data).system_prompt) ?? "").trim();
   if (instructions.length > MAX_INSTRUCTIONS) lose("instructions");
   const items = row(folder.data).files;
   check(validList(items));
-  for (const item of rows(items)) context.file(documentOf(item, files).id);
-  const digest = await digestOf([row(folder.data).system_prompt, items, [...context.used]]);
+  for (const item of rows(items)) context.used.add(documentOf(item, files).id);
+  const digest = await digestOf([row(folder.data).system_prompt, items, context.originals()]);
   return {
-    id, name: names.filter(Boolean).join(" / ").slice(0, 200) || "RedPill", instructions, createdAt: timeOf(folder.created_at) ?? 0,
+    id, name: path || "RedPill", instructions, createdAt: timeOf(folder.created_at) ?? 0,
     imported: { from: "RedPill", account, id, digest },
     files: rows(items).flatMap((item) => {
       const { id: file, name, mediaType, size, text } = documentOf(item, files);
@@ -363,6 +414,10 @@ class Damaged extends Error {}
 function check(ok: unknown): asserts ok { if (!ok) throw new Damaged(); }
 const validList = (value: unknown) => value == null || (Array.isArray(value) && value.every(isRow));
 
+const fields = ["parentId", "role", "model", "modelName", "selectedModelId", "timestamp", "files", "content", "sources", "citations", "error", "embeds", "code_executions"];
+const empty = (value: unknown) => value == null || value === false || (typeof value === "string" && !words(value))
+  || (Array.isArray(value) && !value.length) || (isRow(value) && !Object.keys(value).length);
+
 /** The history and the line of messages beside it can each have words the other lacks. */
 function copiesOf(source: Row): Copy[] {
   const { history, messages } = source;
@@ -371,13 +426,15 @@ function copiesOf(source: Row): Copy[] {
   const copies: Copy[] = [];
   const add = (entries: [string, unknown][], current?: string, line = false) => {
     const found = new Map<string, Old>();
-    for (const [id, m] of entries) {
-      check(words(id) && !found.has(id) && isRow(m) && (m.id == null || m.id === id) && (m.parentId == null || words(m.parentId))
+    for (const [id, raw] of entries) {
+      check(words(id) && !found.has(id) && isRow(raw) && (raw.content != null || raw.files || raw.error || raw.model || raw.role));
+      const m: Old = { ...raw, id };
+      for (const field of fields) if (empty(m[field]) && !(field === "parentId" && m[field] === null)) delete m[field];
+      check((raw.id == null || raw.id === id) && (m.parentId == null || words(m.parentId))
         && (m.childrenIds == null || (Array.isArray(m.childrenIds) && m.childrenIds.every(words)))
         && (m.role == null || ["assistant", "user", "system"].includes(String(m.role))) && (m.model == null || typeof m.model === "string")
-        && (typeof m.content === "string" || validList(m.content)) && validList(m.files) && rows(m.files).every((item) => Object.keys(item).length)
-        && (m.content != null || m.files || m.error || m.model || m.role));
-      found.set(id, { ...m, id, content: m.content === "" ? undefined : m.content });
+        && (typeof m.content === "string" || validList(m.content)) && validList(m.files) && rows(m.files).every((item) => Object.keys(item).length));
+      found.set(id, m);
     }
     if (found.size) copies.push({ messages: found, current, line });
   };
@@ -417,52 +474,77 @@ function treeOf(copies: Copy[], lose: Lose) {
   for (const [id, versions] of all) {
     const candidates = parents.get(id);
     if (candidates?.size === 1) for (const m of versions) m.parentId ??= [...candidates][0];
-    for (const field of ["parentId", "role", "model", "modelName", "selectedModelId", "timestamp", "files", "content", "sources", "citations", "error", "embeds", "code_executions"]) {
+    for (const field of fields) {
       const values = new Map(versions.filter((m) => m[field] != null).map((m) => [canonical(m[field]), m[field]]));
       if (values.size === 1) for (const m of versions) if (m[field] == null) m[field] = [...values.values()][0];
     }
   }
-  // A flat list may omit a turn. Use its order only after considering both histories.
+  // A flat list may omit a turn. Follow a sole known answer between adjacent questions.
+  const answers = new Map<string, Set<string>>();
+  for (const m of owner.keys()) if (m.role === "assistant" && typeof m.parentId === "string") {
+    answers.set(m.parentId, (answers.get(m.parentId) ?? new Set()).add(m.id));
+  }
+  const detached = new Set<Old>();
   for (const copy of copies) if (copy.line) {
-    let previous: string | undefined;
+    let previous: Old | undefined;
     for (const m of copy.messages.values()) {
-      if (m.parentId === undefined) m.parentId = previous;
-      previous = m.id;
+      if (m.parentId === undefined && previous) {
+        const between = previous.role === "user" && m.role === "user" && answers.get(previous.id);
+        if (between && between.size > 1) detached.add(m);
+        else m.parentId = between ? [...between][0] : previous.id;
+      }
+      previous = m;
+    }
+  }
+  // When two answers disagree, an empty third copy is no evidence for another branch.
+  // Only fill it from a compatible copy that also accounts for its follow-ups.
+  const children = new Map<Old, Old[]>();
+  for (const [m, copy] of owner) {
+    const parent = copy.messages.get(words(m.parentId) ?? "");
+    if (parent) {
+      const list = children.get(parent) ?? [];
+      list.push(m);
+      children.set(parent, list);
+    }
+  }
+  const matches = (m: Old, other: Old) => fields.every((key) => m[key] == null || canonical(m[key]) === canonical(other[key]));
+  for (const versions of all.values()) if (versions.length > 2) for (const m of versions) {
+    if (!fields.some((key) => m[key] == null && versions.some((one) => one[key] != null))) continue;
+    const full = versions.find((one) => one !== m && matches(m, one) && fields.some((key) => m[key] == null && one[key] != null) && (children.get(m) ?? []).every((child) => {
+      const other = owner.get(one)?.messages.get(child.id);
+      return other && matches(child, other);
+    }));
+    if (full) for (const key of fields) m[key] ??= full[key];
+    else for (const child of children.get(m) ?? []) {
+      detached.add(child);
+      child.parentId = null;
     }
   }
   const tree: { message: Old; parentId: string | null; id: string; order: number }[] = [];
   const known = new Map<string, string>();
   const resolved = new Map<Old, string | null>();
-  const depthAt = new Map<Old, number>();
   const groups = new Map<string | null, typeof tree>();
-  const detached = new Set<Old>();
-  const parentOf = (m: Old, depth: number): Old | undefined => {
+  const parentsOf = (m: Old): Old[] => {
     const up = words(m.parentId);
-    if (!up) return;
+    if (!up) return [];
     const local = owner.get(m)?.messages.get(up);
-    if (local) return local;
-    const others = all.get(up) ?? [];
-    // Equal original IDs can resolve to different versions along different paths.
-    if (others.length && new Set(others.map((one) => place(one, depth + 1))).size === 1) return others[0];
-    detached.add(m);
-    return;
+    return local ? [local] : all.get(up) ?? [];
   };
-  const place = (m: Old, depth = 0): string | null => {
-    if (depth > DEPTH) throw new PackageError("tooLarge");
-    if (resolved.has(m)) return resolved.get(m) ?? null;
-    check(!depthAt.has(m));
-    depthAt.set(m, 0);
-    const parent = parentOf(m, depth);
-    const parentId = parent ? place(parent, depth + 1) : null;
-    const level = (parent && depthAt.get(parent) || 0) + 1;
-    if (level > DEPTH) throw new PackageError("tooLarge");
-    depthAt.set(m, level);
+  const parentOf = (m: Old) => {
+    const candidates = parentsOf(m);
+    // Equal original IDs can resolve to different versions along different paths.
+    const ids = new Set(candidates.map((one) => resolved.get(one)));
+    if (ids.size === 1) return [...ids][0] ?? null;
+    if (m.parentId) detached.add(m);
+    return null;
+  };
+  const finish = (m: Old) => {
+    const parentId = parentOf(m);
     const identity = (message: Old) => canonical([m.id, parentId, message.role, message.model, message.selectedModelId, message.files, message.error, message.sources, message.citations, message.embeds, message.code_executions]);
     if (m.done === false && typeof m.content === "string") {
       const full = all.get(m.id)?.find((one) => {
         if (one.done === false || typeof one.content !== "string" || !one.content.startsWith(String(m.content)) || identity(one) !== identity(m)) return false;
-        const other = parentOf(one, depth);
-        return (other ? place(other, depth + 1) : null) === parentId;
+        return parentOf(one) === parentId;
       });
       if (full) { m.content = full.content; m.done = true; }
     }
@@ -485,7 +567,23 @@ function treeOf(copies: Copy[], lose: Lose) {
     let id = m.role !== "system" && keep ? add(m) : parentId;
     if (merged && merged !== m.content) id = add({ id: m.id, role: m.role, model: m.model, timestamp: m.timestamp, content: merged, done: true, files: [] });
     resolved.set(m, id);
-    return id;
+  };
+  // Postorder without recursion. Resolve candidate parents before comparing a partial reply.
+  const visiting = new Set<Old>();
+  const place = (message: Old) => {
+    const stack = [message];
+    while (stack.length) {
+      const m = stack.pop();
+      if (!m || resolved.has(m)) continue;
+      if (visiting.delete(m)) { finish(m); continue; }
+      visiting.add(m);
+      stack.push(m);
+      const candidates = m.done === false ? (all.get(m.id) ?? []).filter((one) => one === m || one.done !== false) : [m];
+      for (const one of candidates) for (const parent of parentsOf(one)) {
+        check(!visiting.has(parent));
+        if (!resolved.has(parent)) stack.push(parent);
+      }
+    }
   };
   let shown: string | null = null;
   for (const { messages, current } of copies) {
@@ -504,7 +602,7 @@ function titleOf(content: unknown) {
   return [...rows(opened).map((copy) => copy.title), plain.title, row(about).title].map(words).find((one) => one && one !== "New Chat");
 }
 
-async function chatOf(id: string, content: unknown, context: Context): Promise<Conversation | NotRead> {
+async function chatOf(id: string, content: unknown, context: Context): Promise<{ selected: Conversation; digest: () => Promise<string> } | NotRead> {
   const { row: about, opened } = row(content);
   const plain = row(row(about).chat);
   const named = titleOf(content);
@@ -526,7 +624,7 @@ async function chatOf(id: string, content: unknown, context: Context): Promise<C
   }
   if (!tree.length) return not("damaged");
   const createdAt = timeOf(about.created_at) ?? 1;
-  for (const item of rows(plain.files)) if (words(item.id)) context.file(String(item.id));
+  for (const item of rows(plain.files)) if (words(item.id)) context.used.add(String(item.id));
   const messages: Message[] = [];
   for (const one of tree) messages.push(...await messageOf(one, createdAt, context));
   const everything = tree.map(({ message }) => message);
@@ -545,17 +643,18 @@ async function chatOf(id: string, content: unknown, context: Context): Promise<C
 
   const folder = words(about.folder_id);
   if (folder && !context.folders.has(folder)) lose("unfiled");
-  const digest = await digestOf([about.title, plain.title, plain.history, plain.messages, plain.files, opened.map(({ title, history, messages, files }) => [title, history, messages, files]), [...context.used].sort(([a], [b]) => a < b ? -1 : 1)]);
+  const digest = () => digestOf([about.title, plain.title, plain.history, plain.messages, plain.files, opened.map(({ title, history, messages, files }) => [title, history, messages, files]), context.originals().sort(([a], [b]) => a < b ? -1 : 1)]);
   if (!messages[0]) return not("damaged");
   const chat: Conversation = {
     id, title: named ?? (cleanTitle(textOf(messages[0])) || "RedPill"), createdAt, updatedAt: timeOf(about.updated_at) ?? createdAt,
     pinned: about.pinned === true || undefined, archived: about.archived === true || undefined,
     project: folder && context.folders.has(folder) ? folder : undefined, names: Object.keys(names).length ? names : undefined,
-    imported: { from: "RedPill", account: context.account, id, digest, at: context.now }, messages, chosen: {},
+    // Reserve the exact encoded size of the digest while checking the service limits.
+    imported: { from: "RedPill", account: context.account, id, digest: "1:" + "0".repeat(64), at: context.now }, messages, chosen: {},
   };
   if (!shown && tree.some(({ order }) => order)) lose("shown");
   const selected = shown ? reveal(chat, shown) : chat;
-  return fits(selected) ? selected : not("tooLarge");
+  return fits(selected) ? { selected, digest } : not("tooLarge");
 }
 
 async function messageOf({ message, parentId, id, order }: ReturnType<typeof treeOf>["tree"][number], chatAt: number, context: Context): Promise<Message[]> {
@@ -623,7 +722,7 @@ async function filesOf(message: Old, context: Context): Promise<MessagePart[]> {
       continue;
     }
     const { id, name, mediaType, size, text: whole } = documentOf(item, files);
-    context.file(id);
+    context.used.add(id);
     if (!whole) {
       lose("files");
       parts.push({ type: "text", text: missing(name) });
@@ -641,26 +740,34 @@ async function filesOf(message: Old, context: Context): Promise<MessagePart[]> {
 
 const AT_SERVER = /\/files\/([\w-]+)(?:\/content)?/;
 
-async function pictureIn(url: string, name: string | undefined, { lose, missing, shrink, file: bytesOf, files, charge }: Context): Promise<MessagePart> {
-  const file = AT_SERVER.exec(url)?.[1];
-  const called = name ?? words(files.get(file ?? "")?.filename);
-  const bytes = url.startsWith("data:") ? fromDataUrl(url) : file ? bytesOf(file) : undefined;
+interface Picture { dataUrl: string; size: number; smaller: boolean }
+async function render(bytes: Uint8Array | undefined, shrink?: ShrinkPicture): Promise<Picture | undefined> {
+  if (!bytes) return;
   try {
-    let picture = bytes && withoutMetadata(bytes);
-    if (bytes && shrink && (!picture || lengthOf(picture) > MAX_BLOB)) {
-      picture = withoutMetadata(await shrink(bytes, SMALL));
-      if (picture) lose("smaller");
+    let picture = withoutMetadata(bytes);
+    const smaller = !picture || lengthOf(picture) > MAX_BLOB;
+    if (smaller && shrink) picture = withoutMetadata(await shrink(bytes, SMALL));
+    if (picture && lengthOf(picture) <= MAX_BLOB) {
+      return { dataUrl: "data:" + picture.type + ";base64," + toBase64(picture.bytes), size: lengthOf(picture), smaller };
     }
-    if (bytes && picture && lengthOf(picture) <= MAX_BLOB) {
-      charge(lengthOf(picture));
-      return { type: "image", id: "", name: called ?? "image", dataUrl: `data:${picture.type};base64,${toBase64(picture.bytes)}` };
-    }
-  } catch (error) {
-    if (error instanceof PackageError) throw error;
+  } catch {
     // Of a kind that nothing here can show.
   }
-  lose("pictures");
-  return { type: "text", text: missing(called) };
+  return undefined;
+}
+
+async function pictureIn(url: string, name: string | undefined, context: Context): Promise<MessagePart> {
+  const file = !url.startsWith("data:") && AT_SERVER.exec(url)?.[1];
+  const called = name ?? words(context.files.get(file || "")?.filename);
+  if (file) context.used.add(file);
+  const picture = file ? await context.picture(file) : url.startsWith("data:") ? await render(fromDataUrl(url), context.shrink) : undefined;
+  if (picture) {
+    context.charge(picture.size);
+    if (picture.smaller) context.lose("smaller");
+    return { type: "image", id: "", name: called ?? "image", dataUrl: picture.dataUrl };
+  }
+  context.lose("pictures");
+  return { type: "text", text: context.missing(called) };
 }
 const fromDataUrl = (url: string) => { try { return fromBase64(url.slice(url.indexOf(",") + 1)); } catch { return undefined; } };
 const lengthOf = ({ bytes }: { bytes: Uint8Array }) => Math.ceil(bytes.length / 3) * 4 + 32;

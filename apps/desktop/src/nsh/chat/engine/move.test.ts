@@ -291,3 +291,26 @@ test("a newer reader recovering a turn leaves the original complete chat alone",
   expect(await runOn(on, later)).toMatchObject({ added: 0, same: 1, separate: [] });
   expect((await on.open()).messages).toHaveLength(2);
 });
+
+test("a project published after preview uses its original place on both devices", async () => {
+  const storage = memoryStorage();
+  const data = { chats: [], more: { "folders.json": [{ id: "f", name: "Sea", data: { files: [{ name: "x", content: "Tide" }] } }] } };
+  const first = await device({ ...storage, writeBlob: async (...args) => {
+    await storage.writeBlob(...args);
+    throw new ChatError("network", "Interrupted");
+  } });
+  expect((await first.move(data)).whole).toBe(false);
+  first.engine.dispose();
+  const a = await device(storage);
+  const b = await device({ ...storage, capacity: async () => {
+    expect((await a.move(data)).projects).toBe(1);
+    return { bytes: 1_000_000, deleted: 0 };
+  } });
+  const result = await b.move(data);
+  expect(result.abandoned).toBe(undefined);
+  expect(result.folders).toEqual([]);
+  expect(result.projects).toBe(0);
+  expect(b.engine.state().projects.map(({ name }) => name)).toEqual(["Sea"]);
+  a.engine.dispose();
+  b.engine.dispose();
+});

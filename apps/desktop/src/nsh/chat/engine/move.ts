@@ -66,10 +66,15 @@ async function note(storage: ChatStorage, book: Ledger, key: Bytes, receipt: Rec
 export async function rememberRemoval(storage: ChatStorage, chat: Conversation) {
   const digest = chat.imported?.digest;
   if (!digest) return;
-  const book = await ledger(storage, true);
-  const key = await book.key();
-  const id = await idFrom(key, "receipt " + chat.id);
-  if (!await storage.record(book.id, id)) await note(storage, book, key, { place: chat.id, source: sourceOf(chat), digest });
+  try {
+    const book = await ledger(storage, true);
+    const key = await book.key();
+    const id = await idFrom(key, "receipt " + chat.id);
+    if (!await storage.record(book.id, id)) await note(storage, book, key, { place: chat.id, source: sourceOf(chat), digest });
+  } catch (error) {
+    // A full vault must still let the user delete a restored chat to free space.
+    if (!(error instanceof ChatError && error.kind === "storageFull")) throw error;
+  }
 }
 
 /** Same encoding for preflight and writing. UUIDs have fixed width. */
@@ -225,6 +230,7 @@ async function save(storage: ChatStorage, book: Ledger, key: Bytes, plan: Plan, 
   if (existing && existing.revision >= head.revision) {
     if (!matches(head, existing) || (records.length && !complete(before, true))) return;
     for (const [id, data] of blobs) if (await blob(storage, place, id) !== data) return;
+    plan.same = true;
     return place;
   }
   if (!records.length && !blobs.size) await storage.reserve?.(place);
@@ -247,10 +253,14 @@ const cost = (data: string) => Math.max(4096, utf8(data).length + 41);
 
 /** Only credit a hidden upload we can finish. Another language, renderer or destination may need fresh ids. */
 async function credit(storage: ChatStorage, item: Item, key: Bytes, place: string, project?: string) {
+  const saved = await stored(storage, place);
+  // A second device can publish after preview. Keep its id so save() verifies the winner.
+  const revision = "messages" in item ? 2 : 1;
+  if (saved.some((one) => one.id === place && one.revision >= revision)) return 0;
   const { records, blobs } = await atPlace(item, key, place, project);
   const expected = new Map(records.map((one) => [one.id, one]));
   let bytes = 0;
-  for (const one of await stored(storage, place)) {
+  for (const one of saved) {
     const wanted = expected.get(one.id);
     if (!wanted || !matches(wanted, one)) return;
     bytes += cost(one.data);
@@ -307,12 +317,12 @@ export async function move(storage: ChatStorage, old: OldChats, allowed: Readonl
   let key: Bytes | undefined;
   for (const plan of plans) {
     if (stop.aborted) return moved;
-    const { item, same } = plan;
+    const { item } = plan;
     if (plan.abandoned) moved.abandoned = true;
     let why = plan.skip;
-    if (!same && !why && plan.ask && !allowed.has(choiceOf(item))) why = "declined";
+    if (!plan.same && !why && plan.ask && !allowed.has(choiceOf(item))) why = "declined";
     try {
-      if (!same && !why) {
+      if (!plan.same && !why) {
         key ??= await book.key();
         plan.place = await save(storage, book, key, plan, "messages" in item && item.project ? folders.get(item.project) : undefined);
         if (!plan.place) why = "differs";
@@ -324,7 +334,7 @@ export async function move(storage: ChatStorage, old: OldChats, allowed: Readonl
     }
     if ("messages" in item) {
       if (why) moved.leftOut.push({ title: item.title, why });
-      else if (same) {
+      else if (plan.same) {
         moved.same++;
         if (plan.erased) moved.preserved.push(item.title);
       }
@@ -332,9 +342,9 @@ export async function move(storage: ChatStorage, old: OldChats, allowed: Readonl
       progress(++done);
     } else if (plan.place && !why) {
       folders.set(item.id, plan.place);
-      if (!same) moved.projects++;
+      if (!plan.same) moved.projects++;
     } else moved.folders.push({ name: item.name, why: why === "deleted" || why === "declined" || why === "differs" ? why : "refused" });
-    if (plan.separate && !same && !why) moved.separate.push("messages" in item ? item.title : item.name);
+    if (plan.separate && !plan.same && !why) moved.separate.push("messages" in item ? item.title : item.name);
   }
   moved.whole = !stop.aborted;
   return moved;

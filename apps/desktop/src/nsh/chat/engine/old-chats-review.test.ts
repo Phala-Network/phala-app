@@ -237,11 +237,14 @@ test("what is too large is known before anything is written, and the title is no
 
 const good = plainChat("b", "Good", { history: history(where) });
 
-test("a 514-message conversation cannot keep a good chat out", async () => {
-  const chain = Array.from({ length: 514 }, (_, n) => said("m" + n, n ? "m" + (n - 1) : null, n % 2 ? "assistant" : "user", "t" + n));
-  const old = await readPackage({ chats: [chat(...chain), good] });
-  expect(old.chats.map((one) => one.title)).toEqual(["Good"]);
-  expect(old.unread).toEqual([{ title: "Trip", id: "a", why: "tooLarge" }]);
+test("deep chains in reverse order and flat lists have no depth cutoff, cycles are named", async () => {
+  const chain = Array.from({ length: 1500 }, (_, n) => said("m" + n, n ? "m" + (n - 1) : null, n % 2 ? "assistant" : "user", "t" + n));
+  const deep = plainChat("a", "Trip", { history: { ...history(...[...chain].reverse()), currentId: "m1499" } });
+  const flat = plainChat("c", "Flat", { messages: chain.slice(0, 600).map(([, m]) => ({ ...m, parentId: undefined })) });
+  const cycle = plainChat("d", "Cycle", { history: history(said("m1", "m2", "user", "Loop"), answer("Again")) });
+  const old = await readPackage({ chats: [deep, flat, cycle, good] });
+  expect(old.chats.map((one) => shownIn(one).length)).toEqual([1500, 600, 1]);
+  expect(old.unread).toEqual([{ title: "Cycle", id: "d", why: "damaged" }]);
 });
 
 test("folder ancestry and oversized project names affect only those projects", async () => {
@@ -249,15 +252,33 @@ test("folder ancestry and oversized project names affect only those projects", a
   const huge = { id: "f", name: "Sea", data: { files: [{ name: "x".repeat(1050000), content: "text" }] } };
   const old = await readPackage({ chats: [good], more: { "folders.json": [huge, ...folders] } });
   expect(old.chats.map((one) => one.title)).toEqual(["Good"]);
-  expect(old.projects).toHaveLength(512);
-  expect(old.lost.map((one) => one.title)).toEqual(["Sea", "Folder 512"]);
+  expect(old.projects).toHaveLength(513);
+  expect(old.lost.map((one) => one.title)).toEqual(["Sea"]);
 });
 
 test("repeated picture references stay bounded, the next chat still fits", async () => {
   const repeated = chat(where, answer("See", { files: Array.from({ length: 100 }, () => at("A")) }));
   const old = await readPackage({ chats: [repeated, good], bytes: { A } }, { budget: 12000 });
   expect(old.chats.map((one) => one.title)).toEqual(["Good"]);
-  expect(old.unread).toEqual([{ id: "a", title: "Trip", why: "tooLarge" }]);
+  expect(old.unread).toEqual([{ id: "a", title: "Trip", why: "memory" }]);
+});
+
+test("ten pictures free their original bytes and leave room for later text", async () => {
+  const chunk = new Uint8Array(100012);
+  new DataView(chunk.buffer).setUint32(0, 100000);
+  chunk.set([73, 68, 65, 84], 4);
+  const png = Uint8Array.from([...required(A).slice(0, 33), ...chunk, ...required(A).slice(-12)]);
+  const ids = Array.from({ length: 10 }, (_, i) => "p" + i);
+  const bytes = Object.fromEntries(ids.map((id) => [id, png]));
+  const chats = ids.map((id) => plainChat(id, id, { history: history(said("m1", null, "user", "Look", { files: [at(id)] })) }));
+  const shared = plainChat("shared", "Shared", { history: history(said("m1", null, "user", "Look", { files: [at("p0")] })) });
+  const tight = await readPackage({ chats: [...chats, good], bytes }, { budget: 1100000 });
+  expect(tight.chats.map(({ id }) => id)).toEqual([...ids.slice(0, 8), "b"]);
+  expect(tight.unread.map(({ why }) => why)).toEqual(["memory", "memory"]);
+  const all = await readPackage({ chats: [...chats, shared], bytes }, { budget: 1600000 });
+  expect(all.chats.flatMap(({ messages }) => messages.flatMap(attachmentsOf))).toHaveLength(11);
+  const alone = await readPackage({ chats: [shared], bytes: { p0: png } });
+  expect((await all.read("shared")).imported).toEqual((await alone.read("shared")).imported);
 });
 
 test("fifteen references to a 200 KB PDF only charge its bytes once", async () => {
@@ -299,7 +320,7 @@ test("each damaged entry is named and each remaining chat can be saved, extra ch
   await expect(readPackage({ ...data, manifest: { chats: [{ id: "b", part: 1 }] } })).rejects.toThrow("damaged");
   const mixed = { ...data, corrupt: ["chats/a.json", "files/d"], unread: [{ id: "missing", part: 1 }] };
   const old = await readPackage(mixed);
-  expect(old.damaged).toEqual(["chats/a.json", "files/d", "chats/missing.json"]);
+  expect([...old.damaged].sort()).toEqual(["chats/a.json", "chats/missing.json", "files/d"]);
   expect(old.unread.map((one) => one.id)).toEqual(["a", "missing"]);
   const pictured = chat(said("m1", null, "user", "Photo", { files: [at("d")] }));
   const missing = await readPackage({ chats: [pictured], bytes: { d: A }, corrupt: ["files/d"] });
@@ -371,6 +392,30 @@ for (const [name, extra] of [["empty sealed reply", { content: "" }], ["one-side
   });
 }
 
+test("empty values fill from the populated reply without doubling its follow-up", async () => {
+  const branch = (extra: Record<string, unknown>) => history(where, answer("Paris", extra), follow("Thanks"));
+  const empty = { content: "   ", error: false, model: "", files: [], sources: [], citations: [], embeds: [], code_executions: [] };
+  const full = { error: { content: "late" }, files: [at("A")], sources: [{ document: ["d"] }], citations: [{ document: ["d"] }], embeds: ["html"], code_executions: [{ result: 1 }] };
+  for (const content of ["   ", [], null]) {
+    const both = openedChat("a", "Trip", branch({ ...empty, content }), { history: branch(full) });
+    const trip = await (await readPackage({ chats: [both], bytes: { A } })).read("a");
+    expect(linesOf(trip)).toEqual(["Where? > Paris > Thanks"]);
+    expect(trip.messages[1]).toMatchObject({ status: "error", model: "old/model", error: { message: "late" } });
+    expect(trip.messages.flatMap(attachmentsOf)).toHaveLength(1);
+  }
+});
+
+test("a blank third copy adds no path beside two real answers", async () => {
+  const branch = (text: string) => history(where, answer(text), follow("Thanks"));
+  const three = openedChat("a", "Trip", branch("Paris"), { history: branch("Lisbon"), messages: [where[1], answer("")[1], follow("Thanks")[1]] });
+  expect(linesOf(await (await readPackage({ chats: [three] })).read("a"))).toEqual(["Where? > Paris > Thanks", "Where? > Lisbon > Thanks"]);
+});
+
+test("a follow-up found only in the flat list follows the sole answer in the history", async () => {
+  const both = plainChat("a", "Trip", { history: history(where, answer("Paris")), messages: [where[1], { ...follow("New")[1], parentId: undefined }] });
+  expect(linesOf(await (await readPackage({ chats: [both] })).read("a"))).toEqual(["Where? > Paris > New"]);
+});
+
 test("a flat list missing the middle answer defers to the explicit history parent", async () => {
   const both = plainChat("a", "Trip", { history: history(where, answer("Paris"), follow("Thanks")), messages: [where[1], { ...follow("Thanks")[1], parentId: undefined }] });
   expect(linesOf(await (await readPackage({ chats: [both] })).read("a"))).toEqual(["Where? > Paris > Thanks"]);
@@ -395,6 +440,21 @@ test("an empty reply with an embed, code result and source retains its place and
   const old = await readPackage({ chats: [chat(where, reply, follow("Thanks"))] });
   expect(shownIn(await old.read("a"))).toEqual(["Where?", "", "Thanks"]);
   expect(old.lost).toEqual([{ title: "Trip", losses: { results: 1, passages: 1 } }]);
+});
+
+test("a follow-up with no way to choose between two answers stays visible and is named", async () => {
+  const blank = openedChat("a", "Trip", history(where, answer("Paris")), {
+    history: history(where, answer("Lisbon")), messages: [where[1], answer("")[1], follow("Only here")[1]],
+  });
+  const absent = plainChat("a", "Trip", {
+    history: history(where, answer("Paris"), said("m4", "m1", "assistant", "Lisbon")),
+    messages: [where[1], { ...follow("Only here")[1], parentId: undefined }],
+  });
+  for (const source of [blank, absent]) {
+    const old = await readPackage({ chats: [source] });
+    expect(linesOf(await old.read("a")).sort()).toEqual(["Only here", "Where? > Lisbon", "Where? > Paris"]);
+    expect(old.lost).toEqual([{ title: "Trip", losses: { parent: 1 } }]);
+  }
 });
 
 test("a binned twin does not hide a complete restored chat in the list", async () => {

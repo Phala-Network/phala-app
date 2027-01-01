@@ -1,10 +1,12 @@
 import { expect, open, test } from "nsh/test";
-import { device } from "./engine/old-chats-device";
+import { toJson } from "./engine/history";
+import { device, readPackage } from "./engine/old-chats-device";
 import { memoryStorage } from "./engine/storage";
 import { offered } from "./engine/trial";
 import { reviewed } from "./OldChats";
 import { history, type OldData, openedChat, packageOf, plainChat, said } from "./engine/old-chats-fixture";
 
+const backupWarning = "If you restored projects from a backup or chats from an incomplete backup, this import may duplicate them and bring back deleted messages.";
 const messages = history(said("m1", null, "user", "When is high tide?"), said("m2", "m1", "assistant", "At six", { followUps: ["And low tide?"] }));
 const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const reply = '<details type="tool_calls" done="true" id="c" name="find_boats" arguments="&quot;{\\&quot;harbour\\&quot;: \\&quot;Lisbon\\&quot;}&quot;" result="&quot;Two of them&quot;" files="" embeds="">\n<summary>Tool Executed</summary>\n</details>\nTwo.';
@@ -30,6 +32,7 @@ test("old chats: what will be missing is said before, and what came of it after,
   await choose(app);
   await app.waitFor("label:Import and check");
   const before = app.texts();
+  expect(before).not.toContain(backupWarning);
   for (const told of ["2 new chats from RedPill", "From the RedPill account a@example.com.", "1 chat could not be read in the old app.", "1 tag stays behind.", "1 reply loses its suggested questions or token counts.", "Keep every part of the file, and your account in the old app, as long as something is missing here. The file is not encrypted. Your chats in the old app are not changed."]) expect(before).toContain(told);
   await app.press("label:Import and check");
   await app.waitFor("text:/^Done, but something is missing/", { timeout: 20_000 });
@@ -57,6 +60,23 @@ test("old chats: what will be missing is said before, and what came of it after,
   await app.press("label:Import and check");
   await app.waitFor("text:2 chats were here already.", { timeout: 20_000 });
 }, 90_000);
+
+test("the preview warns about returning messages after an incomplete backup was restored", async () => {
+  const app = await open("./demo/OldChats.tsx", { platform: "windows", width: 1280, height: 900 });
+  await app.waitFor("label:/^Account: /", { timeout: 20_000 });
+  const trip = await (await readPackage(data)).read("a");
+  const backup = toJson([trip], [], { instructions: "" }, 1, new Set([trip.id]));
+  app.onPick(() => [{ name: "partial.json", data: new TextEncoder().encode(backup) }]);
+  await choose(app);
+  await app.waitFor("label:Import (1)");
+  await app.press("label:Import (1)");
+  await app.waitFor("text:Tides");
+  const file = await packageOf(data);
+  app.onPick(() => [{ name: "redpill-chats.zip", data: file }]);
+  await choose(app);
+  await app.waitFor("label:Import and check");
+  expect(app.texts()).toContain(backupWarning);
+}, 60_000);
 
 test("old chats of another account are told apart, and none come before the recovery code is saved", async () => {
   const app = await open("./demo/OldChats.tsx", { platform: "windows", width: 1280, height: 900 });
@@ -135,6 +155,7 @@ test("who stops the import keeps the settings there are, and a folder asks for i
   app.onPick(() => [{ name: "redpill-chats.zip", data: file }]);
   await choose(app);
   await app.waitFor("label:Import and check");
+  expect(app.texts()).toContain(backupWarning);
   expect(app.texts()).toContain("Instructions of the project “Sea”");
   await app.press("role:switch[Custom instructions]");
   // A press ends only once all it began is done.
@@ -202,6 +223,7 @@ test("a skipped project prompt can be copied after import and never replaces an 
   app.onPick(() => [{ name: "redpill-chats.zip", data: file }]);
   await choose(app);
   await app.waitFor("label:Import and check");
+  expect(app.texts()).toContain(backupWarning);
   expect(app.texts()).toContain("Instructions of the project “Sea”");
   await app.press("role:switch[Instructions of the project “Land”]");
   for (let run = 0; run < 2; run++) {
@@ -209,6 +231,7 @@ test("a skipped project prompt can be copied after import and never replaces an 
       await app.press("label:Another file");
       await app.press("label:Choose file");
       await app.waitFor("label:Import and check");
+      expect(app.texts()).not.toContain(backupWarning);
       expect(app.texts()).not.toContain("Instructions of the project “Sea”");
     }
     await app.press("label:Import and check");

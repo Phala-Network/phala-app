@@ -2119,8 +2119,10 @@ components:
         Inserted before publication. A missing summary with stored records resumes the import.
         A receipt with no remaining records protects a deletion after the service forgets it.
         An ordinary backup carries the whole chat identity alone. With import enabled, removing
-        a restored chat also records a receipt. If removed while disabled in a fresh vault,
-        the earlier deletion cannot be recognized there once forgotten by the service.
+        a restored chat also records a receipt unless the vault is full. Deletion and binning
+        still proceed when there is no room for the receipt. Without a receipt (also when
+        removing a restore in a fresh vault with import disabled), a later import may no
+        longer recognize the deletion.
       type: object
       required: [source, digest, place]
       properties:

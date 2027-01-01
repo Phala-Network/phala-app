@@ -8,7 +8,7 @@ import type { Moved } from "./engine/move";
 import { MAX_INSTRUCTIONS, type ChatSettings, type Memory } from "./engine/types";
 import { countText, errorText, t } from "./i18n";
 
-const UNREAD: readonly Unread[] = ["locked", "failed", "damaged", "tooLarge", "elsewhere"];
+const UNREAD: readonly Unread[] = ["locked", "failed", "damaged", "tooLarge", "memory", "elsewhere"];
 /** So many chats with what they lose are shown at once. */
 const SHOWN = 8;
 

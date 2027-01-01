@@ -29,6 +29,7 @@ interface Found extends ImportedChats {
   instructed: WholeProject[];
   /** The package of the old RedPill Chat, if it is one. */
   old?: OldChats;
+  backup?: boolean;
   separate?: string[];
   ask?: { id: string; title: string; project: boolean }[];
   excluded?: string[];
@@ -73,6 +74,11 @@ export function ImportSheet(props: { store: ChatStore; account?: Account; /** No
       const plans = await store.engine.previewOld(result.old).catch(() => undefined).finally(() => reading.set(false));
       if (!plans) return trouble.set(t("old.unasked"));
       result.fresh = plans.flatMap(({ item, same, skip }) => "messages" in item && !same && !skip ? item : []);
+      // A backup strips the source from projects and incomplete chats. A restored
+      // project looks like any local one, and a partial chat has a Phala origin.
+      const here = store.engine.state();
+      result.backup = (result.fresh.length > 0 && here.conversations.some(({ imported }) => imported?.from === "Phala"))
+        || (plans.some(({ item, same, skip }) => !("messages" in item) && !same && !skip) && here.projects.some(({ imported }) => !imported));
       result.ask = plans.flatMap(({ item, ask, same, skip }) => !same && !skip && ask
         ? [{ id: choiceOf(item), title: "messages" in item ? item.title : item.name, project: !("messages" in item) }] : []);
       result.separate = plans.flatMap(({ item, separate, same, skip }) => !skip && !same && separate ? "messages" in item ? item.title : item.name : []);
@@ -232,6 +238,7 @@ function Preview(props: { found: Found; days?: number; children?: JSX.Element })
   const { fresh } = found;
   const present = found.chats.length - fresh.length - (found.excluded?.length ?? 0);
   const lines = () => [
+    found.backup ? t("old.backup") : undefined,
     ...found.excluded ?? [], ...(found.separate ?? []).map((title) => t("old.separate", { title })),
     present ? countText(found.old ? "old.here" : "import.here", present) : undefined,
     found.files ? countText("import.files", found.files) : undefined,

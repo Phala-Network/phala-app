@@ -57,3 +57,13 @@ The new regression tests reproduced 17 failures on the reviewed implementation. 
 The merged base is ca64ac69 with 52811361. The message view keeps the updated bubble style, motion and original attachment order. The model detected the planted missing-consent fault at seed 1. Seeds 8001 through 9000 passed, including two failed attempts, offline deletion and reopening, refusal and acceptance, and branches with 96 additional turns. The 514-message limit case is in the reader tests. The project switch is also checked through the import sheet. The trial remains off.
 
 Ordinary backups carry identity only for complete chats. After restoring, importing can duplicate a project or reintroduce a deleted message in a separate copy of a partial chat. Mixed source owners invalidate the package. A different signed-in destination account gives a warning. Import rechecks the preview because another device can delete a chat between those steps.
+
+## Final re-check on ea53b3ee
+
+The two-device timing example duplicated a chat in 38 of 120 runs. Check publication during a second device's quota check, including projects. Add the backup warning, iterative tree traversal, bounded picture conversion, full-vault deletion and missing-field repairs. Verify with the supplied race and interruption examples, 1,000 fresh model sequences and focused client checks. Keep the switch off and commits local.
+
+A published summary keeps its original ID during the space check. The second importer verifies the saved data and reports an existing copy. The reviewer's random schedule went from 38 duplicates to zero in 120 runs. Seed 2 failed before the fix. Seeds 11001 through 12000 passed, including 200 starts during an upload. The reviewer’s 196 pairs of interruptions and 1,500 fragmented chats also passed.
+
+Message and folder paths now use loops. Missing fields include whitespace, empty arrays, empty objects and false errors. A lone answer can fill a gap in the flat list. An ambiguous follow-up stays visible with a warning. Binary entries are verified once. Only converted pictures are retained, with a separate limit for repeated uses. The preview names chats that hit the memory limit.
+
+The backup warning is conditional in both languages. A local project and a restored one can look identical, as can complete and partial Phala imports. A full vault permits removing or binning even when it cannot record the deletion, so a later import might bring a deleted chat back. Other receipt failures still wait for delivery.

@@ -3,7 +3,7 @@ import { toJson } from "../engine/history";
 import { readExport } from "../engine/import";
 import { device, readPackage } from "../engine/old-chats-device";
 import { history, type OldData, required, openedChat, said } from "../engine/old-chats-fixture";
-import { type ChatStorage, memoryStorage, memoryValues } from "../engine/storage";
+import { memoryStorage, memoryValues } from "../engine/storage";
 import { activePath, textOf, versionsOf } from "../engine/tree";
 import { offered } from "../engine/trial";
 import { type Conversation, type Message } from "../engine/types";
@@ -103,14 +103,20 @@ async function run(seed: number) {
   const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
   let writes = Infinity;
   let offline = false;
-  const open = async (copy = memoryValues()) => {
+  const open = async (copy = memoryValues(), beforeCapacity?: () => Promise<void>) => {
     const service = wired(async (method, path, body) => {
       if (offline || (method !== "GET" && writes-- <= 0)) throw new Unanswered();
       return model.act(method, path, body);
     });
-    const storage: ChatStorage = vaultChats({ service, key, cipher, copy });
+    const storage = vaultChats({ service, key, cipher, copy });
+    const capacity = storage.capacity;
+    if (beforeCapacity && capacity) storage.capacity = async () => {
+      await beforeCapacity();
+      return capacity();
+    };
     // Pull explicitly at every observation instead of running a background poll.
-    return { ...await device({ ...storage, changes: undefined }), storage, copy };
+    const manual = { ...storage, changes: undefined };
+    return { ...await device(manual), storage: manual, copy };
   };
   let current = await open();
   const check = async () => {
@@ -125,7 +131,34 @@ async function run(seed: number) {
     const file = required(files[scripted ? Number(step >= 4) : Math.floor(random() * files.length)]);
     const action = scripted ? [8, 8, 0, 9, 0, 0][step] : step === 0 ? 0 : Math.floor(random() * 10);
     const chat = current.chats()[0];
-    if ((action === 4 || action === 9) && chat) {
+    if (step === 0 && seed % 5 === 2) {
+      // Pause a live upload. The second device sees the slot, then the first publishes.
+      let pause = () => {};
+      let resume = () => {};
+      const half = new Promise<void>((resolve) => { pause = resolve; });
+      const resumed = new Promise<void>((resolve) => { resume = resolve; });
+      const write = current.storage.write;
+      let left = 2 + Math.floor(random() * 5);
+      current.storage.write = async (one) => {
+        await write(one);
+        if (--left === 0) {
+          pause();
+          await resumed;
+        }
+      };
+      const first = current.move(file.data);
+      await Promise.race([half, first.then(() => { throw new Error("Upload did not pause"); })]);
+      const second = await open(memoryValues(), async () => {
+        resume();
+        expect((await first).added).toBe(1);
+      });
+      const result = await second.move(file.data);
+      second.engine.dispose();
+      expect(result.abandoned).toBe(undefined);
+      expect(result.same).toBe(1);
+      expect(result.leftOut).toEqual([]);
+      known.set(file.title, copied(file.expected));
+    } else if ((action === 4 || action === 9) && chat) {
       const shown = await current.engine.asked([chat.id]);
       offline = action === 9;
       current.engine.remove(chat.id, shown);
@@ -226,7 +259,7 @@ test("the reference detects twelve independent mistakes in a reopened chat", asy
   reopened.engine.dispose();
 });
 
-for (const action of ["remove", "bin", "remove after restore"]) {
+for (const action of ["remove", "bin", "remove after restore", "remove when full", "bin when full"]) {
   test("offline " + action + " of an imported chat survives closing and reconnecting", async () => {
     const model = modelService();
     const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
@@ -248,7 +281,7 @@ for (const action of ["remove", "bin", "remove after restore"]) {
     };
     const first = await open();
     const file = sample(0, 42);
-    if (action === "remove after restore") {
+    if (action.endsWith("restore") || action.endsWith("full")) {
       const source = await device(memoryStorage());
       await source.move(file.data);
       const backup = toJson([await source.open()], [], { instructions: "" }, 1);
@@ -257,9 +290,12 @@ for (const action of ["remove", "bin", "remove after restore"]) {
       source.engine.dispose();
     } else await first.move(file.data);
     const chat = await first.open();
+    const full = action.endsWith("full");
+    model.fill(full);
+    const bin = action.startsWith("bin");
     const shown = await first.engine.asked([chat.id]);
     offline = true;
-    if (action === "bin") await first.engine.bin(chat.id);
+    if (bin) await first.engine.bin(chat.id);
     else first.engine.remove(chat.id, shown);
     await first.engine.saved();
     first.engine.dispose();
@@ -270,12 +306,14 @@ for (const action of ["remove", "bin", "remove after restore"]) {
     const last = await open();
     await last.storage.delivered?.();
     await last.engine.refreshList();
-    if (action !== "bin") {
+    if (!bin && !full) {
       expect(protectedDeletes.length > 0).toBe(true);
       expect(protectedDeletes.every(Boolean)).toBe(true);
     }
     expect([during.length, last.chats().filter((c) => !c.binnedUntil).length]).toEqual([0, 0]);
-    expect((await last.move(file.data)).leftOut[0]?.why).toBe(action === "bin" ? "binned" : "deleted");
+    expect(Boolean(model.rows.get(chat.id)?.binned_until)).toBe(bin);
+    if (!bin) expect(model.rows.get(chat.id)?.deleted).toBe(true);
+    if (!full) expect((await last.move(file.data)).leftOut[0]?.why).toBe(bin ? "binned" : "deleted");
     last.engine.dispose();
   });
 }

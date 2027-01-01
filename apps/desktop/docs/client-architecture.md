@@ -199,7 +199,8 @@ What the service does, stores and sees, and which claims hold, is in its
 - **Signing out** deletes the account's keys, drafts, queue and copy of the chats from the
   device; the installed apps delete the copies of all accounts. An expired sign-in deletes
   nothing, and a vault's key goes by itself only when the service says `vaultDeleted`.
-- **Files and pictures.** Documents are read on the device and only their text is sent.
+- **Files and pictures.** Documents are read on the device, and models get only their text. Where a model may use the user's
+  computer, the originals go to the service too, sealed, for that one reply (SPEC §5).
   PDFs are parsed apart from the chat: by pdf.js in a worker, on phones in a thread, and
   on the desktop by the program `ext/pdf-reader`, which gives up files and network on
   Linux. On macOS it asks for the same, which no test has confirmed yet, and on Windows

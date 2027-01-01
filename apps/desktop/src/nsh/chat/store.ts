@@ -2,6 +2,7 @@ import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked
 import { createDictations, type Speech } from "./dictation";
 import { createChatEngine, type ChatEngine } from "./engine/engine";
 import type { ChatStorage, KeyValues } from "./engine/storage";
+import { allowsComputer } from "./engine/state";
 import { activePath } from "./engine/tree";
 import type { PhoneUser } from "./AppLock";
 import { originalOf, type ShrinkPicture, type TakePhoto } from "./attachments";
@@ -115,7 +116,7 @@ export function createChatStore(options: ChatStoreOptions) {
     contextLength: (model) => untracked(() => models().find(({ id }) => id === model)?.contextLength),
     onChange: (state) => publish(state),
     searches: (model) => untracked(() => searches(model)),
-    usesComputer: (model) => untracked(() => usesComputer(model)),
+    computerFor: (model) => untracked(() => takesTools(model) ? features()?.workspace : undefined),
     originalOf,
     nameOf: (model) => untracked(() => models().find(({ id }) => id === model)?.name),
     thinking: (model, chat) => untracked(() => thinking.wanted(chat, model)),
@@ -182,6 +183,7 @@ export function createChatStore(options: ChatStoreOptions) {
   effect(() => {
     if (!online()) {
       again = true;
+      untracked(engine.disconnected);
       return;
     }
     untracked(() => {
@@ -232,8 +234,11 @@ export function createChatStore(options: ChatStoreOptions) {
   /** Whether this model can search the web, and the service does it. */
   const takesTools = (id: string) => Boolean(models().find((listed) => listed.id === id)?.takesTools);
   const searches = (id: string) => Boolean(features()?.search) && takesTools(id);
-  /** The same for the user's computer. */
-  const usesComputer = (id: string) => Boolean(features()?.computer) && takesTools(id);
+  /** Whether the model of the open chat can use the user's computer there. */
+  const mayCompute = computed(() => Boolean(features()?.workspace) && allowsComputer(state()));
+  const canCompute = () => mayCompute() && Boolean(state().computerReady) && !selected().temporary && takesTools(model());
+  // Ahead of the first question, which does not wait for it.
+  effect(() => { if (mayCompute()) untracked(() => void engine.makeComputer()); });
 
   const thinking = createThinking({ models, offered: () => features() && Boolean(features()!.reasoning), ask: askFeatures, device: options.device });
 
@@ -397,7 +402,7 @@ export function createChatStore(options: ChatStoreOptions) {
     push,
     /** What the user may want to ask next. `ask` sends one of them, and the draft stays. */
     next: { ...next, ask: (question: string) => next.usable() && !unsent.writing() && unsent.sendTo(selected().id, question, model(), selected().id) },
-    unsent, dictations, aloud, features: () => features() ?? {}, searches, usesComputer, computer: () => state().computer, computerWaits: () => state().computerWaits, links,
+    unsent, dictations, aloud, features: () => features() ?? {}, searches, canCompute, computer: () => state().computer, computerWaits: () => state().computerWaits, links,
     /** Sends the draft of a chat, or puts it in the queue while a reply is written there, the connection is being proven or the chat is being read. While its files are being read it waits for them. Returns which, or nothing when it cannot go now. */
     sendDraft, proving,
     /** Whether a message to the open chat goes, or waits to go by itself. */

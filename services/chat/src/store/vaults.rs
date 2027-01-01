@@ -351,6 +351,7 @@ pub async fn delete_vault(pool: &PgPool, vault: Uuid, mark: Option<[u8; 32]>) ->
     // The instances of its runs find no row and stop.
     for statement in [
         "delete from runs where vault_id = $1",
+        "delete from run_files where vault_id = $1",
         "delete from key_wraps where vault_id = $1",
         "delete from computers where vault_id = $1",
         "delete from push_addresses where vault_id = $1",

@@ -57,6 +57,11 @@ impl ActiveRun {
         self.owner.person()
     }
 
+    pub fn grow(&self, more: Rooms) {
+        let mut room = self.room.lock().expect("the room lock is never poisoned");
+        room.grow(more);
+    }
+
     /// Gives back what the run does not hold any more.
     pub fn shrink(&self, bytes: usize) {
         let mut room = self.room.lock().expect("the room lock is never poisoned");
@@ -78,7 +83,7 @@ struct Held {
 
 /// Lock order: the lock of `runs` and that of a log are never held together.
 /// A borrow of a log ends before `runs` is locked, and no log is read or
-/// written under `runs`. The lock of a run's room is held for `shrink` alone.
+/// written under `runs`. The lock of a run's room is held for `grow` and `shrink` alone.
 pub struct Registry {
     runs: Mutex<HashMap<RunKey, Held>>,
     memory: Budget,

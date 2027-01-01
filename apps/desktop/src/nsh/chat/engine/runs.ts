@@ -34,8 +34,12 @@ export interface RunsOptions {
   retryDelay: (attempts: number) => number;
   /** The documents a reply of this chat reads. */
   filesFor: (conversation: Conversation | undefined) => Promise<FilePart[]> | undefined;
-  /** Puts what a reply needs on the user's computer, and tells which that is. */
-  prepareComputer: (conversation: Conversation | undefined, before: AssistantMessage) => Promise<string>;
+  /** Brings what the question has for the user's computer, unless that cannot be used. */
+  prepareComputer: (id: string, before: AssistantMessage, run: string, signals: readonly AbortSignal[]) => Promise<Turn["computer"]>;
+  /** Whether it may still be used. */
+  computerNow: (id: string, model: string) => unknown;
+  /** Called when a request found no connection. */
+  onLost: () => void;
   /** Called when the reply to a question is whole. */
   remember: (id: string, replyId: string) => Promise<void>;
   /** Called when a compaction has ended. */
@@ -69,13 +73,11 @@ type End = Extract<ReplyEvent, { type: "end" }>;
 export interface Start {
   turn: Turn;
   before: AssistantMessage;
-  /** The model may use the user's computer. */
-  computer?: boolean;
 }
 
 export function createRuns(options: RunsOptions) {
-  const { transport, records, stopKey, resting, now, answered, retryDelay, filesFor, prepareComputer, remember, goOn, makeRoom } = options;
-  const { lifetime, state, publish, find, change, updateReply, replyOf, open } = options.chats;
+  const { transport, records, stopKey, resting, now, answered, retryDelay, filesFor, prepareComputer, computerNow, onLost, remember, goOn, makeRoom } = options;
+  const { lifetime, state, publish, whileTrue, find, change, updateReply, replyOf, open } = options.chats;
   const { fail, prove } = options.proof;
   const { save } = records;
   /** By reply. */
@@ -230,6 +232,7 @@ export function createRuns(options: RunsOptions) {
       const abandon = () => attempt.abort();
       signal.addEventListener("abort", abandon);
       let starting = start;
+      let allowed: ReturnType<typeof whileTrue> | undefined;
       try {
         if (gone) return await finish({ type: "end", state: "interrupted" });
         if (start && unconfirmed) {
@@ -242,10 +245,9 @@ export function createRuns(options: RunsOptions) {
           }
           start = false;
           const files = unconfirmed.turn.compaction ? undefined : filesFor(find(id));
-          const turn = {
-            ...unconfirmed.turn, files: files && await answered(files),
-            computer: unconfirmed.computer ? await answered(prepareComputer(find(id), before)) : undefined,
-          };
+          const turn = { ...unconfirmed.turn, files: files && await answered(files) };
+          if (!turn.compaction && computerNow(id, turn.model)) allowed = whileTrue(() => Boolean(computerNow(id, turn.model)));
+          const computer = allowed && await prepareComputer(id, before, turn.id, [attempt.signal, allowed.signal]);
           if (signal.aborted) return;
           const { startedAt } = await answered(find(id)?.temporary ? transport.start(turn, attempt.signal) : turn.compaction ? records.compact(id, before, turn.messages, async (store) => {
             attempt.signal.throwIfAborted();
@@ -253,7 +255,8 @@ export function createRuns(options: RunsOptions) {
           }) : records.start(id, replyId, async (store) => {
             attempt.signal.throwIfAborted();
             const deleteAt = deleteDate(find(id)!, state().settings.autoDeleteDays, now());
-            const result = await transport.start({ ...turn, store: { ...store, deleteAt } }, attempt.signal);
+            // The user may have turned it off meanwhile, or does until it has left.
+            const result = await transport.start({ ...turn, computer: allowed?.signal.aborted ? undefined : computer, store: { ...store, deleteAt } }, attempt.signal, allowed?.signal);
             change(id, (conversation) => ({ ...conversation, deleteAt: deleteAt ?? undefined }));
             return result;
           }));
@@ -283,6 +286,7 @@ export function createRuns(options: RunsOptions) {
         wait = error.retryAfter ?? 0;
         // A channel that lost its proof takes no more messages until it passes again.
         if (kind === "verification" || kind === "clock") fail(error);
+        if (kind === "network" || kind === "interrupted") onLost();
         if (starting && unconfirmed) {
           if (kind === "conflict" && !conflict) {
             conflict = start = true;
@@ -305,6 +309,7 @@ export function createRuns(options: RunsOptions) {
           }));
         }
       } finally {
+        allowed?.end();
         signal.removeEventListener("abort", abandon);
         abandon();
       }

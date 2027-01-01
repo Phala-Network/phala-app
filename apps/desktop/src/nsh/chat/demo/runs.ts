@@ -12,6 +12,7 @@ import type { DemoState } from "./mock";
 import { demoFiles } from "./files";
 import { computerSample, sampleFor, searchSample } from "./samples";
 import { t } from "../i18n";
+import { EXAMPLES } from "../examples";
 
 interface SampleServiceOptions {
   state: () => DemoState;
@@ -93,7 +94,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
   const saveComputer = async (computer: string, { id, store }: Turn, savedAt: number) => {
     for (const [name, make] of Object.entries(demoFiles)) await chats.writeFile?.(store!.chat, given(id, name), make());
     const record = await chats.record(computer, computer);
-    if (record) await write({ ...record, revision: record.revision + 1, data: encode({ ...decode<StoredComputer>(record.data), uploads: [], files: { size: 48_200, savedAt } }) });
+    if (record) await write({ ...record, revision: record.revision + 1, data: encode({ ...decode<StoredComputer>(record.data), files: { size: 48_200, savedAt } }) });
   };
 
   return {
@@ -120,7 +121,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
     keepPush: async () => {},
     forgetPush: async () => {},
-    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100 }, ...(options.computer !== false && { computer: { maxFileBytes: 10 * 1024 * 1024 } }), transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {}, limit: { maxSeconds: 60, maxBytes: 16 * 1024 } }),
+    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100 }, ...(options.computer !== false && { workspace: { maxFileBytes: 10 * 1024 * 1024, maxFiles: 10 } }), transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {}, limit: { maxSeconds: 60, maxBytes: 16 * 1024 } }),
 
     async transcribe({ data }, signal) {
       if (state() === "offline") throw new ChatError("network", "You are offline.");
@@ -140,7 +141,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
       if (state() === "modelGone") throw new ChatError("modelUnavailable", "This model is not available. Choose another model.");
       const startedAt = Date.now();
       await storeStart({ ...chats, write }, turn, startedAt);
-      if (turn.computer) await saveComputer(turn.computer, turn, startedAt);
+      if (usesComputer(turn)) await saveComputer(turn.computer!.chat, turn, startedAt);
       await place(turn.id).setItem(RUN + turn.id, JSON.stringify(record(turn, state(), startedAt)));
       return { startedAt, created: true };
     },
@@ -180,6 +181,12 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
   };
 }
 
+/** The sample model uses it for the examples of the start page alone. */
+const usesComputer = ({ computer, resume, messages }: Turn) => {
+  const asked = messages.findLast(({ role }) => role === "user");
+  return Boolean(computer && !resume && asked && EXAMPLES.some((name) => t(`example.${name}.text`) === textOf(asked)));
+};
+
 const given = (run: string, name: string) => `file-${run}-${name}`;
 
 function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
@@ -193,7 +200,8 @@ function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
     return { id: turn.id, model: turn.model, before: [], startedAt, pace: PACE, truncated: false, verified: state !== "unverified", usage: { inputTokens: 300, outputTokens: 30 }, reasoning: "", text: t("demo.next") };
   }
   const asked = turn.messages.findLast(({ role }) => role === "user")!;
-  const sample = turn.computer && !turn.resume ? computerSample : turn.search && !turn.resume ? searchSample : sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));
+  const computer = usesComputer(turn);
+  const sample = computer ? computerSample : turn.search && !turn.resume ? searchSample : sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));
   const truncated = state === "cutOff" && !turn.resume;
   return {
     id: turn.id, model: turn.model,
@@ -201,8 +209,8 @@ function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
     startedAt, pace: PACE, truncated, verified: state !== "unverified",
     usage: { inputTokens: 400, outputTokens: 200 },
     title: turn.title ? sample.title : undefined,
-    search: turn.search && !turn.resume ? searchSample.search : undefined,
-    computer: Boolean(turn.computer && !turn.resume),
+    search: turn.search && !turn.resume && !computer ? searchSample.search : undefined,
+    computer,
     reasoning: turn.resume ? "" : thoughts(sample.reasoning ?? "", turn.thinking),
     text: sample.text.slice(turn.resume ? textOf(turn.messages.at(-1)!).length : 0, truncated ? Math.min(420, sample.text.length - 40) : undefined),
   };

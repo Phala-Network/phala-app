@@ -15,7 +15,7 @@ import {
   type Message, type MessagePart, type Project, type ProjectFile, type UserMessage, type WholeProject,
 } from "./types";
 
-interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "onAnswered" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "usesComputer" | "originalOf" | "thinking" | "limit" | "nameOf"> {
+interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "onAnswered" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "computerFor" | "originalOf" | "thinking" | "limit" | "nameOf"> {
   transport: ChatTransport;
   storage: ChatStorage;
   /** The account's id at the service, under which the settings are stored. */
@@ -87,15 +87,17 @@ export function createChatEngine(options: EngineOptions) {
     transport, chats, records, proof, stopKey, now, answered, retryDelay, resting: () => resting,
     device: options.device, onReply: options.onReply, onAnswered: options.onAnswered, awaited: options.awaited, schedule: options.schedule,
     filesFor: (conversation) => asking.filesFor(conversation),
-    prepareComputer: (conversation, before) => asking.prepareComputer(conversation, before),
+    prepareComputer: (...question) => asking.prepareComputer(...question),
+    computerNow: (id, model) => asking.computerNow(id, model),
+    onLost: () => { doubtSettings(); void hearSettings(); },
     remember: (id, replyId) => asking.remember(id, replyId),
     goOn: (id, compaction) => asking.goOn(id, compaction),
     makeRoom: (id, reply) => asking.makeRoom(id, reply),
   });
   const { followers, cancelling, follow, close, noteEnd, reconnect, cancel, stopping, stop, discard } = runs;
   const asking = createAsking({
-    transport, chats, records, now, newId, answered, follow, reconnect,
-    contextLength: options.contextLength, searches: options.searches, usesComputer: options.usesComputer, originalOf: options.originalOf, thinking: options.thinking, limit: options.limit, nameOf: options.nameOf,
+    transport, chats, records, now, newId, answered, follow, reconnect, makeComputer: () => void makeComputer(),
+    contextLength: options.contextLength, searches: options.searches, computerFor: options.computerFor, originalOf: options.originalOf, thinking: options.thinking, limit: options.limit, nameOf: options.nameOf,
   });
   const { wishes, setMemory, answer, run, free } = asking;
 
@@ -105,7 +107,26 @@ export function createChatEngine(options: EngineOptions) {
     if (computerWaits !== state().computerWaits) publish({ ...state(), computerWaits });
   };
 
+  let resting = false;
+  /** Counts up with each question, so that only the answer to the last one counts. */
+  let hearing = 0;
+  const doubtSettings = () => {
+    hearing++;
+    if (state().history.settingsHeard) publish({ ...state(), history: { ...state().history, settingsHeard: undefined } });
+  };
+  const hearSettings = async () => {
+    if (state().history.state !== "ready" || resting) return;
+    const asked = ++hearing;
+    await records.hearSettings().then(() => {
+      if (asked === hearing) publish({ ...state(), history: { ...state().history, settingsHeard: true } });
+      void records.removeUploads().catch(() => {});
+    }, () => {});
+  };
+  const computerNow = () => ({ computer: records.computer(), computerReady: Boolean(records.computerPlace()) });
+  const makeComputer = () => records.makeComputer().then(() => publish({ ...state(), ...computerNow() }), () => {});
+
   const load = async () => {
+    doubtSettings();
     publish({ ...state(), history: { ...state().history, state: "loading", unreadable: 0 } });
     // First, so that none of these runs is followed.
     const stops = await options.device.keys().catch(() => []);
@@ -115,12 +136,13 @@ export function createChatEngine(options: EngineOptions) {
       // A chat started meanwhile stays.
       const known = new Set(state().conversations.map(({ id }) => id));
       publish({
-        ...state(), settings, projects, computer: records.computer(), history: { ...state().history, state: "ready", unreadable, settingsUnreadable, behind: Boolean(storage.changes) || undefined },
+        ...state(), settings, projects, ...computerNow(), history: { ...state().history, state: "ready", unreadable, settingsUnreadable, behind: Boolean(storage.changes) || undefined },
         conversations: [...state().conversations, ...conversations.filter(({ id }) => !known.has(id))],
       });
       await lookAtComputer();
       renewDates();
       records.saveNoted();
+      if (!storage.changes) void hearSettings();
       void watch();
       await Promise.all(unfinished.map((id) => read(id).then(() => catchUp(id))));
     } catch {
@@ -129,7 +151,6 @@ export function createChatEngine(options: EngineOptions) {
   };
 
   let watching = false;
-  let resting = false;
   /** Ends the rest of `watch`. */
   let wake = () => {};
   /** The service was heard, or cannot be: the list is as good as it gets for now. */
@@ -149,6 +170,7 @@ export function createChatEngine(options: EngineOptions) {
       }
       try {
         if (!open()) throw new ChatError("network", "There is no channel.");
+        if (!state().history.settingsHeard) void hearSettings();
         const { changes, heard } = await storage.changes();
         attempts = 0;
         records.saveNoted();
@@ -161,6 +183,7 @@ export function createChatEngine(options: EngineOptions) {
         if (!renewed) renewDates();
         renewed = true;
       } catch {
+        doubtSettings();
         if (state().channel.state !== "verifying") listed(true);
         await new Promise((resolve) => setTimeout(resolve, retryDelay(attempts++)));
       }
@@ -172,7 +195,7 @@ export function createChatEngine(options: EngineOptions) {
     const goneHere = state().conversations.filter(({ id }) => gone.includes(id)).map(({ id }) => id);
     if (goneHere.length) drop(goneHere);
     publish({
-      ...state(), settings: settings ?? state().settings, computer: records.computer(), history: settings || settingsUnreadable ? { ...state().history, settingsUnreadable } : state().history,
+      ...state(), settings: settings ?? state().settings, ...computerNow(), history: settings || settingsUnreadable ? { ...state().history, settingsUnreadable } : state().history,
       conversations: [...state().conversations, ...added.filter((conversation) => !isListed(conversation))],
       projects: [...state().projects.filter(({ id }) => !gone.includes(id) && !projects.some((project) => project.id === id)), ...projects],
     });
@@ -246,7 +269,11 @@ export function createChatEngine(options: EngineOptions) {
     prove(id);
   };
 
-  const goOn = () => { back(); proof.proveAll(); };
+  const goOn = () => {
+    back();
+    proof.proveAll();
+    if (!state().history.settingsHeard) void hearSettings();
+  };
 
   /** Shows a conversation. Leaving a temporary one, or one never written in, drops it. */
   const show = (conversations: readonly Conversation[], selectedId: string) => {
@@ -321,6 +348,12 @@ export function createChatEngine(options: EngineOptions) {
       }
     },
 
+    /** The connection is lost: what another device changes from now on is not known here. */
+    disconnected: doubtSettings,
+
+    /** Makes the place for the files of the user's computer, if there is none. */
+    makeComputer,
+
     /** The connection is back: goes on with what waited for it. */
     reconnect: goOn,
 
@@ -328,7 +361,9 @@ export function createChatEngine(options: EngineOptions) {
     rest(value: boolean) {
       if (resting === value) return;
       resting = value;
-      if (value) return;
+      // What another device changes meanwhile may not arrive here.
+      if (value) return doubtSettings();
+      void hearSettings();
       wake();
       goOn();
     },
@@ -393,24 +428,21 @@ export function createChatEngine(options: EngineOptions) {
       records.remove(id);
     },
 
-    /** Lets the models of the open chat search the web, or no longer. Together with the computer, a page could reach its files. */
+    /** Lets the models of the open chat search the web, or no longer. */
     setSearch(on: boolean) {
-      change(state().selectedId, (conversation) => ({ ...conversation, search: on || undefined, computer: on ? undefined : conversation.computer }));
+      change(state().selectedId, (conversation) => ({ ...conversation, search: on || undefined }));
       save(state().selectedId);
     },
 
-    /** Lets the models of the open chat use the user's computer, or no longer. */
-    setComputer(on: boolean) {
-      change(state().selectedId, (conversation) => ({ ...conversation, computer: on || undefined, search: on ? undefined : conversation.search }));
-      save(state().selectedId);
-    },
+    /** Lets models use the user's computer, in every chat and on every device, or no longer. */
+    setComputer: (on: boolean) => setMemory({ computer: on ? undefined : false }),
 
     /** Deletes the user's computer with all its files. Tells how that waits for a connection, unless the service has done it. Rejects when that could not be done. */
     async removeComputer() {
       try {
         return await records.removeComputer();
       } finally {
-        publish({ ...state(), computer: records.computer() });
+        publish({ ...state(), ...computerNow() });
         await lookAtComputer();
       }
     },

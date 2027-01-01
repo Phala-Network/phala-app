@@ -192,6 +192,7 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
         ("DELETE", format!("/v1/shares/{share}"), &none),
         ("GET", "/v1/runs".into(), &none),
         ("PUT", format!("/v1/runs/{new}"), &temporary),
+        ("PUT", format!("/v1/runs/{new}/files/{new}"), &none),
         ("GET", format!("/v1/runs/{run}"), &none),
         ("GET", format!("/v1/runs/{run}/events"), &none),
         ("GET", format!("/v1/runs/{other_run}/events"), &none),
@@ -203,7 +204,8 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
     let stored = async || -> Vec<String> {
         let rows = "select t::text from vaults t union all select t::text from key_wraps t
              union all select t::text from chats t union all select t::text from runs t
-             union all select t::text from shares t union all select t::text from push_addresses t order by 1";
+             union all select t::text from shares t union all select t::text from push_addresses t
+             union all select t::text from run_files t order by 1";
         sqlx::query_scalar(rows).fetch_all(&pool).await.unwrap()
     };
     // Leases and saved replies go on changing; what is there does not.

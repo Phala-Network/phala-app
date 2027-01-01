@@ -87,9 +87,9 @@ export function createThinking({ models, offered, ask, device }: ThinkingOptions
 
 /** Starts a turn with its level, or without one that cannot be had. The user is told so once it has started. */
 export function startThinking(start: ChatTransport["start"], canHave: (model: string, level: string) => Promise<boolean>, tell: () => void): ChatTransport["start"] {
-  return async (turn, signal) => {
+  return async (turn, signal, computerOff) => {
     const can = !turn.thinking || await canHave(turn.model, turn.thinking);
-    const started = await start(can ? turn : { ...turn, thinking: undefined }, signal);
+    const started = await start(can ? turn : { ...turn, thinking: undefined }, signal, computerOff);
     if ((!can || started.withoutThinking) && !signal.aborted) tell();
     return started;
   };

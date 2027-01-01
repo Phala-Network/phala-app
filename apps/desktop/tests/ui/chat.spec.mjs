@@ -612,6 +612,10 @@ test("the search keeps its place while a reply is written, and typing starts at 
   await open(page);
   await page.getByRole("button", { name: "The quadratic formula", exact: true }).click({ force: true });
   await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeFocused();
+  // The sample reply follows the clock, so it is written as far as the test lets it.
+  let now = await page.evaluate(() => Date.now());
+  const write = (time) => page.clock.setFixedTime(now += time);
+  await write(0);
   await page.keyboard.press("Alt+r");
   const stop = page.getByRole("button", { name: "Stop the reply", includeHidden: true });
   await expect(stop).toHaveCount(1);
@@ -622,16 +626,21 @@ test("the search keeps its place while a reply is written, and typing starts at 
   const place = () => list.evaluate((element) => element.scrollTop);
   await expect.poll(place).toBeGreaterThan(100);
   const before = await place();
-  await page.waitForTimeout(1000);
-  expect(await place()).toBe(before);
+  for (let step = 0; step < 10; step++) {
+    await write(100);
+    await page.waitForTimeout(100);
+    expect(await place()).toBe(before);
+  }
   await expect(stop).toHaveCount(1);
   await page.mouse.move(1, 1);
   await page.keyboard.type("heat pump");
   await expect(list.getByRole("option")).toHaveCount(2);
+  await write(60_000);
+  await expect(stop).toHaveCount(0);
   await page.waitForTimeout(500);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Heat pump or gas boiler", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Heat pump or gas boiler");
 });
 
 test("the parts of the settings are beside the open one, and on a phone a list that opens one at a time", async ({ page }) => {

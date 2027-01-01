@@ -260,9 +260,6 @@ export function ChatPage(props: {
   /** Whether a reply is in front of the user, and no other page of the app in its place. */
   const shown = (id: string) => !around?.page() && store.messages().some((message) => message.id === id && !message.erased);
   cleanup(store.aloud.stop);
-  // Not while another page or something that is being changed has the user, or nothing pays for a message.
-  effect(() => store.next.inView.set(!around?.page() && !change() && !usedUp() && store.messages().every(({ id }) => edits.text(id) === undefined)));
-  cleanup(() => store.next.inView.set(false));
   announceReply(() => selected().id, () => store.messages().at(-1), () => Boolean(selected().temporary));
 
   /** Said on the page of a new chat, and in the list only where that page or its message box is not in view. */
@@ -347,7 +344,7 @@ export function ChatPage(props: {
       <Each of={[selected().id]}>
         {() => (
           <If when={written() || store.opening()} else={
-            <If when={store.project()} else={<NewChat store={store} composer={atFoot() ? undefined : composer} onExample={focusMessage} />}>
+            <If when={store.project()} else={<NewChat store={store} composer={atFoot() ? undefined : composer} />}>
               {(current) => (
                 <ProjectPage store={store} project={current()} composer={atFoot() ? undefined : composer} onEdit={() => project.set({ project: current() })} onOpenFile={attachment.set}
                   onChosen={({ id }) => { endEditing(); store.engine.select(id); navigation.openChat(); }} />
@@ -355,7 +352,7 @@ export function ChatPage(props: {
             </If>
           }>
             <If when={!selected().body && !store.opening()} else={<Unread body={selected().body} onRetry={() => void store.engine.readAll([selected().id])} />}>
-            <Transcript conversation={selected()} next={{ of: store.next.of, disabled: () => !store.next.usable(), ask: (question) => { if (store.next.ask(question)) backToMessage(); } }} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} sought={sought()} onSought={() => sought.set(undefined)} wentAlone={store.unsent.wentAlone} edits={edits} onEditLast={(edit) => { editLast = edit; }} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
+            <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} sought={sought()} onSought={() => sought.set(undefined)} wentAlone={store.unsent.wentAlone} edits={edits} onEditLast={(edit) => { editLast = edit; }} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
               busy: store.streaming,
               openAttachment: openSent,
               ready: store.ready,

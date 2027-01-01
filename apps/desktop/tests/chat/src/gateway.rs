@@ -281,11 +281,6 @@ async fn completions(State(gateway): State<Gateway>, headers: HeaderMap, body: B
             word.map_or(String::new(), |word| format!(" I know the word {word}")),
         )
     };
-    // The app asks what the user may want to ask next.
-    let asks_next = sent.iter().any(|message| {
-        let text = message["content"].as_str().unwrap_or_default();
-        message["role"] == "system" && text.starts_with("The next message shows the end of a chat")
-    });
     // What `curious` wants to search for, until it has found something.
     let query = (model == "curious"
         && request["tools"].is_array()
@@ -326,9 +321,6 @@ async fn completions(State(gateway): State<Gateway>, headers: HeaderMap, body: B
                 tokio::time::sleep(Duration::from_millis(wait)).await;
                 yield event(delta(json!({ "content": format!("n{number} ") })));
             }
-        } else if asks_next {
-            let next = if asked.contains("Suggest something") { "And an otter?" } else { "NONE" };
-            yield event(delta(json!({ "content": next })));
         } else if let Some(query) = &query {
             let call = json!({ "index": 0, "id": "call", "type": "function", "function": { "name": "web_search", "arguments": query } });
             yield event(delta(json!({ "tool_calls": [call] })));

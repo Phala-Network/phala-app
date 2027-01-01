@@ -382,7 +382,7 @@ test("after the connection was lost the computer waits for what another device s
   });
   const until = async (ready: () => boolean) => { for (let tries = 0; tries < 200 && !ready(); tries++) await new Promise((resolve) => setTimeout(resolve, 5)); };
   const ask = async (text: string) => { const before = turns.length; store.engine.send({ text }, "m"); await until(() => turns.length > before); return Boolean(turns.at(-1)!.computer); };
-  await until(store.canCompute);
+  await until(() => store.ready() && Boolean(store.engine.state().computerReady));
   expect(await ask("One")).toBe(true);
   online.set(false);
   await storage.write({ chat: "account", id: "account", revision: 1, data: encode({ instructions: "", computer: false }) });

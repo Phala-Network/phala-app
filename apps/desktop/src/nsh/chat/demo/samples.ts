@@ -253,9 +253,9 @@ export const researchSample = {
 
 type SampleStep = Pick<ToolPart, "name" | "input" | "error"> & { printed?: readonly string[]; output?: Omit<StepOutput, "text"> };
 
-/** What a chat with the computer answers, whatever the question. */
+/** A sales report that exercises the computer and file previews. */
 export const computerSample: Sample & { steps: readonly SampleStep[] } = {
-  prompt: "", title: "",
+  prompt: "Make a sales report.", title: "",
   text: "This is a sample reply. No computer was used, and nothing left this device. The numbers and the files are made up.",
   steps: [
     { name: "write_file", input: { path: "/workspace/report.py", content: "import csv\n\ntotal = 0\nfor row in csv.DictReader(open(\"uploads/sales.csv\")):\n    total += float(row[\"amount\"])\n    print(row[\"month\"], row[\"amount\"])\nprint(\"Total\", total)\nopen(\"report.csv\", \"w\").write(f\"total\\n{total}\\n\")\n" } },

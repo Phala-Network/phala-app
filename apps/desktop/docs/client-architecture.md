@@ -225,17 +225,7 @@ What the service does, stores and sees, and which claims hold, is in its
     it is removed. If the app only finds at its start that the service has no such chat, it
     cannot tell a deleted one from one that never came to be: the words then wait on the page
     for a new chat.
-- **What to ask next** (`next-questions.ts`). Under a reply that ended in front of the
-  user, up to three questions. Only the device that sent the message asks for them, once
-  the reply is proven, and only where a message could be sent. It asks the reply's model in
-  a run like those of temporary chats, which the service does not store, with a limit that
-  the service keeps to (`Turn.limit`): one that offers none is not asked. The model reads
-  the beginning of the user's own words, without quotes, and the end of the answer; the
-  answer stays out if the chat has files, a search or commands in it. The run is no part of
-  the chat, so nothing waits for it. It counts for nothing that a message needs, and it is
-  cancelled once the user writes, sends or leaves. Without a receipt that holds nothing
-  shows, and nothing is tried again. The switch is a setting of the device, on until it is
-  turned off, as each run costs a little.
+- **New chat.** By design, the new chat page shows the greeting and message box without suggested prompts.
 - **Notices on a closed device** (`push.ts`, `push-web.ts`, `app/host.js`, `app/notice.js`).
   Where the service offers it, a press on the switch for notices makes an address at the
   browser's push service and gives it to the service, which hears it again at every start.

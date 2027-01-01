@@ -20,7 +20,7 @@ import {
   type Message, type MessagePart, type Project, type ProjectFile, type UserMessage, type WholeProject,
 } from "./types";
 
-interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "onAnswered" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "readsLinks" | "computerFor" | "originalOf" | "thinking" | "limit" | "nameOf"> {
+interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "readsLinks" | "computerFor" | "originalOf" | "thinking" | "limit" | "nameOf"> {
   transport: ChatTransport;
   storage: ChatStorage;
   /** The account's id at the service, under which the settings are stored. */
@@ -54,8 +54,6 @@ export interface Draft {
   attachments?: readonly Attachment[];
   /** It asks for the plan of a research. */
   research?: true;
-  /** A model proposed it. So no address in it is the user's own word. */
-  suggested?: true;
 }
 
 /** Where the device notes the runs that the user stopped and the service has not confirmed. */
@@ -116,7 +114,7 @@ export function createChatEngine(options: EngineOptions) {
   const { verify, prove } = proof;
   const runs = createRuns({
     transport, chats, records, proof, stopKey, now, answered, retryDelay, resting: () => resting,
-    device: options.device, onReply: options.onReply, onAnswered: options.onAnswered, awaited: options.awaited, schedule: options.schedule,
+    device: options.device, onReply: options.onReply, awaited: options.awaited, schedule: options.schedule,
     filesFor: (conversation) => asking.filesFor(conversation),
     prepareComputer: (...question) => asking.prepareComputer(...question),
     awaitComputer: (...question) => asking.awaitComputer(...question),
@@ -818,7 +816,7 @@ export function createChatEngine(options: EngineOptions) {
       if (!conversation || conversation.body || !parts.length || !free(conversation.id)) return false;
       const { id } = conversation;
       const message: UserMessage = {
-        role: "user", id: draft.id ?? newId(), parentId: activePath(conversation).at(-1)?.id ?? null, createdAt: now(), parts, links: draft.suggested ? undefined : linksOf(draft.text),
+        role: "user", id: draft.id ?? newId(), parentId: activePath(conversation).at(-1)?.id ?? null, createdAt: now(), parts, links: linksOf(draft.text),
         research: draft.research && options.researches?.(model) ? {} : undefined,
       };
       change(id, (current) => append({ ...current, title: current.title || firstLine(message) }, message));

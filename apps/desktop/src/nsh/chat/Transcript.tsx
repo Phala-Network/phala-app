@@ -9,7 +9,6 @@ import { createUnfolded, DeletedMessage, type Edits, makingRoom, type MessageAct
 import { type Found, findMatches, lineIn, type Sought } from "./find";
 import { FindBar, type FindField } from "./FindBar";
 import { modelName } from "./models";
-import { NextQuestions, type OfferedQuestions } from "./NextQuestions";
 import type { ReadAloud } from "./read-aloud";
 import type { SaveFile } from "./save-file";
 import { onBeats } from "./smooth-text";
@@ -71,7 +70,6 @@ export function Transcript(props: {
   places: Places;
   edits: Edits;
   actions: MessageActions;
-  next: OfferedQuestions;
   /** Found by the search through all chats, and not shown yet. */
   sought?: Sought;
   onSought: () => void;
@@ -441,7 +439,6 @@ export function Transcript(props: {
                 <If when={role() === "assistant" && !message().erased ? message().parentId : undefined}>
                   {(question) => <Remembered texts={props.actions.remembered(question())} onOpen={props.actions.openMemory} />}
                 </If>
-                <NextQuestions offered={props.next} reply={message().id} />
                 <If when={compactionBelow(props.conversation, message().id)}>
                   {(compaction) => (
                     <Summary compaction={compaction()} modelName={modelName(props.models, compaction().model, props.conversation.names)} sample={props.sample} saveFile={props.saveFile}

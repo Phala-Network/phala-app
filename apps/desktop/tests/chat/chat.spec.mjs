@@ -266,19 +266,6 @@ test("an address opens its chat after signing in, and in another account none", 
   await stranger.context().close();
 });
 
-test("what to ask next comes with a proof of its own, is asked by a press, and is not there after a reload", async ({ page }) => {
-  await setUp(page, newUser());
-  await send(page, "Suggest something");
-  const next = page.getByRole("group", { name: "Ask next" });
-  await expect(next.getByRole("button", { name: "And an otter?" })).toBeVisible();
-  await page.reload();
-  await expect(page.getByText("You said: Suggest something")).toBeVisible();
-  await expect(next).toHaveCount(0);
-  await send(page, "Suggest something else");
-  await next.getByRole("button", { name: "And an otter?" }).click();
-  await expect(page.getByText("You said: And an otter?")).toBeVisible();
-});
-
 test("a device whose page is closed is told that a reply is ready, and of nothing else", async ({ playwright, baseURL, request, browserName }) => {
   test.skip(browserName !== "chromium", "Only Chromium lets a test wake a worker.");
   // The smaller one for tests shows no notices, whatever it is allowed.
@@ -2485,11 +2472,9 @@ test("a device that shares sends neither the link's secret nor a readable word o
 
   const [copy, ...more] = dataOf(device.notes, "content").filter((content) => content.includes('"sharedAt"'));
   expect(more).toEqual([]);
-  // The reply has just ended, so the device may also be asking a model what to ask next. That run is given the words on purpose.
-  const shared = requests.filter((request) => !request.includes("/v1/runs/"));
   for (const words of ["pelican", "A title from the model", '"sharedAt"']) {
     expect(copy).toContain(words);
-    expect(findIn([...shared, ...await device.outer()], words)).toEqual([]);
+    expect(findIn([...requests, ...await device.outer()], words)).toEqual([]);
   }
 });
 

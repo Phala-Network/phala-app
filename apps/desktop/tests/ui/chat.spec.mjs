@@ -306,7 +306,7 @@ test("the keyboard passes the sidebar in one step, and a chat in the list with i
   await open(page);
   const field = page.getByRole("textbox", { name: "Message" });
   // The last control of the page, after which the keyboard starts over.
-  await page.getByRole("button", { name: "Letter in Word" }).focus();
+  await page.getByRole("button", { name: "Dictate" }).focus();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Skip to the chat" })).toBeFocused();
@@ -1235,7 +1235,7 @@ test("a list of models that is opened while the page still loads fills, and stay
 test("the first question has the computer, also when it is asked at once", async ({ page }) => {
   await page.goto("https://chat.test/");
   const message = page.getByRole("textbox", { name: "Message", exact: true });
-  await message.fill("Make an Excel file for a monthly budget with rent, food, transport and savings. Add a sum and a chart.");
+  await message.fill("Make a sales report.");
   await message.press("Enter");
   await expect(page.getByText("Using the computer", { exact: true })).toBeVisible(START);
 });
@@ -2603,12 +2603,8 @@ test("a question for the computer shows each step, what is used and how to stop 
   test.setTimeout(60_000);
   await open(page);
   const message = page.getByRole("textbox", { name: "Message", exact: true });
-  const example = page.getByRole("button", { name: "Budget in Excel", exact: true });
   const about = page.getByText("This is a private computer without internet access.", { exact: false });
-  await example.click();
-  await expect(message).toBeFocused();
-  // They go once something is written.
-  await expect(example).toHaveCount(0);
+  await message.fill("Make a sales report.");
   await message.press("Enter");
   await expect(page.getByText("Using the computer", { exact: true })).toBeVisible();
   await expect(about).toHaveCount(1);
@@ -2624,7 +2620,7 @@ test("a question for the computer shows each step, what is used and how to stop 
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await page.getByText("Search the web", { exact: true }).click();
   await page.getByRole("button", { name: "Turn on", exact: true }).click();
-  await page.getByRole("button", { name: "Chart from numbers", exact: true }).click();
+  await message.fill("Make a sales report.");
   await message.press("Enter");
   const inUse = page.getByText("Using the computer", { exact: true });
   await expect(inUse).toBeVisible();
@@ -2644,16 +2640,17 @@ test("a question for the computer shows each step, what is used and how to stop 
   await page.keyboard.press("Escape");
   await page.keyboard.press("Control+Shift+O");
   await expect(page.getByRole("heading", { name: "New chat" })).toBeVisible();
-  await expect(example).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole("button", { name: "Encrypted. About this conversation's encryption" })).toBeVisible();
-  await expect(example).toHaveCount(0);
+  await page.keyboard.press("Control+,");
+  await page.getByRole("tab", { name: "Privacy and security", exact: true }).click();
+  await expect(allow).not.toBeChecked();
 });
 
 /** A chat in which the sample computer gave three files. */
 async function givenFiles(page) {
   await open(page);
-  await page.getByRole("button", { name: "Budget in Excel", exact: true }).click();
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("Make a sales report.");
   await page.getByRole("textbox", { name: "Message", exact: true }).press("Enter");
   await expect(page.getByText("The numbers and the files are made up.")).toBeVisible({ timeout: 20_000 });
   return page.getByRole("group", { name: "Files of this reply" });
@@ -2766,62 +2763,6 @@ test("a screen reader gets the rows of a long table in order, all of a page, and
   await turn("Columns to the right").click();
   await expect.poll(firstCells).toEqual(numbers(401, 449, 24));
   await expect(table.getByRole("row").first().getByRole("columnheader")).toHaveCount(6);
-});
-
-test("under a new reply up to three questions can be asked next, until one is pressed or the chat is left", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await open(page);
-  const next = page.getByRole("group", { name: "Ask next" });
-  const box = page.getByRole("textbox", { name: "Message", exact: true });
-  await ask(page);
-  await expect(next.getByRole("button")).toHaveCount(3, { timeout: 30_000 });
-  await expectAccessible(page, "the questions to ask next");
-  // What is written meanwhile stays, and so do they.
-  await box.fill("A draft");
-  await next.getByRole("button").nth(1).click();
-  await expect(next).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "You: What should I check first?" })).toBeVisible();
-  await expect(box).toHaveValue("A draft");
-  await expect(box).toBeFocused();
-  // Somebody who writes already is not asked, and the next reply of an emptied field has them again.
-  await expect(page.getByRole("button", { name: "Copy reply" })).toHaveCount(2, { timeout: 30_000 });
-  await page.waitForTimeout(1500);
-  await expect(next).toHaveCount(0);
-  await box.fill("");
-  await ask(page);
-  await expect(next).toBeVisible({ timeout: 30_000 });
-  // Nothing can be sent while an earlier message is being changed.
-  await page.getByRole("button", { name: "Edit message" }).last().click({ force: true });
-  for (const question of await next.getByRole("button").all()) await expect(question).toBeDisabled();
-  await page.keyboard.press("Escape");
-  await expect(next.getByRole("button").first()).toBeEnabled();
-  const chat = page.url();
-  await page.getByRole("button", { name: "Flat sourdough", exact: true }).click({ force: true });
-  await expect(next).toHaveCount(0);
-  await page.goto(chat);
-  await expect(page.getByRole("button", { name: "Copy reply" }).last()).toBeVisible();
-  await expect(next).toHaveCount(0);
-});
-
-test("no questions come in a temporary chat, nor once the settings say so", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await open(page);
-  const replied = async () => {
-    await ask(page);
-    await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 30_000 });
-    await page.waitForTimeout(1500);
-    await expect(page.getByRole("group", { name: "Ask next" })).toHaveCount(0);
-  };
-  await page.getByRole("button", { name: "Start a temporary chat" }).click();
-  await replied();
-  await page.getByRole("button", { name: "Leave the temporary chat" }).click();
-  await page.keyboard.press("ControlOrMeta+,");
-  await page.getByRole("tab", { name: "Chat", exact: true }).or(page.getByRole("button", { name: "Chat", exact: true })).last().click();
-  const wanted = page.getByRole("switch", { name: "Suggest what to ask next" });
-  await expect(wanted).toBeChecked();
-  await wanted.click();
-  await page.keyboard.press("Escape");
-  await replied();
 });
 
 test("a message says when it was written: under the pointer, and by touch in its menu", async ({ page, browser }) => {

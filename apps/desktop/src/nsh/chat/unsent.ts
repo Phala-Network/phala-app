@@ -40,7 +40,6 @@ export interface Waiting extends Unsent {
   /** An edit that is shown at its original, and `back` once it is known that it did not arrive. */
   offered?: true;
   back?: true;
-  suggested?: true;
 }
 
 /** An edit that did not arrive. `at`: the message in whose place it waits. */
@@ -147,7 +146,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   const toStore = (id: string): Unsent | undefined => {
     const message = find(id);
     if (!message || conversationOf(message.chat ?? message.place)?.temporary) return undefined;
-    const { mine: _mine, missing: _missing, offered: _offered, back: _back, suggested: _suggested, ...stored } = message;
+    const { mine: _mine, missing: _missing, offered: _offered, back: _back, ...stored } = message;
     return stored;
   };
   const notKept = () => {
@@ -450,14 +449,14 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   const send = (id: string, queued: boolean) => {
     const message = find(id);
     if (!message?.mine) return;
-    const { place: key, suggested } = message;
+    const key = message.place;
     const chat = due().get(id);
     const model = mayGo(message);
     // One of its pictures is gone.
     if (message.attachments.some(lacksData)) return stay(id);
     sentHere.add(id);
     // Without a connection it waits for that.
-    if (!chat || !model || !engine.send({ id, ...contentOf(message), suggested }, model, chat)) return stay(id, Boolean(chat && !model));
+    if (!chat || !model || !engine.send({ id, ...contentOf(message) }, model, chat)) return stay(id, Boolean(chat && !model));
     const rest = queueAt(key);
     disallow([message]);
     if (conversationOf(chat)?.temporary) messages.update((all) => all.filter((other) => other.id !== id));
@@ -749,8 +748,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       return true;
     }),
     /** Sends a message beside the draft, which stays. */
-    sendTo: (chat: string, text: string, model: string, key = NEW, suggested?: true) =>
-      batch(() => sendNow({ id: crypto.randomUUID(), state: "waiting", place: key, chat, order: order(), model, text, attachments: [], suggested }, chat)),
+    sendTo: (chat: string, text: string, model: string) =>
+      batch(() => sendNow({ id: crypto.randomUUID(), state: "waiting", place: NEW, chat, order: order(), model, text, attachments: [] }, chat)),
     /** What is being sent to a chat and is not in it yet: shown there at once. */
     departing: (chat: string): readonly UserMessage[] => messages().flatMap(({ id, text, attachments, mine, edits, chat: to, order }) => mine && !edits && to === chat && !inChat(chat, id)
       ? [{ role: "user", id, parentId: null, createdAt: order, parts: draftParts({ text, attachments }) }] : []),

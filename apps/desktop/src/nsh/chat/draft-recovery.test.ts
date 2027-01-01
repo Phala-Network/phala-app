@@ -292,12 +292,12 @@ export async function play(seed: number, { windows = 3, faults = true, steps = 4
     // Opened to be edited, and saved as it was.
     else if (action === 25 && queued) page.changeQueued(queued.id, queued.text);
     else if (action === 26 && field()) { const { at, text } = field()!; replaced(text); window.fields.end(at); }
-    // Beside the draft: what could be asked next, and a question in the window for it.
+    // The Ask window sends a question beside the draft in an existing or a new chat.
     else if (action === 28 || action === 29) {
       const chat = action === 28 ? window.chats().selectedId : `asked-${word}`;
       if (action === 28 && (chat !== "chat" || page.writing(chat))) continue;
       if (action === 29) window.chats.update((all) => ({ ...all, conversations: [conversation(chat, []), ...all.conversations] }));
-      if (page.sendTo(chat, word, "m", action === 28 ? chat : undefined, action === 28 ? true : undefined)) { write(); wanted.add(word); }
+      if (page.sendTo(chat, word, "m")) { write(); wanted.add(word); }
     }
     // A second window edits the same message, and it does not arrive.
     else if (action === 30 && window.chats().selectedId === "chat") {

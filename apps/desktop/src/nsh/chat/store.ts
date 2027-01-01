@@ -23,9 +23,7 @@ import { createUnsent, type ErasedNews, NEW } from "./unsent";
 import { type Attachment, ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type Message, type WholeProject } from "./engine/types";
 import { t } from "./i18n";
 import { defaultModel } from "./models";
-import { createNextQuestions } from "./next-questions";
-import { nextQuestionsOn } from "./preferences";
-import { createThinking, startThinking, thinkingLevels } from "./thinking";
+import { createThinking, startThinking } from "./thinking";
 import { notify } from "../ui/Notifications";
 
 /** What a platform does for the chat. What it cannot do, the app does not offer. */
@@ -148,7 +146,6 @@ export function createChatStore(options: ChatStoreOptions) {
     onErase: (messages) => unsent.erase(messages),
     // Where the service may tell of it, nothing here does.
     onReply: (id, whole) => void push.mayTell().then((may) => untracked(() => { if (!may) noticeReply(id, whole); })),
-    onAnswered: (id, replyId) => untracked(() => next.answered(id, replyId)),
     awaited: (id) => untracked(() => noticesOn() && !push.active() || unsent.waiting(id)),
     // Text that arrives within one frame renders once.
     schedule: (apply) => void requestAnimationFrame(apply),
@@ -271,9 +268,8 @@ export function createChatStore(options: ChatStoreOptions) {
     if (links === false || !features()?.search?.links || !takesTools(model()) || state().history.state !== "ready" || state().history.settingsUnreadable) return [];
     return linksIn(text).filter((found) => !isRefused(found.link) && (links === undefined || (isUnsure(found) && !decidedLinks.has(found.link))));
   };
-  /** Whether the model of the open chat can use the user's computer there. */
+  /** Whether the service offers the computer and the user allows it. */
   const mayCompute = computed(() => Boolean(features()?.workspace) && allowsComputer(state()));
-  const canCompute = () => mayCompute() && Boolean(state().computerReady) && !selected().temporary && !unsent.draft().research && takesTools(model());
   // Ahead of the first question, which waits for it only briefly.
   effect(() => { if (mayCompute()) untracked(() => void engine.makeComputer()); });
 
@@ -334,18 +330,6 @@ export function createChatStore(options: ChatStoreOptions) {
   const importing = signal<{ count: number; all: number; /** The chats are those of the old app. */ old?: true; stop: () => void } | undefined>(undefined);
   const readyIn = (chat: Conversation) => open() && !chat.body && !chat.behind && !chat.binnedUntil && Boolean(modelIn(chat));
   const ready = computed(() => readyIn(selected()));
-  const next = createNextQuestions({
-    transport: options.transport, chat: selected, readsFiles: () => Boolean(project()?.files.length), on: nextQuestionsOn, limit: () => features()?.limit,
-    open: () => ready() && !expired() && seen() > 0,
-    goesOn: () => {
-      const { text, attachments, reading } = unsent.draft();
-      return Boolean(text || attachments.length || reading.length || unsent.queue().length || dictations.of((field) => field === selected().id));
-    },
-    least: (id) => {
-      const model = features()?.reasoning && models().find((listed) => listed.id === id);
-      return model ? thinkingLevels(model).find(({ value }) => value)?.value : undefined;
-    },
-  });
   /** The connection is being proven, or the models are being read. What is sent now waits on this device for that. */
   const proving = () => online() && !selected().binnedUntil && (state().channel.state === "verifying" || (open() && !models().length && listings() > 0));
   /** The rest of a chat is still being read. What is sent to it now waits on this device for that. */
@@ -460,8 +444,6 @@ export function createChatStore(options: ChatStoreOptions) {
       }
     },
     push,
-    /** What the user may want to ask next. `ask` sends one of them, and the draft stays. */
-    next: { ...next, ask: (question: string) => next.usable() && !unsent.writing() && unsent.sendTo(selected().id, question, model(), selected().id, true) },
     unsent, dictations, aloud, features: () => features() ?? {}, searches, linksToAsk, researches,
     /** Whether the next message of the open chat asks for a research. */
     researching: () => Boolean(unsent.draft().research),
@@ -469,7 +451,7 @@ export function createChatStore(options: ChatStoreOptions) {
     /** For a message with links while it is not known yet what the service does or what the user said of links: resolves once it is, or after a while without. */
     linksWait: (text: string) => ((!features() && proving()) || state().history.state === "loading") && !linksGivenUp && linksIn(text).length
       ? Promise.race([Promise.all([connecting, loaded]), new Promise((resolve) => setTimeout(resolve, LINKS_WAIT))]).then(() => { linksGivenUp = true; }, () => { linksGivenUp = true; }) : undefined,
-    decideLink: ({ link }: Link, opens: string | false) => void decidedLinks.set(link, opens), canCompute, computer: () => state().computer, computerWaits: () => state().computerWaits, links,
+    decideLink: ({ link }: Link, opens: string | false) => void decidedLinks.set(link, opens), computer: () => state().computer, computerWaits: () => state().computerWaits, links,
     /** Sends the draft of a chat, or puts it in the queue while a reply is written there, the connection is being proven or the chat is being read. While its files are being read it waits for them. Returns which, or nothing when it cannot go now. */
     sendDraft, proving,
     /** Whether a message to the open chat goes, or waits to go by itself. */

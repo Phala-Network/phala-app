@@ -2,7 +2,6 @@
 // with the page open or not. It opens no connection and proves nothing.
 import { storeStart } from "../engine/fake-service";
 import { isMemoryAsk } from "../engine/memory";
-import { isNextAsk } from "../next-questions";
 import { applyEvent } from "../engine/reply";
 import { type ChatStorage, type KeyValues, memoryValues, RevisionConflict } from "../engine/storage";
 import { decode, decodeMessage, encode, encodeMessage, type StoredComputer } from "../engine/stored";
@@ -12,7 +11,6 @@ import type { DemoState } from "./mock";
 import { demoFiles } from "./files";
 import { computerSample, pageSample, planSample, researchSample, sampleFor, searchSample } from "./samples";
 import { t } from "../i18n";
-import { EXAMPLES } from "../examples";
 
 interface SampleServiceOptions {
   state: () => DemoState;
@@ -186,10 +184,9 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
   };
 }
 
-/** The sample model uses it for the examples of the start page alone. */
 const usesComputer = ({ computer, resume, messages }: Turn) => {
   const asked = messages.findLast(({ role }) => role === "user");
-  return Boolean(computer && !resume && asked && EXAMPLES.some((name) => t(`example.${name}.text`) === textOf(asked)));
+  return Boolean(computer && !resume && asked && textOf(asked) === computerSample.prompt);
 };
 
 const given = (run: string, name: string) => `file-${run}-${name}`;
@@ -200,9 +197,6 @@ function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
       id: turn.id, model: turn.model, before: [], startedAt, pace: PACE, truncated: false, verified: true, usage: { inputTokens: 300, outputTokens: 10 }, reasoning: "",
       text: /Lisbon|里斯本/.test(textOf(turn.messages[0]!)) ? `ADD ${t("demo.memory")}` : "NONE",
     };
-  }
-  if (!turn.store && isNextAsk(turn.instructions)) {
-    return { id: turn.id, model: turn.model, before: [], startedAt, pace: PACE, truncated: false, verified: state !== "unverified", usage: { inputTokens: 300, outputTokens: 30 }, reasoning: "", text: t("demo.next") };
   }
   const asked = turn.messages.findLast(({ role }) => role === "user")!;
   const computer = usesComputer(turn);

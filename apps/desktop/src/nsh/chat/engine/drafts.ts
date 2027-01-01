@@ -8,7 +8,7 @@ import { utf8 } from "../service/bytes";
 import { decode, encode } from "./stored";
 import { type Attachment, ChatError } from "./types";
 
-type Draft = Required<Omit<OwnDraft, "research" | "suggested">> & Pick<OwnDraft, "research">;
+type Draft = Required<Omit<OwnDraft, "research">> & Pick<OwnDraft, "research">;
 
 export interface Unsent extends Draft {
   /** The id that the message has in its chat too. */

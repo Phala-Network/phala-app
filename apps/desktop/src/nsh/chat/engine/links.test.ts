@@ -63,10 +63,6 @@ test("a model gets the addresses that the user let be opened when they sent them
   expect(await send("Hi")).toBe(undefined);
   expect(await send("https://example.com/1", "cannot")).toBe(undefined);
   expect(await send("https://example.com/2")).toEqual(["https://example.com/2", "https://example.com/1"]);
-  // What a model suggested to ask is not the user's own word.
-  engine.send({ text: "https://example.com/suggested", suggested: true }, "can");
-  await settle();
-  expect(turns.at(-1)!.links).toEqual(["https://example.com/2", "https://example.com/1"]);
   // A later question may be about an earlier page.
   expect(await send("And the prices?")).toEqual(["https://example.com/2", "https://example.com/1"]);
   opens = false;

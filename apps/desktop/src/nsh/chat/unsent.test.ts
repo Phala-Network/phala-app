@@ -1219,20 +1219,20 @@ test("of several edits of one message that came back, Cancel and Send act on the
   }
 });
 
-test("what the page sends beside the draft is this window's, like all else", async () => {
+test("what the Ask window sends beside the draft is this window's, like all else", async () => {
   const disk = locked();
   const tab = channel();
   const service = memoryStorage();
   const [a, b] = [await device(), await device()];
   const first = await a.start(Promise.resolve(disk), service, undefined, undefined, tab());
-  first.sendTo("chat", "suggested", "m", "chat", true);
+  first.sendTo("chat", "question", "m");
   await settle();
   first.write("words in the field");
   const second = await b.start(Promise.resolve(disk), service, undefined, undefined, tab());
   await first.flush();
   await settle();
   const owners = new Set((await itemsOn(disk)).items.map(({ window }) => window));
-  expect([a.sent, second.pending(), second.draft().text, first.draft().text, owners.size, [...owners][0]?.length]).toEqual([["suggested (m)"], [], "", "words in the field", 1, 36]);
+  expect([a.sent, second.pending(), second.draft().text, first.draft().text, owners.size, [...owners][0]?.length]).toEqual([["question (m)"], [], "", "words in the field", 1, 36]);
 });
 
 test("a queue that is changed offline beside the window that sends it goes once", async () => {

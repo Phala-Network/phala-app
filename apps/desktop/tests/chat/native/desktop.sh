@@ -30,7 +30,7 @@ openssl x509 -req -in request.pem -CA ca.pem -CAkey ca.key -days 2 -out cert.pem
 node "$here/phala.mjs" "$scratch" &
 
 cd "$root"
-cargo build --quiet --locked -p private-ai-proxy --bin private-ai-proxy-service
+cargo build --quiet --locked -p private-ai-proxy --features chat --bin private-ai-proxy-service
 # Rust stays where it is, and the app gets a home of its own.
 export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo} RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup} HOME=$scratch/home
 mkdir "$HOME"

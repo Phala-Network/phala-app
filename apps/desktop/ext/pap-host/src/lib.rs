@@ -1,15 +1,16 @@
 //! NSH operations run on the UI executor. Phala's client and timers run on Tokio.
-use chat_host::account;
 #[cfg(all(target_os = "macos", feature = "mac-app-store"))]
 use desktop_core::agent_access;
 mod alerts;
 mod autostart;
+#[cfg(feature = "chat")]
 mod chat;
 mod cli;
 mod clipboard;
 mod distribution;
 #[cfg(target_os = "macos")]
 mod dock;
+#[cfg(feature = "chat")]
 mod pdf;
 mod permission;
 #[cfg(target_os = "macos")]
@@ -50,8 +51,9 @@ fn native(registry: &mut Registry) {
     // executable before Restart App. Linux then reports its path as "(deleted)".
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     nsh_core::restart::remember_program();
-    chat_host::keep_values_with(chat::values);
     registry.module::<PapHost>();
+    #[cfg(feature = "chat")]
+    chat::register(registry);
 }
 
 /// Native services available to the Phala desktop application.
@@ -85,29 +87,7 @@ impl PapHost {
         authorize(&method)?;
         // Match the web RPC boundary. Only command errors carry user-facing
         // messages. Invalid calls and failures of the bridge itself reject.
-        let reply = match dispatch(method, params).await {
-            Ok(value) => json!({ "result": value }),
-            Err(error) => json!({ "error": error }),
-        };
-        Ok(reply.to_string())
-    }
-
-    /// The pages of a PDF as a JSON array of reports, until their text is longer than `room` bytes.
-    pub async fn read_pdf(file: Vec<u8>, room: u32) -> Result<String, String> {
-        let work = runtime()?.spawn(pdf::read(file, room));
-        work.await.map_err(|_| FAILED)?
-    }
-
-    /// The picture with at most `side` pixels on its longer side.
-    pub async fn shrink_picture(file: Vec<u8>, side: u32) -> Result<Vec<u8>, String> {
-        let work = runtime()?.spawn(pdf::shrink(file, side));
-        work.await.map_err(|_| FAILED)?
-    }
-
-    /// Saves a file where the user chooses. False when they cancel.
-    pub async fn save_file(name: String, content: Vec<u8>) -> Result<bool, String> {
-        let saved = save(file_dialog().file_name(name), content).await;
-        saved.map_err(|error| shown(&error))
+        Ok(reply(dispatch(method, params).await))
     }
 
     /// Returns queued events for the desktop session as a JSON array.
@@ -126,6 +106,14 @@ impl PapHost {
         events.clear();
         Ok(data)
     }
+}
+
+fn reply(result: Result<Value, CallError>) -> String {
+    match result {
+        Ok(value) => json!({ "result": value }),
+        Err(error) => json!({ "error": error }),
+    }
+    .to_string()
 }
 
 /// A text of the service or this host in the app's language. Call it on the
@@ -581,14 +569,6 @@ async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
             #[cfg(any(windows, target_os = "macos"))]
             update::install_at_quit(host.0).await;
         }
-        "chat_sign_in" => return Ok(json!(chat::finish_login(&client, &params).await?)),
-        "chat_cancel_sign_in" => chat::cancel_login(&client, &params).await?,
-        "chat_payers" => return Ok(json!(account::payers().await?)),
-        "chat_use_payer" => account::use_payer(field(&params, "payer")?).await?,
-        "chat_remove_payer" => account::remove_payer(field(&params, "payer")?).await?,
-        "chat_balance" => return Ok(json!(chat::balance(&client, &params).await?)),
-        "chat_end_keys" => return Ok(json!(chat::end_keys(&client).await?)),
-        "chat_sign_out" => return Ok(json!(chat::sign_out(&client).await?)),
         "export_profiles" => {
             return Ok(json!(
                 ui_api::call(&client, rpc::ExportProfilesContent).await?

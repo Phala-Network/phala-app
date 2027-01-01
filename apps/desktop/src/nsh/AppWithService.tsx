@@ -4,6 +4,7 @@ import { ServiceError } from "../shared/lib/error-message";
 import { askEntry, askWindow } from "./chat/AskWindow";
 import { Chat } from "./chat/Chat";
 import { deviceValues, nativeVaultDevice } from "./chat/device-native";
+import { chatHostCalls } from "./chat/host-native";
 import { pdfReader } from "./chat/documents/pdf-native";
 import { restorePreferences } from "./chat/preferences";
 import type { ReleaseList, Releases } from "./chat/service/channel";
@@ -17,19 +18,18 @@ import { Home } from "./home/Home";
 import { start } from "./shell";
 
 export async function startWithService({ addresses, releases }: { addresses: readonly string[]; releases: Releases | ReleaseList }) {
-  const [host] = await Promise.all([import("chat-host"), restorePreferences(), restorePlace()]);
+  const [host, calls] = await Promise.all([import("chat-host"), chatHostCalls(), restorePreferences(), restorePlace()]);
   const values = deviceValues(host.ChatValues);
   const platform = nativePlatform(host, nativeReleases(host, releases));
   // One for as long as the app runs: it knows what is being written, and the keys that no key store takes.
   const device = nativeVaultDevice(values, host);
+  const { readPdf, saveFile, shrinkPicture, signIn } = calls;
   // `api` is there once the window opens.
   const setup = () => {
-    const { chatSignIn, readPdf, saveFile, shrinkPicture } = api;
-    if (!chatSignIn) throw new Error("The chat needs the desktop app.");
     return {
       addresses, platform, device,
-      accounts: nativeSignIn({ ...api, ...chatSignIn, answerLost: (error) => error instanceof ServiceError && error.code?.code === "accountAnswerLost" }, values),
-      host: { askWindow, saveFile, copySecret: (text: string) => api.copyText(text, true), readPdf: readPdf && pdfReader(readPdf), shrinkPicture, speech: nativeSpeech(host.Microphone, host.LocalSpeech), voices: nativeVoices(host.LocalVoices) },
+      accounts: nativeSignIn({ ...api, ...signIn, answerLost: (error) => error instanceof ServiceError && error.code?.code === "accountAnswerLost" }, values),
+      host: { askWindow, saveFile, copySecret: (text: string) => api.copyText(text, true), readPdf: pdfReader(readPdf), shrinkPicture, speech: nativeSpeech(host.Microphone, host.LocalSpeech), voices: nativeVoices(host.LocalVoices) },
     };
   };
   start({ menu: chatMenu, tray: askEntry, home: Home, view: (props) => (

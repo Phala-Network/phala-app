@@ -31,6 +31,9 @@
     "pap-host": {
       "path": "./ext/pap-host",
       "version": "0.17.0",
+      "features": [
+        "chat"
+      ],
       "targets": [
         "macos",
         "windows",

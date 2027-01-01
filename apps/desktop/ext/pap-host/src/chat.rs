@@ -16,12 +16,69 @@ use desktop_core::{
     ui_api::{self, Backend},
 };
 use keyring_core::CredentialStore;
-use serde_json::Value;
+use nsh_core::prelude::*;
+use serde_json::{json, Value};
 
-use crate::field;
+use crate::{field, file_dialog, host, pdf, reply, runtime, save, shown, FAILED, INVALID};
+
+pub(crate) fn register(registry: &mut Registry) {
+    chat_host::keep_values_with(values);
+    registry.module::<PapChat>();
+}
+
+/// What the chat asks the desktop for.
+#[module]
+pub struct PapChat;
+
+#[module]
+impl PapChat {
+    /// Runs one of the sign-in's commands with JSON parameters, and answers as `PapHost.call`.
+    pub async fn call(method: String, params_json: String) -> Result<String, String> {
+        let params: Value = serde_json::from_str(&params_json).map_err(|_| INVALID)?;
+        let result = runtime()?
+            .spawn(async move { run(&method, params).await })
+            .await
+            .map_err(|_| FAILED)?;
+        Ok(reply(result))
+    }
+
+    /// The pages of a PDF as a JSON array of reports, until their text is longer than `room` bytes.
+    pub async fn read_pdf(file: Vec<u8>, room: u32) -> Result<String, String> {
+        let work = runtime()?.spawn(pdf::read(file, room));
+        work.await.map_err(|_| FAILED)?
+    }
+
+    /// The picture with at most `side` pixels on its longer side.
+    pub async fn shrink_picture(file: Vec<u8>, side: u32) -> Result<Vec<u8>, String> {
+        let work = runtime()?.spawn(pdf::shrink(file, side));
+        work.await.map_err(|_| FAILED)?
+    }
+
+    /// Saves a file where the user chooses. False when they cancel.
+    pub async fn save_file(name: String, content: Vec<u8>) -> Result<bool, String> {
+        let saved = save(file_dialog().file_name(name), content).await;
+        saved.map_err(|error| shown(&error))
+    }
+}
+
+async fn run(name: &str, params: Value) -> Result<Value, CallError> {
+    let client = host().await.0;
+    match name {
+        "chat_sign_in" => return Ok(json!(finish_login(&client, &params).await?)),
+        "chat_cancel_sign_in" => cancel_login(&client, &params).await?,
+        "chat_payers" => return Ok(json!(account::payers().await?)),
+        "chat_use_payer" => account::use_payer(field(&params, "payer")?).await?,
+        "chat_remove_payer" => account::remove_payer(field(&params, "payer")?).await?,
+        "chat_balance" => return Ok(json!(balance(&client, &params).await?)),
+        "chat_end_keys" => return Ok(json!(end_keys(&client).await?)),
+        "chat_sign_out" => return Ok(json!(sign_out(&client).await?)),
+        _ => return Err(INVALID.into()),
+    }
+    Ok(Value::Null)
+}
 
 /// Where the chat keeps what only this device has.
-pub(crate) fn values() -> Result<SealedValues, String> {
+fn values() -> Result<SealedValues, String> {
     let dir = desktop_core::paths::app_data_dir()?.join("chats");
     let values = SealedValues::new(dir, credential_store);
     Ok(if TRIAL {
@@ -52,7 +109,7 @@ fn credential_store() -> Option<Arc<CredentialStore>> {
     }
 }
 
-pub(crate) async fn finish_login(client: &impl Backend, params: &Value) -> Result<bool, CallError> {
+async fn finish_login(client: &impl Backend, params: &Value) -> Result<bool, CallError> {
     let login = Login {
         id: field(params, "id")?,
         account: field(params, "account")?,
@@ -81,7 +138,7 @@ pub(crate) async fn finish_login(client: &impl Backend, params: &Value) -> Resul
     }
 }
 
-pub(crate) async fn cancel_login(client: &impl Backend, params: &Value) -> Result<(), CallError> {
+async fn cancel_login(client: &impl Backend, params: &Value) -> Result<(), CallError> {
     let id: String = field(params, "id")?;
     let request = rpc::CancelChatLogin { id: id.clone() };
     account::cancel_login(id, async {
@@ -92,7 +149,7 @@ pub(crate) async fn cancel_login(client: &impl Backend, params: &Value) -> Resul
     .await
 }
 
-pub(crate) async fn balance(
+async fn balance(
     client: &impl Backend,
     params: &Value,
 ) -> Result<Option<AccountBalance>, CallError> {
@@ -104,11 +161,11 @@ pub(crate) async fn balance(
     ui_api::call(client, rpc::GetChatBalance { provider, key }).await
 }
 
-pub(crate) async fn end_keys(client: &impl Backend) -> Result<Vec<KeyLeft>, CallError> {
+async fn end_keys(client: &impl Backend) -> Result<Vec<KeyLeft>, CallError> {
     Ok(account::end_keys(ends(client)).await?)
 }
 
-pub(crate) async fn sign_out(client: &impl Backend) -> Result<Vec<KeyLeft>, CallError> {
+async fn sign_out(client: &impl Backend) -> Result<Vec<KeyLeft>, CallError> {
     Ok(account::sign_out(ends(client)).await?)
 }
 

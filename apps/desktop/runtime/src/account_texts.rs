@@ -12,6 +12,7 @@ use uuid::Uuid;
 pub(crate) const PHALA_NAME: &str = "private-ai-proxy";
 /// RedPill gives the same key again for the same installation. No profile can have this ID,
 /// so none shares its key with the chat, and ends it.
+#[cfg(feature = "chat")]
 pub(crate) const CHAT_INSTALLATION: &str = "the chat";
 
 impl From<Error> for crate::Error {
@@ -103,10 +104,7 @@ pub(crate) fn installation_id(profile_id: &str) -> Result<Uuid, Error> {
 
 #[cfg(test)]
 mod tests {
-    use desktop_core::{
-        config::validate_profile_id,
-        protocol::{Error, ErrorCode},
-    };
+    use desktop_core::protocol::{Error, ErrorCode};
 
     use super::*;
 
@@ -138,8 +136,10 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "chat")]
     #[test]
     fn no_profile_can_have_the_installation_of_the_chat() {
+        use desktop_core::config::validate_profile_id;
         assert!(validate_profile_id("chat").is_ok());
         assert!(validate_profile_id(CHAT_INSTALLATION).is_err());
     }

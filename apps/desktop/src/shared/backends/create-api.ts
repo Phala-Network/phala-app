@@ -13,7 +13,7 @@ export interface UiTransport {
 /** What the shell or the browser does itself, without a UI method. */
 export type UiPlatform = Pick<DesktopApi, "getAppVersion" | "setUpdateChannel" | "prepareUpdate" | "restartToUpdate"
   | "getCliRegistration" | "setCliRegistration" | "takeSupervisionNotice" | "previousApp" | "stopAllAndQuit" | "closeWindow" | "quit" | "relaunch" | "copyText"
-  | "selectProfileBackup" | "saveProfileExport" | "saveDiagnosticsExport" | "saveFile" | "readPdf" | "shrinkPicture" | "chatSignIn" | "requestNotificationPermission"
+  | "selectProfileBackup" | "saveProfileExport" | "saveDiagnosticsExport" | "requestNotificationPermission"
   | "openNotificationSettings" | "revealSettingsFile" | "openAboutLink" | "openWebUi" | "openAgentWebsite" | "openApiKeyPage" | "openOrganization" | "openTopUp"> & {
   /** Shows the page an account sign-in continues on. */
   presentAccountLogin(login: LoginPresentation): void;

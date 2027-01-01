@@ -123,10 +123,13 @@ jobs:
           cargo clippy --locked --workspace --all-targets -- -D warnings
           # Apart from the chat, as they ship: together they would share its features of serde_json.
           cargo test --locked --workspace --exclude aci-client --exclude chat-channel --exclude test-hardware
+          cargo clippy --locked --package private-ai-proxy --all-targets --features chat -- -D warnings
+          cargo test --locked --package private-ai-proxy-runtime --lib --features chat
           cargo test --locked --package aci-client --package chat-channel --package test-hardware --features aci-client/release-list
           cargo fmt --manifest-path ext/pap-host/Cargo.toml -- --check
           cargo clippy --locked --all-targets --manifest-path ext/pap-host/Cargo.toml -- -D warnings
-          cargo test --locked --manifest-path ext/pap-host/Cargo.toml
+          cargo clippy --locked --all-targets --features chat --manifest-path ext/pap-host/Cargo.toml -- -D warnings
+          cargo test --locked --features chat --manifest-path ext/pap-host/Cargo.toml
           cargo fmt --manifest-path ext/chat-host/Cargo.toml -- --check
           cargo clippy --locked --all-targets --all-features --manifest-path ext/chat-host/Cargo.toml -- -D warnings
           cargo test --locked --manifest-path ext/chat-host/Cargo.toml
@@ -147,7 +150,7 @@ jobs:
       - name: Keep a key in a real Secret Service
         working-directory: apps/desktop
         run: |
-          test="$(cargo test --locked --manifest-path ext/pap-host/Cargo.toml --lib --no-run --message-format=json | jq -r 'select(.executable) | .executable')"
+          test="$(cargo test --locked --features chat --manifest-path ext/pap-host/Cargo.toml --lib --no-run --message-format=json | jq -r 'select(.executable) | .executable')"
           docker run --rm --volume "$test:/host-test:ro" \
             ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 \
             bash -ec 'apt-get update -qq && apt-get install -y -qq --no-install-recommends dbus gnome-keyring libasound2t64 >/dev/null
@@ -239,12 +242,13 @@ jobs:
         run: |
           cargo clippy --locked --all-targets --package private-ai-proxy -- -D warnings
           cargo clippy --locked --all-targets --manifest-path ext/pap-host/Cargo.toml -- -D warnings
-          cargo test --locked --manifest-path ext/pap-host/Cargo.toml
+          cargo clippy --locked --all-targets --features chat --manifest-path ext/pap-host/Cargo.toml -- -D warnings
+          cargo test --locked --features chat --manifest-path ext/pap-host/Cargo.toml
           cargo test --locked --manifest-path ext/chat-host/Cargo.toml
           cargo test --locked --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml
       - name: Keep a key in the Credential Manager
         working-directory: apps/desktop
-        run: cargo test --locked --manifest-path ext/pap-host/Cargo.toml --lib chat::tests::the_system_credential_store_keeps_a_key -- --ignored --exact
+        run: cargo test --locked --manifest-path ext/pap-host/Cargo.toml --features chat --lib chat::tests::the_system_credential_store_keeps_a_key -- --ignored --exact
       - *save-rust-cache
 
   version:

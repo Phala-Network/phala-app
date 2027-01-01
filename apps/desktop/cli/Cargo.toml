@@ -10,6 +10,8 @@ rust-version = "1.98"
 default = ["web-ui"]
 mac-app-store = ["desktop-runtime/mac-app-store"]
 trial = ["desktop-runtime/trial"]
+# What the chat asks the background service for. Releases do not have it.
+chat = ["desktop-runtime/chat"]
 # The service-hosted browser UI; App Store builds disable default features to omit it.
 web-ui = ["desktop-runtime/web-ui"]
 

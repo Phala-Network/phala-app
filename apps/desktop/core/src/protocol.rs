@@ -41,6 +41,7 @@ pub const BUILD_VERSION: &str = match option_env!("PAP_BUILD_VERSION") {
 };
 
 /// A new key of the chat.
+#[cfg(feature = "chat")]
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatKey {
@@ -96,7 +97,7 @@ pub trait Call: Into<Command> {
 /// `contracts.generated.ts` declares the renderer's `UiRequests`; a field's
 /// `#[ts(…)]` attributes apply only to its request.
 macro_rules! commands {
-    (@parse [$($variant:tt)*] [$($request:tt)*] [$($name:ident)*]) => {
+    (@parse [$($variant:tt)*] [$($request:tt)*] [$($name:tt)*]) => {
         /// A command as `{"command": name, "params": {…}}`: the name is the
         /// snake_case variant and the native command of the renderer method
         /// that forwards it; parameters are camelCase like the renderer's.
@@ -115,7 +116,7 @@ macro_rules! commands {
         /// Only the command names, to tell an unknown command from invalid parameters.
         #[derive(Deserialize)]
         #[serde(rename_all = "snake_case")]
-        enum Name { $($name),* }
+        enum Name { $($name)* }
 
         /// Typed requests: `client.call(rpc::X { .. })` sends `Command::X`
         /// and decodes exactly its declared response.
@@ -124,13 +125,15 @@ macro_rules! commands {
             $($request)*
         }
     };
-    (@parse [$($variant:tt)*] [$($request:tt)*] [$($names:ident)*]
+    (@parse [$($variant:tt)*] [$($request:tt)*] [$($names:tt)*]
         $(#[$meta:meta])* $name:ident -> $response:ty; $($rest:tt)*) => {
+        $(#[$meta])*
         impl From<rpc::$name> for Command {
             fn from(_: rpc::$name) -> Self {
                 Self::$name {}
             }
         }
+        $(#[$meta])*
         impl Call for rpc::$name {
             type Response = $response;
         }
@@ -141,19 +144,21 @@ macro_rules! commands {
                 #[derive(ts_rs::TS)]
                 #[ts(type = "Record<string, never>")]
                 pub struct $name;]
-            [$($names)* $name]
+            [$($names)* $(#[$meta])* $name,]
             $($rest)*);
     };
-    (@parse [$($variant:tt)*] [$($request:tt)*] [$($names:ident)*]
+    (@parse [$($variant:tt)*] [$($request:tt)*] [$($names:tt)*]
         $(#[$meta:meta])* $name:ident {
             $($(#[$field_meta:meta])* $field:ident: $type:ty),* $(,)?
         } -> $response:ty;
         $($rest:tt)*) => {
+        $(#[$meta])*
         impl From<rpc::$name> for Command {
             fn from(request: rpc::$name) -> Self {
                 Self::$name { $($field: request.$field),* }
             }
         }
+        $(#[$meta])*
         impl Call for rpc::$name {
             type Response = $response;
         }
@@ -164,7 +169,7 @@ macro_rules! commands {
                 #[derive(ts_rs::TS)]
                 #[ts(rename_all = "camelCase", optional_fields)]
                 pub struct $name { $($(#[$field_meta])* pub $field: $type),* }]
-            [$($names)* $name]
+            [$($names)* $(#[$meta])* $name,]
             $($rest)*);
     };
     ($($entries:tt)*) => {
@@ -207,6 +212,7 @@ commands! {
     CancelAccountLogin { id: String } -> ();
     /// The key of a finished sign-in, for the chat in this app. Only its native
     /// side asks for it: the renderer method table does not forward this.
+    #[cfg(feature = "chat")]
     FinishChatLogin {
         id: String,
         profile: ConfidentialProfileInput,
@@ -214,10 +220,13 @@ commands! {
         funding: Option<AccountFunding>,
     } -> ChatKey;
     /// Cancels a sign-in of the chat. A key that was made by then comes back, to be ended.
+    #[cfg(feature = "chat")]
     CancelChatLogin { id: String } -> Option<(ServiceProvider, String)>;
     /// What is left to pay with one of the chat's keys.
+    #[cfg(feature = "chat")]
     GetChatBalance { provider: ServiceProvider, key: String } -> Option<AccountBalance>;
     /// Ends that key at the provider, unless a profile uses it too.
+    #[cfg(feature = "chat")]
     EndChatKey { provider: ServiceProvider, key: String } -> ();
     ActivateProfile { profile_id: String } -> AppStateWire;
     DeleteProfile { profile_id: String } -> AppStateWire;

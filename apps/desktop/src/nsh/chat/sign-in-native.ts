@@ -3,10 +3,11 @@
 import { type AccountBalance, type AccountLoginDetails, type ConfidentialProfileInput, type DesktopApi, type LoginPresentation, SERVICE_PROVIDERS } from "../../shared/contracts";
 import { type Account, type AccountProvider, type AccountService, type Adding, AnswerLost, type Funding, PAGE_GONE, type PayerFacts, type PayerPlace, type Unfinished } from "./account-store";
 import type { SealedValues } from "./device-native";
+import type { ChatHostCalls } from "./host-native";
 import { choosePayer, payerId } from "./payer-choice";
 
 /** The app's side of it. */
-export type ChatSignIn = Pick<DesktopApi, "pollAccountLogin" | "getAccountBalance" | "openTopUp" | "openApiKeyPage"> & NonNullable<DesktopApi["chatSignIn"]> & {
+export type ChatSignIn = Pick<DesktopApi, "pollAccountLogin" | "getAccountBalance" | "openTopUp" | "openApiKeyPage"> & ChatHostCalls["signIn"] & {
   beginAccountLogin(profile: ConfidentialProfileInput, adding?: Adding): Promise<LoginPresentation>;
   /** Where the app keeps a sign-in that waits, for a page that went away: goes on with it, if there is one. */
   resume?(): Promise<(LoginPresentation & { provider: AccountProvider; adding?: Adding }) | null>;

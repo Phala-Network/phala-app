@@ -86,7 +86,10 @@ once per backend version.
   (`src/nsh/App.tsx`) and the web UI it serves contain the proxy pages alone.
   `AppWithChat.tsx` adds Chat, for development only (`npm run dev:chat`):
   `src/nsh/home` puts the proxy's pages beside the list of chats. Chat knows of them
-  only through `chat/surround.ts`. Three apps have Chat and no proxy code: the web app
+  only through `chat/surround.ts`. The native side of Chat is the module `ext/chat-host`
+  and the feature `chat` of `ext/pap-host`, `cli`, `runtime` and `core`. `nsh.json` has
+  both for development; `scripts/nsh-package.mjs` leaves them out of releases and then
+  looks for them in the packed programs. Three apps have Chat and no proxy code: the web app
   (`src/nsh/chat/app`), the phone app (`phone`) and the page for shared chats
   (`src/nsh/chat/share/page`), which has no sign-in, keys or stored chats either.
   `scripts/stage-*.mjs` put each of them into a folder of its own; `stage-home.mjs`

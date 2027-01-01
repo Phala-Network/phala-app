@@ -8,11 +8,14 @@ import { createDesktopApi, type Backend, type UiPlatform, type UiTransport } fro
 import { UNAVAILABLE_STATE } from "../shared/contracts";
 import type { DistributionCapabilities, DownloadEvent, TextCode, UiEvent, UiEventPayloads } from "../shared/contracts";
 
-async function invoke<T>(method: string, params: object = {}): Promise<T> {
-  const reply: { result: T } | { error: { message: string; messageCode?: TextCode } } = JSON.parse(await PapHost.call(method, JSON.stringify(params)));
+/** What a call of the native side answered, or its error thrown. */
+export function resultOf<T>(answer: string): T {
+  const reply: { result: T } | { error: { message: string; messageCode?: TextCode } } = JSON.parse(answer);
   if ("error" in reply) throw new ServiceError(reply.error.message, reply.error.messageCode);
   return reply.result;
 }
+
+const invoke = async <T>(method: string, params: object = {}) => resultOf<T>(await PapHost.call(method, JSON.stringify(params)));
 
 type Message = { [E in UiEvent]: { event: E; payload: UiEventPayloads[E] } }[UiEvent];
 
@@ -94,19 +97,6 @@ export async function createBackend(): Promise<Backend> {
     selectProfileBackup: () => invoke("select_profile_backup"),
     saveProfileExport: () => invoke("export_profiles"),
     saveDiagnosticsExport: () => invoke("export_diagnostics"),
-    saveFile: (name, content) => PapHost.saveFile(name, typeof content === "string" ? new TextEncoder().encode(content) : content),
-    readPdf: (file, room) => PapHost.readPdf(file, room),
-    shrinkPicture: (file, side) => PapHost.shrinkPicture(file, side),
-    chatSignIn: {
-      finish: (login) => invoke("chat_sign_in", login),
-      cancel: (id) => invoke("chat_cancel_sign_in", { id }),
-      payers: () => invoke("chat_payers"),
-      usePayer: (payer) => invoke("chat_use_payer", { payer }),
-      removePayer: (payer) => invoke("chat_remove_payer", { payer }),
-      balance: (payer) => invoke("chat_balance", { payer }),
-      endKeys: () => invoke("chat_end_keys"),
-      signOut: () => invoke("chat_sign_out"),
-    },
     requestNotificationPermission: () => invoke("request_notification_permission"),
     openNotificationSettings: () => invoke("open_notification_settings"),
     revealSettingsFile: () => invoke("reveal_settings_file"),

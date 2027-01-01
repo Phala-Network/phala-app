@@ -22,16 +22,25 @@ name = "previous_app"
 harness = false
 
 [features]
-mac-app-store = ["private-ai-proxy-core/mac-app-store", "apple-native-keyring-store/protected"]
-
+mac-app-store = ["private-ai-proxy-core/mac-app-store", "apple-native-keyring-store?/protected"]
 trial = ["private-ai-proxy-core/trial"]
+# The native side of Chat. nsh.json turns it on for development; scripts/nsh-package.mjs
+# leaves it out of releases, and checks that.
+chat = [
+    "private-ai-proxy-core/chat",
+    "dep:chat-host",
+    "dep:keyring-core",
+    "dep:apple-native-keyring-store",
+    "dep:windows-native-keyring-store",
+    "dep:zbus-secret-service-keyring-store",
+]
 
 [dependencies]
 private-ai-proxy-core = { path = "../../core" }
-chat-host = { path = "../chat-host" }
+chat-host = { path = "../chat-host", optional = true }
 nsh-core = "=0.12.0"
 base64 = "0.23"
-keyring-core = "1"
+keyring-core = { version = "1", optional = true }
 minisign-verify = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 tempfile = "3"
@@ -47,7 +56,7 @@ tracing = "0.1"
 auto-launch = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-apple-native-keyring-store = { version = "1", features = ["keychain"] }
+apple-native-keyring-store = { version = "1", features = ["keychain"], optional = true }
 nsh-updater = "=0.12.0"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication", "libc"] }
 objc2-service-management = "0.3"
@@ -58,13 +67,13 @@ objc2 = "0.6"
 block2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
-windows-native-keyring-store = { version = "1", default-features = false }
+windows-native-keyring-store = { version = "1", default-features = false, optional = true }
 windows-registry = "0.101"
 windows = { version = "0.101", features = ["UI_Notifications"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "6"
-zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"] }
+zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"], optional = true }
 
 # Not built from here. NSH asks for any 0.12 of these, and a newer one beside
 # its other crates does not fit. This holds them at one version in the workspace

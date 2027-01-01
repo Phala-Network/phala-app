@@ -1,11 +1,14 @@
 use desktop_core::contracts::{
     AccountBalance, AccountBalanceTarget, AccountFunding, AccountLoginDetails, AccountSaveResult,
 };
+#[cfg(feature = "chat")]
 use desktop_core::protocol::ChatKey;
 use tokio::sync::{MappedMutexGuard, MutexGuard as AsyncMutexGuard};
 
 use super::*;
-use crate::account_texts::{installation_id, CHAT_INSTALLATION, PHALA_NAME};
+#[cfg(feature = "chat")]
+use crate::account_texts::CHAT_INSTALLATION;
+use crate::account_texts::{installation_id, PHALA_NAME};
 use account_login::PendingLogin;
 
 fn save_outcome(result: &watch::Receiver<AccountSaveResult>) -> AccountSaveResult {
@@ -189,6 +192,7 @@ impl DesktopRuntime {
     }
 
     /// The chat keeps the key itself. No profile gets it.
+    #[cfg(feature = "chat")]
     pub async fn finish_chat_login(
         &self,
         id: String,
@@ -213,6 +217,7 @@ impl DesktopRuntime {
         })
     }
 
+    #[cfg(feature = "chat")]
     pub async fn cancel_chat_login(
         &self,
         id: &str,

@@ -106,10 +106,6 @@ const platform: UiPlatform = {
     "private-ai-proxy-diagnostics.json",
     await rpc("export_diagnostics_content"),
   ),
-  saveFile: undefined,
-  readPdf: undefined,
-  shrinkPicture: undefined,
-  chatSignIn: undefined,
   requestNotificationPermission: async () => ({ permission: "unsupported", alertsEnabled: false }),
   openNotificationSettings: async () => undefined,
   revealSettingsFile: async () => {

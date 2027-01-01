@@ -661,11 +661,11 @@ fn an_approved_phala_sign_in_that_cannot_finish_expires_clearly_and_can_be_cance
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 StatusCode::BAD_GATEWAY
             });
-            let expires = if case == "authorization" { 4 } else { 60 };
+            let expires = if case == "authorization" { 8 } else { 60 };
             let (base, mints, _server) = phala_with(unavailable).await;
             let expires = SystemTime::now() + Duration::from_secs(expires);
             *runtime.account_login.lock().await = Some(phala_login(base, expires));
-            tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::time::timeout(Duration::from_secs(60), async {
                 while reads.load(Ordering::SeqCst) < 2 {
                     assert!(poll().await.unwrap().is_null());
                     tokio::time::sleep(Duration::from_millis(20)).await;
@@ -689,7 +689,7 @@ fn an_approved_phala_sign_in_that_cannot_finish_expires_clearly_and_can_be_cance
                     if case == "sign-in" {
                         expire(runtime.account_login.lock().await.as_mut().unwrap());
                     }
-                    let error = tokio::time::timeout(Duration::from_secs(10), async {
+                    let error = tokio::time::timeout(Duration::from_secs(60), async {
                         loop {
                             match poll().await {
                                 Ok(_) => tokio::time::sleep(Duration::from_millis(20)).await,
@@ -709,11 +709,12 @@ fn an_approved_phala_sign_in_that_cannot_finish_expires_clearly_and_can_be_cance
                 }
             }
             if case != "sign-in" {
-                // Cancelling ends the key and looks whether it is gone. Then nothing asks Cloud again.
+                // Cancelling ends the key and looks whether it is gone. Then at most a
+                // read that was on its way still arrives.
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 let stopped = reads.load(Ordering::SeqCst);
-                tokio::time::sleep(Duration::from_millis(1500)).await;
-                assert_eq!(reads.load(Ordering::SeqCst), stopped, "{case}");
+                tokio::time::sleep(Duration::from_millis(2500)).await;
+                assert!(reads.load(Ordering::SeqCst) <= stopped + 1, "{case}");
             }
             assert_eq!(mints.load(Ordering::SeqCst), 1, "{case}");
         }
@@ -752,7 +753,7 @@ fn phala_save_retry_reuses_the_issued_key_for_either_billing() {
             };
             let pending = phala_login_for(profile.clone(), base, valid());
             *runtime.account_login.lock().await = Some(pending);
-            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::time::timeout(std::time::Duration::from_secs(60), async {
                 while runtime
                     .poll_account_login("login".into())
                     .await

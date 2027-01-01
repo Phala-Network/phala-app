@@ -230,6 +230,7 @@
   "bin.gone": "This chat was already deleted for good.",
   "bin.failed": "The chat could not be restored. Try again.",
   "bin.notMoved": "What is still in the list could not be moved to the bin. Check your connection and try again.",
+  "delete.allUnknown": "Your chats are done. Something else in your account cannot be read by this version of the app, and was left as it is.",
   "bin.allUnasked": "The service could not be reached, so nothing was moved. To move all chats to the bin, connect to the internet first.",
   "bin.allLeft": "Not everything could be moved to the bin. Check your connection and try again.",
   "bin.movedMany": "%{count} chats are in the bin.",

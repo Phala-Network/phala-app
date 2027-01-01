@@ -39,6 +39,16 @@ interface News {
   settingsUnreadable?: boolean;
   /** How many chats this version cannot read, in all. */
   unreadable: number;
+  /** Chats in the list of which something newer is not here yet, or cannot be read: `catchUp` tries again. */
+  late: string[];
+}
+
+/** What came of something that was to be done to all chats. */
+interface Done {
+  /** Chats that it was not done to. Empty when only the service has yet to confirm it. */
+  left?: ReadonlySet<string>;
+  /** Something was left alone that this version does not know, and that may be a chat. */
+  unknown: boolean;
 }
 
 /** A file for the user's computer. */
@@ -91,6 +101,10 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
   const projects = new Map<string, StoredProject>();
   /** Chats outside the bin that this version cannot read, and so are not in the list. */
   const unreadable = new Set<string>();
+  /** Chats in the list that have a newer head than the one that could be read. */
+  const staleHeads = new Set<string>();
+  /** Entries of a kind that a later version of the app added. */
+  const others = new Set<string>();
   /** One, unless two devices each made the first. */
   const computers = new Map<string, StoredComputer>();
   const place = (chat: string, id: string) => `${chat}/${id}`;
@@ -369,21 +383,29 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
     }));
   };
 
-  /** Every chat, also one this version cannot read, but nothing that only takes the place of one. */
-  const chatHeads = async (here?: boolean) => (await storage.heads(here)).filter(({ chat, data }) => {
-    if (chat === account) return false;
-    try {
-      return isChat(decode(data));
-    } catch {
-      return true;
+  /** Every chat, and apart from them what may be one: it cannot be read, or is of a kind that this version does not know. */
+  const chatHeads = async (here?: boolean) => {
+    const chats: ChatHead[] = [];
+    const unknown: ChatHead[] = [];
+    for (const head of await storage.heads(here)) {
+      if (head.chat === account) continue;
+      try {
+        const stored = decode<Head | StoredProject | StoredComputer>(head.data);
+        if (isChat(stored)) chats.push(head);
+        else if (!isProject(stored) && !isComputer(stored)) unknown.push(head);
+      } catch {
+        // One that is in the list is a chat.
+        (heads.has(head.chat) ? chats : unknown).push(head);
+      }
     }
-  });
+    return { chats, unknown };
+  };
 
   /**
-   * Does it to every chat there is now, one after another, those this version cannot read
-   * included: first to the `known` ones, whose writes may be under way, and to all that this
-   * device has, without waiting for anybody. Resolves with those of them that are left when
-   * one fails.
+   * Does it to every chat there is now, one after another: first to the `known` ones, whose writes may be
+   * under way, and to all that this device has, without waiting for anybody. What may be something else than
+   * a chat is left alone, as the user was not asked for it. `left`: those of the chats that are left when one
+   * fails. `unknown`: what was left alone.
    */
   const eachChat = (known: readonly string[], task: (chat: string, after: Promise<unknown>) => Promise<unknown>, wanted: (head: ChatHead) => boolean = () => true) => {
     const before = writes;
@@ -405,23 +427,29 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
     };
     const ended = (async () => {
       await each(known);
-      await each(those(await chatHeads(true)));
-      await each(those(await all));
-    })().then(() => undefined, () => left);
+      await each(those((await chatHeads(true)).chats));
+      const { chats, unknown } = await all;
+      await each(those(chats));
+      return { unknown: unknown.some(wanted) };
+    })().catch(() => ({ left, unknown: false }));
     writes = ended.then(() => {});
     return ended;
   };
 
   /** The same, once the service has done it too: with none left here, it still may not have. What is saved meanwhile does not wait for that. */
-  const eachDelivered = async (each: ReturnType<typeof eachChat>) =>
-    await each ?? await storage.delivered?.().then(() => undefined, () => new Set<string>());
+  const eachDelivered = async (each: ReturnType<typeof eachChat>): Promise<Done> => {
+    const done = await each;
+    if ("left" in done) return done;
+    return await storage.delivered?.().then(() => done, () => ({ left: new Set<string>(), unknown: done.unknown })) ?? done;
+  };
 
   /** By what `sync` brought: another device may have written in a chat, and what this one had would delete it too early. */
   const setDates = async (days: number | undefined, now: number) => {
-    const dates = (await chatHeads(true)).flatMap(({ chat, data, deleteAt }): DeleteDate[] => {
+    const dates = (await storage.heads(true)).filter(({ chat }) => chat !== account).flatMap(({ chat, data, deleteAt }): DeleteDate[] => {
       let head: Head;
       try {
         head = decode<Head>(data);
+        if (!isChat(head)) return [];
       } catch {
         // Nobody knows how old it is.
         return !days && deleteAt ? [{ chat, deleteAt: null }] : [];
@@ -488,7 +516,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
 
     /** Takes over what changed at the service, in the chats that are here too. */
     take: (changes: readonly HeadChange[]) => inTurn(async (): Promise<News> => {
-      const news: News = { added: [], projects: [], gone: [], unreadable: 0 };
+      const news: News = { added: [], projects: [], gone: [], unreadable: 0, late: [] };
       for (const { chat, head } of changes) {
         unreadable.delete(chat);
         if (!head) {
@@ -891,7 +919,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
     /** Deletes every chat for good. */
     async removeAll(known: readonly string[]) {
       const each = eachChat(known, storage.remove);
-      if (!await each) {
+      if (!("left" in await each)) {
         unsaved.clear();
         onUnsaved(false);
       }

@@ -82,18 +82,18 @@ test("chats that could not all go are back, and go when it is tried again", asyn
   const { engine } = await start({ ...storage, bin: refuse(storage.bin) as ChatStorage["bin"], remove: refuse(storage.remove) as ChatStorage["remove"] });
   const shown = () => engine.state().conversations.filter(({ title }) => title).map(({ id, binnedUntil }) => [id, Boolean(binnedUntil)]);
   await engine.readAll();
-  expect([await engine.binAll(), shown()]).toEqual([false, [["one", true], ["two", false]]]);
+  expect([await engine.binAll(), shown()]).toEqual(["left", [["one", true], ["two", false]]]);
   broken = false;
-  expect([await engine.binAll(), shown()]).toEqual([true, [["one", true], ["two", true]]]);
+  expect([await engine.binAll(), shown()]).toEqual(["done", [["one", true], ["two", true]]]);
 
   broken = true;
-  expect([await engine.emptyBin(), shown()]).toEqual([false, [["two", true]]]);
-  expect([await engine.removeAll(), shown()]).toEqual([false, [["two", true]]]);
+  expect([await engine.emptyBin(), shown()]).toEqual(["left", [["two", true]]]);
+  expect([await engine.removeAll(), shown()]).toEqual(["left", [["two", true]]]);
   expect(await engine.restore("two")).toBe("restored");
   await engine.readAll(["two"]);
   expect(engine.state().conversations.find(({ id }) => id === "two")!.messages.length).toBe(1);
   broken = false;
-  expect([await engine.removeAll(), shown(), await storage.heads()]).toEqual([true, [], []]);
+  expect([await engine.removeAll(), shown(), await storage.heads()]).toEqual(["done", [], []]);
 });
 
 test("a chat that another device put into the bin takes nothing new, and keeps what could not be saved for its return", async () => {
@@ -138,6 +138,6 @@ test("deleting all chats means those there are now: one that is being saved goes
   await new Promise((resolve) => setTimeout(resolve, 5));
   for (const record of recordsOf(chat("three"))) await storage.write(record);
   go();
-  expect(await removed).toBe(true);
+  expect(await removed).toBe("done");
   expect((await storage.heads()).map((head) => head.chat)).toEqual(["three"]);
 });

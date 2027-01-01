@@ -54,6 +54,9 @@ export type ProjectDraft = Pick<Project, "name" | "instructions"> & { files: rea
 
 export type ChatEngine = ReturnType<typeof createChatEngine>;
 
+/** What came of something that was to be done to all chats. `left`: not all is done, here or at the service. `unknown`: it is, but something was left alone that this version cannot tell from a project or a computer. */
+export type AllDone = "done" | "left" | "unknown";
+
 export function createChatEngine(options: EngineOptions) {
   const { transport, storage } = options;
   const now = options.now ?? Date.now;
@@ -281,11 +284,11 @@ export function createChatEngine(options: EngineOptions) {
   };
   /** Those of the chats that are stored, or about to be. */
   const kept = (chats: readonly Conversation[]) => chats.filter(({ temporary, body, messages }) => !temporary && (body || messages.length)).map(({ id }) => id);
-  /** Lists again those of the chats that could not be deleted. They are read when they are opened. Tells whether none was left. */
-  const putBack = (chats: readonly Conversation[], left: ReadonlySet<string> | undefined) => {
+  /** Lists again those of the chats that could not be deleted. They are read when they are opened. */
+  const putBack = (chats: readonly Conversation[], { left, unknown }: Awaited<ReturnType<typeof records.emptyBin>>): AllDone => {
     const back = chats.filter(({ id }) => left?.has(id) && !find(id));
     publish({ ...state(), conversations: [...state().conversations, ...back.map((chat): Conversation => ({ ...chat, messages: [], compactions: undefined, body: "absent" }))] });
-    return !left;
+    return left ? "left" : unknown ? "unknown" : "done";
   };
 
   return {
@@ -517,23 +520,22 @@ export function createChatEngine(options: EngineOptions) {
      */
     sync: records.sync,
 
-    /** Puts every chat into the bin, those this version cannot read included. Those that could not go there are back in the list. Tells whether all went, at the service too. */
-    async binAll() {
+    /** Puts every chat into the bin. Those that could not go there are back in the list. Tells whether all went, at the service too, or what was left alone. */
+    async binAll(): Promise<AllDone> {
       const before = new Set(kept(state().conversations.filter(({ binnedUntil }) => !binnedUntil)));
-      const { unreadable } = state().history;
       publish({
-        ...state(), history: { ...state().history, unreadable: 0 },
+        ...state(),
         conversations: state().conversations.map((conversation) => conversation.binnedUntil || conversation.temporary ? conversation : { ...conversation, binnedUntil: now() + BIN }),
       });
       leave();
-      const left = await records.binAll([...before]);
+      const { left, unknown } = await records.binAll([...before]);
       if (left?.size) {
         publish({
-          ...state(), history: { ...state().history, unreadable },
+          ...state(),
           conversations: state().conversations.map((conversation) => left.has(conversation.id) && before.has(conversation.id) ? { ...conversation, binnedUntil: undefined } : conversation),
         });
       }
-      return !left;
+      return left ? "left" : unknown ? "unknown" : "done";
     },
 
     /** Takes a chat out of the bin. `gone`: it was deleted for good meanwhile. */
@@ -550,8 +552,8 @@ export function createChatEngine(options: EngineOptions) {
       return result;
     },
 
-    /** Deletes the chats in the bin for good. Those that could not be deleted are back in it. Tells whether all were, at the service too. */
-    async emptyBin() {
+    /** Deletes the chats in the bin for good. Those that could not be deleted are back in it. */
+    async emptyBin(): Promise<AllDone> {
       const chats = state().conversations.filter(({ binnedUntil }) => binnedUntil);
       drop(chats.map(({ id }) => id));
       return putBack(chats, await records.emptyBin(kept(chats)));
@@ -564,15 +566,13 @@ export function createChatEngine(options: EngineOptions) {
       records.remove(id);
     },
 
-    /** Deletes every conversation, those this version cannot read included. Settings stay. Those that could not be deleted are back. Tells whether all were, at the service too. */
-    async removeAll() {
-      const { conversations: chats, history: { unreadable } } = state();
+    /** Deletes every conversation. Settings stay. Those that could not be deleted are back. */
+    async removeAll(): Promise<AllDone> {
+      const { conversations: chats } = state();
       for (const { id } of chats) discard(id);
       const next = empty();
-      publish({ ...state(), conversations: [next], selectedId: next.id, history: { ...state().history, unreadable: 0 } });
-      const left = await records.removeAll(kept(chats));
-      if (left?.size) publish({ ...state(), history: { ...state().history, unreadable } });
-      return putBack(chats, left);
+      publish({ ...state(), conversations: [next], selectedId: next.id });
+      return putBack(chats, await records.removeAll(kept(chats)));
     },
 
     setInstructions(instructions: string) {

@@ -148,6 +148,8 @@ async function toAll(store: ChatStore, task: "binAll" | "removeAll" | "emptyBin"
   const result = await store[task]();
   end();
   if (result === "done") return;
+  // Trying again would change nothing.
+  if (result === "unknown") return void notify(t("delete.allUnknown"), "neutral");
   const message = result === "unasked" ? t(bins ? "bin.allUnasked" : "delete.allUnasked") : t(bins ? "bin.allLeft" : "delete.allLeft");
   notify(message, "danger", { label: t("common.tryAgain"), onPress: () => void question(store) });
 }

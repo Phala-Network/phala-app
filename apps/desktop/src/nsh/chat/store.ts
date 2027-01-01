@@ -1,6 +1,6 @@
 import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked } from "nsh";
 import { createDictations, type Speech } from "./dictation";
-import { createChatEngine, type ChatEngine } from "./engine/engine";
+import { type AllDone, createChatEngine, type ChatEngine } from "./engine/engine";
 import type { ChatStorage, KeyValues } from "./engine/storage";
 import { activePath } from "./engine/tree";
 import type { PhoneUser } from "./AppLock";
@@ -302,9 +302,9 @@ export function createChatStore(options: ChatStoreOptions) {
     });
   });
 
-  /** Does it to all chats, once the service told which those are. `unasked`: it could not, so nothing was done. `left`: not all of it is done. */
-  const toAll = async (task: () => Promise<boolean>): Promise<"done" | "left" | "unasked"> =>
-    !await engine.sync() ? "unasked" : await task() ? "done" : "left";
+  /** Does it to all chats, once the service told which those are. `unasked`: it could not, so nothing was done. The others are those of the engine. */
+  const toAll = async (task: () => Promise<AllDone>): Promise<AllDone | "unasked"> =>
+    await engine.sync() ? task() : "unasked";
 
   return {
     saveFile: options.host?.saveFile ?? downloadFile,
@@ -382,8 +382,8 @@ export function createChatStore(options: ChatStoreOptions) {
     /** Puts all chats into the bin. What was written and not sent goes for good. */
     binAll: () => toAll(() => unsent.clear().catch(() => {}).then(engine.binAll)),
     // What was written goes first: where it cannot, no chat is deleted, and it can be tried again.
-    removeAll: () => toAll(() => unsent.clear().then(engine.removeAll, () => false)),
-    emptyBin: () => toAll(() => unsent.clear(state().conversations.flatMap(({ id, binnedUntil }) => binnedUntil ? id : [])).then(engine.emptyBin, () => false)),
+    removeAll: () => toAll(() => unsent.clear().then(engine.removeAll, () => "left")),
+    emptyBin: () => toAll(() => unsent.clear(state().conversations.flatMap(({ id, binnedUntil }) => binnedUntil ? id : [])).then(engine.emptyBin, () => "left")),
     /** Deletes a chat for good. Rejects when what was written for it could not be deleted, and all of it stays. */
     async remove(id: string) {
       await unsent.clear([id]);

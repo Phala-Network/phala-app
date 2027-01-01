@@ -1,6 +1,6 @@
 // The chat service of tests: what services/chat/openapi.yaml says of chats and their records, for one vault.
 import type { ChatError } from "../engine/types";
-import { type Bytes, fromBase64, fromUtf8, toHex } from "./bytes";
+import { type Bytes, fromUtf8, toHex } from "./bytes";
 import type { ServicePlatform } from "./channel";
 import { createService, type VaultService } from "./service";
 
@@ -12,14 +12,20 @@ const hash = async (content: Bytes) => toHex(new Uint8Array(await crypto.subtle.
 const sum = (lines: string[]) => hash(new TextEncoder().encode(lines.sort().join("")) as Bytes);
 const refusal = (status: number, kind: ChatError["kind"] | "resync", more = {}): Answer => [status, { error: { kind, message: "Refused." }, ...more }];
 
-/** What went for good: the chat as it was, with the record that described it, or messages of it. */
+/** What was deleted: the chat as it was, with the record that described it, or messages of it. */
 export interface Removal { chat: string; binned: boolean; head?: Stored; messages?: Stored[] }
+/** What can be brought back: a chat with all it held, or an earlier revision of a message. */
+interface Hidden { n: number; row?: Row; records: Stored[] }
 
 /** `page`: how many changes come at once. */
-export function modelService(page = Infinity, { onRemoval = (_removal: Removal) => {}, onChange = (_chat: string) => {} } = {}) {
+export function modelService(page = Infinity, { onRemoval = (_removal: Removal, _who?: string) => {}, onChange = (_chat: string, _who?: string) => {} } = {}) {
   const rows = new Map<string, Row>();
   const records = new Map<string, Stored>();
   const blobs = new Map<string, Uint8Array>();
+  let hidden: Hidden[] = [];
+  /** Images of erased messages. */
+  const erased = new Map<string, Uint8Array>();
+  let evicted = false;
   let seq = 0;
   let restored: { seq: number; next: number } | undefined;
   /** It takes no new content. */
@@ -27,15 +33,12 @@ export function modelService(page = Infinity, { onRemoval = (_removal: Removal) 
   let keyVersion = 1;
 
   const of = (chat: string) => [...records.values()].filter((record) => record.chat_id === chat);
-  const inventory = async ({ id, seq, binned_until }: Row) => {
-    const own = of(id);
-    const head = records.get(id)?.ciphertext;
-    return {
-      id, binned_until, head: head === undefined ? undefined : await hash(fromBase64(head)),
-      state: Math.max(seq, restored?.next ?? 0, ...own.map((record) => record.seq)),
-      sum: await sum(own.flatMap(({ id, revision, deleted }) => deleted ? [] : `${id} ${revision}\n`)),
-    };
-  };
+  const inventory = async ({ id, seq, binned_until }: Row) =>
+    ({ id, binned_until, state: seq, sum: await sum(of(id).flatMap(({ id, revision, deleted }) => deleted ? [] : `${id} ${revision}\n`)) });
+  /** Anything in the chat changed. */
+  const touch = (chat: string) => { const before = rows.get(chat)!.seq; rows.set(chat, { ...rows.get(chat)!, seq: ++seq }); return { before, state: seq }; };
+  /** A message of which another revision takes the place. */
+  const hide = (record: Stored | undefined) => { if (record?.ciphertext && record.id !== record.chat_id) hidden.push({ n: ++seq, records: [record] }); };
   const there = (chat?: string) => [...rows.values()].filter(({ id, deleted }) => !deleted && (!chat || id === chat));
   const say = (record: Omit<Stored, "seq">) => void records.set(record.id, { ...record, seq: ++seq });
 
@@ -56,17 +59,42 @@ export function modelService(page = Infinity, { onRemoval = (_removal: Removal) 
       cursor: more ? now.at(-1)!.seq : Math.max(seq, after), more,
       chats: now.flatMap((change) => "row" in change ? change.row : []), records: now.flatMap((change) => "record" in change ? change.record : []),
       inventory: chat && !more && about ? await inventory(about) : undefined,
-      sum: !chat && !more ? await sum(there().map(({ id }) => `${id} ${records.get(id)?.revision ?? 0}\n`)) : undefined,
+      sum: !chat && !more ? await sum(there().map(({ id, seq }) => `${id} ${seq} ${records.get(id)?.revision ?? 0}\n`)) : undefined,
     }];
   };
 
-  const done = async (method: string, path: string, body: Uint8Array): Promise<Answer> => {
+  const done = async (method: string, path: string, body: Uint8Array, who?: string): Promise<Answer> => {
     const [place, asked] = path.split("?");
     const query = new URLSearchParams(asked);
     const [, , kind, chat, part, record] = place!.split("/") as [string, string, string, string?, string?, string?];
     const sent = () => JSON.parse(fromUtf8(body as Bytes));
     if (kind === "changes") return changes(query);
-    if (kind === "inventory") return [200, { chats: await Promise.all(there(query.get("chat") ?? undefined).map(inventory)) }];
+    if (kind === "inventory") return [200, { chats: await Promise.all(there().map(inventory)) }];
+    if (kind === "removed" && method === "GET") {
+      const head = ({ row, records }: Hidden) => records.find(({ id }) => id === row!.id);
+      return [200, {
+        chats: hidden.filter(({ row }) => row).map((one) => ({ id: one.row!.id, removed_at: "2027-01-01T00:00:00Z", wrapped_key: one.row!.wrapped_key, key_version: one.row!.key_version, revision: head(one)?.revision, ciphertext: head(one)?.ciphertext })),
+        records: hidden.filter(({ row, records: [record] }) => !row && there(record!.chat_id).length).map(({ n, records: [record] }) => ({ ...record, n, removed_at: "2027-01-01T00:00:00Z" })).reverse(),
+        more: false, evicted,
+      }];
+    }
+    if (kind === "removed") {
+      const { chat: back, blobs: images } = sent() as { chat: string; blobs?: string[] };
+      if (images) {
+        for (const id of images) if (erased.has(id)) blobs.set(id, erased.get(id)!);
+        touch(back);
+        onChange(back, who);
+        return [200, {}];
+      }
+      if (there(back).length) return [200, {}];
+      const found = hidden.find(({ row }) => row?.id === back && row.key_version === keyVersion);
+      if (!found) return refusal(404, "notFound");
+      hidden = hidden.filter((one) => one !== found);
+      for (const { seq: _, ...record } of found.records) say(record);
+      rows.set(back, { ...found.row!, binned_until: undefined, delete_at: undefined, seq: ++seq });
+      onChange(back, who);
+      return [200, {}];
+    }
     if (chat === "delete-at") {
       const { chats } = sent() as { chats: { id: string; state: number; delete_at: string | null }[] };
       const states = new Map((await Promise.all(there().map(inventory))).map(({ id, state }) => [id, state]));
@@ -91,31 +119,45 @@ export function modelService(page = Infinity, { onRemoval = (_removal: Removal) 
       const now = await inventory(row);
       const state = Number(query.get("state"));
       if (now.state !== state) return refusal(409, "conflict", { chat: now });
-      onRemoval({ chat: row.id, binned: Boolean(row.binned_until), head: records.get(row.id) });
+      onRemoval({ chat: row.id, binned: Boolean(row.binned_until), head: records.get(row.id) }, who);
+      hidden.push({ n: ++seq, row, records: of(row.id) });
       for (const { id } of of(row.id)) records.delete(id);
       rows.set(row.id, { id: row.id, seq: ++seq, deleted: true, key_version: 1 });
       return [200, {}];
     }
     if (part === "bin") {
+      const before = row.seq;
       if (Boolean(row.binned_until) !== (method === "PUT")) rows.set(row.id, { ...row, seq: ++seq, binned_until: method === "PUT" ? "2027-01-30T00:00:00Z" : undefined });
-      return [200, rows.get(row.id)!];
+      onChange(row.id, who);
+      return [200, { ...rows.get(row.id)!, before }];
     }
     if (part === "blobs" && method === "GET") return blobs.has(record!) ? [200, blobs.get(record!)!] : refusal(404, "notFound");
-    if (part === "blobs" && method === "DELETE") return blobs.delete(record!) ? [200, {}] : refusal(404, "notFound");
+    if (part === "blobs" && method === "DELETE") {
+      if (blobs.has(record!)) erased.set(record!, blobs.get(record!)!);
+      blobs.delete(record!);
+      touch(row.id);
+      onChange(row.id, who);
+      return [200, {}];
+    }
     if (row.binned_until && !records.has(record!)) return refusal(409, "binned");
     if (full) return refusal(413, "storageFull");
     if (part === "blobs") {
       if (blobs.has(record!)) return refusal(409, "conflict");
       blobs.set(record!, body);
+      touch(row.id);
+      onChange(row.id, who);
       return [200, {}];
     }
     if (part === "records") {
       const { revision, ciphertext } = sent() as { revision: number; ciphertext: string };
       const current = records.get(record!);
       if (current?.deleted || revision !== (current?.revision ?? 0) + 1) return refusal(409, "conflict", { current });
+      // A run's own saves only grow. Here whoever gives no name writes for a run.
+      if (who) hide(current);
       say({ id: record!, chat_id: row.id, revision, ciphertext });
-      onChange(row.id);
-      return [200, {}];
+      const step = touch(row.id);
+      onChange(row.id, who);
+      return [200, step];
     }
     // What is left: messages are erased.
     const { state, messages, blobs: images = [], compactions = [] } = sent() as { state: number; messages: { id: string; revision: number; ciphertext: string }[]; blobs?: string[]; compactions?: string[] };
@@ -124,19 +166,22 @@ export function modelService(page = Infinity, { onRemoval = (_removal: Removal) 
     const now = await inventory(row);
     if (now.state !== state) return refusal(409, "conflict", { chat: now });
     for (const { id, revision } of messages) if (records.get(id)?.revision !== revision - 1) return refusal(409, "conflict", { current: records.get(id) });
-    onRemoval({ chat: row.id, binned: false, messages: messages.map(({ id }) => records.get(id)!) });
-    for (const message of messages) say({ ...message, chat_id: row.id });
+    onRemoval({ chat: row.id, binned: false, messages: messages.map(({ id }) => records.get(id)!) }, who);
+    for (const message of messages) {
+      hide(records.get(message.id));
+      say({ ...message, chat_id: row.id });
+    }
     for (const id of compactions) say({ id, chat_id: row.id, deleted: true });
-    for (const id of images) blobs.delete(id);
-    rows.set(row.id, { ...row, seq: ++seq });
-    onChange(row.id);
+    for (const id of images) if (blobs.has(id)) { erased.set(id, blobs.get(id)!); blobs.delete(id); }
+    touch(row.id);
+    onChange(row.id, who);
     return [200, {}];
   };
 
   /** One after another, as each is one transaction. */
   let last: Promise<unknown> = Promise.resolve();
-  const act = (method: string, path: string, body: Uint8Array = new Uint8Array()): Promise<Answer> => {
-    const answer = last.then(() => done(method, path, body));
+  const act = (method: string, path: string, body: Uint8Array = new Uint8Array(), who?: string): Promise<Answer> => {
+    const answer = last.then(() => done(method, path, body, who));
     last = answer.catch(() => {});
     return answer;
   };
@@ -146,19 +191,25 @@ export function modelService(page = Infinity, { onRemoval = (_removal: Removal) 
     /** One more change number, for what a test puts there itself. */
     next: () => ++seq,
     fill: (value: boolean) => { full = value; },
+    /** What can be brought back. */
+    hidden: () => hidden,
+    /** So much of it, the oldest, had to go early. */
+    evict(count: number) { if (count && hidden.length) { hidden = hidden.slice(count); evicted = true; } },
     /** The account key was replaced, and the key of each chat is wrapped with the next. */
     rotate(version: number, wraps: Record<string, string>) {
       keyVersion = version;
       for (const [chat, wrapped_key] of Object.entries(wraps)) rows.set(chat, { ...rows.get(chat)!, wrapped_key, key_version: version, seq: ++seq });
+      hidden = hidden.map((one) => one.row && wraps[one.row.id] ? { ...one, row: { ...one.row, wrapped_key: wraps[one.row.id], key_version: version } } : one);
     },
     /** The state of now, to go back to. */
     backup() {
-      const then = { rows: new Map(rows), records: new Map(records), blobs: new Map(blobs), seq };
+      const then = { rows: new Map(rows), records: new Map(records), blobs: new Map(blobs), hidden: [...hidden], seq };
       return () => {
         for (const [now, before] of [[rows, then.rows], [records, then.records], [blobs, then.blobs]] as [Map<string, unknown>, Map<string, unknown>][]) {
           now.clear();
           for (const [key, value] of before) now.set(key, value);
         }
+        ({ hidden } = then);
         // As services/chat/deploy/after-restore.sql does: no number comes twice.
         restored = { seq: then.seq, next: seq = seq + 1000 };
       };

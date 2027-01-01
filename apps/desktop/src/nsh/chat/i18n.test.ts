@@ -24,9 +24,9 @@ test("counts and sentences follow the language", () => {
   setLocale("en");
   expect(texts()).toEqual([
     "1 saved entry cannot be read here. It is kept as it is.", "2,048 saved entries cannot be read here. They are kept as they are.", "Searched for “tides” · 2,048 sources",
-    "Every chat in the bin is deleted for good. It is deleted at once. This cannot be undone.",
+    "Every chat in the bin is deleted. It was never saved, and is taken out of this chat. This cannot be undone.",
   ]);
   setLocale("zh-CN");
-  expect(texts()[3]).toEqual("回收站中的所有聊天都将被永久删除。它会立即删除，且无法撤销。");
+  expect(texts()[3]).toEqual("回收站中的所有聊天都将被删除。这条消息从未保存，将从此聊天中移除。此操作无法撤销。");
   setLocale(null);
 });

@@ -8,6 +8,10 @@ import { ChatError, type Features, type Turn } from "./engine/types";
 import { chatModels } from "./engine/wire";
 import { createChatStore } from "./store";
 import type { ErasedNews } from "./unsent";
+import { offered } from "./engine/trial";
+
+// Each of them still works for when it is offered again.
+for (const way of Object.keys(offered) as (keyof typeof offered)[]) offered[way] = true;
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 const models = chatModels({ data: [{ id: "m", reasoning: { mandatory: false, supported_efforts: ["high", "none"], default_effort: "high" } }] });

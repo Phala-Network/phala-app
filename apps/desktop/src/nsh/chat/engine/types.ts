@@ -322,6 +322,8 @@ export interface Conversation {
   temporary?: boolean;
   /** It is in the bin, and deleted for good at this time. */
   binnedUntil?: number;
+  /** Which state of the chat this is, as the service counts: what a deletion names. Absent until the service told of the chat. */
+  state?: number;
   /** The service deletes the chat for good at this time, as the user's setting asks. */
   deleteAt?: number;
   /** A reply ended here while another conversation was open. */

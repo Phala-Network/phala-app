@@ -366,6 +366,7 @@ test("a tab opens by itself with the key that another tab made, and asks for no 
 
 const CHANGES = "/v1/changes?after=0&summaries=true";
 const NO_CHANGES = { cursor: 0, more: false, chats: [], records: [] };
+const NONE_REMOVED = { chats: [], records: [], more: false, evicted: false };
 
 test("when a new code was made is told once the service gives it, and nothing waits for it", async () => {
   const { store, next, list, until, end } = await byHand();
@@ -379,6 +380,7 @@ test("when a new code was made is told once the service gives it, and nothing wa
   store.replaceCode();
   const saved = store.codeSaved();
   (await next(CHANGES))(200, NO_CHANGES);
+  (await next("/v1/removed"))(200, NONE_REMOVED);
   (await next("/v1/keys/2"))(200, {});
   await saved;
   expect([store.busy(), store.wayBack(), madeAt()]).toEqual([false, "code", undefined]);
@@ -399,6 +401,7 @@ test("the first settings, which the service does not have yet, are still there a
   store.replaceCode();
   const saved = store.codeSaved();
   (await next(CHANGES))(200, NO_CHANGES);
+  (await next("/v1/removed"))(200, NONE_REMOVED);
   (await next("/v1/keys/2"))(200, {});
   await saved;
   expect(key().version).toBe(2);
@@ -417,6 +420,7 @@ test("a note that does not open keeps nobody out of the chats when a new code is
   store.replaceCode();
   const saved = store.codeSaved();
   (await next(CHANGES))(200, NO_CHANGES);
+  (await next("/v1/removed"))(200, NONE_REMOVED);
   (await next("/v1/keys/2"))(200, {});
   await saved;
   expect([key().version, store.state().state, await copy.getItem(`noted/${FIRST}`)]).toEqual([2, "open", "damaged AAAA"]);
@@ -431,10 +435,12 @@ test("a new code whose answer was lost is asked for after another try, as one th
   store.replaceCode();
   void store.codeSaved();
   (await next(CHANGES))(200, NO_CHANGES);
+  (await next("/v1/removed"))(200, NONE_REMOVED);
   (await next("/v1/keys/2"))(500, { error: { kind: "internal", message: "Lost." } });
   await until(() => store.error() === "failed");
   void store.codeSaved();
   (await next(CHANGES))(200, NO_CHANGES);
+  (await next("/v1/removed"))(200, NONE_REMOVED);
   (await next("/v1/keys/2"))(403, LOCKED);
   (await next("/v1/vaults"))(200, REPLACED);
   (await next("/v1/vault"))(403, LOCKED);

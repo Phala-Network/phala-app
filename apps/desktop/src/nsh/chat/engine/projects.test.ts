@@ -6,6 +6,10 @@ import { encode } from "./stored";
 import { activePath } from "./tree";
 import type { Turn } from "./types";
 import { contextOf } from "./wire";
+import { offered } from "./trial";
+
+// Each of them still works for when it is offered again.
+for (const way of Object.keys(offered) as (keyof typeof offered)[]) offered[way] = true;
 
 const file = (id: string, text?: string): ProjectDraft["files"][number] => ({ id, name: `${id}.txt`, mediaType: "text/plain", size: 9, textSize: 9, text });
 

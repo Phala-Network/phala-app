@@ -650,7 +650,7 @@ test("the parts of the settings are beside the open one, and on a phone a list t
   await expect(settings.getByRole("button", { name: "Account", exact: true })).toBeFocused();
   await settings.getByRole("button", { name: "Data", exact: true }).press("Enter");
   await expect(settings.getByRole("button", { name: "Back to Settings" })).toBeFocused();
-  await expect(settings.getByText("Delete all chats")).toBeAttached();
+  await expect(settings.getByText("Export all chats")).toBeAttached();
   // The part stands in the head in place of "Settings".
   await expect(settings.getByRole("heading").first()).toHaveText("Data");
   await expect(settings.getByText("Settings", { exact: true })).toHaveCount(0);

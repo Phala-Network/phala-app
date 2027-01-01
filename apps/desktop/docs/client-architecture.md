@@ -161,13 +161,21 @@ What the service does, stores and sees, and which claims hold, is in its
   (`service/chats.ts`), online or not. Nothing remembers that a copy was whole once. A chat
   that is not whole is read again, and if that does not help it shows what is there, says
   so (`Conversation.behind`), takes no new message and is marked in an export.
-- **Nothing goes that the person was not shown.** A question about a deletion fixes what it is
-  about when it is put (`engine.asked`, `askedMessage`). The chat is deleted only if it is
-  still that, also when the deletion waited for a connection. Otherwise it is back in the
-  list and the app says so. Deleting messages never deletes a chat: one with nothing left goes into the
-  bin. What this version cannot tell what it is, it leaves alone. Whoever changes any of
-  this runs more seeds of `service/no-loss.test.ts` than the tests do by themselves: it lets three devices do what
-  people do while everything goes wrong that can.
+- **Nothing goes that the person was not shown.** Every change in a chat raises its number at the
+  service (`Conversation.state`). It changes here only once all that came with it is on the screen. A
+  question about a deletion takes it when it is put (`engine.asked`, `askedMessage`), and the
+  deletion names it, also when it waited for a connection, and never a later one but for
+  what this device wrote itself. If the chat is in another state by then, it is back in the
+  list and the app says so. Deleting messages never deletes a chat: one with nothing left
+  goes into the bin.
+- **A mistake can be repaired.** What is deleted, erased or replaced stays at the service for 7
+  days (SPEC, section 4), and Settings > Data > "Recently deleted" brings it back (`RemovedSheet.tsx`).
+  Texts say "deleted", how long it can be brought back, and how long backups have it, and
+  never that something is gone at once.
+- **Few ways to delete.** `engine/trial.ts` has those that are not offered yet: by date, all chats,
+  the whole bin, a message with all that follow. Each comes back after a review of its own.
+  Whoever changes any of this runs more seeds of `service/no-loss.test.ts` than the tests do by
+  themselves: it lets three devices do what people do while everything goes wrong that can.
 - **Queue** (`unsent.ts`). A message written during a reply goes once that reply is whole,
   or once it was stopped before the message was written. Otherwise it waits for the user. One sent while the connection is being proven goes
   by itself after the proof. That permission belongs to the one message, is never

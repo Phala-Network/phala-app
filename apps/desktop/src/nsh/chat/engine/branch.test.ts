@@ -5,6 +5,10 @@ import { memoryStorage, memoryValues } from "./storage";
 import { recordsOf } from "./stored";
 import { activePath, attachmentsOf, textOf } from "./tree";
 import type { Conversation } from "./types";
+import { offered } from "./trial";
+
+// Each of them still works for when it is offered again.
+for (const way of Object.keys(offered) as (keyof typeof offered)[]) offered[way] = true;
 
 const transport = idleService();
 const PICTURE = "data:image/png;base64,AA==";

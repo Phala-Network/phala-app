@@ -6,6 +6,10 @@ import { decode, encode, encodeMessage, recordsOf } from "./stored";
 import { activePath, textOf, versionsOf } from "./tree";
 import { ChatError, type Conversation, type Message, type MessagePart } from "./types";
 import { contextOf } from "./wire";
+import { offered } from "./trial";
+
+// Each of them still works for when it is offered again.
+for (const way of Object.keys(offered) as (keyof typeof offered)[]) offered[way] = true;
 
 const transport = idleService();
 const user = (id: string, parentId: string | null, createdAt: number, ...parts: MessagePart[]): Message =>

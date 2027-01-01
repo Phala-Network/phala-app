@@ -5,6 +5,10 @@ import { type ChatStorage, memoryValues, plainStorage } from "./storage";
 import { recordsOf } from "./stored";
 import { activePath, textOf } from "./tree";
 import type { Conversation } from "./types";
+import { offered } from "./trial";
+
+// Each of them still works for when it is offered again.
+for (const way of Object.keys(offered) as (keyof typeof offered)[]) offered[way] = true;
 
 const chat: Conversation = {
   id: "chat", title: "First", createdAt: 1, updatedAt: 1, chosen: {},

@@ -6,6 +6,10 @@ import { type ChatStorage, type HeadChange, memoryStorage, memoryValues } from "
 import { decodeMessage, encode, recordsOf } from "./stored";
 import { textOf } from "./tree";
 import { ChatError, type Conversation, type Message, type MessagePart } from "./types";
+import { offered } from "./trial";
+
+// Each of them still works for when it is offered again.
+for (const way of Object.keys(offered) as (keyof typeof offered)[]) offered[way] = true;
 
 const user = (id: string, parentId: string | null, ...parts: MessagePart[]): Message => ({ role: "user", id, parentId, createdAt: Number(id.slice(1)), parts: [...parts, { type: "text", text: `Text ${id}` }] });
 const chat = (id: string, messages: Message[]): Conversation => ({ id, title: id.toUpperCase(), createdAt: 1, updatedAt: 1, chosen: {}, messages });
@@ -149,5 +153,29 @@ test("a chat is neither shared nor copied from text that is behind what is store
   up = true;
   await engine.refresh("a");
   expect(now("a").messages.map((message) => message.erased ?? false)).toEqual([false, true, false]);
+  engine.dispose();
+});
+
+test("the number of a chat changes on the screen only with all that it stands for, so a question is never about something that did not show", async () => {
+  const storage = memoryStorage();
+  let state = 1;
+  let wait: Promise<void> | undefined;
+  const { engine, now, tell } = await open({
+    ...storage, heads: async () => (await storage.heads()).map((head) => ({ ...head, state })),
+    records: async (...asked) => { await wait; return storage.records(...asked); },
+  }, [chat("a", [user("m1", null)])]);
+  engine.select("a");
+  await engine.readAll();
+  expect([engine.askedMessage("m1").state, now("a").messages.length]).toEqual([1, 1]);
+  // Another device writes on, and only the list tells of it so far.
+  await storage.write(recordsOf(chat("a", [user("m2", "m1")]))[0]!);
+  let go = () => {};
+  wait = new Promise((resolve) => { go = resolve; });
+  state = 2;
+  await tell("a");
+  expect([engine.askedMessage("m1").state, now("a").messages.length]).toEqual([1, 1]);
+  go();
+  await pause();
+  expect([engine.askedMessage("m1").state, now("a").messages.length]).toEqual([2, 2]);
   engine.dispose();
 });

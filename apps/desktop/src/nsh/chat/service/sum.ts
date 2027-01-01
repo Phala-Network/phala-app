@@ -2,9 +2,9 @@
 // services/chat/openapi.yaml.
 import { type Bytes, toHex, utf8 } from "./bytes";
 
-/** Of a chat each record with content by its id and revision, of the list each chat with the revision of the record that describes it, or 0. */
-export const sumOf = (entries: Iterable<readonly [id: string, revision: number]>): string =>
-  toHex(sha256(utf8([...entries].map(([id, revision]) => `${id} ${revision}\n`).sort().join(""))));
+/** Of a chat each record with content by its id and revision, of the list each chat by its number and the revision of the record that describes it. */
+export const sumOf = (entries: Iterable<readonly [id: string, state: number | string]>): string =>
+  toHex(sha256(utf8([...entries].map(([id, state]) => `${id} ${state}\n`).sort().join(""))));
 
 const primes = (count: number) => {
   const found: number[] = [];

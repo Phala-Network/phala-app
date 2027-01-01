@@ -10,6 +10,10 @@ import { decode, recordsOf } from "./stored";
 import { activePath, reveal, textOf, versionsOf } from "./tree";
 import { chatModels, contextOf } from "./wire";
 import { ChatError, type AssistantMessage, type ChannelProof, type ChatTransport, type Conversation } from "./types";
+import { offered } from "./trial";
+
+// Each of them still works for when it is offered again.
+for (const way of Object.keys(offered) as (keyof typeof offered)[]) offered[way] = true;
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 

@@ -8,6 +8,7 @@ import { deleteDate, overdue } from "./engine/auto-delete";
 import type { Asked } from "./engine/engine";
 import { fileName, toJson, toMarkdown } from "./engine/history";
 import { BIN } from "./engine/storage";
+import { offered } from "./engine/trial";
 import { attachmentsOf, filesGivenIn, withFollowing } from "./engine/tree";
 import { ChatError, type Conversation, type Message } from "./engine/types";
 import { countText, sentences, t } from "./i18n";
@@ -18,7 +19,7 @@ import type { ChatStore } from "./store";
 const dayFormat = inLanguage((language) => new Intl.DateTimeFormat(language, { month: "long", day: "numeric" }));
 export const dayOf = (time: number) => dayFormat().format(time);
 
-/** The day a chat in the bin is deleted for good. Automatic deletion may come first. */
+/** The day a chat in the bin is deleted. Automatic deletion may come first. */
 export const binDate = ({ binnedUntil, deleteAt }: Conversation) => dayOf(Math.min(binnedUntil ?? Infinity, deleteAt ?? Infinity));
 
 export async function restore(store: ChatStore, id: string) {
@@ -89,7 +90,7 @@ export function archiveConversations(store: ChatStore, chats: readonly Conversat
   });
 }
 
-/** Said before chats, or only these messages of one, are deleted for good, if the computer may have files that were attached there. */
+/** Said before chats, or only these messages of one, are deleted, if the computer may have files that were attached there. */
 export const computerKeeps = (store: ChatStore, chats: readonly Conversation[], messages?: readonly Message[]) =>
   Boolean(store.features().computer && store.computer()) && chats.some((chat) => chat.body
     || (chat.computer || chat.messages.some(({ parts }) => parts.some(({ type }) => type === "tool"))) && (messages ?? chat.messages).some((message) => attachmentsOf(message).length))
@@ -115,11 +116,11 @@ export async function deleteMessage(store: ChatStore, { id: messageId }: Message
   const { id: chat, messages, temporary } = conversation;
   const leaving = withFollowing(messages, message.id).filter(({ erased }) => !erased);
   const { length: count } = leaving;
-  const following = count > 1;
+  const following = offered.deleteFollowing && count > 1;
   const only = messages.every(({ id, erased }) => erased || id === message.id);
   const about = temporary ? t("erase.temporary") : sentences(again && t("erase.changed"), t("erase.about"), store.links.warning([chat]), computerKeeps(store, [conversation], leaving));
   const answer = await choose({
-    title: t("erase.title"), description: sentences(about, only ? t("erase.chat") : following && t("erase.mention")), note: temporary ? undefined : t("delete.how"), cancel: t("common.cancel"),
+    title: t("erase.title"), description: sentences(about, only ? t("erase.chat") : count > 1 && t("erase.mention")), note: temporary ? undefined : t("delete.how"), cancel: t("common.cancel"),
     answers: [
       { id: "one", label: following ? t("erase.one") : t("common.delete"), destructive: true },
       ...following ? [{ id: "following" as const, label: t("erase.following", { count }), destructive: true }] : [],
@@ -183,7 +184,10 @@ export async function binAll(store: ChatStore) {
   const ends = await store.links.ending() ?? store.links.maybe();
   const answer = await choose({
     title: t("delete.allTitle"), description: sentences(t("delete.all", { date: dayOf(Date.now() + BIN) }), ends, computerKeeps(store, [...store.conversations(), ...store.bin()])), note: t("delete.how"), cancel: t("common.cancel"),
-    answers: [{ id: "bin", label: t("bin.move") }, { id: "now", label: t("delete.allNow"), destructive: true }],
+    answers: [
+      ...offered.binAll ? [{ id: "bin" as const, label: t("bin.move") }] : [],
+      ...offered.deleteAll ? [{ id: "now" as const, label: t("delete.allNow"), destructive: true }] : [],
+    ],
   });
   if (answer) await toAll(store, answer === "bin" ? "binAll" : "removeAll", asked, binAll);
 }
@@ -230,7 +234,7 @@ const named = (names: readonly string[]) =>
 
 /** Everything as one file, and in words what is not in it. Nothing when no chat could be read. */
 export async function prepareExport(store: ChatStore): Promise<{ gaps: string[]; content: string; at: number } | undefined> {
-  const { chats, partial, unread, unknown, heard } = await store.engine.readWhole();
+  const { chats, partial, unread, waiting, unknown, heard } = await store.engine.readWhole();
   const { projects, missing } = await store.engine.wholeProjects();
   if (!chats.length) return undefined;
   const { settingsUnreadable } = store.history();
@@ -239,6 +243,7 @@ export async function prepareExport(store: ChatStore): Promise<{ gaps: string[];
     !heard && t("export.unheard"),
     partial.size && t("export.partial", { chats: named(chats.filter(({ id }) => partial.has(id)).map(({ title }) => title)) }),
     unread.length && t("export.chatsMissing", { chats: named(unread.map(({ title }) => title)) }),
+    waiting && countText("export.waiting", waiting),
     unknown && countText("list.unreadable", unknown),
     missing.length && t("export.filesMissing", { files: named(missing) }),
     given.length && t("export.givenMissing", { files: named(given.map(({ name }) => name)) }),

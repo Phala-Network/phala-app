@@ -20,41 +20,49 @@ export interface ChatHead extends ChatRecord {
   binnedUntil?: number;
   /** The chat is deleted for good at this time, in the bin or not. */
   deleteAt?: number;
+  /** Which state of the whole chat this is: it changes with anything in the chat. A deletion names the one that the person saw. */
+  state?: number;
+  /** Counts up when everything was read anew: the database may have gone back to an older state, and what was known of revisions before says nothing any more. */
+  epoch?: number;
+  /** It was deleted on this device, and the service has not confirmed it. Nobody is shown it, and what is kept for it here stays. */
+  waits?: true;
 }
 
 /** A chat, the settings or a project as stored now. Without a head it is gone. */
 export interface HeadChange {
   chat: string;
   head?: ChatHead;
-  /** It was deleted on this device, and the service has not confirmed it: what is kept for it here stays. */
-  waits?: true;
   /** It was deleted on this device, and is back: it had changed since the user was asked. */
   back?: true;
-  /** Everything here was read anew: the database may have gone back to an older state, and a revision that was known says nothing any more. */
-  replaced?: true;
+  /** Nothing describes it any more. That is no word that it was deleted. */
+  lost?: true;
 }
 
 export interface DeleteDate {
   chat: string;
   /** `null` for never. */
   deleteAt: number | null;
-  /** The revision of the head that the date was worked out from: a chat that has another by now keeps its date. */
-  revision?: number;
+  /** `ChatHead.state` of the chat that the date was worked out from: one that has another by now keeps its date. */
+  state?: number;
 }
 
-/**
- * A chat as it was when a person was asked whether it is to go. Only a chat that is still so is deleted:
- * what came since they did not mean.
- */
+/** A chat that is to go, as the person saw it. Only one that still is so is deleted: what came since they did not mean. */
 export interface Shown {
   chat: string;
-  /** A fingerprint of the record that describes it, and its revision. Without one there was none. */
-  head?: string;
-  revision?: number;
-  /** Whether it was in the bin. Absent when it was on its way there, or back. */
-  binned?: boolean;
+  /** `ChatHead.state`. Absent for one that was made here and of which the list did not tell yet: then nobody else may have written in it. */
+  state?: number;
   /** Whatever it holds by then: nothing of it was shown. */
   any?: true;
+}
+
+/** What was deleted, erased or replaced in the last days and can be brought back. */
+export interface Removed {
+  /** `head`: the record that describes it, empty if that does not open. Without one it never was in a list. */
+  chats: readonly { chat: string; at: number; head?: string }[];
+  /** Earlier revisions of messages, the last one first. */
+  messages: readonly (ChatRecord & { at: number })[];
+  /** Some of it had to go early, for want of room. */
+  evicted: boolean;
 }
 
 /** The list. `partial`: this is not all of it, or nobody knows. */
@@ -69,8 +77,8 @@ export interface ReadRecords extends Array<ChatRecord> {
 }
 
 interface Erased {
-  /** `ChatStorage.state` from before the chat was read. */
-  state: number;
+  /** `ChatHead.state` of the chat as the person saw it. */
+  state?: number;
   messages: readonly ChatRecord[];
   images: readonly string[];
   /** Every compaction that covers one of the messages, as it still holds what they said. */
@@ -122,8 +130,6 @@ export interface ChatStorage {
    * Asked before `records`, it says that whatever was deleted up to there is not among them.
    */
   readTo(chat: string): Promise<number>;
-  /** What `erase` names. Asked before `records`, so that nothing is erased of a chat that changed since. */
-  state(chat: string): Promise<number>;
   /** One record as it is now. */
   record(chat: string, id: string): Promise<ChatRecord | undefined>;
   /**
@@ -150,9 +156,9 @@ export interface ChatStorage {
   readFile?(chat: string, id: string): Promise<Bytes | undefined>;
   writeFile?(chat: string, id: string, data: Bytes): Promise<void>;
   /**
-   * Deletes messages for good, all in one step: writes these shells over them, and
+   * Deletes messages, all in one step: writes these shells over them, and
    * removes the images and the summaries named. Throws `RevisionConflict`, or
-   * `ChatError` with `conflict`, when anything in the chat changed meanwhile: read it again then.
+   * `ChatError` with `conflict`, when the chat is no more in the state that was shown.
    */
   erase(chat: string, erased: Erased): Promise<void>;
   /**
@@ -172,13 +178,15 @@ export interface ChatStorage {
    * chat that is gone is missing, and so is one that changed meanwhile.
    */
   setDeleteDates(dates: readonly DeleteDate[]): Promise<readonly DeleteDate[]>;
-  /** These chats as this device has them, for a question whether they are to go. Those it does not have are missing. */
-  shown(chats: readonly string[]): Promise<Shown[]>;
   /**
-   * Deletes a chat with all its records and images, for good, if it is still as it was shown. Otherwise
-   * it stays: `ChatError` with `conflict`, or from storage that others write too `HeadChange.back`.
+   * Deletes a chat with all its records and images, if it is still as it was shown. Otherwise it is back:
+   * `HeadChange.back`.
    */
   remove(shown: Shown, after?: Promise<unknown>, kind?: string): Promise<void>;
+  /** What can be brought back. Rejects when the service cannot be asked. */
+  removed?(): Promise<Removed>;
+  /** Brings back a deleted chat, or these images of one that is there. */
+  bringBack?(chat: string, images?: readonly string[]): Promise<void>;
   /** How something of this `kind` waits that was removed here and that the service has not confirmed. `tried`: once it was asked. Storage that does it at once does not have it. */
   removing?(kind: string, tried?: boolean): Promise<RemovalWaits | undefined>;
 }
@@ -354,10 +362,6 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
     const space = value.indexOf(" ");
     return { chat, id, revision: Number(value.slice(0, space)), data: value.slice(space + 1) };
   };
-  const shown = async (chat: string): Promise<Shown | undefined> => {
-    const head = await read(chat, chat);
-    return head && { chat, head: head.data, revision: head.revision, binned: Boolean(await binnedUntil(chat)) };
-  };
   /** Chat and record id of every record. */
   const list = async () => (await values.keys())
     .filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length).split("/"))
@@ -377,7 +381,6 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
     records: async (chats) => readAll((await list()).filter(([owner]) => chats.includes(owner))),
     // Here nothing is ever behind.
     readTo: async () => 0,
-    state: async () => 0,
     record: read,
     write({ chat, id, revision, data }) {
       const written = last.then(async () => {
@@ -432,20 +435,16 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
     },
     async setDeleteDates(dates) {
       const set: DeleteDate[] = [];
-      for (const { chat, deleteAt, revision } of dates) {
-        const head = await read(chat, chat);
-        if (!head || (revision ?? head.revision) !== head.revision) continue;
+      for (const { chat, deleteAt } of dates) {
+        if (!await read(chat, chat)) continue;
         const at = deleteAt && Math.max(deleteAt, now() + LEAST);
         await (at ? values.setItem(deletion(chat), String(at)) : values.removeItem(deletion(chat)));
         set.push({ chat, deleteAt: at });
       }
       return set;
     },
-    shown: async (chats) => (await Promise.all(chats.map(shown))).filter((one) => one !== undefined),
-    async remove({ chat, head, binned, any }, after) {
+    async remove({ chat }, after) {
       await after;
-      const now = any ? undefined : await shown(chat);
-      if (now && (now.head !== head || (binned ?? now.binned) !== now.binned)) throw new ChatError("conflict", "The chat was changed.");
       await remove(chat);
     },
   };

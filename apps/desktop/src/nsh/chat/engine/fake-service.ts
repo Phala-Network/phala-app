@@ -3,7 +3,7 @@ import { applyEvent, beginRun } from "./reply";
 import { type ChatStorage, memoryStorage } from "./storage";
 import { decodeMessage, encodeMessage } from "./stored";
 import { textOf } from "./tree";
-import { type AssistantMessage, type ChannelProof, CHANNEL_CHECKS, ChatError, type ChatTransport, type ReplyEvent, type RunEvent, type Turn, type Usage } from "./types";
+import { type AssistantMessage, type ChannelProof, CHANNEL_CHECKS, ChatError, type ChatErrorKind, type ChatTransport, type ReplyEvent, type RunEvent, type Turn, type Usage } from "./types";
 
 export const proof: ChannelProof = { at: 0, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} };
 
@@ -19,6 +19,7 @@ export const idleService = (own: Partial<ChatTransport> = {}): ChatTransport => 
   follow: () => { throw new ChatError("network", "None."); },
   cancel: async () => {},
   check: async () => ({ state: "verified" }),
+  steer: async () => {},
   ...own,
 });
 
@@ -41,7 +42,7 @@ interface FakeServiceOptions {
   verify?: () => Promise<void>;
   chats?: ChatStorage;
   /** What a run writes. When it throws, the run does not start. */
-  answer?: (turn: Turn) => { text?: string; truncated?: boolean; usage?: Usage };
+  answer?: (turn: Turn) => { text?: string; truncated?: boolean; usage?: Usage } | undefined;
 }
 
 /**
@@ -92,10 +93,15 @@ export function fakeService({ verify, chats = memoryStorage(), answer }: FakeSer
         for (const event of added) events.push({ cursor: events.length + 1, at: 1000 + events.length, event });
         changed();
       },
-      end(state: "done" | "stopped" = "done", usage?: Usage) {
+      end(state: "done" | "stopped" | "interrupted" = "done", usage?: Usage) {
         if (over) return;
         over = true;
         events.push({ cursor: events.length + 1, at: 1000 + events.length, event: { type: "end", state, usage } });
+        stored = store().finally(changed);
+      },
+      fail(error: { kind: ChatErrorKind; message: string }) {
+        over = true;
+        events.push({ cursor: events.length + 1, at: 1000 + events.length, event: { type: "end", state: "failed", error } });
         stored = store().finally(changed);
       },
       /** Breaks the stream of whoever reads now; the run stays. */
@@ -141,6 +147,7 @@ export function fakeService({ verify, chats = memoryStorage(), answer }: FakeSer
       known(id)?.end("stopped");
       await known(id)?.stored;
     },
+    steer: async () => {},
     check: async ({ state }) => ({ state: state as "verified" | "failed" }),
   });
   /** The same chats, as a client may write them. */

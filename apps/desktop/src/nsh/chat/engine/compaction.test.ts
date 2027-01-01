@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { compactionBelow } from "./compaction";
+import { compactionBelow, nextToCover } from "./compaction";
 import { createChatEngine } from "./engine";
 import { fakeService } from "./fake-service";
 import { memoryStorage, memoryValues } from "./storage";
@@ -103,4 +103,14 @@ test("the summary stands before the question's own words, and alone when that qu
   expect(contextOf({ messages: [shellOf(question(3)), answer(3, 1), question(4)], summary: "S" })).toEqual([
     { role: "user", content: "Summary of the earlier conversation:\n\nS" }, { role: "assistant", content: "Answer 3" }, { role: "user", content: "Question 4" },
   ]);
+});
+
+test("pages that a model read count for that reply, and not for the chat, which goes on without them", () => {
+  const call = (runId: string, inputTokens: number) => ({ runId, model: "m", usage: { inputTokens, outputTokens: 50 } });
+  const chat = chatWith(200, 400, 500);
+  const read = (...responses: AssistantMessage["responses"]): Conversation => ({ ...chat, messages: chat.messages.map((message) => message.id === "a3" ? { ...message, responses } as AssistantMessage : message) });
+  expect(nextToCover(read(call("r", 450), call("r", 900), call("r", 950)), 1000, false)).toBe(undefined);
+  expect(nextToCover(read(call("r", 750), call("r", 950)), 1000, false)).toBe("a1");
+  // A reply that went on began its last run with all that it had said.
+  expect(nextToCover(read(call("earlier", 100), call("r", 800)), 1000, false)).toBe("a1");
 });

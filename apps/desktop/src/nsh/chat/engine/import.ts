@@ -179,7 +179,13 @@ const isPart = (part: Row): part is Row & MessagePart => {
   if (part.type === "text" || part.type === "reasoning") return typeof part.text === "string";
   if (part.type === "image") return typeof part.dataUrl === "string" && part.dataUrl.startsWith("data:image/") && typeof part.name === "string";
   if (part.type === "file") return typeof part.text === "string" && typeof part.name === "string";
-  if (part.type === "search") return typeof part.query === "string" && (part.error === undefined || SEARCH_ERRORS.has(part.error)) && (part.sources === undefined || Array.isArray(part.sources) && part.sources.every(isSource));
+  if (part.type === "search") return typeof part.query === "string" && (part.error === undefined || SEARCH_ERRORS.has(part.error)) && (part.sources === undefined || Array.isArray(part.sources) && part.sources.every(isSource))
+    && (part.results === undefined || Array.isArray(part.results) && part.results.every((result) => isRow(result) && isSource({ n: 0, ...result })));
+  if (part.type === "step") return typeof part.title === "string" && Number.isSafeInteger(part.index) && (part.notes === undefined || typeof part.notes === "string");
+  if (part.type === "outcome") return Number.isSafeInteger(part.done) && Number.isSafeInteger(part.of) && (part.reason === undefined || typeof part.reason === "string");
+  if (part.type === "steer") return typeof part.text === "string";
+  if (part.type === "page") return typeof part.address === "string" && (part.error === undefined || typeof part.error === "string") && (part.read === undefined || isSource(part.read) && typeof row(part.read).text === "string")
+    && (part.passages === undefined || Array.isArray(part.passages) && part.passages.every((passage) => isRow(passage) && typeof passage.text === "string" && Number.isSafeInteger(passage.start)));
   if (part.type === "tool") return typeof part.name === "string" && isRow(part.input) && (part.output === undefined || isRow(part.output) && (part.output.text === undefined || typeof part.output.text === "string") && isGiven(part.output.file));
   return typeof part.type === "string";
 };

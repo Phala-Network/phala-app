@@ -13,20 +13,24 @@ use zeroize::Zeroizing;
 use crate::crypto::{ChatKey, OVERHEAD, RecordPlace};
 use crate::error::{ErrorKind, Result};
 use crate::gateway::{Exchange, ReplyRequest};
+use crate::page::{Links, Passage, Plain};
 use crate::push;
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{EndState, Event, Found, ReplyError, SearchError};
 use crate::request::Limit;
+use crate::research::Research;
 use crate::search::{self, Page};
 use crate::store::{self, RunKind, RunState, Writer};
 use crate::title;
-use crate::tools::{Tool, Tools, Wish};
+use crate::tools::{Lookup, Tool, Tools, Wish};
 use crate::workspace::{COMPUTER_BYTES, Workspace};
 use crate::{App, now_ms};
 
 const RUN_TIME: Duration = Duration::from_secs(30 * 60);
 const TITLE_TIME: Duration = Duration::from_secs(60);
 const SAVE_TRIES: u32 = 6;
+/// Of a call whose text is not for the user.
+const QUIET_LENGTH: usize = 64 * 1024;
 
 /// Where a run's reply is stored.
 pub struct ReplyStore {
@@ -54,6 +58,12 @@ pub struct Job {
     pub title_prompt: Option<Zeroizing<String>>,
     /// What the model may do besides writing.
     pub tools: Option<Tools>,
+    /// What the user linked. Empty if none of it may be read.
+    pub links: Links,
+    /// The plan that the run works through, and what is known of it.
+    pub research: Option<Research>,
+    /// What a call says that is not for the user, while there is one.
+    pub quiet: Option<String>,
     /// Only with `Tool::Computer`.
     pub workspace: Option<Workspace>,
     /// Ends the run earlier than the service would.
@@ -187,8 +197,20 @@ impl Job {
         whole
     }
 
+    /// The same for text whose marks are taken out. A passage without room is left out.
+    fn write_plain(&self, Plain { text, passages }: Plain) -> bool {
+        let whole = self.write(text, |text| Event::Text { text });
+        for Passage { n, start, text } in passages {
+            let (text, whole) = self.active.log.borrow().fit(text);
+            if whole {
+                self.push(Event::Passage { n, start, text });
+            }
+        }
+        whole
+    }
+
     /// Whether the run is still this instance's. Asked before every model call.
-    async fn renew_lease(&self) -> Result<bool> {
+    pub async fn renew_lease(&self) -> Result<bool> {
         let (key, lease) = ((self.vault, self.id), self.app.timing.lease);
         let leases = &self.app.database.leases;
         let lost = store::renew_leases(leases, &[key], lease.as_secs_f64()).await?;
@@ -208,6 +230,9 @@ impl Job {
             Some(store) => store.key.cache_key(),
             None => Uuid::new_v4().to_string(),
         };
+        if let Some(research) = self.research.take() {
+            return self.research(research, &cache_key, deadline, held).await;
+        }
         for steps in 0.. {
             // The start or a step may have taken long, or the run was ended since.
             match self.renew_lease().await {
@@ -217,9 +242,9 @@ impl Job {
             }
             let has_room = |job: &Self| job.active.log.borrow().has_step_room();
             let gone = workspace.as_ref().is_some_and(|workspace| workspace.gone);
-            let has_step = |tools: &Tools| !gone && steps < tools.steps() && has_room(self);
+            let has_step = |tools: &Tools| !gone && tools.has_step(steps) && has_room(self);
             let tools = self.tools.filter(has_step);
-            let offer = tools.map_or_else(Vec::new, Tools::offer);
+            let offer = tools.map_or_else(Vec::new, |tools| tools.offer(&self.links));
             let body = self.request.body(&added, offer, &cache_key);
             if tools.is_none() {
                 // It is not sent again.
@@ -237,6 +262,7 @@ impl Job {
             if !has_room(self) {
                 return self.cut_off();
             }
+            // The first that it uses takes the other away.
             self.tools = Some(tool.into());
             let step = match (tool, &mut *workspace) {
                 (Tool::Computer { .. }, Some(workspace)) => {
@@ -250,7 +276,21 @@ impl Job {
                     }
                     self.work(workspace, wish, &exchange, deadline).await
                 }
-                _ => self.search(wish, &exchange, deadline).await,
+                (Tool::Web(web), _) => {
+                    let (lookup, left) = web.take(&wish.name);
+                    self.tools = Some(Tool::Web(left).into());
+                    match lookup {
+                        Lookup::Search => self.search(wish, &exchange, deadline).await,
+                        Lookup::Page => {
+                            let step = self.read_page(wish, &exchange, deadline, left).await;
+                            if self.links.was_idle() {
+                                self.tools = Some(Tool::Web(web).into());
+                            }
+                            step
+                        }
+                    }
+                }
+                (Tool::Computer { .. }, None) => return Outcome::Failed(ErrorKind::Service),
             };
             match step {
                 Ok(messages) => added.extend(messages),
@@ -269,7 +309,7 @@ impl Job {
     }
 
     /// One call of the model. Returns its wish, if it ended with one.
-    async fn call(
+    pub async fn call(
         &mut self,
         body: Zeroizing<Vec<u8>>,
         deadline: Instant,
@@ -343,6 +383,16 @@ impl Job {
                     said.add(tools, &call);
                 }
             }
+            if let Some(quiet) = &mut self.quiet {
+                // Far more than any use needs.
+                if let Some(text) = chunk.text
+                    && quiet.len() + text.len() <= QUIET_LENGTH
+                {
+                    *quiet += &text;
+                }
+                finished |= chunk.finished.is_some();
+                continue;
+            }
             let length =
                 [&chunk.reasoning, &chunk.text].map(|text| text.as_ref().map_or(0, String::len));
             let Some(rest) = left.checked_sub(length.iter().sum()) else {
@@ -352,15 +402,18 @@ impl Job {
             let fits = chunk
                 .reasoning
                 .is_none_or(|text| self.write(text, |text| Event::Reasoning { text }))
-                && chunk
-                    .text
-                    .is_none_or(|text| self.write(text, |text| Event::Text { text }));
+                && chunk.text.is_none_or(|text| {
+                    let plain = self.links.plain(text);
+                    self.write_plain(plain)
+                });
             // With nothing left, it does not wait for what the model does next.
             if !fits || (left == 0 && chunk.finished.is_none()) {
                 return Err(self.cut_off());
             }
             if let Some(finish) = chunk.finished {
                 finished = true;
+                let rest = self.links.rest();
+                self.write_plain(rest);
                 if !wishes {
                     self.push(Event::Finish {
                         truncated: finish.truncated,
@@ -422,6 +475,7 @@ impl Job {
                 Ok(pages) => Found::Sources(search::sources(first, pages)),
                 Err(error) => Found::Error(*error),
             },
+            results: Vec::new(),
         });
         Ok(search::messages(wish, &query, first, &found))
     }
@@ -476,7 +530,7 @@ impl Job {
     }
 
     /// Saves the reply so far. False when the run was ended elsewhere.
-    async fn save(&mut self) -> Result<bool> {
+    pub async fn save(&mut self) -> Result<bool> {
         let Some(store) = &mut self.store else {
             return Ok(true);
         };

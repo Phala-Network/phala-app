@@ -14,6 +14,7 @@ import { fileName, hasScripts, itemsOf, needsOthers, type PreviewItem, type Prev
 import type { FileItem } from "./file";
 import { FileActions, FileBody, type FileReaders } from "./FileView";
 import { canRun, Frame } from "./Frame";
+import { Reading } from "./Reading";
 import { shortName } from "./name";
 import { Notice, Source } from "./parts";
 
@@ -21,8 +22,8 @@ import { Notice, Source } from "./parts";
 const BESIDE = 1080;
 /** Up to this width it takes the whole screen. */
 const NARROW = 768;
-const LANGUAGE: Record<PreviewKind, string> = { page: "html", drawing: "xml", diagram: "", document: "markdown" };
-const ICON: Record<PreviewKind, IconSource> = { page: icons.globe, drawing: icons.image, diagram: icons.network, document: icons.fileText };
+const LANGUAGE: Record<PreviewKind, string> = { page: "html", drawing: "xml", diagram: "", document: "markdown", reading: "" };
+const ICON: Record<PreviewKind, IconSource> = { page: icons.globe, drawing: icons.image, diagram: icons.network, document: icons.fileText, reading: icons.link };
 
 const nameOf = (item: PreviewItem) => item.title ?? t(`preview.${item.kind}`);
 /** For a screen reader: the content chooses its title, so what the app calls it comes first. */
@@ -89,7 +90,7 @@ export function WithPreview(props: WithPreviewProps) {
     <If when={file()}>{(item) => <FileActions item={item()} saveFile={props.saveFile} />}</If>
   </>;
   const body = () => <>
-    <If when={made()}>{(item) => <Body messages={props.messages} saveFile={props.saveFile} onItem={props.onItem} item={item()} />}</If>
+    <If when={made()}>{(item) => <If when={item().kind === "reading"} else={<Body messages={props.messages} saveFile={props.saveFile} onItem={props.onItem} item={item()} />}><Reading item={item()} /></If>}</If>
     <Each of={file() ? [file()!] : []} key={({ messageId, id }) => `${messageId} ${id}`}>
       {(item) => (
         <FileBody item={item()} readers={props.readers} saveFile={props.saveFile}
@@ -144,7 +145,7 @@ function Actions(props: { item: PreviewItem; saveFile?: SaveFile }) {
     const { item } = props;
     try {
       await saveFile(savedName(fileName(item, t(`preview.${item.kind}`))), item.source);
-      if (item.kind !== "document" && hasScripts(item.source)) notify(t("preview.savedScripts"), "neutral");
+      if (item.kind !== "document" && item.kind !== "reading" && hasScripts(item.source)) notify(t("preview.savedScripts"), "neutral");
     } catch {
       notify(t("export.failed"), "danger");
     }

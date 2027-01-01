@@ -39,6 +39,7 @@ use crate::push;
 use crate::registry::{ActiveRun, Follower};
 use crate::reply::{EndState, RunEvent, Step};
 use crate::request::{ChatKeyIn, LIMIT_BYTES, LIMIT_SECONDS};
+use crate::research::{self, Steer};
 use crate::runs::{self, Started};
 use crate::search::PROVIDER;
 use crate::shares::{self, SHARE_LIMIT};
@@ -121,6 +122,7 @@ pub fn router(app: App) -> Router {
         )
         .route("/v1/runs/{run}/events", get(follow_run))
         .route("/v1/runs/{run}/cancel", post(cancel_run))
+        .route("/v1/runs/{run}/steer", post(steer_run))
         .route("/v1/gateway-reports/{digest}", get(gateway_report))
         .fallback(async || Error::from(ErrorKind::NotFound))
         .layer(DefaultBodyLimit::max(SMALL_REQUEST_LIMIT))
@@ -441,7 +443,14 @@ async fn features(State(app): State<App>, _member: Member) -> Json<Value> {
         features["limit"] = json!({ "maxSeconds": LIMIT_SECONDS, "maxBytes": LIMIT_BYTES });
     }
     if let Some(search) = &app.search {
-        features["search"] = json!({ "provider": PROVIDER, "perDay": search.per_day() });
+        features["search"] =
+            json!({ "provider": PROVIDER, "perDay": search.per_day(), "links": true });
+        if search.research_steps() > 0 {
+            features["research"] = json!({
+                "stepsPerDay": search.research_steps(),
+                "maxSteps": research::STEPS,
+            });
+        }
     }
     if app.computers.is_some() {
         features["workspace"] = json!({ "maxFileBytes": FILE_LIMIT, "maxFiles": RUN_FILES });
@@ -950,6 +959,16 @@ async fn cancel_run(
     Ok(Json(run))
 }
 
+async fn steer_run(
+    State(app): State<App>,
+    member: Member,
+    Params(id): Params<Uuid>,
+    Body(steer): Body<Steer>,
+) -> Result<StatusCode> {
+    runs::steer(&app, &member.owner, member.vault.id, id, steer).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FollowQuery {
@@ -1075,7 +1094,10 @@ mod tests {
             published: Some("2025-12-29T00:00:00Z".into()),
         };
         let found = Found::Sources((1..=count).map(source).collect());
-        Event::Sources { found }
+        Event::Sources {
+            found,
+            results: Vec::new(),
+        }
     }
 
     /// When a follower gets each piece, and how long it is. Each event comes after

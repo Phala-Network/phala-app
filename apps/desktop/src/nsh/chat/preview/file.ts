@@ -10,7 +10,10 @@ import type { Attachment, GivenFile } from "../engine/types";
 import { fits, isHeic, MAX_MEGAPIXELS, sidesOf, withoutMetadata } from "../image-metadata";
 import { fromBase64, toBase64, utf8 } from "../service/bytes";
 import { savedAs } from "./FileCards";
-import { type PreviewKind, tooLarge } from "./find";
+import { type PreviewKind as AnyKind, tooLarge } from "./find";
+
+/** The text of a page that a model read comes from a reply, and never from a file. */
+type PreviewKind = Exclude<AnyKind, "reading">;
 
 /** A file of a message, to be opened beside the chat. */
 export interface FileItem {

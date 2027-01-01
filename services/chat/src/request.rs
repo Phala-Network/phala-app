@@ -14,11 +14,13 @@ use crate::allowances::{Allowance, Rooms};
 use crate::compaction;
 use crate::error::{Error, ErrorKind, Result};
 use crate::gateway::{Reasoning, ReplyRequest};
+use crate::page::LINKS;
 use crate::registry::Registry;
 use crate::reply::ENTRY;
+use crate::research::{self, Plan};
 use crate::store::{RECORD_LIMIT, RUN_FILES, RunKind};
 use crate::title;
-use crate::tools::{Tool, Tools};
+use crate::tools::{Tool, Tools, Web};
 
 const MESSAGES: usize = 10_000;
 const MODEL_LENGTH: usize = 256;
@@ -64,6 +66,11 @@ struct RunStart<'a> {
     title: bool,
     #[serde(default)]
     search: bool,
+    /// The user lets the model read these pages, whose addresses they wrote.
+    #[serde(default)]
+    links: Vec<String>,
+    /// A plan that the user has seen: the run works through it and writes a report.
+    research: Option<Plan>,
     computer: Option<ComputerIn>,
     reasoning: Option<Reasoning>,
     #[serde(borrow)]
@@ -171,6 +178,8 @@ impl RunStart<'_> {
         };
         !self.title
             && !self.search
+            && self.links.is_empty()
+            && self.research.is_none()
             && self.computer.is_none()
             && self.reasoning.is_none()
             && self.parts.is_none()
@@ -182,6 +191,8 @@ impl RunStart<'_> {
         self.kind == RunKind::Reply
             && !self.title
             && !self.search
+            && self.links.is_empty()
+            && self.research.is_none()
             && self.computer.is_none()
             && self.parts.is_none()
             && self.store.is_none()
@@ -195,6 +206,8 @@ pub struct Prepared {
     pub request: ReplyRequest,
     pub title_prompt: Option<Zeroizing<String>>,
     pub tools: Option<Tools>,
+    pub links: Vec<String>,
+    pub research: Option<Plan>,
     pub computer: Option<ComputerIn>,
     /// The reply so far of a temporary chat.
     pub parts: Vec<Value>,
@@ -237,6 +250,16 @@ pub fn prepare(
     {
         return Err(ErrorKind::InvalidRequest.into());
     }
+    // It has its own searches, and its steps are saved in a chat.
+    let may_research =
+        !start.search && !start.title && start.computer.is_none() && start.store.is_some();
+    if let Some(plan) = &start.research
+        && !(may_research && plan.is_valid())
+    {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
+    let links = start.research.is_none() && !start.links.is_empty();
+    let web = Web::new(start.search, links);
     let computer = match (&start.computer, &start.store) {
         (None, _) => None,
         (Some(computer), Some(store)) if computer.chat_id != store.chat_id => {
@@ -252,10 +275,23 @@ pub fn prepare(
         // Never for a temporary chat.
         _ => return Err(ErrorKind::InvalidRequest.into()),
     };
-    let tools = Tools::new(start.search, computer);
+    let tools = Tools::new(web, computer);
     check_list(start.messages, MESSAGES)?;
     let messages: Vec<Message<'_>> = serde_json::from_str(start.messages.get()).map_err(invalid)?;
     if messages.is_empty() {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
+    // An address that the user did not write is never opened, whoever put it there: the
+    // model, a page or a fault of the client.
+    let written = |link: &String| {
+        let mut users = messages.iter().filter(|message| message.role == "user");
+        users.any(|message| {
+            message
+                .content
+                .is_some_and(|text| text.get().contains(link))
+        })
+    };
+    if start.links.len() > LINKS || !start.links.iter().all(written) {
         return Err(ErrorKind::InvalidRequest.into());
     }
     let title_prompt = start.title.then(|| {
@@ -278,6 +314,9 @@ pub fn prepare(
     if let Some(tools) = tools {
         room.grow(registry.room(allowance, tools.memory())?);
     }
+    if start.research.is_some() {
+        room.grow(registry.room(allowance, research::RESEARCH_BYTES)?);
+    }
     let added = compaction.then(compaction::message);
     Ok(Prepared {
         request: ReplyRequest::new(&start.model, start.messages, added, start.reasoning),
@@ -285,6 +324,8 @@ pub fn prepare(
         model: start.model,
         title_prompt,
         tools,
+        links: start.links,
+        research: start.research,
         computer: start.computer,
         parts,
         limit: start.limit,

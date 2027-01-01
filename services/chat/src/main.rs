@@ -74,6 +74,9 @@ enum Accepted {
 struct SearchSettings {
     /// How often a person may search in a day.
     per_day: i32,
+    /// How many steps of a deep research a person may have in a day. None without it.
+    #[serde(default)]
+    research_steps: i32,
 }
 
 #[derive(Deserialize)]
@@ -137,12 +140,16 @@ async fn serve() -> Result<(), Failure> {
         }
     };
     let search = match settings.search {
-        Some(SearchSettings { per_day }) => Some(SearchConfig {
+        Some(SearchSettings {
+            per_day,
+            research_steps,
+        }) => Some(SearchConfig {
             address: PROVIDER_ADDRESS.parse()?,
             key: std::env::var("SEARCH_KEY")
                 .map_err(|_| "SEARCH_KEY is not set")?
                 .into(),
             per_day,
+            research_steps,
         }),
         None => None,
     };

@@ -1,6 +1,8 @@
 import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked } from "nsh";
 import { createDictations, type Speech } from "./dictation";
 import { createChatEngine, type ChatEngine } from "./engine/engine";
+import { isRefused, type Link, linksIn, mayHoldSecret } from "./engine/links";
+import { LEAST_CONTEXT } from "./engine/research";
 import type { ChatStorage, KeyValues } from "./engine/storage";
 import { allowsComputer } from "./engine/state";
 import { activePath } from "./engine/tree";
@@ -79,6 +81,9 @@ export interface ChatHost {
   tabs?: ErasedNews;
 }
 
+/** How long a message with links waits for the settings when the app has just opened. */
+const LINKS_WAIT = 5_000;
+
 interface ChatStoreOptions {
   transport: ChatTransport;
   storage: ChatStorage;
@@ -116,6 +121,19 @@ export function createChatStore(options: ChatStoreOptions) {
     contextLength: (model) => untracked(() => models().find(({ id }) => id === model)?.contextLength),
     onChange: (state) => publish(state),
     searches: (model) => untracked(() => searches(model)),
+    readsLinks: (model) => untracked(() => readsLinks(model)),
+    researches: (model) => untracked(() => researches(model)),
+    linksToOpen: (text) => untracked(() => {
+      if (!state().settings.links || !features()?.search?.links) return [];
+      return linksIn(text).flatMap((found) => {
+        if (isRefused(found.link)) return [];
+        if (!isUnsure(found)) return found.link;
+        const decided = decidedLinks.get(found.link);
+        // It was said of this message. The next one with the address is asked about again.
+        decidedLinks.delete(found.link);
+        return decided || [];
+      });
+    }),
     computerFor: (model) => untracked(() => takesTools(model) ? features()?.workspace : undefined),
     originalOf,
     nameOf: (model) => untracked(() => models().find(({ id }) => id === model)?.name),
@@ -163,7 +181,9 @@ export function createChatStore(options: ChatStoreOptions) {
   /** How many times the models are being read now. */
   const listings = signal(0);
   /** Proves the channel, then reads the models over it. */
-  const connect = async (again = true) => {
+  const connect = (again = true) => connecting = connectNow(again);
+  let connecting = Promise.resolve();
+  const connectNow = async (again: boolean) => {
     await engine.verify(again);
     if (engine.state().channel.state !== "verified") return;
     listings.update((count) => count + 1);
@@ -234,9 +254,26 @@ export function createChatStore(options: ChatStoreOptions) {
   /** Whether this model can search the web, and the service does it. */
   const takesTools = (id: string) => Boolean(models().find((listed) => listed.id === id)?.takesTools);
   const searches = (id: string) => Boolean(features()?.search) && takesTools(id);
+  /** Whether it can do a research, which takes more room than other work. */
+  const researches = (id: string) => Boolean(features()?.research) && takesTools(id) && (models().find((listed) => listed.id === id)?.contextLength ?? 0) >= LEAST_CONTEXT;
+  /** Whether it can read the pages that the user links, and may. */
+  const readsLinks = (id: string) => Boolean(features()?.search?.links && state().settings.links) && takesTools(id);
+  /** Whether the user is to see the address before it leaves. */
+  const isUnsure = ({ link, longer }: Link) => Boolean(longer) || mayHoldSecret(link);
+  /** What the user said of addresses in the message that is about to go: the one to open, or none. Forgotten with the page: then such a one stays closed. */
+  const decidedLinks = new Map<string, string | false>();
+  /** Whether a message waited long enough for what is not known yet. */
+  let linksGivenUp = false;
+  /** The addresses of a text that the user is to be asked about before it goes. */
+  const linksToAsk = (text: string): Link[] => {
+    const { links } = state().settings;
+    // An answer that could not be kept would be asked for each time.
+    if (links === false || !features()?.search?.links || !takesTools(model()) || state().history.state !== "ready" || state().history.settingsUnreadable) return [];
+    return linksIn(text).filter((found) => !isRefused(found.link) && (links === undefined || (isUnsure(found) && !decidedLinks.has(found.link))));
+  };
   /** Whether the model of the open chat can use the user's computer there. */
   const mayCompute = computed(() => Boolean(features()?.workspace) && allowsComputer(state()));
-  const canCompute = () => mayCompute() && Boolean(state().computerReady) && !selected().temporary && takesTools(model());
+  const canCompute = () => mayCompute() && Boolean(state().computerReady) && !selected().temporary && !unsent.draft().research && takesTools(model());
   // Ahead of the first question, which does not wait for it.
   effect(() => { if (mayCompute()) untracked(() => void engine.makeComputer()); });
 
@@ -401,8 +438,15 @@ export function createChatStore(options: ChatStoreOptions) {
     },
     push,
     /** What the user may want to ask next. `ask` sends one of them, and the draft stays. */
-    next: { ...next, ask: (question: string) => next.usable() && !unsent.writing() && unsent.sendTo(selected().id, question, model(), selected().id) },
-    unsent, dictations, aloud, features: () => features() ?? {}, searches, canCompute, computer: () => state().computer, computerWaits: () => state().computerWaits, links,
+    next: { ...next, ask: (question: string) => next.usable() && !unsent.writing() && unsent.sendTo(selected().id, question, model(), selected().id, true) },
+    unsent, dictations, aloud, features: () => features() ?? {}, searches, linksToAsk, researches,
+    /** Whether the next message of the open chat asks for a research. */
+    researching: () => Boolean(unsent.draft().research),
+    setResearching: (on: boolean) => unsent.writeDraft(({ research: _, ...draft }) => on ? { ...draft, research: true } : draft),
+    /** For a message with links while it is not known yet what the service does or what the user said of links: resolves once it is, or after a while without. */
+    linksWait: (text: string) => ((!features() && proving()) || state().history.state === "loading") && !linksGivenUp && linksIn(text).length
+      ? Promise.race([Promise.all([connecting, loaded]), new Promise((resolve) => setTimeout(resolve, LINKS_WAIT))]).then(() => { linksGivenUp = true; }, () => { linksGivenUp = true; }) : undefined,
+    decideLink: ({ link }: Link, opens: string | false) => void decidedLinks.set(link, opens), canCompute, computer: () => state().computer, computerWaits: () => state().computerWaits, links,
     /** Sends the draft of a chat, or puts it in the queue while a reply is written there, the connection is being proven or the chat is being read. While its files are being read it waits for them. Returns which, or nothing when it cannot go now. */
     sendDraft, proving,
     /** Whether a message to the open chat goes, or waits to go by itself. */

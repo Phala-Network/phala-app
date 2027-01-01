@@ -1,10 +1,12 @@
 // Asks for replies: what a model reads, what is kept of it, and room for more.
 import { isUsable, nextToCover, shortened } from "./compaction";
 import { uuidv7 } from "./ids";
+import { offeredLinks } from "./links";
 import { cleanName } from "./names";
 import { askMemory, memoryText, ownWords, withAnswer } from "./memory";
 import type { Records } from "./records";
 import { beginRun } from "./reply";
+import { isPlan, plannedFor, withoutReport } from "./research";
 import type { Start } from "./runs";
 import { allowsComputer, type Chats } from "./state";
 import { mergeItems } from "./stored";
@@ -18,6 +20,8 @@ export interface AskingOptions {
   contextLength?: (model: string) => number | undefined;
   /** Whether this model can search the web now. Without it none can. */
   searches?: (model: string) => boolean;
+  /** Whether it can read the pages that the user linked, and may. */
+  readsLinks?: (model: string) => boolean;
   /** The user's computer, as far as the service lets this model use it. */
   computerFor?: (model: string) => Features["workspace"];
   /** A document as the user attached it, if it is still at hand. */
@@ -124,11 +128,12 @@ export function createAsking(options: AskingOptions) {
       for (const signal of signals) signal.removeEventListener("abort", abandon);
     }
   };
-  const instructionsFor = (conversation: Conversation) =>
-    [state().settings.instructions, projectOf(conversation)?.instructions, state().settings.remember && !conversation.temporary && memoryText(state().settings.memories ?? [])].filter(Boolean).join("\n\n") || undefined;
+  /** What is remembered of other chats stays out of a research, whose words leave as queries. */
+  const instructionsFor = (conversation: Conversation, alone = false) =>
+    [state().settings.instructions, projectOf(conversation)?.instructions, !alone && state().settings.remember && !conversation.temporary && memoryText(state().settings.memories ?? [])].filter(Boolean).join("\n\n") || undefined;
 
   /** `seen` is the list that was edited, when that took a while: what changed since stays changed. */
-  const setMemory = (change: Pick<ChatSettings, "remember" | "memories" | "computer">, seen?: readonly Memory[]) => {
+  const setMemory = (change: Pick<ChatSettings, "remember" | "memories" | "links" | "computer">, seen?: readonly Memory[]) => {
     // It could never be stored.
     if (state().history.settingsUnreadable) return;
     if (seen && change.memories) change = { ...change, memories: mergeItems(seen, change.memories, state().settings.memories ?? []) };
@@ -169,18 +174,24 @@ export function createAsking(options: AskingOptions) {
 
   /** Starts a run that writes a reply already in the conversation. */
   const run = (id: string, before: AssistantMessage, { resume, again }: { resume?: boolean; again?: Again } = {}) => {
+    const research = again ? undefined : plannedFor(find(id)!, before);
+    if (research && resume) before = withoutReport(before);
     const begun = beginRun(before, { id: uuidv7(now()), startedAt: now() });
     updateReply(id, before.id, () => ({ ...begun, verification: before.verification?.state === "failed" ? before.verification : { state: "verifying" } }));
     const conversation = find(id)!;
     const path = activePath(conversation);
     const { temporary } = conversation;
-    const { messages, compaction } = shortened(conversation, resume ? path : again?.messages ?? path.slice(0, -1));
+    const { messages, compaction } = shortened(conversation, resume && !research ? path : again?.messages ?? path.slice(0, -1));
+    const plan = (!again && !research && isPlan(conversation, before)) || undefined;
+    const alone = Boolean(plan || research);
     void follow(id, before.id, { before, turn: {
-      id: begun.run.id, model: before.model, resume, instructions: instructionsFor(conversation),
+      id: begun.run.id, model: before.model, resume, instructions: instructionsFor(conversation, alone),
       messages, summary: compaction && textOf(compaction), wish: again?.wish,
-      search: (conversation.search && options.searches?.(before.model)) || undefined,
+      search: (!alone && conversation.search && options.searches?.(before.model)) || undefined,
+      plan, research,
+      links: (!plan && options.readsLinks?.(before.model) && offeredLinks(messages)) || undefined,
       thinking: options.thinking?.(before.model, conversation) || undefined,
-      title: (conversation.messages.length === 2 && !conversation.renamed && !temporary) || undefined,
+      title: (!research && conversation.messages.length === 2 && !conversation.renamed && !temporary) || undefined,
     } });
   };
 
@@ -199,10 +210,13 @@ export function createAsking(options: AskingOptions) {
         role: "assistant", compaction: true, id: newId(), parentId, createdAt: now(), model, status: "streaming", parts: [], responses: [],
         run: { id: uuidv7(now()), cursor: 0, at: now(), state: "open" },
       };
+      // What it says goes into the research that waits for it.
+      const reply = replyOf(id, replyId)!;
+      const alone = Boolean(plannedFor(conversation, reply)) || isPlan(conversation, reply);
       compaction = beginRun(before, { id: before.run.id, startedAt: now() });
       change(id, (current) => ({ ...current, compactions: [...current.compactions ?? [], compaction!] }));
       void follow(id, compaction.id, { before: compaction, turn: {
-        id: compaction.run.id, model, compaction: true, messages, summary: earlier && textOf(earlier), instructions: instructionsFor(conversation),
+        id: compaction.run.id, model, compaction: true, messages, summary: earlier && textOf(earlier), instructions: instructionsFor(conversation, alone),
       } });
     }
     if (refused) waiting.set(compaction.id, replyId);
@@ -213,7 +227,9 @@ export function createAsking(options: AskingOptions) {
     const reply = replyOf(id, waiting.get(compaction.id) ?? "");
     waiting.delete(compaction.id);
     if (!reply || !isUsable(compaction) || reply.error?.kind !== "contextTooLong" || activePath(find(id)!).at(-1)?.id !== reply.id || !free(id)) return;
-    run(id, { ...reply, parts: [], responses: [] }, { again: wishes.get(reply.id) });
+    // A research has its finished steps, and repeats none of them.
+    if (plannedFor(find(id)!, reply)) run(id, reply, { resume: true });
+    else run(id, { ...reply, parts: [], responses: [] }, { again: wishes.get(reply.id) });
   };
 
   /** Asks for a reply to the message shown last. */

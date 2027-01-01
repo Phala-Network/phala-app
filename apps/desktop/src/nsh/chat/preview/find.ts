@@ -3,10 +3,10 @@
 import type { TextViewBlock, TextViewCodeBlock } from "nsh/base";
 import { liveText } from "../engine/live-text";
 import { textOf } from "../engine/tree";
-import type { Message } from "../engine/types";
+import type { Message, Passage } from "../engine/types";
 import { readMarkdown } from "../markdown-document";
 
-export type PreviewKind = "page" | "drawing" | "diagram" | "document";
+export type PreviewKind = "page" | "drawing" | "diagram" | "document" | "reading";
 
 export interface PreviewItem {
   messageId: string;
@@ -16,6 +16,8 @@ export interface PreviewItem {
   /** What it calls itself, if it does. */
   title?: string;
   source: string;
+  /** For a `reading`, the text of a linked page: what of it the reply rests on. */
+  passages?: readonly Passage[];
   /** The reply itself, not a code block in it. */
   whole?: boolean;
 }
@@ -153,7 +155,7 @@ export function versionsOfItem(messages: readonly Message[], item: PreviewItem):
 }
 
 /** More characters are shown as source only: a device may take too long to draw them, and holds up the app meanwhile. */
-const LARGEST: Record<PreviewKind, number> = { page: 500_000, document: 500_000, drawing: 100_000, diagram: 10_000 };
+const LARGEST: Record<PreviewKind, number> = { page: 500_000, document: 500_000, reading: 500_000, drawing: 100_000, diagram: 10_000 };
 export const tooLarge = ({ kind, source }: Pick<PreviewItem, "kind" | "source">) => source.length > LARGEST[kind];
 
 /** The tags of a page, up to the `>` that is in no value. */
@@ -190,7 +192,7 @@ const NAMES = new RegExp([
 export const needsOthers = (source: string) => NAMES.test(source)
   || tagsOf(source).some((tag) => (!/^<(?:a|area)\b/i.test(tag) && LOADS.test(tag)) || (/^<(?:link|image|use)\b/i.test(tag) && LINKS.test(tag)));
 
-const ENDINGS: Record<PreviewKind, string> = { page: "html", drawing: "svg", diagram: "mmd", document: "md" };
+const ENDINGS: Record<PreviewKind, string> = { page: "html", drawing: "svg", diagram: "mmd", document: "md", reading: "txt" };
 
 /** A name for the file, from its title without what a file system would not take. */
 export const fileName = ({ kind, title }: PreviewItem, fallback: string) =>

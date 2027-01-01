@@ -3,7 +3,7 @@ import { Storage, Text, View } from "nsh";
 import { Icon, icons, LIT_QUIET, PressTarget, Unfold, WorkingMark } from "../ui";
 import { choose } from "../ui/alert";
 import type { SearchPart } from "./engine/types";
-import { countText, t } from "./i18n";
+import { countText, sentences, t } from "./i18n";
 import { SourceList } from "./SourceList";
 import type { ChatStore } from "./store";
 
@@ -13,9 +13,12 @@ const TOLD = "chat.searchTold";
 export async function turnSearchOn(store: ChatStore) {
   const { id } = store.selected();
   if (!await Storage.getItem(TOLD).catch(() => null)) {
-    const { provider } = store.features().search!;
-    if (!await choose({ title: t("webSearch.title"), description: t("webSearch.first", { provider }), cancel: t("common.cancel"), answers: [{ id: "on", label: t("webSearch.turnOn") }] })) return;
+    const { provider, links } = store.features().search!;
+    // One question for both, as the same company gets them.
+    const both = Boolean(links) && store.settingsState() === "ready" && store.settings().links === undefined;
+    if (!await choose({ title: t("webSearch.title"), description: sentences(t("webSearch.first", { provider }), both && t("webSearch.links", { provider })), note: both ? t("links.later") : undefined, cancel: t("common.cancel"), answers: [{ id: "on", label: t("webSearch.turnOn") }] })) return;
     void Storage.setItem(TOLD, "1").catch(() => {});
+    if (both) store.engine.setLinks(true);
   }
   if (store.selected().id === id) store.engine.setSearch(true);
 }
@@ -23,10 +26,10 @@ export async function turnSearchOn(store: ChatStore) {
 /** One search of a reply. The query is there word for word, whatever came of it. */
 export function WebSearch(props: { part: SearchPart; active: boolean; open: boolean; onToggle: () => void }) {
   const label = () => {
-    const { query, sources, error } = props.part;
+    const { query, sources, results, error } = props.part;
     if (error) return t(`webSearch.${error}`, { query });
     if (!sources) return t(props.active ? "webSearch.running" : "webSearch.unfinished", { query });
-    return countText("webSearch.done", sources.length, { query });
+    return results ? countText("webSearch.found", results.length, { query }) : countText("webSearch.done", sources.length, { query });
   };
   const sent = () => props.part.error !== "limit" && props.part.error !== "empty";
   return (
@@ -46,6 +49,9 @@ export function WebSearch(props: { part: SearchPart; active: boolean; open: bool
           </View>
           <If when={props.part.sources?.length}>
             <SourceList sources={props.part.sources!} />
+          </If>
+          <If when={props.part.results?.length}>
+            <SourceList title={t("webSearch.results")} sources={props.part.results!} />
           </If>
         </Unfold>
       </If>

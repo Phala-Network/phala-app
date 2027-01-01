@@ -458,6 +458,36 @@ async fn of_search_and_computer_the_first_used_takes_the_other_away(pool: PgPool
 }
 
 #[sqlx::test(migrations = false)]
+async fn of_links_and_computer_the_first_used_takes_the_other_away(pool: PgPool) {
+    let (upstream, _home, device, files) = setup(&pool).await;
+    add(&pool, Fault::None).await;
+    let link = "https://example.com/tides";
+    let read = json!(["read_page", { "page": 1 }]);
+    let say = command("say hello");
+    for (steps, kinds, tools, opened) in [
+        (json!([say, read, say]), &["tool"; 3][..], 4, 0),
+        (json!([read, say]), &["page"; 2][..], 1, 1),
+    ] {
+        let (chat, run, reply, mut start) = files.run(&device, &steps);
+        let earlier = json!({ "role": "user", "content": format!("See {link}") });
+        start["messages"].as_array_mut().unwrap().insert(0, earlier);
+        start["links"] = json!([link]);
+        assert_eq!(device.put_run(run, &start).await.status, 201);
+        assert_eq!(device.ended(run).await["state"], "done");
+        let reply = chat.read(&device, reply).await;
+        let parts = reply["parts"].as_array().unwrap().iter();
+        let parts = parts.filter(|part| part["type"] == "tool" || part["type"] == "page");
+        let used: Vec<_> = parts.map(|part| part["type"].as_str().unwrap()).collect();
+        assert_eq!(used, kinds);
+        let mut calls = upstream.calls.lock().unwrap();
+        let offered = |call: &Value| call["tools"].as_array().map_or(0, Vec::len);
+        let replies = std::mem::take(&mut calls.replies);
+        assert_eq!((offered(&replies[0]), offered(&replies[1])), (5, tools));
+        assert_eq!(std::mem::take(&mut calls.pages).len(), opened);
+    }
+}
+
+#[sqlx::test(migrations = false)]
 async fn output_never_shows_beside_silence(pool: PgPool) {
     let (_upstream, _home, device, files) = setup(&pool).await;
     add(&pool, Fault::None).await;
@@ -795,7 +825,9 @@ async fn a_run_with_a_computer_has_its_conditions(pool: PgPool) {
         &|start: &mut Value| {
             start["computer"]["files"] = json!([{ "id": Uuid::nil(), "name": "../x" }]);
         },
-    ] as [&dyn Fn(&mut Value); 5]
+        // Pages of strangers never stand beside its files.
+        &|start: &mut Value| start["research"] = json!({ "steps": ["One"] }),
+    ] as [&dyn Fn(&mut Value); 6]
     {
         assert_eq!(refused(&device, change).await, "invalidRequest");
     }

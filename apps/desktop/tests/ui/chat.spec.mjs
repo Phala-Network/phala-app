@@ -1356,7 +1356,7 @@ test("a picture and a file open as a whole, in the box and above the sent messag
   const text = "<img src=\"https://example.com/a.png\" onerror=\"document.title='ran'\">\n  **two** [link](https://example.com)";
   await add("Add images", { name: "Photo.png", mimeType: "image/png", buffer: await page.screenshot() });
   await add("Add files", { name: "page.html", mimeType: "text/html", buffer: Buffer.from(text) });
-  const look = async () => {
+  const look = async (sent) => {
     await page.getByRole("button", { name: "Open Photo.png" }).click();
     const picture = page.getByRole("dialog", { name: "Photo.png" });
     // Whole: the page's own picture, higher than wide, in the room that the sheet has.
@@ -1365,6 +1365,11 @@ test("a picture and a file open as a whole, in the box and above the sent messag
     await expect(picture).toHaveCount(0);
     await page.getByRole("button", { name: "Open page.html" }).click({ force: true });
     const file = page.getByRole("dialog", { name: "page.html" });
+    // A sent page shows in the closed frame first.
+    if (sent) {
+      await expect(file.frameLocator("iframe").frameLocator("iframe").getByText("**two** [link]")).toBeVisible();
+      await file.getByRole("radio", { name: "Source" }).click();
+    }
     for (const line of text.split("\n")) await expect(file.getByText(line)).toBeVisible();
     await expect(file.getByRole("link")).toHaveCount(0);
     await expect(file.getByRole("img")).toHaveCount(0);
@@ -1374,7 +1379,7 @@ test("a picture and a file open as a whole, in the box and above the sent messag
   await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.getByRole("button", { name: "Regenerate" })).toBeVisible({ timeout: 20_000 });
-  await look();
+  await look(true);
   expect(elsewhere).toEqual([]);
   expect(await page.title()).not.toBe("ran");
 });
@@ -2046,4 +2051,80 @@ test.describe("before the chats", () => {
     await expect(button(page, "Later")).toHaveCount(0);
     await expect(message).toHaveValue("And");
   });
+});
+
+/** A chat in which the sample computer gave three files. */
+async function givenFiles(page) {
+  await open(page);
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByText("Use a computer", { exact: true }).click();
+  await page.getByRole("button", { name: "Turn on", exact: true }).click();
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await message.fill("Make a report");
+  await message.press("Enter");
+  await expect(page.getByText("The numbers and the files are made up.")).toBeVisible({ timeout: 20_000 });
+  return page.getByRole("group", { name: "Files of this reply" });
+}
+
+test("the files of a reply stand together below it, and open beside the chat", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const files = await givenFiles(page);
+  const cards = files.getByRole("button", { name: /^Open / });
+  await expect(cards).toHaveCount(3);
+  const boxes = await Promise.all([0, 1, 2].map((place) => cards.nth(place).boundingBox()));
+  expect(new Set(boxes.map(({ width }) => Math.round(width))).size).toBe(1);
+  expect(boxes[0].y).toBeGreaterThan((await page.getByText("The numbers and the files are made up.").boundingBox()).y);
+  // Nothing opens by itself.
+  await expect(page.getByRole("region", { name: /^Preview: / })).toHaveCount(0);
+
+  await files.getByRole("button", { name: "Open sales.csv" }).click({ force: true });
+  const table = page.getByRole("region", { name: "Preview: sales.csv" });
+  await expect(table.getByText("Short month, one holiday")).toBeVisible();
+  await expect(table.getByText("160 B")).toBeVisible();
+  // NSH 0.12.0 makes the body of a `DataTable`, which takes the focus to scroll it, a button without a name.
+  const known = [...KNOWN, ["aria-command-name", /^<div class="nsh-v nsh-press" tabindex="0" role="button"/], ["aria-required-children", /role="grid"/]];
+  const results = await new AxeBuilder({ page }).include('[aria-label="Preview: sales.csv"]').analyze();
+  expect(results.violations.flatMap(({ id, nodes }) => nodes.filter(({ html }) => !known.some(([rule, what]) => rule === id && what.test(html))).map(({ html }) => `${id} ${html}`))).toEqual([]);
+  await table.getByRole("radio", { name: "Source" }).click({ force: true });
+  await expect(table.getByText('"Short month, one holiday"')).toBeVisible();
+  const saved = page.waitForEvent("download");
+  await table.getByRole("button", { name: "Save the file" }).click();
+  expect((await saved).suggestedFilename()).toBe("sales.csv");
+  // The card itself saves without opening.
+  const other = page.waitForEvent("download");
+  await files.getByRole("button", { name: "Save make_report.py" }).click();
+  expect((await other).suggestedFilename()).toBe("make_report.py");
+  await expect(table).toBeVisible();
+
+  await files.getByRole("button", { name: "Open make_report.py" }).click({ force: true });
+  const code = page.getByRole("region", { name: "Preview: make_report.py" });
+  await expect(code.getByText("def main() -> None:")).toBeVisible();
+  await code.getByRole("button", { name: "Close the preview" }).click();
+  await expect(code).toHaveCount(0);
+});
+
+test("the pages of a PDF show on the whole screen of a phone, and one that cannot be drawn says so", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  // The worker itself has tests of its own in tests/preview: this one draws the first page and refuses the second.
+  await page.route(/pdf-thread/, (route) => route.fulfill({ contentType: "text/javascript", body: `
+    onmessage = async ({ data }) => {
+      if (!data.page) return postMessage({ of: 300, sizes: [1, 1] });
+      if (data.page === 2) return postMessage({ page: 2 });
+      const canvas = new OffscreenCanvas(data.width, data.width);
+      canvas.getContext("2d").fillRect(0, 0, 50, 50);
+      postMessage({ page: 1, text: "First words", picture: new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer()) });
+    };` }));
+  const files = await givenFiles(page);
+  await files.getByRole("button", { name: /^Open sales-report/ }).click({ force: true });
+  const sheet = page.getByRole("dialog", { name: "Preview: sales-report-january-to-june-2026.pdf" });
+  expect((await sheet.boundingBox()).width).toBe(390);
+  const first = sheet.getByRole("img", { name: "Page 1 of 300. First words" });
+  await expect(first).toBeVisible();
+  await expect(sheet.getByText("Only the first 2 of 300 pages are shown.")).toBeVisible();
+  const before = (await first.boundingBox()).width;
+  await sheet.getByRole("button", { name: "Larger" }).click();
+  await expect.poll(async () => (await first.boundingBox()).width).toBeCloseTo(before * 1.5, -1);
+  await sheet.getByRole("button", { name: "Smaller" }).click();
+  await sheet.getByText("Page 2 cannot be shown.").scrollIntoViewIfNeeded();
+  await expect(sheet.getByText("Page 2 cannot be shown.")).toBeInViewport();
 });

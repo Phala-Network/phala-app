@@ -20,7 +20,7 @@ export interface FileItem {
   name: string;
   size: number;
   load: () => Promise<Uint8Array>;
-  /** The chat has only the text that the model got, not the file. It says how much. */
+  /** The chat has only the text that the model got, not the file. It says how much if that is not all. */
   extract?: string;
 }
 
@@ -37,7 +37,7 @@ export function fileOf(messageId: string, attachment: Attachment): FileItem {
   }
   const text = utf8(attachment.text);
   const whole = originalOf(id) ?? (text.length === attachment.size ? text : undefined);
-  return { kind: "file", messageId, id, name, size: attachment.size, load: async () => whole ?? text, extract: whole ? undefined : extentOf(attachment) };
+  return { kind: "file", messageId, id, name, size: attachment.size, load: async () => whole ?? text, extract: whole ? undefined : attachment.extent ? extentOf(attachment) : "" };
 }
 
 export interface Table {
@@ -65,8 +65,10 @@ const MOST_LINES = 5000;
 export const MOST_ROWS = 5000;
 export const MOST_COLUMNS = 100;
 const MOST_IN_CELL = 500;
-/** Of a table that is text. Reading goes letter by letter, and the app waits for it. */
-const MOST_TABLE = 2_000_000;
+/** Of a table that is text. The app waits while it is read, and NSH's own engine ends what takes two seconds. */
+const MOST_TABLE = 1_000_000;
+/** And so many cells and lines, whether they show or not. */
+const MOST_STEPS = 150_000;
 
 const FRAMED: Readonly<Record<string, PreviewKind>> = { html: "page", htm: "page", xhtml: "page", svg: "drawing", mmd: "diagram", mermaid: "diagram", md: "document", markdown: "document" };
 const SPREAD: Readonly<Record<string, string | undefined>> = { csv: undefined, tsv: "\t", tab: "\t" };
@@ -111,28 +113,29 @@ function separatorOf(text: string): string {
 export function readTable(whole: string, separator = separatorOf(whole)): Table {
   const text = whole.slice(0, MOST_TABLE);
   const rows: string[][] = [];
+  const quoted = /"([^"]*(?:""[^"]*)*)"?/y;
   let row: string[] = [];
   let cut = text.length < whole.length;
-  for (let at = 0; at <= text.length; at++) {
+  const toEnd = new RegExp(`[^\\n${separator === "\t" ? "\\t" : `\\${separator}`}]*`, "y");
+  for (let at = 0, steps = 0; at <= text.length; at++) {
+    if (++steps > MOST_STEPS) return { rows: row.length ? [...rows, row] : rows, cut: true };
+    // An empty line is no row.
+    if (!row.length && text[at] === "\n") continue;
+    const fits = row.length < MOST_COLUMNS;
     let cell = "";
     if (text[at] === '"') {
       // Up to the quote that is not doubled.
-      for (at++; at < text.length;) {
-        const quote = text.indexOf('"', at);
-        const to = quote < 0 ? text.length : quote;
-        cell += text.slice(at, to);
-        at = to + 1;
-        if (text[at] !== '"') break;
-        cell += '"';
-        at++;
-      }
+      quoted.lastIndex = at;
+      const inside = quoted.exec(text)![1]!;
+      if (fits) cell = inside.slice(0, 2 * MOST_IN_CELL).replaceAll('""', '"');
+      at = quoted.lastIndex;
     }
-    const from = at;
-    while (at < text.length && text[at] !== separator && text[at] !== "\n") at++;
-    if (row.length < MOST_COLUMNS) row.push(shortened((cell + text.slice(from, at)).replace(/\s+/g, " ").trim()));
+    toEnd.lastIndex = at;
+    const rest = toEnd.exec(text)![0];
+    at += rest.length;
+    if (fits) row.push(shortened((cell + rest.slice(0, 2 * MOST_IN_CELL)).replace(/\s+/g, " ").trim()));
     else cut = true;
     if (at < text.length && text[at] !== "\n") continue;
-    // An empty line is no row.
     if (row.length > 1 || row[0]) {
       if (rows.length === MOST_ROWS) return { rows, cut: true };
       rows.push(row);
@@ -170,7 +173,7 @@ export async function contentOf({ name, extract }: Pick<FileItem, "name" | "extr
   if (!bytes.length) return { type: "none", why: "empty" };
   if (bytes.length > MOST_BYTES) return { type: "none", why: "large" };
   const ending = endingOf(name);
-  if (!extract) {
+  if (extract === undefined) {
     try {
       const start = String.fromCharCode(...bytes.subarray(0, 1024));
       if (start.startsWith("%PDF-") || (ending === "pdf" && start.includes("%PDF-"))) return { type: "pdf", bytes };
@@ -186,7 +189,7 @@ export async function contentOf({ name, extract }: Pick<FileItem, "name" | "extr
   const text = textIn(bytes);
   if (text === undefined) return { type: "none", why: "unknown" };
   if (!text.trim()) return { type: "none", why: "empty" };
-  if (extract) return { type: "text", ...beginning(text) };
+  if (extract !== undefined) return { type: "text", ...beginning(text) };
   if (has(FRAMED, ending) && !tooLarge({ kind: FRAMED[ending]!, source: text })) return { type: FRAMED[ending]!, text };
   if (has(SPREAD, ending)) return { type: "table", tables: [readTable(text, SPREAD[ending])], text };
   return { type: "text", ...beginning(text), language: languageOf(ending) ?? languageOf(name) };

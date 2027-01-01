@@ -30,7 +30,7 @@ const headingOf = (item: PreviewItem) => t("preview.region", { title: nameOf(ite
 
 type Opened = PreviewItem | FileItem;
 const iconOf = (item: Opened) => item.kind === "file" ? icons.fileText : ICON[item.kind];
-const titleOf = (item: Opened) => item.kind === "file" ? shortName(item.name, 48) : nameOf(item);
+const titleOf = (item: Opened) => item.kind === "file" ? shortName(item.name, windowSize().width < NARROW ? 26 : 48) : nameOf(item);
 /** In full, whatever there is room for. */
 const regionOf = (item: Opened) => item.kind === "file" ? t("preview.region", { title: item.name }) : headingOf(item);
 const aboutOf = (item: Opened) => item.kind === "file" ? formatBytes(item.size) : undefined;

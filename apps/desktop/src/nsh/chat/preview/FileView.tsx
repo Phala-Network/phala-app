@@ -6,7 +6,7 @@ import { notify } from "../../ui/Notifications";
 import { copyItem } from "../clipboard";
 import { DocumentError, type ReadPdf } from "../documents/document";
 import { CannotDraw, type DrawPdf, type PdfPage, type PdfPages } from "../documents/pdf-pages";
-import { countText, sentences, t } from "../i18n";
+import { countText, t } from "../i18n";
 import { WholePicture } from "../Picture";
 import { type SaveFile, savedName } from "../save-file";
 import { beginning, contentOf, endingOf, type FileContent, type FileItem, MOST_TEXT, type Table } from "./file";
@@ -32,7 +32,7 @@ async function save({ name, load }: FileItem, saveFile: SaveFile) {
 export function FileActions(props: { item: FileItem; saveFile?: SaveFile }) {
   const copy = async () => copyItem({ text: new TextDecoder().decode(await props.item.load()) });
   return (
-    <If when={!props.item.extract} else={<IconButton ghost size="sm" label={t("attach.copyText")} icon={icons.copy} onPress={() => void copy()} />}>
+    <If when={props.item.extract === undefined} else={<IconButton ghost size="sm" label={t("attach.copyText")} icon={icons.copy} onPress={() => void copy()} />}>
       <If when={props.saveFile}>{(saveFile) => <IconButton ghost size="sm" label={t("preview.save")} icon={icons.download} onPress={() => void save(props.item, saveFile())} />}</If>
     </If>
   );
@@ -75,14 +75,14 @@ export function FileBody(props: FileBodyProps) {
         </View>
       </If>
       <If when={of("none")}>{(found) => none(found().why)}</If>
-      <If when={of("picture")}>{(found) => <WholePicture source={found().source} name={item.name} onError={() => content.set({ type: "none", why: "damaged" })} />}</If>
+      <If when={of("picture")}>{(found) => <View class="min-h-0 flex-1 p-4"><WholePicture source={found().source} name={item.name} onError={() => content.set({ type: "none", why: "damaged" })} /></View>}</If>
       <If when={of("page", "drawing", "diagram", "document")}>
         {(found) => props.made({ kind: found().type, messageId: item.messageId, place: -1, title: item.name, source: found().text })}
       </If>
       <If when={of("table")}>{(found) => <Tables name={item.name} tables={found().tables} text={found().text} />}</If>
       <If when={of("text")}>
         {(found) => <>
-          <If when={item.extract ?? (found().of && t(`file.${found().of!}`))}>{(about) => <Notice text={sentences(about(), item.extract !== undefined && t("file.extract"))} />}</If>
+          <If when={item.extract === undefined ? found().of && t(`file.${found().of!}`) : [item.extract, t("file.extract")].filter(Boolean).join(" · ")}>{(about) => <Notice text={about()} />}</If>
           <If when={found().cut}><Notice text={t("file.cut")} /></If>
           <Written name={item.name}>
             <If when={item.extract !== undefined || found().of} else={<Source text={found().text} language={found().language} />}><Prose text={found().text} /></If>
@@ -137,7 +137,8 @@ function Tables(props: { name: string; tables: readonly Table[]; text?: string }
     const length = rows.reduce((most, row) => Math.max(most, row.length), 0);
     return Array.from({ length }, (_, column) => {
       const cells = sample.flatMap((row) => row[column] || []);
-      return { key: String(column), title: rows[0]?.[column] ?? "", width: widthOf(rows, column), /* So that the lines go on to the edge. */ grow: column === length - 1 ? 1 : undefined, align: cells.length && cells.every((cell) => NUMBER.test(cell)) ? "end" as const : "start" as const };
+      const numbers = cells.length > 0 && cells.every((cell) => NUMBER.test(cell));
+      return { key: String(column), title: rows[0]?.[column] ?? "", width: widthOf(rows, column), /* So that the lines go on to the edge. */ grow: column === length - 1 && !numbers ? 1 : undefined, align: numbers ? "end" as const : "start" as const };
     });
   };
   const source = () => view() === "source" && props.text !== undefined ? beginning(props.text) : undefined;

@@ -125,6 +125,8 @@ interface AccountDevice {
   clearsAllCopies?: boolean;
   /** How many other accounts have chats and keys here, where `forget` leaves them unless told otherwise. */
   otherAccounts?(account: string): Promise<number>;
+  /** From now on nobody is told of the account's replies on this device. Called first, while the sign-in still holds, and waited for. */
+  endNotices?(): Promise<void>;
   /** Calls back when another tab did that. Returns how to end it. */
   onForgotten?(notice: (account: string) => void): () => void;
   /** Keys that this device gave up and the providers could not delete. There is at least one. */
@@ -255,10 +257,12 @@ export function createAccountStore(service: AccountService, device: AccountDevic
       const left = account();
       if (!left || leaving()) return;
       cancel();
+      const quiet = device.endNotices?.().catch(console.error);
       // Takes the chats off the page first, so that nothing is written meanwhile.
       batch(() => { leaving.set(true); error.set(undefined); });
       const failed = (failure: unknown) => { console.error(failure); return true; };
       const kept = await device.forget(left.id, everyone).then(() => false, failed);
+      await quiet;
       const signedIn = await service.signOut(tell).then(() => false, failed);
       batch(() => {
         account.set(undefined);

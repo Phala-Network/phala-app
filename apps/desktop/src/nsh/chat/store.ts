@@ -7,7 +7,8 @@ import type { ChatStorage, KeyValues } from "./engine/storage";
 import { activePath } from "./engine/tree";
 import type { PhoneUser } from "./AppLock";
 import { originalOf, type ShrinkPicture, type TakePhoto } from "./attachments";
-import { noticeReply, noticesOn } from "./reply-notice";
+import { createPush, type PushDevice } from "./push";
+import { noticeReply, noticesOn, noticesWanted } from "./reply-notice";
 import type { ReadPdf } from "./documents/document";
 import type { DrawPdf } from "./documents/pdf-pages";
 import type { AskWindow } from "./AskWindow";
@@ -48,6 +49,8 @@ export interface ChatHost {
   askWindow?: AskWindow;
   /** Without it nothing is read aloud. */
   voices?: Voices;
+  /** Without it this device is told of no reply while Phala is closed. */
+  push?: PushDevice;
   /**
    * Opens this device's encrypted storage for an account, for what the service
    * does not get, such as drafts. Called once at each start of the chat.
@@ -86,6 +89,8 @@ interface ChatStoreOptions {
   shares?: Shares;
   /** The account's id at the service. */
   account: string;
+  /** The account of the sign-in, if that is another name. */
+  signedIn?: string;
   /** This device's own storage. It holds no content. */
   device: KeyValues;
   /** The model chosen last, for a new chat. */
@@ -140,9 +145,10 @@ export function createChatStore(options: ChatStoreOptions) {
       await unsent.erase(messages);
       if (chat) await unsent.clear([chat]);
     },
-    onReply: (id, whole) => untracked(() => noticeReply(id, whole)),
+    // Where the service may tell of it, nothing here does.
+    onReply: (id, whole) => void push.mayTell().then((may) => untracked(() => { if (!may) noticeReply(id, whole); })),
     onAnswered: (id, replyId) => untracked(() => next.answered(id, replyId)),
-    awaited: (id) => untracked(() => noticesOn() || unsent.waiting(id)),
+    awaited: (id) => untracked(() => noticesOn() && !push.active() || unsent.waiting(id)),
     // Text that arrives within one frame renders once.
     schedule: (apply) => void requestAnimationFrame(apply),
   });
@@ -154,6 +160,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const features = signal<Features | undefined>(undefined);
   /** The service does not take the sign-in any more. */
   const expired = signal(false);
+  const push = createPush({ device: options.host?.push, account: options.signedIn ?? options.account, vault: options.account, transport: options.transport, features, on: noticesWanted });
   const links = createSharedLinks(options.shares, () => features()?.shares);
   const lifetime = new AbortController();
   cleanup(() => {
@@ -424,6 +431,7 @@ export function createChatStore(options: ChatStoreOptions) {
       importing.set(undefined);
       return result;
     },
+    push,
     /** What the user may want to ask next. `ask` sends one of them, and the draft stays. */
     next: { ...next, ask: (question: string) => next.usable() && !unsent.writing() && unsent.sendTo(selected().id, question, model(), selected().id, true) },
     unsent, dictations, aloud, features: () => features() ?? {}, searches, linksToAsk, researches,

@@ -114,6 +114,8 @@ Four rules stand behind the table:
 | **Disk**: a vault | 2 GiB or 64 MiB (§2). A record or blob counts at least 4 KiB. A run needs 1 MiB free | Vault | `storageFull` | `limits_hold_for_runs_too`, `vaults_leave_each_other_alone` |
 | Chats and projects, with the markers of deleted ones | 20,000 | Vault | `storageFull` | `store/chats.rs`: `a_vault_holds_so_many_chats` |
 | Key wraps | 64 of 8 KiB | Vault | `tooLarge` | None |
+| **Devices that are told of replies** | 20, each with an address of 2 KiB | Vault | The one not heard of for longest goes | `store/push.rs`: `a_vault_keeps_the_devices_it_heard_of_last` |
+| Notices being sent | 64 replies, each for 10 s and to 20 devices | Instance | Not sent | None |
 | New vaults | 3 in 23 hours, on all instances | Person | `rateLimit` | `vaults_leave_each_other_alone` |
 | **Shared chats** (`shares.rs`): a copy | 20 MiB, sealed, with its pictures. It counts as part of the vault | Copy | `tooLarge` | `links_have_limits` |
 | Links | 100 that work, 20 new ones a day in UTC, 30 days at most | Vault | `storageFull`, `rateLimit`, `invalidRequest` | The same |
@@ -230,9 +232,10 @@ share_ids(id)
 runs     (vault_id, id, kind, chat_id, record_id, instance, state, error, lease_until, created_at, ended_at, limited, research)
 draining (instance, unfinished, seen_at)
 computers(address, vault_id, run_id)
+push_addresses(vault_id, id, kind, address, address_hash, key_version, renewed_on)
 ```
 
-Titles, models, receipts and settings are ciphertext. openapi.yaml defines the content of each record (`StoredRecord`); [fixtures](fixtures/README.md) hold examples that client and service both replay. Temporary runs store only the run row, without chat or record; `limited` tells those with a limit of their own, which a device starts by itself. `draining` names the instances that an operator wants to empty, and how many runs each still has. `computers` has the machines for agents (§5): a row without a vault is a blank one. It shows which vault has which machine. `research` tells that a run is a deep research, and `research_steps` how many steps of one a person had that day.
+Titles, models, receipts and settings are ciphertext. openapi.yaml defines the content of each record (`StoredRecord`); [fixtures](fixtures/README.md) hold examples that client and service both replay. Temporary runs store only the run row, without chat or record; `limited` tells those with a limit of their own, which a device starts by itself. `draining` names the instances that an operator wants to empty, and how many runs each still has. `computers` has the machines for agents (§5): a row without a vault is a blank one. It shows which vault has which machine. `research` tells that a run is a deep research, and `research_steps` how many steps of one a person had that day. `push_addresses` shows how many devices of a vault are told of replies, by whose push service, where that reaches them, and the last day each was used. With `runs`, which names a reply's chat by its id and the time, it shows when which device may have been told of which chat.
 
 - **Sync:** writes take the next `vaults.seq` under a row lock; clients read changes after a cursor. Each answer is one consistent state of the database, and its cursor belongs to that state.
 - **No vault waits for another.** A transaction locks one vault, or one person to make a vault or count a search, and whoever waits for either holds no connection meanwhile. A statement that changes rows of several vaults is short and passes over what is locked: renewing leases, ending the runs of an earlier process, removing old runs and people. The rest of the upkeep takes one vault at a time, and leaves a busy one for the next hour.
@@ -284,14 +287,21 @@ The database is a managed Postgres, version 17 or later, near the instances, wit
   - **Ending:** turning a link off refuses every new open from that moment; a download under way may finish. The content is then removed as after a deletion, and the address never works again (§4). A copy past its chat's deletion date is refused from that moment too. Binning or deleting the chat, by date too, or deleting one of its messages ends all its links for good, and the client says so first. A restored chat does not get them back. Signing out leaves them, says how many there are and offers to end them. Whoever lost the account key cannot end them: they run out within 30 days.
   - **Abuse:** a report is a mail with the id alone, to an address that the page is built with; without one there is no button. We can read a copy only if the reporter adds the full link. The operator removes a copy by setting `removed_at` in its row; there is no API for it. Its owner then sees "Removed after a report", and cannot share it at that address again. Every account may share.
 - **Temporary:** no content is written. The reply stays in memory 10 minutes after it ends.
-- **Notice:** open pages and the running desktop app watch the change feed and show a content-free "Your reply is ready". Web Push and phones follow.
+- **Notice:** open pages and the running desktop app watch the change feed and show a content-free "Your reply is ready".
+- **Notice on closed devices:** off until the settings name a contact (`push`), and for each device until its user turns notices on there. The browser's own push service, of Apple, Google, Mozilla or Microsoft, gives the device an address, which the service stores. When a stored reply is complete, the service sends an empty message there, and a worker of the page shows the sentence, which the device itself holds. So the message needs no key for content, and not even whoever has the address and the service's key can make a device show anything else.
+  - **An address belongs to one account on one device.** Only a press makes one. Another account, signing out, turning notices off or a start that finds no address for the service's key ends it in the browser first, which needs neither the service nor a sign-in, and then at the service. If it is not certain that the service got a new one, that is ended too.
+  - **At most one notice for a reply.** A client says in its sealed requests whether it is in front of its user (`In-Front`). With the commit that completes a reply, every instance hears that something is ready in the vault, with the number of that change. If within 5 s a page in front asks any of them for changes, that one tells the others up to which number somebody has looked, and nothing is sent for those. All others count as closed, also a page in a hidden tab, which shows nothing by itself while the service may tell its device. Without the connection on which the instances hear each other, somebody who looks may get a notice too many.
+  - Not for temporary chats, nor for a reply that failed or was stopped. A message is sent once, and a push service keeps it for 5 minutes: later it would only bother. An instance that is asked to end finishes its notices first; a crash loses them.
+  - The service asks only the hosts of these push services, whatever address a client names, and of their names only addresses of the public internet.
+  - Whatever else ends without its user, such as a scheduled task, uses the same way and the same sentence (`push.rs`, `notify`).
+  - **The service forgets an address** when the client says so, when the push service says that it is no more, after 90 days without a start of the page on that device, when it comes for another vault, when the vault's key is replaced, and with the vault.
 
 ## 6. Deployment and release list
 
 - One static Rust binary in a digest-pinned image, built in CI with provenance and independently rebuilt to the same digest.
 - Two dstack instances with at least 8 GiB of memory each, updated one at a time after draining.
 - **Nothing is inherited.** The compose sets dstack's `requirements.ephemeral_data_disk`, so the machine formats its disk at every start, before it runs anything of ours. What an earlier release left there, settings, containers or images, is gone, and the measured compose is all that runs. The service writes nothing to the disk but the last release list that it accepted and that list's version.
-- Trust settings are literals in the measured compose. Environment and `user_config` are treated as hostile; the only secrets are the credentials for the database, the metrics and the search provider.
+- Trust settings are literals in the measured compose. Environment and `user_config` are treated as hostile; the only secrets are the credentials for the database, the metrics and the search provider, and the key that says to push services who sends (`PUSH_KEY`).
 - The compose keeps dstack's `secure_time` on, with dstack OS 0.6.7 or later. The machine then gets no keys before time servers that authenticate themselves (NTS) agree on the time, and the clock runs on a counter that the host cannot move.
 - The compose has no pre-launch script, no init script and no SSH access, and runs on the production OS.
 - **Who signs a release reads its settings first.** `test_machine` is not there. `gateway_releases` is the `list` of this section, with the root that the holders made. `gateway` is the TEE-only hostname, `origins` has only our own pages, `share_page` is the origin of our page for shared chats and not among them, and `source` names the commit from which the holder built the same image digest. No other container of the machine can reach the guest agent's socket. The rules of the list's README that do not name the gateway hold too.
@@ -321,6 +331,7 @@ We review `tuf-browser` ourselves before launch.
 | A computer for agents, only if the user turned it on | Its files, the commands, what the user attached to them; not the chat itself, but whatever of it the model writes into a command or file; no key of the user, nor who they are |
 | Search provider, only if the user turned search on or lets linked pages be read | The query, or the address of a page that the user linked; the service's address and the time; not the user, their address or the chat |
 | The site of a linked page | That the search provider opens the page, unless it has a copy; nothing of the user or of this service |
+| Push service of a browser or phone, only if the user turned notices on | A request for this device and when it came, the service's network address, and its public key and contact; no text, no account of ours, no chat. It knows the device anyway, and may know its owner |
 | Gateway control plane | Key hash, model, token counts, price; whether tools or images are used, settings for reasoning and format; times, status and route; a keyed fingerprint that links the requests of one conversation. No text |
 
 **The database may refuse access, never grant it.** Text and keys in memory are given out only for what the request itself proves: a credential its issuer confirms, the access secret, or a chat key that opens the record. A database row may lead to a refusal, a deletion or ciphertext, and to nothing else. By place:
@@ -341,6 +352,7 @@ Remaining risks:
 - **Web search** gives words of a chat to a company outside verified hardware. Nothing technical binds what it keeps; only a contract does (zero retention). Queries sent close together may show that they come from one person. A malicious page can shape the answer and the next query.
 - **A deep research** may take words of the chat, its files and the user's instructions into its queries. It sends up to 24 about one matter within minutes. Together they tell more than each alone, such as what somebody plans or suffers from, and the filter of a query sees only that one. The user agrees to that on the card of the plan, and sees each.
 - **A linked page** tells the search provider which page somebody here reads, and an address can say more than a query: that a document exists, or the key to it. By the provider's terms a request may be kept and used for training unless its account has zero retention, which is a matter of its plan ([overview](https://exa.ai/docs/admin/security/zero-data-retention)); this has to be on before the feature opens to users. A page that only the address protects may stay in the provider's copies for a while.
+- **Push addresses** tie a vault to a device at a push service. Whoever had the database and that push service's knowledge could tell whose device it is. Who can write to the database can have the sentence shown on a device at a wrong time, or kept from it, and nothing else.
 - **Readers of shared chats** do not check the hardware, and their requests are not sealed. That is given up on purpose: the page stays small, and what travels is ciphertext. The servers in front of the service learn which copy is opened, by which address and when; they learn neither the key nor a word. They could also withhold a copy, but not change one: the page refuses what the link's key does not open. What a reader sees says nothing about whether the sharer changed the text first, and the page says so.
 - **The share page** is served by us, like the web app: a malicious one could send the key in the link away. It holds no key of an account.
 - **Web:** we serve the page, so a malicious one could steal keys. Attestation does not cover it; the desktop app is stronger.
@@ -368,7 +380,7 @@ Rust, in `services/chat`: axum, tokio, sqlx, `ohttp`, RustCrypto, `sigstore-tuf`
 
 ## 9. First version
 
-Web and desktop with text, images and everything above; not Web Push, phones or agent mode.
+Web and desktop with text, images and everything above; not phones or agent mode.
 
 Needed from outside:
 

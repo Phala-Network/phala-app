@@ -445,6 +445,8 @@
   "notice.setting": "Tell me when a reply is ready",
   "notice.about": "While you use another app. The notification shows nothing from your chat.",
   "notice.aboutWeb": "While you are in another tab or app and this page is open. The notification shows nothing from your chat.",
+  "notice.aboutPush": "Also when Phala is closed, if this device can be reached. The notification shows nothing from your chat. Your browser's push service, run by Apple, Google, Mozilla or Microsoft, sees that Phala sent this device a request, and when.",
+  "notice.aboutOpen": "Only while this page is open and you are in another tab or app. Turn this off and on again to be told when Phala is closed, too. The notification shows nothing from your chat.",
   "notice.denied": "Your system blocks notifications from Phala. Allow them in its settings first.",
   "notice.deniedWeb": "Your browser blocks notifications from this page. Allow them in its settings for this site first.",
   "notice.ready": "Your reply is ready",

@@ -393,6 +393,15 @@ paths:
                       page: {type: string, format: uri, description: The origin of the page that shows them. A link is this and `/#1` with the secret.}
                       maxBytes: {type: integer, description: Of a sealed copy.}
                       maxDays: {type: integer, description: How long a link may work.}
+                  push:
+                    type: object
+                    description: "Closed devices are told that a reply is ready: `PUT /v1/push/{device}`."
+                    properties:
+                      web:
+                        type: object
+                        required: [key]
+                        properties:
+                          key: {type: string, description: "For `PushManager.subscribe` (`applicationServerKey`): an uncompressed point of P-256 in base64url."}
         default: {$ref: "#/components/responses/Error"}
   /v1/transcriptions:
     post:
@@ -525,6 +534,7 @@ paths:
         - {name: summaries, in: query, description: "Of the records only `StoredSummary`, `StoredProject` and `StoredSettings`.", schema: {type: boolean, default: false}}
         - {name: whole, in: query, description: "The cursor is from a page before in the same read, which began at 0. Then it is never `resync`. A client that was closed or got no answer in between leaves it out: the database may have been restored.", schema: {type: boolean, default: false}}
         - {name: wait, in: query, description: Seconds to wait for a change when there is none., schema: {type: integer, minimum: 0, maximum: 50, default: 0}}
+        - {name: In-Front, in: header, description: "`?1` while the client is in front of its user. Clients send it with every request that has an access secret. It only keeps the vault's devices from being told of a reply that its user sees (`PUT /v1/push/{device}`).", schema: {type: string, const: "?1"}}
       responses:
         "200":
           description: Changes in order, as one consistent state that `cursor` belongs to. The client repeats the call while `more` is true.
@@ -765,6 +775,46 @@ paths:
         "204": {description: Deleted.}
         default: {$ref: "#/components/responses/Error"}
 
+  /v1/push/{device}:
+    parameters: [{name: device, in: path, required: true, description: Made by the device., schema: {$ref: "#/components/schemas/Id"}}]
+    put:
+      operationId: keepPush
+      tags: [sealed]
+      summary: Have a device told that a reply is ready
+      description: >-
+        When a stored reply is complete and no client in front of its user (`In-Front`)
+        asks for changes within 5 s, the service sends an empty message to this address.
+        The device shows a sentence of its own. Clients say the address again at every
+        start: after 90 days without that it is forgotten. A vault has 20 devices; one more
+        replaces the one not heard of for longest. An address belongs to one vault: it is
+        taken from any other. After a new key of the vault it has to be said again.
+        `invalidRequest`: no address of a push service that the service knows. `notFound`: `GET /v1/features` has no `push`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [web]
+              additionalProperties: false
+              properties:
+                web:
+                  type: object
+                  required: [address]
+                  additionalProperties: false
+                  properties:
+                    address: {type: string, format: uri, maxLength: 2048, description: "`PushSubscription.endpoint`, of a subscription with the key of `GET /v1/features`."}
+      responses:
+        "204": {description: Kept.}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: forgetPush
+      tags: [sealed]
+      summary: Tell a device of nothing any more
+      description: Also for one that is not known.
+      responses:
+        "204": {description: Forgotten.}
+        default: {$ref: "#/components/responses/Error"}
   /v1/shares:
     get:
       operationId: listShares

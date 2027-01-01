@@ -3,6 +3,7 @@
 export const createHost = (player) => {
   const microphone = createMicrophone(player);
   const voices = createVoices(player);
+  const push = createPush();
   keepFieldInView();
   return {
     call(name, value) {
@@ -23,6 +24,10 @@ export const createHost = (player) => {
       if (name === "voices.speed") return voices.setSpeed(value);
       if (name === "voices.speak") return voices.speak(value);
       if (name === "voices.stop") return voices.stop();
+      if (name === "push.offered") return push.offered();
+      if (name === "push.start") return push.start(value);
+      if (name === "push.current") return push.current(value);
+      if (name === "push.end") return push.end();
       throw new Error(`No host function ${name}`);
     },
     // Starts the mail program, and the page stays. The browser opens the rest in a new tab.
@@ -202,5 +207,51 @@ function createVoices(player) {
         await say(utterance);
       }
     },
+  };
+}
+
+/** The browser's push service, which wakes the worker `notice.js` while nobody looks. */
+function createPush() {
+  const offered = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const registered = async () => offered() ? navigator.serviceWorker.getRegistration() : undefined;
+  // Whoever has the page in front knows.
+  const clear = async () => {
+    if (document.visibilityState !== "visible") return;
+    for (const notice of await (await registered())?.getNotifications({ tag: "ready" }) ?? []) notice.close();
+  };
+  document.addEventListener("visibilitychange", () => void clear().catch(() => {}));
+  void clear().catch(() => {});
+  /** One after another, in all tabs. Ending waits for nobody: what it overtakes finds that it `isOver`. */
+  const inTurn = (task, options = {}) => {
+    let over = false;
+    return navigator.locks.request("push", options, () => task(() => over)).catch((error) => { over = true; throw error; });
+  };
+  /** The worker knows the words by its address. */
+  const ready = async (words) => {
+    await navigator.serviceWorker.register(`./notice.js?${new URLSearchParams({ words })}`);
+    return (await navigator.serviceWorker.ready).pushManager;
+  };
+  const endSubscription = async (registration) => { await (await registration?.pushManager.getSubscription())?.unsubscribe(); };
+  const isFor = (subscription, key) => btoa(String.fromCharCode(...new Uint8Array(subscription.options.applicationServerKey)))
+    .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") === key;
+  return {
+    offered,
+    start: ({ key, words }) => inTurn(async (isOver) => {
+      await endSubscription(await registered());
+      const subscription = await (await ready(words)).subscribe({ userVisibleOnly: true, applicationServerKey: key });
+      if (isOver()) await subscription.unsubscribe();
+      return subscription.endpoint;
+    }),
+    current: ({ key, words }) => inTurn(async () => {
+      const subscription = await (await registered())?.pushManager.getSubscription();
+      if (!subscription || !isFor(subscription, key)) return null;
+      await ready(words);
+      return subscription.endpoint;
+    }),
+    end: () => inTurn(async () => {
+      const registration = await registered();
+      await endSubscription(registration);
+      await registration?.unregister();
+    }, { steal: true }),
   };
 }

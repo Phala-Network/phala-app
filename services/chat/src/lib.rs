@@ -22,6 +22,7 @@ mod link;
 mod ohttp;
 mod page;
 mod proof;
+mod push;
 mod registry;
 mod releases;
 mod reply;
@@ -53,12 +54,14 @@ use sqlx::postgres::{PgConnectOptions, PgListener};
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
 use tokio::time::{MissedTickBehavior, interval, sleep};
+use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 pub use guest::GuestError;
 pub use issuer::{ISSUERS, IssuerKind};
 pub use link::QuoteCheck;
+pub use push::{PushConfig, PushServices};
 pub use releases::ReleaseSource;
 pub use search::{PROVIDER_ADDRESS, SearchConfig};
 pub use server::{check_open_files, serve};
@@ -92,6 +95,8 @@ pub struct Config {
     /// Whether clients are told that a run may have a limit of its own. It is kept in any
     /// case, but an instance from before it would count such runs as messages.
     pub limited_runs: bool,
+    /// Without it no closed device is told of anything.
+    pub push: Option<PushConfig>,
     /// Web origins that may call the service.
     pub origins: Vec<HeaderValue>,
     /// The web origin of the page that reads shared chats. Without one there are none.
@@ -114,6 +119,8 @@ pub struct Timing {
     pub save_every: Duration,
     /// How long a run waits for a blank computer.
     pub computer_within: Duration,
+    /// How long a device in front of its user has to ask for what is new, before all are told.
+    pub notice_after: Duration,
     /// How long a run's events stay after its end.
     pub log_kept: Duration,
     /// How long an instance that is asked to end lets its runs go on.
@@ -127,6 +134,7 @@ impl Default for Timing {
             renew_every: Duration::from_secs(8),
             save_every: Duration::from_secs(5),
             computer_within: Duration::from_secs(10),
+            notice_after: Duration::from_secs(5),
             log_kept: Duration::from_secs(10 * 60),
             // dstack's machine gives all containers together 90 s.
             stop_within: Duration::from_secs(75),
@@ -148,6 +156,8 @@ pub enum StartError {
     Incomplete,
     #[error("the gateway's address is not one that can be checked")]
     Gateway,
+    #[error(transparent)]
+    Push(#[from] push::PushConfigError),
     #[error("the computer's release is one of something else")]
     Computer,
     #[error("no randomness for the sealing key")]
@@ -172,6 +182,9 @@ struct State {
     search: Option<search::Search>,
     computers: Option<computer::Computers>,
     limited_runs: bool,
+    push: Option<push::Push>,
+    /// Notices that wait or are on their way.
+    notices: TaskTracker,
     allowances: allowances::Allowances,
     registry: registry::Registry,
     /// What answers on their way may hold.
@@ -231,6 +244,8 @@ impl App {
             search: None,
             computers: None,
             limited_runs: false,
+            push: None,
+            notices: TaskTracker::new(),
             allowances: allowances::Allowances::default(),
             registry: registry::Registry::default(),
             answers: allowances::Budget::new(answer::ANSWER_BYTES),
@@ -285,6 +300,7 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
         .computer
         .map(|computer| computer::Computers::new(computer.release, computer.quotes))
         .transpose()?;
+    let push = config.push.map(push::Push::new).transpose()?;
     let link = link::Link::new(config.gateway, releases.clone(), config.quotes);
     let app = App(Arc::new(State {
         instance: config.instance,
@@ -297,6 +313,8 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
             .map(|search| search::Search::new(search, http)),
         computers,
         limited_runs: config.limited_runs,
+        push,
+        notices: TaskTracker::new(),
         allowances: allowances::Allowances::default(),
         registry: registry::Registry::default(),
         answers: allowances::Budget::new(answer::ANSWER_BYTES),
@@ -307,7 +325,9 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
         database,
     }));
     let mut listener = PgListener::connect_with(&app.database.leases).await?;
-    listener.listen(store::CHANGED).await?;
+    listener
+        .listen_all([store::READY, store::CHANGED, store::SEEN])
+        .await?;
     tokio::spawn(pass_on_changes(app.clone(), listener));
     tokio::spawn(keep_leases(app.clone()));
     tokio::spawn(hourly(app.clone(), releases));
@@ -329,7 +349,11 @@ async fn pass_on_changes(app: App, mut listener: PgListener) {
     loop {
         match listener.recv().await {
             Ok(note) => {
-                if let Ok(vault) = note.payload().parse() {
+                if note.channel() != store::CHANGED {
+                    if let Some(change) = store::read_name(note.payload()) {
+                        push::hear(&app, note.channel() == store::SEEN, change);
+                    }
+                } else if let Ok(vault) = note.payload().parse() {
                     // Nobody may be waiting.
                     let _ = app.changed.send(vault);
                     let held = app.registry.held_by(vault);

@@ -14,6 +14,7 @@ use crate::crypto::{ChatKey, OVERHEAD, RecordPlace};
 use crate::error::{ErrorKind, Result};
 use crate::gateway::{Exchange, ReplyRequest};
 use crate::page::{Links, Passage, Plain};
+use crate::push;
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{EndState, Event, Found, ReplyError, SearchError};
 use crate::request::Limit;
@@ -40,6 +41,8 @@ pub struct ReplyStore {
     /// The last revision written, and what it counts.
     pub revision: i64,
     pub cost: i64,
+    /// The number of the last write among the changes of the vault.
+    pub seq: i64,
     /// How the last write began, if nobody said whether it was committed.
     pub unsure: Option<Vec<u8>>,
 }
@@ -540,10 +543,12 @@ impl Job {
             state,
             error.as_ref(),
         ));
+        let is_reply = |store: &ReplyStore| store.kind == RunKind::Reply;
+        let ready = state == EndState::Done && self.store.as_ref().is_some_and(is_reply);
         let mut ended = Err(ErrorKind::Service.into());
         for attempt in 0..SAVE_TRIES {
             sleep(Duration::from_millis(500) * attempt * attempt).await;
-            ended = self.save_end(state, error.as_ref(), &content).await;
+            ended = self.save_end(state, error.as_ref(), &content, ready).await;
             // Only an unreachable database is worth another try.
             if !matches!(&ended, Err(error) if error.kind == ErrorKind::Service) {
                 break;
@@ -551,6 +556,9 @@ impl Job {
         }
         // Whoever hears of the end may start the next.
         drop(self.place);
+        if let (true, Ok(Ok(_)), Some(store)) = (ready, &ended, &self.store) {
+            push::notify(&self.app, self.vault, store.seq);
+        }
         let event = match ended {
             Ok(Ok(revision)) => Event::End {
                 state,
@@ -574,6 +582,7 @@ impl Job {
         state: EndState,
         error: Option<&ReplyError>,
         content: &[u8],
+        ready: bool,
     ) -> Result<Result<Option<i64>, RunState>> {
         let mut writer = match Writer::begin(&self.app.database.runs, self.vault).await {
             Ok(writer) => writer,
@@ -592,6 +601,9 @@ impl Job {
             };
             let found = store.find_lost(&mut writer).await?;
             return Ok(found.then_some(Some(store.revision)).ok_or(stored));
+        }
+        if ready {
+            writer.is_ready();
         }
         match &mut self.store {
             Some(store) => {
@@ -616,6 +628,8 @@ async fn write_and_commit(
     store.find_lost(&mut writer).await?;
     let before = (store.revision, store.cost);
     let begins = store.write(&mut writer, vault, content).await?;
+    // Also if nobody hears that it was committed.
+    store.seq = writer.seq();
     let committed = writer.commit().await;
     if committed.is_err() {
         (store.revision, store.cost) = before;

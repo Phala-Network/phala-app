@@ -74,6 +74,8 @@ pub struct Calls {
     pub searches: Vec<Value>,
     /// Which pages it was asked for.
     pub pages: Vec<Value>,
+    /// What the push service was sent: for which device, with which headers, and how much.
+    pub pushes: Vec<(String, HeaderMap, usize)>,
     receipts: HashMap<String, Value>,
 }
 
@@ -216,6 +218,7 @@ pub async fn upstream() -> Upstream {
         .route("/private_ai/self", get(phala_self))
         .route("/search", post(web_search))
         .route("/contents", post(page))
+        .route("/push/{device}", post(push_service))
         .with_state(upstream.clone());
     tokio::spawn(async move { axum::serve(issuers, router).await });
     let router = Router::new()
@@ -318,6 +321,23 @@ async fn accepted_releases(State(upstream): State<Upstream>) -> Json<Value> {
             },
         },
     }))
+}
+
+/// It knows every device but `gone`, and is out of order for `down`.
+async fn push_service(
+    State(upstream): State<Upstream>,
+    Path(device): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> StatusCode {
+    let status = match device.as_str() {
+        "gone" => StatusCode::GONE,
+        "down" => StatusCode::SERVICE_UNAVAILABLE,
+        _ => StatusCode::CREATED,
+    };
+    let sent = (device, headers, body.len());
+    upstream.calls.lock().unwrap().pushes.push(sent);
+    status
 }
 
 fn user(headers: &HeaderMap) -> Option<String> {
@@ -781,6 +801,7 @@ pub fn quick_timing() -> Timing {
         lease: Duration::from_secs(4),
         renew_every: Duration::from_millis(300),
         save_every: Duration::from_millis(200),
+        notice_after: Duration::from_secs(1),
         ..Timing::default()
     }
 }
@@ -834,6 +855,7 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
         }),
         computer: None,
         limited_runs: true,
+        push: None,
         origins: Vec::new(),
         share_page: Some(HeaderValue::from_static(SHARE_PAGE)),
         timing,

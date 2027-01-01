@@ -19,6 +19,10 @@ where binned_until < now() + interval '7 days';
 -- Links that were ended or removed since would work again.
 update shares set ended_at = now() where ended_at is null;
 
+-- Devices that were signed out since would be told of replies. The others say their address
+-- again when they start.
+delete from push_addresses;
+
 -- The marks of an update that was under way then.
 delete from draining;
 

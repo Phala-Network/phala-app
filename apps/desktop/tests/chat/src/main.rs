@@ -8,13 +8,14 @@ mod gateway;
 mod guest;
 mod impostor;
 mod operator;
+mod push_service;
 mod sign_in;
 mod web_search;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chat_service::{
-    Config, GatewayRelease, IssuerKind, QuoteCheck, ReleaseSource, SearchConfig, SourceProvenance,
-    Timing,
+    Config, GatewayRelease, IssuerKind, PushConfig, PushServices, QuoteCheck, ReleaseSource,
+    SearchConfig, SourceProvenance, Timing,
 };
 use serde_json::json;
 use sqlx::{PgPool, postgres::PgConnectOptions};
@@ -46,6 +47,7 @@ async fn main() {
     let (gateway, gateway_release) = gateway::serve(&vendor).await;
     let issuers = sign_in::serve().await;
     let provider = web_search::serve().await;
+    let push = push_service::serve().await;
     let operator = operator::serve(PgPool::connect_lazy_with(database.clone())).await;
 
     let machine = Machine::running(&vendor, "chat");
@@ -96,6 +98,13 @@ async fn main() {
             }),
             computer: None,
             limited_runs: true,
+            push: Some(PushConfig {
+                key: "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+                    .to_owned()
+                    .into(),
+                contact: "mailto:test@example.com".into(),
+                services: PushServices::StandIn(format!("http://{push}")),
+            }),
             origins: vec![web.parse().unwrap()],
             share_page: Some(SHARE_PAGE.parse().unwrap()),
             timing: Timing::default(),
@@ -117,6 +126,7 @@ async fn main() {
         "hardware": { "root": BASE64.encode(vendor.root()), "pccs": pccs },
         "impostors": impostors,
         "operator": format!("http://{operator}/draining"),
+        "push": format!("http://{push}/push"),
     });
     std::fs::write(settings, written.to_string()).unwrap();
     println!("ready");

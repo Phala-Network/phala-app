@@ -417,6 +417,7 @@ async fn store_input(
         kind,
         revision,
         cost,
+        seq: 0,
         unsure: None,
     };
     Ok((store, base))

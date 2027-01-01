@@ -12,7 +12,7 @@ import { agree, CODE_KEPT, composer, declinePasskey, encrypted, firstChats, newU
 const errors = [];
 /** The service, the sign-in and what stands in for Intel. */
 const outside = (url) => url.hostname === "127.0.0.1";
-const { service: { addresses }, operator, impostors } = JSON.parse(await readFile(".nsh/run/settings.json", "utf8"));
+const { service: { addresses }, operator, impostors, push } = JSON.parse(await readFile(".nsh/run/settings.json", "utf8"));
 
 const watch = (context) => {
   // WebKit reports it when a size changes while it is being told. It tells the rest a frame later.
@@ -270,6 +270,93 @@ test("what to ask next comes with a proof of its own, is asked by a press, and i
   await send(page, "Suggest something else");
   await next.getByRole("button", { name: "And an otter?" }).click();
   await expect(page.getByText("You said: And an otter?")).toBeVisible();
+});
+
+test("a device whose page is closed is told that a reply is ready, and of nothing else", async ({ playwright, baseURL, request, browserName }) => {
+  test.skip(browserName !== "chromium", "Only Chromium lets a test wake a worker.");
+  // The smaller one for tests shows no notices, whatever it is allowed.
+  const browser = await playwright.chromium.launch({ channel: "chromium" });
+  const context = await browser.newContext({ baseURL, permissions: ["notifications"] });
+  watch(context);
+  const page = await context.newPage();
+  const address = `${push}/${randomUUID()}`;
+  // A browser for tests has no push service. All else is as it is, the worker too.
+  await context.addInitScript((endpoint) => {
+    const subscription = (key) => ({
+      endpoint, options: { applicationServerKey: Uint8Array.from(atob(key.replaceAll("-", "+").replaceAll("_", "/")), (char) => char.charCodeAt(0)).buffer },
+      unsubscribe: async () => { localStorage.removeItem("test.push"); return true; },
+    });
+    PushManager.prototype.getSubscription = async () => { const key = localStorage.getItem("test.push"); return key && subscription(key); };
+    PushManager.prototype.subscribe = async ({ userVisibleOnly, applicationServerKey }) => {
+      if (!userVisibleOnly || applicationServerKey.length !== 87) throw new Error("No key.");
+      localStorage.setItem("test.push", applicationServerKey);
+      return subscription(applicationServerKey);
+    };
+  }, address);
+  const told = async () => (await request.get(address)).json();
+  const user = newUser();
+  await setUp(page, user);
+  await page.getByRole("button", { name: `Account: ${user}` }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
+  const wanted = page.getByRole("switch", { name: "Tell me when a reply is ready" });
+  await wanted.click();
+  await expect(wanted).toBeChecked();
+  await expect(page.getByText("Also when Phala is closed, if this device can be reached.")).toBeVisible();
+  await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.active?.state)).toBe("activated");
+  await page.keyboard.press("Escape");
+
+  // In front of its user the page shows the reply itself.
+  await send(page, "First");
+  await expect(page.getByText("You said: First")).toBeVisible();
+  await answered(page, "First");
+  await page.waitForTimeout(7000);
+  expect(await told()).toEqual([]);
+
+  const second = await context.newPage();
+  await useModel(page, "Slow");
+  await send(page, "Count");
+  await expect(page.getByText(/\bn3\b/).first()).toBeVisible();
+  await page.close();
+  await expect.poll(told, { timeout: 40_000 }).toEqual([0]);
+
+  // What the push service then does, at the worker of the closed page.
+  await second.goto("/404.html");
+  const devtools = await context.newCDPSession(second);
+  const registration = new Promise((resolve) => devtools.on("ServiceWorker.workerRegistrationUpdated", ({ registrations }) => registrations[0] && resolve(registrations[0].registrationId)));
+  await devtools.send("ServiceWorker.enable");
+  await devtools.send("ServiceWorker.deliverPushMessage", { origin: new URL(baseURL).origin, registrationId: await registration, data: "" });
+  const shown = () => second.evaluate(async () => (await (await navigator.serviceWorker.getRegistration()).getNotifications()).map(({ title, body }) => [title, body]));
+  await expect.poll(shown).toEqual([["Your reply is ready", ""]]);
+
+  // A press leads to the page of the chats, and leaves alone what else is open of the site.
+  const press = () => context.serviceWorkers()[0].evaluate(async () => {
+    const went = [];
+    // Only a real press may do either.
+    clients.openWindow = async (url) => { went.push(`open ${new URL(url).pathname}`); };
+    WindowClient.prototype.focus = async function () { went.push(`focus ${new URL(this.url).pathname}`); };
+    await registration.showNotification("Again", { tag: "ready" });
+    const [notification] = await registration.getNotifications();
+    dispatchEvent(Object.defineProperty(new NotificationEvent("notificationclick", { notification }), "waitUntil", { value: () => {} }));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return went;
+  });
+  expect(await press()).toEqual(["open /"]);
+  await expect.poll(shown).toEqual([]);
+  const third = await context.newPage();
+  await third.goto("/");
+  await expect(third.getByRole("button", { name: `Account: ${user}` })).toBeVisible();
+  expect(await press()).toEqual(["focus /"]);
+
+  // Signing out ends the address in the browser.
+  const subscribed = () => third.evaluate(() => localStorage.getItem("test.push") !== null);
+  expect(await subscribed()).toBe(true);
+  await third.getByRole("button", { name: `Account: ${user}` }).click();
+  await third.getByText("Sign out", { exact: true }).click();
+  await signOut(third).click();
+  await expect(third.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
+  expect(await subscribed()).toBe(false);
+  await browser.close();
 });
 
 test("the network sees neither the message nor the sign-in key", async ({ page }) => {

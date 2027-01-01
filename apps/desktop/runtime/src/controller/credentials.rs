@@ -1,18 +1,6 @@
 use super::*;
 use crate::settings::ProfileCredential;
 
-/// The action of a key that no profile ever had, and that its provider could not be asked to end.
-pub(super) const END: &str = "end";
-
-fn ends(record: &RetiredCredential) -> bool {
-    matches!(record.action.as_str(), "revoke" | END)
-}
-
-/// Whether the provider was asked to end a key and did not do it. To ask again is of no use.
-pub(super) fn in_vain(error: &Error) -> bool {
-    *error == account_login::Error::Account(account_login::Reason::KeyNotDeleted).into()
-}
-
 impl DesktopRuntime {
     /// Changes `config.toml` and publishes the file status.
     pub(super) fn update_config(
@@ -127,7 +115,7 @@ impl DesktopRuntime {
         // Skip the affected records before allocating this batch's four slots.
         records.retain(|(_, record)| {
             !snapshot.target_mismatch(&record.profile_id)
-                && !(ends(record) && snapshot.withheld_key(&record.key))
+                && !(record.action == "revoke" && snapshot.withheld_key(&record.key))
         });
         records.sort_by_key(|(_, record)| record.action != "activate");
         let selected: Vec<&str> = snapshot
@@ -140,22 +128,14 @@ impl DesktopRuntime {
         let mut waiting_activation = std::collections::HashSet::new();
         for (id, record) in records.into_iter().take(4) {
             let in_use = selected.contains(&record.key.as_str());
-            if (record.action == "activate" && !in_use) || (ends(&record) && in_use) {
+            if (record.action == "activate" && !in_use) || (record.action == "revoke" && in_use) {
                 finished.push(id);
                 continue;
             }
             if record.action == "revoke" && waiting_activation.contains(&record.profile_id) {
                 continue;
             }
-            if record.action == END {
-                let (phala, _) = account_login::phala_at();
-                let ended = self.end_key(record.provider, &record.key, phala).await;
-                match ended {
-                    Ok(()) => {}
-                    Err(error) if in_vain(&error) => self.report_error(Text::AccountAnswerLost),
-                    Err(_) => continue,
-                }
-            } else if record.revoke {
+            if record.revoke {
                 match account_login::transition_credential(
                     &record.provider,
                     &record.key,

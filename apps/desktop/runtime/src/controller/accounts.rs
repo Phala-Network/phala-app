@@ -4,10 +4,10 @@ use desktop_core::contracts::{
 use desktop_core::protocol::ChatKey;
 use tokio::sync::{MappedMutexGuard, MutexGuard as AsyncMutexGuard};
 
-use super::credentials::{in_vain, END};
 use super::*;
 use crate::account_texts::{installation_id, CHAT_INSTALLATION, PHALA_NAME};
-use account_login::{PendingLogin, Waiting};
+use crate::local_state::UnusedKey;
+use account_login::{PendingLogin, Reason};
 
 fn save_outcome(result: &watch::Receiver<AccountSaveResult>) -> AccountSaveResult {
     // Hold the read guard through the closure check so a final send cannot
@@ -59,80 +59,68 @@ impl DesktopRuntime {
         Ok(())
     }
 
-    /// Ends the key of a sign-in that was given up, once it is there. It goes on when whoever
-    /// gave it up is gone, and with the next start when this service ends before. The user hears
-    /// of a key that only they can delete.
+    /// Ends the key of a sign-in that was given up, once it is there, also when whoever gave it
+    /// up is gone. Fails where there can be a key that only the user can delete.
     fn give_up(self: &Arc<Self>, pending: PendingLogin) -> JoinHandle<Result<(), Error>> {
-        let id = pending.presentation.id.clone();
-        if let Some(waiting) = pending.waiting() {
-            let noted = serde_json::to_value(waiting).map_err(|error| error.to_string());
-            let noted = noted.and_then(|waiting| {
-                self.local_state.update(|state| {
-                    state.given_up_sign_ins.insert(id.clone(), waiting);
-                    Ok(())
-                })
-            });
-            if let Err(error) = noted {
-                tracing::warn!("A given-up sign-in is not kept for the next start: {error}");
-            }
-        }
         let runtime = self.clone();
         tokio::spawn(async move {
             let phala = pending.phala.clone();
             let ended = match pending.unused_key().await {
-                Ok(Some((provider, key))) => runtime.end_unused(provider, key, &phala).await,
+                Ok(Some((provider, key))) => {
+                    let unused = UnusedKey {
+                        provider,
+                        key,
+                        tries: 0,
+                        after: 0,
+                    };
+                    // Kept before Phala is asked: nobody gets this key again.
+                    let kept = runtime.local_state.update(|state| {
+                        state.unused_keys.push(unused.clone());
+                        Ok::<_, Error>(())
+                    });
+                    if let Err(error) = kept {
+                        tracing::warn!("The key of a cancelled sign-in is not kept: {error}");
+                    }
+                    runtime.end_unused(unused, &phala).await
+                }
                 Ok(None) => Ok(()),
                 Err(error) => Err(error.into()),
             };
             if let Err(error) = &ended {
                 runtime.report_error(error.clone());
             }
-            runtime.local_state.update(|state| {
-                state.given_up_sign_ins.shift_remove(&id);
-                Ok::<_, Error>(())
-            })?;
             ended
         })
     }
 
-    /// Where the provider cannot be asked now, it is asked again until it can.
-    async fn end_unused(
-        &self,
-        provider: ServiceProvider,
-        key: String,
-        phala: &str,
-    ) -> Result<(), Error> {
-        match self.end_key(provider, &key, phala).await {
-            Ok(()) => Ok(()),
-            Err(error) if in_vain(&error) => Err(Error::account(Text::AccountAnswerLost)),
-            Err(_) => self.queue_retired(RetiredCredential {
-                profile_id: String::new(),
-                action: END.into(),
-                provider,
-                key,
-                revoke: true,
-                extra: Default::default(),
-            }),
+    /// Where the provider cannot be asked now, the key stays for another time, after a pause
+    /// that grows up to an hour.
+    async fn end_unused(&self, mut unused: UnusedKey, phala: &str) -> Result<(), Error> {
+        let ended = self.end_key(unused.provider, &unused.key, phala).await;
+        let in_vain = account_login::Error::Account(Reason::KeyNotDeleted).into();
+        self.local_state.update(|state| {
+            state.unused_keys.retain(|other| other.key != unused.key);
+            if ended.as_ref().is_err_and(|error| *error != in_vain) {
+                unused.after = desktop_core::now_secs() + (60 << unused.tries.min(6)).min(3600);
+                unused.tries += 1;
+                state.unused_keys.push(unused);
+            }
+            Ok::<_, Error>(())
+        })?;
+        match ended {
+            Err(error) if error == in_vain => Err(Error::account(Text::AccountAnswerLost)),
+            _ => Ok(()),
         }
     }
 
-    /// Goes on with what the service before did not get to.
-    pub(super) async fn finish_given_up(self: &Arc<Self>) {
-        let state = self.local_state.read();
-        for (id, waiting) in state.unwrap_or_default().given_up_sign_ins {
-            let waiting = serde_json::from_value::<Waiting>(waiting).ok();
-            // One that cannot be asked about any more can have left a key.
-            match waiting.and_then(|waiting| waiting.follow(PHALA_NAME, true).ok()) {
-                Some(pending) => drop(self.give_up(pending).await),
-                None => {
-                    self.report_error(Text::AccountAnswerLost);
-                    let forgotten = self.local_state.update(|state| {
-                        state.given_up_sign_ins.shift_remove(&id);
-                        Ok::<_, Error>(())
-                    });
-                    if let Err(error) = forgotten {
-                        tracing::warn!("{error}");
-                    }
+    /// Those whose pause is over.
+    pub(super) async fn end_unused_keys(&self) {
+        let state = self.local_state.read().unwrap_or_default();
+        for unused in state.unused_keys {
+            if unused.after <= desktop_core::now_secs() {
+                let (phala, _) = account_login::phala_at();
+                if let Err(error) = self.end_unused(unused, phala).await {
+                    self.report_error(error);
                 }
             }
         }

@@ -455,8 +455,8 @@ struct WholePhala {
     /// What the next request for a key waits for.
     hold: Arc<std::sync::atomic::AtomicBool>,
     asked: Arc<tokio::sync::Notify>,
-    /// Cannot be asked to end a key.
-    away: Arc<std::sync::atomic::AtomicBool>,
+    /// What it answers in place of ending a key, and 0 to end it. At 1 it says nothing.
+    away: Arc<std::sync::atomic::AtomicU16>,
     made: Arc<std::sync::atomic::AtomicUsize>,
     ended: Arc<Mutex<Vec<String>>>,
 }
@@ -495,8 +495,10 @@ impl WholePhala {
                 "/oauth/revoke",
                 post(
                     |State(phala): State<Self>, Form(form): Form<Token>| async move {
-                        if phala.away.load(SeqCst) {
-                            return StatusCode::BAD_GATEWAY;
+                        match phala.away.load(SeqCst) {
+                            0 => {}
+                            1 => std::future::pending().await,
+                            status => return StatusCode::from_u16(status).unwrap(),
                         }
                         phala.ended.lock().unwrap().push(form["token"].clone());
                         StatusCode::OK
@@ -524,7 +526,7 @@ impl WholePhala {
     }
 }
 
-/// Whoever cancels can be gone before the key comes, and so can this service.
+/// Whoever cancels can be gone before the key comes, and this service before the key is ended.
 #[test]
 fn the_key_of_a_cancelled_chat_sign_in_is_ended_whoever_ends_first() {
     use std::{sync::atomic::Ordering::SeqCst, time::Duration};
@@ -549,58 +551,64 @@ fn the_key_of_a_cancelled_chat_sign_in_is_ended_whoever_ends_first() {
         }
         panic!("{what}");
     };
-    let kept = || crate::local_state::load(&directory.path().join("local-state.json")).unwrap();
+    let kept = || {
+        let state = crate::local_state::load(&directory.path().join("local-state.json"));
+        state.unwrap().unused_keys
+    };
     // A sign-in that is cancelled while its key is on its way. Nobody waits for the answer.
     let cancel = |executor: &tokio::runtime::Runtime, runtime: &Arc<DesktopRuntime>| {
         phala.hold.store(true, SeqCst);
-        let id = executor.block_on(async {
+        executor.block_on(async {
             let login = runtime.begin_account_login(profile.clone()).await.unwrap();
             phala.asked.notified().await;
-            login.id
+            let cancelling = runtime.cancel_chat_login(&login.id);
+            let waited = tokio::time::timeout(Duration::from_millis(100), cancelling).await;
+            assert!(waited.is_err(), "the key is not there yet");
         });
-        let gone = executor.block_on(async {
-            let cancelling = runtime.cancel_chat_login(&id);
-            tokio::time::timeout(Duration::from_millis(100), cancelling).await
-        });
-        assert!(gone.is_err(), "the key is not there yet");
-        assert_eq!(kept().given_up_sign_ins.len(), 1);
+        phala.hold.store(false, SeqCst);
     };
 
     let executor = tokio::runtime::Runtime::new().unwrap();
     let runtime = test_runtime(&executor, directory.path());
     cancel(&executor, &runtime);
-    phala.hold.store(false, SeqCst);
     until("the key goes on working", &|| phala.ended() == ["sk-0"]);
-    until("the sign-in is kept", &|| {
-        kept().given_up_sign_ins.is_empty()
-    });
+    until("the key is kept", &|| kept().is_empty());
 
-    // Phala cannot be asked to end it at first.
-    phala.away.store(true, SeqCst);
-    cancel(&executor, &runtime);
-    phala.hold.store(false, SeqCst);
-    until("the key is forgotten", &|| {
-        kept().account_cleanup.len() == 1
-    });
-    executor.block_on(runtime.cleanup_retired()).unwrap();
-    assert_eq!(kept().account_cleanup.len(), 1);
-    phala.away.store(false, SeqCst);
-    executor.block_on(runtime.cleanup_retired()).unwrap();
-    assert_eq!(phala.ended(), ["sk-0", "sk-1"]);
-    assert!(kept().account_cleanup.is_empty());
+    // Phala cannot end it now. That says nothing of the key, so nobody is told to delete it.
+    for (status, key) in [(502, "sk-1"), (429, "sk-2")] {
+        phala.away.store(status, SeqCst);
+        cancel(&executor, &runtime);
+        until("the key is forgotten", &|| {
+            kept().iter().any(|one| one.tries == 1)
+        });
+        phala.away.store(0, SeqCst);
+        // It has a pause first.
+        executor.block_on(runtime.end_unused_keys());
+        assert!(!phala.ended().contains(&key.to_owned()));
+        let over = |state: &mut crate::local_state::LocalSecrets| {
+            state.unused_keys[0].after = 0;
+            Ok::<_, String>(())
+        };
+        runtime.local_state.update(over).unwrap();
+        executor.block_on(runtime.end_unused_keys());
+        assert_eq!(phala.ended().last().unwrap(), key);
+        assert!(kept().is_empty());
+    }
+    assert!(runtime.state().error.message().is_none());
 
-    // The service ends, and the next one goes on.
+    // The service ends while Phala is asked. Its code is spent, and the next service has the key.
+    phala.away.store(1, SeqCst);
     cancel(&executor, &runtime);
+    until("the key is not kept", &|| kept().len() == 1);
     drop(runtime);
     executor.shutdown_background();
-    phala.hold.store(false, SeqCst);
-    assert_eq!(phala.ended(), ["sk-0", "sk-1"]);
+    phala.away.store(0, SeqCst);
     let executor = tokio::runtime::Runtime::new().unwrap();
     let runtime = test_runtime(&executor, directory.path());
-    executor.block_on(runtime.finish_given_up());
-    assert_eq!(phala.ended(), ["sk-0", "sk-1", "sk-2"]);
-    assert!(kept().given_up_sign_ins.is_empty());
-    assert!(runtime.state().error.message().is_none());
+    executor.block_on(runtime.end_unused_keys());
+    assert_eq!(phala.ended(), ["sk-0", "sk-1", "sk-2", "sk-3"]);
+    assert_eq!(phala.made.load(SeqCst), 4);
+    assert!(kept().is_empty());
 }
 
 /// A Phala that gives a key at once and answers `account` when asked what it is for. Also how

@@ -13,3 +13,5 @@
 !apps/desktop/tests/chat/Cargo.toml
 !apps/desktop/tests/chat/src
 !services/chat/migrations
+# A manifest names this one, and Cargo wants the file.
+!apps/desktop/aci-client/tests/release_list.rs

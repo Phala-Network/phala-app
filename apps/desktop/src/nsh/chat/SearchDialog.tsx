@@ -1,6 +1,6 @@
 import { announce, batch, cleanup, computed, effect, fontScale, signal, Text, untracked, View, windowSize } from "nsh";
 import { Command, type CommandRef } from "nsh/base";
-import { Dialog, heightLeft, Icon, IconButton, icons, isLow } from "../ui";
+import { Dialog, heightLeft, Icon, IconButton, icons, isLow, PANEL } from "../ui";
 import { searchConversations, type SearchResult } from "./engine/history";
 import type { Message } from "./engine/types";
 import type { Sought } from "./find";
@@ -86,7 +86,7 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; /*
   });
   return (
     <Dialog open accessibilityLabel={t("list.search")} onOpenChange={({ open }) => { if (!open) props.onClose(); }}
-      class={`mx-auto ${isLow() ? "mt-2" : "mt-12 md:mt-24"} w-[94%] max-w-xl overflow-hidden rounded-(--radius-dialog) border border-border bg-popover shadow-lg`}>
+      class={`mx-auto ${isLow() ? "mt-2" : "mt-12 md:mt-24"} w-[94%] max-w-xl overflow-hidden rounded-(--radius-dialog) ${PANEL}`}>
       <Command
         ref={(ref) => { command = ref; }}
         autoFocus
@@ -118,7 +118,7 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; /*
         searchPrefix={<Icon source={icons.search} muted />}
         searchSuffix={<IconButton ghost size="sm" label={t("common.close")} icon={icons.x} onPress={props.onClose} />}
         searchBarClass="flex-row items-center gap-2.5 border-b border-border pl-4 pr-2"
-        searchClass="h-12 min-w-0 flex-1 text-sm pointer-coarse:text-base text-foreground placeholder:text-muted-foreground"
+        searchClass="h-12 min-w-0 flex-1 text-sm pointer-coarse:text-[16px] text-foreground placeholder:text-muted-foreground"
         listClass="p-2"
         // The field and the room around the dialog stay, and the line below the list, which grows with the text.
         listStyle={{ maxHeight: Math.min(384, isLow() ? Math.max(56, heightLeft() - 72 - (footer() ? 22 + 16 * fontScale() : 0)) : windowSize().height * 0.88 - 144) }}

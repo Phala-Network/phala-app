@@ -5,6 +5,7 @@ import { toneColor } from "./Display";
 import { Icon } from "./Icon";
 import { icons } from "./icons";
 import { labels } from "./labels";
+import { FLOATING } from "./motion";
 
 const marks = { success: icons.check, danger: icons.triangleAlert, neutral: icons.info, passing: icons.info };
 type NoticeTone = keyof typeof marks;
@@ -74,7 +75,7 @@ export function Notifications(props: { inSheet?: boolean; /** Over the foot of w
             // On iPhone the label would make it one element, which hides its buttons.
             accessible={platform.os === "ios" ? false : undefined}
             accessibilityLabel={item().message} onDismissRequest={dismiss}
-            class={`flex-row items-center gap-2 rounded-(--radius-toast) border border-border py-2 pl-4 pr-2 ${isBelow() ? "flex-wrap" : ""} ${props.inSheet && !props.over ? "bg-muted" : "bg-popover shadow-lg"}`}>
+            class={`flex-row items-center gap-2 rounded-(--radius-toast) py-2 pl-4 pr-2 ${isBelow() ? "flex-wrap" : ""} ${props.inSheet && !props.over ? "bg-muted" : FLOATING}`}>
             <Icon source={marks[item().tone]} color={toneColor(colorOf(item().tone))} />
             <Scroll class="min-w-0 flex-1 max-h-40">
               <Text class="text-sm text-foreground">{item().message}</Text>

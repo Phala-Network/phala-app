@@ -25,7 +25,7 @@ function Lock(props: { verification: Verification; word: string; label: string; 
       class={`min-h-8 pointer-coarse:min-h-(--touch) pointer-coarse:min-w-(--touch) shrink-0 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
       <Icon source={state().icon} size={14} color={toneColor(state().tone)} />
       <If when={!props.compact || !["verifying", "verified"].includes(props.verification.state)}>
-        <Text class={`text-xs font-medium ${TONE_TEXT[state().tone]}`}>{props.word}</Text>
+        <Text class={`text-xs font-medium ${state().tone === "success" ? "text-muted-foreground" : TONE_TEXT[state().tone]}`}>{props.word}</Text>
       </If>
     </PressTarget>
   );

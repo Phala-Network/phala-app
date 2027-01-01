@@ -3,7 +3,7 @@ import { computed, resource, Scroll, signal, Text, token, View, type JSX } from 
 import type { RequestActivity } from "../../shared/contracts";
 import { api, state } from "../session";
 import { agentName, currency, formatAudioDuration, formatDay, formatTimestamp, hasMediaUsage, isRequestCancelled, outcomeOf, usageParts, usageTokens } from "./format";
-import { AgentMark, Detail, Hint, Icon, IconButton, icons, LIT, ModelMark, Sheet, StateLabel, TONE_TEXT, toneColor, Value, PressTarget } from "../ui";
+import { AgentMark, Detail, Hint, Icon, IconButton, icons, LIT, Sheet, StateLabel, TONE_TEXT, toneColor, Value, PressTarget } from "../ui";
 import { dayKey } from "./usage-data";
 import { modelNames } from "./models";
 import { formatCost, formatCount } from "../../shared/lib/intl";
@@ -46,7 +46,7 @@ export function UsageList(props: { items: RequestActivity[]; onOpen: (activity: 
         {(item, index) => (
           <View>
             <If when={startsDay(index(), item().at)} else={<View class="mx-2 h-px bg-border/50" />}>
-              <View class={`${COLUMNS} rounded-(--radius-item) bg-muted/60 py-2 @max-[720px]/records:flex`} classList={{ "mt-3": index() > 0 }}>
+              <View class={`${COLUMNS} rounded-(--radius-item) bg-foreground/4 py-2 @max-[720px]/records:flex`} classList={{ "mt-3": index() > 0 }}>
                 <Text class="text-xs font-semibold text-foreground">{formatDay(item().at * 1_000)}</Text>
                 <Text class={HEADING}>{t("common.agent")}</Text>
                 <Text class={HEADING}>{t("common.model")}</Text>
@@ -81,12 +81,10 @@ function UsageRow(props: { activity: RequestActivity; name: string; onOpen: () =
         <Text class="text-xs text-muted-foreground @max-[720px]/records:col-start-3 @max-[720px]/records:row-start-2 @max-[720px]/records:text-right @max-[480px]/records:col-start-2" style={{ fontVariant: ["tabular-nums"] }}>{formatTimestamp(at())}</Text>
         <View class="min-w-0 flex-row items-center gap-2">
           <AgentMark compact id={props.activity.agent} name={client()} />
-          <Text class="min-w-0 shrink text-sm font-semibold text-foreground">{client()}</Text>
+          <Text class="min-w-0 shrink text-sm font-medium text-foreground">{client()}</Text>
         </View>
         <View class="min-w-0 flex-row items-center gap-2 @max-[480px]/records:col-start-1 @max-[480px]/records:row-start-2">
-          <If when={props.activity.model} else={<View class="size-6 items-center justify-center"><Icon source={icons.network} muted /></View>}>
-            {(id) => <ModelMark id={id()} />}
-          </If>
+          <If when={!props.activity.model}><View class="size-6 items-center justify-center"><Icon source={icons.network} muted /></View></If>
           <Text class="min-w-0 flex-1 line-clamp-2 text-sm text-foreground" tooltip={<Hint label={target()} />}>{props.name}</Text>
         </View>
         <View class="min-w-0 flex-row items-center gap-1.5 @max-[720px]/records:justify-end">
@@ -173,7 +171,7 @@ function Evidence(props: { activity: RequestActivity }): JSX.Element {
   const detailIsPlain = () => a().leftDevice && [402, 403, 429].includes(a().status);
   return (
     <View class="gap-4">
-      <View class={`gap-1 rounded-xl border p-3 ${result().tone === "success" ? "border-success/30 bg-success/10" : result().tone === "danger" ? "border-destructive/30 bg-destructive/10" : "border-border bg-muted/40"}`}>
+      <View class={`gap-1 rounded-(--radius-group) p-4 ${result().tone === "success" ? "bg-success/10" : result().tone === "danger" ? "bg-destructive/10" : "bg-muted"}`}>
         <View class="flex-row items-center gap-2">
           <Icon source={result().icon} color={toneColor(result().tone)} />
           <Text class={`min-w-0 flex-1 text-sm font-medium ${TONE_TEXT[result().tone]}`}>{result().title}</Text>
@@ -189,10 +187,7 @@ function Evidence(props: { activity: RequestActivity }): JSX.Element {
         </Detail>
         <Detail term={t("receipt.request")}><Value mono text={a().method + " " + a().path} /></Detail>
         <If when={a().model}>{(id) => <Detail term={t("common.model")}>
-          <View class="flex-row items-center gap-2">
-            <ModelMark id={id()} />
-            <View class="min-w-0 flex-1"><Value mono text={id()} /></View>
-          </View>
+          <Value mono text={id()} />
         </Detail>}</If>
         <Detail term={t("receipt.outcome")}>
           <View class="flex-row items-center gap-2">
@@ -277,7 +272,7 @@ function SignedReceipt(props: { recordId: string }): JSX.Element {
                 </View>
                 <IconButton size="sm" label={t("receipt.copy")} icon={isCopied(document()) ? icons.check : icons.copy} onPress={() => void copy(document())} />
               </View>
-              <Scroll horizontal class="rounded-xl bg-muted/50">
+              <Scroll horizontal class="rounded-(--radius-group) bg-code">
                 <Text class="select-text p-3 font-mono text-xs text-foreground">{readableReceipt(document())}</Text>
               </Scroll>
             </View>

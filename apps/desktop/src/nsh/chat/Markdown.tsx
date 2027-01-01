@@ -149,7 +149,7 @@ export function Markdown(props: MarkdownProps): JSX.Element {
   const width = signal(Infinity);
   return (
     <If when={!heavy()} else={<FoundText selectable found={props.found} document={asDocument(props.text)} class={READING} />}>
-      <View class="gap-3" onLayout={({ bounds }) => width.set(bounds.size.width)}>
+      <View class="gap-4" onLayout={({ bounds }) => width.set(bounds.size.width)}>
         <If when={!open() || written()?.shown.trim()}><Written {...props} live={written()} last={!open()} ending={ending} width={width()} /></If>
         <If when={open()}>{(code) => <OpenCode language={code().language} code={code().code} soft={props.soft !== false} ending={ending} />}</If>
       </View>
@@ -207,13 +207,14 @@ function Written(props: MarkdownProps & { /** What of it shows while it is writt
       streamingCaret={waiting() && last() ? <Caret /> : undefined}
       renderMath={(formula) => <Formula formula={formula} inWords={inWords()} width={props.width} />}
       renderImage={(image) => <ImageLink source={image.src} alt={image.alt} />}
-      class={`gap-3 ${READING}`}
+      class={`gap-4 ${READING}`}
       classes={{
         // Closer to their own text than to the one before. NSH gives them twice the room that other chats do.
-        heading: "mt-0 -mb-1.5",
-        heading1: "text-xl leading-7",
-        heading2: "text-lg leading-7",
-        heading3: "text-base leading-6",
+        heading: "mt-3 -mb-1.5",
+        heading1: "text-[22px] leading-[30px] tracking-[-0.018em]",
+        heading2: "text-[19px] leading-7 tracking-[-0.014em]",
+        code: "rounded-[6px] bg-accent px-1.5 py-px text-[0.85em] text-foreground",
+                heading3: "text-base leading-6",
         link: "text-success",
         // The gap after a bullet or number is as in other chats: NSH's own is half of it.
         listMarker: "mr-1.5",
@@ -222,7 +223,8 @@ function Written(props: MarkdownProps & { /** What of it shows while it is writt
         // Without columns of its own the grid makes all alike. Only lines between the rows.
         tableGrid: `min-w-0 grid-cols-none auto-cols-[minmax(${COLUMN}px,auto)] border-l-0 border-t-0`,
         tableHead: "bg-transparent",
-        tableCell: "border-r-0",
+        tableCell: "border-r-0 border-border px-5 py-2.5 text-[15px] leading-6",
+        tableHeaderCell: "border-r-0 border-border px-5 py-2 text-[13px] leading-5 font-medium text-muted-foreground",
         // For a finger its menu has a line of its own, which is room enough above it.
         table: `group/table ${props.found ? "" : "pointer-coarse:-mt-3"}`,
       }}
@@ -246,9 +248,9 @@ function CodeFrame(props: { language?: string; code: string; /** A press on its 
     setTimeout(() => copied.set(false), 1600);
   };
   return (
-    <View class="overflow-hidden rounded-(--radius-code) border border-border bg-muted">
+    <View class="overflow-hidden rounded-(--radius-code) bg-code">
       {/* Over the code, which would take a part of the button from a finger. */}
-      <View class="z-10 flex-row items-center justify-between pl-4 pr-1 pt-1 pointer-coarse:pr-(--touch-over) pointer-coarse:pt-(--touch-over)">
+      <View class="z-10 flex-row items-center justify-between pl-5 pr-2 pt-2 pointer-coarse:pr-(--touch-over) pointer-coarse:pt-(--touch-over)">
         <Text class="min-w-0 shrink truncate text-xs text-muted-foreground">{props.language}</Text>
         <IconButton ghost size="xs" label={copied() ? t("common.copied") : t("message.copyCode")} icon={copied() ? icons.check : icons.copy} disabled={props.writing} onPress={() => void copy()} />
       </View>
@@ -257,7 +259,7 @@ function CodeFrame(props: { language?: string; code: string; /** A press on its 
   );
 }
 
-const CODE_CLASSES = { codeBlock: "rounded-none border-0 bg-transparent" };
+const CODE_CLASSES = { codeBlock: "rounded-none border-0 bg-transparent", codeBlockCode: "px-5 pb-5 pt-1.5 text-[14px] leading-[23px]" };
 
 /** Code whose end is yet to come. It has no colors, which would take more of each frame the longer it gets. */
 function OpenCode(props: { language: string; code: string; soft: boolean; ending: Ending }) {

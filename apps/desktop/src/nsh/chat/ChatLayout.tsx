@@ -1,7 +1,7 @@
 // The list of chats and the open chat: side by side where there is room, else
 // the chat with the list in a side menu, as in other chat apps. iOS and Android
 // draw the header of the page; elsewhere the page brings its own.
-import { Image, platform, safeAreaInsets, Scroll, signal, Storage, Text, untracked, View, type JSX, type ViewRef } from "nsh";
+import { Image, platform, safeAreaInsets, Scroll, signal, Storage, Text, token, untracked, View, type JSX, type ViewRef } from "nsh";
 import { createNavStack, NavPage, NavStack, Sheet } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import phala from "../assets/service-phala.svg";
@@ -63,14 +63,14 @@ const HEADER_ITEM = `flex-row items-center ${platform.os === "ios" ? "h-9 ps-1" 
 /** The header of a page where the system draws none. `edge`: nothing is beside it, so the buttons of the window are over it. */
 export function Bar(props: { edge?: boolean; children?: JSX.Element }) {
   return (
-    <View desktop={{ windowDrag: true }} class="h-12 flex-row items-center gap-1 border-b border-border" style={{ paddingLeft: (props.edge ? titleBar().left : 0) + 8, paddingRight: titleBar().right + 8 }}>
+    <View desktop={{ windowDrag: true }} class="h-14 flex-row items-center gap-1" style={{ paddingLeft: (props.edge ? titleBar().left : 0) + 14, paddingRight: titleBar().right + 14 }}>
       {props.children}
     </View>
   );
 }
 
 export function BarTitle(props: { text: string }) {
-  return <Text role="header" accessibilityLevel={1} class="min-w-0 flex-1 truncate pl-2 text-sm font-semibold text-foreground">{props.text}</Text>;
+  return <Text role="header" accessibilityLevel={1} class="min-w-0 flex-1 truncate pl-2 text-sm font-medium text-foreground">{props.text}</Text>;
 }
 
 /** Something needs the user. The label beside it says so in words. */
@@ -79,7 +79,7 @@ const AttentionDot = (props: { class?: string }) => <View accessibilityElementsH
 /** Above a sidebar: whose app this is, after the buttons of the window, and what puts the sidebar away. */
 export function SidebarTop(props: { children?: JSX.Element }) {
   return (
-    <View desktop={{ windowDrag: true }} class="h-12 flex-row items-center gap-2 pr-2" style={{ paddingLeft: titleBar().left ? titleBar().left + 8 : 18 }}>
+    <View desktop={{ windowDrag: true }} class="h-14 flex-row items-center gap-2 pr-2.5" style={{ paddingLeft: titleBar().left ? titleBar().left + 8 : 20 }}>
       <Image src={phala} accessibilityElementsHidden class="size-5" />
       <Text class="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">Phala</Text>
       {props.children}
@@ -163,7 +163,7 @@ export function ChatLayout(props: {
         </NavStack>
         {/* Escape, a press beside it and the Back of Android close it. */}
         <Sheet open={menu()} side="left" accessibilityLabel={t("list.chats")} onOpenChange={({ open }) => menu.set(open)}
-          popupClass="w-80 max-w-[85%] bg-background" backdropClass="bg-neutral-950/40">
+          popupClass="w-80 max-w-[85%] bg-sidebar" backdropClass="bg-neutral-950/40">
           <View class="min-h-0 flex-1" style={{ paddingTop: insets().top, paddingBottom: insets().bottom }}>
             <Layer menu />
             {props.list(() => <SidebarTop />)}
@@ -171,7 +171,7 @@ export function ChatLayout(props: {
         </Sheet>
       </>}>
         <View class="min-h-0 flex-1 flex-row overflow-hidden">
-          <View role="navigation" accessibilityLabel={t("list.chats")} class="w-64 shrink-0 border-r border-border" classList={{ hidden: props.navigation.gone(), "-ml-64": props.navigation.beside() }}>
+          <View role="navigation" accessibilityLabel={t("list.chats")} class="w-(--width-sidebar) shrink-0" classList={{ "bg-sidebar": !windowMaterial(), hidden: props.navigation.gone() }} style={{ marginLeft: props.navigation.beside() ? -token("width-sidebar") : 0 }}>
             <SidebarTop>
               {/* The first stop of the keyboard: past the whole sidebar. Over the name, and seen only with the focus. */}
               <View class="absolute top-2 opacity-0 focus-within:opacity-100" style={{ left: titleBar().left + 8, pointerEvents: "none" }}>

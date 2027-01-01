@@ -40,7 +40,7 @@ const aboutOf = (item: Opened) => item.kind === "file" ? formatBytes(item.size) 
 export function PreviewCard(props: { item: PreviewItem; onOpen: (item: PreviewItem) => void }) {
   return (
     <PressTarget accessibilityLabel={t("preview.open", { title: nameOf(props.item) })} onPress={() => props.onOpen(props.item)}
-      class={`min-h-(--touch) max-w-full self-start flex-row items-center gap-2.5 rounded-xl border border-border bg-card px-3 py-1.5 shadow-xs ${LIT}`}>
+      class={`min-h-(--touch) max-w-full self-start flex-row items-center gap-2.5 rounded-(--radius-chip) bg-muted px-3 py-1.5 ${LIT}`}>
       <Icon source={ICON[props.item.kind]} size={20} muted />
       <View class="min-w-0 shrink">
         <Text class="truncate text-sm font-medium text-foreground">{nameOf(props.item)}</Text>
@@ -127,10 +127,10 @@ function Heading(props: { item: Opened; actions: JSX.Element; onClose: () => voi
   // For a keyboard and a screen reader the preview begins here.
   requestAnimationFrame(() => close?.focus());
   return (
-    <View desktop={{ windowDrag: true }} class="h-12 flex-row items-center gap-1 border-b border-border pl-4" style={{ paddingRight: titleBar().right + 8 }}>
+    <View desktop={{ windowDrag: true }} class="h-14 flex-row items-center gap-1 pl-5" style={{ paddingRight: titleBar().right + 14 }}>
       <Icon source={iconOf(props.item)} muted />
       <View class="ml-1 min-w-0 flex-1 flex-row items-baseline gap-2">
-        <Text role="header" accessibilityLevel={2} accessibilityLabel={regionOf(props.item)} class="min-w-0 shrink truncate text-sm font-semibold text-foreground">{titleOf(props.item)}</Text>
+        <Text role="header" accessibilityLevel={2} accessibilityLabel={regionOf(props.item)} class="min-w-0 shrink truncate text-sm font-medium text-foreground">{titleOf(props.item)}</Text>
         <If when={aboutOf(props.item)}>{(about) => <Text class="text-xs text-muted-foreground">{about()}</Text>}</If>
       </View>
       {props.actions}

@@ -5,7 +5,7 @@ import { Application, currentWindow, titleBar, Window, type MenuItem } from "nsh
 import lightIcon from "./assets/app-icon-light.png";
 import darkIcon from "./assets/app-icon-dark.png";
 import { addChat, api, backendConnected, initialize, isWeb, navigate, notify, page, pages, report, retryConnection, signIn, status, titleOf, type Page } from "./session";
-import { Button, Field, Icon, IconButton, icons, Muted, PressTarget } from "./ui";
+import { Button, Field, Icon, IconButton, icons, LIT_PLACE, Muted, OPEN_PLACE, PressTarget } from "./ui";
 import { TAGLINE } from "../shared/contracts";
 import { Choices } from "./ui/Choices";
 import { Notifications } from "./ui/Notifications";
@@ -72,10 +72,10 @@ function Login() {
   }
   return (
     <Scroll class="flex-1" contentClass="grow items-center justify-center p-5">
-      <View class="w-full max-w-sm gap-5 rounded-(--radius-card) border border-border bg-card p-6 shadow-sm">
+      <View class="w-full max-w-sm gap-5 p-6">
         <View class="gap-3">
           <Image src={appIcon()} class="size-10" />
-          <Text class="text-lg font-medium text-foreground">{t("shell.signInTitle")}</Text>
+          <Text class="text-2xl font-medium tracking-[-0.018em] text-foreground">{t("shell.signInTitle")}</Text>
           <Muted text={t("shell.signInText")} />
         </View>
         <View class="gap-2">
@@ -99,16 +99,16 @@ function Navigation(props: { usageCache: UsageCache }) {
     navigate(next, next === "usage" ? usageSelection(props.usageCache)?.filters : undefined);
   };
   return (
-    <View style={{ width: sidebarWidth() }} class="gap-0.5 border-r border-sidebar-border px-2" classList={{ "bg-sidebar": !windowMaterial() }}>
+    <View style={{ width: sidebarWidth() }} class="gap-0.5 px-2.5" classList={{ "bg-sidebar": !windowMaterial() }}>
       <View desktop={{ windowDrag: true }} class="mb-5" classList={{ "pl-1.5": !compact() }} style={{ paddingTop: titleBar().left > 0 ? titleBar().height : 12 }}>
         <Brand />
       </View>
       <Each of={pages}>{(item) => (
         <PressTarget onPress={() => selectTab(item())} selected={page() === item()} accessibilityLabel={titleOf(item())}
-          class="h-(--height-nav) flex-row items-center gap-2.5 rounded-(--radius-nav) px-2.5 hover:bg-sidebar-accent"
-          classList={{ "bg-sidebar-accent": page() === item(), "justify-center": compact() }}>
+          class="h-(--height-nav) flex-row items-center gap-3 rounded-(--radius-nav) px-2.5"
+          classList={{ [OPEN_PLACE]: page() === item(), [LIT_PLACE]: page() !== item(), "justify-center": compact() }}>
           <Icon source={navigationIcons[item()]} />
-          <If when={!compact()}><Text class="text-sm text-foreground" classList={{ "font-semibold": page() === item() }}>{titleOf(item())}</Text></If>
+          <If when={!compact()}><Text class="text-sm text-foreground">{titleOf(item())}</Text></If>
         </PressTarget>
       )}</Each>
       <View class="mt-auto items-center pb-3">

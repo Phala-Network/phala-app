@@ -23,7 +23,7 @@ const narrow = () => windowSize().width < 480;
 /** A file on its way into the composer. */
 export function ReadingChip(props: { reading: Reading }) {
   return (
-    <View class="min-h-16 max-w-60 flex-row items-center gap-2.5 rounded-(--radius-chip) border border-border bg-card pl-3 pr-1.5" classList={{ "min-w-56": narrow() }}>
+    <View class="min-h-16 max-w-60 flex-row items-center gap-2.5 rounded-(--radius-chip) bg-foreground/6 pl-3 pr-1.5" classList={{ "min-w-56": narrow() }}>
       <View class="animate-spin motion-reduce:animate-none"><Icon source={icons.loaderCircle} size={20} muted /></View>
       <View class="min-w-0 shrink grow gap-0.5 py-1.5">
         <Text class="truncate text-sm font-medium text-foreground">{props.reading.name}</Text>
@@ -49,13 +49,13 @@ export function AttachmentChip(props: { attachment: Attachment; onOpen?: () => v
           // Small to the eye, so that the picture is seen. For a finger it reaches over the edge, not to the middle, which opens the picture.
           <PressTarget accessibilityLabel={t("attach.remove", { name: props.attachment.name })} tooltip={<Hint label={t("attach.remove", { name: props.attachment.name })} />} onPress={() => remove()()}
             class="group absolute right-1 top-1 pointer-coarse:-right-2 pointer-coarse:-top-2 rounded-full pointer-coarse:p-3 pointer-coarse:pb-0 pointer-coarse:pl-0">
-            <View class="size-6 items-center justify-center rounded-full border border-border bg-card group-hover:bg-accent group-active:bg-accent-active"><Icon source={icons.x} size={12} /></View>
+            <View class="size-6 items-center justify-center rounded-full border border-border bg-popover group-hover:bg-accent group-active:bg-accent-active"><Icon source={icons.x} size={12} /></View>
           </PressTarget>
         )}</If>
       </View>
     }>
       {(item) => (
-        <View {...(open() ? row.area : {})} class="min-h-16 max-w-60 flex-row items-center gap-2.5 rounded-(--radius-chip) border border-border bg-card pl-3"
+        <View {...(open() ? row.area : {})} class="min-h-16 max-w-60 flex-row items-center gap-2.5 rounded-(--radius-chip) bg-foreground/6 pl-3"
           classList={{ ...(open() ? row.look() : {}), "pr-1.5": Boolean(props.onRemove), "pr-4": !props.onRemove, "min-w-56": Boolean(props.onRemove) && narrow() }}>
           <If when={open()}><row.Target /></If>
           <Icon source={file() ? icons.fileText : icons.image} size={20} muted />

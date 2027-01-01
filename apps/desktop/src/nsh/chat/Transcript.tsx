@@ -37,8 +37,8 @@ const OWN_MOVE = 600;
 const HEARD = 200;
 /** The keys that scroll back. */
 const BACK = ["pageup", "home", "up", "shift+space"];
-/** The room above and below the messages, `py-3`. */
-const PADDING = 12;
+/** The room above and below the messages, `py-6`. */
+const PADDING = 24;
 /** How much of a question that is cropped rests in view: the measure of assistant-ui (MIT). */
 const TALL_SHOWN = 96;
 
@@ -402,16 +402,16 @@ export function Transcript(props: {
           accessibilityLabel={t("message.list")}
           testID="transcript"
           class="flex-1"
-          contentClass="py-3"
+          contentClass="py-6" fadingEdgeLength={isMobileApp ? undefined : 20}
         >
           {(message) => {
             const role = computed(() => message().role);
             // Its code may come to the screen only after its end.
             effect(() => { if ((message() as AssistantMessage).status === "streaming") written.add(message().id); });
             return (
-              <View class="w-full max-w-3xl self-center px-4"
+              <View class="w-full max-w-[768px] self-center px-4 sm:px-5"
                 style={{ minHeight: props.messages.at(-1)?.id === message().id && room() || undefined }}>
-                <View onLayout={({ bounds }) => measure(message().id, bounds.size.height)}>
+                <View onLayout={({ bounds }) => measure(message().id, bounds.size.height)} classList={{ "mt-6": role() === "user" && props.messages[0]?.id !== message().id }}>
                 <If when={!message().erased} else={<DeletedMessage message={message()} version={version(message())} actions={props.actions} />}>
                   <If when={role() === "user"} else={
                     <Reply

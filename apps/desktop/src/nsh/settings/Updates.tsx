@@ -128,7 +128,7 @@ export function Advanced(props: { bare?: boolean }): JSX.Element {
     if (confirmed && !locked()) await resetSettings(afterReset);
   };
   const open = signal(false);
-  const list = () => <List bare={props.bare}>
+  const list = () => <List>
     <If when={capabilities.nativeUpdates}><ChannelRow /></If>
     <If when={capabilities.cliRegistration}><CliCommand /></If>
     <If when={state().configFiles.configPath}>

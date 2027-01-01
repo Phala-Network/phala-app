@@ -37,7 +37,7 @@ function FileCard(props: { file: GivenFile; onOpen?: (file: GivenFile) => void; 
   };
   const row = pressRow({ label: () => opens() ? t("preview.open", { title: name() }) : `${name()} ${t("computer.elsewhere")}`, disabled: () => !opens(), onPress: () => props.onOpen!(props.file) });
   return (
-    <View {...row.area} class="min-h-16 w-full flex-row items-center gap-2.5 rounded-(--radius-chip) border border-border bg-card pl-3 pr-1.5 sm:w-72" classList={opens() ? row.look() : {}}>
+    <View {...row.area} class="min-h-16 w-full flex-row items-center gap-2.5 rounded-(--radius-chip) bg-muted pl-3 pr-1.5 sm:w-72" classList={opens() ? row.look() : {}}>
       <row.Target />
       <Icon source={icons.fileText} size={20} muted />
       <View class="min-w-0 flex-1 gap-0.5 py-1.5">

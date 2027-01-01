@@ -1,6 +1,6 @@
 import { cleanup, effect, type JSX, keymap, platform, signal, Text, untracked, View, type ViewRef, windowSize } from "nsh";
 import { SERVICE_PROVIDERS } from "../../shared/contracts";
-import { Button, icons, Muted, type Pane, PaneBack, Panes, panesFit, Section, Segmented, Select, SheetFrame, SheetScroll, Switch, TextArea } from "../ui";
+import { Button, icons, Muted, type Pane, PaneBack, Panes, panesFit, Section, Segmented, Select, SheetFrame, SheetHeadRoom, SheetScroll, Switch, TextArea } from "../ui";
 import { type Account, type AccountStore, payerOf } from "./account-store";
 import { aboutPayer } from "./account-usage";
 import { AccountAvatar } from "./Account";
@@ -67,6 +67,9 @@ export interface ChatSettingsProps {
   pane?: ChatPane;
 }
 
+/** The width of their names beside a part. */
+const COLUMN = 232;
+
 /** In a dialog, where one of the parts takes their place. */
 export function SettingsSheet(props: ChatSettingsProps & { place: SettingsPlace; onClose: () => void }) {
   const { place } = props;
@@ -77,11 +80,14 @@ export function SettingsSheet(props: ChatSettingsProps & { place: SettingsPlace;
     pane.set(name);
   };
   const column = () => panesFit(windowSize().width);
-  const part = () => column() ? undefined : CHAT_PANES.find(({ name }) => name === pane());
+  const part = () => CHAT_PANES.find(({ name }) => name === pane()) ?? (column() ? CHAT_PANES[0] : undefined);
   return (
-    <SheetFrame open wide title={t("common.settings")} heading={part()?.title()} onClose={props.onClose}
-      mark={<If when={part()}><View class="-ml-2"><PaneBack label={t("settings.back")} onPress={() => show(undefined)} /></View></If>}>
-      <Panes label={t("settings.panes")} panes={CHAT_PANES} column={column()} value={pane()} onChange={show} view={(name) => (
+    <SheetFrame open wide column={column() ? COLUMN : undefined} full={!column()} title={t("common.settings")} heading={part()?.title()} onClose={props.onClose}
+      mark={<If when={!column() && part()}><View class="-ml-2"><PaneBack label={t("settings.back")} onPress={() => show(undefined)} /></View></If>}>
+      <Panes label={t("settings.panes")} panes={CHAT_PANES} column={column()} value={pane()} onChange={show} toned columnWidth={COLUMN}
+        columnTop={() => <Text role="header" class="px-5 pb-3 pt-5 text-base font-semibold text-foreground">{t("common.settings")}</Text>}
+        top={() => <SheetHeadRoom />}
+        view={(name) => (
         <SheetScroll place={place}>
           <ChatSettings {...props} pane={name} list={place.list} onSignOut={() => { props.onClose(); props.onSignOut(); }} />
         </SheetScroll>
@@ -160,7 +166,7 @@ export function ChatSettings(props: ChatSettingsProps) {
     onPress: () => props.onOpen(list),
   });
   return (
-    <View class="gap-6">
+    <View class="gap-9">
       <If when={shows("general") && !props.inApp}>
         <Group bare={Boolean(props.pane)} title={t("settings.general")}>
           <SettingRow title={t("settings.language")}>
@@ -191,7 +197,7 @@ export function ChatSettings(props: ChatSettingsProps) {
         <If when={props.vault}>{(vault) => <CodeSettings vault={vault()} onShow={() => props.onOpen("code")} />}</If>
       </If>
       <If when={shows("chat")}>
-        <Section plain title={t("settings.instructions")}>
+        <Section title={t("settings.instructions")}>
           <View class="gap-2">
             <Muted text={t("settings.instructionsAbout")} />
             <TextArea label={t("settings.instructions")} placeholder={t("settings.instructionsExample")} value={instructions()} maxLength={MAX_INSTRUCTIONS}

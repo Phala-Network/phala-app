@@ -13,8 +13,9 @@ const FOCUS = "focus-visible:border-ring-gap focus-visible:ring-(length:--ring-w
 
 /** How a row lights up under the pointer and while it is pressed, the same in every list. */
 export const LIT = "hover:bg-accent active:bg-accent-active";
-/** For places to go to: the one that is open has the ground of `LIT`, so the pointer's is lighter. */
-export const LIT_PLACE = "hover:bg-muted active:bg-accent-active";
+/** For places to go to, and the one that is open. See-through, as they stand on the sidebar, which may be the system's material. */
+export const LIT_PLACE = "hover:bg-foreground/4 active:bg-foreground/10";
+export const OPEN_PLACE = "bg-sidebar-accent";
 /** For a quiet button. See-through, so that it shows on a lit row too. */
 export const LIT_QUIET = "hover:bg-foreground/8 active:bg-foreground/15";
 
@@ -34,10 +35,11 @@ export function pressRow(row: { label: () => string; onPress: () => void; state?
     area: { onPress: press, onPressDown: () => pressed.set(!row.disabled?.()), onPressUp: release, onTouchEnd: release, onTouchCancel: release, focusable: false, accessible: false } as const,
     look: () => ({
       "ring-2 ring-inset ring-ring": focused() && inputModality() === "keyboard",
-      "bg-accent-active": pressed(),
-      "bg-accent": !pressed() && !!row.current?.(),
+      "bg-accent-active": pressed() && !row.current,
+      "bg-foreground/10": pressed() && !!row.current,
+      [OPEN_PLACE]: !pressed() && !!row.current?.(),
       "hover:bg-accent": !pressed() && !row.current,
-      "hover:bg-muted": !pressed() && !!row.current && !row.current(),
+      "hover:bg-foreground/4": !pressed() && !!row.current && !row.current(),
     }),
     Target: (props: { ref?: (node: ViewRef) => void }): JSX.Element => (
       <BaseButton ref={props.ref} accessibilityLabel={row.label()} accessibilityState={row.state?.()} disabled={row.disabled?.()} onPress={press} class="pointer-events-none absolute inset-0"
@@ -58,8 +60,9 @@ export function PressTarget(props: ButtonProps) {
 
 const VARIANT: Record<ButtonVariant, string> = {
   primary: "bg-brand hover:bg-brand-hover active:bg-primary-active",
-  danger: "bg-destructive/10 hover:bg-destructive/20 active:bg-destructive/25",
-  outline: "border-control-border bg-control hover:bg-control-hover active:bg-accent-active shadow-xs shadow-shadow-control",
+  danger: "bg-destructive/8 hover:bg-destructive/14 active:bg-destructive/20",
+  // See-through, as it stands on notices and cards too.
+  outline: "bg-foreground/10 hover:bg-foreground/15 active:bg-foreground/20",
   link: "",
   ghost: LIT_QUIET,
 };
@@ -77,8 +80,8 @@ const ICON_COLOR = { primary: "brand-foreground", danger: "destructive", outline
 // A finger needs the room of `--touch`, a pointer much less.
 const SIZE: Record<ButtonSize, string> = {
   xs: "h-6 gap-1 px-2.5 pointer-coarse:h-(--touch)",
-  sm: "h-(--height-button) gap-1 px-3 pointer-coarse:h-(--touch)",
-  md: "h-(--height-button-lg) gap-1.5 px-3 pointer-coarse:h-(--touch)",
+  sm: "h-(--height-button) gap-1 px-4 pointer-coarse:h-(--touch)",
+  md: "h-(--height-button-lg) gap-1.5 px-4 pointer-coarse:h-(--touch)",
 };
 
 /**
@@ -112,7 +115,7 @@ export function Button(props: {
       disabled={props.disabled || props.loading}
       busy={props.loading}
       onPress={() => props.onPress()}
-      class={`group min-w-0 max-w-full ${props.wide ? "w-full" : ""} shrink-0 flex-row items-center justify-center rounded-(--radius-control) border border-transparent disabled:opacity-50 ${FOCUS} ${SIZE[size()]} ${VARIANT[variant()]}`}
+      class={`group min-w-0 max-w-full ${props.wide ? "w-full" : ""} shrink-0 flex-row items-center justify-center rounded-(--radius-control) border border-transparent disabled:opacity-50 transition duration-150 ease-out motion-safe:active:scale-[0.97] ${FOCUS} ${SIZE[size()]} ${VARIANT[variant()]}`}
     >
       <If when={props.loading} else={<>
         <If when={props.mark}>{(mark) => <BrandMark source={mark()} />}</If>
@@ -122,7 +125,7 @@ export function Button(props: {
           <Icon source={icons.loaderCircle} size={iconSize()} color={iconColor()} />
         </View>
       </If>
-      <Text class={`min-w-0 shrink truncate font-medium ${size() === "xs" ? "text-xs" : "text-sm"} ${LABEL[variant()]}`}>{props.label}</Text>
+      <Text class={`min-w-0 shrink truncate ${variant() === "ghost" ? "" : "font-medium"} ${size() === "xs" ? "text-xs" : "text-sm"} ${LABEL[variant()]}`}>{props.label}</Text>
       <If when={props.trailingIcon}>{(icon) => <Icon source={icon()} size={size() === "xs" ? 12 : 14} color={iconColor()} />}</If>
     </BaseButton>
   );
@@ -132,7 +135,7 @@ export function Button(props: {
 const ICON_BUTTON_SIZE = { default: "size-(--height-composer) pointer-coarse:size-(--touch)", sm: "size-(--height-icon) pointer-coarse:size-(--touch)", xs: "size-6 pointer-coarse:size-(--touch) pointer-coarse:-m-(--touch-over)" } as const;
 
 /** A round outline (or `ghost` or `primary`) button with only an icon; its label names it and is its tooltip, followed by what there is to know `about` it. A `primary` one is grey until there is something to do. */
-export function IconButton(props: { label: string; about?: string; icon: IconSource; size?: keyof typeof ICON_BUTTON_SIZE; ghost?: boolean; primary?: boolean; disabled?: boolean; ref?: (node: ViewRef) => void; onPress: () => void }): JSX.Element {
+export function IconButton(props: { label: string; about?: string; icon: IconSource; size?: keyof typeof ICON_BUTTON_SIZE; ghost?: boolean; /** For one of several that accompany something. */ muted?: boolean; primary?: boolean; disabled?: boolean; ref?: (node: ViewRef) => void; onPress: () => void }): JSX.Element {
   return (
     <BaseButton
       ref={props.ref}
@@ -141,9 +144,9 @@ export function IconButton(props: { label: string; about?: string; icon: IconSou
       tooltip={<Hint label={props.label} about={props.about} />}
       disabled={props.disabled}
       onPress={() => props.onPress()}
-      class={`shrink-0 items-center justify-center rounded-(--radius-icon) border border-transparent ${FOCUS} ${ICON_BUTTON_SIZE[props.size ?? "default"]} ${props.primary ? props.disabled ? "bg-accent" : VARIANT.primary : `disabled:opacity-50 ${props.ghost ? VARIANT.ghost : VARIANT.outline}`}`}
+      class={`shrink-0 items-center justify-center rounded-(--radius-icon) border border-transparent transition duration-150 ease-out motion-safe:active:scale-[0.97] ${FOCUS} ${ICON_BUTTON_SIZE[props.size ?? "default"]} ${props.primary ? props.disabled ? "bg-accent" : VARIANT.primary : `disabled:opacity-50 ${props.ghost ? VARIANT.ghost : "border-control-border bg-control hover:bg-control-hover active:bg-accent-active shadow-[0_2px_8px_rgba(0,0,0,0.08)]"}`}`}
     >
-      <Icon source={props.icon} size={props.size === "xs" ? 12 : 16} color={props.primary ? token(props.disabled ? "muted-foreground" : "brand-foreground") : undefined} />
+      <Icon source={props.icon} size={props.size === "xs" ? 14 : props.muted ? 16 : 18} color={props.primary ? token(props.disabled ? "muted-foreground" : "brand-foreground") : props.muted ? token("muted-foreground") : undefined} />
     </BaseButton>
   );
 }

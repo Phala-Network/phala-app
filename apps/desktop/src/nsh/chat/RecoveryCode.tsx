@@ -1,4 +1,4 @@
-// The recovery code: shown at the first start, or offered later when a passkey made the key.
+// The recovery code: shown at the first start, or offered after an answer when a passkey made the key.
 import { batch, effect, lifecycle, platform, type Signal, signal, Storage, Text, View } from "nsh";
 import { formatDay } from "../../shared/lib/intl";
 import { Button, icons, Section, Sheet } from "../ui";
@@ -8,7 +8,7 @@ import { notify } from "../ui/Notifications";
 import { copySecret } from "./clipboard";
 import { sentences, t } from "./i18n";
 import type { SaveFile } from "./save-file";
-import type { ChatHost } from "./store";
+import type { ChatHost, ChatStore } from "./store";
 import { SettingRow } from "./SettingRow";
 import type { VaultStore } from "./vault-store";
 import { VaultError } from "./VaultError";
@@ -80,8 +80,6 @@ export function RecoveryCodeSheet(props: Pick<ChatHost, "saveFile" | "copySecret
     batch(() => { vault.error.set(undefined); instead.set(true); vault.replaceCode(); });
   };
   effect(() => { if (!open(vault)?.codeMissing && !code()) props.onClose(); });
-  // Right after the passkey was made nothing more is asked for, so the code is there at once.
-  effect(() => { if (!vault.busy() && open(vault)?.codeMissing && !code() && vault.codeAtHand()) void vault.offerCode(); });
   return (
     <Sheet open title={t("vault.code")} onClose={later} footer={<>
       <Button size="md" variant="ghost" label={t(replaces() || instead() ? "common.cancel" : "vault.later")} disabled={vault.busy()} onPress={later} />
@@ -120,25 +118,47 @@ export function CodeSettings(props: { vault: VaultStore; onShow: () => void }) {
   );
 }
 
-/** Once at the first chance, and once more when the chats are a week old. */
-export function isDue(last: string | null, { id, createdOn }: { id: string; createdOn: string }, now: number): boolean {
+/** Once after an answer, when there is something to lose, and once more when the chats are a week old. */
+export function isDue(last: string | null, { id, createdOn }: { id: string; createdOn: string }, now: number, answered: boolean): boolean {
   const [chats, at] = last?.split(" ") ?? [];
   const reminder = Date.parse(createdOn) + WEEK;
-  return chats !== id || (Number(at) < reminder && now >= reminder);
+  return chats === id ? Number(at) < reminder && now >= reminder : answered || now >= reminder;
 }
 
-/** Calls `offer` when it is time to. */
-export function offerCodeInTime(vault: VaultStore, offer: () => void) {
-  let asked = false;
+/** Whether an answer in a chat that is kept was written to its end while this page was there. */
+function answeredHere(store: ChatStore): () => boolean {
+  const answered = signal(false);
+  let writing: string | undefined;
   effect(() => {
-    const state = open(vault);
-    const set = state?.codeMissing && state.vaults.find(({ current }) => current);
-    if (!set || asked) return;
-    asked = true;
-    void Storage.getItem(CODE_OFFERED).catch(() => null).then((last) => {
-      if (!isDue(last, set, Date.now()) || !open(vault)?.codeMissing) return;
-      offer();
-      return Storage.setItem(CODE_OFFERED, `${set.id} ${Date.now()}`);
-    }).catch(() => {});
+    const reply = store.messages().at(-1);
+    if (reply?.role !== "assistant" || store.selected().temporary) return;
+    if (reply.status === "streaming") writing = reply.id;
+    else if (reply.id === writing && reply.status === "done" && !reply.truncated) answered.set(true);
   });
+  return answered;
+}
+
+/** Whether to offer the code above the message field, until `done`. */
+export function createCodeOffer(vault: VaultStore, store: ChatStore) {
+  const answered = answeredHere(store);
+  /** What was answered last. Not known until it is read. */
+  const last = signal<string | null | undefined>(undefined);
+  void Storage.getItem(CODE_OFFERED).catch(() => null).then(last.set);
+  const missing = () => {
+    const state = open(vault);
+    return state?.codeMissing ? state.vaults.find(({ current }) => current) : undefined;
+  };
+  return {
+    due: () => {
+      const chats = missing(), before = last();
+      return Boolean(chats && before !== undefined && isDue(before, chats, Date.now(), answered()));
+    },
+    done() {
+      const chats = missing();
+      if (!chats) return;
+      const now = `${chats.id} ${Date.now()}`;
+      last.set(now);
+      void Storage.setItem(CODE_OFFERED, now).catch(() => {});
+    },
+  };
 }

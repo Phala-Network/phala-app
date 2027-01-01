@@ -26,7 +26,7 @@ import type { PreviewItem } from "./preview/find";
 import { WithPreview } from "./preview/Preview";
 import { MoveSheet, ProjectSheet } from "./Projects";
 import { followNotices } from "./reply-notice";
-import { offerCodeInTime } from "./RecoveryCode";
+import { createCodeOffer } from "./RecoveryCode";
 import { saveGiven } from "./Computer";
 import { SearchDialog } from "./SearchDialog";
 import { SettingsPage, SettingsPartSheet } from "./SettingsPage";
@@ -220,10 +220,10 @@ export function ChatPage(props: {
   effect(() => navigation.showSettings(settingsPaged()));
   /** The sign-in has expired: everything here stays for the next one. */
   const signingIn = signal(false);
-  if (props.vault) {
-    tellDeletionStopped(props.vault);
-    offerCodeInTime(props.vault, () => savingCode.set(true));
-  }
+  if (props.vault) tellDeletionStopped(props.vault);
+  const codeOffer = props.vault && createCodeOffer(props.vault, store);
+  /** The code is asked for at once. The window says what it is for, and is there when the passkey does not work. */
+  const showCode = () => { codeOffer?.done(); savingCode.set(true); void props.vault?.offerCode(); };
 
   /** Whether a reply is in front of the user, and no other page of the app in its place. */
   const shown = (id: string) => !around?.page() && store.messages().some((message) => message.id === id && !message.erased);
@@ -296,7 +296,7 @@ export function ChatPage(props: {
   /** A draft belongs to its conversation, or to the message being edited. */
   const composer = () => (
     <Each of={[editing()?.id ?? wishing()?.id ?? queued()?.id ?? selected().id]}>
-      {() => <Composer store={store} onSignIn={() => signingIn.set(true)} onOpen={attachment.set} onUnlock={reading() ? props.vault!.retry : undefined} usedUp={usedUp()} unread={unread()} editing={change()} onEditEnd={endEditing} onEditLast={() => { if (written()) editLast?.(focusMessage); }} onRegenerate={regenerate} onField={(shown) => { field = shown; }} />}
+      {() => <Composer store={store} onSignIn={() => signingIn.set(true)} onOpen={attachment.set} onUnlock={reading() ? props.vault!.retry : undefined} usedUp={usedUp()} unread={unread()} codeOffer={codeOffer?.due() ? { show: showCode, later: codeOffer.done } : undefined} editing={change()} onEditEnd={endEditing} onEditLast={() => { if (written()) editLast?.(focusMessage); }} onRegenerate={regenerate} onField={(shown) => { field = shown; }} />}
     </Each>
   );
   /** On a phone the message box of a new chat is where it stays: the first message does not move it. */

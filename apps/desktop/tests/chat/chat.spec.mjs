@@ -701,10 +701,12 @@ test("chats start with a passkey alone, and the code saved afterwards opens them
   await addPasskeyDevice(page);
   await signIn(page, user);
   await page.getByRole("button", { name: "Continue with Face ID, fingerprint or passkey" }).click();
-  const code = await recoveryCode(page);
-  await page.getByRole("button", { name: CODE_KEPT }).click();
   await send(page, "No code first");
   await expect(reply(page, "Encrypted")).toBeVisible();
+  // Offered only now, and the code only after the passkey was used again.
+  await page.getByRole("button", { name: "Show recovery code" }).click();
+  const code = await recoveryCode(page);
+  await page.getByRole("button", { name: CODE_KEPT }).click();
   const other = await newDevice(browser);
   await signIn(other, user);
   await unlock(other, code);
@@ -996,9 +998,9 @@ test("who lost the only passkey makes a new code on a device that is still open"
   const { devtools, authenticatorId } = await addPasskeyDevice(page);
   await signIn(page, user);
   await page.getByRole("button", { name: "Continue with Face ID, fingerprint or passkey" }).click();
-  await page.getByRole("button", { name: "Later" }).click();
   await send(page, "Only a passkey");
   await expect(reply(page, "Encrypted")).toBeVisible();
+  await page.getByRole("button", { name: "Later" }).click();
   await devtools.send("WebAuthn.clearCredentials", { authenticatorId });
   await page.reload();
   await expect(page.getByText("You said: Only a passkey")).toBeVisible();
@@ -1046,9 +1048,9 @@ test("a new code in place of a passkey counts only once it is saved, and is not 
   const show = page.getByRole("button", { name: "Show recovery code" });
   await signIn(page, user);
   await page.getByRole("button", { name: "Continue with Face ID, fingerprint or passkey" }).click();
-  await page.getByRole("button", { name: "Later" }).click();
   await send(page, "Mine");
   await expect(reply(page, "Encrypted")).toBeVisible();
+  await page.getByRole("button", { name: "Later" }).click();
   await page.reload();
   await openCodeSheet(page, user);
   await expect(show).toBeVisible();
@@ -1099,9 +1101,9 @@ test("somebody with the user's sign-in cannot keep the user's passkey from openi
   const { devtools, authenticatorId } = await addPasskeyDevice(page);
   await signIn(page, user);
   await page.getByRole("button", { name: "Continue with Face ID, fingerprint or passkey" }).click();
-  await page.getByRole("button", { name: "Later" }).click();
   await send(page, "Still mine");
   await expect(reply(page, "Encrypted")).toBeVisible();
+  await page.getByRole("button", { name: "Later" }).click();
   const { credentials: [{ credentialId }] } = await devtools.send("WebAuthn.getCredentials", { authenticatorId });
 
   // Two more sets of chats that name the user's passkey, each with a salt of its own.
@@ -1114,7 +1116,6 @@ test("somebody with the user's sign-in cannot keep the user's passkey from openi
     await signIn(thief, user);
     await startNewChats(thief, "Lost your passkey?");
     await thief.getByRole("button", { name: "Continue with Face ID, fingerprint or passkey" }).click();
-    await thief.getByRole("button", { name: "Later" }).click();
     await expect(encrypted(thief)).toBeVisible();
     await thief.close();
   }
@@ -1122,7 +1123,6 @@ test("somebody with the user's sign-in cannot keep the user's passkey from openi
   await devtools.send("Storage.clearDataForOrigin", { origin: new URL(page.url()).origin, storageTypes: "all" });
   await signIn(page, user);
   await page.getByRole("button", { name: "Use passkey" }).click();
-  await page.getByRole("button", { name: "Later" }).click();
   await page.getByRole("button", { name: "A title from the model" }).first().click({ force: true });
   await expect(page.getByText("You said: Still mine")).toBeVisible();
 });
@@ -2154,9 +2154,7 @@ test("signing out with a passkey alone offers the recovery code first", async ({
   await addPasskeyDevice(page);
   await signIn(page, user);
   await page.getByRole("button", { name: "Continue with Face ID, fingerprint or passkey" }).click();
-  await page.getByRole("button", { name: "Later" }).click();
-  // The sheet that closes is in the page for a moment, and the same one is opened again.
-  await expect(page.getByRole("button", { name: "Later" })).toHaveCount(0);
+  await expect(encrypted(page)).toBeVisible();
   await askToSignOut(page, user);
   await expect(page.getByText(/Only your passkey opens your chats again/)).toBeVisible();
   await expect(page.getByText(/not sent/)).toHaveCount(0);

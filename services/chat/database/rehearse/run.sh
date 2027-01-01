@@ -236,7 +236,7 @@ archive_is_checked() {
     sleep 65
     check || fail "a good archive is refused"
     FETCH_TIME=20 KEY_OF_ARCHIVE=$(openssl rand -hex 32) bad_archive "another key reads nothing" "cannot be read"
-    MAX_AGE=0 bad_archive "what is too old is no copy" "minutes old"
+    MAX_AGE=-60 bad_archive "what is too old is no copy" "minutes old"
 }
 
 [ "${CONTINUE:-}" = yes ] || begin

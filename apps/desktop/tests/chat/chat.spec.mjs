@@ -659,9 +659,10 @@ test("what never arrived and is deleted without a connection is gone, also after
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
   await cutOff(page);
   await openThere();
-  // The first tab can still try again, so the edit is not offered here too.
+  // The first tab can still try again, so nothing of the edit shows here.
   const checking = other.getByText("Checking delivery…");
-  await expect(checking).toBeVisible();
+  await other.waitForTimeout(1000);
+  await expect(checking).toHaveCount(0);
   await expect(edited).toHaveCount(0);
   await rolls.hover();
   await page.getByRole("button", { name: "More actions" }).first().click();
@@ -2613,6 +2614,17 @@ test("a chat that changed is looked at again before it is shared, and its links 
   await expect(signOut(page)).toBeEnabled();
 });
 
+/** Opens a chat in another tab, by its title or its first message. */
+async function openChat(at, text) {
+  await at.goto("/");
+  await chatRow(at, `(A title from the model|${text})`).click({ force: true });
+  // An edit that came back stands in the place of the message, and a stopped reply does not name it.
+  await expect(at.getByRole("heading", { name: `You: ${text}`, exact: true }).or(at.getByText(`You said: ${text}`)).first()).toBeVisible();
+  await expect(encrypted(at)).toBeVisible();
+}
+/** A picture for whoever looks at the change, where SHOTS names a folder. */
+const shot = (at, name) => process.env.SHOTS ? at.screenshot({ path: `${process.env.SHOTS}/${test.info().project.name}-${name}.png` }) : undefined;
+
 test("an unanswered send stays separate from a new draft until delivery is checked again", async ({ page }) => {
   await setUp(page, newUser());
   await send(page, "First");
@@ -2636,7 +2648,7 @@ test("an unanswered send stays separate from a new draft until delivery is check
   await expect(page.getByText("Not sent", { exact: true })).toHaveCount(0);
 });
 
-test("another tab waits for a delayed request instead of offering to send it twice", async ({ page }) => {
+test("a request on its way shows in the tab that sent it alone, and arrives once", async ({ page }) => {
   await setUp(page, newUser());
   await send(page, "First");
   await answered(page, "First");
@@ -2648,17 +2660,13 @@ test("another tab waits for a delayed request instead of offering to send it twi
   // Wait out the device's draft save interval before opening the second tab.
   await page.waitForTimeout(1000);
   const other = await page.context().newPage();
-  await other.goto("/");
-  await chatRow(other, "(A title from the model|First)").click({ force: true });
-  await expect(other.getByText("You said: First")).toBeVisible();
-  await expect(encrypted(other)).toBeVisible();
-  await expect(other.getByText("Checking delivery…")).toBeVisible();
-  await expect(other.getByRole("button", { name: "Add to draft" })).toHaveCount(0);
+  await openChat(other, "First");
+  await other.waitForTimeout(1000);
+  for (const text of ["Delayed question", "Checking delivery…", "Not sent"]) await expect(other.getByText(text, { exact: true })).toHaveCount(0);
   release();
   await Promise.all(held.map((route) => route.continue()));
   await expect(other.getByText("You said: Delayed question")).toBeVisible();
-  await expect(other.getByText("Checking delivery…")).toHaveCount(0);
-  await expect(other.getByRole("button", { name: "Add to draft" })).toHaveCount(0);
+  await expect(other.getByRole("heading", { name: "You: Delayed question" })).toHaveCount(1);
   await expect(composer(other)).toHaveValue("");
 });
 
@@ -2683,33 +2691,66 @@ test("two tabs keep a draft each, and one that is closed leaves its words to the
   await expect(composer(other)).toHaveValue("Written here");
 });
 
-test("a waiting message that two tabs send in the same moment goes once", async ({ page }) => {
+/** A chat with a stopped reply and one message in its queue, in the first tab. */
+async function queued(page, text) {
   await setUp(page, newUser());
   await useModel(page, "Slow");
   await send(page, "Count");
   await expect(page.getByText(/\bn3\b/).first()).toBeVisible();
-  await composer(page).fill("Once only");
+  await composer(page).fill(text);
   await page.getByRole("button", { name: "Add to the queue", exact: true }).click();
   await page.getByRole("button", { name: "Stop the reply" }).click();
   await expect(page.getByTestId("transcript").getByText("You stopped this reply.")).toBeVisible();
-  await page.waitForTimeout(1000);
+  await page.waitForTimeout(800);
+}
+const queueIn = (at) => at.getByRole("group", { name: "Queued messages" });
+
+test("a waiting message is in one of two tabs, and goes to the other one when that closes", async ({ page }) => {
+  await queued(page, "Once only");
   const other = await page.context().newPage();
+  await openChat(other, "Count");
+  await expect(queueIn(page).getByText("Once only")).toBeVisible();
+  await other.waitForTimeout(1000);
+  await expect(queueIn(other)).toHaveCount(0);
+  await shot(page, "queue-first-tab");
+  await shot(other, "queue-second-tab");
+  await page.close();
+  await expect(queueIn(other).getByText("Once only")).toBeVisible();
+  await shot(other, "queue-second-tab-after-closing");
+  await other.getByRole("button", { name: "Send next", exact: true }).click();
+  await expect(other.getByRole("heading", { name: "You: Once only" })).toHaveCount(1);
+  await expect(queueIn(other)).toHaveCount(0);
+  await other.waitForTimeout(1000);
+  await other.reload();
+  await expect(other.getByRole("heading", { name: "You: Once only" })).toHaveCount(1);
+  await expect(other.getByText(/^\d\/\d$/)).toHaveCount(0);
+});
+
+test("a queued message goes once although another tab is offline, comes back and reloads during its reply", async ({ page }) => {
+  // The model takes half a minute.
+  test.slow();
+  await queued(page, "Only once");
+  const other = await page.context().newPage();
+  const connect = await standIn(other, "**/ohttp-gateway", (route) => route.abort());
   await other.goto("/");
   await chatRow(other, "(A title from the model|Count)").click({ force: true });
-  const go = (at) => at.getByRole("button", { name: "Send next", exact: true });
-  for (const at of [page, other]) await expect(at.getByRole("group", { name: "Queued messages" }).getByText("Once only")).toBeVisible();
-  await expect(go(other)).toBeEnabled();
-  // Pressed without a wait: in the slower tab the button may be gone already.
-  const buttons = await Promise.all([page, other].map((at) => go(at).elementHandle()));
-  await Promise.all(buttons.map((button) => button.evaluate((element) => element.click())));
-  for (const at of [page, other]) {
-    await expect(at.getByRole("heading", { name: "You: Once only" })).toHaveCount(1);
-    await expect(at.getByRole("group", { name: "Queued messages" })).toHaveCount(0);
-  }
-  await page.waitForTimeout(1000);
-  await page.reload();
-  await expect(page.getByRole("heading", { name: "You: Once only" })).toHaveCount(1);
-  await expect(page.getByText(/^\d\/\d$/)).toHaveCount(0);
+  await other.waitForTimeout(1000);
+  await expect(other.getByRole("button", { name: "Options for Only once" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Send next", exact: true }).click();
+  await expect(page.getByText(/\bn6\b/).last()).toBeVisible();
+  connect();
+  await other.reload();
+  await expect(encrypted(other)).toBeVisible();
+  const heading = other.getByRole("heading", { name: "You: Only once", exact: true });
+  await expect(heading).toHaveCount(1);
+  // Nothing goes by itself at the end of the reply.
+  await expect(page.getByRole("button", { name: "Add to the queue" })).toHaveCount(0, { timeout: 60_000 });
+  await other.waitForTimeout(2000);
+  await expect(heading).toHaveCount(1);
+  await expect(other.getByRole("button", { name: "Options for Only once" })).toHaveCount(0);
+  await other.reload();
+  await expect(heading).toHaveCount(1);
+  await expect(other.getByText(/^\d\/\d$/)).toHaveCount(0);
 });
 
 test("a message that was sent just before the page is closed is not in the field again", async ({ page }) => {
@@ -2739,7 +2780,7 @@ test("a message that was sent just before the page is closed is not in the field
   }
 });
 
-test("an edit that came back is sent once when two tabs send it in the same moment", async ({ page }) => {
+test("an edit that came back is in one of two tabs, and what is written there is not lost or sent twice", async ({ page }) => {
   await setUp(page, newUser());
   await send(page, "Bread");
   await answered(page, "Bread");
@@ -2752,28 +2793,34 @@ test("an edit that came back is sent once when two tabs send it in the same mome
   await page.waitForTimeout(500);
   await page.close();
   connect();
-  const tabs = [await page.context().newPage(), await page.context().newPage()];
-  for (const at of tabs) {
-    await at.goto("/");
-    await chatRow(at, "(A title from the model|Bread)").click({ force: true });
-    await expect(encrypted(at)).toBeVisible();
-    await expect(at.getByRole("textbox", { name: "Edit message" })).toHaveValue("Rolls");
-    await expect(at.getByText("Checking delivery…")).toHaveCount(0);
-    await expect(at.getByRole("button", { name: "Send", exact: true }).first()).toBeEnabled();
-  }
-  await Promise.all(tabs.map((at) => at.getByRole("textbox", { name: "Edit message" }).press("Enter")));
-  for (const at of tabs) await expect(at.getByText(/^[12]\/2$/)).toBeVisible();
-  await tabs[0].waitForTimeout(1500);
-  for (const at of tabs) {
-    await expect(at.getByRole("textbox", { name: "Edit message" })).toHaveCount(0);
-    await expect(at.getByText(/^\d\/3$/)).toHaveCount(0);
-  }
-  await tabs[0].reload();
-  // Which of the two versions is open depends on the tab that stored the chat last.
-  await expect(tabs[0].getByText(/^[12]\/2$/)).toBeVisible();
-  const later = tabs[0].getByRole("button", { name: "Later version" });
-  if (await later.isEnabled()) await later.click();
-  await answered(tabs[0], "Rolls");
+  const [first, second] = [await page.context().newPage(), await page.context().newPage()];
+  const edit = (at) => at.getByRole("textbox", { name: "Edit message" });
+  const canSend = (at) => expect(at.getByRole("button", { name: "Send", exact: true }).first()).toBeEnabled();
+  await openChat(first, "Bread");
+  await expect(edit(first)).toHaveValue("Rolls");
+  await openChat(second, "Bread");
+  await second.waitForTimeout(1000);
+  await expect(edit(second)).toHaveCount(0);
+  await shot(first, "edit-first-tab");
+  await shot(second, "edit-second-tab");
+  // Sent in other words without a connection. The tab closes, and the other one goes on with those words.
+  await canSend(first);
+  await edit(first).fill("Croissants");
+  const resume = await cutOff(first);
+  await edit(first).press("Enter");
+  await expect(first.getByRole("heading", { name: "You: Croissants", exact: true }).or(edit(first))).toBeVisible();
+  await first.waitForTimeout(800);
+  await first.close();
+  resume();
+  await expect(edit(second)).toHaveValue("Croissants");
+  await shot(second, "edit-second-tab-after-closing");
+  await canSend(second);
+  await edit(second).press("Enter");
+  await answered(second, "Croissants");
+  await second.waitForTimeout(1000);
+  await second.reload();
+  await expect(second.getByText(/^[12]\/2$/)).toBeVisible();
+  await expect(edit(second)).toHaveCount(0);
 });
 
 test("an edit that is still on its way in one tab is not offered in another", async ({ page }) => {
@@ -2789,9 +2836,9 @@ test("an edit that is still on its way in one tab is not offered in another", as
   await other.goto("/");
   await chatRow(other, "(A title from the model|Bread)").click({ force: true });
   await expect(encrypted(other)).toBeVisible();
-  await expect(other.getByText("Checking delivery…")).toBeVisible();
-  // It was offered at once. Nothing else tells that it will not be.
+  // Nothing else tells that it will not be offered.
   await other.waitForTimeout(1000);
+  await expect(other.getByText("Checking delivery…")).toHaveCount(0);
   await expect(other.getByRole("textbox", { name: "Edit message" })).toHaveCount(0);
   release();
   await Promise.all(held.map((route) => route.continue()));

@@ -2,13 +2,17 @@
 // learned from LibreChat (MIT, https://github.com/danny-avila/LibreChat, packages/api/src/conversations
 // and packages/api/src/import): which nodes ChatGPT never showed, and how the messages follow each other.
 import { withoutMetadata } from "../image-metadata";
-import { fromBase64, toBase64 } from "../service/bytes";
+import { fromBase64, toBase64, utf8 } from "../service/bytes";
 import { MAX_MEMORY } from "./memory";
+import { cleanName } from "./names";
 import { cleanTitle } from "./reply";
 import { reveal, textOf, withoutFile } from "./tree";
-import { type AssistantMessage, type Conversation, type ImagePart, type ImportSource, MAX_INSTRUCTIONS, type Memory, type Message, type MessagePart, type SearchPart, type WholeProject } from "./types";
+import { type AssistantMessage, type Conversation, type Extent, type ImagePart, type ImportSource, MAX_INSTRUCTIONS, type Memory, type Message, type MessagePart, type SearchPart, type WholeProject } from "./types";
 
 type Row = Record<string, unknown>;
+
+/** Of a document there is only what another app read: nobody can tell whether its file had more. */
+const READ_ELSEWHERE: Extent = { unit: "percent", read: 100, of: 100 };
 
 export interface ImportedChats {
   source: ImportSource;
@@ -249,7 +253,7 @@ function claude(chat: Row, { now, missing, newId }: ImportOptions): Exported | u
     const attached = rows(message.attachments);
     for (const { file_name, file_type, file_size, extracted_content } of attached) {
       const text = words(extracted_content);
-      if (text) parts.push({ type: "file", id: newId(), name: words(file_name) ?? "text.txt", mediaType: words(file_type) ?? "text/plain", size: Number(file_size) || text.length, text });
+      if (text) parts.push({ type: "file", id: newId(), name: cleanName(words(file_name) ?? "text.txt"), mediaType: words(file_type) ?? "text/plain", size: Number(file_size) || utf8(text).length, text, extent: READ_ELSEWHERE });
     }
     const lost = [...rows(message.files), ...attached.filter(({ extracted_content }) => !words(extracted_content))];
     files += lost.length;

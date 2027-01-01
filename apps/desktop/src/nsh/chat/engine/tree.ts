@@ -1,7 +1,9 @@
 // A conversation is a tree: editing a message or asking again adds a sibling,
 // and the page shows one path through it.
+import { utf8 } from "../service/bytes";
 import { onlyRead } from "./markdown";
-import type { Attachment, Conversation, Message, MessagePart, Source } from "./types";
+import { cleanName } from "./names";
+import type { Attachment, Conversation, FilePart, Message, MessagePart, Source } from "./types";
 
 const key = (parentId: string | null) => parentId ?? "";
 
@@ -133,8 +135,18 @@ export const reportOf = (message: Message): string => message.parts.some(({ type
 export const textWithSources = (message: Message): string =>
   [reportOf(message), sourcesOf(message).map(({ n, title, url }) => `- [${n}] ${title}: <${url}>`).join("\n")].filter(Boolean).join("\n\n");
 
+/** Kinds of files whose text is never the file. */
+const NOT_TEXT = /\.(?:pdf|docx?|pptx?|xlsx?|od[tps]|rtf|epub|zip|png|jpe?g|gif|webp|heic)$/i;
+/** Whether the chat has an attached file itself, which then is its text. */
+export const isWholeFile = ({ name, mediaType, text, size, extent }: FilePart): boolean =>
+  !extent && !NOT_TEXT.test(name) && !/pdf|officedocument|msword|ms-(?:excel|powerpoint)/.test(mediaType) && utf8(text).length === size;
+
 export function attachmentsOf(message: Message): Attachment[] {
-  return message.parts.filter((part): part is Attachment => part.type === "image" || part.type === "file");
+  return message.parts.flatMap((part) => {
+    if (part.type !== "image" && part.type !== "file") return [];
+    const name = cleanName(part.name);
+    return name === part.name ? part : { ...part, name };
+  });
 }
 
 /** A step as a copy of its chat has it: the file it gave stays with the first chat. */

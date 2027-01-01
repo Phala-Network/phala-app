@@ -2,6 +2,7 @@
 import { isUsable, nextToCover, shortened } from "./compaction";
 import { uuidv7 } from "./ids";
 import { offeredLinks } from "./links";
+import { cleanName } from "./names";
 import { askMemory, memoryText, ownWords, withAnswer } from "./memory";
 import type { Records, Upload } from "./records";
 import { beginRun } from "./reply";
@@ -9,7 +10,7 @@ import { isPlan, plannedFor, withoutReport } from "./research";
 import type { Start } from "./runs";
 import type { Chats } from "./state";
 import { mergeItems } from "./stored";
-import { activePath, append, attachmentsOf, textOf, versionsOf } from "./tree";
+import { activePath, append, attachmentsOf, isWholeFile, textOf, versionsOf } from "./tree";
 import { type Bytes, fromBase64, utf8 } from "../service/bytes";
 import type { AssistantMessage, Attachment, ChatSettings, ChatTransport, Conversation, FilePart, Memory, Message, Turn } from "./types";
 
@@ -42,7 +43,7 @@ export interface AskingOptions {
 export function uploadNames(names: readonly string[]): string[] {
   const taken = new Set<string>();
   return names.map((name) => {
-    const clean = name.replace(/[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069/\\]/gu, "_").trim().replace(/^\.+$/, "") || "file";
+    const clean = cleanName(name);
     const [, stem, ending] = /^(.+?)(\.[^.]{1,16})?$/s.exec(clean)!;
     for (let number = 1; ; number++) {
       const end = `${number > 1 ? ` (${number})` : ""}${ending ?? ""}`;
@@ -93,7 +94,7 @@ export function createAsking(options: AskingOptions) {
       if (part.type === "image") return { id: part.id, name: part.name, content: () => fromBase64(part.dataUrl.slice(part.dataUrl.indexOf(",") + 1)) };
       const original = options.originalOf?.(part.id);
       const whole = original ?? utf8(part.text);
-      return { id: part.id, name: original || whole.length === part.size ? part.name : `${part.name}.txt`, content: () => whole };
+      return { id: part.id, name: original || isWholeFile(part) ? part.name : `${part.name}.txt`, content: () => whole };
     });
     const names = uploadNames(files.map(({ name }) => name));
     const id = await records.prepareComputer(files.map((file, index) => ({ ...file, name: names[index]! })));

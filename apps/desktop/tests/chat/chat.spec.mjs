@@ -1592,6 +1592,8 @@ test("a withdrawn release stays refused when an older list comes again", async (
     await expect(encrypted(page)).toHaveCount(0);
     publishOlder();
   }
+  // A reload that cuts the check off in WebKit lets it ask Intel itself for what it did not get here, which the headers forbid.
+  errors.splice(0, errors.length, ...errors.filter((message) => !message.includes("https://certificates.trustedservices.intel.com/IntelSGXRootCA.der")));
 });
 
 test("a reply whose hardware could not be checked is not called encrypted, and is checked again", async ({ page }) => {

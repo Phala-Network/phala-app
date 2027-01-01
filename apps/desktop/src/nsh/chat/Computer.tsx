@@ -1,7 +1,7 @@
 // The user's computer: turning it on for a chat, what a reply shows of each step there, and its files.
 import { signal, Storage, Text, View } from "nsh";
 import { inLanguage } from "../../shared/lib/intl";
-import { Button, Icon, icons, LIT, PressTarget } from "../ui";
+import { Button, Icon, icons, LIT, PressTarget, Unfold, WorkingMark } from "../ui";
 import { choose, confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
 import { formatBytes } from "./attachments";
@@ -69,16 +69,16 @@ export function ComputerStep(props: { part: ToolPart; active: boolean; open: boo
       <View class="gap-2">
         <PressTarget disabled={!opens()} accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
           class="min-h-8 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control)">
-          <Icon source={icons.monitor} size={14} muted />
+          <If when={props.active && props.part.state === "input-available"} else={<Icon source={icons.monitor} size={14} muted />}><WorkingMark working /></If>
           <Text class="line-clamp-2 min-w-0 shrink text-sm leading-5 text-muted-foreground">{label()}</Text>
           <If when={opens()}><Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted /></If>
         </PressTarget>
         <If when={props.open && opens()}>
-          <View class="gap-3 border-l-2 border-border pl-3">
+          <Unfold class="gap-3 border-l-2 border-border pl-3">
             <If when={input()}><Passage title={t(props.part.name === "run_command" ? "computer.command" : "computer.content")} text={input()} /></If>
             <If when={written()}><Passage title={t("computer.output")} text={written()} /></If>
             <If when={note()}><Text class="text-xs leading-4 text-muted-foreground">{note()}</Text></If>
-          </View>
+          </Unfold>
         </If>
       </View>
     </If>

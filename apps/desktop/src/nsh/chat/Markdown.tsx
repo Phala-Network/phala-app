@@ -1,6 +1,6 @@
 import { cleanup, Clipboard, computed, effect, linkedSignal, reduceMotion, signal, Text, token, untracked, View, type JSX } from "nsh";
 import { TextView, type TextViewCodeBlock, type TextViewProps, type TextViewRef, type TextViewTable } from "nsh/base";
-import { ActionMenu, Button, Icon, IconButton, icons, LIT_QUIET } from "../ui";
+import { ActionMenu, Button, Icon, IconButton, icons, LIT_QUIET, Unfold, WorkingMark } from "../ui";
 import { notify } from "../ui/Notifications";
 import { copyItem } from "./clipboard";
 import { colorCode } from "./code-colors";
@@ -335,8 +335,9 @@ function TableMenu(props: { table: TextViewTable; saveFile?: SaveFile }) {
   );
 }
 
-export function Caret(props: { /** Within a line of code, which a higher one would stretch. */ inCode?: boolean }) {
-  return <View class={`ml-0.5 ${props.inCode ? "h-3" : "h-4"} w-1.5 animate-pulse rounded-sm bg-muted-foreground motion-reduce:animate-none`} />;
+/** At the end of a text that pauses. */
+function Caret(props: { /** Within a line of code, which a higher one would stretch. */ inCode?: boolean }) {
+  return <Unfold class="ml-1.5"><WorkingMark working size={props.inCode ? 11 : 14} /></Unfold>;
 }
 
 function ImageLink(props: { source: string; alt?: string }) {

@@ -17,7 +17,7 @@ export { popup, SWAP } from "./motion";
 export { heightLeft, isLow, isTiny } from "./room";
 export { createRows } from "./rows";
 export { PICKER, PICKER_LIST, PickerItem, Segmented, Select } from "./Selection";
-export { Rise, StartMark } from "./Start";
+export { Rise, StartMark, Unfold, WorkingMark } from "./Start";
 export { type Pane, PaneBack, Panes, PANES, panesFit } from "./Panes";
 export { Sheet, SheetContent, SheetFrame, SheetHead, SheetScroll } from "./Sheet";
 export { Switch } from "./Switch";

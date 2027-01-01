@@ -1,5 +1,5 @@
 import { type ClipboardItem, computed, effect, type InputRef, linkedSignal, platform, signal, Text, untracked, View, type ViewRef, type JSX } from "nsh";
-import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, toneColor, type IconSource, WRITING } from "../ui";
+import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, toneColor, type IconSource, Unfold, WorkingMark, WRITING } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
@@ -11,7 +11,7 @@ import { toHtml } from "./formats";
 import { errorText, t } from "./i18n";
 import type { Found } from "./find";
 import { asDocument, readMarkdown } from "./markdown-document";
-import { Caret, type CodeFolds, FoundText, Markdown } from "./Markdown";
+import { type CodeFolds, FoundText, Markdown } from "./Markdown";
 import { MessageInput } from "./MessageInput";
 import { itemInPlaceOf, type PreviewItem } from "./preview/find";
 import { PreviewCard, PreviewCards } from "./preview/Preview";
@@ -361,7 +361,8 @@ export function Reply(props: {
         {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} onSave={props.saveFile && props.actions?.saveGiven} found={props.found?.(index())} instead={instead} />}
       </Each>
       <If when={props.actions}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
-      <If when={streaming() && !stopping() && thinking()}><View class="h-6 justify-center"><Caret /></View></If>
+      {/* As high as the lines that may take its place, with the mark where theirs is. */}
+      <If when={streaming() && !stopping() && thinking()}><View class="min-h-8 pointer-coarse:min-h-(--touch) justify-center"><WorkingMark working /></View></If>
       <If when={streaming() && !stopping() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
       <If when={stopping()}><Note text={t(props.reconnecting ? "message.stopsLater" : "message.stopping")} /></If>
       <If when={filesNote(props.message)}>{(note) => <View role="status"><Note text={note()} /></View>}</If>
@@ -483,14 +484,15 @@ function Reasoning(props: { part: ReasoningPart; /** As much of it as shows now.
   return (
     <View class="gap-2">
       <PressTarget accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-        class={`-ml-2 min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-1 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
+        class={`-ml-2 min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
+        <WorkingMark working={props.active} />
         <Text class="text-sm text-muted-foreground">{label()}</Text>
         <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted />
       </PressTarget>
       <If when={props.open}>
-        <View class="border-l-2 border-border pl-3">
+        <Unfold class="border-l-2 border-border pl-3">
           <Text class="select-text text-sm leading-6 text-muted-foreground">{props.text}</Text>
-        </View>
+        </Unfold>
       </If>
     </View>
   );

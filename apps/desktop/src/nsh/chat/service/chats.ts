@@ -1,6 +1,7 @@
 // The chats of one vault. The service holds them, and this device keeps a copy
 // of the same ciphertext to read without a connection.
 import { BIN, type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type KeyValues, type HeadChange, type ManyValues, type ReadHeads, type ReadRecords, type Removed, RevisionConflict, type SharedValues, staged } from "../engine/storage";
+import { encodeMessage } from "../engine/stored";
 import { ChatError, type TurnStore } from "../engine/types";
 import { type Bytes, fromBase64, fromUtf8, readAll, randomBytes, toBase64, utf8 } from "./bytes";
 import { type RecordCipher, Unanswered } from "./channel";
@@ -174,7 +175,7 @@ export interface VaultChats extends ChatStorage {
   /** What the service needs to store a turn's reply and records with its start. */
   sealTurn(store: TurnStore, append: boolean): Promise<SealedTurn>;
   /** The service stored them. */
-  keepTurn(turn: SealedTurn): Promise<void>;
+  keepTurn(turn: SealedTurn, run?: { id: string; model: string; at: number }): Promise<void>;
   /** Nothing for a chat this device does not know. */
   keyOf(chat: string): Promise<Bytes | undefined>;
   /** The key of every chat, wrapped with the vault's next account key. */
@@ -249,6 +250,8 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   /** One whose revision is damaged has the revision 0 and opens nowhere: it is read from the service again, and whatever comes from there takes its place. */
   const recordIn = (value: string | null | undefined) => {
     if (value == null) return undefined;
+    // A local reply before the first service revision. Any real revision supersedes it.
+    if (value.startsWith("pending ")) return { revision: 0, ciphertext: value.slice(8) };
     const space = value.indexOf(" ");
     const revision = Number(value.slice(0, space));
     return space > 0 && Number.isSafeInteger(revision) && revision > 0 ? { revision, ciphertext: value.slice(space + 1) } : { revision: 0, ciphertext: "" };
@@ -1149,13 +1152,20 @@ export function vaultChats({ service, key: account, cipher, copy }: {
         delete_at: deleteAt === undefined ? undefined : dateOf(deleteAt),
       };
     },
-    async keepTurn({ chat_id: chat, new_chat, records, delete_at }) {
+    async keepTurn({ chat_id: chat, new_chat, records, reply, delete_at, chat_key }, run) {
+      const { record_id: id, parent_id: parentId, created_at: createdAt } = reply;
+      // A reload while offline needs the run id to show a pending Stop, even before the first event.
+      const local = run && !reply.base_revision && await seal(fromBase64(chat_key), { chat, id, revision: 0, data: encodeMessage({
+        id, parentId, createdAt, model: run.model, role: "assistant", status: "streaming", parts: [], responses: [],
+        run: { id: run.id, at: run.at, cursor: 0, state: "open" },
+      }) });
       await step(async (now) => {
         const about = await keptChat(chat, now) ?? new_chat;
         // Else another device deleted it meanwhile.
         if (about) await keepChat({ ...about, id: chat, ...(delete_at !== undefined && { delete_at }) }, now);
         await keepAll(chat, records, now);
-        // The service began a reply there, which is not here yet.
+        if (local && about && !await kept(chat, id, now)) await now.setItem(recordAt(chat, id), "pending " + local.ciphertext);
+        // The first service revision is still to come.
         await now.removeItem(sumAt(chat));
       });
       made.delete(chat);

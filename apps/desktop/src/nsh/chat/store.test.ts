@@ -231,7 +231,7 @@ async function cuttable({ kept, chats, tabs }: { kept: ChatStorage; chats: ChatS
   };
   const messages = () => activePath(store.selected());
   const question = (text: string) => messages().find((message) => message.role === "user" && textOf(message) === text)!.id;
-  const unsent = () => [Object.values(store.unsent.returned()).map(({ text }) => text), store.unsent.draft().text];
+  const unsent = () => [store.unsent.returned().map(({ text }) => text), store.unsent.draft().text];
   /** Sends another wording without a connection, and stops. */
   const editInVain = async (from: string, to: string) => {
     cut.set(true);
@@ -301,7 +301,7 @@ test("a message is not called deleted while this device still has it", async () 
 test("what else was written stays on the device when a message with a picture could not be deleted", async () => {
   const [kept, chats] = [memoryStorage(), memoryStorage()];
   let full = false;
-  const disk: ChatStorage = { ...kept, write: async (record) => { if (full) throw new Error("No room."); return kept.write(record); } };
+  const disk: ChatStorage = { ...kept, write: async (record) => { if (full) throw new Error("No room."); return kept.write(record); }, remove: async (chat) => { if (full) throw new Error("No room."); return kept.remove(chat); } };
   const { store, send, editInVain, question } = await cuttable({ kept: disk, chats });
   store.unsent.writeDraft((draft) => ({ ...draft, attachments: [{ type: "image", id: "one", name: "one.png", dataUrl: "data:image/png;base64,AAAA" }] }));
   await send("Bread");
@@ -332,6 +332,8 @@ test("what was written for a chat stays until the service has deleted the chat, 
     expect([store.unsent.draft(id).text, store.engine.state().conversations.some((chat) => chat.id === id), (await onDevice(kept)).includes("Mine")]).toEqual(["Mine", true, true]);
     broken = false;
     expect([which, await remove()]).toEqual([which, "done"]);
+    // A local flush no longer waits for the independent check of which chats are gone.
+    await settle();
     await store.unsent.flush();
     expect(await onDevice(kept)).not.toContain("Mine");
   }
@@ -353,12 +355,12 @@ test("what is deleted in one tab goes from the edits and drafts of another", asy
   const other = await cuttable({ kept, chats, tabs: tab() });
   other.store.engine.select(first.store.selected().id);
   await settle();
-  // The later message has no place there, as the edit before it is not in the chat.
-  other.store.unsent.writeDraft((draft) => ({ ...draft, text: `${draft.text}\n\nMine` }));
-  expect(other.unsent()).toEqual([["Rolls"], "Butter\n\nMine"]);
+  const waiting = () => other.store.unsent.pending().map(({ text }) => text);
+  other.store.unsent.writeDraft((draft) => ({ ...draft, text: "Mine" }));
+  expect([other.unsent(), waiting()]).toEqual([[["Rolls"], "Mine"], ["Butter"]]);
   await first.store.engine.erase(first.question("Rolls"), true);
   await settle();
-  expect(other.unsent()).toEqual([[], "Mine"]);
+  expect([other.unsent(), waiting()]).toEqual([[[], "Mine"], []]);
   await other.store.unsent.flush();
   expect(await onDevice(kept)).not.toContain("Rolls");
   expect(await onDevice(kept)).not.toContain("Butter");

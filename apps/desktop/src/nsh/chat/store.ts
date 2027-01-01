@@ -18,7 +18,7 @@ import type { Shares } from "./service/shares";
 import { createSharedLinks } from "./share/links";
 import { createReadAloud, type Voices } from "./read-aloud";
 import { createUnsent, type ErasedNews, NEW } from "./unsent";
-import { type Attachment, ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type WholeProject } from "./engine/types";
+import { type Attachment, ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type Message, type WholeProject } from "./engine/types";
 import { t } from "./i18n";
 import { defaultModel } from "./models";
 import { createNextQuestions } from "./next-questions";
@@ -284,9 +284,14 @@ export function createChatStore(options: ChatStoreOptions) {
     takes: (id, attachments) => { const chat = conversationOf(id); return !chat || Boolean(chat.body) || !unreadableIn(chat, attachments); },
     onLeft: () => notify(t("queue.left"), "neutral"),
     onHeld: () => notify(t("composer.unsent"), "neutral"),
+    onUnkept: () => notify(t("drafts.unkept"), "danger"),
     device: options.host?.openDevice?.(options.account) ?? Promise.resolve(undefined),
     tabs: options.host?.tabs,
     onForget: (chats) => dictations.forget(chats),
+  });
+  effect(() => {
+    if (lifecycle() === "background") void unsent.flush();
+    else void unsent.back();
   });
 
   /** Whether the user wrote something or asked for a new chat since the app opened. That stays in view, and not the chat from before. */
@@ -382,7 +387,9 @@ export function createChatStore(options: ChatStoreOptions) {
     askWindow: options.host?.askWindow,
     /** Keeps the chats up to date while the window of the view that calls this can be seen, as the chat's page does for its own. */
     watch,
-    engine, loaded, begun, opening, connect, online, expired, models, model, selected, messages, selectedModel, modelIn,
+    engine, loaded, begun, opening, connect, online, expired, models, model, selected, selectedModel, modelIn,
+    /** Those of the open chat, and what is just being sent to it. */
+    messages: computed((): readonly Message[] => [...messages(), ...unsent.departing(selected().id)]),
     conversations: computed(() => state().conversations.filter(({ temporary, binnedUntil, messages: { length }, body }) => !temporary && !binnedUntil && (body || length))),
     /** The archived chats, the newest first. */
     archived: computed(() => state().conversations.filter(({ archived, binnedUntil }) => archived && !binnedUntil).sort((a, b) => b.updatedAt - a.updatedAt)),

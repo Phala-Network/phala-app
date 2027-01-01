@@ -53,6 +53,10 @@ export interface Shown {
   state?: number;
   /** Whatever it holds by then: nothing of it was shown. */
   any?: true;
+  /** Only what this device alone keeps: throws `RevisionConflict` if its record is another by now, and removes nothing. */
+  revision?: number;
+  /** With `revision`: what the record says. A writer that begins anew gives other words the same number. */
+  data?: string;
 }
 
 /** What was deleted, erased or replaced in the last days and can be brought back. */
@@ -107,6 +111,9 @@ export interface HeadNews {
  * memory must encrypt it on this device, bound to its chat, id and revision.
  */
 export interface ChatStorage {
+  /** On a device shared by tabs. */
+  alone?: SharedValues["alone"];
+  holder?: SharedValues["holder"];
   /** The record that describes each chat, and the settings. `here`: as this device knows them, without asking anybody. */
   heads(here?: boolean): Promise<ReadHeads>;
   /**
@@ -135,8 +142,9 @@ export interface ChatStorage {
   /**
    * Writes the next revision. Throws `RevisionConflict` when the stored one is not
    * the one before it, and `ChatError` with `busy` for a reply the service still writes.
+   * `follows`, only for what this device alone keeps: throws `notFound` when none is stored any more, or if false `RevisionConflict` when there is one.
    */
-  write(record: ChatRecord): Promise<void>;
+  write(record: ChatRecord & { follows?: boolean }): Promise<void>;
   /**
    * Notes on this device what is to change in the record that describes a chat, so that `noted` still
    * has it if the app ends before `write` is done. `join` makes the note from the one there, which may
@@ -219,8 +227,10 @@ export interface SharedValues extends ManyValues {
    * is kept, or nothing if it fails. It may wait for nothing but these values.
    */
   together<T>(work: (values: ManyValues) => Promise<T>): Promise<T>;
-  /** Does `work`, which may take long, while no other tab does the like with the same chat. */
-  alone(chat: string, work: () => Promise<void>): Promise<void>;
+  /** Does `work`, which may take long, while no other tab does the like with the same chat. `ifFree`: and does not do it at all when one does. */
+  alone(chat: string, work: () => Promise<void>, ifFree?: true): Promise<void>;
+  /** Which page does `alone` work with it now. */
+  holder?(chat: string): Promise<string | undefined>;
   /** Whether what was written there is lost when the page closes, for want of room. */
   unkept?(key: string): boolean;
 }
@@ -320,6 +330,19 @@ export class NotKept extends Error {
   }
 }
 
+/** `SharedValues.alone` within one window. */
+export function inTurns(): SharedValues["alone"] {
+  const last = new Map<string, Promise<void>>();
+  return (name, work, ifFree) => {
+    const before = last.get(name);
+    if (before && ifFree) return Promise.resolve();
+    const done = before ? before.then(work) : work();
+    const over = done.catch(() => {}).then(() => { if (last.get(name) === over) last.delete(name); });
+    last.set(name, over);
+    return done;
+  };
+}
+
 /** Of an app, whose windows are one program: nobody else writes, but its own steps still take turns, as in a browser. */
 export function unshared(values: ManyValues): SharedValues {
   let last: Promise<unknown> = Promise.resolve();
@@ -341,25 +364,29 @@ export const BIN = 30 * 24 * 60 * 60 * 1000;
 const LEAST = 24 * 60 * 60 * 1000;
 
 /** Keeps the data as it is given: for memory, tests and sample chats only. */
-export function plainStorage(values: KeyValues, prefix = "", now = Date.now): ChatStorage {
+export function plainStorage(values: KeyValues & Partial<Pick<SharedValues, "together">>, prefix = "", now = Date.now): ChatStorage {
   const place = (chat: string, id: string) => `${prefix}${chat}/${id}`;
   const image = (chat: string, id: string) => place(chat, `image/${id}`);
   const bin = (chat: string) => place(chat, "bin/until");
   const deletion = (chat: string) => place(chat, "delete/at");
-  const timeAt = async (key: string) => Number(await values.getItem(key)) || undefined;
-  const binnedUntil = (chat: string) => timeAt(bin(chat));
+  const timeAt = async (key: string, from: KeyValues = values) => Number(await from.getItem(key)) || undefined;
+  const binnedUntil = (chat: string, from?: KeyValues) => timeAt(bin(chat), from);
+  /** One step, also for other tabs where they share the values. */
+  const together = <T>(work: (values: KeyValues) => Promise<T>) => values.together ? values.together(work) : work(values);
   const existing = async (chat: string) => {
     if (await values.getItem(place(chat, chat)) === null) throw new ChatError("notFound", "The chat was deleted.");
   };
   /** A reply that was under way when its chat went into the bin is still saved. */
-  const takesNew = async (chat: string) => {
-    if (await binnedUntil(chat)) throw new ChatError("binned", "The chat is in the bin.");
+  const takesNew = async (chat: string, from?: KeyValues) => {
+    if (await binnedUntil(chat, from)) throw new ChatError("binned", "The chat is in the bin.");
   };
-  const remove = async (chat: string) => {
-    for (const key of await values.keys()) if (key.startsWith(place(chat, ""))) await values.removeItem(key);
+  const remove = async (chat: string, from: KeyValues = values) => {
+    // First what makes it a chat: if the app closes now, the rest is nothing.
+    await from.removeItem(place(chat, chat));
+    for (const key of await from.keys()) if (key.startsWith(place(chat, ""))) await from.removeItem(key);
   };
-  const read = async (chat: string, id: string): Promise<ChatRecord | undefined> => {
-    const value = await values.getItem(place(chat, id));
+  const read = async (chat: string, id: string, from: KeyValues = values): Promise<ChatRecord | undefined> => {
+    const value = await from.getItem(place(chat, id));
     if (value === null) return undefined;
     const space = value.indexOf(" ");
     return { chat, id, revision: Number(value.slice(0, space)), data: value.slice(space + 1) };
@@ -383,15 +410,16 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
     records: async (chats) => readAll((await list()).filter(([owner]) => chats.includes(owner))),
     // Here nothing is ever behind.
     readTo: async () => 0,
-    record: read,
-    write({ chat, id, revision, data }) {
-      const written = last.then(async () => {
-        const current = await read(chat, id);
-        if (current && current.revision !== revision - 1) throw new RevisionConflict(current);
-        if (!current) await takesNew(chat);
+    record: (chat, id) => read(chat, id),
+    write({ chat, id, revision, data, follows }) {
+      const written = last.then(() => together(async (from) => {
+        const current = await read(chat, id, from);
+        if (current && (follows === false || current.revision !== revision - 1)) throw new RevisionConflict(current);
+        if (!current && follows) throw new ChatError("notFound", "The record was removed.");
+        if (!current) await takesNew(chat, from);
         if (utf8(data).length > MAX_RECORD) throw new ChatError("tooLarge", "The record is too large.");
-        await values.setItem(place(chat, id), `${revision} ${data}`);
-      });
+        await from.setItem(place(chat, id), `${revision} ${data}`);
+      }));
       last = written.catch(() => {});
       return written;
     },
@@ -445,9 +473,14 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
       }
       return set;
     },
-    async remove({ chat }, after) {
+    async remove({ chat, revision, data }, after) {
       await after;
-      await remove(chat);
+      if (revision === undefined) return remove(chat);
+      await together(async (from) => {
+        const current = await read(chat, chat, from);
+        if (current && (current.revision !== revision || (data !== undefined && current.data !== data))) throw new RevisionConflict(current);
+        if (current) await remove(chat, from);
+      });
     },
   };
 }

@@ -550,7 +550,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
   };
   const taken = (opened: readonly Awaited<ReturnType<typeof open>>[]): Message[] => opened.map(({ record, message }) => {
     known(record);
-    remember(message);
+    noteStored(message);
     for (const part of message.parts) if (part.type === "image") images.add(part.id);
     return message;
   });

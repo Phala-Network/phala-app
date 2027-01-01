@@ -1,7 +1,7 @@
 // Encryption for what stays on this device. Chats at the service have their own
 // format, which services/chat/SPEC.md describes.
 import { fromBase64, toBase64, utf8 } from "../service/bytes";
-import type { ChatStorage } from "./storage";
+import { type ChatStorage, RevisionConflict } from "./storage";
 
 const NONCE = 12;
 
@@ -56,7 +56,13 @@ export function sealedStorage(storage: ChatStorage, key: CryptoKey): ChatStorage
     bin: storage.bin,
     restore: storage.restore,
     setDeleteDates: storage.setDeleteDates,
-    remove: storage.remove,
+    async remove(shown, ...more) {
+      if (shown.data === undefined) return storage.remove(shown, ...more);
+      // Sealed anew, the same words have other data. So it is opened first, and then no other may be there.
+      const now = await storage.record(shown.chat, shown.chat);
+      if (now && await open(now.data, "record", now.chat, now.id, now.revision) !== shown.data) throw new RevisionConflict(now);
+      if (now) await storage.remove({ ...shown, data: now.data }, ...more);
+    },
   };
 
   /** One that cannot be opened is left out: it must not keep the others from being read. */

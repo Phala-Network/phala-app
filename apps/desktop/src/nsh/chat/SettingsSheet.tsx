@@ -304,7 +304,7 @@ export function ChatSettings(props: ChatSettingsProps) {
             </SettingRow>
           </If>
         </Section>
-        <If when={props.vault}>{(vault) => <VaultSettings vault={vault()} onDelete={() => store.unsent.clear()} />}</If>
+        <If when={props.vault}>{(vault) => <VaultSettings vault={vault()} onDelete={() => store.unsent.clear(undefined, true)} />}</If>
       </If>
     </View>
   );

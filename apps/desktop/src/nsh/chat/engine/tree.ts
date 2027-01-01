@@ -33,6 +33,12 @@ export function versionsOf(conversation: Conversation, message: Message): Messag
   return present(conversation.messages).filter(({ parentId }) => parentId === message.parentId);
 }
 
+/** The version of a message that is on the page. Its own id if none is. */
+export function shownVersion(conversation: Conversation | undefined, id: string): string {
+  const message = conversation?.messages.find((one) => one.id === id);
+  return message ? activePath(conversation!).find(({ parentId }) => parentId === message.parentId)?.id ?? id : id;
+}
+
 /** Without the deleted messages that nothing follows any more. */
 function present(messages: readonly Message[]): readonly Message[] {
   if (!messages.some(({ erased }) => erased)) return messages;

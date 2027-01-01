@@ -71,7 +71,11 @@ export function ChatPage(props: {
   const wide = () => !isPhone && windowSize().width >= (around ? WIDE_IN_APP : WIDE);
   const navigation = createChatNavigation(around?.onChat);
   const places = tabPlaces(store);
-  const edits = createEdits(store.unsent.endEdit);
+  const edits = createEdits((isSent, returned) => {
+    if (returned && !isSent) store.unsent.endEdit(returned);
+    // Another one that came back shows now, unless the one that is being sent is still among them.
+    if (!returned) edits.bringBack(store.unsent.returned());
+  });
   effect(() => { const back = store.unsent.returned(); untracked(() => edits.bringBack(back)); });
   const insets = safeAreaInsets();
   const editing = signal<UserMessage | undefined>(undefined);
@@ -356,9 +360,9 @@ export function ChatPage(props: {
               openAttachment: openSent,
               ready: store.ready,
               edit: (message) => { endEditing(); editing.set(message); },
-              sendEdited: (message, text) => {
+              sendEdited: (message, text, again) => {
                 endEditing();
-                void store.unsent.edit(message.id, text, store.model());
+                void store.unsent.edit(message.id, text, store.model(), again);
                 backToMessage();
               },
               askFirst: (text) => asksAboutLinks(store, text) ? askAboutLinks(store, text).catch(() => false) : undefined,

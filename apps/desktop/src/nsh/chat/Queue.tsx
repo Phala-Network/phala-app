@@ -1,8 +1,8 @@
 import { announce, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { type ActionSection, ActionMenu, Button, Icon, icons, LIT_QUIET } from "../ui";
-import type { Queued } from "./engine/drafts";
 import { countText, t } from "./i18n";
 import type { ChatStore } from "./store";
+import type { Waiting } from "./unsent";
 
 /** The proof is often there sooner, in milliseconds. Then the queue would only flash. */
 const SOON = 500;
@@ -12,7 +12,7 @@ export function Queue(props: { store: ChatStore }) {
   const { unsent } = props.store;
   const about = () => {
     const hold = unsent.hold();
-    if (hold) return hold === "images" ? t("queue.images") : countText(`queue.${hold}`, unsent.queue().length);
+    if (hold) return hold === "images" || hold === "picture" ? t(`queue.${hold}`) : countText(`queue.${hold}`, unsent.queue().length);
     return unsent.writing() ? t("queue.next") : t(props.store.proving() ? "queue.proving" : "queue.due");
   };
   const shown = signal(false);
@@ -24,23 +24,39 @@ export function Queue(props: { store: ChatStore }) {
     return () => clearTimeout(timer);
   });
   return (
-    <If when={shown() && unsent.queue().length}>
-      <View role="group" accessibilityLabel={t("queue.title")} class="rounded-(--radius-composer) bg-muted py-1.5">
-        <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1 py-1 pl-4 pr-2">
-          <Text role="status" class="min-w-0 flex-1 basis-40 text-xs leading-4" classList={{ "text-warning": Boolean(unsent.hold()), "text-muted-foreground": !unsent.hold() }}>{about()}</Text>
-          <If when={unsent.hold()}><Button size="xs" label={t("queue.go")} disabled={!props.store.ready()} onPress={() => unsent.sendQueued()} /></If>
-        </View>
+    <>
+      <If when={unsent.pending().length}>
         <Scroll class="max-h-36 shrink">
-          <Each of={unsent.queue()} key={({ id }) => id}>
-            {(item, index) => <Row store={props.store} item={item()} index={index()} count={unsent.queue().length} />}
+          <Each of={unsent.pending()} key={({ id }) => id}>
+            {(message) => <View class="flex-row items-center gap-2 rounded-(--radius-composer) bg-muted py-2 pl-4 pr-2">
+              <Text role="status" class="text-xs text-warning">{t(message().missing ? "queue.missing" : "queue.checking")}</Text>
+              <If when={!message().offered}>
+                <If when={message().attachments.length}><Icon source={icons.paperclip} size={14} muted /></If>
+                <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{message().text || message().attachments.map(({ name }) => name).join(", ")}</Text>
+              </If>
+              <If when={message().missing}><Button size="xs" label={t("queue.takeBack")} onPress={() => unsent.takeBack(message().id)} /></If>
+            </View>}
           </Each>
         </Scroll>
-      </View>
-    </If>
+      </If>
+      <If when={shown() && unsent.queue().length}>
+        <View role="group" accessibilityLabel={t("queue.title")} class="rounded-(--radius-composer) bg-muted py-1.5">
+          <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1 py-1 pl-4 pr-2">
+            <Text role="status" class="min-w-0 flex-1 basis-40 text-xs leading-4" classList={{ "text-warning": Boolean(unsent.hold()), "text-muted-foreground": !unsent.hold() }}>{about()}</Text>
+            <If when={unsent.hold()}><Button size="xs" label={t("queue.go")} disabled={!props.store.ready()} onPress={() => unsent.sendQueued()} /></If>
+          </View>
+          <Scroll class="max-h-36 shrink">
+            <Each of={unsent.queue()} key={({ id }) => id}>
+              {(item, index) => <Row store={props.store} item={item()} index={index()} count={unsent.queue().length} />}
+            </Each>
+          </Scroll>
+        </View>
+      </If>
+    </>
   );
 }
 
-function Row(props: { store: ChatStore; item: Queued; index: number; count: number }) {
+function Row(props: { store: ChatStore; item: Waiting; index: number; count: number }) {
   const { unsent } = props.store;
   const text = () => props.item.text.trim() || props.item.attachments.map(({ name }) => name).join(", ");
   const move = (step: number) => {

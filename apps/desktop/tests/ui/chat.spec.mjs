@@ -1891,11 +1891,22 @@ test.describe("before the chats", () => {
     await expect(page.getByRole("heading", { name: "Unlock with a passkey next time" })).toBeFocused();
   });
 
-  test("the code is there at once after the passkey was made, and copying it comes before going on", async ({ page }) => {
+  test("the recovery code is offered after the first finished answer, not while one writes, and copying it comes before going on", async ({ page }) => {
     await show(page, "First sign-in");
     await button(page, "Continue with Face ID, fingerprint or passkey").click();
-    await expect(page.getByText("SAMP1-ECODE-N0TRE-A1234-56789A")).toBeVisible();
+    const message = page.getByRole("textbox", { name: "Message", exact: true });
+    await message.fill("Hello");
+    await expect(button(page, "Later")).toHaveCount(0);
+    await message.press("Enter");
+    await message.fill("And");
+    await expect(button(page, "Regenerate")).toBeVisible();
+    await page.waitForTimeout(500);
+    await expect(button(page, "Later")).toHaveCount(0);
+    await message.fill("");
     await expect(button(page, "Later")).toBeVisible();
+    await expect(page.getByText("SAMP1-ECODE-N0TRE-A1234-56789A")).toHaveCount(0);
+    await button(page, "Show recovery code").click();
+    await expect(page.getByText("SAMP1-ECODE-N0TRE-A1234-56789A")).toBeVisible();
     await expect(button(page, "Continue")).toHaveCount(0);
     await expect(button(page, "I wrote it down")).toBeVisible();
     await button(page, "Copy").click();

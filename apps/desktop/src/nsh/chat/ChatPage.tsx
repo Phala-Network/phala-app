@@ -218,7 +218,11 @@ export function ChatPage(props: {
   const signingIn = signal(false);
   if (props.vault) {
     tellDeletionStopped(props.vault);
-    offerCodeInTime(props.vault, () => savingCode.set(true));
+    const writes = () => {
+      const { text, attachments, reading } = store.unsent.draft();
+      return Boolean(text.trim() || attachments.length || reading.length || store.unsent.queue().length || change() || store.streaming() || store.dictations.of(() => true));
+    };
+    offerCodeInTime(props.vault, store, () => !writes() && !around?.page(), () => savingCode.set(true));
   }
 
   /** Whether a reply is in front of the user, and no other page of the app in its place. */

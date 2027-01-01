@@ -386,9 +386,7 @@ export function createVaultStore({ account, name, addresses, platform, device, p
       const key = await makeVault(service, id, raw, [wrap], vaults);
       await read();
       making = undefined;
-      if (!await unlocked(key, raw, byPasskey)) return isReading() ? undefined : showLocked();
-      // A code is offered next.
-      if (byPasskey) atHand = raw;
+      if (!await unlocked(key, raw, byPasskey) && !isReading()) showLocked();
     } catch (failure) {
       if (!(failure instanceof ChatError) || !["conflict", "rateLimit"].includes(failure.kind)) throw failure;
       await read();
@@ -468,7 +466,7 @@ export function createVaultStore({ account, name, addresses, platform, device, p
       if ("trouble" in wrap) return wrap.trouble;
       return start(made, wrap.given, true);
     }),
-    /** Offers a code for the open chats, where `codeMissing`. Asks for their passkey, unless it was just made. Where nothing opens them yet, the code comes with a new key. */
+    /** Offers a code for the open chats, where `codeMissing`. Asks for their passkey. Where nothing opens them yet, the code comes with a new key. */
     offerCode: () => act(async () => {
       const current = state();
       if (current.state !== "open") return;
@@ -485,8 +483,6 @@ export function createVaultStore({ account, name, addresses, platform, device, p
       if (!atHand) return "noPasskey";
       amend({ code: newRecoveryCode() });
     }),
-    /** Whether `offerCode` has the key already, and so asks for no passkey. */
-    codeAtHand: () => Boolean(atHand),
     /** Goes on to the end once called, also when `back` closes what shows the code meanwhile. */
     codeSaved: () => act(async () => {
       const current = state();

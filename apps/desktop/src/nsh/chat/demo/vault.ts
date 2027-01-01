@@ -34,8 +34,6 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
   };
   /** A code in place of the one before: the chats open anew with it. */
   let replacing = false;
-  /** New chats have just begun with a passkey. */
-  let begun = false;
   const skipPasskey = () => amend({ canAddPasskey: false });
   /** Makes another set, and opens it. */
   const begin = (extra: Parameters<typeof open>[1]) => {
@@ -61,8 +59,7 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
     onlyHere: () => false,
     deletionsWaiting: async () => 0,
     create: make, startNew: make,
-    createWithPasskey: () => act(() => { begun = true; begin({ canAddPasskey: false, codeMissing: true }); }),
-    codeAtHand: () => begun,
+    createWithPasskey: () => act(() => begin({ canAddPasskey: false, codeMissing: true })),
     offerCode: () => act(() => amend({ code: CODE })),
     codeSaved: () => act(() => {
       const current = state();
@@ -74,7 +71,7 @@ export function sampleVault(session: ChatSession): VaultStore & { show(state: Sa
     readWays: async () => {},
     replaceCode() { replacing = true; amend({ code: CODE }); },
     back() {
-      begun = replacing = false;
+      replacing = false;
       if (state().state === "open") amend({ code: undefined });
       else state.set(locked());
     },

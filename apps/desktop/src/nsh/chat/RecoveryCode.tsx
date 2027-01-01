@@ -1,14 +1,14 @@
-// The recovery code: shown at the first start, or offered later when a passkey made the key.
+// The recovery code: shown at the first start, or offered after an answer when a passkey made the key.
 import { batch, effect, lifecycle, platform, type Signal, signal, Storage, Text, View } from "nsh";
 import { formatDay } from "../../shared/lib/intl";
-import { Button, icons, Section, Sheet } from "../ui";
+import { Button, icons, isCovered, Section, Sheet } from "../ui";
 import { confirmed } from "../ui/alert";
 import { isMobileApp } from "../ui/platform";
 import { notify } from "../ui/Notifications";
 import { copySecret } from "./clipboard";
 import { sentences, t } from "./i18n";
 import type { SaveFile } from "./save-file";
-import type { ChatHost } from "./store";
+import type { ChatHost, ChatStore } from "./store";
 import { SettingRow } from "./SettingRow";
 import type { VaultStore } from "./vault-store";
 import { VaultError } from "./VaultError";
@@ -80,8 +80,6 @@ export function RecoveryCodeSheet(props: Pick<ChatHost, "saveFile" | "copySecret
     batch(() => { vault.error.set(undefined); instead.set(true); vault.replaceCode(); });
   };
   effect(() => { if (!open(vault)?.codeMissing && !code()) props.onClose(); });
-  // Right after the passkey was made nothing more is asked for, so the code is there at once.
-  effect(() => { if (!vault.busy() && open(vault)?.codeMissing && !code() && vault.codeAtHand()) void vault.offerCode(); });
   return (
     <Sheet open title={t("vault.code")} onClose={later} footer={<>
       <Button size="md" variant="ghost" label={t(replaces() || instead() ? "common.cancel" : "vault.later")} disabled={vault.busy()} onPress={later} />
@@ -127,16 +125,34 @@ export function isDue(last: string | null, { id, createdOn }: { id: string; crea
   return chats !== id || (Number(at) < reminder && now >= reminder);
 }
 
-/** Calls `offer` when it is time to. */
-export function offerCodeInTime(vault: VaultStore, offer: () => void) {
+/** Whether an answer in a chat that is kept was written to its end while this page was there. */
+function answeredHere(store: ChatStore): () => boolean {
+  const answered = signal(false);
+  let writing: string | undefined;
+  effect(() => {
+    const reply = store.messages().at(-1);
+    if (reply?.role !== "assistant" || store.selected().temporary) return;
+    if (reply.status === "streaming") writing = reply.id;
+    else if (reply.id === writing && reply.status === "done" && !reply.truncated) answered.set(true);
+  });
+  return answered;
+}
+
+/** Calls `offer` when it is time to: after an answer, when there is something to lose, and while the user is `free`. */
+export function offerCodeInTime(vault: VaultStore, store: ChatStore, free: () => boolean, offer: () => void) {
+  const answered = answeredHere(store);
+  const fits = () => answered() && !isCovered() && free();
   let asked = false;
   effect(() => {
+    const now = fits();
     const state = open(vault);
     const set = state?.codeMissing && state.vaults.find(({ current }) => current);
-    if (!set || asked) return;
+    if (!set || asked || !now) return;
     asked = true;
     void Storage.getItem(CODE_OFFERED).catch(() => null).then((last) => {
       if (!isDue(last, set, Date.now()) || !open(vault)?.codeMissing) return;
+      // The user has begun something else meanwhile.
+      if (!fits()) { asked = false; return; }
       offer();
       return Storage.setItem(CODE_OFFERED, `${set.id} ${Date.now()}`);
     }).catch(() => {});

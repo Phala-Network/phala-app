@@ -69,7 +69,7 @@ export function AccountAvatar(props: { account: Account; small?: boolean }) {
   // Grows with the initials.
   const size = () => (props.small ? 24 : 32) * Math.min(2, fontScale());
   return <Avatar name={props.account.name} accessibilityLabel="" class="shrink-0 rounded-full" style={{ width: size(), height: size() }}
-    fallbackClass={`items-center justify-center rounded-full font-medium text-muted-foreground ${props.small ? "bg-accent-active pt-0.5 text-[10px] leading-4" : "bg-muted text-xs"}`} />;
+    fallbackClass={`items-center justify-center rounded-full font-medium text-muted-foreground ${props.small ? "bg-accent pt-0.5 text-[10px] leading-4" : "bg-muted text-xs"}`} />;
 }
 
 export function AccountMenu(props: { store: AccountStore; account: Account; onSettings: () => void; onSignOut: () => void; onShortcuts?: () => void }) {
@@ -94,9 +94,9 @@ export function AccountMenu(props: { store: AccountStore; account: Account; onSe
     ] },
   ];
   return (
-    <View class="border-t border-border px-2 py-1">
+    <View class="px-2.5 pb-2 pt-1">
       <ActionMenu placement="top" label={t("account.label", { name: [props.account.name, ...new Set([paidBy(), payer().workspace])].filter(Boolean).join(", ") })} sections={sections()}
-        class={`min-h-(--height-nav) pointer-coarse:min-h-(--touch) w-full flex-row items-center gap-1.5 rounded-(--radius-nav) px-2 ${LIT_PLACE} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted`}>
+        class={`min-h-(--height-nav) pointer-coarse:min-h-(--touch) w-full flex-row items-center gap-1.5 rounded-(--radius-nav) px-2.5 ${LIT_PLACE} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-sidebar-accent`}>
         <AccountAvatar small account={props.account} />
         <View class="min-w-0 shrink flex-row items-center gap-1">
           <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground">{props.account.name}</Text>

@@ -293,7 +293,7 @@ export function ChatPage(props: {
         <View role="image" accessibilityLabel={t("project.label", { name: current().name })}><Icon source={icons.folder} muted /></View>
         <If when={wide() && written()}><Text class="max-w-40 shrink-0 truncate text-sm text-muted-foreground">{current().name}</Text><Icon source={icons.chevronRight} size={12} muted /></If>
       </>}</If>
-      <Text role="header" accessibilityLevel={1} class="min-w-0 shrink truncate text-sm font-semibold text-foreground">{store.opening() ? "" : title()}</Text>
+      <Text role="header" accessibilityLevel={1} class="min-w-0 shrink truncate text-sm font-medium text-foreground">{store.opening() ? "" : title()}</Text>
       {optionsLast() ? undefined : options()}
     </View>
   );
@@ -454,7 +454,7 @@ export function ChatPage(props: {
 function Rest(props: { why: "stopped" | "damaged" | "newer"; onRetry: () => void }) {
   const text = () => t(props.why === "stopped" ? "page.restStopped" : props.why === "newer" ? "page.restNewer" : "page.restDamaged");
   return (
-    <View role="status" class="mx-auto w-full max-w-3xl flex-row flex-wrap items-center gap-3 px-4 py-2">
+    <View role="status" class="mx-auto w-full max-w-[752px] flex-row flex-wrap items-center gap-3 px-4 py-2">
       <Text class="min-w-0 flex-1 text-sm leading-5 text-muted-foreground">{text()}</Text>
       <Button size="sm" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={props.onRetry} />
     </View>

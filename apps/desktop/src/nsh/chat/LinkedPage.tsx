@@ -79,7 +79,7 @@ export function LinkedPage(props: { part: PagePart; active: boolean; open: boole
         <If when={sent()}><Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted /></If>
       </PressTarget>
       <If when={props.open && sent()}>
-        <View class="gap-3 border-l-2 border-border pl-3">
+        <View class="gap-3 rounded-(--radius-group) bg-muted px-4 py-3">
           <View class="gap-1">
             <Text class="text-xs font-medium text-muted-foreground">{t("webSearch.sent")}</Text>
             <Text class="select-text text-sm leading-5 text-foreground">{props.part.address}</Text>
@@ -87,7 +87,7 @@ export function LinkedPage(props: { part: PagePart; active: boolean; open: boole
           <If when={props.part.passages?.length}>
             <View class="gap-2">
               <Text class="text-xs font-medium text-muted-foreground">{t("links.passages")}</Text>
-              <Each of={props.part.passages!}>{(passage) => <Text class="select-text border-l-2 border-border pl-2.5 text-sm leading-5 text-foreground">{passage().text}</Text>}</Each>
+              <Each of={props.part.passages!}>{(passage) => <Text class="select-text border-l-2 border-input pl-2.5 text-sm leading-5 text-foreground">{passage().text}</Text>}</Each>
             </View>
           </If>
           <If when={props.part.read && props.onText}>{(open) => <View class="items-start"><Button size="xs" label={t("links.open")} icon={icons.fileText} onPress={() => open()()} /></View>}</If>

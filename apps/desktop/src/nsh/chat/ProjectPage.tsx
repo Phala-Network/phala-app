@@ -36,16 +36,16 @@ export function ProjectPage(props: {
   };
   return (
     <Scroll class="min-h-0 flex-1" keyboardShouldPersistTaps="handled" contentClass="pb-8 pt-6 md:pt-12">
-      <View class="w-full max-w-3xl gap-2 self-center px-4 pb-5">
+      <View class="w-full max-w-[752px] gap-2 self-center px-4 pb-5 sm:px-3">
         <View class="flex-row items-center gap-2.5">
           <Icon source={icons.folder} size={24} />
-          <Text role="header" accessibilityLevel={2} class="min-w-0 flex-1 text-2xl font-semibold text-foreground">{props.project.name}</Text>
+          <Text role="header" accessibilityLevel={2} class="min-w-0 flex-1 text-2xl font-medium tracking-[-0.018em] text-foreground">{props.project.name}</Text>
         </View>
         <Text class="text-pretty text-sm leading-5 text-muted-foreground">{projectAbout(props.project)}</Text>
         <View class="flex-row pt-1"><Button label={t("project.edit")} icon={icons.pencil} onPress={props.onEdit} /></View>
       </View>
       {props.composer?.()}
-      <View class="w-full max-w-3xl gap-6 self-center px-4" classList={{ "pt-6": Boolean(props.composer), "pt-1": !props.composer }}>
+      <View class="w-full max-w-[752px] gap-6 self-center px-4 sm:px-3" classList={{ "pt-6": Boolean(props.composer), "pt-1": !props.composer }}>
         <If when={props.project.instructions}>
           <Section title={t("project.instructions")}>
             <Instructions text={props.project.instructions!} />

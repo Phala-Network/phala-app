@@ -117,19 +117,19 @@ export function ReplyProofSheet(props: {
 }
 
 const MARKS: Record<Verification["state"], { icon: IconSource; tone: Tone; frame: string }> = {
-  verifying: { icon: icons.shield, tone: "neutral", frame: "border-border" },
-  verified: { icon: icons.shieldCheck, tone: "success", frame: "border-success/30 bg-success/10" },
-  failed: { icon: icons.shieldX, tone: "danger", frame: "border-destructive/30 bg-destructive/10" },
-  unreachable: { icon: icons.wifiOff, tone: "warning", frame: "border-warning/30 bg-warning/10" },
-  unproven: { icon: icons.shield, tone: "warning", frame: "border-warning/30 bg-warning/10" },
-  stopped: { icon: icons.shield, tone: "neutral", frame: "border-border" },
-  imported: { icon: icons.shield, tone: "neutral", frame: "border-border" },
+  verifying: { icon: icons.shield, tone: "neutral", frame: "bg-muted" },
+  verified: { icon: icons.shieldCheck, tone: "success", frame: "bg-success/10" },
+  failed: { icon: icons.shieldX, tone: "danger", frame: "bg-destructive/10" },
+  unreachable: { icon: icons.wifiOff, tone: "warning", frame: "bg-warning/10" },
+  unproven: { icon: icons.shield, tone: "warning", frame: "bg-warning/10" },
+  stopped: { icon: icons.shield, tone: "neutral", frame: "bg-muted" },
+  imported: { icon: icons.shield, tone: "neutral", frame: "bg-muted" },
 };
 
 function State(props: { verification: Verification; title?: string; text: string; children?: JSX.Element }) {
   const mark = () => MARKS[props.verification.state];
   return (
-    <View role="status" class={`flex-row gap-3 rounded-(--radius-group) border px-4 py-3 ${mark().frame}`}>
+    <View role="status" class={`flex-row gap-3 rounded-(--radius-group) px-4 py-3 ${mark().frame}`}>
       <View class="pt-0.5"><Icon source={mark().icon} size={20} color={toneColor(mark().tone)} /></View>
       <View class="min-w-0 flex-1 gap-1">
         <If when={props.title}><Text class="text-sm font-semibold text-foreground">{props.title}</Text></If>

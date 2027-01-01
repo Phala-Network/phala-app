@@ -3,7 +3,7 @@ import { Input, type InputProps } from "nsh/base";
 import { enterSends } from "./preferences";
 import { SEND_KEYS } from "./shortcuts";
 
-const LINE = 24;
+const LINE = 28;
 
 /** The field a message, or another text that Enter ends, is written in. It grows with it, up to `maxLines`. */
 export function MessageInput(props: Pick<InputProps, "ref" | "autoFocus" | "maxLength" | "onPaste" | "testID"> & {
@@ -47,8 +47,8 @@ export function MessageInput(props: Pick<InputProps, "ref" | "autoFocus" | "maxL
       onPaste={props.onPaste}
       onContentSizeChange={({ size }) => height.set(size.height)}
       testID={props.testID}
-      class="px-3 py-2 text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground placeholder:text-muted-foreground"
-      style={{ height: Math.max(LINE, Math.min(LINE * fontScale() * (props.maxLines ?? 7), height())) + 16 }}
+      class="px-2.5 py-1.5 text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground placeholder:text-muted-foreground"
+      style={{ height: Math.max(LINE, Math.min(LINE * fontScale() * (props.maxLines ?? 7), height())) + 12 }}
     />
   );
 }

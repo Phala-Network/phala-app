@@ -72,7 +72,7 @@ export function ComputerStep(props: { part: ToolPart; active: boolean; open: boo
           <If when={opens()}><Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted /></If>
         </PressTarget>
         <If when={props.open && opens()}>
-          <Unfold class="gap-3 border-l-2 border-border pl-3">
+          <Unfold class="gap-3 rounded-(--radius-group) bg-muted px-4 py-3">
             <If when={input()}><Passage title={t(props.part.name === "run_command" ? "computer.command" : "computer.content")} text={input()} /></If>
             <If when={edit()}>{(edit) => <><Passage title={t("computer.before")} text={edit().before} /><Passage title={t("computer.after")} text={edit().after} /></>}</If>
             <If when={written()}><Passage title={t("computer.output")} text={written()} /></If>

@@ -43,13 +43,14 @@ export const isHeavy = (markdown: string) => load(markdown).left <= 0;
 
 /** `isHeavy` for a reply that is being written, with what its next line could make of the text before. It asks again only when so much has come that the answer could be another. */
 export function heavyWhileWritten(): (markdown: string) => boolean {
-  let asked = 0;
+  let asked = "";
   let room = 0;
   let heavy = false;
   return (markdown) => {
-    if (markdown.length < asked || (!heavy && markdown.length >= asked + room)) {
+    // Another text is asked about anew, whatever its length.
+    if (!markdown.startsWith(asked) || (!heavy && markdown.length >= asked.length + room)) {
       room = roomAfter(markdown);
-      asked = markdown.length;
+      asked = markdown;
       heavy = room <= 0;
     }
     return heavy;

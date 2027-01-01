@@ -1,7 +1,20 @@
 import { signal } from "nsh";
 import { expect, test } from "nsh/test";
-import { openCode } from "./engine/markdown";
 import { createPace, cutBefore, smoothText } from "./smooth-text";
+
+test("a reply that goes on keeps its last word until more of it comes", async () => {
+  // No page draws frames here. So this is the first test: the others leave one waiting.
+  const { requestAnimationFrame } = globalThis;
+  Object.assign(globalThis, { requestAnimationFrame: (draw: () => void) => setTimeout(draw, 5) });
+  const live = signal(false);
+  const smooth = smoothText({ text: signal("The passcode is violet"), live, fresh: false, lost: () => false });
+  live.set(true);
+  for (let time = 0; time < 8; time++) {
+    expect(smooth.text()).toBe("The passcode is violet");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  Object.assign(globalThis, { requestAnimationFrame });
+});
 
 /** What shows in each frame of a text that comes in pieces every 100 ms, and what had arrived by then. */
 function play(pieces: readonly number[], frames = 60) {
@@ -109,10 +122,25 @@ test("stopped or broken off, nothing of a text is held back", () => {
   expect(smooth.flowing()).toBe(false);
 });
 
-test("code whose end is yet to come is told from the text before it", () => {
-  expect(openCode("One\n\n```ts x\na\n\nb")).toEqual({ before: "One\n\n", fence: "```", language: "ts", code: "a\n\nb" });
-  expect(openCode("````md\n```ts\n```\n")).toEqual({ before: "", fence: "````", language: "md", code: "```ts\n```\n" });
-  expect(openCode("```")).toEqual({ before: "", fence: "```", language: "", code: "" });
-  expect(openCode("~~~ a `b`\nc")).toEqual({ before: "", fence: "~~~", language: "a", code: "c" });
-  for (const text of ["", "One\n", "```npm install```\n\nThen", "````a``` b\n", "```\na\n```", "- one\n  ```ts\n  a", "> ```\n> a"]) expect(openCode(text)).toBe(undefined);
+test("what was there at once does not come in softly", () => {
+  const live = signal(true);
+  const lost = signal(false);
+  const text = signal("One two");
+  const smooth = smoothText({ text, live, fresh: false, lost });
+  expect(smooth.soft()).toBe(false);
+  text.update((all) => `${all} three`);
+  text.update((all) => `${all} four five.`);
+  expect(smooth.soft()).toBe(true);
+  // A stream that was lost comes back with more.
+  lost.set(true);
+  text.update((all) => `${all} Six.`);
+  lost.set(false);
+  text.update((all) => `${all} Seven.`);
+  expect(smooth.text()).toBe("One two three four five. Six. Seven.");
+  expect(smooth.soft()).toBe(false);
+  text.update((all) => `${all} Eight nine ten.`);
+  expect(smooth.soft()).toBe(true);
+  live.set(false);
+  expect(smooth.text()).toBe("One two three four five. Six. Seven. Eight nine ten.");
+  expect(smooth.soft()).toBe(false);
 });

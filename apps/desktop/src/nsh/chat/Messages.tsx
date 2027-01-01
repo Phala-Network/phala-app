@@ -480,7 +480,7 @@ function Part(props: { part?: MessagePart; sources: readonly Source[]; active: b
     <If when={step()}>{(part) => <ComputerStep part={part()} active={props.active} open={props.open} onToggle={props.onToggle} onSave={props.onSave} />}</If>
   </>;
   return (
-    <If when={reasoning()} else={<If when={text()} else={line()}>{(value) => <Markdown text={props.found ? value() : smooth.text()} sources={props.sources} streaming={smooth.flowing()} folds={props.folds} saveFile={props.saveFile} found={props.found} instead={props.instead} />}</If>}>
+    <If when={reasoning()} else={<If when={text()} else={line()}>{(value) => <Markdown text={props.found ? value() : smooth.text()} sources={props.sources} streaming={smooth.flowing()} soft={smooth.soft()} folds={props.folds} saveFile={props.saveFile} found={props.found} instead={props.instead} />}</If>}>
       {(part) => <Reasoning part={part()} text={smooth.text()} active={props.active} open={props.open} onToggle={props.onToggle} />}
     </If>
   );

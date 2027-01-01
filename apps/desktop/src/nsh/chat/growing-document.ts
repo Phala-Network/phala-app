@@ -1,13 +1,11 @@
 // A reply's Markdown while it is written: read anew only where it can still change, its newest words coming in softly.
 import { type TextViewBlock, type TextViewDocument, type TextViewInline, TextView } from "nsh/base";
-import { openDisplay, openFormula, openTable, settledEnd } from "./engine/markdown";
+import type { LiveText } from "./engine/live-text";
 import type { Source } from "./engine/types";
 import { viewMarkdown } from "./markdown-document";
 
 /** How long a new word takes to come in. */
 export const FADE = 180;
-/** What gives a name to a link or a footnote, and tags that hold blocks: these change what stands before or after them. */
-const FAR_REACHING = /^ {0,3}(?:\[[^\]\n]+\]:|<[a-z!?/])/im;
 /** A finished piece has at least so many letters: what is before the last one costs nothing, but each view does a little while the page scrolls. */
 const PIECE = 1500;
 /** More than this is not read anew in each frame. */
@@ -22,34 +20,65 @@ export interface Grown {
   letters: number;
 }
 
+/** Whether two parts of documents are the same. */
+function same(one: unknown, other: unknown): boolean {
+  if (one === other) return true;
+  if (typeof one !== "object" || typeof other !== "object" || !one || !other) return false;
+  const [names, others] = [Object.keys(one), Object.keys(other)];
+  return names.length === others.length && names.every((name) => same((one as Record<string, unknown>)[name], (other as Record<string, unknown>)[name]));
+}
+
 /**
  * Reads a growing text in pieces. What is finished is read once and keeps a view of its
  * own, as the memoized blocks of Streamdown (Apache-2.0) do, so that it stays as it is on
- * the page and costs nothing more. Undefined for a long text that cannot be taken apart.
+ * the page and costs nothing more. Both give nothing for a text that is not in pieces.
  */
-export function growingDocument(least = PIECE): (markdown: string, live: boolean, sources?: readonly Source[]) => Grown | undefined {
+export function growingDocument(least = PIECE) {
   let read = "";
   let pieces: readonly Piece[] = [];
   let letters = 0;
   let cited: readonly Source[] = [];
-  let whole = false;
-  return (markdown, live, sources = []) => {
-    // The list is another one each time the reply changes, its sources are not.
-    const same = sources.length === cited.length && sources.every((source, index) => source === cited[index]);
-    if (!same || !markdown.startsWith(read)) [read, pieces, letters, whole] = ["", [], 0, false];
-    cited = sources;
-    if (!whole && FAR_REACHING.test(markdown.slice(read.length))) [read, pieces, letters, whole] = ["", [], 0, true];
-    if (whole && markdown.length > LONG) return undefined;
-    const end = whole || markdown.length - read.length < least ? 0 : settledEnd(markdown.slice(read.length));
-    if (end > least) {
-      const document = TextView.parse(viewMarkdown(markdown.slice(read.length, read.length + end), sources));
-      pieces = [...pieces, { document, from: letters }];
-      letters += lettersIn(document.blocks);
-      read = markdown.slice(0, read.length + end);
-    }
-    const rest = markdown.slice(read.length);
-    const last = TextView.parse(viewMarkdown(live ? openTable(openFormula(openDisplay(rest))) : rest, sources), { streaming: live });
-    return { pieces: [...pieces, { document: last, from: letters }], letters: letters + lettersIn(last.blocks) };
+  let now: Grown | undefined;
+  /** It is too long to be read anew in each frame, and cannot be taken apart. */
+  let beyond = false;
+  const parse = (text: string, streaming: boolean) => TextView.parse(viewMarkdown(text, cited), { streaming });
+  return {
+    /** While it is written. */
+    grow({ shown, settled }: LiveText, sources: readonly Source[] = []): Grown | undefined {
+      // The list is another one each time the reply changes, its sources are not.
+      if (!same(sources, cited) || settled < read.length || !shown.startsWith(read)) [read, pieces, letters, beyond] = ["", [], 0, false];
+      cited = sources;
+      if (settled - read.length > least) {
+        const document = parse(shown.slice(read.length, settled), false);
+        pieces = [...pieces, { document, from: letters }];
+        letters += lettersIn(document.blocks);
+        read = shown.slice(0, settled);
+      }
+      beyond ||= shown.length - read.length > LONG;
+      if (beyond) return now = undefined;
+      const last = parse(shown.slice(read.length), true);
+      return now = { pieces: [...pieces, { document: last, from: letters }], letters: letters + lettersIn(last.blocks) };
+    },
+    /** Once no more will come: one reading of all of it decides, and a piece stays only where it is the same there. */
+    finish(markdown: string, sources: readonly Source[] = []): Grown | undefined {
+      if (!now) return undefined;
+      cited = sources;
+      const { blocks, footnotes } = parse(markdown, false);
+      const kept: Piece[] = [];
+      let place = 0;
+      for (const piece of now.pieces) {
+        const next = place + piece.document.blocks.length;
+        if (next === place || piece.document.footnotes?.length || !same(blocks.slice(place, next), piece.document.blocks)) break;
+        kept.push(piece);
+        place = next;
+      }
+      const before = lettersIn(blocks.slice(0, place));
+      const rest = blocks.slice(place);
+      // If it goes on after this, it does so from what was wrong.
+      if (kept.length < pieces.length) beyond = true;
+      if (!rest.length && !footnotes?.length && kept.length) return { pieces: kept, letters: before };
+      return { pieces: [...kept, { document: { blocks: rest, ...(footnotes && { footnotes }) }, from: before }], letters: before + lettersIn(rest) };
+    },
   };
 }
 
@@ -65,7 +94,7 @@ function within(part: Part): readonly (readonly Part[])[] {
 
 const own = (part: Part) => part.type === "text" ? part.text.length : part.type === "code" || part.type === "codeBlock" ? part.code.length : 1;
 const sum = (numbers: readonly number[]) => numbers.reduce((all, next) => all + next, 0);
-const lettersIn = (parts: readonly Part[]): number => sum(parts.map((part) => part.type === "codeBlock" ? own(part) : sum(within(part).map(lettersIn)) || own(part)));
+export const lettersIn = (parts: readonly Part[]): number => sum(parts.map((part) => part.type === "codeBlock" ? own(part) : sum(within(part).map(lettersIn)) || own(part)));
 
 /** Letters that came at the same time: from this one on. */
 export interface Stretch { from: number; at: number }

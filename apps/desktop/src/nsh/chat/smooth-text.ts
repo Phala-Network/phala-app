@@ -165,6 +165,9 @@ export function smoothText(props: {
   /** What comes next catches up: with what was written before this was shown, or while the page was hidden or the stream lost. */
   let behind = !props.fresh && untracked(props.live);
   let over = false;
+  let wasLive = untracked(props.live);
+  /** Whether what came last came word by word. What is there at once does not come in softly either. */
+  const soft = signal(props.fresh && wasLive);
   let pace = createPace(untracked(end) ?? 0);
   const steps = onBeats((now) => {
     const at = pace.move(now);
@@ -175,11 +178,20 @@ export function smoothText(props: {
   effect(() => {
     const text = props.text();
     const live = props.live();
+    // It goes on: what was there stays.
+    if (live && !wasLive) {
+      end.set(known.length);
+      pace = createPace(known.length);
+    }
+    wasLive = live;
     const away = props.lost() || lifecycle() === "background";
     const more = live || (untracked(end) !== undefined && props.complete?.());
     const flows = more && !behind && !away && text.startsWith(known) && !reduceMotion();
     if (away) behind = true;
     else if (text !== known) behind = false;
+    if (flows) { if (text !== known) soft.set(true); }
+    // At its own end all came word by word, and the last words are still coming in.
+    else if (live || untracked(end) !== undefined) soft.set(false);
     if (!flows) {
       steps.stop();
       end.set(live ? text.length : undefined);
@@ -198,6 +210,7 @@ export function smoothText(props: {
   return {
     // Remembered, so that what arrives changes nothing on the page before it shows.
     text: computed(() => { const at = end(); return at === undefined ? props.text() : props.text().slice(0, at); }),
+    soft: () => soft(),
     /** Whether there is more to come or to show. */
     flowing: () => end() !== undefined,
   };

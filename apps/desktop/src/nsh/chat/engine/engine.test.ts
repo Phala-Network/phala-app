@@ -2,7 +2,8 @@ import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
 import { fakeService, proof } from "./fake-service";
 import { groupConversations, searchConversations, toJson, toMarkdown } from "./history";
-import { displayMath, openFormula, openTable } from "./markdown";
+import { liveText } from "./live-text";
+import { displayMath } from "./markdown";
 import { cutTitle } from "./reply";
 import { sseData } from "./sse";
 import { type ChatStorage, type KeyValues, memoryStorage, memoryValues, plainStorage } from "./storage";
@@ -850,7 +851,7 @@ const OPEN_FORMULAS: Record<string, string> = {
   "Over: $3 \\cdot 2\nNext": "Over: $3 \\cdot 2\nNext",
 };
 for (const [written, shown] of Object.entries(OPEN_FORMULAS)) {
-  test(`while written, ${JSON.stringify(written)} shows no open formula`, () => { expect(openFormula(written)).toBe(shown); });
+  test(`while written, ${JSON.stringify(written)} shows no open formula`, () => { expect(liveText(written).shown).toBe(shown); });
 }
 
 const OPEN_TABLES: Record<string, string> = {
@@ -867,7 +868,7 @@ const OPEN_TABLES: Record<string, string> = {
   "| One line |\nof text": "| One line |\nof text",
 };
 for (const [written, shown] of Object.entries(OPEN_TABLES)) {
-  test(`while written, ${JSON.stringify(written)} shows no marks of a table`, () => { expect(openTable(written)).toBe(shown); });
+  test(`while written, ${JSON.stringify(written)} shows no marks of a table`, () => { expect(liveText(written).shown).toBe(shown); });
 }
 
 test("a long title ends after a whole word, where there are words", () => {

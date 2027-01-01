@@ -532,8 +532,9 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     if (!mine && find(id)?.state === "sending") await records?.alone(lockOf(id), async () => {});
     if (isOver()) return;
     const before = find(id);
-    if (before && before.state !== "draft" && records && !dirty.has(id)) {
-      const now = await records.read(id);
+    // What this window is sending it compares as it writes.
+    if (before && before.state !== "draft" && !before.mine && records) {
+      const now = await inTurn(async () => dirty.has(id) ? before : records!.read(id));
       if (isOver()) return;
       if (now?.state !== before.state && find(id) === before) {
         unsure.delete(id);

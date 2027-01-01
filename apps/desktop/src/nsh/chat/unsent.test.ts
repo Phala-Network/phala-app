@@ -886,6 +886,32 @@ test("what is still being written while a window closes is there before another 
   expect([[second.draft().text, third.draft().text].join(""), (await itemsOn(disk)).drafts]).toEqual(["new", ["new"]]);
 });
 
+test("a draft that is sent or queued while it is being written does not come back into the field", async () => {
+  for (const way of ["send", "queue"]) {
+    const { disk } = await saved({ text: "one", sending: [] }, "chat");
+    const app = await device();
+    app.engine.send({ text: "before", id: "before" }, "m");
+    app.end();
+    let [slow, answers] = [0, false];
+    const write = async (record: Parameters<ChatStorage["write"]>[0]) => { await new Promise((resolve) => setTimeout(resolve, slow)); await disk.write(record); };
+    const page = await app.start(Promise.resolve({ ...disk, write }), { ...memoryStorage(), record: () => answers ? Promise.resolve(undefined) : unanswered() });
+    answers = true;
+    slow = 40;
+    if (way === "queue") page.enqueueDraft("m");
+    const written = page.flush();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    if (way === "send") page.sendDraft("m");
+    else {
+      app.online.set(false);
+      app.online.set(true);
+    }
+    await written;
+    await page.flush();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect([page.draft().text, page.waiting(), app.sent.slice(1)]).toEqual(way === "send" ? ["", [], ["one (m)"]] : ["", ["one"], []]);
+  }
+});
+
 test("a draft that is typed on while another one is written stays on the device until the new words are there", async () => {
   const { disk } = await saved({ text: "one", sending: [] }, "chat");
   await saved({ text: "two", sending: [] }, "other", disk);

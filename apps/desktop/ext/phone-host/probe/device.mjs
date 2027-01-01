@@ -110,9 +110,9 @@ function android(app) {
       try {
         tree = dump();
       } catch (error) {
-        // The emulator may end the tool itself, as seen when the app's first web view starts.
-        if (!/^Killed/m.test(error.message)) throw error;
-        console.log("  uiautomator was killed, and is asked once more");
+        // While the app's first web view starts, the emulator may end the tool itself, or the tool finds no window.
+        if (!/^Killed|null root node/m.test(error.message)) throw error;
+        console.log("  uiautomator saw nothing, and is asked once more");
         tree = dump();
       }
       const value = (node, name) => new RegExp(` ${name}="([^"]*)"`).exec(node)?.[1] ?? "";

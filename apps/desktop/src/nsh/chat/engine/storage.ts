@@ -73,8 +73,8 @@ export interface ChatStorage {
    * the service was heard. Storage that only this app writes does not have it.
    */
   changes?(): Promise<HeadNews>;
-  /** Brings the list here to what the service has. Rejects when that cannot be asked, where `heads` would do with what is here. */
-  sync?(): Promise<void>;
+  /** Brings the list here to what the service has, or one chat with its messages, or `all` of them. Rejects when that cannot be asked, where `heads` and `records` would do with what is here. */
+  sync?(chat?: string): Promise<void>;
   /** Sends what was deleted or restored without a connection. `changes` does too, but one that waits already would do it late. */
   deliver?(): Promise<void>;
   /** The same, and waits for it. Rejects unless the service has done all of it. */

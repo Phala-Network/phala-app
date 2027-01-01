@@ -30,11 +30,13 @@ async function vaultWith(count: number, copy = memoryValues()) {
     ];
   }))).flat();
   const asked: string[] = [];
+  let left = -1;
   const service: VaultService = {
     send: () => Promise.reject(new Error("Nothing is sent here.")),
     open: () => Promise.reject(new Error("Nothing is sent here.")),
     async ask<T>({ path }: { path: string }) {
       asked.push(path);
+      if (left-- === 0) throw new Unanswered();
       const query = new URLSearchParams(path.split("?")[1]);
       const after = Number(query.get("after"));
       const until = Math.min(after + 5, changes.length);
@@ -45,7 +47,8 @@ async function vaultWith(count: number, copy = memoryValues()) {
     },
   };
   const chats = vaultChats({ service, key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy });
-  return { chats, asked };
+  /** The answer after so many more is lost. */
+  return { chats, asked, lose: (after: number) => { left = after; } };
 }
 
 test("many chats are read with the pages of all changes, not with a request for each", async () => {
@@ -89,6 +92,36 @@ test("a record that does not open, here or at the service, keeps no other chat f
   await copy.setItem(`chat/${id(2)}`, JSON.stringify({ seq: 1, key_version: 1, wrapped_key: toBase64(Uint8Array.of(2)) }));
   const read = await chats.records([id(0), id(2), id(4)]);
   expect(read.map(({ data }) => data).sort()).toEqual(["", "", "head 0", "head 2", "text 0", "text 2"]);
+});
+
+test("a damaged revision or cursor hides no message and no chat: they are read from the service again", async () => {
+  for (const damaged of ["x", "", "1", "0 AAAA", "-1 AAAA", "1.5 AAAA", "99 ?"]) {
+    const copy = memoryValues();
+    const { chats } = await vaultWith(2, copy);
+    await chats.sync!("all");
+    await copy.setItem(`record/${id(0)}/${id(1)}`, damaged);
+    expect([damaged, (await chats.records([id(0)])).map(({ data }) => data).sort(), await copy.getItem(`record/${id(0)}/${id(1)}`)]).toEqual([damaged, ["head 0", "text 0"], `1 ${toBase64(utf8("text 0"))}`]);
+  }
+  for (const key of [`cursor/${id(0)}`, "cursor/", "cursor/all"]) {
+    const copy = memoryValues();
+    const { chats, asked } = await vaultWith(2, copy);
+    await chats.heads();
+    await chats.records([id(0)]);
+    await copy.setItem(key, "x");
+    expect([key, (await chats.records([id(0)])).length, (await chats.heads()).length, asked.length < 12]).toEqual([key, 2, 2, true]);
+  }
+});
+
+test("a first read that broke off is not taken for all there is", async () => {
+  const copy = memoryValues();
+  const { chats, lose } = await vaultWith(3, copy);
+  // 9 changes in pages of 5. The second page is lost.
+  lose(1);
+  await expect(chats.heads()).rejects.toThrow();
+  lose(1);
+  await expect(chats.records([id(0), id(4)])).rejects.toThrow();
+  expect((await chats.records([id(0), id(4)])).length).toBe(4);
+  expect((await chats.heads()).length).toBe(3);
 });
 
 test("without room on the device all goes on in memory, and what was there stays as it was", async () => {

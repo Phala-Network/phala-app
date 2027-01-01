@@ -54,8 +54,28 @@ const NOTED = "noted/";
 const ALL = "all";
 // Its keys have letters, digits, `-` and `/` alone: apps keep it as files.
 const cursorAt = (chat = "") => `cursor/${chat}`;
+const isCursor = (cursor: string | null) => cursor !== null && /^\d{1,16}$/.test(cursor);
+/** There while the first read of it has not come to its end: what is here is then not all there is. */
+const firstAt = (chat = "") => `first/${chat}`;
+/** Whether a read of this chat, of `ALL` or of the list came to its end once, so that the copy can stand for what the service has. */
+const isWhole = async (copy: KeyValues, chat?: string): Promise<boolean> =>
+  (await Promise.all([chat, ALL].map(async (one) => isCursor(await copy.getItem(cursorAt(one))) && await copy.getItem(firstAt(one)) === null))).some(Boolean);
 /** Whether the list was read into this copy before, so that it can be shown from there. */
-export const hasList = async (copy: ManyValues): Promise<boolean> => (await copy.getItems([cursorAt(), cursorAt(ALL)])).some((cursor) => cursor !== null);
+export const hasList = (copy: ManyValues): Promise<boolean> => isWhole(copy);
+/**
+ * The settings that wait on this device before any are stored have a key of their own, wrapped with the account
+ * key. Before another account key takes its place here, it is wrapped with that one too: the old wrap stays, for
+ * an app that ends in between.
+ */
+export async function carryNote(copy: SharedValues, from: AccountKey, to: AccountKey): Promise<void> {
+  const at = NOTED + from.vault;
+  const noted = await copy.getItem(at);
+  const wrapped = noted?.split(" ").at(-2);
+  if (!noted || !wrapped) return;
+  const next = `${await wrapChatKey(to, from.vault, await unwrapChatKey(from, from.vault, wrapped))} ${wrapped} ${noted.split(" ").at(-1)}`;
+  await copy.together(async (now) => { if (await now.getItem(at) === noted) await now.setItem(at, next); });
+}
+
 /** How many deletions are sent at the same time. */
 const DELIVERIES = 4;
 /** How many chats of the list are read again when they do not open. With more of them the copy is not what is wrong. */
@@ -163,10 +183,12 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     return true;
   };
   const chatsIn = async (values: ManyValues) => (await values.keysOf(chatAt(""))).map((key) => key.slice(chatAt("").length));
+  /** One whose revision is damaged has the revision 0 and opens nowhere: it is read from the service again, and whatever comes from there takes its place. */
   const recordIn = (value: string | null | undefined) => {
     if (value == null) return undefined;
     const space = value.indexOf(" ");
-    return { revision: Number(value.slice(0, space)), ciphertext: value.slice(space + 1) };
+    const revision = Number(value.slice(0, space));
+    return space > 0 && Number.isSafeInteger(revision) && revision > 0 ? { revision, ciphertext: value.slice(space + 1) } : { revision: 0, ciphertext: "" };
   };
   const kept = async (chat: string, id: string, from: KeyValues = copy) => recordIn(await from.getItem(recordAt(chat, id)));
   /** A page of changes may be older than what this device wrote meanwhile. */
@@ -181,7 +203,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
 
   /** How far the copy has the changes of a chat: read for it alone, or with those of all. */
   const cursors = async (chat?: string, from: KeyValues = copy) =>
-    (await Promise.all([cursorAt(chat), cursorAt(ALL)].map((key) => from.getItem(key)))).filter((cursor) => cursor !== null).map(Number);
+    (await Promise.all([cursorAt(chat), cursorAt(ALL)].map((key) => from.getItem(key)))).filter(isCursor).map(Number);
   const readTo = async (chat?: string, from?: KeyValues) => Math.max(0, ...await cursors(chat, from));
 
   const changesAfter = (cursor: number, chat?: string) => `/v1/changes?after=${cursor}&${chat === ALL ? "" : chat ? `chat=${chat}` : "summaries=true"}`;
@@ -232,7 +254,9 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   const pull = async (chat?: string) => {
     /** How far the copy was when this read, or its last page, began. */
     let from = await readTo(chat);
-    let after = from;
+    /** Where it was damaged, all is read again. */
+    const isLost = (await copy.getItems([cursorAt(chat), cursorAt(ALL)])).some((cursor) => cursor !== null && !isCursor(cursor));
+    let after = isLost ? 0 : from;
     /**
      * This read began at 0, so what was deleted before does not matter to it. Only while
      * its pages follow each other: after a lost answer the database may be another state
@@ -240,7 +264,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
      */
     let whole = !after;
     /** All pages of a read that takes the place of a copy that is too old. */
-    let instead: Changes[] | undefined;
+    let instead: Changes[] | undefined = isLost ? [] : undefined;
     for (;;) {
       let page: Changes;
       try {
@@ -263,6 +287,8 @@ export function vaultChats({ service, key: account, cipher, copy }: {
         for (const one of instead ?? [page]) await take(one, now);
         if (chat && !page.more) await tidy(chat, now);
         await now.setItem(cursorAt(chat), String(after));
+        if (!page.more) await now.removeItem(firstAt(chat));
+        else if (whole) await now.setItem(firstAt(chat), "1");
         if (!chat || chat === ALL) covered = !instead && covered !== undefined && from <= covered ? Math.max(covered, after) : undefined;
         return true;
       });
@@ -288,12 +314,12 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     pulls = pulled.catch(() => {});
     return pulled;
   };
-  /** The copy will do when the service cannot be asked. */
+  /** The copy will do when the service cannot be asked, if it was whole once. */
   const syncIfPossible = async (chat?: string) => {
     try {
       await sync(chat);
     } catch (error) {
-      if (shutOut(error) || !(await cursors(chat)).length) throw error;
+      if (shutOut(error) || !await isWhole(copy, chat)) throw error;
     }
   };
   /**
@@ -302,7 +328,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
    */
   const look = async <T>(chat: string | undefined, at: (now: ManyValues) => Promise<T>): Promise<T> => {
     for (;;) {
-      const seen = await step(async (now) => (await cursors(chat, now)).length ? { value: await at(now) } : undefined);
+      const seen = await step(async (now) => await isWhole(now, chat) ? { value: await at(now) } : undefined);
       if (seen) return seen.value;
       await sync(chat);
     }
@@ -356,6 +382,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   // --- Records ---
   const place = (chat: string, record: string, revision: number) => ({ vault, chat, record, revision });
   const open = async (chat: string, id: string, { revision, ciphertext }: { revision: number; ciphertext: string }, about?: Partial<WrappedKey>): Promise<ChatRecord> => {
+    if (!ciphertext) throw new Error("The record is damaged.");
     // Again after a failure: the wrap for a new account key may have come while the old one was tried.
     const key = await knownKey(chat, about).catch(() => knownKey(chat));
     if (!key) throw new Error("The chat has no key.");
@@ -373,6 +400,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     const known = mended.get(chat);
     if (known) return known;
     const mending = (async () => {
+      const before = new Map(await copy.entriesOf(recordAt(chat)));
       const pages: Changes[] = [];
       do {
         const after = pages.at(-1)?.cursor ?? 0;
@@ -384,9 +412,9 @@ export function vaultChats({ service, key: account, cipher, copy }: {
         for (const { chats, records } of pages) {
           for (const { deleted, ...about } of chats) if (!deleted && (about.seq ?? 0) >= (here.seq ?? 0)) await keepChat(about, now);
           for (const { id, revision, ciphertext } of records) {
-            // One that this device wrote meanwhile stays.
-            const here = await kept(chat, id, now);
-            if (ciphertext && !(here && here.revision > revision!)) await now.setItem(recordAt(chat, id), `${revision} ${ciphertext}`);
+            const here = await now.getItem(recordAt(chat, id)) ?? undefined;
+            // One that this device wrote meanwhile stays. What was there before the service was asked is no newer, whatever it says.
+            if (ciphertext && (here === before.get(recordAt(chat, id)) || recordIn(here)!.revision <= revision!)) await now.setItem(recordAt(chat, id), `${revision} ${ciphertext}`);
           }
         }
       });
@@ -608,7 +636,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       if (!here) await syncIfPossible();
       const first = !told;
       const at = first ? (now: ManyValues) => lookForNews(now).then(({ found }) => found) : heads;
-      const found = here ? await step(at) : await look(undefined, at);
+      const found = here ? await step(async (now) => await isWhole(now) ? at(now) : []) : await look(undefined, at);
       if (first && !told) told = new Map(found.map((one) => [one.chat, stateOf(one)]));
       // Somebody else asked at the same moment, and what is told from now on follows on theirs.
       else if (first) covered = undefined;
@@ -627,7 +655,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       void deliverAll().catch(() => {});
       // Before the copy is looked at: another request may read the list meanwhile, and what that brought is told the next time.
       const since = asked;
-      const here = (await cursors()).length ? await news() : [];
+      const here = await isWhole(copy) ? await news() : [];
       if (here.length) {
         heard ||= since;
         return { changes: here, heard: since };
@@ -647,20 +675,20 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       await sync();
       return { changes: await news(), heard };
     },
-    sync: () => sync(),
+    sync,
     deliver: deliverAll,
     delivered: allDelivered,
     async records(chats, known = () => 0, here) {
       // Not with a request for each.
       const asked = chats.length === 1 ? chats[0] : ALL;
       if (!here) await syncIfPossible(asked);
-      else if (!(await cursors(asked)).length) return [];
+      else if (!await isWhole(copy, asked)) return [];
       const found = await look(asked, async (now) => ({ abouts: await now.getItems(chats.map(chatAt)), records: await now.entriesOf(...chats.map((chat) => recordAt(chat))) }));
       const abouts = new Map(chats.map((chat, at) => { const about = found.abouts[at]; return [chat, about ? JSON.parse(about) : undefined]; }));
       return Promise.all(found.records.flatMap(([key, value]) => {
         const [, chat, id] = key.split("/") as [string, string, string];
         const record = recordIn(value)!;
-        return record.revision > known(id) ? [(here ? open : openKept)(chat, id, record, abouts.get(chat))
+        return !record.revision || record.revision > known(id) ? [(here ? open : openKept)(chat, id, record, abouts.get(chat))
           // As with a head: it must not keep the other chats from being read.
           .catch((): ChatRecord => ({ chat, id, revision: record.revision, data: "" }))] : [];
       }));

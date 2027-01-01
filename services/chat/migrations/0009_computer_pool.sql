@@ -3,16 +3,33 @@ alter table computers add column used_at timestamptz;
 -- For the program that makes and removes the computers (`services/computer-pool`).
 -- Its database user gets these and nothing else.
 
--- Every machine that it has, noted before it is made. A machine without a note is
--- one that nobody knows.
+-- A machine's name is used once, also if it never came: one that comes late is then
+-- known for what it is.
+create sequence pool_numbers;
+
+-- Every machine that it ever asked for, until two days after it is gone.
 create table pool_machines (
-  -- Its name on the platform.
-  name text primary key,
-  made_at timestamptz not null default now(),
-  -- Set when the chat service got it. If that has it no more, it is no good.
+  number bigint primary key default nextval('pool_numbers'),
+  name text not null unique,
+  -- asked: noted before the platform is asked. Whether it is made may stay unknown.
+  -- made: the platform has it, by its UUID. It may be starting.
+  -- given: the chat service has its address.
+  -- retiring: it is to be deleted, and is never given again.
+  -- gone: the platform says that it has none by that UUID, or that it made none.
+  state text not null default 'asked'
+    check (state in ('asked', 'made', 'given', 'retiring', 'gone')),
+  asked_at timestamptz not null default now(),
+  -- Its UUID. From then on it is known by this alone, whatever its name is.
+  machine text unique,
   address text unique,
-  -- Its UUID there, set with the address.
-  machine text
+  -- It did not come, did not start, or the chat service refused it as a blank one.
+  failed_at timestamptz,
+  -- When its deletion was last asked for.
+  tried_at timestamptz,
+  gone_at timestamptz,
+  check (state not in ('made', 'given', 'retiring') or machine is not null),
+  check (state <> 'given' or address is not null),
+  check ((state = 'gone') = (gone_at is not null))
 );
 
 -- What they cost, for the limit of a day (UTC).

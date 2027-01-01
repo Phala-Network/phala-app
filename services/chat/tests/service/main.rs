@@ -8,6 +8,7 @@ mod computer;
 mod deletion;
 mod limits;
 mod pages;
+mod pool;
 mod program;
 mod proof;
 mod push;

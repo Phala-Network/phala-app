@@ -6,29 +6,34 @@ Keeps a set number of blank [computers](../computer/README.md) ready for the [ch
 
 Every 10 seconds it compares what the platform lists with what the database notes, and does the next step. It keeps nothing that matters in memory: after a crash or a refused request the next round goes on.
 
-| Seen | Done |
-| --- | --- |
-| Fewer blank ones than `ready`, and room under both limits | Notes a name in the database, then makes a machine with that name |
-| A new one answers | The chat service gets its address |
-| A new one does not answer within 15 minutes | Deleted |
-| A blank one is off | Deleted, with its disk |
-| A used one, which no run has, is off, or does not answer in three visits and its last run ended more than 4 minutes ago | Deleted, with its disk |
-| A used one, which no run has, was last used more than an hour ago, even if it answers | Deleted, with its disk |
-| The chat service has it no more, as it failed its checks or its owner is gone | Deleted |
-| A blank one does not answer for 5 minutes, is of another release, or is too many | Taken back if it is still blank, and deleted |
-| A machine with a name of this program and without a note, while there are other notes | Deleted |
-| A note without a machine for 10 minutes | Forgotten. Should the machine come after all, nobody knows it, and it is deleted |
-| A computer that the list lacks | Asked for by its UUID. Only if the platform has none by that, it is gone |
+Every machine has one row in `pool_machines` with one state, which is written down before the platform is asked for what it means:
 
-The platform learns only within the hour that a machine switched itself off. So this program looks for itself: a used one does so 3 minutes after its last request. One that a run has is never deleted, and one that still answers only after an hour: then its own switch-off has failed.
+| State | Means | Next |
+| --- | --- | --- |
+| `asked` | A name is noted, and the platform is asked for a machine with it. Without an answer it may still come | `made` when its UUID is known, `gone` if the platform refuses |
+| `made` | It may be starting | `given` when it answers. `retiring` if it ends, does not answer within 15 minutes, is of another release, or is too many |
+| `given` | The chat service has its address | `retiring` in the cases below |
+| `retiring` | It is to be deleted with its disk. It is never given again, whatever is wanted later | `gone` when the platform has none by its UUID |
+| `gone` | Kept for two days | |
 
-After a refusal it waits 10 seconds, and twice as long each time, up to 10 minutes. A lock in the database lets one program work at a time.
+One that was given retires when
 
-It works from the list and counts what is on its way, as the warm pool of [agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox) does, and writes its intent down before it makes anything, as [actions-runner-controller](https://github.com/actions/actions-runner-controller) does.
+- it is blank, and is off, does not answer for 5 minutes, is of another release, or is too many. It is taken back in the same step, unless somebody has just taken it;
+- it is used, no run has it, and it is off, or does not answer in three visits and its last run ended more than 4 minutes ago. The platform learns only within the hour that a machine switched itself off, so this program looks for itself: a used one does so 3 minutes after its last request;
+- it is used, no run has it, and it was last used more than an hour ago, even if it answers: then its own switch-off has failed;
+- the chat service has it no more, as it failed its checks or its owner is gone.
 
-**What it never deletes:** the template, a machine whose name is not `<name>-<number>`, and anything at all while the settings or the database do not fit the app: the list holds a machine of another app or lacks the template, the template has a name of that form, or the database has no notes though there are such machines. Then it makes none either, and says so in its log.
+**Which machine is which.** A machine is known by its UUID. A new name changes nothing. A name is used only once, to find the UUID of one whose making gave no answer. If anything is not clear, the round ends before it changes anything, and says so in the log: a machine with a name of this program that nobody noted, two machines with one name, or one whose making was refused. One that is missing in the list is gone only if the platform has none by its UUID.
 
-**One app, one database.** Two programs with different databases on the same app would delete each other's machines. If the database was really lost, delete all machines of the app but the template by hand in the dashboard; after that the program goes on by itself.
+**Failures.** These count: a refusal or no answer when a machine is asked for, one that ends or is silent before its time, one that does not start, and one that the chat service refuses as it cannot prove itself. After one it waits 10 seconds, and twice as long with each other one within the hour, up to 10 minutes. They are counted in the database, so neither a new start nor a success in between makes it forget them.
+
+A round asks for at most 4 deletions and 3 new machines, and those deletions first that were asked for longest ago. A lock in the database lets one program work at a time.
+
+It keeps the states of its machines as the [cluster autoscaler](https://github.com/kubernetes/autoscaler/blob/master/cluster-autoscaler/FAQ.md) of Kubernetes does (creating, running, deleting, and ever longer pauses for a group that fails), counts what is on its way, as the warm pool of [agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox) does, and writes its intent down before it makes anything, as [actions-runner-controller](https://github.com/actions/actions-runner-controller) does.
+
+**What it never deletes:** the template, and any machine whose UUID is not in its own notes. It does nothing at all while the settings do not fit the app: the list holds a machine of another app or lacks the template, or the template has a name of the form `<name>-<number>`.
+
+**One app, one database.** With another database on the same app it stops, as nobody noted the machines there. If the database was really lost, delete all machines of the app but the template by hand in the dashboard; after that the program goes on by itself.
 
 **If it is gone for good:** used machines switch themselves off after 3 minutes, blank ones after 24 hours. Their disks cost money until somebody deletes them, or this program runs again.
 
@@ -38,8 +43,9 @@ It writes to its log and does nothing else. Watch for these:
 
 | In the log | Means |
 | --- | --- |
-| `no computer has been free` (error, every 10 minutes) | People get none. `spent` at `limit`: the limit of the day. `failures` above 0: the platform makes none, or they do not start |
-| `nothing was done` (error) | The settings do not fit the app, or the database is another one |
+| `no computer has been free` (error, every 10 minutes) | People get none. `spent` at `limit`: the limit of the day. Else the platform makes none, or they do not start |
+| `one computer after the other fails` (error, every 10 minutes) | Five failures within the hour. The release may be bad, or the chat service accepts another one |
+| `nothing was done` (error) | The settings do not fit the app, the database is another one, or it is not clear which machine is which. The line names it |
 | No line `works` after a start, or the program does not run | Nobody replaces or deletes computers. They still switch themselves off |
 
 The spending alert of the workspace is a second one, as it does not depend on this program.
@@ -48,6 +54,12 @@ The spending alert of the workspace is a second one, as it does not depend on th
 
 - `max` machines, those in use included. At most 200, as the platform lists no more than 300.
 - `dollars_per_day`, by UTC days. It counts all its machines, on or off, times `dollars_per_hour`, so rather too much. The template is not counted. At the limit it makes none and removes the blank ones; those in use may finish, and what they still cost comes on top. Chats go on: a step that needs a computer says that none is free.
+
+These are known and accepted for a small trial that somebody watches:
+
+- The figure of a day is an estimate. What a machine costs between the last count and its end is missing, and a round that takes long goes on with the figure from its start.
+- A machine whose making gave no answer counts for `max` for an hour, and is not waited for after 10 minutes. If it comes even later, there is one more for a moment, until it is deleted.
+- The platform takes no mark that makes a request count once. So nothing proves that it never makes two for one request. Two with one name stop the program.
 
 **The money limit is part of this program, so it does not stop somebody who has its key.** Do not switch this on without a spending alert or a quota on the workspace.
 
@@ -60,6 +72,7 @@ The spending alert of the workspace is a second one, as it does not depend on th
    ```sql
    create role computer_pool login password '…';
    grant select, insert, update, delete on pool_machines, pool_days to computer_pool;
+   grant usage on sequence pool_numbers to computer_pool;
    grant select, delete, insert (address) on pool_computers to computer_pool;
    ```
 
@@ -78,7 +91,21 @@ The spending alert of the workspace is a second one, as it does not depend on th
 }
 ```
 
-For a new release, add it to the app, change `release` here and the chat service's settings: blank ones are replaced, those in use finish. To switch everything off, set `ready` to 0; delete the template by hand.
+For a trial, give `name` a word of its own, like `chat-trial-computer`: names are unique in the whole workspace. One that another app has is passed over, but each costs a pause.
+
+## Another release
+
+The chat service accepts exactly one release. While the two differ, it refuses each blank computer, which is then lost, and a person's computer with whatever changed on it since the last save. So:
+
+1. Add the release to the app. The old one stays there.
+2. **Drain.** Set `ready` to 0 and start this program again. Blank ones go at once, and used ones a few minutes after their last run. Wait for `drained: no computer is left` in the log. Meanwhile a step that needs a computer says that none is free; chats go on.
+3. **Switch together.** Give every instance of the chat service the new settings, and this program the new `release`, still with `ready` at 0. Wait until no instance with the old settings is left.
+4. **Fill.** Set `ready` back, and wait for `a computer is ready`.
+5. **Prove one claim.** Let a model run one command in a chat of a test account. It works, and `select count(*) from pool_machines where failed_at > now() - interval '10 minutes'` stays 0.
+
+The way back is the same, with the release before. The chat service for it must be a build that knows migration 0009.
+
+To switch everything off, set `ready` to 0 and wait for `drained`. Only then delete the template by hand: without it this program does nothing, so the others would stay.
 
 ## If something is stolen
 

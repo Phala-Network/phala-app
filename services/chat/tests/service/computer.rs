@@ -7,8 +7,12 @@ use common::computer::{Computer, Fault};
 use crate::*;
 
 fn with_computers(config: &mut Config) {
+    with_release(config, "computer");
+}
+
+pub fn with_release(config: &mut Config, program: &str) {
     config.computer = Some(ComputerConfig {
-        release: GatewayRelease::parse(&Computer::measurements()).unwrap(),
+        release: GatewayRelease::parse(&Computer::measurements_of(program)).unwrap(),
         quotes: QuoteCheck::Unsigned,
     });
     config.timing.computer_within = Duration::from_secs(1);
@@ -34,10 +38,10 @@ async fn add(pool: &PgPool, fault: Fault) -> Computer {
 }
 
 /// The entry of the user's computer in their storage.
-struct Files(ChatOnDevice);
+pub struct Files(ChatOnDevice);
 
 impl Files {
-    async fn new(device: &Device) -> Self {
+    pub async fn new(device: &Device) -> Self {
         Self(ChatOnDevice::made(device).await)
     }
 
@@ -52,14 +56,14 @@ impl Files {
     }
 
     /// The same, started.
-    async fn start(&self, device: &Device, steps: &Value) -> (ChatOnDevice, Uuid, Uuid) {
+    pub async fn start(&self, device: &Device, steps: &Value) -> (ChatOnDevice, Uuid, Uuid) {
         let (chat, run, reply, start) = self.run(device, steps);
         assert_eq!(device.put_run(run, &start).await.status, 201);
         (chat, run, reply)
     }
 
     /// The same until its end. Returns the reply.
-    async fn work(&self, device: &Device, steps: &Value) -> Value {
+    pub async fn work(&self, device: &Device, steps: &Value) -> Value {
         let (chat, run, reply) = self.start(device, steps).await;
         assert_eq!(device.ended(run).await["state"], "done");
         chat.read(device, reply).await
@@ -90,7 +94,7 @@ impl Files {
     }
 }
 
-fn command(command: &str) -> Value {
+pub fn command(command: &str) -> Value {
     json!(["run_command", { "command": command }])
 }
 
@@ -103,7 +107,7 @@ fn tools(reply: &Value) -> Vec<Value> {
 }
 
 /// How each step ended: its error, or the text it wrote.
-fn outcomes(reply: &Value) -> Vec<String> {
+pub fn outcomes(reply: &Value) -> Vec<String> {
     let outcome = |part: Value| match (&part["error"], &part["output"]["text"]) {
         (Value::String(error), _) => error.clone(),
         (_, Value::String(text)) => text.clone(),

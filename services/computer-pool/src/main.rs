@@ -4,7 +4,7 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
-use computer_pool::{API, Error, Platform, Pool, Settings, Timing, visitor};
+use computer_pool::{API, Address, Error, Platform, Pool, Settings, Timing, visitor};
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use sqlx::{ConnectOptions, PgConnection};
 use tokio::signal::unix::{SignalKind, signal};
@@ -67,7 +67,8 @@ async fn work(settings: &Settings, key: &str, database: &PgConnectOptions) -> Re
 
 async fn keep(settings: &Settings, key: &str, database: PgConnection) -> Result<(), Failure> {
     let platform = Platform::new(API, key, &settings.app)?;
-    let visitor = (visitor().build()?, 443);
+    let address: Address = Box::new(|machine| machine.address(443));
+    let visitor = (visitor().build()?, address);
     let pool = Pool::new(
         settings.clone(),
         Timing::default(),
@@ -99,7 +100,9 @@ async fn keep(settings: &Settings, key: &str, database: PgConnection) -> Result<
                 tracing::warn!(%error, "begins anew");
                 return Ok(());
             }
-            Err(error @ Error::Settings(_)) => tracing::error!(%error, "nothing was done"),
+            Err(error @ (Error::Settings(_) | Error::Unclear { .. })) => {
+                tracing::error!(%error, "nothing was done")
+            }
             Err(error) => tracing::warn!(%error, "the round broke off"),
         }
         sleep(EVERY).await;

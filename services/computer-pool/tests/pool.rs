@@ -3,9 +3,10 @@
 
 mod platform;
 
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use computer_pool::{Error, Platform, Pool, Settings, Timing};
+use computer_pool::{Address, Error, Platform, Pool, Settings, Timing};
 use platform::{APP, Cloud, KEY, RELEASE, TEMPLATE};
 use sqlx::PgPool;
 use tokio::time::sleep;
@@ -23,23 +24,28 @@ fn settings() -> Settings {
     }
 }
 
+/// The real times, but for what it keeps in memory. `later` lets the others pass.
 fn timing() -> Timing {
     Timing {
-        start_within: Duration::from_millis(400),
-        noted_for: Duration::from_millis(400),
         silent_for: Duration::from_millis(300),
-        off_after: Duration::from_secs(240),
-        stuck_after: Duration::from_secs(3600),
-        none_for: Duration::from_secs(600),
-        pause: Duration::from_millis(100),
-        longest_pause: Duration::from_millis(400),
+        ..Timing::default()
     }
+}
+
+/// So much time passes for the notes of machines.
+async fn later(pool: &PgPool, time: Duration) {
+    let pass = "update pool_machines set asked_at = asked_at - make_interval(secs => $1),
+                  failed_at = failed_at - make_interval(secs => $1)";
+    let pass = sqlx::query(pass).bind(time.as_secs_f64()).execute(pool);
+    pass.await.unwrap();
 }
 
 async fn start(cloud: &Cloud, pool: &PgPool, settings: Settings) -> Option<Pool> {
     let platform = Platform::new(&cloud.root, KEY, &settings.app).unwrap();
     let database = pool.acquire().await.unwrap().detach();
-    let visitor = (cloud.visitor(), cloud.port);
+    let port = cloud.port;
+    let address: Address = Box::new(move |machine| machine.address(port));
+    let visitor = (cloud.visitor(), address);
     Pool::new(settings, timing(), platform, visitor, database)
         .await
         .unwrap()
@@ -53,11 +59,23 @@ async fn computers(pool: &PgPool) -> Vec<(String, bool)> {
         .unwrap()
 }
 
+/// How many machines it still has or waits for.
 async fn notes(pool: &PgPool) -> i64 {
-    sqlx::query_scalar("select count(*) from pool_machines")
+    sqlx::query_scalar("select count(*) from pool_machines where state <> 'gone'")
         .fetch_one(pool)
         .await
         .unwrap()
+}
+
+/// Another program after this one. The database frees the lock when it sees that the
+/// connection is gone.
+async fn restart(cloud: &Cloud, pool: &PgPool, settings: Settings) -> Pool {
+    loop {
+        match start(cloud, pool, settings.clone()).await {
+            Some(keeper) => return keeper,
+            None => sleep(Duration::from_millis(5)).await,
+        }
+    }
 }
 
 /// As the chat service takes one for a run.
@@ -93,6 +111,27 @@ async fn drop_computer(pool: &PgPool, address: &str) {
         .execute(pool)
         .await
         .unwrap();
+}
+
+#[derive(Clone)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, text: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().write(text)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self {
+        self.clone()
+    }
 }
 
 /// Until nothing is left to do: one round deletes, in the next the platform still
@@ -166,20 +205,21 @@ async fn no_good_ones_are_deleted(pool: PgPool) {
     assert_eq!(cloud.names(), ["computer-2"]);
     sleep(timing().silent_for).await;
     fill(&mut keeper).await;
-    assert_eq!(cloud.names(), ["computer-1"]);
+    assert_eq!(cloud.names(), [""; 0]);
 
     // One that never starts, and then the next.
+    later(&pool, timing().pause).await;
     fill(&mut keeper).await;
     take(&pool).await;
     cloud.set(|state| state.starts = false);
     keeper.round().await.unwrap();
-    assert_eq!(cloud.names(), ["computer-1", "computer-2"]);
-    sleep(timing().start_within).await;
+    assert_eq!(cloud.names(), ["computer-3", "computer-4"]);
+    later(&pool, timing().start_within).await;
     keeper.round().await.unwrap();
     assert_eq!(cloud.deletions(), 3);
     // Not another one at once.
     keeper.round().await.unwrap();
-    assert_eq!(cloud.names(), ["computer-1"]);
+    assert_eq!(cloud.names(), ["computer-3"]);
 }
 
 /// Gone is only what the platform does not find by its UUID.
@@ -197,7 +237,11 @@ async fn a_list_that_lacks_a_machine_deletes_nothing(pool: PgPool) {
         cloud.set(|state| state.list_lacks = Some(name.into()));
         fill(&mut keeper).await;
         // Nor while it does not say, or says something else.
-        for refusal in [(502, ""), (404, r#"{"detail":"Not Found"}"#)] {
+        for refusal in [
+            (502, ""),
+            (404, r#"{"detail":"Not Found"}"#),
+            (404, r#"{"detail":"no page /cvms, see ERR-03-001"}"#),
+        ] {
             cloud.set(|state| state.find_refusal = Some(refusal));
             assert!(matches!(keeper.round().await, Err(Error::Platform(_))));
         }
@@ -307,7 +351,6 @@ async fn a_new_release_replaces_blank_ones(pool: PgPool) {
     fill(&mut keeper).await;
     assert_eq!(cloud.names(), ["computer-1", "computer-2"]);
     drop(keeper);
-    sleep(Duration::from_millis(100)).await;
 
     let release = "b".repeat(64);
     cloud.set(|state| state.releases.push(release.clone()));
@@ -315,7 +358,7 @@ async fn a_new_release_replaces_blank_ones(pool: PgPool) {
         release,
         ..settings()
     };
-    let mut keeper = start(&cloud, &pool, settings).await.unwrap();
+    let mut keeper = restart(&cloud, &pool, settings).await;
     fill(&mut keeper).await;
     fill(&mut keeper).await;
     // The one in use may finish.
@@ -335,11 +378,13 @@ async fn refusals_are_retried_ever_more_slowly(pool: PgPool) {
         // Not at once.
         keeper.round().await.unwrap();
         assert_eq!(cloud.asked(), asked + 1, "{status}");
-        sleep(timing().longest_pause).await;
+        later(&pool, timing().longest_pause).await;
     }
     assert_eq!(cloud.names(), [""; 0]);
     cloud.set(|state| state.refusal = None);
     fill(&mut keeper).await;
+    // A name is used once, so one that somebody else has is no hindrance.
+    assert_eq!(cloud.names(), ["computer-7"]);
     assert_eq!(computers(&pool).await.len(), 1);
 
     // It lists nothing for a while: nothing is known, so nothing is done.
@@ -349,14 +394,16 @@ async fn refusals_are_retried_ever_more_slowly(pool: PgPool) {
     cloud.set(|state| state.broken = false);
     // A deletion that is refused is asked for again.
     cloud.set(|state| {
-        state.off("computer-1");
+        state.off("computer-7");
         state.keeps = true;
     });
     fill(&mut keeper).await;
-    assert_eq!(cloud.names(), ["computer-1", "computer-2"]);
+    later(&pool, timing().longest_pause).await;
+    fill(&mut keeper).await;
+    assert_eq!(cloud.names(), ["computer-7", "computer-8"]);
     cloud.set(|state| state.keeps = false);
     fill(&mut keeper).await;
-    assert_eq!(cloud.names(), ["computer-2"]);
+    assert_eq!(cloud.names(), ["computer-8"]);
     assert_eq!(notes(&pool).await, 1);
 }
 
@@ -373,24 +420,235 @@ async fn an_answer_that_is_lost_leaves_nothing_behind(pool: PgPool) {
 
     // It was not made, and nothing says so. For a while it may still come.
     take(&pool).await;
-    sleep(timing().pause).await;
+    later(&pool, timing().pause).await;
     cloud.set(|state| {
         state.refusal = Some((500, r#"{"detail":"Failed to replicate CVM: no answer"}"#))
     });
     keeper.round().await.unwrap();
     assert_eq!(notes(&pool).await, 2);
     cloud.set(|state| state.refusal = None);
-    sleep(timing().pause).await;
+    later(&pool, timing().pause).await;
     let asked = cloud.asked();
     keeper.round().await.unwrap();
     assert_eq!(cloud.asked(), asked, "it could be a second one");
-    sleep(timing().noted_for).await;
+    later(&pool, timing().comes_within).await;
     fill(&mut keeper).await;
-    assert_eq!(computers(&pool).await.len(), 2);
+    assert_eq!(cloud.names(), ["computer-1", "computer-3"]);
     // It comes after all, when nobody waits for it any more.
-    cloud.set(|state| state.add("computer-7"));
+    cloud.set(|state| state.add("computer-2"));
     fill(&mut keeper).await;
+    assert_eq!(cloud.names(), ["computer-1", "computer-3"]);
+    assert_eq!(computers(&pool).await.len(), 2);
+}
+
+/// Review 3: it was the only one, and nobody had a note of it when it came.
+#[sqlx::test(migrations = "../chat/migrations")]
+async fn one_that_comes_late_is_known(pool: PgPool) {
+    let cloud = Cloud::start().await;
+    let one = Settings {
+        max: 1,
+        ..settings()
+    };
+    let mut keeper = start(&cloud, &pool, one.clone()).await.unwrap();
+    cloud.set(|state| state.refusal = Some((504, "")));
+    keeper.round().await.unwrap();
+    assert_eq!(cloud.asked(), 1);
+    cloud.set(|state| state.refusal = None);
+    // It may still come, so it counts for the limit, also in the next program.
+    drop(keeper);
+    later(&pool, timing().comes_within).await;
+    let mut keeper = restart(&cloud, &pool, one.clone()).await;
+    fill(&mut keeper).await;
+    assert_eq!(cloud.asked(), 1);
+    // Not for good.
+    later(&pool, timing().counts_for).await;
+    fill(&mut keeper).await;
+    assert_eq!(cloud.names(), ["computer-2"]);
+    drop(keeper);
+
+    // Nothing is wanted any more when it comes.
+    let off = Settings { ready: 0, ..one };
+    let mut keeper = restart(&cloud, &pool, off).await;
+    fill(&mut keeper).await;
+    assert_eq!(cloud.names(), [""; 0]);
+    cloud.set(|state| state.add("computer-1"));
+    fill(&mut keeper).await;
+    assert_eq!(cloud.names(), [""; 0]);
+    assert_eq!((notes(&pool).await, cloud.made()), (0, 2));
+}
+
+/// Review 1: B was about to be deleted, and somebody got it.
+#[sqlx::test(migrations = "../chat/migrations")]
+async fn one_that_is_to_go_is_never_given(pool: PgPool) {
+    let cloud = Cloud::start().await;
+    let two = Settings {
+        ready: 2,
+        ..settings()
+    };
+    let mut keeper = start(&cloud, &pool, two.clone()).await.unwrap();
+    keeper.round().await.unwrap();
     assert_eq!(cloud.names(), ["computer-1", "computer-2"]);
+    cloud.set(|state| state.silence("computer-2"));
+    keeper.round().await.unwrap();
+    let first = cloud.address("computer-1");
+    assert_eq!(computers(&pool).await, [(first.clone(), false)]);
+    drop(keeper);
+
+    // Only one is wanted. The deletion of the other takes long, and it answers now.
+    cloud.set(|state| state.is_slow = true);
+    let mut keeper = restart(&cloud, &pool, settings()).await;
+    keeper.round().await.unwrap();
+    assert_eq!(cloud.deletions(), 1);
+    cloud.set(|state| state.up("computer-2"));
+    assert_eq!(take(&pool).await, first);
+    drop(keeper);
+    // Two are wanted again, and the list is even older than the deletion.
+    let mut keeper = restart(&cloud, &pool, two).await;
+    let second = cloud.address("computer-2");
+    for _ in 0..3 {
+        cloud.set(|state| state.forget_deletions());
+        keeper.round().await.unwrap();
+        let known = computers(&pool).await;
+        assert!(known.iter().all(|(address, _)| *address != second));
+    }
+    cloud.set(|state| state.is_slow = false);
+    for _ in 0..3 {
+        fill(&mut keeper).await;
+    }
+    assert_eq!(cloud.names(), ["computer-1", "computer-3", "computer-4"]);
+}
+
+/// Review 2: a new name made a computer in use look like one that nobody knows.
+#[sqlx::test(migrations = "../chat/migrations")]
+async fn a_machine_is_known_by_its_uuid(pool: PgPool) {
+    let cloud = Cloud::start().await;
+    let mut keeper = start(&cloud, &pool, settings()).await.unwrap();
+    fill(&mut keeper).await;
+    let used = take(&pool).await;
+    fill(&mut keeper).await;
+    let had = computers(&pool).await;
+    for (name, other) in [("computer-1", "computer-7"), ("computer-7", "mine")] {
+        cloud.set(|state| state.rename(name, other));
+        fill(&mut keeper).await;
+        assert_eq!(computers(&pool).await, had, "{other}");
+        assert_eq!((cloud.deletions(), cloud.made()), (0, 2), "{other}");
+    }
+    // Nor does it stay when it is used up.
+    end_run(&pool, &used, 0).await;
+    cloud.set(|state| state.off_at(&used));
+    fill(&mut keeper).await;
+    assert_eq!(cloud.names(), ["computer-2"]);
+
+    // Another machine has the name of one. Nothing happens until somebody has looked,
+    // though there is something to do.
+    let used = take(&pool).await;
+    end_run(&pool, &used, 0).await;
+    cloud.set(|state| {
+        state.off_at(&used);
+        state.add("computer-2");
+    });
+    let asked = cloud.asked();
+    for _ in 0..2 {
+        let round = keeper.round().await;
+        assert!(matches!(round, Err(Error::Unclear { .. })), "{round:?}");
+    }
+    assert_eq!((cloud.deletions(), cloud.asked()), (1, asked));
+    assert_eq!(computers(&pool).await, [(used, true)]);
+}
+
+/// Review 4: what is made ends at once, and the next was made in the same round.
+#[sqlx::test(migrations = "../chat/migrations")]
+async fn machines_that_fail_at_once_are_made_ever_more_slowly(pool: PgPool) {
+    let logged = Arc::new(Mutex::new(Vec::new()));
+    let log = tracing_subscriber::fmt().with_writer(Log(logged.clone()));
+    let _log = tracing::subscriber::set_default(log.finish());
+    let cloud = Cloud::start().await;
+    cloud.set(|state| state.breaks = true);
+    // A new start changes nothing about it.
+    let mut made = 0;
+    for seconds in [0, 10, 20, 40, 80, 160] {
+        let mut keeper = restart(&cloud, &pool, settings()).await;
+        if seconds > 0 {
+            later(&pool, Duration::from_secs(seconds - 5)).await;
+            fill(&mut keeper).await;
+            assert_eq!(cloud.made(), made, "{seconds}");
+            later(&pool, Duration::from_secs(5)).await;
+        }
+        fill(&mut keeper).await;
+        made += 1;
+        assert_eq!(cloud.made(), made, "{seconds}");
+    }
+    let alarms = String::from_utf8(logged.lock().unwrap().clone()).unwrap();
+    let alarms = alarms.matches("one computer after the other fails").count();
+    assert!(alarms >= 1);
+    // One that works does not make all forget it.
+    cloud.set(|state| state.breaks = false);
+    later(&pool, timing().longest_pause).await;
+    let mut keeper = restart(&cloud, &pool, settings()).await;
+    fill(&mut keeper).await;
+    assert_eq!(computers(&pool).await.len(), 1);
+    cloud.set(|state| {
+        state.off("computer-7");
+        state.breaks = true;
+    });
+    let made = cloud.made();
+    fill(&mut keeper).await;
+    assert_eq!(cloud.made(), made);
+}
+
+/// However many are to go, what comes after them in a round has its turn, and so has
+/// each of them.
+#[sqlx::test(migrations = "../chat/migrations")]
+async fn a_round_deletes_only_some(pool: PgPool) {
+    let cloud = Cloud::start().await;
+    let many = Settings {
+        ready: 6,
+        max: 20,
+        ..settings()
+    };
+    let mut keeper = start(&cloud, &pool, many.clone()).await.unwrap();
+    fill(&mut keeper).await;
+    assert_eq!(computers(&pool).await.len(), 6);
+    drop(keeper);
+    let release = "b".repeat(64);
+    cloud.set(|state| {
+        state.releases.push(release.clone());
+        state.keeps = true;
+    });
+    let mut keeper = restart(&cloud, &pool, Settings { release, ..many }).await;
+    keeper.round().await.unwrap();
+    cloud.set(|state| assert_eq!(state.deleted.len(), 4));
+    assert_eq!(cloud.made(), 9);
+    keeper.round().await.unwrap();
+    assert_eq!(cloud.deletions(), 6);
+}
+
+/// What the platform says in words could repeat the key.
+#[tokio::test]
+async fn a_refusal_is_told_by_its_code() {
+    let cloud = Cloud::start().await;
+    let platform = Platform::new(&cloud.root, KEY, APP).unwrap();
+    for (status, body, told) in [
+        (
+            403,
+            r#"{"detail":{"error_code":"ERR-06-016","message":"phak_test may not"}}"#,
+            "the platform refused: 403 Forbidden ERR-06-016",
+        ),
+        (
+            403,
+            r#"{"detail":{"error_code":"ERR-phak_test"}}"#,
+            "the platform refused: 403 Forbidden without a code",
+        ),
+        (
+            502,
+            "x-api-key: phak_test",
+            "the platform failed: 502 Bad Gateway",
+        ),
+    ] {
+        cloud.set(|state| state.refusal = Some((status, body)));
+        let refused = platform.make("computer-1", RELEASE).await.unwrap_err();
+        assert_eq!(refused.to_string(), told);
+    }
 }
 
 /// The program ends at every request and at every change of the database, one after
@@ -401,18 +659,12 @@ async fn it_may_end_at_any_point(pool: PgPool) {
     // The steps go through several rounds, however slow this computer is.
     let mut first = start(&cloud, &pool, settings()).await.unwrap();
     fill(&mut first).await;
-    let began = std::time::Instant::now();
+    let began = Instant::now();
     first.round().await.unwrap();
     let slice = (began.elapsed() / 6).max(Duration::from_micros(400));
     drop(first);
     for step in 0..60 {
-        let mut keeper = loop {
-            // The database frees the lock when it sees that the connection is gone.
-            match start(&cloud, &pool, settings()).await {
-                Some(keeper) => break keeper,
-                None => sleep(Duration::from_millis(5)).await,
-            }
-        };
+        let mut keeper = restart(&cloud, &pool, settings()).await;
         let within = slice * step;
         let round = tokio::time::timeout(within, async {
             loop {
@@ -427,17 +679,24 @@ async fn it_may_end_at_any_point(pool: PgPool) {
             end_run(&pool, &address, 0).await;
             cloud.set(|state| state.off_at(&address));
         }
+        // Those that it noted, and perhaps never asked for, count for an hour.
+        if step % 6 == 5 {
+            later(&pool, timing().counts_for).await;
+        }
         assert!(cloud.names().len() <= 3);
     }
-    sleep(timing().noted_for).await;
-    let mut keeper = start(&cloud, &pool, settings()).await.unwrap();
+    later(&pool, timing().counts_for).await;
+    let mut keeper = restart(&cloud, &pool, settings()).await;
     for _ in 0..6 {
         keeper.round().await.unwrap();
     }
     let names = cloud.names();
     assert_eq!(names.len(), 1, "{names:?}");
     assert_eq!(computers(&pool).await, [(cloud.address(&names[0]), false)]);
-    assert_eq!(notes(&pool).await, 1);
+    // Those that were noted and never asked for may come for all it knows.
+    let there = "select count(*) from pool_machines where state not in ('asked', 'gone')";
+    let there: i64 = sqlx::query_scalar(there).fetch_one(&pool).await.unwrap();
+    assert_eq!(there, 1);
     assert!(cloud.made() > 5, "{}", cloud.made());
 }
 
@@ -528,7 +787,6 @@ async fn foreign_machines_are_left_alone(pool: PgPool) {
     assert!(matches!(keeper.round().await, Err(Error::Settings(_))));
     cloud.set(|state| state.lists_any_app = false);
     drop(keeper);
-    sleep(Duration::from_millis(100)).await;
 
     // The right app without the template of the settings.
     cloud.set(|state| state.add("computer-5"));
@@ -536,47 +794,50 @@ async fn foreign_machines_are_left_alone(pool: PgPool) {
         template: "00000000-0000-4000-8000-000000000000".into(),
         ..settings()
     };
-    let mut keeper = start(&cloud, &pool, other).await.unwrap();
+    let mut keeper = restart(&cloud, &pool, other).await;
     assert!(matches!(keeper.round().await, Err(Error::Settings(_))));
     assert_eq!((cloud.deletions(), cloud.asked()), (0, 0));
     drop(keeper);
-    sleep(Duration::from_millis(100)).await;
 
     // All is right, but the database is another program's, or lost: it notes none of them.
-    let mut keeper = start(&cloud, &pool, settings()).await.unwrap();
+    let mut keeper = restart(&cloud, &pool, settings()).await;
     for _ in 0..2 {
-        assert!(matches!(keeper.round().await, Err(Error::Settings(_))));
+        assert!(matches!(keeper.round().await, Err(Error::Unclear { .. })));
     }
     assert_eq!((cloud.deletions(), cloud.asked()), (0, 0));
 
-    // Somebody deleted that one by hand. Now only what has a name of ours goes.
+    // Somebody deleted that one by hand. Later there is another: it may be anybody's.
     cloud.set(|state| state.vanish("computer-5"));
     fill(&mut keeper).await;
-    cloud.set(|state| state.add("computer-6"));
-    fill(&mut keeper).await;
-    assert!(cloud.has_template());
     let mut left = foreign;
     left.push("computer-1".into());
     left.sort();
     assert_eq!(cloud.names(), left);
-    assert_eq!(cloud.deletions(), 1);
+    cloud.set(|state| state.add("computer-6"));
+    assert!(matches!(keeper.round().await, Err(Error::Unclear { .. })));
+    cloud.set(|state| state.vanish("computer-6"));
+    // So may be one whose making was refused.
+    take(&pool).await;
+    cloud.set(|state| state.refusal = Some(platform::REFUSALS[4]));
+    keeper.round().await.unwrap();
+    cloud.set(|state| state.add("computer-2"));
+    assert!(matches!(keeper.round().await, Err(Error::Unclear { .. })));
+    cloud.set(|state| state.vanish("computer-2"));
+    assert_eq!(cloud.names(), left);
     drop(keeper);
-    sleep(Duration::from_millis(100)).await;
 
     // The template of the settings is a computer, so the real one would be one too many.
-    cloud.set(|state| state.rename_template("computer-9"));
+    cloud.set(|state| state.rename("template", "computer-9"));
     let other = Settings {
         template: cloud.uuid("computer-1"),
         ..settings()
     };
     for wrong in [other, settings()] {
-        let mut keeper = start(&cloud, &pool, wrong).await.unwrap();
+        let mut keeper = restart(&cloud, &pool, wrong).await;
         assert!(matches!(keeper.round().await, Err(Error::Settings(_))));
-        drop(keeper);
-        sleep(Duration::from_millis(100)).await;
     }
     assert!(cloud.has_template());
-    assert_eq!(cloud.deletions(), 1);
+    assert_eq!(cloud.deletions(), 0);
 }
 
 #[sqlx::test(migrations = "../chat/migrations")]
@@ -585,8 +846,7 @@ async fn one_program_works_at_a_time(pool: PgPool) {
     let first = start(&cloud, &pool, settings()).await.unwrap();
     assert!(start(&cloud, &pool, settings()).await.is_none());
     drop(first);
-    sleep(Duration::from_millis(100)).await;
-    assert!(start(&cloud, &pool, settings()).await.is_some());
+    restart(&cloud, &pool, settings()).await;
 }
 
 /// With the rights of the README it works, and sees nothing of whose a computer is.

@@ -1,7 +1,6 @@
 //! Phala Cloud as this program sees it. The answers are those of the real one, taken
 //! from its API and its source on 2026-12-31.
 
-use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
@@ -51,11 +50,15 @@ pub struct Inside {
     pub releases: Vec<String>,
     /// Whether a new machine gets as far as answering.
     pub starts: bool,
+    /// It makes them, but they end at once.
+    pub breaks: bool,
     pub refusal: Option<(u16, &'static str)>,
     pub loses_answers: bool,
     pub broken: bool,
     /// It refuses to delete.
     pub keeps: bool,
+    /// It deletes, but that takes long. Meanwhile they answer.
+    pub is_slow: bool,
     pub lists_any_app: bool,
     up: Vec<String>,
     made: usize,
@@ -64,7 +67,8 @@ pub struct Inside {
     pub list_lacks: Option<String>,
     /// What it says when it is asked for one machine.
     pub find_refusal: Option<(u16, &'static str)>,
-    deleted: BTreeSet<String>,
+    /// The UUIDs that it was asked to delete, each time.
+    pub deleted: Vec<String>,
 }
 
 impl Inside {
@@ -75,13 +79,16 @@ impl Inside {
         let instance = format!("{number:040x}");
         let release = self.releases.last().unwrap();
         self.machines.push(json!({
-            "id": format!("cvm_{number:08}"),
             "name": name,
             "app_id": APP,
             "vm_uuid": uuid,
             "instance_id": instance,
             "resource": { "instance_type": "tdx.medium", "vcpu": 2, "memory_in_gb": 4, "disk_in_gb": 20 },
-            "status": if self.starts { "running" } else { "starting" },
+            "status": match () {
+                () if self.breaks => "error",
+                () if self.starts => "running",
+                () => "starting",
+            },
             "in_progress": false,
             "progress": null,
             "compose_hash": release,
@@ -90,7 +97,7 @@ impl Inside {
             "billing_interval": "unmetered",
             "created_at": "2026-12-31T08:16:41.339569Z",
         }));
-        if self.starts {
+        if self.starts && !self.breaks {
             self.up.push(instance);
         }
     }
@@ -109,6 +116,19 @@ impl Inside {
     pub fn up(&mut self, name: &str) {
         self.named(name)["status"] = "running".into();
         self.wake(name);
+    }
+
+    /// As a list that is older than the last request says it.
+    pub fn forget_deletions(&mut self) {
+        for machine in &mut self.machines {
+            if machine["status"] == "deleting" {
+                machine["status"] = "running".into();
+            }
+        }
+    }
+
+    pub fn rename(&mut self, name: &str, other: &str) {
+        self.named(name)["name"] = other.into();
     }
 
     pub fn vanish(&mut self, name: &str) {
@@ -135,10 +155,6 @@ impl Inside {
         if let Some(name) = name {
             self.off(&name);
         }
-    }
-
-    pub fn rename_template(&mut self, name: &str) {
-        self.machines[0]["name"] = name.into();
     }
 }
 
@@ -170,7 +186,6 @@ impl Cloud {
         };
         inside.add("template");
         inside.off("template");
-        inside.machines[0]["id"] = "cvm_template".into();
         inside.machines[0]["vm_uuid"] = TEMPLATE.into();
         let inside = Arc::new(Mutex::new(inside));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -243,9 +258,12 @@ impl Cloud {
         self.inside.lock().unwrap().asked
     }
 
-    /// How many it was asked to delete.
+    /// How many different ones it was asked to delete.
     pub fn deletions(&self) -> usize {
-        self.inside.lock().unwrap().deleted.len()
+        let mut deleted = self.inside.lock().unwrap().deleted.clone();
+        deleted.sort();
+        deleted.dedup();
+        deleted.len()
     }
 }
 
@@ -275,7 +293,9 @@ async fn list(State(inside): State<Shared>, Path(app): Path<String>) -> Response
         .cloned()
         .collect();
     // What it deletes is listed for a while, and then gone.
-    inside.machines.retain(|one| one["status"] != "deleting");
+    if !inside.is_slow {
+        inside.machines.retain(|one| one["status"] != "deleting");
+    }
     Json(listed).into_response()
 }
 
@@ -331,9 +351,9 @@ async fn make(
     Json(inside.machines.last().unwrap().clone()).into_response()
 }
 
-async fn remove(State(inside): State<Shared>, Path(id): Path<String>) -> Response {
+async fn remove(State(inside): State<Shared>, Path(uuid): Path<String>) -> Response {
     let mut inside = inside.lock().unwrap();
-    inside.deleted.insert(id.clone());
+    inside.deleted.push(uuid.clone());
     if inside.keeps {
         let body = json!({ "detail": "This operation is already in progress" });
         return (StatusCode::CONFLICT, Json(body)).into_response();
@@ -341,7 +361,7 @@ async fn remove(State(inside): State<Shared>, Path(id): Path<String>) -> Respons
     let machine = inside
         .machines
         .iter_mut()
-        .find(|one| one["id"] == id.as_str());
+        .find(|one| one["vm_uuid"] == uuid.as_str());
     let Some(machine) = machine else {
         return no_machine();
     };

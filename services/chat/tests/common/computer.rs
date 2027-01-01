@@ -104,7 +104,12 @@ impl Computer {
     }
 
     pub fn measurements() -> Vec<u8> {
-        let mut measured = machine("computer").measurements(None);
+        Self::measurements_of("computer")
+    }
+
+    /// Of the release that runs this program: `computer`, or `other`.
+    pub fn measurements_of(program: &str) -> Vec<u8> {
+        let mut measured = machine(program).measurements(None);
         measured["schema"] = "computer-measurements/v1".into();
         measured.to_string().into()
     }

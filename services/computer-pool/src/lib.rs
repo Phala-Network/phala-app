@@ -1,15 +1,18 @@
 //! Keeps blank computers (`services/computer`) ready for the chat service, and
 //! deletes each that is used up, failed or lost.
 //!
-//! It goes by what the platform lists and what the database notes, and remembers
-//! nothing that matters. So it may end at any point: the next round goes on.
+//! Every machine has one row with one state in the database: asked, made, given,
+//! retiring, gone. A state is written down before the platform is asked for what it
+//! means. So this may end at any point: the next round goes on from there.
 
 mod platform;
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use futures_util::future::join_all;
+use futures_util::{StreamExt, TryStreamExt, stream};
 use reqwest::{Client, ClientBuilder, StatusCode};
 use serde::Deserialize;
 use sqlx::{Connection, PgConnection};
@@ -24,6 +27,13 @@ const ANSWER_TIME: Duration = Duration::from_secs(10);
 const MOST: usize = 200;
 /// So many visits in a row a used computer must not answer before it is deleted.
 const TRIES: u32 = 3;
+/// What one round asks of the platform at most. Each of these may take two minutes, and
+/// what comes after them is to have its turn.
+const DELETIONS: usize = 4;
+const MAKES: usize = 3;
+const QUESTIONS: usize = 8;
+/// So many failures within `Timing::failures_within` are an alarm.
+const MANY_FAILURES: i64 = 5;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,33 +62,45 @@ pub struct Settings {
 pub struct Timing {
     /// From the wish for a machine until it answers.
     pub start_within: Duration,
-    /// How long a note may name a machine that the platform does not list.
-    pub noted_for: Duration,
+    /// How long one that may have been made is waited for, before another is made in its
+    /// place.
+    pub comes_within: Duration,
+    /// How long it still counts for `max`. It may come even later: then it is known, and
+    /// goes if it is one too many.
+    pub counts_for: Duration,
     /// How long a blank one may not answer.
     pub silent_for: Duration,
+    /// A blank one switches itself off after a day. If it ends before this, it failed.
+    pub blank_for: Duration,
     /// A used one switches itself off three minutes after its last run. This is a bit
     /// longer, as the platform tells of it only within the hour.
     pub off_after: Duration,
     /// After that its own switch-off must have failed, even if it still answers.
     pub stuck_after: Duration,
-    /// How long there may be no free computer before it is an error in the log.
+    /// How long there may be no free computer before it is an error in the log, and how
+    /// often an error is repeated there.
     pub none_for: Duration,
-    /// Before it tries again to make one. It doubles with every failure.
+    /// After a failure, before it tries again to make one. It doubles with every other
+    /// failure in the time of `failures_within`, whatever went well meanwhile.
     pub pause: Duration,
     pub longest_pause: Duration,
+    pub failures_within: Duration,
 }
 
 impl Default for Timing {
     fn default() -> Self {
         Self {
             start_within: Duration::from_secs(15 * 60),
-            noted_for: Duration::from_secs(10 * 60),
+            comes_within: Duration::from_secs(10 * 60),
+            counts_for: Duration::from_secs(60 * 60),
             silent_for: Duration::from_secs(5 * 60),
+            blank_for: Duration::from_secs(23 * 60 * 60),
             off_after: Duration::from_secs(4 * 60),
             stuck_after: Duration::from_secs(60 * 60),
             none_for: Duration::from_secs(10 * 60),
             pause: Duration::from_secs(10),
             longest_pause: Duration::from_secs(10 * 60),
+            failures_within: Duration::from_secs(60 * 60),
         }
     }
 }
@@ -89,10 +111,16 @@ pub enum Error {
     Platform(#[from] Failure),
     #[error("the database: {0}")]
     Database(#[from] sqlx::Error),
-    /// Then nothing is made or deleted.
+    /// Then nothing is made, given or deleted.
     #[error("the settings do not fit the app: {0}")]
     Settings(&'static str),
+    /// The same, until somebody has looked.
+    #[error("which machine is which is not clear: {why}: {name}")]
+    Unclear { why: &'static str, name: String },
 }
+
+/// Where a machine is reached: host and port.
+pub type Address = Box<dyn Fn(&Machine) -> Option<String> + Send + Sync>;
 
 pub struct Pool {
     settings: Settings,
@@ -100,23 +128,36 @@ pub struct Pool {
     platform: Platform,
     /// To see whether a computer answers.
     visitor: Client,
-    /// The port in their addresses.
-    port: u16,
+    address: Address,
     /// Holds the lock, so everything goes through it.
     database: PgConnection,
     /// Since when a computer has not answered, and how often.
     silent: HashMap<String, (Instant, u32)>,
-    failures: u32,
-    next_try: Instant,
     /// Since when nobody could have got a computer, or since the last word of that.
     none_since: Option<Instant>,
+    told_of_failures: Option<Instant>,
+    drained: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, sqlx::Type)]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+enum State {
+    Asked,
+    Made,
+    Given,
+    Retiring,
+    Gone,
 }
 
 /// A machine as the database notes it.
 #[derive(sqlx::FromRow)]
 struct Note {
+    number: i64,
     name: String,
+    state: State,
+    /// Since it was asked for, in seconds.
     age: f64,
+    machine: Option<String>,
     address: Option<String>,
 }
 
@@ -132,6 +173,9 @@ struct Known {
     unused_for: Option<f64>,
 }
 
+/// Why a machine goes, and whether that is a failure.
+type Why = (&'static str, bool);
+
 impl Settings {
     /// What cannot be meant.
     pub fn check(&self) -> Result<(), Error> {
@@ -144,8 +188,8 @@ impl Settings {
             "`release` is not a compose hash"
         } else if self.template.is_empty() {
             "`template` is missing"
-        } else if self.name.len() < 3 {
-            "`name` is too short"
+        } else if self.name.len() < 3 || self.name.len() > 40 {
+            "`name` is too short or too long"
         } else if self.ready > self.max {
             "`ready` is more than `max`"
         } else if self.max > MOST {
@@ -162,7 +206,7 @@ impl Settings {
         machine.vm_uuid.as_ref() == Some(&self.template)
     }
 
-    /// Whether this program could have given it its name.
+    /// Whether its name has the form of those that this program gives.
     fn is_ours(&self, machine: &Machine) -> bool {
         let number = machine.name.strip_prefix(&self.name);
         let number = number.and_then(|rest| rest.strip_prefix('-'));
@@ -204,7 +248,7 @@ impl Pool {
         settings: Settings,
         timing: Timing,
         platform: Platform,
-        (visitor, port): (Client, u16),
+        (visitor, address): (Client, Address),
         mut database: PgConnection,
     ) -> Result<Option<Self>, Error> {
         settings.check()?;
@@ -217,42 +261,203 @@ impl Pool {
             timing,
             platform,
             visitor,
-            port,
+            address,
             database,
             silent: HashMap::new(),
-            failures: 0,
-            next_try: Instant::now(),
             none_since: None,
+            told_of_failures: None,
+            drained: false,
         }))
     }
 
     /// Compares what there is with what should be, and does what is missing.
     pub async fn round(&mut self) -> Result<(), Error> {
-        let mut listed = self.platform.list().await?;
+        let listed = self.platform.list().await?;
         self.settings.fit(&listed)?;
-        self.add_unlisted(&mut listed).await?;
-        let settings = self.settings.clone();
-        let is_foreign = |one: &&Machine| !settings.is_ours(one) && !settings.is_template(one);
-        for machine in listed.iter().filter(is_foreign) {
-            tracing::warn!(machine.name, "not one of ours, it is left alone");
-        }
-        let machines: Vec<_> = listed.iter().filter(|one| settings.is_ours(one)).collect();
-        let noted: bool = sqlx::query_scalar("select exists (select from pool_machines)")
-            .fetch_one(&mut self.database)
-            .await?;
-        // A program with another database may have made them.
-        if !noted && !machines.is_empty() {
-            return Err(Error::Settings(
-                "the app has computers, and this database knows of none",
-            ));
-        }
+        // Up to here and in `identify` nothing is changed, so an error there stops all.
+        let machines = self.identify(listed).await?;
         let spent = self.count(machines.len()).await?;
-        let wanted = match spent < settings.dollars_per_day {
-            true => settings.ready,
+        let wanted = match spent < self.settings.dollars_per_day {
+            true => self.settings.ready,
             false => 0,
         };
+        let mut blank = self.sort_out(&machines, wanted).await?;
+        self.delete(&machines).await?;
+        self.tell_if_none_is_free(spent).await?;
 
-        let mut notes = self.forget_gone(&listed).await?;
+        let seconds = |time: Duration| time.as_secs_f64();
+        let (coming, mut all): (i64, i64) = sqlx::query_as(
+            "select count(*) filter (where state = 'asked' and asked_at > now() - make_interval(secs => $1)),
+               count(*) filter (where state in ('made', 'given', 'retiring')
+                 or state = 'asked' and asked_at > now() - make_interval(secs => $2))
+             from pool_machines",
+        )
+        .bind(seconds(self.timing.comes_within))
+        .bind(seconds(self.timing.counts_for))
+        .fetch_one(&mut self.database)
+        .await?;
+        blank += coming as usize;
+        let drained = self.settings.ready == 0 && all == 0;
+        if drained && !self.drained {
+            tracing::info!("drained: no computer is left");
+        }
+        self.drained = drained;
+        for _ in 0..MAKES {
+            if blank >= wanted || all >= self.settings.max as i64 || !self.may_try().await? {
+                break;
+            }
+            self.make().await?;
+            blank += 1;
+            all += 1;
+        }
+        sqlx::query("delete from pool_machines where gone_at < now() - interval '2 days'")
+            .execute(&mut self.database)
+            .await?;
+        Ok(())
+    }
+
+    async fn notes(&mut self) -> Result<Vec<Note>, Error> {
+        let notes = sqlx::query_as(
+            "select number, name, state, extract(epoch from now() - asked_at)::float8 as age,
+               machine, address
+             from pool_machines order by number",
+        );
+        Ok(notes.fetch_all(&mut self.database).await?)
+    }
+
+    /// Which machine is which. One is known by its UUID. Its name counts only once: for
+    /// one that was asked for, and of which no UUID is known yet. If that leaves
+    /// anything open, this is an error, and nothing is changed: a machine that nobody
+    /// noted may be somebody else's, or this is not its database.
+    ///
+    /// Returns the machines that there are, by their UUIDs.
+    async fn identify(&mut self, listed: Vec<Machine>) -> Result<HashMap<String, Machine>, Error> {
+        let notes = self.notes().await?;
+        let unclear = |why, machine: &Machine| {
+            let name = machine.name.clone();
+            Err(Error::Unclear { why, name })
+        };
+        let by_uuid: HashMap<_, _> = notes
+            .iter()
+            .filter_map(|note| Some((note.machine.as_deref()?, note)))
+            .collect();
+        let (mut machines, mut came, mut names) = (HashMap::new(), Vec::new(), HashSet::new());
+        let mut back = Vec::new();
+        for machine in listed {
+            if self.settings.is_template(&machine) {
+                continue;
+            }
+            let uuid = machine.vm_uuid.clone();
+            let known = uuid.as_deref().and_then(|uuid| by_uuid.get(uuid));
+            if let (Some(uuid), Some(note)) = (&uuid, known) {
+                if note.name != machine.name {
+                    tracing::warn!(note.name, now = machine.name, "a machine has another name");
+                }
+                if note.state == State::Gone {
+                    back.push(note.number);
+                }
+                machines.insert(uuid.clone(), machine);
+                continue;
+            }
+            let Some(note) = notes.iter().find(|note| note.name == machine.name) else {
+                if self.settings.is_ours(&machine) {
+                    return unclear("nobody noted this machine", &machine);
+                }
+                tracing::warn!(machine.name, "not one of ours, it is left alone");
+                continue;
+            };
+            if note.machine.is_some() || !names.insert(machine.name.clone()) {
+                return unclear("two machines have had this name", &machine);
+            }
+            if note.state != State::Asked {
+                return unclear("the platform had refused to make this machine", &machine);
+            }
+            // Without a UUID it is only about to be made.
+            if let Some(uuid) = uuid {
+                came.push((note.number, uuid.clone()));
+                machines.insert(uuid, machine);
+            }
+        }
+
+        // A list may lack a machine. So one is gone only when the platform says so of its
+        // UUID.
+        let lacking = notes.iter().filter(|note| {
+            let uuid = note.machine.as_ref();
+            note.state != State::Gone && uuid.is_some_and(|uuid| !machines.contains_key(uuid))
+        });
+        let platform = &self.platform;
+        let found: Vec<Option<(&Note, Option<Machine>)>> = stream::iter(lacking)
+            .map(|note| async move {
+                let uuid = note.machine.as_deref().unwrap_or_default();
+                match platform.find(uuid).await {
+                    Ok(machine) => Ok(Some((note, machine))),
+                    // The others need not wait for what becomes of this one.
+                    Err(failure) if note.state == State::Retiring => {
+                        tracing::warn!(note.name, %failure, "whether it is gone is not known");
+                        Ok(None)
+                    }
+                    Err(failure) => Err(failure),
+                }
+            })
+            .buffer_unordered(QUESTIONS)
+            .try_collect()
+            .await?;
+        let mut gone = Vec::new();
+        for (note, machine) in found.into_iter().flatten() {
+            let Some(machine) = machine else {
+                gone.push(note);
+                continue;
+            };
+            if machine.app_id.as_ref() != Some(&self.settings.app)
+                || machine.vm_uuid != note.machine
+            {
+                return unclear("the platform answers with another machine", &machine);
+            }
+            tracing::warn!(note.name, "the list lacks a machine that is there");
+            machines.extend(note.machine.clone().map(|uuid| (uuid, machine)));
+        }
+
+        let mut change = self.database.begin().await?;
+        for (number, uuid) in came {
+            sqlx::query("update pool_machines set machine = $2, state = 'made' where number = $1")
+                .bind(number)
+                .bind(uuid)
+                .execute(&mut *change)
+                .await?;
+        }
+        // It was not gone after all.
+        sqlx::query(
+            "update pool_machines set state = 'retiring', gone_at = null where number = any($1)",
+        )
+        .bind(back)
+        .execute(&mut *change)
+        .await?;
+        for note in gone {
+            tracing::info!(note.name, "a machine is gone");
+            sqlx::query("delete from pool_computers where address = $1")
+                .bind(&note.address)
+                .execute(&mut *change)
+                .await?;
+            // One that was never ready did not just end.
+            sqlx::query(
+                "update pool_machines set gone_at = now(), state = 'gone',
+                   failed_at = case state when 'made' then now() else failed_at end where number = $1",
+            )
+            .bind(note.number)
+            .execute(&mut *change)
+            .await?;
+        }
+        change.commit().await?;
+        Ok(machines)
+    }
+
+    /// Gives the new ones that answer to the chat service, and retires those that are no
+    /// good, used up or too many. Returns how many wait or will.
+    async fn sort_out(
+        &mut self,
+        machines: &HashMap<String, Machine>,
+        wanted: usize,
+    ) -> Result<usize, Error> {
         let known: Vec<Known> = sqlx::query_as(
             "select address, taken, in_use, extract(epoch from used_at)::float8 as used_at,
                extract(epoch from now() - used_at)::float8 as unused_for
@@ -265,139 +470,115 @@ impl Pool {
             .map(|one| (one.address.clone(), one))
             .collect();
         self.silent.retain(|address, _| known.contains_key(address));
-        let answers = join_all(machines.iter().map(|machine| self.answers(machine))).await;
-
+        let notes = self.notes().await?;
+        let mut there: Vec<(Note, &Machine)> = notes
+            .into_iter()
+            .filter(|note| matches!(note.state, State::Made | State::Given))
+            .filter_map(|note| {
+                let machine = machines.get(note.machine.as_ref()?)?;
+                Some((note, machine))
+            })
+            .collect();
         // Those that wait already come first, so that they are the last to be too many.
-        let mut order: Vec<_> = machines.iter().copied().zip(answers).collect();
-        order.sort_by_key(|(machine, _)| {
-            let note = notes.iter().find(|note| note.name == machine.name);
-            note.is_none_or(|note| note.address.is_none())
-        });
+        there.sort_by_key(|(note, _)| (Reverse(note.state), note.number));
+        let answers = join_all(there.iter().map(|(_, machine)| self.answers(machine))).await;
+
         let mut blank = 0;
-        for (machine, answers) in order {
-            let note = notes.iter().find(|note| note.name == machine.name);
-            let Some(note) = note else {
-                self.delete(&listed, machine, "nobody knows it").await?;
-                continue;
-            };
-            let old = machine.compose_hash.as_ref() != Some(&settings.release);
-            let Some(address) = &note.address else {
-                let why = match () {
-                    () if machine.is_over() => Some("it did not start"),
-                    () if old => Some("it is of another release"),
-                    () if blank >= wanted => Some("it is not needed"),
-                    () if note.age > self.timing.start_within.as_secs_f64() => {
-                        if !machine.is_leaving() {
-                            self.failed();
-                        }
-                        Some("it did not answer in time")
-                    }
-                    () => None,
-                };
+        for ((note, machine), answers) in there.iter().zip(answers) {
+            let old = machine.compose_hash.as_ref() != Some(&self.settings.release);
+            let too_many = blank >= wanted;
+            if note.state == State::Made {
+                let why = self.why_new(note, machine, old, too_many);
                 if let Some(why) = why {
-                    self.delete(&listed, machine, why).await?;
+                    self.retire(note, None, why).await?;
                     continue;
                 }
                 blank += 1;
-                if let (true, Some(host)) = (answers, machine.host()) {
-                    self.hand_over(machine, &host).await?;
+                if let (true, Some(address)) = (answers, (self.address)(machine)) {
+                    self.give(note, &address).await?;
                 }
                 continue;
-            };
+            }
+            let address = note.address.as_deref().unwrap_or_default();
             let Some(computer) = known.get(address) else {
-                let why = "the chat service has it no more";
-                self.delete(&listed, machine, why).await?;
+                // If it refused a blank one, it noted that as a failure.
+                let why = ("the chat service has it no more", false);
+                self.retire(note, None, why).await?;
                 continue;
             };
-            let (since, tries) = match answers {
-                true => {
-                    self.silent.remove(address);
-                    (Instant::now(), 0)
-                }
-                false => {
-                    let silent = self.silent.entry(address.clone());
-                    let silent = silent.or_insert_with(|| (Instant::now(), 0));
-                    silent.1 += 1;
-                    *silent
-                }
-            };
-            let why = if computer.taken {
-                // Whatever the platform says, one that answers is not off yet.
-                let unused = computer.unused_for.unwrap_or_default();
-                let long = unused > self.timing.off_after.as_secs_f64();
-                match () {
-                    () if computer.in_use => None,
-                    () if unused > self.timing.stuck_after.as_secs_f64() => {
-                        Some("it did not switch itself off")
+            let (since, tries) = self.silence(address, answers);
+            let early = note.age < self.timing.blank_for.as_secs_f64();
+            let why = match computer.taken {
+                true => self
+                    .why_used(computer, machine, answers, tries)
+                    .map(|why| (why, false)),
+                false => match () {
+                    () if machine.is_over() || machine.is_leaving() => Some(("it is off", early)),
+                    () if old => Some(("it is of another release", false)),
+                    () if since.elapsed() >= self.timing.silent_for => {
+                        Some(("it does not answer", early))
                     }
-                    () if answers => None,
-                    () if machine.is_off() => Some("it is used up"),
-                    () if long && tries >= TRIES => Some("it is used up and silent"),
+                    () if too_many => Some(("it is not needed", false)),
                     () => None,
-                }
-            } else {
-                match () {
-                    () if machine.is_over() => Some("it switched itself off"),
-                    () if old => Some("it is of another release"),
-                    () if since.elapsed() >= self.timing.silent_for => Some("it does not answer"),
-                    () if blank >= wanted => Some("it is not needed"),
-                    () => None,
-                }
+                },
             };
             match why {
                 // A run may have taken it since.
-                Some(why) if self.take_back(computer).await? => {
-                    self.delete(&listed, machine, why).await?;
-                }
+                Some(why) => self.retire(note, Some(computer), why).await?,
                 None if !computer.taken => blank += 1,
-                _ => {}
+                None => {}
             }
         }
-
-        self.tell_if_none_is_free(spent).await?;
-
-        // One that is noted and not listed may still be on its way.
-        let is_listed = |note: &Note| listed.iter().any(|one| one.name == note.name);
-        notes.retain(|note| !is_listed(note));
-        blank += notes.len();
-        let mut all = machines.len() + notes.len();
-        let mut numbers = 1..;
-        while blank < wanted && all < settings.max && Instant::now() >= self.next_try {
-            let names = numbers
-                .by_ref()
-                .map(|number| format!("{}-{number}", settings.name));
-            let is_free = |name: &String| {
-                let listed = listed.iter().any(|one| one.name == *name);
-                !listed && !notes.iter().any(|note| note.name == *name)
-            };
-            let name = names.into_iter().find(is_free);
-            let name = name.expect("there is always a next number");
-            self.make(&name).await?;
-            blank += 1;
-            all += 1;
-        }
-        Ok(())
+        Ok(blank)
     }
 
-    /// A list may lack a machine. So one is gone only when the platform says so of its
-    /// UUID. An error there ends the round before anything is done.
-    async fn add_unlisted(&mut self, listed: &mut Vec<Machine>) -> Result<(), Error> {
-        let handed_over: Vec<(String, String)> = sqlx::query_as(
-            "select name, machine from pool_machines where machine is not null order by name",
-        )
-        .fetch_all(&mut self.database)
-        .await?;
-        for (name, uuid) in handed_over {
-            if listed.iter().any(|one| one.vm_uuid.as_ref() == Some(&uuid)) {
-                continue;
+    /// Why one that the chat service does not have yet has to go.
+    fn why_new(&self, note: &Note, machine: &Machine, old: bool, too_many: bool) -> Option<Why> {
+        match () {
+            () if machine.is_leaving() => Some(("somebody deletes it", false)),
+            () if machine.is_over() => Some(("it did not start", true)),
+            () if old => Some(("it is of another release", false)),
+            () if too_many => Some(("it is not needed", false)),
+            () if note.age > self.timing.start_within.as_secs_f64() => {
+                Some(("it did not answer in time", true))
             }
-            if let Some(machine) = self.platform.find(&uuid).await? {
-                tracing::warn!(name, "the list lacks a machine that is there");
-                listed.push(machine);
-            }
+            () => None,
         }
-        // That, too, has to be our app.
-        self.settings.fit(listed)
+    }
+
+    /// Why one that somebody has had has to go. Whatever the platform says, one that
+    /// answers is not off yet.
+    fn why_used(
+        &self,
+        computer: &Known,
+        machine: &Machine,
+        answers: bool,
+        tries: u32,
+    ) -> Option<&'static str> {
+        let unused = computer.unused_for.unwrap_or_default();
+        let long = unused > self.timing.off_after.as_secs_f64();
+        match () {
+            () if computer.in_use => None,
+            () if unused > self.timing.stuck_after.as_secs_f64() => {
+                Some("it did not switch itself off")
+            }
+            () if answers => None,
+            () if machine.is_off() => Some("it is used up"),
+            () if long && tries >= TRIES => Some("it is used up and silent"),
+            () => None,
+        }
+    }
+
+    /// Since when this one has not answered, and how often.
+    fn silence(&mut self, address: &str, answers: bool) -> (Instant, u32) {
+        if answers {
+            self.silent.remove(address);
+            return (Instant::now(), 0);
+        }
+        let silent = self.silent.entry(address.to_owned());
+        let silent = silent.or_insert_with(|| (Instant::now(), 0));
+        silent.1 += 1;
+        *silent
     }
 
     /// Counts what the machines have cost since the last time, today. Whether they were
@@ -430,136 +611,168 @@ impl Pool {
         let since = *self.none_since.get_or_insert_with(Instant::now);
         if since.elapsed() >= self.timing.none_for {
             let limit = self.settings.dollars_per_day;
-            tracing::error!(spent, limit, self.failures, "no computer has been free");
+            tracing::error!(spent, limit, "no computer has been free");
             self.none_since = Some(Instant::now());
         }
-        Ok(())
-    }
-
-    /// Removes the notes, and the computers, of machines that are gone. Returns the
-    /// other notes.
-    async fn forget_gone(&mut self, listed: &[Machine]) -> Result<Vec<Note>, Error> {
-        let notes: Vec<Note> = sqlx::query_as(
-            "select name, extract(epoch from now() - made_at)::float8 as age, address
-             from pool_machines order by name",
-        )
-        .fetch_all(&mut self.database)
-        .await?;
-        let mut left = Vec::new();
-        for note in notes {
-            let is_listed = listed.iter().any(|machine| machine.name == note.name);
-            let on_its_way =
-                note.address.is_none() && note.age <= self.timing.noted_for.as_secs_f64();
-            if is_listed || on_its_way {
-                left.push(note);
-                continue;
-            }
-            if let Some(address) = &note.address {
-                sqlx::query("delete from pool_computers where address = $1")
-                    .bind(address)
-                    .execute(&mut self.database)
-                    .await?;
-            }
-            self.forget(&note.name).await?;
-        }
-        Ok(left)
-    }
-
-    async fn forget(&mut self, name: &str) -> Result<(), Error> {
-        sqlx::query("delete from pool_machines where name = $1")
-            .bind(name)
-            .execute(&mut self.database)
-            .await?;
         Ok(())
     }
 
     /// Whether the supervisor of this machine is there. It refuses whoever is not its
     /// owner.
     async fn answers(&self, machine: &Machine) -> bool {
-        let Some(host) = machine.host() else {
+        let Some(address) = (self.address)(machine) else {
             return false;
         };
-        let url = format!("https://{host}:{}/v1/claim", self.port);
+        let url = format!("https://{address}/v1/claim");
         let answer = self.visitor.get(url).send().await;
         answer.is_ok_and(|answer| answer.status() == StatusCode::UNAUTHORIZED)
     }
 
     /// Gives the chat service a new computer.
-    async fn hand_over(&mut self, machine: &Machine, host: &str) -> Result<(), Error> {
-        let address = format!("{host}:{}", self.port);
+    async fn give(&mut self, note: &Note, address: &str) -> Result<(), Error> {
         let mut change = self.database.begin().await?;
-        sqlx::query("update pool_machines set address = $2, machine = $3 where name = $1")
-            .bind(&machine.name)
-            .bind(&address)
-            .bind(&machine.vm_uuid)
+        sqlx::query("update pool_machines set state = 'given', address = $2 where number = $1")
+            .bind(note.number)
+            .bind(address)
             .execute(&mut *change)
             .await?;
         sqlx::query("insert into pool_computers (address) values ($1) on conflict do nothing")
-            .bind(&address)
+            .bind(address)
             .execute(&mut *change)
             .await?;
         change.commit().await?;
-        self.failures = 0;
-        tracing::info!(machine.name, "a computer is ready");
+        tracing::info!(note.name, "a computer is ready");
         Ok(())
     }
 
-    /// Takes a computer from the chat service. If a run has taken it since, it stays,
-    /// and this returns false.
-    async fn take_back(&mut self, computer: &Known) -> Result<bool, Error> {
-        let gone = sqlx::query(
-            "delete from pool_computers where address = $1 and taken = $2 and not in_use
-             and extract(epoch from used_at)::float8 is not distinct from $3",
-        )
-        .bind(&computer.address)
-        .bind(computer.taken)
-        .bind(computer.used_at)
-        .execute(&mut self.database)
-        .await?;
-        Ok(gone.rows_affected() == 1)
-    }
-
-    /// The only place that deletes a machine. Its note goes when the platform no longer
-    /// lists it.
-    async fn delete(&self, listed: &[Machine], machine: &Machine, why: &str) -> Result<(), Error> {
-        self.settings.fit(listed)?;
-        if !self.settings.is_ours(machine) {
-            return Err(Error::Settings("this machine is not one of ours"));
-        }
-        // The platform may take a while. To ask again does no harm.
-        if !machine.is_leaving() {
-            tracing::info!(machine.name, why, "deletes a machine");
-        }
-        match self.platform.delete(&machine.id).await {
-            Ok(()) => {}
-            // The others are not to wait for it. The next round tries again.
-            Err(failure) => tracing::warn!(machine.name, %failure, "it was not deleted"),
-        }
-        Ok(())
-    }
-
-    async fn make(&mut self, name: &str) -> Result<(), Error> {
-        // First, so that it is never made without a note.
-        sqlx::query("insert into pool_machines (name) values ($1)")
-            .bind(name)
-            .execute(&mut self.database)
+    /// From here on a machine is only to be deleted, whatever is wanted later. The chat
+    /// service loses it in the same step. If a run has taken it since, it stays.
+    async fn retire(
+        &mut self,
+        note: &Note,
+        computer: Option<&Known>,
+        (why, failed): Why,
+    ) -> Result<(), Error> {
+        let mut change = self.database.begin().await?;
+        if let Some(computer) = computer {
+            let taken_back = sqlx::query(
+                "delete from pool_computers where address = $1 and taken = $2 and not in_use
+                 and extract(epoch from used_at)::float8 is not distinct from $3",
+            )
+            .bind(&computer.address)
+            .bind(computer.taken)
+            .bind(computer.used_at)
+            .execute(&mut *change)
             .await?;
-        match self.platform.make(name, &self.settings.release).await {
-            Ok(()) => tracing::info!(name, "makes a machine"),
-            Err(failure) => {
-                tracing::warn!(name, %failure, "no machine was made");
-                self.failed();
-                if matches!(failure, Failure::Refused(..)) {
-                    self.forget(name).await?;
-                }
+            if taken_back.rows_affected() != 1 {
+                return Ok(());
             }
         }
+        sqlx::query(
+            "update pool_machines set state = 'retiring',
+               failed_at = case when $2 then now() else failed_at end where number = $1",
+        )
+        .bind(note.number)
+        .bind(failed)
+        .execute(&mut *change)
+        .await?;
+        change.commit().await?;
+        tracing::info!(note.name, why, "a machine is to go");
         Ok(())
     }
 
-    fn failed(&mut self) {
-        let pause = self.timing.pause * 2u32.pow(self.failures.min(10));
-        self.next_try = Instant::now() + pause.min(self.timing.longest_pause);
-        self.failures += 1;
+    /// The only place that deletes machines: those that are retiring, by their UUIDs, a
+    /// few in each round, and first those whose turn is longest ago.
+    async fn delete(&mut self, machines: &HashMap<String, Machine>) -> Result<(), Error> {
+        let retiring: Vec<(i64, String, String)> = sqlx::query_as(
+            "select number, name, machine from pool_machines where state = 'retiring'
+             order by tried_at nulls first, number",
+        )
+        .fetch_all(&mut self.database)
+        .await?;
+        // The platform is at some of them already.
+        let is_there = |uuid: &String| machines.get(uuid).is_some_and(|one| !one.is_leaving());
+        let turn: Vec<_> = retiring
+            .into_iter()
+            .filter(|(_, _, uuid)| is_there(uuid))
+            .take(DELETIONS)
+            .collect();
+        let numbers: Vec<_> = turn.iter().map(|(number, ..)| *number).collect();
+        sqlx::query("update pool_machines set tried_at = clock_timestamp() where number = any($1)")
+            .bind(numbers)
+            .execute(&mut self.database)
+            .await?;
+        let platform = &self.platform;
+        join_all(turn.iter().map(|(_, name, uuid)| async move {
+            match platform.delete(uuid).await {
+                Ok(()) => tracing::info!(name, "deletes a machine"),
+                Err(failure) => tracing::warn!(name, %failure, "it was not deleted"),
+            }
+        }))
+        .await;
+        Ok(())
+    }
+
+    /// Whether the last failure is long enough ago. They are counted in the database, so
+    /// that neither a new start nor a success in between lets it go on at full speed.
+    async fn may_try(&mut self) -> Result<bool, Error> {
+        let (failures, since): (i64, Option<f64>) = sqlx::query_as(
+            "select count(*), extract(epoch from clock_timestamp() - max(failed_at))::float8
+             from pool_machines where failed_at > now() - make_interval(secs => $1)",
+        )
+        .bind(self.timing.failures_within.as_secs_f64())
+        .fetch_one(&mut self.database)
+        .await?;
+        let Some(since) = since else {
+            return Ok(true);
+        };
+        let told = self.told_of_failures;
+        if failures >= MANY_FAILURES
+            && told.is_none_or(|told| told.elapsed() >= self.timing.none_for)
+        {
+            let release = &self.settings.release;
+            tracing::error!(failures, release, "one computer after the other fails");
+            self.told_of_failures = Some(Instant::now());
+        }
+        let pause = self.timing.pause * 2u32.pow((failures - 1).clamp(0, 10) as u32);
+        Ok(since >= pause.min(self.timing.longest_pause).as_secs_f64())
+    }
+
+    async fn make(&mut self) -> Result<(), Error> {
+        // First, so that it is never made without a note.
+        let (number, name): (i64, String) = sqlx::query_as(
+            "with next as (select nextval('pool_numbers') as number)
+             insert into pool_machines (number, name) select number, $1 || '-' || number from next
+             returning number, name",
+        )
+        .bind(&self.settings.name)
+        .fetch_one(&mut self.database)
+        .await?;
+        let made = self.platform.make(&name, &self.settings.release).await;
+        let change = match made {
+            Ok(Some(uuid)) => {
+                tracing::info!(name, "makes a machine");
+                sqlx::query(
+                    "update pool_machines set state = 'made', machine = $2 where number = $1",
+                )
+                .bind(number)
+                .bind(uuid)
+            }
+            Ok(None) => return Ok(()),
+            Err(failure) => {
+                tracing::warn!(name, %failure, "no machine was made");
+                // Only a refusal says that there is none. Else its name may still come.
+                let refused = matches!(failure, Failure::Refused(..));
+                sqlx::query(
+                    "update pool_machines set failed_at = now(),
+                       state = case when $2 then 'gone' else state end,
+                       gone_at = case when $2 then now() end where number = $1",
+                )
+                .bind(number)
+                .bind(refused)
+            }
+        };
+        change.execute(&mut self.database).await?;
+        Ok(())
     }
 }

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use reqwest::{Client, Method, RequestBuilder, StatusCode, header};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 pub const API: &str = "https://cloud-api.phala.com/api/v1";
 const VERSION: &str = "2026-06-23";
@@ -22,7 +22,6 @@ pub struct Platform {
 /// One machine of the app, as the platform lists it.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Machine {
-    pub id: String,
     pub name: String,
     pub app_id: Option<String>,
     pub vm_uuid: Option<String>,
@@ -38,10 +37,11 @@ pub struct Gateway {
     pub base_domain: Option<String>,
 }
 
+/// What it says in words could repeat what it was sent, so only its code is kept.
 #[derive(Debug, thiserror::Error)]
 pub enum Failure {
-    #[error("the platform refused: {0} {1}")]
-    Refused(StatusCode, String),
+    #[error("the platform refused: {0} {code}", code = .1.as_deref().unwrap_or("without a code"))]
+    Refused(StatusCode, Option<String>),
     /// What was asked may have happened.
     #[error("the platform failed: {0}")]
     Unknown(String),
@@ -49,8 +49,10 @@ pub enum Failure {
 
 impl From<reqwest::Error> for Failure {
     fn from(error: reqwest::Error) -> Self {
-        // Its text could repeat the address, which holds no secret.
-        Self::Unknown(error.to_string())
+        Self::Unknown(match error.is_timeout() {
+            true => "no answer in time".into(),
+            false => error.without_url().to_string(),
+        })
     }
 }
 
@@ -70,12 +72,12 @@ impl Machine {
     }
 
     /// Where it alone is reached, and its own TLS ends.
-    pub fn host(&self) -> Option<String> {
+    pub fn address(&self, port: u16) -> Option<String> {
         let (instance, domain) = (
             self.instance_id.as_ref()?,
             self.gateway.base_domain.as_ref()?,
         );
-        Some(format!("{instance}-8443s.{domain}"))
+        Some(format!("{instance}-8443s.{domain}:{port}"))
     }
 }
 
@@ -115,42 +117,58 @@ impl Platform {
     pub async fn find(&self, uuid: &str) -> Result<Option<Machine>, Failure> {
         match answered(self.request(Method::GET, &format!("/cvms/{uuid}"))).await {
             Ok(response) => Ok(Some(response.json().await?)),
-            Err(Failure::Refused(StatusCode::NOT_FOUND, why)) if why.contains(NO_MACHINE) => {
-                Ok(None)
-            }
+            Err(failure) if failure.is_no_machine() => Ok(None),
             Err(failure) => Err(failure),
         }
     }
 
-    /// Makes one more machine of the app, like those it has.
-    pub async fn make(&self, name: &str, release: &str) -> Result<(), Failure> {
+    /// Makes one more machine of the app, like those it has. Returns its UUID, if the
+    /// answer has it.
+    pub async fn make(&self, name: &str, release: &str) -> Result<Option<String>, Failure> {
+        #[derive(Deserialize)]
+        struct Made {
+            vm_uuid: Option<String>,
+        }
         let request = self.request(Method::POST, &format!("/apps/{}/instances", self.app));
         let wish = json!({ "name": name, "compose_hash": release });
-        answered(request.json(&wish)).await?;
-        Ok(())
+        let made: Made = answered(request.json(&wish)).await?.json().await?;
+        Ok(made.vm_uuid)
     }
 
-    /// Deletes a machine and its disk. The platform may take a while.
-    pub async fn delete(&self, id: &str) -> Result<(), Failure> {
-        match answered(self.request(Method::DELETE, &format!("/cvms/{id}"))).await {
-            Err(Failure::Refused(StatusCode::NOT_FOUND, _)) | Ok(_) => Ok(()),
-            Err(failure) => Err(failure),
+    /// Asks for the deletion of a machine and its disk. The platform may take a while.
+    pub async fn delete(&self, uuid: &str) -> Result<(), Failure> {
+        match answered(self.request(Method::DELETE, &format!("/cvms/{uuid}"))).await {
+            Err(failure) if !failure.is_no_machine() => Err(failure),
+            _ => Ok(()),
         }
+    }
+}
+
+impl Failure {
+    fn is_no_machine(&self) -> bool {
+        matches!(self, Self::Refused(StatusCode::NOT_FOUND, Some(code)) if code == NO_MACHINE)
     }
 }
 
 async fn answered(request: RequestBuilder) -> Result<reqwest::Response, Failure> {
     let response = request.send().await?;
-    match response.status() {
-        status if status.is_success() => Ok(response),
-        status => {
-            let mut text = response.text().await.unwrap_or_default();
-            text.truncate(text.floor_char_boundary(300));
-            // It broke off somewhere, or somebody on the way gave up.
-            if status.is_server_error() {
-                return Err(Failure::Unknown(format!("{status} {text}")));
-            }
-            Err(Failure::Refused(status, text))
-        }
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
     }
+    // It broke off somewhere, or somebody on the way gave up.
+    if status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT {
+        return Err(Failure::Unknown(status.to_string()));
+    }
+    let answer: Value = response.json().await.unwrap_or_default();
+    let code = answer["detail"]["error_code"].as_str();
+    let code = code.filter(|code| is_code(code)).map(str::to_owned);
+    Err(Failure::Refused(status, code))
+}
+
+/// Whether it has the form of the platform's codes, `ERR-01-004`.
+fn is_code(text: &str) -> bool {
+    let is_number = |part: &str| part.len() <= 4 && part.bytes().all(|byte| byte.is_ascii_digit());
+    let mut parts = text.split('-');
+    parts.next() == Some("ERR") && text.split('-').count() == 3 && parts.all(is_number)
 }

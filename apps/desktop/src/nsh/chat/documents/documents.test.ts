@@ -2,6 +2,8 @@ import { expect, test } from "nsh/test";
 import { contextOf } from "../engine/wire";
 import { fit, sizeOf, tidy } from "./document";
 import { type OfficeKind, readOffice, readSheets } from "./office";
+import { fromBase64 } from "../service/bytes";
+import { OPENPYXL } from "./openpyxl-fixture";
 import { zip } from "./zip-fixture";
 
 const encode = (text: string) => new TextEncoder().encode(text);
@@ -85,6 +87,18 @@ test("a formula without a saved result says so, and one with a result that it wa
   expect((await both(book('<row><c r="A1"><v>5</v></c></row>'))).sheet).toMatchObject({ formulas: false, unsaved: false });
 });
 
+test("a workbook from openpyxl has its formulas, and its title is no heading", async () => {
+  const { text, sheet } = await both(fromBase64(OPENPYXL));
+  expect(sheet.titles).toEqual(["Budget 2026"]);
+  expect(sheet.rows).toEqual([["Item", "Amount", "From"], ["Paint", "120.5", "2026-12-30"], ["Work", "300", "12:00:00"], ["Total", "[=SUM(B3:B4)]"], ["[=B3*2]", "[=B4*2]"]]);
+  expect(sheet.unsaved).toBe(true);
+  expect(text.split("\n").slice(-2)).toEqual(["Total\t[=SUM(B3:B4)]", "[=B3*2]\t[=B4*2]"]);
+  // A title beside something else, or one that is not merged, stays where it is.
+  const merged = '<mergeCells><mergeCell ref="A1:B1"/></mergeCells>';
+  expect((await both(book(`<row r="1">${word("A1", "Sales")}${word("C1", "Notes")}</row><row r="2">${word("A2", "x")}</row>${merged}`))).sheet.titles).toEqual([]);
+  expect((await both(book(`<row r="1">${word("A1", "Name")}</row><row r="2">${word("A2", "x")}${word("B2", "y")}</row>`))).sheet.titles).toEqual([]);
+});
+
 test("days are those that a spreadsheet shows, from its first one on", async () => {
   const styles = '<numFmts><numFmt numFmtId="170" formatCode="[h]:mm"/><numFmt numFmtId="171" formatCode="hh:mm"/><numFmt numFmtId="172" formatCode="0.00;[Red]-0.00"/></numFmts><cellXfs><xf numFmtId="14"/><xf numFmtId="170"/><xf numFmtId="171"/><xf numFmtId="172"/><xf numFmtId="46"/></cellXfs>';
   const shown = async (style: number, value: number, about = "") => (await both(book(`<row><c r="A1" s="${style}"><v>${value}</v></c></row>`, { styles, about }))).sheet.rows[0]![0];
@@ -92,7 +106,7 @@ test("days are those that a spreadsheet shows, from its first one on", async () 
   const since1904 = '<workbookPr date1904="1"/>';
   expect([await shown(0, 0, since1904), await shown(0, 1, since1904)]).toEqual(["1904-01-01", "1904-01-02"]);
   // Hours that go on beyond a day are no date.
-  expect([await shown(1, 1.5), await shown(4, 2), await shown(2, 0.75), await shown(3, 12.5), await shown(0, -3)]).toEqual(["36:00:00", "48:00:00", "18:00:00", "12.5", "-3"]);
+  expect([await shown(1, 1.5), await shown(4, 2), await shown(2, 0.75), await shown(2, 1.5), await shown(3, 12.5), await shown(0, -3)]).toEqual(["36:00:00", "48:00:00", "18:00:00", "12:00:00", "12.5", "-3"]);
 });
 
 test("a long text that many cells share is read once", async () => {

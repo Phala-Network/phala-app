@@ -22,6 +22,8 @@ export async function readOffice(file: Uint8Array, kind: OfficeKind, signal: Abo
 export interface Sheet {
   name: string;
   hidden: boolean;
+  /** What stands over the table in cells that are merged. */
+  titles: string[];
   /** Its rows from the first column on, with what is in the cells. */
   rows: string[][];
   /** The file has more rows or columns. */
@@ -36,12 +38,13 @@ export interface Sheet {
 export const readSheets = (file: Uint8Array, signal: AbortSignal, most: { rows: number }): Promise<Sheet[]> => within(file, signal, async (parts) => {
   const all: Sheet[] = [];
   for await (const { name, hidden, rows } of eachSheet(parts)) {
-    const sheet: Sheet = { name: name ?? String(all.length + 1), hidden, rows: [], cut: false, formulas: false, unsaved: false };
+    const sheet: Sheet = { name: name ?? String(all.length + 1), hidden, titles: [], rows: [], cut: false, formulas: false, unsaved: false };
     all.push(sheet);
-    for await (const { cells, beyond, formulas, unsaved } of rows) {
+    for await (const { cells, beyond, formulas, unsaved, title } of rows) {
       if (!cells.some(Boolean) && !beyond.length) continue;
       if (sheet.rows.length === most.rows) { sheet.cut = true; break; }
-      sheet.rows.push(cells);
+      if (title && !sheet.rows.length) sheet.titles.push(cells.find(Boolean)!);
+      else sheet.rows.push(cells);
       sheet.cut ||= beyond.length > 0;
       sheet.formulas ||= formulas;
       sheet.unsaved ||= unsaved;
@@ -72,16 +75,24 @@ async function within<T>(file: Uint8Array, signal: AbortSignal, read: (parts: Pa
 type Xml = AsyncIterable<Token[]> | readonly Token[][];
 
 /** Reads a part of the file, or nothing when it has no such part. */
-type Parts = (path: string) => Promise<Xml | undefined>;
+interface Parts {
+  (path: string): Promise<Xml | undefined>;
+  text(path: string): Promise<string | undefined>;
+  goOn(): void;
+}
 
 /** The parts of a zip file as XML. `goOn` throws when the reading has to end. */
 function unzip(file: Uint8Array, goOn: () => void): Parts {
   const zip = openZip(file, MAX_UNPACKED);
-  return async (path) => {
+  const text = async (path: string) => {
     goOn();
     const bytes = await zip.read(path);
-    return bytes && tokens(new TextDecoder().decode(bytes), goOn);
+    return bytes && new TextDecoder().decode(bytes);
   };
+  return Object.assign(async (path: string) => {
+    const xml = await text(path);
+    return xml === undefined ? undefined : tokens(xml, goOn);
+  }, { text, goOn });
 }
 
 /** One tag or one run of text. `name` has no prefix: writers choose their own. */
@@ -251,9 +262,10 @@ async function* eachSheet(parts: Parts): AsyncGenerator<{ name?: string; hidden:
       if (name === "workbookPr") since1904 = /^(1|true)$/.test(attribute(value, "date1904") ?? "");
       const path = name === "sheet" ? targets.get(relation(value) ?? "")?.path : undefined;
       if (!path) continue;
+      const xml = await parts.text(path) ?? "";
       yield {
         name: attribute(value, "name"), hidden: Boolean(attribute(value, "state")?.toLowerCase().includes("hidden")),
-        rows: rowsOf(await parts(path) ?? [], { shared, dates, since1904, add }),
+        rows: rowsOf(xml ? tokens(xml, parts.goOn) : [], { shared, dates, since1904, add }, mergedAcross(xml)),
       };
     }
   }
@@ -319,6 +331,13 @@ interface Workbook {
   add: (text: string) => string;
 }
 
+/** The rows in which cells are merged from side to side. They are named after the rows. */
+function mergedAcross(xml: string): ReadonlySet<number> {
+  const rows = new Set<number>();
+  for (const [, from, row, to] of xml.matchAll(/<(?:[\w.-]{1,40}:)?mergeCell\s[^>]{0,80}?ref="([A-Z]{1,3})(\d{1,7}):([A-Z]{1,3})\d{1,7}"/g)) if (from !== to) rows.add(Number(row));
+  return rows;
+}
+
 interface Row {
   /** Each at its column, up to the last one that has something. */
   cells: string[];
@@ -326,12 +345,15 @@ interface Row {
   beyond: { at: string; text: string }[];
   formulas: boolean;
   unsaved: boolean;
+  /** It has one text alone, in cells that are merged. */
+  title: boolean;
 }
 
 /** So many columns keep their places. */
 export const COLUMNS = 100;
 
-async function* rowsOf(xml: Xml, { shared, dates, since1904, add }: Workbook): AsyncGenerator<Row> {
+async function* rowsOf(xml: Xml, { shared, dates, since1904, add }: Workbook, merged: ReadonlySet<number>): AsyncGenerator<Row> {
+  let number = 0;
   let row: Row | undefined;
   let column = 0;
   let type = "";
@@ -342,8 +364,10 @@ async function* rowsOf(xml: Xml, { shared, dates, since1904, add }: Workbook): A
   let has = { f: false, v: false };
   let reading: "text" | "formula" | undefined;
   let phonetic = false;
+  /** Some programs, such as openpyxl, write formulas with an empty result. Only a text can be empty. */
+  const isUnsaved = () => has.f && !(has.v && (text || type === "str"));
   const shown = () => {
-    if (has.f && !has.v) return `[=${inOneLine(formula).trim() || "…"}]`;
+    if (isUnsaved()) return `[=${inOneLine(formula).trim() || "…"}]`;
     if (type === "s") return shared[Number(text)] ?? "";
     if (type === "b") return text === "1" ? "TRUE" : "FALSE";
     const dated = type === "n" && text ? dates[style] : undefined;
@@ -363,8 +387,8 @@ async function* rowsOf(xml: Xml, { shared, dates, since1904, add }: Workbook): A
         has.f = true;
       } else if (name === "rPh") phonetic = kind === "open";
       else if (name === "row") {
-        if (kind === "open") { row = { cells: [], beyond: [], formulas: false, unsaved: false }; column = 0; }
-        else if (row) { whole.push(row); add("\n"); row = undefined; }
+        if (kind === "open") { row = { cells: [], beyond: [], formulas: false, unsaved: false, title: false }; column = 0; number = Number(attribute(value, "r")) || number + 1; }
+        else if (row) { row.title = merged.has(number) && !row.beyond.length && row.cells.filter(Boolean).length === 1; whole.push(row); add("\n"); row = undefined; }
       } else if (name === "c" && kind === "open") {
         column = columnOf(attribute(value, "r")) || column + 1;
         type = attribute(value, "t") ?? "n";
@@ -374,7 +398,7 @@ async function* rowsOf(xml: Xml, { shared, dates, since1904, add }: Workbook): A
       } else if (name === "c" && row) {
         const said = add(shown());
         row.formulas ||= has.f;
-        row.unsaved ||= has.f && !has.v;
+        row.unsaved ||= isUnsaved();
         if (!said) continue;
         if (column > COLUMNS) { row.beyond.push({ at: nameOf(column), text: said }); continue; }
         // Empty ones count too, as each is a tab.
@@ -400,7 +424,8 @@ function date(days: number, dated: NonNullable<Dated>, since1904: boolean): stri
   if (!Number.isFinite(days) || days < 0 && dated !== "length") return String(days);
   const clock = (seconds: number) => [seconds / 3600, seconds / 60 % 60, seconds % 60].map((part) => String(Math.floor(part)).padStart(2, "0")).join(":");
   if (dated === "length") return `${days < 0 ? "-" : ""}${clock(Math.round(Math.abs(days) * 86_400))}`;
-  if (days < 1 && (dated === "time" || !since1904)) return clock(Math.round(days * 86_400) % 86_400);
+  // A time of the day is the same on every day.
+  if (dated === "time" || days < 1 && !since1904) return clock(Math.round(days * 86_400) % 86_400);
   // The first spreadsheets took 1900 for a leap year, and all have kept its February 29.
   const shift = since1904 ? 1462 : days < 60 ? 1 : 0;
   const at = new Date(Math.round((days + shift - 25_569) * 86_400) * 1000);

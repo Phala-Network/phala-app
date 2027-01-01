@@ -216,3 +216,43 @@ test("a skipped project prompt can be copied after import and never replaces an 
     expect(app.texts()).not.toContain("Land prompt.");
   }
 }, 90_000);
+
+test("a changed deleted project is off until chosen, with separate permission for instructions", async () => {
+  const app = await open("./demo/OldChats.tsx", { platform: "windows", width: 1280, height: 900 });
+  await app.waitFor("label:/^Account: /", { timeout: 20_000 });
+  const file = (prompt: string) => packageOf({ chats: [], manifest: data.manifest, more: {
+    "folders.json": [{ id: "f", name: "Sea", data: { system_prompt: prompt } }],
+  } });
+  const first = await file("Old");
+  const changed = await file("New");
+  app.onPick(() => [{ name: "redpill-chats.zip", data: first }]);
+  await choose(app);
+  await app.waitFor("label:Import and check");
+  await app.press("label:Import and check");
+  await app.waitFor("text:1 project is new here.");
+  await app.press("label:Close");
+  await app.waitFor("label:Options for Sea");
+  await app.press("label:Options for Sea");
+  await app.press("text:Delete project");
+  await app.waitFor("text:Delete “Sea”?");
+  await app.press("role:button[Delete project]");
+  await app.waitUntil(() => !app.count("label:Options for Sea"));
+  app.onPick(() => [{ name: "redpill-chats.zip", data: changed }]);
+  await app.press("label:/^Account: /");
+  await app.press("text:Settings");
+  await app.press("role:tab[Data]");
+  await app.press("label:Import chats");
+  for (const accept of [false, true]) {
+    await app.press("label:Another file");
+    await app.press("label:Choose file");
+    await app.waitFor("role:switch[Sea]");
+    const instructions = "role:switch[Instructions of the project “Sea”]";
+    expect(app.enabled(instructions)).toBe(false);
+    if (accept) {
+      await app.press("role:switch[Sea]");
+      expect(app.enabled(instructions)).toBe(true);
+    }
+    await app.press("label:Import and check");
+    await app.waitFor(accept ? "text:1 project is new here." : "text:/^Skipped “Sea”/");
+  }
+}, 60_000);

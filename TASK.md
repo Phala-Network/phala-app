@@ -51,3 +51,9 @@ Focused reader, engine, service, UI, localization and ordinary backup tests use 
 ## Repair pass on 701d986b
 
 Reproduce whole-file limits, stuck unpublished chats, lost offline deletion, deleted folders returning, and mismatched paths with the reviewer’s synthetic examples. Cover both attempts failing, long conversations, offline closure and default refusal in 1,000 fresh model sequences. Integrate the deletion fixes and upstream changes locally, keeping the import switch off.
+
+The new regression tests reproduced 17 failures on the reviewed implementation. Oversized chats and folders now have individual results. Missing fields are filled before ordering flat messages. Ambiguous branches remain visible with a warning. A retry reuses matching records and chooses fresh IDs when the old upload cannot match. Unusable uploads remain hidden and can consume quota. The device queues offline deletions before contacting the service and checks the receipt before delivery. A changed deleted project has a separate opt-in from its instructions and from a chat with the same source ID.
+
+The merged base is ca64ac69 with 52811361. The message view keeps the updated bubble style, motion and original attachment order. The model detected the planted missing-consent fault at seed 1. Seeds 8001 through 9000 passed, including two failed attempts, offline deletion and reopening, refusal and acceptance, and branches with 96 additional turns. The 514-message limit case is in the reader tests. The project switch is also checked through the import sheet. The trial remains off.
+
+Ordinary backups carry identity only for complete chats. After restoring, importing can duplicate a project or reintroduce a deleted message in a separate copy of a partial chat. Mixed source owners invalidate the package. A different signed-in destination account gives a warning. Import rechecks the preview because another device can delete a chat between those steps.

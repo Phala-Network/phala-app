@@ -63,13 +63,12 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked --no-fail-fast
-      - name: Run the service before this change on the new database
-        if: github.event_name == 'pull_request'
-        env:
-          BEFORE: ${{ github.event.pull_request.base.sha }}
+      # Both run side by side while an update is under way.
+      - name: Run the release in use on the new database
         run: |
-          git fetch --quiet --depth=1 origin "$BEFORE"
-          tests/previous.sh "$BEFORE"
+          before=$(cat tests/release-in-use)
+          git fetch --quiet --depth=1 origin "$before"
+          tests/previous.sh "$before"
 
   web-app:
     name: Use the web app in three browsers

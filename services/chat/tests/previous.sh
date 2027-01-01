@@ -17,6 +17,11 @@ if git diff --quiet "$before" -- "$migrations" && [ -z "$(git ls-files --others 
   echo "The database is as it was at $before."
   exit
 fi
+if ! git diff --quiet --diff-filter=a "$before" -- "$migrations"; then
+  echo "A migration that $before has applied was changed or is gone:" >&2
+  git diff --name-status --diff-filter=a "$before" -- "$migrations" >&2
+  exit 1
+fi
 tree=$(mktemp -d)
 trap 'git worktree remove --force "$tree"' EXIT
 git worktree add --quiet --detach "$tree" "$before"

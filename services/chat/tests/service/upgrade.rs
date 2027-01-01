@@ -175,14 +175,15 @@ async fn no_migration_changes_what_is_stored_and_the_service_goes_on_with_it(poo
         .with_key(Some(key), 1);
     device.vault = id(&frozen["vault"]);
     let listed = device.vaults().await;
-    for (stored, wrap) in listed[0]["wraps"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .zip(frozen["wraps"].as_array().unwrap())
-    {
-        assert_eq!(stored["wrapped"], wrap["wrapped"]);
-    }
+    assert_eq!((listed.len(), &listed[0]["id"]), (1, &frozen["vault"]));
+    let by_id = |wraps: &Value| -> BTreeMap<String, [Value; 3]> {
+        let wraps = wraps.as_array().unwrap().iter();
+        let members = |wrap: &Value| ["kind", "wrapped", "id"].map(|name| wrap[name].clone());
+        wraps
+            .map(|wrap| (wrap["id"].to_string(), members(wrap)))
+            .collect()
+    };
+    assert_eq!(by_id(&listed[0]["wraps"]), by_id(&frozen["wraps"]));
     for sample in frozen["chats"].as_array().unwrap() {
         let chat = ChatOnDevice {
             vault: device.vault,
@@ -190,6 +191,7 @@ async fn no_migration_changes_what_is_stored_and_the_service_goes_on_with_it(poo
             key: bytes(&sample["chat_key"]).try_into().unwrap(),
         };
         let changes = device.changes(&format!("chat={}", chat.id)).await;
+        assert_eq!(changes["chats"].as_array().unwrap().len(), 1);
         assert_eq!(changes["chats"][0]["wrapped_key"], sample["wrapped_key"]);
         let samples = sample["records"].as_array().unwrap();
         assert_eq!(changes["records"].as_array().unwrap().len(), samples.len());
@@ -247,7 +249,7 @@ fn assert_kept(before: &BTreeMap<String, Vec<Value>>, now: &BTreeMap<String, Vec
         for row in rows {
             let is_kept = |now: &Value| {
                 let mut members = row.as_object().unwrap().iter();
-                members.all(|(name, value)| now[name] == *value)
+                members.all(|(name, value)| now.get(name) == Some(value))
             };
             assert!(
                 now[table].iter().any(is_kept),
@@ -255,6 +257,19 @@ fn assert_kept(before: &BTreeMap<String, Vec<Value>>, now: &BTreeMap<String, Vec
             );
         }
     }
+}
+
+/// An applied migration never changes: the service would not start on a database that
+/// has the earlier text of it. A new one is added to the file with its SHA-384.
+#[test]
+fn every_migration_is_as_it_was_applied() {
+    let frozen = include_str!("../../fixtures/frozen/migrations.json");
+    let frozen: BTreeMap<i64, String> = serde_json::from_str(frozen).unwrap();
+    let now: BTreeMap<i64, String> = MIGRATOR
+        .iter()
+        .map(|migration| (migration.version, hex::encode(&migration.checksum)))
+        .collect();
+    assert_eq!(now, frozen);
 }
 
 /// SPEC §9: the way back from a migration is a release that repairs it, or a restore.

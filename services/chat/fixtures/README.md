@@ -21,6 +21,7 @@ Samples of the contract in [openapi.yaml](../openapi.yaml). The service and ever
 | File | Holds | A client checks | The service checks |
 | --- | --- | --- | --- |
 | `v1.json` | A whole vault: the recovery code and a passkey's output, the account key and its wraps, and chats, a project, a computer and settings with their keys, sealed records and blobs | The code and the passkey open the key, the key every chat, and all of it reads as it did | It stands in a database that was filled under each earlier migration, and is served and written on |
-| `export-v1.json` | The file that "Export all chats" saves | It imports whole | |
+| `migrations.json` | The SHA-384 of each migration, as sqlx notes it where it was applied. New ones are added | | None was changed |
+| `export-v1.json` | The file that "Export all chats" saves | It imports whole, but for the bytes of a file that a model gave, which it never has | |
 
 `v1.json` was made with libsodium and OpenSSL, not with our code. All keys and contents are made up.

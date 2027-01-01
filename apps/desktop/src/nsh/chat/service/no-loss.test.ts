@@ -455,8 +455,11 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
     if (random() < 0.7) await settled();
     // A reply that the service has whole is as good as told.
     for (const record of model.records.values()) { const text = replyIn(record); if (text && !stored.has(record.id)) stored.set(record.id, { chat: record.chat_id, text }); }
-    const asked = on.asked();
-    if (asked > 400) wrong.push(`device ${on.name} asked ${asked} times in one step`);
+    // Other devices can keep asking in the background during this step.
+    for (const device of devices) {
+      const asked = device.asked();
+      if (asked > 400) wrong.push(`device ${device.name} asked ${asked} times in one step`);
+    }
   }
 
   // --- At the end everything is well again, and all devices have what the service has ---
@@ -522,8 +525,8 @@ test("the mistakes that were made on purpose are found", async () => {
 
 test("whatever people do on three devices, and whatever goes wrong, nothing goes that nobody was asked about, and what is missing is said", async () => {
   const failed: string[] = [];
-  // And one that found a chat which looked whole without a message.
-  const seeds = [...Array.from({ length: COUNT }, (_, at) => FIRST + at), 9290];
+  // A chat that looked whole without a message, and two restores of the same backup.
+  const seeds = [...Array.from({ length: COUNT }, (_, at) => FIRST + at), 9290, 39062201];
   const lane = async () => { for (let seed; (seed = seeds.shift()) !== undefined;) { const wrong = await run(seed); if (wrong) failed.push(wrong); } };
   await Promise.all(Array.from({ length: 8 }, lane));
   expect(failed.length ? failed.sort((a, b) => a.length - b.length)[0] : "").toBe("");

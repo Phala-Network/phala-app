@@ -110,10 +110,10 @@ test("what is saved while a message is being deleted does not bring it back", as
 });
 
 /** Saving the first message of a copy failed, possibly after it arrived. */
-async function unsavedCopy(arrived: boolean, onErase?: () => Promise<void>) {
+async function unsavedCopy(arrived: boolean, onErase?: () => Promise<void>, sync?: ChatStorage["sync"]) {
   let fail = true;
   const { storage, open } = await saved((storage) => ({
-    ...storage,
+    ...storage, sync,
     async write(record) {
       if (!fail || record.chat === chat.id) return storage.write(record);
       fail = false;
@@ -122,7 +122,9 @@ async function unsavedCopy(arrived: boolean, onErase?: () => Promise<void>) {
     },
   }), onErase);
   const { engine } = await open();
-  engine.branch("a1b", "Copy");
+  // Copy the version without a summary, so only the messages are waiting to be saved.
+  engine.switchVersion("q1b", -1);
+  engine.branch("a1", "Copy");
   await engine.saved();
   const id = engine.state().selectedId;
   const first = () => engine.state().conversations.find((one) => one.id === id)?.messages[0];
@@ -141,6 +143,22 @@ test("a save while an unsaved message is being deleted cannot write it back", as
   await engine.erase(message.id, false);
   await engine.saved();
   expect([first()?.erased, (await storage.record(id, message.id))?.data]).toEqual([true, encodeMessage(shellOf(message))]);
+  engine.dispose();
+});
+
+test("leaving a chat during an offline deletion keeps the deletion when the connection returns", async () => {
+  let offline = false;
+  const { engine, storage, id, message } = await unsavedCopy(true, async () => {
+    engine.select(chat.id);
+    offline = false;
+    await engine.refresh(id);
+  }, async () => {
+    if (offline) throw new ChatError("network", "Offline.");
+  });
+  offline = true;
+  await engine.erase(message.id, true);
+  await engine.saved();
+  expect((await storage.record(id, message.id))?.data).toBe(encodeMessage(shellOf(message)));
   engine.dispose();
 });
 

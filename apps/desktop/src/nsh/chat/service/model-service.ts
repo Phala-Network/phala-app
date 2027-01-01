@@ -212,7 +212,8 @@ export function modelService(page = Infinity, { onRemoval = (_removal: Removal, 
           now.clear();
           for (const [key, value] of before) now.set(key, value);
         }
-        ({ hidden } = then);
+        // Later deletions must not change the backup if it is restored again.
+        hidden = [...then.hidden];
         // As services/chat/deploy/after-restore.sql does: no number comes twice.
         restored = { seq: then.seq, next: seq = seq + 1000 };
       };

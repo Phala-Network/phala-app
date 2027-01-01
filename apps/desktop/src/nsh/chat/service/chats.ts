@@ -347,9 +347,11 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   };
 
   /** Brings the copy up to date: one chat, `ALL` of them, or what the list shows of them. A chat that is not whole then is read again from the start. */
-  const pull = async (chat?: string) => {
+  const pull = async (chat?: string): Promise<void> => {
     /** How far the copy was when this read, or its last page, began. */
     let from = await readTo(chat);
+    // Only a nonzero cursor tells us the database was restored. Check the list before the first full read advances its cursor too.
+    if (chat === ALL && !from && await copy.getItem(cursorAt()) !== null) await pull();
     /** Where it was damaged, all is read again. */
     const isLost = (await copy.getItems([cursorAt(chat), cursorAt(ALL)])).some((cursor) => cursor !== null && !isCursor(cursor));
     let after = isLost ? 0 : from;

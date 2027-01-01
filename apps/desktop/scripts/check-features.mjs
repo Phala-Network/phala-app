@@ -20,6 +20,7 @@ const PROXY_WORDS = /\bproxy\b|local api|coding agent|background service|codex/i
 const service = path.join(root, ".nsh/phone-service.json");
 await writeFile(service, JSON.stringify({ addresses: ["https://chat.example.com"], releases: { service: [], gateway: [] } }));
 execFileSync(process.execPath, ["scripts/stage-phone.mjs", "--service", service], { cwd: root, stdio: "ignore" });
+execFileSync(process.execPath, ["scripts/chat-entry.mjs", service], { cwd: root, stdio: "ignore" });
 // After it, as both stage the web app, which is checked here without a service.
 execFileSync(process.execPath, ["scripts/stage-phone.mjs"], { cwd: root, stdio: "ignore" });
 const sample = path.join(root, ".nsh/share.json");

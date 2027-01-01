@@ -7,6 +7,7 @@ import darkIcon from "./assets/app-icon-dark.png";
 import { addChat, api, backendConnected, initialize, isWeb, navigate, notify, page, pages, report, retryConnection, signIn, status, titleOf, type Page } from "./session";
 import { Button, Field, Icon, IconButton, icons, Muted, PressTarget } from "./ui";
 import { TAGLINE } from "../shared/contracts";
+import { PRODUCT } from "./product";
 import { Choices } from "./ui/Choices";
 import { Notifications } from "./ui/Notifications";
 import { PageSheets } from "./ui/Sheet";
@@ -45,7 +46,7 @@ function Brand() {
       <Image src={appIcon()} class="size-9" />
       <If when={!compact()}>
         <View class="flex-1 gap-0.5">
-          <Text class="text-sm font-semibold text-foreground max-[780px]:text-xs">Phala</Text>
+          <Text class="text-sm font-semibold text-foreground max-[780px]:text-xs">{PRODUCT}</Text>
           <Text class="text-xs text-muted-foreground">{TAGLINE}</Text>
         </View>
       </If>
@@ -156,7 +157,7 @@ function Workspace(props: { focus?: () => void; chat?: Chat }) {
   else keymap.bind("mod+,", () => request("settings"));
   return (
     <View class="flex-1">
-      <Head title={`${titleOf(page())} · Phala`} />
+      <Head title={`${titleOf(page())} · ${PRODUCT}`} />
       <If when={props.chat} else={<Pages usageCache={usageCache} registerPageSheet={registerPageSheet} />}>
         {(chat) => <>{chat().home({ chat: chat().view, focus: props.focus, request, registerPageSheet, usageCache })}</>}
       </If>

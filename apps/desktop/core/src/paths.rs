@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::brand::DATA_IDENTIFIER;
+use crate::brand::{CONFIG_DIR_NAME, DATA_IDENTIFIER};
 
 /// Test-only override for the home directory (and the app data directory).
 pub const HOME_OVERRIDE_ENV: &str = "PRIVATE_AI_PROXY_HOME";
@@ -22,8 +22,6 @@ pub const XDG_DATA_HOME: &str = "XDG_DATA_HOME";
 /// Environment that changes which agent configs the backend manages.
 pub mod agent_environment;
 
-/// The settings directory name under `~/.config` (`$XDG_CONFIG_HOME` on Linux).
-const CONFIG_DIR_NAME: &str = "private-ai-proxy";
 /// The settings subdirectory of the app directory where settings cannot live
 /// in `~/.config`: the Mac App Store container and the overrides.
 const CONFIG_SUBDIR: &str = "Config";

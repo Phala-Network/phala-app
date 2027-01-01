@@ -1,6 +1,6 @@
 import { View } from "nsh";
 import type { JSX } from "nsh";
-import { api, applyState, notify, state } from "../session";
+import { api, applyState, capabilities, notify, state } from "../session";
 import { clientKeyView } from "../client-key";
 import { Button, SheetContent } from "../ui";
 import { DEFAULT_LOCAL_API_CONFIG } from "../../shared/contracts";
@@ -56,7 +56,7 @@ export function LocalApi(): JSX.Element {
   const changed = () => listenerChanged(draft(), state().localApi);
   return <SheetContent footer={
     <>
-      <Button label={t("common.useDefault")} disabled={frozen() || saving.busy()} onPress={() => draft.set(listenerDraft(DEFAULT_LOCAL_API_CONFIG))} />
+      <Button label={t("common.useDefault")} disabled={frozen() || saving.busy()} onPress={() => draft.set(listenerDraft({ ...DEFAULT_LOCAL_API_CONFIG, port: capabilities.localApiPort }))} />
       <If when={changed() || saving.busy()}>
         <Button label={t("common.revert")} disabled={saving.busy()} onPress={() => { draft.set(listenerDraft(state().localApi)); saving.clear(); }} />
         <Button label={saving.busy() ? t("common.saving") : t("common.save")} variant="primary" loading={saving.busy()} disabled={frozen() || saving.busy()} onPress={() => void save()} />

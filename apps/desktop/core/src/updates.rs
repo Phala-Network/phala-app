@@ -35,7 +35,12 @@ const PACKAGE_NAME: &str = "private-ai-proxy";
 const HOMEBREW_FORMULA: &str = "dstack-tee/private-ai/private-ai-proxy";
 
 /// The channel feed configured for release builds; development builds have none.
-pub const RELEASE_FEED: Option<&str> = option_env!("TAURI_UPDATER_ENDPOINT");
+/// The trial never has one: a release would replace it.
+pub const RELEASE_FEED: Option<&str> = if crate::brand::TRIAL {
+    None
+} else {
+    option_env!("TAURI_UPDATER_ENDPOINT")
+};
 
 const INVALID_FEED: &str = "Updates are not configured correctly for this build.";
 

@@ -25,11 +25,12 @@
     "test:ui": "npm run build:web && npm run build:ui && playwright test --config tests/ui/playwright.config.mjs",
     "dev:renderer": "nsh run . --target web",
     "dist": "node scripts/nsh-package.mjs",
+    "dist:trial": "node scripts/nsh-package.mjs --distribution trial",
     "dist:app-store": "node scripts/nsh-package.mjs --distribution mac-app-store",
     "generate:contracts": "node scripts/generate-contracts.mjs",
     "test:agents": "node --test scripts/agent-integrations.test.mjs",
     "test:state": "node --test scripts/app-state.test.mjs scripts/create-api.test.mjs",
-    "test:release": "node --test scripts/create-update-manifest.test.mjs scripts/npm-install.test.mjs scripts/npm-registry.test.mjs scripts/package-*.test.mjs scripts/release-*.test.mjs",
+    "test:release": "node --test scripts/create-update-manifest.test.mjs scripts/npm-install.test.mjs scripts/npm-registry.test.mjs scripts/package-*.test.mjs scripts/release-*.test.mjs scripts/stage-trial.test.mjs",
     "package:npm": "node scripts/package-npm.mjs"
   },
   "engines": {

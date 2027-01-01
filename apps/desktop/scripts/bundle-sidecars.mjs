@@ -8,13 +8,15 @@ import {
   MAC_APP_STORE_DISTRIBUTION,
   MAC_APP_STORE_SIDECARS,
   runtimeBuildVersion,
+  TRIAL_DISTRIBUTION,
 } from "./distribution.mjs";
 import { assertWebBundle } from "./package-cli.mjs";
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const debug = process.argv.includes("--debug");
+const trial = distribution() === TRIAL_DISTRIBUTION;
 // Releases have no Chat yet, and so no PDF reader.
-const withChat = process.argv.includes("--with-chat");
+const withChat = trial || process.argv.includes("--with-chat");
 const profile = debug ? "debug" : "release";
 const cargo = process.env.CARGO ?? "cargo";
 const rustc = process.env.RUSTC ?? "rustc";
@@ -43,8 +45,8 @@ await mkdir(destinationDir, { recursive: true });
 const appStore = distribution() === MAC_APP_STORE_DISTRIBUTION;
 const sidecars = Object.entries(binaryPackages)
   .filter(([name]) => !appStore || MAC_APP_STORE_SIDECARS.includes(name));
-// The service embeds the browser UI; the App Store build omits it.
-if (!appStore) {
+// The service embeds the browser UI; the App Store build and the trial omit it.
+if (!appStore && !trial) {
   // Node refuses to spawn Windows .cmd shims without a shell (CVE-2024-27980).
   // The arguments are constant, so running npm through the shell is safe.
   execFileSync("npm", ["run", "build:web"], {
@@ -66,6 +68,8 @@ for (const [name, packageName] of sidecars) {
   } else if (appStore) {
     // Replacing the default features drops the CLI package's web UI.
     buildArgs.push("--no-default-features", "--features", "mac-app-store");
+  } else if (trial) {
+    buildArgs.push("--no-default-features", "--features", "trial");
   }
   if (explicitTarget) buildArgs.push("--target", targetTriple);
   if (!debug) buildArgs.push("--release");

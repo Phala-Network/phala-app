@@ -76,6 +76,7 @@ type OpenStore = Box<dyn Fn() -> Option<Arc<CredentialStore>> + Send + Sync>;
 
 pub struct SealedValues {
     dir: PathBuf,
+    key_service: &'static str,
     open_store: OpenStore,
     /// The lock also orders the writes.
     state: Mutex<State>,
@@ -97,8 +98,17 @@ impl SealedValues {
     ) -> Self {
         Self {
             dir,
+            key_service: KEY_SERVICE,
             open_store: Box::new(open_store),
             state: Mutex::default(),
+        }
+    }
+
+    /// Keeps the keys apart from those of another app that has the same accounts.
+    pub fn with_key_service(self, key_service: &'static str) -> Self {
+        Self {
+            key_service,
+            ..self
         }
     }
 
@@ -186,7 +196,9 @@ impl SealedValues {
         #[cfg(not(target_os = "ios"))]
         let modifiers = None;
         let store = self.store(state)?;
-        store.build(KEY_SERVICE, &digest(account), modifiers).ok()
+        store
+            .build(self.key_service, &digest(account), modifiers)
+            .ok()
     }
 
     /// Opens a store that lost its connection again, once. Without a key from it, the store

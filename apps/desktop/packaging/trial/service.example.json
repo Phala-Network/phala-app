@@ -1,0 +1,7 @@
+{
+  "addresses": ["https://chat.example.com"],
+  "releases": {
+    "url": "https://chat.example.com/releases/",
+    "root": {}
+  }
+}

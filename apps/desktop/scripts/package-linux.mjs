@@ -33,6 +33,7 @@ export function packagedUnit(src = userUnitSource) {
 // Use the same product and publisher metadata across installers.
 const tauri = JSON.parse(await readFile(path.join(appRoot, "src-tauri/tauri.conf.json"), "utf8"));
 const desktopName = tauri.productName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const trial = JSON.parse(await readFile(path.join(appRoot, "src-tauri/tauri.trial.conf.json"), "utf8"));
 const cliName = `${desktopName}-cli`;
 export const archiveKeyring = `/usr/share/keyrings/${desktopName}-archive-keyring`;
 const repositoryUrl = (await readFile(path.join(appRoot, "packaging/linux-repository-url.txt"), "utf8")).trim();
@@ -42,6 +43,20 @@ const publicKey = path.join(appRoot, "packaging/linux-signing-key.asc");
 const { bugs } = JSON.parse(await readFile(path.join(appRoot, "package.json"), "utf8"));
 export const maintainer = `${tauri.bundle.publisher} <${bugs.email}>`;
 
+// Arch dependencies also serve the AUR.
+const desktopDepends = {
+  deb: ["libgtk-4-1 (>= 4.14)", "libwebkitgtk-6.0-4", "libasound2t64 | libasound2"],
+  rpm: ["gtk4 >= 4.14", "webkitgtk6.0", "alsa-lib"],
+  archlinux: ["gtk4>=4.14", "webkitgtk-6.0", "alsa-lib", "desktop-file-utils", "hicolor-icon-theme"],
+};
+
+// Not among `linuxPackages`, which the AUR and the repositories publish.
+const trialPackage = {
+  name: trial.mainBinaryName,
+  description: `${trial.bundle.shortDescription}\n${trial.bundle.longDescription}`,
+  depends: desktopDepends,
+};
+
 export const linuxPackages = {
   desktop: {
     name: desktopName,
@@ -49,12 +64,7 @@ export const linuxPackages = {
     other: cliName,
     // The desktop package includes the CLI, so it stands in for it.
     provides: true,
-    // Arch dependencies also serve the AUR.
-    depends: {
-      deb: ["libgtk-4-1 (>= 4.14)", "libwebkitgtk-6.0-4", "libasound2t64 | libasound2"],
-      rpm: ["gtk4 >= 4.14", "webkitgtk6.0", "alsa-lib"],
-      archlinux: ["gtk4>=4.14", "webkitgtk-6.0", "alsa-lib", "desktop-file-utils", "hicolor-icon-theme"],
-    },
+    depends: desktopDepends,
   },
   cli: {
     name: cliName,
@@ -94,7 +104,8 @@ function packageTime() {
 }
 
 function nfpmConfig(kind, packager, { version, arch, contents, mtime, signing, scripts, repoKey }) {
-  const definition = linuxPackages[kind];
+  const alone = kind === "trial";
+  const definition = alone ? trialPackage : linuxPackages[kind];
   if (!definition) throw new Error(`Unsupported Linux package kind ${JSON.stringify(kind)}`);
   if (!packagers[packager]) throw new Error(`Unsupported Linux packager ${JSON.stringify(packager)}`);
   if (!["x64", "arm64"].includes(arch)) throw new Error(`Unsupported Linux package architecture ${JSON.stringify(arch)}`);
@@ -110,7 +121,7 @@ function nfpmConfig(kind, packager, { version, arch, contents, mtime, signing, s
     rpm: `${definition.other} = ${versions.rpm}`,
     archlinux: `${definition.other}=${versions.arch}`,
   }[packager];
-  return {
+  const common = {
     name: definition.name,
     arch: arch === "x64" ? "amd64" : "arm64",
     platform: "linux",
@@ -123,6 +134,12 @@ function nfpmConfig(kind, packager, { version, arch, contents, mtime, signing, s
     homepage: tauri.bundle.homepage,
     license: "Apache-2.0",
     description: definition.description,
+  };
+  if (alone) {
+    return { ...common, depends: definition.depends[packager], contents, scripts: { preremove: path.join(installer, "linux-trial-preremove.sh") } };
+  }
+  return {
+    ...common,
     depends: [
       ...definition.depends[packager],
       ...(packager === "deb" ? ["debconf (>= 0.5) | debconf-2.0"] : []),
@@ -205,7 +222,8 @@ async function releaseSigning() {
 
 // Writes `<output>/<artifact name>` in every Linux format and returns the paths.
 export async function buildLinuxPackages({ kind, version, arch, contents, output }) {
-  const signing = await releaseSigning();
+  const alone = kind === "trial";
+  const signing = alone ? undefined : await releaseSigning();
   const mtime = packageTime();
   await mkdir(output, { recursive: true });
   const scratch = await mkdtemp(path.join(output, ".pap-nfpm-"));
@@ -214,17 +232,18 @@ export async function buildLinuxPackages({ kind, version, arch, contents, output
     // Keep local packages installable against the signed repository without access
     // to the release signing secret. Arch keeps its existing keyring behavior.
     const keyring = signing?.keyring ?? path.join(scratch, "archive-keyring.gpg");
-    if (!signing) {
+    if (!signing && !alone) {
       execFileSync("gpg", ["--batch", "--no-options", "--homedir", scratch, "--output", keyring, "--dearmor", publicKey], { stdio: "inherit" });
     }
     for (const [packager, suffix] of Object.entries(packagers)) {
+      if (alone && packager === "archlinux") continue;
       const config = path.join(scratch, `${packager}.json`);
-      const scripts = await repositoryScripts(packager, version, scratch);
+      const scripts = alone ? {} : await repositoryScripts(packager, version, scratch);
       const repoKey = { deb: keyring, rpm: signing?.publicKey ?? publicKey, archlinux: signing?.keyring }[packager];
       await writeFile(config, JSON.stringify(nfpmConfig(kind, packager, {
         version, arch, contents, mtime, signing, scripts, repoKey,
       })));
-      const target = path.join(output, artifactName({ version, platform: "linux", arch, suffix, cli: kind === "cli" }));
+      const target = path.join(output, alone ? `${trialPackage.name}-${version}-linux-${arch}${suffix}` : artifactName({ version, platform: "linux", arch, suffix, cli: kind === "cli" }));
       execFileSync(process.env.NFPM ?? "nfpm", ["package", "--config", config, "--packager", packager, "--target", target], { stdio: "inherit" });
       packages.push(target);
     }

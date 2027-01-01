@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Dictation. macOS ends an app that asks for the microphone without this. -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Phala writes down what you say.</string>
+</dict>
+</plist>

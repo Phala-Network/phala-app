@@ -9,6 +9,8 @@ rust-version = "1.98"
 [features]
 default = []
 mac-app-store = ["dep:objc2", "dep:objc2-foundation"]
+# The internal trial of Chat, an app of its own (src/brand/trial.rs).
+trial = []
 # The HTTP serving loop the backend's listeners share.
 server = ["dep:axum", "dep:tower-service", "hyper/server", "hyper-util/server-graceful"]
 # Allow integration test backends to request OS-assigned listener ports.

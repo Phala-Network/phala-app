@@ -9,6 +9,8 @@ export const cliTargets = manifest.targets;
 
 export const DIRECT_DISTRIBUTION = "direct";
 export const MAC_APP_STORE_DISTRIBUTION = "mac-app-store";
+// The internal trial of Chat, an app of its own: "Chat trial" in docs/distribution.md.
+export const TRIAL_DISTRIBUTION = "trial";
 export const MAC_APP_STORE_SIDECARS = Object.freeze([
   "private-ai-proxy-service",
 ]);
@@ -16,7 +18,7 @@ export const MACOS_TARGET = cliTargets.find(({ platform }) => platform === "maco
 
 export function distribution(value = process.env.PAP_DISTRIBUTION) {
   const channel = value?.trim() || DIRECT_DISTRIBUTION;
-  if (channel !== DIRECT_DISTRIBUTION && channel !== MAC_APP_STORE_DISTRIBUTION) {
+  if (![DIRECT_DISTRIBUTION, MAC_APP_STORE_DISTRIBUTION, TRIAL_DISTRIBUTION].includes(channel)) {
     throw new Error(`Unsupported desktop distribution: ${JSON.stringify(channel)}`);
   }
   return channel;

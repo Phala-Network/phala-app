@@ -5,14 +5,13 @@ import idleIcon from "../../assets/tray/unprotected.svg";
 import protectedLinuxIcon from "../../assets/tray/protected-linux.png";
 import idleLinuxIcon from "../../assets/tray/unprotected-linux.png";
 import { AuthoredError } from "../shared/lib/error-message";
-import { api, applyState, capabilities, notify, openPane, pages, protectionPending, settingsApart, state, titleOf, toggleProtection, type Destination, type Page } from "./session";
+import { api, applyState, capabilities, notify, openPane, ownPages, protectionPending, settingsApart, state, titleOf, toggleProtection, type Destination, type Page } from "./session";
 import { ask } from "./confirm";
+import { PRODUCT } from "./product";
 import type { Chat } from "./shell";
 import { agentsView, setConnection } from "./pages/agents";
 import { checkForUpdates, checks, ready, restartable, restartToUpdate, updates } from "./settings/update-state";
 import { errorText, serviceText, t } from "./i18n";
-
-const PRODUCT = "Phala";
 
 function trayIcon(protectedNow: boolean) {
   if (platform.os === "linux") return protectedNow ? protectedLinuxIcon : idleLinuxIcon;
@@ -149,7 +148,7 @@ export function DesktopMenus(focus: () => void, request: (target: Destination | 
             { label: profiles.length ? t("menus.manageProfiles") : t("common.addProfile"), onSelect: () => show(profiles.length ? "profiles" : "profile-setup") },
           ],
         },
-        {
+        capabilities.agents && {
           label: t("common.agents"),
           // Only detected agents, and connected ones whose folder is gone; Manage Agents… shows all.
           submenu: [
@@ -183,7 +182,7 @@ export function DesktopMenus(focus: () => void, request: (target: Destination | 
   // macOS registers these shortcuts through its menu bar.
   if (platform.os !== "macos") {
     keymap.bind("mod+,", () => show("settings"));
-    pages.forEach((target, index) => keymap.bind(`mod+${index + 1}`, () => show(target)));
+    ownPages().forEach((target, index) => keymap.bind(`mod+${index + 1}`, () => show(target)));
     return;
   }
   const page = (target: Page, key: number): MenuItem => ({ label: titleOf(target), shortcut: `mod+${key}`, onSelect: () => show(target) });
@@ -207,7 +206,7 @@ export function DesktopMenus(focus: () => void, request: (target: Destination | 
       },
       {
         label: t("menus.view"),
-        submenu: [chat && { label: titleOf("chat"), onSelect: () => show("chat") }, ...pages.map((target, index) => page(target, index + 1)), { type: "separator" }, { role: "toggleFullScreen" }],
+        submenu: [chat && { label: titleOf("chat"), onSelect: () => show("chat") }, ...ownPages().map((target, index) => page(target, index + 1)), { type: "separator" }, { role: "toggleFullScreen" }],
       },
       chat?.menu(() => show("chat")),
       {

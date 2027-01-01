@@ -247,9 +247,12 @@ async fn prepare_exit() {
 
 async fn host() -> Native {
     HOST.get_or_init(|| async {
+        // Agents need the app at login; the Chat trial has none.
         #[cfg(windows)]
-        if let Err(error) = blocking(autostart::enable_default).await {
-            tracing::warn!("Cannot enable the default Open at Login setting: {error}");
+        if CAPABILITIES.agents {
+            if let Err(error) = blocking(autostart::enable_default).await {
+                tracing::warn!("Cannot enable the default Open at Login setting: {error}");
+            }
         }
         #[cfg(all(target_os = "macos", not(feature = "mac-app-store")))]
         previous::login::skip_on_first_install();
@@ -348,9 +351,12 @@ fn authorize(name: &str) -> Result<(), String> {
         "open_organization" | "open_api_key_page" | "open_top_up" => {
             CAPABILITIES.account_portal_links
         }
-        "set_update_channel" | "prepare_update" | "restart_to_update" => {
-            CAPABILITIES.native_updates
-        }
+        "set_update_channel"
+        | "prepare_update"
+        | "restart_to_update"
+        | "previous_app_status"
+        | "replace_previous_app"
+        | "take_login_question" => CAPABILITIES.native_updates,
         _ => true,
     };
     allowed

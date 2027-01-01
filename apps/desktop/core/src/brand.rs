@@ -4,22 +4,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::contracts::ServiceProvider;
 
-/// [`PRODUCT_NAME`] as a literal, for `concat!`.
-#[macro_export]
-macro_rules! product_name {
-    () => {
-        "Phala"
-    };
-}
-/// The name people see. `name` and `window.title` in nsh.json, `productName` in
-/// src-tauri/tauri.macos.conf.json and `PAP_DISPLAY_NAME` in
-/// src-tauri/installer/windows.nsh.
-pub const PRODUCT_NAME: &str = product_name!();
-/// `productName` in src-tauri/tauri.conf.json. It keys the installed app: the
-/// Windows install directory, uninstall and startup entries, the Linux packages
-/// and the WinGet identifier. It also named the macOS app before `Phala.app`. Changing it would install a second copy. Connected
-/// agents also store it as the provider name.
-pub const INSTALL_NAME: &str = "Private AI Proxy";
+#[cfg(not(feature = "trial"))]
+mod identity;
+#[cfg(feature = "trial")]
+#[path = "brand/trial.rs"]
+mod identity;
+pub use identity::*;
+
+/// The internal trial of Chat, an app of its own beside the released one. See
+/// "Chat trial" in docs/distribution.md.
+pub const TRIAL: bool = cfg!(feature = "trial");
+
 /// `bundle.publisher` in src-tauri/tauri.conf.json.
 pub const ORGANIZATION_NAME: &str = "Dstack TEE";
 /// Shown under the name. The renderer receives it as a generated constant.
@@ -29,22 +24,6 @@ pub const SERVICE_DEFAULT_URL: &str = match ServiceProvider::DEFAULT.preset_url(
     Some(url) => url,
     None => panic!("the default provider has a preset URL"),
 };
-/// [`APP_IDENTIFIER`] as a literal, for `concat!`.
-#[macro_export]
-macro_rules! app_identifier {
-    () => {
-        "com.phala.app"
-    };
-}
-/// `id` in nsh.json and `identifier` in src-tauri/tauri.conf.json: the macOS
-/// bundle identifier, the Windows AppUserModelID and the Linux desktop entry. The
-/// Mac App Store build overrides it in src-tauri/tauri.appstore.conf.json.
-pub const APP_IDENTIFIER: &str = app_identifier!();
-/// The app's identifier through 0.17.0. It names what an installation keeps: the
-/// app data and agent directories, the login service, the Windows pipe and
-/// `DATA_IDENTIFIER` in src-tauri/installer/windows.nsh. The app still opens
-/// links with it as their scheme. Changing it would lose existing data.
-pub const DATA_IDENTIFIER: &str = "org.dstack.private-ai-proxy";
 
 /// A project resource Settings, the Help menu and the tray link to. The
 /// renderer receives the URLs as generated constants.
@@ -74,6 +53,7 @@ impl AboutLink {
 mod tests {
     use super::*;
 
+    #[cfg(not(feature = "trial"))]
     #[test]
     fn identity_matches_the_shell_and_installer() {
         let shell: serde_json::Value =
@@ -106,5 +86,36 @@ mod tests {
         assert!(include_str!("../../src-tauri/installer/windows.nsh")
             .lines()
             .any(|line| line == define));
+    }
+
+    /// `cargo test -p private-ai-proxy-core --features trial --lib brand`
+    #[cfg(feature = "trial")]
+    #[test]
+    fn the_trial_shares_nothing_with_the_released_app() {
+        let released = include_str!("brand/identity.rs");
+        for name in [PRODUCT_NAME, APP_IDENTIFIER, CONFIG_DIR_NAME] {
+            assert!(!released.contains(&format!("\"{name}\"")), "{name}");
+        }
+        for port in [LOCAL_API_PORT, WEB_UI_PORT] {
+            assert!(!released.contains(&port.to_string()), "{port}");
+        }
+
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../../src-tauri/tauri.trial.conf.json"))
+                .expect("tauri.trial.conf.json is valid JSON");
+        assert_eq!(config["productName"], PRODUCT_NAME);
+        assert_eq!(config["mainBinaryName"], CONFIG_DIR_NAME);
+        assert_eq!(config["identifier"], APP_IDENTIFIER);
+        assert_eq!(
+            config["plugins"]["deep-link"]["desktop"]["schemes"],
+            serde_json::json!([APP_IDENTIFIER])
+        );
+        let hooks = include_str!("../../src-tauri/installer/windows-trial.nsh");
+        for define in [
+            format!("!define PAP_DISPLAY_NAME \"{PRODUCT_NAME}\""),
+            format!("!define DATA_IDENTIFIER \"{DATA_IDENTIFIER}\""),
+        ] {
+            assert!(hooks.lines().any(|line| line == define), "{define}");
+        }
     }
 }

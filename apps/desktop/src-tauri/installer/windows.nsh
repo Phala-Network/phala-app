@@ -1,3 +1,5 @@
+; windows-trial.nsh includes this file with names of its own.
+!ifndef PAP_TRIAL
 ; The name people see. PRODUCTNAME stays the name of the installation: it keys
 ; the uninstall entry, the install directory and the startup entry of existing
 ; installations, so changing it would install a second copy.
@@ -5,6 +7,7 @@
 ; As in core/src/brand.rs: the app data folder, which kept the identifier from
 ; before BUNDLEID changed.
 !define DATA_IDENTIFIER "org.dstack.private-ai-proxy"
+!endif
 
 Var PapStartupLockHandle
 Var PapStartupLockOverlapped
@@ -20,6 +23,8 @@ Var PapResumeMarker
 ; The startup-gate fixture does not define MAINBINARYNAME or include the macros.
 !macro PAP_RENAME_SHORTCUT DIRECTORY
   !ifdef MAINBINARYNAME
+  ; The trial has one name for both, and would delete its only shortcut.
+  !ifndef PAP_TRIAL
   !insertmacro IsShortcutTarget "${DIRECTORY}\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
   Pop $R0
   ${If} $R0 = 1
@@ -32,6 +37,7 @@ Var PapResumeMarker
     Rename "${DIRECTORY}\${PRODUCTNAME}.lnk" "${DIRECTORY}\${PAP_DISPLAY_NAME}.lnk"
     ClearErrors
   ${EndIf}
+  !endif
   !endif
 !macroend
 
@@ -208,6 +214,7 @@ Var PapResumeMarker
 
 !macro NSIS_HOOK_PREINSTALL
   !insertmacro PAP_ACQUIRE_STARTUP_LOCK
+  !ifndef PAP_TRIAL
   !insertmacro PAP_CHECK_CLI "private-ai-proxy.exe"
   SearchPath $R0 "pap.exe"
   ${If} $R0 != ""
@@ -225,6 +232,7 @@ Var PapResumeMarker
     !insertmacro PAP_FAIL "An aci.exe executable shadows the aci shortcut in the install directory. Remove the conflicting executable or choose another directory."
   ${EndIf}
   !insertmacro PAP_CHECK_CLI "aci.cmd"
+  !endif
   ${If} $UpdateMode == 1
     ; The desktop updater already requested UpdateRestart. service stop would
     ; restore agents and end the saved session even after the backend exits.
@@ -352,6 +360,7 @@ FunctionEnd
   !insertmacro PAP_RENAME_SHORTCUT "$DESKTOP"
   ; WinGet reads the quiet command from Apps & Features, as in electron-builder.
   WriteRegStr SHCTX "${UNINSTKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
+  !ifndef PAP_TRIAL
   StrCpy $R0 "cli install"
   StrCpy $R1 30000
   Call PapRunCli
@@ -362,6 +371,9 @@ FunctionEnd
       StrCpy $R0 "the aci shortcut is missing"
     ${EndIf}
   ${EndIf}
+  !else
+  StrCpy $R0 0
+  !endif
   !insertmacro PAP_RELEASE_LOCKS
 
   ; Tauri has already installed the app. A CLI warning must allow it to finish and relaunch.

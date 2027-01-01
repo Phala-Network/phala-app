@@ -11,7 +11,7 @@ import { Models } from "../Models";
 import { Overview } from "../Overview";
 import { PageContent, pageInset } from "../pages/PageContent";
 import { ProtectionStatus, ProtectionSwitch, protectionTone } from "../pages/protection";
-import { chatProvider, lastPage, navigate, page, protectionPages, setSettingsWindow, settingsListed, settingsPane, titleOf, type Page } from "../session";
+import { capabilities, chatProvider, lastPage, navigate, page, protectionPages, setSettingsWindow, settingsListed, settingsPane, titleOf, type Page } from "../session";
 import { RestartButton } from "../settings/Updates";
 import type { HomeProps } from "../shell";
 import { FoldButton, Hint, Icon, IconButton, icons, pressRow, RowControl, TONE_TEXT, toneColor } from "../ui";
@@ -69,7 +69,7 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
 
   const openUsage = () => navigate("usage", usageSelection(props.usageCache)?.filters);
   const under: { name: Page; open: () => void }[] = [
-    { name: "agents", open: () => props.request("agents") }, { name: "usage", open: openUsage }, { name: "models", open: () => props.request("models") },
+    ...capabilities.agents ? [{ name: "agents" as const, open: () => props.request("agents") }] : [], { name: "usage", open: openUsage }, { name: "models", open: () => props.request("models") },
   ];
   const inProtection = () => page() === "overview" || under.some(({ name }) => name === page());
   const here = () => page() === "overview" || (!unfolded() && inProtection());

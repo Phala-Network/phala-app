@@ -24,6 +24,8 @@ harness = false
 [features]
 mac-app-store = ["private-ai-proxy-core/mac-app-store", "apple-native-keyring-store/protected"]
 
+trial = ["private-ai-proxy-core/trial"]
+
 [dependencies]
 private-ai-proxy-core = { path = "../../core" }
 chat-host = { path = "../chat-host" }

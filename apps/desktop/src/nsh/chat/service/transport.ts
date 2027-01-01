@@ -58,14 +58,14 @@ export function serviceTransport({ service, inVault, chats, platform }: {
     listModels: async (signal) => chatModels(await service.ask({ method: "GET", path: "/v1/models", signal })),
     features: (signal) => inVault.ask({ method: "GET", path: "/v1/features", signal }),
     transcribe: ({ type, data }, signal) => inVault.ask({ method: "POST", path: "/v1/transcriptions", body: data, type, once: true, signal }),
-    keepPush: (device, address) => inVault.send({ method: "PUT", path: `/v1/push/${device}`, body: { web: { address } }, signal: AbortSignal.timeout(PUSH_TIME) }),
+    keepPush: (device, address, signal) => inVault.send({ method: "PUT", path: `/v1/push/${device}`, body: { web: { address } }, signal: AbortSignal.any([signal, AbortSignal.timeout(PUSH_TIME)]) }),
     forgetPush: (device) => inVault.send({ method: "DELETE", path: `/v1/push/${device}`, signal: AbortSignal.timeout(PUSH_TIME) }),
     async start(turn, signal, computerOff) {
       const store = turn.store && await chats.sealTurn(turn.store, turn.resume ?? false);
       const key = turn.computer && await chats.keyOf(turn.computer.chat);
       // Without a key it was deleted meanwhile.
       let computer = key && { chat_id: turn.computer!.chat, key: toBase64(key), files: turn.computer!.files };
-      let { thinking } = turn;
+      let { thinking, links } = turn;
       // What is being sealed or sent with the computer ends when that is turned off. If it had left, the service
       // has the run, and answers the next try with it.
       const withComputer = new AbortController();
@@ -73,7 +73,7 @@ export function serviceTransport({ service, inVault, chats, platform }: {
       const start = () => askRun(turn.id, {
         method: "PUT", signal: computer ? withComputer.signal : signal,
         body: {
-          kind: turn.compaction ? "compaction" : undefined, model: turn.model, messages: contextOf(turn), title: turn.title, search: turn.search, limit: turn.limit, store,
+          kind: turn.compaction ? "compaction" : undefined, model: turn.model, messages: contextOf(turn), title: turn.title, search: turn.search, links, limit: turn.limit, store, research: turn.research && { steps: turn.research },
           computer, reasoning: thinking && reasoningOf(thinking),
           parts: turn.resume && !store ? turn.messages.at(-1)!.parts : undefined,
         },
@@ -89,9 +89,9 @@ export function serviceTransport({ service, inVault, chats, platform }: {
           } catch (error) {
             if (computer && computerOff?.aborted && !signal.aborted) continue;
             if (!moved && refusedWith(error, "service") && await service.leaveDraining()) moved = true;
-            // While the service is updated, an older instance may not know the computer as it is now, or the setting. The message matters more.
+            // While the service is updated, an older instance may not know the computer as it is now, the setting, or links. The message matters more.
             else if (computer && refusedWith(error, "invalidRequest")) computer = undefined;
-            else if (thinking && refusedWith(error, "invalidRequest")) thinking = undefined;
+            else if ((thinking || links) && refusedWith(error, "invalidRequest")) thinking = links = undefined;
             else throw error;
           }
         }
@@ -118,6 +118,7 @@ export function serviceTransport({ service, inVault, chats, platform }: {
       }
     },
     cancel: async (id) => void await readAll((await askRun(id, { method: "POST" }, "/cancel")).body),
+    steer: async (id, said) => void await readAll((await askRun(id, { method: "POST", body: said }, "/steer")).body),
     async check(receipt: Receipt, model) {
       const missing = lacking(receipt, model);
       if (missing) return { state: "failed", detail: missing };

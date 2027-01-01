@@ -122,6 +122,18 @@ pub async fn reply_revision(pool: &PgPool, vault: Uuid, run: &Run) -> Result<Opt
     .await?)
 }
 
+/// Whether the chat of a run still takes something new: it is neither in the bin nor gone.
+pub async fn takes_more(pool: &PgPool, vault: Uuid, chat: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "select exists (select from chats where vault_id = $1 and id = $2
+           and binned_until is null and deleted_at is null)",
+    )
+    .bind(vault)
+    .bind(chat)
+    .fetch_one(pool)
+    .await?)
+}
+
 /// Ends the runs that this instance, or an earlier process at its address, leaves
 /// behind.
 pub async fn interrupt_instance(pool: &PgPool, instance: &str) -> Result<()> {
@@ -261,6 +273,26 @@ impl Writer {
         .bind(kind)
         .fetch_one(&mut *self.tx)
         .await?)
+    }
+
+    /// Whether a research is active in this vault.
+    pub async fn is_researching(&mut self) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "select exists (select from runs where vault_id = $1 and research and state = 'running'
+               and lease_until >= clock_timestamp())",
+        )
+        .bind(self.vault)
+        .fetch_one(&mut *self.tx)
+        .await?)
+    }
+
+    pub async fn mark_research(&mut self, id: Uuid) -> Result<()> {
+        sqlx::query("update runs set research = true where vault_id = $1 and id = $2")
+            .bind(self.vault)
+            .bind(id)
+            .execute(&mut *self.tx)
+            .await?;
+        Ok(())
     }
 
     /// The lease counts from now, however long this transaction has waited.

@@ -46,10 +46,42 @@ export function applyEvent(reply: AssistantMessage, { cursor, at, event }: RunEv
     case "sources": {
       const last = reply.parts.at(-1);
       return {
-        ...next, parts: last?.type === "search" ? replaceLast(reply.parts, { ...last, sources: event.sources, error: event.error }) : reply.parts,
+        ...next, parts: last?.type === "search" ? replaceLast(reply.parts, { ...last, sources: event.sources, error: event.error, ...(event.results && { results: event.results }) }) : reply.parts,
         // The model is called again.
         responses: [...reply.responses, { runId: run.id, model: reply.model }],
       };
+    }
+    case "page":
+      return { ...noteResponse(next, { usage: event.usage }), parts: [...reply.parts, { type: "page", address: event.address }] };
+    case "page_read": {
+      const last = reply.parts.at(-1);
+      return {
+        ...next, parts: last?.type === "page" ? replaceLast(reply.parts, { ...last, read: event.read, error: event.error }) : reply.parts,
+        // The model is called again.
+        responses: [...reply.responses, { runId: run.id, model: reply.model }],
+      };
+    }
+    case "step":
+      return { ...next, parts: [...reply.parts, { type: "step", index: event.index, title: event.title }] };
+    case "notes": {
+      const at = reply.parts.findLastIndex(({ type }) => type === "step");
+      const noted = noteResponse(next, { usage: event.usage });
+      return {
+        ...noted, parts: reply.parts.map((part, index) => index === at && part.type === "step" ? { ...part, ...(event.text && { notes: event.text }) } : part),
+        // The model is called again.
+        responses: [...noted.responses, { runId: run.id, model: reply.model }],
+      };
+    }
+    case "outcome": {
+      const { type, done, of, reason } = event;
+      return { ...next, parts: [...reply.parts, { type, done, of, ...(reason && { reason }) }] };
+    }
+    case "steer":
+      return { ...next, parts: [...reply.parts, { type: "steer", text: event.text }] };
+    case "passage": {
+      const { n, start, text } = event;
+      const at = reply.parts.findLastIndex((part) => part.type === "page" && part.read?.n === n);
+      return { ...next, parts: reply.parts.map((part, index) => index === at && part.type === "page" ? { ...part, passages: [...part.passages ?? [], { start, text }] } : part) };
     }
     case "tool": {
       const { call_id: callId, name, input, shortened, usage } = event;

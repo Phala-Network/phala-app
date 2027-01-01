@@ -458,6 +458,106 @@ async fn of_search_and_computer_the_first_used_takes_the_other_away(pool: PgPool
 }
 
 #[sqlx::test(migrations = false)]
+async fn of_links_and_computer_the_first_used_takes_the_other_away(pool: PgPool) {
+    let (upstream, _home, device, files) = setup(&pool).await;
+    add(&pool, Fault::None).await;
+    let link = "https://example.com/tides";
+    let read = json!(["read_page", { "page": 1 }]);
+    let say = command("say hello");
+    for (steps, kinds, tools, opened) in [
+        (json!([say, read, say]), &["tool"; 3][..], 4, 0),
+        (json!([read, say]), &["page"; 2][..], 1, 1),
+    ] {
+        let (chat, run, reply, mut start) = files.run(&device, &steps);
+        let earlier = json!({ "role": "user", "content": format!("See {link}") });
+        start["messages"].as_array_mut().unwrap().insert(0, earlier);
+        start["links"] = json!([link]);
+        assert_eq!(device.put_run(run, &start).await.status, 201);
+        assert_eq!(device.ended(run).await["state"], "done");
+        let reply = chat.read(&device, reply).await;
+        let parts = reply["parts"].as_array().unwrap().iter();
+        let parts = parts.filter(|part| part["type"] == "tool" || part["type"] == "page");
+        let used: Vec<_> = parts.map(|part| part["type"].as_str().unwrap()).collect();
+        assert_eq!(used, kinds);
+        let mut calls = upstream.calls.lock().unwrap();
+        let offered = |call: &Value| call["tools"].as_array().map_or(0, Vec::len);
+        let replies = std::mem::take(&mut calls.replies);
+        assert_eq!((offered(&replies[0]), offered(&replies[1])), (5, tools));
+        assert_eq!(std::mem::take(&mut calls.pages).len(), opened);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_reply_that_goes_on_has_only_what_it_used_before(pool: PgPool) {
+    let (upstream, _home, device, files) = setup(&pool).await;
+    add(&pool, Fault::None).await;
+    let link = "https://example.com/tides";
+    let search = json!(["web_search", { "query": "tides" }]);
+    let read = json!(["read_page", { "page": 1 }]);
+    let say = command("say hello");
+    let (web, computer) = (["web_search", "read_page"], ["run_command", "edit_file"]);
+    for (before, then, kinds, has, has_not) in [
+        (&search, &say, ["search", "page"], web, computer),
+        (&read, &say, ["search", "page"], web, computer),
+        (&say, &search, ["tool", "tool"], computer, web),
+    ] {
+        let begin = |steps: Value| {
+            let (chat, run, reply, mut start) = files.run(&device, &steps);
+            let earlier = json!({ "role": "user", "content": format!("See {link}") });
+            start["messages"].as_array_mut().unwrap().insert(0, earlier);
+            start["links"] = json!([link]);
+            start["search"] = true.into();
+            (chat, run, reply, start)
+        };
+        let (chat, run, reply, mut start) = begin(json!([before]));
+        assert_eq!(device.put_run(run, &start).await.status, 201);
+        assert_eq!(device.ended(run).await["state"], "done");
+        upstream.calls.lock().unwrap().replies.clear();
+
+        // The model of this run carries out what the other message says.
+        start["messages"] = begin(json!([then])).3["messages"].take();
+        start["store"]["new_chat"] = Value::Null;
+        start["store"]["records"] = json!([]);
+        start["store"]["reply"]["append"] = true.into();
+        start["store"]["reply"]["base_revision"] =
+            chat.stored(&device, reply).await["revision"].take();
+        let second = Uuid::now_v7();
+        assert_eq!(device.put_run(second, &start).await.status, 201);
+        assert_eq!(device.ended(second).await["state"], "done");
+
+        let reply = chat.read(&device, reply).await;
+        let parts = reply["parts"].as_array().unwrap().iter();
+        let used: Vec<_> = parts.filter_map(|part| part["type"].as_str()).collect();
+        let used: Vec<_> = used
+            .into_iter()
+            .filter(|kind| ["search", "page", "tool"].contains(kind))
+            .collect();
+        assert!(used.len() > 1, "{used:?}");
+        assert!(used.iter().all(|kind| kinds.contains(kind)), "{used:?}");
+        let calls = upstream.calls.lock().unwrap();
+        for call in &calls.replies {
+            let offered = call["tools"].to_string();
+            assert!(
+                has_not.iter().all(|name| !offered.contains(name)),
+                "{offered}"
+            );
+        }
+        let offered = calls.replies[0]["tools"].to_string();
+        assert!(has.iter().all(|name| offered.contains(name)), "{offered}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_research_never_has_the_computer(pool: PgPool) {
+    let (_upstream, _home, device, files) = setup(&pool).await;
+    let (_, run, _, mut start) = files.run(&device, &json!([]));
+    start["research"] = json!({ "steps": ["a"] });
+    assert_eq!(device.put_run(run, &start).await.status, 400);
+    start.as_object_mut().unwrap().remove("computer");
+    assert_eq!(device.put_run(run, &start).await.status, 201);
+}
+
+#[sqlx::test(migrations = false)]
 async fn output_never_shows_beside_silence(pool: PgPool) {
     let (_upstream, _home, device, files) = setup(&pool).await;
     add(&pool, Fault::None).await;
@@ -795,7 +895,9 @@ async fn a_run_with_a_computer_has_its_conditions(pool: PgPool) {
         &|start: &mut Value| {
             start["computer"]["files"] = json!([{ "id": Uuid::nil(), "name": "../x" }]);
         },
-    ] as [&dyn Fn(&mut Value); 5]
+        // Pages of strangers never stand beside its files.
+        &|start: &mut Value| start["research"] = json!({ "steps": ["One"] }),
+    ] as [&dyn Fn(&mut Value); 6]
     {
         assert_eq!(refused(&device, change).await, "invalidRequest");
     }

@@ -6,6 +6,8 @@ Samples of the contract in [openapi.yaml](../openapi.yaml). The service and ever
 | --- | --- | --- | --- |
 | `runs.json` | Runs: the `base` record a run continues, all its `events`, what a `follow` after a cursor receives, and the final `record` | Each `follow`, applied to a reply at that cursor, gives the parts, responses and status of `record` | The events give the same `follow` answers and `record` |
 | `computer-runs.json` | The same for runs with a computer | The same | The same |
+| `page-runs.json` | The same for runs that read what the user linked | The same | The same |
+| `research-runs.json` | The same for a deep research | The same | The same |
 | `computer-tools.json` | The computer's tools as a model is told of them, for trying models | | It offers the same |
 | `records.json` | One content of each `StoredRecord` kind, with a part no version knows | It reads each one, and writes it back without losing anything | |
 | `summaries.json` | A summary, the stored messages `after` what it covers, and the `messages` of a request for an answer | It builds the same `messages` | |

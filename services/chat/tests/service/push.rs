@@ -277,3 +277,24 @@ async fn a_look_at_one_reply_does_not_hide_another_that_is_still_being_saved(poo
     tokio::time::sleep(LATER).await;
     assert_eq!(names(&told(&upstream)), ["phone"]);
 }
+
+#[sqlx::test(migrations = false)]
+async fn an_address_that_an_instance_does_not_know_is_left_to_those_that_do(pool: PgPool) {
+    let (upstream, _home, device) = setup_push(&pool).await;
+    register(&upstream, &device, "phone").await;
+    // As a later release may take it, which runs beside this one during an update.
+    sqlx::query("update push_addresses set address = 'https://push.example.com/later'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (run, _, start) = ChatOnDevice::new(&device).first_run("quick", "Hello");
+    assert_eq!(device.put_run(run, &start).await.status, 201);
+    ends(&pool, run).await;
+    tokio::time::sleep(LATER).await;
+    assert_eq!(names(&told(&upstream)), [""; 0]);
+    let left: i64 = sqlx::query_scalar("select count(*) from push_addresses")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 1);
+}

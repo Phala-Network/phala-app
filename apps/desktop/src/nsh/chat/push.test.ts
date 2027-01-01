@@ -3,6 +3,10 @@ import { expect, test } from "nsh/test";
 import { createAccountStore } from "./account-store";
 import type { Features } from "./engine/types";
 import { createPush, endPush, keepPushFor, type PushDevice } from "./push";
+import { type SealedReply, type ServicePlatform, Unanswered } from "./service/channel";
+import type { VaultChats } from "./service/chats";
+import { createService, inVault } from "./service/service";
+import { serviceTransport } from "./service/transport";
 
 const turn = () => new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -145,4 +149,48 @@ test("a start that hangs does not hold up who signs out: the address ends at onc
   void pressed.leave();
   await turn();
   expect(at.now.calls).toEqual(["end"]);
+});
+
+test("who switches off is not registered again by a request that is tried once more", async () => {
+  const { at, features, on } = await setup();
+  const sent: string[] = [];
+  let lose = () => {};
+  const platform = {
+    openChannel: () => ({
+      confirm: async () => {},
+      async send({ method }) {
+        sent.push(method);
+        if (method === "PUT") await new Promise((_, reject) => { lose = () => reject(new Unanswered()); });
+        return { status: 204, body: new Response("").body! } as SealedReply;
+      },
+    }),
+  } as Pick<ServicePlatform, "openChannel"> as ServicePlatform;
+  const fetched = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ instances: [{ url: "https://chat.example", accepting: true }] }))) as unknown as typeof fetch;
+  try {
+    const service = createService(platform, ["https://chat.example"], "alice");
+    const transport = serviceTransport({ service, inVault: inVault(service, Promise.resolve("secret"), () => {}), chats: {} as VaultChats, platform });
+    const push = createPush({ device: at.device, account: "alice", vault: "alice's", features, on, transport });
+    void push.start();
+    await turn();
+    expect(sent).toEqual(["PUT"]);
+    await push.leave();
+    lose();
+    await turn();
+    expect(sent).toEqual(["PUT", "DELETE"]);
+  } finally {
+    globalThis.fetch = fetched;
+  }
+});
+
+test("a start at an instance that offers no notices yet ends nothing, and the page tells by itself there", async () => {
+  const { push, at } = await setup();
+  await push.start();
+  const other = await setup({ fresh: false, at });
+  other.features.set({});
+  const started = createPush({ device: at.device, account: "alice", vault: "alice's", features: other.features, on: other.on, transport: { keepPush: async () => {}, forgetPush: async () => {} } });
+  await turn();
+  expect([reached(at), started.active(), await started.mayTell()]).toEqual([["alice"], false, false]);
+  const again = await setup({ fresh: false, at });
+  expect([again.push.active(), at.now.made]).toEqual([true, 1]);
 });

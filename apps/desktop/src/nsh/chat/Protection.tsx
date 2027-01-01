@@ -60,7 +60,7 @@ export function ProtectionSheet(props: { store: ChatStore; sample?: string; onCl
         </Section>
         <Section plain title={t("protect.limits")}>
           <View class="gap-2">
-            <Each of={["limitDevice", "limitAccount", ...(store.features().search ? ["limitSearch" as const] : []), ...(platform.os === "web" ? ["limitPage" as const] : []), "limitFlaws", "limitAnswers"] as const}>
+            <Each of={["limitDevice", "limitAccount", ...(store.features().search ? ["limitSearch" as const] : []), ...(store.features().search?.links ? ["limitLinks" as const] : []), ...(platform.os === "web" ? ["limitPage" as const] : []), "limitFlaws", "limitAnswers"] as const}>
               {(limit) => (
                 <View class="flex-row gap-2">
                   <Text class="text-sm leading-5 text-muted-foreground" accessibilityLabel="">•</Text>

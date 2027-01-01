@@ -212,6 +212,11 @@ export function ChatSettings(props: ChatSettingsProps) {
             </SettingRow>
           </If>
           {AskSetting && <AskSetting />}
+          <If when={store.features().search?.links}>
+            <SettingRow title={t("links.setting")} description={t("links.about", { provider: store.features().search!.provider })}>
+              <Switch label={t("links.setting")} checked={Boolean(store.settings().links)} disabled={unknown()} onToggle={store.engine.setLinks} />
+            </SettingRow>
+          </If>
           <If when={store.features().limit}>
             <SettingRow title={t("next.setting")} description={t("next.about")}>
               <Switch label={t("next.setting")} checked={nextQuestionsOn()} onToggle={(on) => nextQuestions.set(on ? "on" : "off")} />

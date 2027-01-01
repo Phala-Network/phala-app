@@ -86,7 +86,7 @@ export function createPush({ device, account, vault, transport, features, on }: 
     return next(end);
   };
   const say = async ({ id }: Note, address: string, until: AbortSignal) => {
-    await unless(until, transport.keepPush(id, address));
+    await unless(until, transport.keepPush(id, address, until));
     // Another tab may have ended it meanwhile, with the account or without.
     if ((await noted())?.id === id) return state.set("on");
     await transport.forgetPush(id).catch(() => {});
@@ -103,9 +103,10 @@ export function createPush({ device, account, vault, transport, features, on }: 
         const note = await noted();
         if (!note) return state.set("off");
         if (note.account !== account || note.vault !== vault) return end();
-        if (!known) return;
+        // Nor does one instance speak for all: while notices are switched on, the others offer none yet.
+        if (!known || !offered) return;
         // At every start: the service forgets a device that it has not heard of for long, and the browser may have a new address.
-        const address = offered && await unless(until, device.current(offered, words));
+        const address = await unless(until, device.current(offered, words));
         // Without an answer it stays unsure: the service most likely has it from before.
         return address ? say(note, address, until) : end();
       });
@@ -117,7 +118,7 @@ export function createPush({ device, account, vault, transport, features, on }: 
     /** Whether the service has the address. */
     active: () => state() === "on",
     /** Whether the service may tell this device, so that nothing here does too. Of all tabs, as it asks the device. */
-    mayTell: async () => Boolean(device && await noted().catch(() => undefined)),
+    mayTell: async () => Boolean(device && !(features() && !key()) && await noted().catch(() => undefined)),
     /** When the user presses: nothing else makes an address. */
     start: () => next(async (until) => {
       const offered = key();

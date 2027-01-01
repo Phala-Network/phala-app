@@ -6,6 +6,7 @@ import { createProof } from "./proof";
 import { passagesOf } from "./quote";
 import { createRecords } from "./records";
 import { cutTitle } from "./reply";
+import { planText, plannedFor, workIn } from "./research";
 import { createRuns, type RunsOptions } from "./runs";
 import { createState, type NewChat } from "./state";
 import { BIN, type ChatStorage, type HeadChange } from "./storage";
@@ -15,11 +16,15 @@ import {
   type Message, type MessagePart, type Project, type ProjectFile, type UserMessage, type WholeProject,
 } from "./types";
 
-interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "onAnswered" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "computerFor" | "originalOf" | "thinking" | "limit" | "nameOf"> {
+interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "onAnswered" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "readsLinks" | "computerFor" | "originalOf" | "thinking" | "limit" | "nameOf"> {
   transport: ChatTransport;
   storage: ChatStorage;
   /** The account's id at the service, under which the settings are stored. */
   account: string;
+  /** The addresses in a text that models may have opened, now that the user sends it. */
+  linksToOpen?: (text: string) => readonly string[];
+  /** Whether this model can do a research now. */
+  researches?: (model: string) => boolean;
   /** Called with each new state; states are never changed in place. */
   onChange: (state: ChatState) => void;
   /** Called once a message the user sent is stored in its chat. */
@@ -41,6 +46,10 @@ export interface Draft {
   id?: string;
   text: string;
   attachments?: readonly Attachment[];
+  /** It asks for the plan of a research. */
+  research?: true;
+  /** A model proposed it. So no address in it is the user's own word. */
+  suggested?: true;
 }
 
 /** Where the device notes the runs that the user stopped and the service has not confirmed. */
@@ -58,6 +67,7 @@ export function createChatEngine(options: EngineOptions) {
   const { transport, storage } = options;
   const now = options.now ?? Date.now;
   const newId = options.newId ?? (() => crypto.randomUUID());
+  const linksOf = (text: string) => { const links = options.linksToOpen?.(text); return links?.length ? links : undefined; };
   const retryDelay = options.retryDelay ?? ((attempts: number) => Math.min(10_000, 1000 * 2 ** attempts));
   /** Fails like a lost connection when no answer comes. A connection can die without a word, as after sleep. */
   const answered = <T>(task: Promise<T>) => new Promise<T>((resolve, reject) => {
@@ -97,7 +107,7 @@ export function createChatEngine(options: EngineOptions) {
   const { followers, cancelling, follow, close, noteEnd, reconnect, cancel, stopping, stop, discard } = runs;
   const asking = createAsking({
     transport, chats, records, now, newId, answered, follow, reconnect, makeComputer: () => void makeComputer(),
-    contextLength: options.contextLength, searches: options.searches, computerFor: options.computerFor, originalOf: options.originalOf, thinking: options.thinking, limit: options.limit, nameOf: options.nameOf,
+    contextLength: options.contextLength, searches: options.searches, readsLinks: options.readsLinks, computerFor: options.computerFor, originalOf: options.originalOf, thinking: options.thinking, limit: options.limit, nameOf: options.nameOf,
   });
   const { wishes, setMemory, answer, run, free } = asking;
 
@@ -604,6 +614,9 @@ export function createChatEngine(options: EngineOptions) {
       records.saveSettings(change);
     },
 
+    /** Lets models read the pages that the user links, or no longer. */
+    setLinks: (links: boolean) => setMemory({ links }),
+
     /** Turns it on or off, or changes the list. Off, nothing is used or added, and the list stays. */
     setMemory,
 
@@ -622,12 +635,26 @@ export function createChatEngine(options: EngineOptions) {
       if (!conversation || conversation.body || !parts.length || !free(conversation.id)) return false;
       const { id } = conversation;
       const message: UserMessage = {
-        role: "user", id: draft.id ?? newId(), parentId: activePath(conversation).at(-1)?.id ?? null, createdAt: now(), parts,
+        role: "user", id: draft.id ?? newId(), parentId: activePath(conversation).at(-1)?.id ?? null, createdAt: now(), parts, links: draft.suggested ? undefined : linksOf(draft.text),
+        research: draft.research && options.researches?.(model) ? {} : undefined,
       };
       change(id, (current) => append({ ...current, title: current.title || firstLine(message) }, message));
       answer(id, message.id, model);
       return true;
     },
+
+    /** Starts a research below its plan, with the steps as the user left them on the card. Again below the same plan it is another version. `start` begins the message that says so. */
+    startResearch(planId: string, steps: readonly string[], start: string, model: string) {
+      const id = state().selectedId;
+      const plan = messageOf(id, planId);
+      if (!plan || !free(id)) return;
+      const message: UserMessage = { role: "user", id: newId(), parentId: plan.id, createdAt: now(), parts: [{ type: "text", text: planText(start, steps) }], research: { steps } };
+      change(id, (current) => append(current, message));
+      answer(id, message.id, model);
+    },
+
+    /** Tells the research that writes this reply something more, or to write the report now. */
+    steer: (replyId: string, said: { text?: string; finish?: boolean }) => transport.steer(replyOf(state().selectedId, replyId)!.run.id, said),
 
     /** Stops a conversation's reply, else the selected one's, and keeps what arrived. */
     stop: (id = state().selectedId) => stop(id),
@@ -637,6 +664,8 @@ export function createChatEngine(options: EngineOptions) {
       const id = state().selectedId;
       const reply = replyOf(id, replyId);
       if (!reply?.parentId || messageOf(id, reply.parentId)?.erased || !free(id)) return;
+      // A research costs so much that it only starts from the card of its plan.
+      if (!wish?.trim() && plannedFor(find(id)!, reply)) return;
       const path = activePath(find(id)!);
       const again = wish?.trim() && textOf(reply)
         ? { wish: wish.trim(), messages: path.slice(0, path.findIndex((message) => message.id === replyId) + 1) }
@@ -649,7 +678,8 @@ export function createChatEngine(options: EngineOptions) {
     resume(replyId: string) {
       const id = state().selectedId;
       const reply = replyOf(id, replyId);
-      if (!reply || !(reply.truncated || reply.status === "interrupted") || activePath(find(id)!).at(-1)?.id !== replyId || !free(id)) return;
+      const goesOn = reply && (reply.truncated || reply.status === "interrupted" || (reply.status !== "done" && workIn(reply.parts) > 0));
+      if (!reply || !goesOn || activePath(find(id)!).at(-1)?.id !== replyId || !free(id)) return;
       const previous = followers.get(replyId);
       if (previous) close(previous);
       run(id, reply, { resume: true });
@@ -661,7 +691,9 @@ export function createChatEngine(options: EngineOptions) {
       if (original?.role !== "user") return false;
       const parts = draftParts({ text, attachments: attachmentsOf(original) });
       if (!parts.length || !free(id)) return false;
-      const message: UserMessage = { ...original, id: newVersion, createdAt: now(), undated: undefined, parts };
+      const message: UserMessage = { ...original, id: newVersion, createdAt: now(), undated: undefined, parts, links: linksOf(text),
+        // The steps are those of the old text. With another one it is a message like any other.
+        research: original.research?.steps ? undefined : original.research };
       change(id, (current) => append(current, message));
       answer(id, message.id, model);
       return true;

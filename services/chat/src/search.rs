@@ -7,8 +7,8 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use regex_lite::{Captures, Regex};
-use reqwest::{Client, StatusCode, Url};
-use serde::Deserialize;
+use reqwest::{Client, RequestBuilder, StatusCode, Url};
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::time::timeout;
@@ -20,11 +20,11 @@ use crate::tools::Wish;
 
 /// Who gets the queries, by the name to show to the user.
 pub const PROVIDER: &str = "Exa";
-pub const PROVIDER_ADDRESS: &str = "https://api.exa.ai/search";
+pub const PROVIDER_ADDRESS: &str = "https://api.exa.ai";
 /// The tool, as the model calls it.
 pub const NAME: &str = "web_search";
 /// In one run.
-pub const SEARCHES: usize = 3;
+pub const SEARCHES: u8 = 3;
 /// What a run holds more if it may search: its request to send it again, what the
 /// model wrote and found, and an answer of the provider. The request is not in it.
 pub const SEARCH_BYTES: usize = 2 * 1024 * 1024;
@@ -33,7 +33,7 @@ const TIME: Duration = Duration::from_secs(10);
 const ANSWER_LIMIT: usize = 256 * 1024;
 const QUERY_LENGTH: usize = 200;
 const URL_LENGTH: usize = 2048;
-const TITLE_LENGTH: usize = 300;
+pub const TITLE_LENGTH: usize = 300;
 /// Of each page, what the model gets to read.
 const TEXT_LENGTH: usize = 3000;
 /// A word with a stretch this long of letters and digits together is a key.
@@ -51,6 +51,8 @@ pub struct SearchConfig {
     pub key: Zeroizing<String>,
     /// How often a person may search in a day.
     pub per_day: i32,
+    /// How many steps of a deep research a person may have in a day.
+    pub research_steps: i32,
 }
 
 pub struct Search {
@@ -75,6 +77,18 @@ impl Search {
         self.config.per_day
     }
 
+    pub fn research_steps(&self) -> i32 {
+        self.config.research_steps
+    }
+
+    /// A request to this endpoint of the provider.
+    pub fn post(&self, endpoint: &str) -> RequestBuilder {
+        let mut address = self.config.address.clone();
+        address.set_path(endpoint);
+        let key = self.config.key.as_str();
+        self.http.post(address).header("x-api-key", key)
+    }
+
     /// Sends a query, once. It is all that the provider is told.
     pub async fn ask(&self, query: &str) -> Result<Vec<Page>, SearchError> {
         #[derive(Deserialize)]
@@ -89,33 +103,16 @@ impl Search {
             published_date: Option<String>,
             text: Option<String>,
         }
-        let request = self
-            .http
-            .post(self.config.address.clone())
-            .header("x-api-key", self.config.key.as_str())
-            .json(&json!({
-                "query": query,
-                // Pages as the provider last stored them. For 20 queries in two
-                // languages, 91 of the 100 pages were those of the default type.
-                "type": "lite",
-                "numResults": RESULTS,
-                "contents": { "text": { "maxCharacters": TEXT_LENGTH } },
-            }));
-        let mut status = None;
-        let answer = async {
-            let response = request.send().await.map_err(|_| "connection")?;
-            status = Some(response.status().as_u16());
-            if response.status() != StatusCode::OK {
-                return Err("refused");
-            }
-            let answer = read(response, ANSWER_LIMIT).await.map_err(|_| "answer")?;
-            serde_json::from_slice::<Answer>(&answer).map_err(|_| "answer")
-        };
-        let answer = timeout(TIME, answer).await.unwrap_or(Err("timeout"));
-        let found = answer.map_err(|kind| {
-            tracing::warn!(kind, status, "a search failed");
-            SearchError::Unreachable
-        })?;
+        let request = self.post("search").json(&json!({
+            "query": query,
+            // Pages as the provider last stored them. For 20 queries in two
+            // languages, 91 of the 100 pages were those of the default type.
+            "type": "lite",
+            "numResults": RESULTS,
+            "contents": { "text": { "maxCharacters": TEXT_LENGTH } },
+        }));
+        let answer = answer::<Answer>(request, TIME, ANSWER_LIMIT).await;
+        let found = answer.ok_or(SearchError::Unreachable)?;
         let found = found.results.into_iter();
         Ok(found
             .filter(|found| is_web_address(&found.url))
@@ -132,13 +129,36 @@ impl Search {
     }
 }
 
+/// The answer of the provider, if it is one. The log learns how it failed, and nothing
+/// of what was asked.
+pub async fn answer<T: DeserializeOwned>(
+    request: RequestBuilder,
+    time: Duration,
+    limit: usize,
+) -> Option<T> {
+    let mut status = None;
+    let answer = async {
+        let response = request.send().await.map_err(|_| "connection")?;
+        status = Some(response.status().as_u16());
+        if response.status() != StatusCode::OK {
+            return Err("refused");
+        }
+        let answer = read(response, limit).await.map_err(|_| "answer")?;
+        serde_json::from_slice(&answer).map_err(|_| "answer")
+    };
+    let answer = timeout(time, answer).await.unwrap_or(Err("timeout"));
+    answer
+        .inspect_err(|kind| tracing::warn!(kind, status, "a search failed"))
+        .ok()
+}
+
 /// A client makes a link of it.
-fn is_web_address(url: &str) -> bool {
+pub fn is_web_address(url: &str) -> bool {
     url.len() <= URL_LENGTH
         && Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
 }
 
-fn begin(text: &str, chars: usize) -> String {
+pub fn begin(text: &str, chars: usize) -> String {
     text.chars().take(chars).collect()
 }
 
@@ -256,7 +276,7 @@ fn leaving(query: &str) -> (String, bool) {
             (pieces, digits) = (0, NUMBER_LENGTH);
             continue;
         }
-        if piece.contains(AT) || is_key(piece) {
+        if piece.contains(AT) || is_key(piece) || is_address(piece) {
             (pieces, digits) = (0, 0);
             continue;
         }
@@ -406,7 +426,7 @@ fn split(query: &str) -> Vec<Range<usize>> {
         let start = end + query[end..].find(word).unwrap_or_default();
         end = start + word.len();
         let chars: Vec<char> = word.chars().collect();
-        let whole = word.contains("://")
+        let whole = is_address(word)
             || chars.windows(2).any(|pair| {
                 (AT.contains(&pair[0]) && is_unspaced(pair[1]))
                     || (is_unspaced(pair[0]) && AT.contains(&pair[1]))
@@ -432,6 +452,18 @@ fn is_unspaced(char: char) -> bool {
         && matches!(char, '\u{0e00}'..='\u{0eff}' | '\u{3005}'..='\u{30ff}'
             | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}'
             | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}')
+}
+
+/// A web address with more than the name of a site, a field of one that is named like a
+/// secret, or an id such as one-time links have. A page is opened only where the user let
+/// it, and its address must not go to the same company as a query instead.
+fn is_address(word: &str) -> bool {
+    static ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"(?i)://|%3a%2f%2f|(?:\.[a-z][a-z0-9-]+|\d(?:\.\d{1,3}){3}|localhost)(?::\d+)?[/?#]\S|(?:pass|password|passwd|pwd|passcode|token|secret|key|sig|signature|sid|auth|code)\]?=\S|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}",
+        )
+    });
+    ADDRESS.is_match(word)
 }
 
 fn is_key(word: &str) -> bool {
@@ -526,6 +558,7 @@ mod tests {
                 address: format!("http://{address}/search").parse().unwrap(),
                 key: "PLANTED".to_owned().into(),
                 per_day: 1,
+                research_steps: 1,
             };
             let asked = Search::new(config, Client::new()).ask("PLANTED").await;
             assert!(matches!(asked, Err(SearchError::Unreachable)));
@@ -592,6 +625,25 @@ mod tests {
             ("wechat id jodoe88 blocked", "wechat id blocked"),
             ("我的QQ是12345怎么找回", "我的QQ是 怎么找回"),
             ("QQ号 123456 找回", "QQ号 找回"),
+            // An address is opened only where the user let it, and never goes as a query.
+            ("https://example.org/private?token=abcdefgh1234", ""),
+            (
+                "read https://example.org/a?password=hunter2 please",
+                "read please",
+            ),
+            ("http://wiki.corp/salaries", ""),
+            ("(HTTPS://Example.org/a)", ""),
+            ("看https://example.com/a?pwd=ab12这篇文章", ""),
+            ("example.org/private?token=abc news", "news"),
+            ("wiki.corp/salaries 2026", "2026"),
+            ("wiki.corp:8080/salaries", ""),
+            ("example.org?pwd=ab12 login", "login"),
+            ("https%3A%2F%2Fexample.org%2Freset login", "login"),
+            ("login password=hunter2 accessToken=12", "login"),
+            (
+                "example.org reset 3f2b8c1e-9d4a-4c6b-8e7f-0a1b2c3d4e5f",
+                "example.org reset",
+            ),
         ] {
             assert_eq!(leaving(query), (left.to_owned(), true), "{query}");
         }
@@ -620,6 +672,9 @@ mod tests {
             "微信 Android 聊天记录备份",
             "QQ 2026 新版本",
             "vxlan100 configuration",
+            "example.org opening hours",
+            "TCP/IP and/or UDP 3.5/5",
+            "node.js 24 a=b",
         ] {
             assert_eq!(leaving(query), (query.to_owned(), false), "{query}");
         }

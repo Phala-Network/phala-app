@@ -4,52 +4,114 @@
 use serde_json::{Value, json};
 
 use crate::gateway::Call;
+use crate::page::{self, Links};
 use crate::{search, workspace};
 
 /// More than any server makes them. A model could write without end.
 const ID_LENGTH: usize = 256;
 const NAME_LENGTH: usize = 64;
+/// Searches and pages of one run together, with those that came to nothing.
+const LOOKUPS: usize = 10;
 
+/// What a run may do. Searches and pages count as one, and go together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
-    /// The user lets the model search the web.
-    Search,
+    /// The user lets the model search the web, or read what they linked.
+    Web(Web),
     /// It may use the user's computer. Older clients do not know the step that edits a
     /// file.
     Computer { edits: bool },
 }
 
 /// The tools of a run. A page from the web must not steer commands, and no query may
-/// carry a file out. So of web search and the computer a run has the one that the
-/// model uses first.
+/// carry a file out. So of the web and the computer a run has the one that the model
+/// uses first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tools {
     first: Tool,
     second: Option<Tool>,
 }
 
-/// What the model is told with the search, if it has both.
-const EITHER: &str = " In one reply you can use either the web search or the computer: the \
-    first that you use takes the other away.";
+/// What the model is told with the first tool, if it has both.
+const EITHER: &str = " In one reply you can use either the web or the computer: the first \
+     that you use takes the other away.";
+
+/// How many searches and pages a run has left. They go together where the user turned
+/// search on: a page may shape a query, but what it can bring about is that words leave
+/// for the same provider that read it, filtered and shown as always.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Web {
+    searches: u8,
+    pages: u8,
+}
+
+/// What the model asks of the web.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lookup {
+    Search,
+    Page,
+}
+
+impl Web {
+    pub fn new(search: bool, links: bool) -> Option<Self> {
+        (search || links).then_some(Self {
+            searches: if search { search::SEARCHES } else { 0 },
+            pages: if links { page::PAGES } else { 0 },
+        })
+    }
+
+    /// Whether more pages can be read.
+    pub fn has_page(self) -> bool {
+        self.pages > 0
+    }
+
+    /// So many of each.
+    pub fn of(searches: u8, pages: u8) -> Self {
+        Self { searches, pages }
+    }
+
+    /// Which one a wish is for, and what is left then. What the model gets wrong is
+    /// for that tool to say.
+    pub fn take(self, name: &str) -> (Lookup, Self) {
+        let Self { searches, pages } = self;
+        if searches == 0 || (pages > 0 && name == page::NAME) {
+            let pages = pages.saturating_sub(1);
+            (Lookup::Page, Self { pages, ..self })
+        } else {
+            let searches = searches - 1;
+            (Lookup::Search, Self { searches, ..self })
+        }
+    }
+
+    fn offer(self, links: &Links) -> Vec<Value> {
+        let search = (self.searches > 0).then(search::tool);
+        let page = (self.pages > 0).then(|| links.tool());
+        search.into_iter().chain(page).collect()
+    }
+}
 
 impl Tool {
-    fn offer(self) -> Vec<Value> {
+    fn offer(self, links: &Links) -> Vec<Value> {
         match self {
-            Self::Search => vec![search::tool()],
+            Self::Web(web) => web.offer(links),
             Self::Computer { edits } => workspace::tools(edits),
         }
     }
 
-    fn steps(self) -> usize {
+    fn has_step(self, taken: usize) -> bool {
         match self {
-            Self::Search => search::SEARCHES,
-            Self::Computer { .. } => workspace::STEPS,
+            // What opened nothing takes no page away, but a step.
+            Self::Web(Web { searches, pages }) => (searches > 0 || pages > 0) && taken < LOOKUPS,
+            Self::Computer { .. } => taken < workspace::STEPS,
         }
     }
 
     fn memory(self) -> usize {
         match self {
-            Self::Search => search::SEARCH_BYTES,
+            Self::Web(Web { searches, pages }) => {
+                let of = |left, bytes| if left > 0 { bytes } else { 0 };
+                of(searches, search::SEARCH_BYTES) + of(pages, page::PAGE_BYTES)
+            }
             // Most runs never use it. It is taken at the first step.
             Self::Computer { .. } => 0,
         }
@@ -57,17 +119,34 @@ impl Tool {
 
     fn arguments_length(self) -> usize {
         match self {
-            Self::Search => 4096,
+            Self::Web(_) => 4096,
             Self::Computer { .. } => workspace::ARGUMENTS_LENGTH,
         }
     }
 }
 
 impl Tools {
-    pub fn new(search: bool, computer: Option<Tool>) -> Option<Self> {
-        let search = search.then_some(Tool::Search);
-        let first = search.or(computer)?;
-        let second = search.and(computer);
+    pub fn new(web: Option<Web>, computer: Option<Tool>) -> Option<Self> {
+        let web = web.map(Tool::Web);
+        let first = web.or(computer)?;
+        let second = web.and(computer);
+        Some(Self { first, second })
+    }
+
+    /// What a reply that goes on has of them: what it used before took the other away for
+    /// all of it, as what it says may come from there.
+    pub fn after(self, parts: &[Value]) -> Option<Self> {
+        let used = |kinds: &[&str]| {
+            let mut all = parts.iter().filter_map(|part| part["type"].as_str());
+            all.any(|kind| kinds.contains(&kind))
+        };
+        let (web, computer) = (used(&["search", "page"]), used(&["tool"]));
+        let mut left = self.all().filter(|tool| match tool {
+            Tool::Web(_) => !computer,
+            Tool::Computer { .. } => !web,
+        });
+        let first = left.next()?;
+        let second = left.next();
         Some(Self { first, second })
     }
 
@@ -78,14 +157,14 @@ impl Tools {
     /// Which of them the model means. What it gets wrong is for the tool to say.
     pub fn named(self, name: &str) -> Tool {
         match self.second {
-            Some(second) if name != search::NAME => second,
+            Some(second) if ![search::NAME, page::NAME].contains(&name) => second,
             _ => self.first,
         }
     }
 
     /// As the model is told of them.
-    pub fn offer(self) -> Vec<Value> {
-        let mut offer: Vec<Value> = self.all().flat_map(Tool::offer).collect();
+    pub fn offer(self, links: &Links) -> Vec<Value> {
+        let mut offer: Vec<Value> = self.all().flat_map(|tool| tool.offer(links)).collect();
         if self.second.is_some() {
             let about = &mut offer[0]["function"]["description"];
             *about = [about.as_str().unwrap_or_default(), EITHER].concat().into();
@@ -93,9 +172,9 @@ impl Tools {
         offer
     }
 
-    /// How often a run may use them.
-    pub fn steps(self) -> usize {
-        self.most(Tool::steps)
+    /// Whether a run that took so many steps may take another one.
+    pub fn has_step(self, taken: usize) -> bool {
+        self.all().any(|tool| tool.has_step(taken))
     }
 
     /// What a run with them holds more from its start, besides its request.
@@ -187,21 +266,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_run_has_as_many_searches_and_pages_as_it_may() {
+        let used = |web: Option<Web>, names: &[&str]| {
+            let mut web = web.unwrap();
+            let used: Vec<_> = names
+                .iter()
+                .map_while(|name| {
+                    Tool::Web(web).has_step(0).then(|| {
+                        let (lookup, left) = web.take(name);
+                        web = left;
+                        lookup
+                    })
+                })
+                .collect();
+            (used, Tool::Web(web).has_step(0))
+        };
+        use Lookup::{Page, Search};
+        let both = [&["read_page"; 4][..], &["web_search"; 4]].concat();
+        // What is used up is not had once more under the name of the other.
+        assert_eq!(
+            used(Web::new(true, true), &both),
+            (vec![Page, Page, Page, Search, Search, Search], false)
+        );
+        // Without search switched on, nothing that the model writes is one.
+        assert_eq!(
+            used(Web::new(false, true), &["web_search", "read_page"]),
+            (vec![Page, Page], true)
+        );
+        assert_eq!(
+            used(Web::new(true, false), &["read_page"]),
+            (vec![Search], true)
+        );
+        assert_eq!(Web::new(false, false), None);
+    }
+
+    #[test]
     fn what_is_used_first_takes_the_other_away() {
         let computer = Tool::Computer { edits: true };
-        let tools = Tools::new(true, Some(computer)).unwrap();
-        assert_eq!(tools.named("web_search"), Tool::Search);
+        let tools = Tools::new(Web::new(true, true), Some(computer)).unwrap();
+        for name in ["web_search", "read_page"] {
+            assert_eq!(tools.named(name), tools.first);
+        }
         for name in ["run_command", "give_file", "no such tool"] {
             assert_eq!(tools.named(name), computer);
-            assert_eq!(Tools::from(tools.named(name)).named("web_search"), computer);
+            assert_eq!(Tools::from(computer).named("web_search"), computer);
         }
+        let links = Links::new(vec!["https://example.com".into()]);
         let about = |tools: Tools| {
-            let offer = tools.offer().into_iter();
+            let offer = tools.offer(&links).into_iter();
             let about = offer.map(|tool| tool["function"]["description"].to_string());
             about.filter(|about| about.contains(EITHER)).count()
         };
         assert_eq!((about(tools), about(computer.into())), (1, 0));
-        assert_eq!(Tools::new(false, None), None);
-        assert_eq!(Tools::new(true, None), Some(Tool::Search.into()));
+        let after = |kinds: &[&str]| {
+            let parts: Vec<_> = kinds.iter().map(|kind| json!({ "type": kind })).collect();
+            tools.after(&parts)
+        };
+        assert_eq!(after(&["text", "reasoning"]), Some(tools));
+        assert_eq!(after(&["text", "page"]), Some(tools.first.into()));
+        assert_eq!(after(&["search", "text"]), Some(tools.first.into()));
+        assert_eq!(after(&["tool"]), Some(computer.into()));
+        assert_eq!(after(&["tool", "page"]), None);
+        assert_eq!(Tools::new(None, None), None);
+        let web = Web::new(false, true);
+        assert_eq!(Tools::new(web, None), web.map(|web| Tool::Web(web).into()));
     }
 }

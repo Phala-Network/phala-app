@@ -9,6 +9,7 @@ import { DictateButton, DictationBar } from "./DictationBar";
 import { withQuote } from "./engine/quote";
 import type { Attachment, Conversation } from "./engine/types";
 import { t } from "./i18n";
+import { askAboutLinks, asksAboutLinks } from "./LinkedPage";
 import { MessageInput } from "./MessageInput";
 import { ModelPicker } from "./ModelPicker";
 import { notify } from "../ui/Notifications";
@@ -228,10 +229,22 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   // It is stopped from anywhere in the chat, as its button may be out of view.
   effect(() => { if (heard() && !isCovered()) keymap.bind("escape", () => ends()?.(), { when: "always" }); });
 
+  /** The user is being asked about the links in it. */
+  let asking = false;
   const send = () => {
     const spoken = dictation();
     if (spoken && spoken.state().step !== "failed") return spoken.finish(!props.editing);
-    if (!canSend() || (props.editing && !props.editing.queued && store.streaming())) return;
+    if (!canSend() || asking || (props.editing && !props.editing.queued && store.streaming())) return;
+    if (asksAboutLinks(store, text())) {
+      asking = true;
+      void askAboutLinks(store, text()).catch(() => false).then((goes) => {
+        asking = false;
+        refocusAfter();
+        // Where the answers could not be kept, the message stays as it is.
+        if (there && goes && !asksAboutLinks(store, text())) send();
+      });
+      return;
+    }
     if (props.editing) props.editing.save(text());
     else {
       // What an input method is still composing would change the message while it waits.
@@ -286,9 +299,12 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     else if (wanted) notify(t("composer.unsent"), "neutral");
   };
   const canSearch = () => store.searches(store.model());
+  const canResearch = () => store.researches(store.model()) && !store.selected().temporary;
+  const researches = () => store.researching() && canResearch();
   const searches = () => Boolean(store.selected().search) && canSearch();
   /** What a model may use besides what it knows, where the service has it. */
   const helpers = () => [
+    ...(store.features().research ? [{ label: t(store.selected().temporary ? "research.temporary" : !canResearch() ? "research.otherModel" : researches() ? "research.turnOff" : "research.title"), icon: icons.listChecks, symbol: "checklist" as const, disabled: !canResearch(), onSelect: () => { store.setResearching(!researches()); refocusAfter(); } }] : []),
     ...(store.features().search ? [{ label: t(!canSearch() ? "webSearch.otherModel" : searches() ? "webSearch.turnOff" : "webSearch.title"), icon: icons.globe, symbol: "globe" as const, disabled: !canSearch(), onSelect: () => void (searches() ? Promise.resolve(store.engine.setSearch(false)) : turnSearchOn(store)).then(refocusAfter) }] : []),
   ];
   const choosing = signal(false);
@@ -386,6 +402,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               <Icon source={icons.plus} />
             </ActionMenu>
           </If>
+          <If when={researches() && !props.editing}><TurnedOn icon={icons.listChecks} label={t("research.on")} off={t("research.turnOff")} onPress={() => { store.setResearching(false); refocus(); }} /></If>
           <If when={searches() && !props.editing}><TurnedOn icon={icons.globe} label={t("webSearch.on")} off={t("webSearch.turnOff")} onPress={() => { store.engine.setSearch(false); refocus(); }} /></If>
           <View class={`min-w-0 flex-1 ${isPhone ? "items-start" : "items-end"}`}><ModelPicker store={store} open={choosing} box={box()} onReady={(open) => { chooseModel = open; }} onChosen={refocusAfter} /></View>
           <DictateButton dictations={store.dictations} onPress={dictate} />

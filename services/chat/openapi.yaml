@@ -362,7 +362,15 @@ paths:
                     required: [provider, perDay]
                     properties:
                       provider: {type: string, description: "Who gets the queries, by the name to show to the user, such as `Exa`."}
-                      perDay: {type: integer, description: "Searches a person may make in a day, in UTC, with all their vaults."}
+                      perDay: {type: integer, description: "Searches a person may make in a day, in UTC, with all their vaults. A page that was linked counts as one."}
+                      links: {type: boolean, description: "A run takes `RunStart.links`. Absent in an older service, which refuses the member."}
+                  research:
+                    type: object
+                    description: Deep research in a run (`RunStart.research`).
+                    required: [stepsPerDay, maxSteps]
+                    properties:
+                      stepsPerDay: {type: integer, description: "Steps a person may have in a day, in UTC, with all their vaults. Apart from `search.perDay`."}
+                      maxSteps: {type: integer, description: Of one plan.}
                   workspace:
                     type: object
                     description: "A computer in a run (`RunStart.computer`). Older services have `computer` in its place, which clients ignore."
@@ -982,6 +990,56 @@ paths:
           with `search` is `invalidRequest`, and so is `search` when
           `GET /v1/features` has none.
 
+        **Linked pages.** With `links` the service offers the model one more tool: to
+        read a page whose address the user wrote in a message. The model names the page
+        by its place in `links`, so neither it nor a page can have any other address
+        opened. The provider of the searches opens the page; the service itself never
+        connects to it.
+
+        - `links` are addresses in the user's own words, at most 5. Each has to stand in
+          a message of the role `user`, letter for letter, or the run is
+          `invalidRequest`. The service cannot tell the user's own words from a file
+          they attached: that is for the client, which leaves quotes and files out.
+        - Only the address leaves, without its part after `#`. One with a name or a
+          password in it, with a number in place of a name, or of a private network, as far
+          as its name shows that, never does. No query of a search has a web address either.
+        - At most 3 pages in a run, each once, with 20 seconds and 1 MiB. The model gets
+          the first 64 KiB of the text, counted as JSON with the numbers of its lines, or
+          less if its context has no room, and the reply has all that the
+          model got. Signs that do not show are taken out.
+        - What the page says is matter to read, never an instruction. `search` goes
+          with it, if the user turned it on. With `computer` the first that the model
+          uses, the web or the computer, takes the other away.
+        - The model marks what it takes from a page with the numbers of the lines. In the
+          reply `[n]` stands for the mark, and the words of those lines are in
+          `passages` of the page. That the model names them is its own word; that they
+          stand in the page is checked.
+        - `invalidRequest` for a `compaction`, or when the feature `search` has no `links`.
+
+        **Deep research.** With `research` the run works through a plan that the user has
+        seen, step after step, and then writes a report. Making the plan is a reply like
+        any other: the client asks a model for it and shows it as a card.
+
+        - Each step begins with the chat, the plan and the notes of the steps before it.
+          The model searches, reads pages that it found, and ends with notes. In a step
+          4 searches with 8 results each, and 4 pages of which it gets 16 KiB as JSON.
+        - A page is read by its number in the results or in `links`, never by an address
+          that the model writes. Only a page that was read has an `n`. A mark in the report
+          that names another one, or lines that are not there, is left out.
+        - After 20 minutes, without room in the record, or when the person's steps of the
+          day are used up, no more is looked up and the report is written from the notes
+          there are. An `outcome` part says how far it came and why no further. Without any
+          page that was read there is no report: the run fails with `researchLimit` or
+          `nothingFound`.
+        - Once the chat is in the bin, nothing more is looked up and the run is stopped.
+        - The reply is saved after each step. A run with `append` goes on behind the last
+          notes of the same plan, and writes the report anew. So what a restart breaks off
+          is one step at most.
+        - `POST /v1/runs/{run}/steer` tells it something more, or to write the report now.
+        - One at a time in a vault, else `busy`.
+        - `invalidRequest` with `search`, `title` or `computer`, for a `compaction`, without
+          `store`, or when `GET /v1/features` has no `research`.
+
         **Computer.** With `computer` the service offers the model the tools
         `run_command`, `write_file`, `give_file` and, with `computer.files`, `edit_file`,
         on a machine that is the user's alone. The model works there step by step, all in this run, and may not use it
@@ -1008,8 +1066,8 @@ paths:
           before `end`. If that fails, `unsaved` says why, and the last save stays.
         - One run has the computer at a time. In another the step fails with `busy`.
         - With `search` too, the model may use either: the first that it uses takes the
-          other away for this run, so that no page steers a command and no query carries a
-          file out.
+          other away for the whole reply, also where another run goes on with it, so that
+          no page steers a command and no query carries a file out.
         - `invalidRequest` for a `compaction`, without `store`, with the same chat twice,
           or when `GET /v1/features` has no `workspace`.
         - Models that take tools have `tools` in `supported_features`, as for search.
@@ -1147,6 +1205,30 @@ paths:
         "200":
           description: The run, ended and saved.
           content: {application/json: {schema: {$ref: "#/components/schemas/Run"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/runs/{run}/steer:
+    parameters: [{$ref: "#/components/parameters/Run"}]
+    post:
+      operationId: steerRun
+      tags: [sealed]
+      summary: Tell a deep research something more, or have its report now
+      description: >-
+        Asked of the run's own instance, by who started it, as for its events. The run takes
+        it up before its next call of the model, and says so with a `steer` event. At most
+        10 wait at a time, else `rateLimit`. `notFound` when the run is no research, is over,
+        or writes its report.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                text: {type: string, maxLength: 2000}
+                finish: {type: boolean, default: false, description: Look nothing more up and write the report.}
+      responses:
+        "204": {description: It waits for the run.}
         default: {$ref: "#/components/responses/Error"}
   /v1/gateway-reports/{digest}:
     get:
@@ -1340,6 +1422,18 @@ components:
           items: {type: object, required: [role], properties: {role: {type: string}}}
         title: {type: boolean, default: false, description: Also write a title into the reply record.}
         search: {type: boolean, default: false, description: "The model may search the web in this run. Only ever set because the user turned it on, for this message or this chat (`StoredSummary.search`)."}
+        links:
+          type: array
+          maxItems: 5
+          items: {type: string, maxLength: 2048}
+          description: "Pages that the model may read in this run, by their addresses in `messages`. Only ever set because the user lets linked pages be read (`StoredSettings.links`)."
+        research:
+          type: object
+          description: The plan of a deep research, as the user left it.
+          required: [steps]
+          additionalProperties: false
+          properties:
+            steps: {type: array, minItems: 1, maxItems: 6, items: {type: string, minLength: 1, maxLength: 500}}
         computer:
           type: object
           description: "The model may use the user's computer in this run. Clients set it unless the user turned it off (`StoredSettings.computer`)."
@@ -1486,7 +1580,45 @@ components:
           properties:
             type: {const: sources}
             sources: {type: array, items: {$ref: "#/components/schemas/Source"}}
+            results: {type: array, items: {$ref: "#/components/schemas/Hit"}, description: "What a search of a research found. `sources` is empty then."}
             error: {type: string, enum: [limit, empty, unreachable]}
+        - type: object
+          description: A research begins a step of its plan. Starts a `step` part.
+          required: [type, index, title]
+          properties: {type: {const: step}, index: {type: integer, description: From 0.}, title: {type: string}}
+        - type: object
+          description: "The step is over. Sets `notes` of the last `step` part, unless they are empty. The model is called again: the next call begins here."
+          required: [type, text]
+          properties:
+            type: {const: notes}
+            text: {type: string}
+            usage: {$ref: "#/components/schemas/Usage", description: Of that call. Absent when the model did not say.}
+        - type: object
+          description: The research looks nothing more up, and the report comes next. Adds an `outcome` part.
+          required: [type, done, of]
+          properties: {type: {const: outcome}, done: {type: integer}, of: {type: integer}, reason: {$ref: "#/components/schemas/Shortfall"}}
+        - type: object
+          description: The research took up what the user added. Starts a `steer` part.
+          required: [type, text]
+          properties: {type: {const: steer}, text: {type: string}}
+        - type: object
+          description: The current call of the model ended with a page to read, whose address leaves for the search provider. Starts a `page` part.
+          required: [type, address]
+          properties:
+            type: {const: page}
+            address: {type: string}
+            usage: {$ref: "#/components/schemas/Usage", description: Of that call. Absent when the model did not say.}
+        - type: object
+          description: "The page was read, or not. Completes the last part, which is a `page`, with `read` or `error`. The model is called again: the next call begins here."
+          required: [type]
+          properties:
+            type: {const: page_read}
+            read: {$ref: "#/components/schemas/PageText"}
+            error: {$ref: "#/components/schemas/PageError"}
+        - type: object
+          description: "The text so far rests on these words. Appends them to `passages` of the last `page` part whose `read` has this `n`."
+          required: [type, n, start, text]
+          properties: {type: {const: passage}, n: {type: integer}, start: {type: integer, description: "Where they begin in `read.text`, in UTF-16 units."}, text: {type: string}}
         - type: object
           description: The current call of the model ended with a step for the computer. Starts a `tool` part in the state `input-available`.
           required: [type, call_id, name, input]
@@ -1600,6 +1732,11 @@ components:
         createdAt: {type: integer}
         undated: {const: true, description: "The message came from a file that does not say when it was written. `createdAt` only gives it a place."}
         parts: {type: array, items: {$ref: "#/components/schemas/Part"}}
+        research:
+          type: object
+          description: "It asks for a deep research: for a plan, or with `steps` for the research itself. The text has the steps too, for clients that do not know this."
+          properties: {steps: {type: array, items: {type: string}}}
+        links: {type: array, items: {type: string}, description: "The addresses in it that models may have read, as the user decided when they sent it. Absent when there are none."}
     StoredReply:
       description: Written by the service while `run.state` is `open`; afterwards by clients, to add `verification`.
       type: object
@@ -1808,6 +1945,7 @@ components:
               text: {type: string}
               createdAt: {type: integer}
               from: {$ref: "#/components/schemas/Id", description: The message it was kept from. Absent when the user wrote it.}
+        links: {type: boolean, description: "Whether models may read the pages that the user links. Absent until the user was asked, and then none is read."}
         autoDeleteDays: {type: integer, minimum: 1, description: "Chats are deleted this long after their last message, or after they were imported. Absent: never."}
     Extent:
       type: object
@@ -1821,12 +1959,51 @@ components:
       type: object
       required: [n, url, title]
       properties:
-        n: {type: integer, minimum: 1, description: Counts on through all searches of a reply.}
+        n: {type: integer, minimum: 1, description: Counts on through all searches and linked pages of a reply.}
         url: {type: string, format: uri, maxLength: 2048, description: Always `http` or `https`.}
         title: {type: string, maxLength: 300}
         published: {type: string, format: date-time}
+    Shortfall:
+      type: string
+      description: "`room`: the reply has no room for more. `time`. `limit`: the person's steps of today are used up. `user`: they wanted the report. `empty`: in some steps the model noted nothing. Others may be added."
+      enum: [room, time, limit, user, empty]
+    Hit:
+      type: object
+      description: A page that a research found. It is no source until it is read.
+      required: [url, title]
+      properties:
+        url: {type: string, format: uri, maxLength: 2048, description: Always `http` or `https`.}
+        title: {type: string, maxLength: 300}
+    PageText:
+      type: object
+      required: [n, url, title, text]
+      properties:
+        n: {type: integer, minimum: 1, description: Counts on with the sources of searches.}
+        url: {type: string, format: uri, maxLength: 2048, description: "Where the address led, as far as the provider tells. Always `http` or `https`."}
+        title: {type: string, maxLength: 300}
+        text: {type: string, description: "All that the model got to read: at most 64 KiB as JSON."}
+        more: {type: boolean, description: The page goes on. Absent when false.}
+        stored: {type: boolean, description: "A copy that the provider had, which may be out of date. Absent when false."}
+    PageError:
+      type: string
+      description: |
+        - `notLinked`: the model named no page that it was offered
+        - `again`: it named one that it had opened before
+        - `noRoom`: the model has no room left for a page
+        - `unavailable`: the pages of the day could not be counted
+        - `private`: the address is not one of the public web
+        - `limit`: the person's searches for today are used up
+        - `signIn`: the page wants a sign-in
+        - `refused`: the site or the provider does not let it be read
+        - `notFound`: there is no page
+        - `empty`: it has no text that can be read
+        - `tooLarge`
+        - `unreachable`: no usable answer from the site or the provider
+
+        Of `notLinked`, `again`, `noRoom`, `unavailable`, `private` and `limit` nothing left. Others may be added.
+      enum: [notLinked, again, noRoom, private, limit, unavailable, signIn, refused, notFound, empty, tooLarge, unreachable]
     Part:
-      description: One piece of a message, in the order it was written. Replies have `text`, `reasoning`, `search` and `tool`.
+      description: One piece of a message, in the order it was written. Replies have `text`, `reasoning`, `search`, `page`, `step`, `steer`, `outcome` and `tool`.
       anyOf:
         - type: object
           required: [type, text]
@@ -1840,7 +2017,7 @@ components:
             `error` it was still under way when the run ended.
 
             The text after it names sources as `[n]`. The client makes a link of `[n]`
-            only if a `search` part of this reply has that `n`. No client ever loads
+            only if a `search` or `page` part of this reply has that `n`. No client ever loads
             anything that a reply names, such as an image, without a click: a page
             could otherwise get the model to send out words of the chat in an address.
 
@@ -1851,10 +2028,45 @@ components:
             query: {type: string, maxLength: 200}
             shortened: {type: boolean, description: Something was taken out of the query before it left. Absent when false.}
             sources: {type: array, items: {$ref: "#/components/schemas/Source"}}
+            results: {type: array, items: {$ref: "#/components/schemas/Hit"}, description: Only in a research.}
             error:
               type: string
               description: "`limit`: the person's searches for today are used up. `empty`: nothing was left of the query. `unreachable`: no usable answer from the provider. In the first two cases nothing left."
               enum: [limit, empty, unreachable]
+        - type: object
+          description: |
+            A page that the user linked. `address` is exactly what left, or for
+            `private` what did not. With neither `read` nor `error` it was still being
+            read when the run ended.
+
+            A stranger wrote the title and the text. A client shows both as plain text,
+            and never loads or opens anything they name.
+
+            Later requests carry the text of the reply, not the page. The model can read
+            it again, as `links` may name an address of an earlier message.
+          required: [type, address]
+          properties:
+            type: {const: page}
+            address: {type: string, maxLength: 2048}
+            read: {$ref: "#/components/schemas/PageText"}
+            error: {$ref: "#/components/schemas/PageError"}
+            passages: {type: array, maxItems: 12, items: {type: object, required: [start, text], properties: {start: {type: integer}, text: {type: string}}}, description: "Pieces of `read.text`, and where each begins there in UTF-16 units, that the reply rests on, by the model's own word. Absent when it named none."}
+        - type: object
+          description: "A step of a deep research. The `search`, `page` and `steer` parts up to the next one belong to it. Without `notes` it was not finished; one that began again is there twice."
+          required: [type, index, title]
+          properties:
+            type: {const: step}
+            index: {type: integer}
+            title: {type: string}
+            notes: {type: string, description: "What the model noted for itself, 8 KiB at most as JSON, with marks such as `【3†L4-L6】` for source 3. A client shows it as text."}
+        - type: object
+          description: "How far a research came: `done` of `of` steps have notes. `reason` says why not all."
+          required: [type, done, of]
+          properties: {type: {const: outcome}, done: {type: integer}, of: {type: integer}, reason: {$ref: "#/components/schemas/Shortfall"}}
+        - type: object
+          description: What the user added while the research went on.
+          required: [type, text]
+          properties: {type: {const: steer}, text: {type: string}}
         - type: object
           description: |
             A step on the user's computer. In the state `input-available` it was still
@@ -1946,6 +2158,8 @@ components:
         - storageFull
         - quota
         - rateLimit
+        - researchLimit
+        - nothingFound
         - busy
         - wrongInstance
         - resync

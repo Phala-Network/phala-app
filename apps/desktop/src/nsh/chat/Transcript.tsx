@@ -200,6 +200,15 @@ export function Transcript(props: {
   let far = false;
   const away = computed(() => far = toEnd() > (!writing() || below() ? FOLLOW : far ? NEAR : FAR));
 
+  /** What can be done with a plan or a research here. */
+  const researchOf = (message: AssistantMessage) => {
+    const { research } = props.actions;
+    return {
+      chat: props.conversation, steer: research && ((said: { text?: string; finish?: boolean }) => research.steer(message, said)),
+      offer: research && (() => research.offer(message.id, message.model)),
+    };
+  };
+
   const moving = signal(false);
   let still: ReturnType<typeof setTimeout> | undefined;
   const noteMove = () => {
@@ -380,6 +389,7 @@ export function Transcript(props: {
                       temporary={Boolean(props.conversation.temporary)}
                       sample={props.sample}
                       saveFile={props.saveFile}
+                      research={researchOf(message() as AssistantMessage)}
                       aloud={props.aloud}
                       shown={props.shown}
                       unfolded={unfolded}

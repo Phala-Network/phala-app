@@ -217,8 +217,8 @@ export function createRecords(storage: ChatStorage, window: string) {
         await write();
         done = true;
       };
-      // One on its way is only ever removed, by whoever learns that it arrived.
-      if (!base || this.owns(id) || base.state === "sending") {
+      // Whoever learns that one on its way arrived removes it.
+      if (!base || this.owns(id) || (base.state === "sending" && !next)) {
         await write();
         return undefined;
       }

@@ -358,9 +358,10 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     if (draft && draft.chat !== chat) untracked(() => change(draft.id, (one) => ({ ...one, chat })));
   });
   const isGoing = (key: string) => messages().some((message) => message.place === key && leaving().has(message.id));
-  /** It does not go now. `waits`: it does as soon as it can. */
+  /** It does not go now. `waits`: it does as soon as it can. One that another window is sending is that one's. */
   const stay = (id: string, waits = false) => {
     if (!waits) disallow([{ id }]);
+    if (!find(id)?.mine) return;
     change(id, ({ mine: _, ...message }) => message.edits ? { ...message, offered: true, back: true } : { ...message, state: "waiting" });
   };
   /**

@@ -934,6 +934,28 @@ test("a message that another window sent while this one waited to send it is not
   expect([sender.sent, other.sent, second.waiting(), second.pending(), (await read()).items]).toEqual([["before (m)", "question (m)"], ["before (m)"], [], [], []]);
 });
 
+test("a message that another window sent while this one asked for it does not wait here again when the service fails", async () => {
+  const entry = (id: string) => ({ id, model: "m", text: id, attachments: [] });
+  const { opened, read } = await saved({ sending: [], queue: [entry("one"), entry("two")] }, "chat");
+  const [sender, other] = [await device(), await device()];
+  for (const { engine, end } of [sender, other]) { engine.send({ text: "before", id: "before" }, "m"); end(); }
+  const first = await sender.start(opened);
+  const fails: (() => void)[] = [];
+  const second = await other.start(opened, { ...memoryStorage(), record: () => new Promise((_, reject) => { fails.push(() => reject(new Error("No answer"))); }) });
+  second.sendQueued("two");
+  await settle();
+  first.sendQueued("two");
+  await settle();
+  await second.flush();
+  for (const fail of fails) fail();
+  await settle();
+  expect([sender.sent, second.waiting(), second.pending().map(({ text }) => text)]).toEqual([["before (m)", "two (m)"], ["one"], ["two"]]);
+  first.noteStored("two");
+  await settle();
+  await second.flush();
+  expect([other.sent, (await read()).items.map(({ text }) => text)]).toEqual([["before (m)"], ["one"]]);
+});
+
 test("what was written behind the first message of a chat that never came to be is found on the page of a new one", async () => {
   const app = await device();
   const disk = locked();

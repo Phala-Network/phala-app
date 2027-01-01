@@ -62,6 +62,8 @@ test("Protection governs the agents and the Local API, with all of them and the 
   await page.keyboard.press("Control+Shift+S");
   await expect(beside(page)).toBeHidden();
   await expect(main(page)).not.toBeChecked();
+  // Or the press below meets the row of the one that goes.
+  await expect(page.getByRole("navigation")).toHaveCount(0);
   await page.keyboard.press("Control+Shift+S");
   await place(page).click(NAME);
   await button(page, "View all usage").click();

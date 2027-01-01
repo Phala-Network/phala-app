@@ -786,7 +786,9 @@ prompt) or `--key-stdin`. To restore an account credential, run
 `phala-ai profiles login <id>`. For RedPill, `--funding subscription|balance` picks the
 billing method, and with Subscription `--balance-use` or `--no-balance-use` picks
 whether the key may bill the account balance beyond the plan (off by default; see
-[account login](account-login.md#device-code-and-cli)). Credentials use a hidden prompt
+[account login](account-login.md#device-code-and-cli)). Phala chooses both on its
+browser approval page, so the flags are refused for Phala; `phala-ai profiles show <id>`
+reports the key's current `funding` and `overflowToCredits` when Phala Cloud does. Credentials use a hidden prompt
 or explicit `--key-stdin`. Never pass a credential as an argument. Changing an
 endpoint URL requires a credential for that destination, not implicit forwarding
 of the old one. Exported profiles do not contain credentials.
@@ -798,10 +800,10 @@ or verify. A profile without a credential is refused while protection is on,
 and neither the active profile nor protection changes.
 
 `phala-ai profiles show ID` writes `Verified at` as a local time and adds, for a
-RedPill account the service can read, what the app shows beside the profile:
+RedPill or Phala account the service can read, what the app shows beside the profile:
 the account balance with any promo credits, and the weekly subscription usage
-or `Subscription inactive`. With `--json` they are `subscriptionInactive` and,
-when the account reports them, `balanceUsd`, `grantedUsd` (decimal strings as
+or `Subscription inactive`. With `--json` they are, when the account reports
+them, `subscriptionInactive`, `balanceUsd`, `grantedUsd` (decimal strings as
 the service reports them), `planName`, `usedPercent` and `resetsAt`; a field
 the account does not report is left out.
 

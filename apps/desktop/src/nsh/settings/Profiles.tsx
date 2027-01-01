@@ -1,4 +1,4 @@
-import { cleanup, computed, linkedSignal, resource, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, linkedSignal, resource, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 import { Avatar } from "nsh/base";
 import { api, applyState, capabilities, isWeb, notify, refresh, report, section, state } from "../session";
@@ -11,7 +11,7 @@ import {
 import { AuthoredError } from "../../shared/lib/error-message";
 import { countOf, formatMoney, serviceHost } from "../../shared/lib/format";
 import { activeProfile, profileIsAvailable } from "../../shared/lib/protection";
-import { followBalance, weeklyUsage } from "../pages/account-balance";
+import { confirmedBilling, followBalance, weeklyUsage } from "../pages/account-balance";
 import { openAllowed } from "../web-links";
 import { confirm, failure, List, Notice, operation, Row, Toggle } from "./controls";
 
@@ -241,27 +241,38 @@ function ProfileEditor(props: { profile: ConfidentialProfile | undefined; isNew:
   const overflow = signal<boolean | undefined>(undefined);
   const ops = operation();
   const account = accountLogin((error) => ops.error.set(failure("Could not cancel the sign-in.", error)));
+  /** A Phala sign-in still waiting after 30 seconds: it may be approved, with Phala Cloud not done yet. */
+  const slowLogin = signal(false);
+  effect(() => {
+    slowLogin.set(false);
+    if (!account.login() || account.details() || draft().provider !== "phala") return;
+    const timer = setTimeout(() => slowLogin.set(true), 30_000);
+    return () => clearTimeout(timer);
+  });
 
   const provider = () => SERVICE_PROVIDERS[draft().provider];
   const running = () => state().protection.action.operation === "stop";
   const frozen = () => state().status === "verifying";
   const working = () => ops.busy() || Boolean(account.login() && !account.details());
+  // The live profile: another window or the CLI can replace its credential while this is open.
   const savedCredentialApplies = () => {
-    const profile = original;
+    const profile = props.profile;
     if (!profile?.credentialSaved) return false;
     const unchanged = profile.provider === draft().provider && profile.remoteUrl.replace(/\/$/, "") === draft().remoteUrl.trim().replace(/\/$/, "");
     return unchanged && profile.auth.kind === (method() === "account" ? "oauth" : "apiKey");
   };
-  const savedAuth = () => original?.auth.kind === "oauth" ? original.auth : undefined;
+  const savedAuth = () => props.profile?.auth.kind === "oauth" ? props.profile.auth : undefined;
   const authorized = () => account.details()?.auth.kind === "oauth" ? account.details() : undefined;
   const hasCredential = () => Boolean(authorized() || savedCredentialApplies() || (method() === "apiKey" && apiKey().trim()));
   const redpillLogin = () => draft().provider === "redpill" && Boolean(authorized());
   /** The saved account's workspaces, to choose another one, which needs a new sign-in. */
-  const savedDetails = signal<AccountLoginDetails | undefined>(undefined);
-  const savedDetailsError = signal<string | undefined>(undefined);
-  if (original && savedAuth() && original.credentialSaved && initialProvider.workspaces) {
-    void api.getAccountDetails(original.id).then((next) => savedDetails.set(next), (error: unknown) => savedDetailsError.set(failure("Could not load account workspaces.", error)));
-  }
+  const detailsTarget = computed(() => {
+    const profile = props.profile;
+    return profile && savedAuth() && profile.credentialSaved && initialProvider.workspaces ? JSON.stringify([profile.id, profile.credentialRef]) : undefined;
+  });
+  const loadedDetails = resource(detailsTarget, async (target) => ({ target, details: await api.getAccountDetails(draft().id) }));
+  const savedDetails = () => loadedDetails()?.target === detailsTarget() ? loadedDetails()?.details : undefined;
+  const savedDetailsError = () => loadedDetails.error() ? failure("Could not load account workspaces.", loadedDetails.error()) : undefined;
   const savedWorkspaceId = () => savedAuth()?.scope?.workspaceId ?? undefined;
   const workspaces = () => account.details()?.workspaces ?? (savedCredentialApplies() ? savedDetails()?.workspaces : undefined) ?? [];
   const chosenWorkspace = () => workspaceId() ?? (authorized()
@@ -269,19 +280,22 @@ function ProfileEditor(props: { profile: ConfidentialProfile | undefined; isNew:
     : savedWorkspaceId());
   const needsWorkspace = () => Boolean(authorized() && provider().workspaces && workspaces().length && chosenWorkspace() === undefined);
 
-  const balanceTarget = computed((): AccountBalanceTarget | undefined => {
+  /** What to read a balance for, and the saved credential it belongs to. */
+  const balanceTarget = computed((): { account: AccountBalanceTarget; credentialRef?: string } | undefined => {
     const login = account.login();
-    if (authorized() && login) return { kind: "login", id: login.id };
-    if (savedAuth() && savedCredentialApplies() && original) return { kind: "profile", profileId: original.id };
+    if (authorized() && login) return { account: { kind: "login", id: login.id } };
+    const profile = props.profile;
+    if (profile && savedAuth() && savedCredentialApplies()) return { account: { kind: "profile", profileId: profile.id }, credentialRef: profile.credentialRef };
     return undefined;
   }, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   const balances = resource(balanceTarget, async (target) => ({
-    target, result: await api.getAccountBalance(target),
+    target, result: await api.getAccountBalance(target.account),
   }));
   const balance = () => {
     if (balances.error()) return null;
     return balances()?.target === balanceTarget() ? balances()?.result : undefined;
   };
+  const confirmed = confirmedBilling(balanceTarget, balance);
   const checkingBilling = () => redpillLogin() && (balance() === undefined || balances.loading());
   // Only active personal plans return weekly usage, including 0% at the start of a week.
   const eligible = () => redpillLogin() && balance()?.usedPercent != null;
@@ -292,7 +306,8 @@ function ProfileEditor(props: { profile: ConfidentialProfile | undefined; isNew:
     return saved?.accountId === current.accountId && saved.scope?.organizationId === current.scope.organizationId ? saved : undefined;
   };
   const chosenFunding = () => {
-    if (!redpillLogin()) return savedCredentialApplies() ? savedAuth()?.funding : undefined;
+    // What the account reports now wins over the billing method saved with the profile.
+    if (!redpillLogin()) return confirmed()?.funding ?? accountAuth()?.funding;
     return eligible() ? funding() ?? previousBilling()?.funding ?? "subscription" : "credits";
   };
   const balanceUnavailable = () => {
@@ -467,6 +482,7 @@ function ProfileEditor(props: { profile: ConfidentialProfile | undefined; isNew:
         <If when={account.login() && !account.details() ? account.login() : undefined} else={<AccountSummary />}>
           {(login) => <View class="gap-3 rounded-(--radius-group) bg-muted p-4" role="status">
             <Text class="text-sm text-foreground">Continue in your browser</Text>
+            <If when={slowLogin()}><Muted text="Already approved? Phala Cloud can take a few minutes to finish. Keep waiting, or cancel and sign in again." /></If>
             <If when={login().userCode}>{(code) => <Text class="select-text font-mono text-sm text-muted-foreground">{code()}</Text>}</If>
             <View class="flex-row flex-wrap gap-2">
               <If when={isWeb && login().url.startsWith("https://")}>
@@ -499,8 +515,19 @@ function ProfileEditor(props: { profile: ConfidentialProfile | undefined; isNew:
     };
     const usage = () => {
       const current = balance();
-      return current ? weeklyUsage(current) : undefined;
+      return current ? weeklyUsage(current, draft().provider) : undefined;
     };
+    // Phala Cloud's approval page chose the key's billing; it cannot change here.
+    const phalaFunding = () => draft().provider === "phala" ? chosenFunding() : undefined;
+    const fixedBilling = () => {
+      if (chosenFunding() !== "subscription") return "Balance";
+      const balanceUse = confirmed()?.overflowToCredits ?? accountAuth()?.overflowToCredits;
+      if (balanceUse) return "Subscription · Balance use on";
+      return phalaFunding() && balanceUse === false ? "Subscription · Balance use off" : "Subscription";
+    };
+    const billingDescription = () => phalaFunding()
+      ? [chosenFunding() === "subscription" ? usage() : undefined, "Chosen in Phala Cloud. Sign in again to change it."].filter(Boolean).join("\n")
+      : usage();
     return <If when={accountName()} else={
       <Button label={`Sign In to ${provider().label}`} mark={providerMark(draft().provider)} variant="primary" disabled={working() || frozen() || !draft().name.trim()} onPress={() => void signIn()} />
     }>
@@ -542,10 +569,10 @@ function ProfileEditor(props: { profile: ConfidentialProfile | undefined; isNew:
         </If>
         <If when={balance() === undefined} else={
           <List>
-            <If when={eligible() || chosenFunding() === "subscription"}>
-              <Row title="Billing method" description={usage()}>
+            <If when={eligible() || chosenFunding() === "subscription" || phalaFunding()}>
+              <Row title="Billing method" description={billingDescription()}>
                 <If when={eligible()} else={
-                  <Text class="text-sm text-foreground">{savedAuth()?.overflowToCredits ? "Subscription · Balance use on" : "Subscription"}</Text>
+                  <Text class="text-sm text-foreground">{fixedBilling()}</Text>
                 }>
                   <Segmented label="Billing method" value={chosenFunding()} options={[{ value: "subscription", label: "Subscription" }, { value: "credits", label: "Balance" }]} disabled={working() || frozen()} onChange={(next) => { ops.clear(); funding.set(next); }} />
                 </If>

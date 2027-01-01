@@ -12,20 +12,34 @@ pub(super) fn client() -> Result<Client, Error> {
 pub(super) async fn request_json(
     request: reqwest::RequestBuilder,
 ) -> Result<(StatusCode, Value), Error> {
+    let (status, bytes) = request_bytes(request).await?;
+    match bytes {
+        Ok(bytes) => Ok((status, parse_json(status, &bytes)?)),
+        Err(error) if status.is_success() => Err(error),
+        Err(_) => Err(rejected(status)),
+    }
+}
+
+/// The status, which stands even when the body cannot be read.
+pub(super) async fn request_bytes(
+    request: reqwest::RequestBuilder,
+) -> Result<(StatusCode, Result<Vec<u8>, Error>), Error> {
     let result = request
         .send()
         .await
         .map_err(|_| "Account service could not be reached")?;
     let status = result.status();
-    let bytes = body(result).await?;
-    let data = serde_json::from_slice(&bytes).map_err(|_| {
+    Ok((status, body(result).await))
+}
+
+pub(super) fn parse_json(status: StatusCode, bytes: &[u8]) -> Result<Value, Error> {
+    serde_json::from_slice(bytes).map_err(|_| {
         if status.is_success() {
             "Invalid account response".into()
         } else {
             rejected(status)
         }
-    })?;
-    Ok((status, data))
+    })
 }
 
 /// Bound untrusted account responses and never include bodies, tokens or URLs in errors.

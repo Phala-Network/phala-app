@@ -44,6 +44,10 @@ const ACCOUNT_URL: &str = "https://service.redpill.ai/api/oauth/account";
 const PHALA_API: &str = "https://cloud-api.phala.com";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(900);
 
+fn expired() -> Error {
+    Error::account("Account: The sign-in expired before it finished. Sign in again.")
+}
+
 #[derive(Clone)]
 pub(crate) struct Credential {
     pub key: String,
@@ -220,7 +224,7 @@ impl PendingLogin {
             return Err("Account sign-in is no longer active.".into());
         }
         if self.deadline <= Instant::now() {
-            return Err("Account authorization expired; sign in again.".into());
+            return Err(expired());
         }
         Ok(())
     }
@@ -268,6 +272,12 @@ impl PendingLogin {
             return Err("Sign in to the selected provider again.".into());
         }
         let authorization = self.resolve().await?.ok_or("Finish signing in first.")?;
+        if candidate.provider == ServiceProvider::Phala && funding.is_some() {
+            return Err(
+                "Choose the Phala billing method on the Phala Cloud approval page when signing in."
+                    .into(),
+            );
+        }
         if candidate.provider != ServiceProvider::Redpill && funding.is_some() {
             return Err("Billing method selection is only available for RedPill".into());
         }
@@ -345,7 +355,7 @@ pub(crate) async fn begin(mut profile: ConfidentialProfileInput) -> Result<Pendi
     let id = Uuid::new_v4().to_string();
     let (url, user_code, worker) = match profile.provider {
         ServiceProvider::Phala => {
-            let data = response(
+            let (status, data) = request_json(
                 client
                     .post(desktop_core::endpoint(
                         PHALA_API,
@@ -354,6 +364,9 @@ pub(crate) async fn begin(mut profile: ConfidentialProfileInput) -> Result<Pendi
                     .json(&json!({"client_id":"private-ai-proxy", "scope":"redpill:api-key"})),
             )
             .await?;
+            if !status.is_success() {
+                return Err(phala_error(status, &data));
+            }
             let device = string(&data, "device_code")?;
             let code = string(&data, "user_code")?;
             let url = data
@@ -365,13 +378,9 @@ pub(crate) async fn begin(mut profile: ConfidentialProfileInput) -> Result<Pendi
             let expires = seconds(&data, "expires_in", 900)?;
             let interval = seconds(&data, "interval", 30)?;
             let worker = tokio::spawn(async move {
-                timeout(
-                    Duration::from_secs(expires),
-                    phala(client, device, interval),
-                )
-                .await
-                .map_err(|_| "Authorization expired; sign in again.".to_string())?
-                .map(Authorization::Inference)
+                phala(client, device, interval, expires, PHALA_API)
+                    .await
+                    .map(Authorization::Inference)
             });
             (url, Some(code), worker)
         }
@@ -405,7 +414,7 @@ pub(crate) async fn begin(mut profile: ConfidentialProfileInput) -> Result<Pendi
                     redpill(&client, &oauth, &device, userinfo.as_str(), ACCOUNT_URL).await
                 })
                 .await
-                .map_err(|_| "Authorization expired; sign in again.".to_string())?
+                .map_err(|_| expired())?
             });
             (url, Some(code), worker)
         }
@@ -421,4 +430,4 @@ pub(crate) async fn begin(mut profile: ConfidentialProfileInput) -> Result<Pendi
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

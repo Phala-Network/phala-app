@@ -5,7 +5,7 @@ import { Button, providerMark, CardHeader, Divider, Empty, Icon, IconButton, ico
 import { clientKeyView } from "./client-key";
 import { maskClientKey } from "../shared/lib/format";
 import { useCopy } from "./pages/use-copy";
-import { followBalance, weeklyUsage } from "./pages/account-balance";
+import { confirmedBilling, followBalance, weeklyUsage } from "./pages/account-balance";
 import { agentsView } from "./pages/agents";
 import { AccessNotice, AgentRow } from "./pages/agent-row";
 import { LocalApiExamples } from "./pages/local-api-examples";
@@ -211,7 +211,9 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
   }));
   const balance = () => balances()?.key === identity() ? balances()?.value : undefined;
   followBalance(() => props.enabled, balances);
-  const funding = () => props.profile.auth.kind === "oauth" ? props.profile.auth.funding : undefined;
+  // What the account reports now wins over the billing method saved with the profile.
+  const confirmed = confirmedBilling(identity, balance);
+  const funding = () => confirmed()?.funding ?? (props.profile.auth.kind === "oauth" ? props.profile.auth.funding : undefined);
   const scopeSlug = (value: AccountBalance) => props.profile.provider === "phala" ? value.scope.workspaceSlug : value.scope.organizationSlug;
   const openBilling = async (value: AccountBalance) => {
     const slug = scopeSlug(value);
@@ -234,8 +236,8 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
             </If>
           </View>
         }>
-          <If when={value().subscriptionInactive || value().usedPercent != null}>
-            <Text class="min-w-32 flex-1 text-xs text-muted-foreground">{weeklyUsage(value()) ?? ""}</Text>
+          <If when={props.profile.provider === "phala" || value().subscriptionInactive || value().usedPercent != null ? weeklyUsage(value(), props.profile.provider) : undefined}>
+            {(usage) => <Text class="min-w-32 flex-1 text-xs text-muted-foreground">{usage()}</Text>}
           </If>
         </If>
       )}

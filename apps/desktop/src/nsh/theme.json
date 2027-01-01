@@ -68,18 +68,20 @@
       "text-xl--line-height": "28px",
       "text-2xl": "24px",
       "text-2xl--line-height": "32px",
-      "radius-field": "12px"
+      "radius-field": "12px",
+      "width-sidebar": "264px",
+      "width-column": "752px"
     },
     "light": {
       "brand": "#1b1b1b",
       "brand-hover": "#363636",
       "primary": "var(--success)",
       "primary-foreground": "#ffffff",
-      "muted-foreground": "#676767",
+      "muted-foreground": "#616161",
       "success": "#3f6a0c",
       "warning": "#855200",
       "destructive": "#b3261e",
-      "ring": "#659c14",
+      "ring": "#578711",
       "primary-active": "#000000",
       "accent-active": "#dcdcdc",
       "signal": "#659c14",
@@ -110,7 +112,8 @@
       "sidebar-accent": "#0000000f",
       "brand-foreground": "#ffffff",
       "dialog": "#ffffff",
-      "code": "#f7f7f7"
+      "code": "#f7f7f7",
+      "syntax-comment": "#656d76"
     },
     "dark": {
       "brand": "#ececec",
@@ -147,12 +150,13 @@
       "border": "#2d2d2d",
       "input": "#7d7d7d",
       "thumb": "#f2f5ee",
-      "thumb-on": "#191e1b",
+      "thumb-on": "var(--brand-foreground)",
       "sidebar": "#141414",
       "sidebar-accent": "#ffffff17",
       "brand-foreground": "#161616",
       "dialog": "#1b1b1b",
-      "code": "#141414"
+      "code": "#141414",
+      "syntax-comment": "#8f8c84"
     }
   }
 }

@@ -1938,6 +1938,38 @@ test("on a phone the message box of a new chat is at the foot, where the first m
   await expect.poll(top).toBeLessThan(844 * 0.6);
 });
 
+for (const colorScheme of ["light", "dark"]) {
+  test(`the line of the message box stands out from both sides in ${colorScheme}, more while somebody writes`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await open(page);
+    const field = page.getByRole("textbox", { name: "Message", exact: true });
+    /** The line as it is seen, over the ground of the box, against that and against the page. */
+    const contrasts = () => field.evaluate((node) => {
+      const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      const seen = (...layers) => { canvas.clearRect(0, 0, 1, 1); for (const layer of layers) { canvas.fillStyle = layer; canvas.fillRect(0, 0, 1, 1); } return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+      const light = (color) => color.map((value) => value / 255).map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4).reduce((sum, value, at) => sum + value * [0.2126, 0.7152, 0.0722][at], 0);
+      const grounds = [];
+      let border;
+      for (let at = node; at; at = at.parentElement) {
+        const color = getComputedStyle(at).backgroundColor;
+        if (color === "rgba(0, 0, 0, 0)") continue;
+        grounds.push(color);
+        // NSH draws a line as an element of its own.
+        border ??= getComputedStyle(at.querySelector(":scope > .nsh-border")).borderTopColor;
+      }
+      const line = light(seen(grounds[0], border));
+      return [grounds[0], grounds[1]].map((ground) => light(seen(ground))).map((ground) => (Math.max(line, ground) + 0.05) / (Math.min(line, ground) + 0.05));
+    });
+    await field.blur();
+    // It changes softly.
+    await page.waitForTimeout(400);
+    expect(Math.min(...await contrasts())).toBeGreaterThanOrEqual(3);
+    const quiet = Math.min(...await contrasts());
+    await field.focus();
+    await expect.poll(async () => Math.min(...await contrasts())).toBeGreaterThan(quiet * 1.3);
+  });
+}
+
 test("from the empty message field, a key edits the last message and another regenerates the reply", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 640 });
   await open(page);

@@ -90,7 +90,7 @@ function ModelRow(props: { model: ModelSummary; columns: ModelColumn[]; hidden: 
             <TableCell class={figureClass(column())}>
               <View class="items-end @max-[420px]/models:flex-row @max-[420px]/models:items-center @max-[420px]/models:gap-1">
                 <Text class="hidden text-xs text-muted-foreground @max-[420px]/models:flex">{t(column().label)}</Text>
-                <Text class={column().value(props.model) ? "text-right text-sm text-foreground" : "text-right text-sm text-muted-foreground/60"} style={{ fontVariant: ["tabular-nums"] }}>
+                <Text class={column().value(props.model) ? "text-right text-sm text-foreground" : "text-right text-sm text-muted-foreground"} style={{ fontVariant: ["tabular-nums"] }}>
                   {column().value(props.model) ?? "—"}
                 </Text>
               </View>

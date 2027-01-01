@@ -6,8 +6,8 @@ import { Label } from "./Display";
 export const CONTROL = "h-(--height-input) pointer-coarse:h-(--touch)";
 export const CONTROL_TEXT = "text-sm pointer-coarse:text-[16px]";
 
-/** The surface of a message: a colour of its own, so the line is quiet, and stronger where one writes. A single field keeps the stronger line, as it also stands on cards and dialogs. */
-export const WRITING = "border border-control-border bg-field focus-within:border-input/70 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_6px_20px_rgba(0,0,0,0.05)] transition-colors duration-150";
+/** The surface of a message. Its line is that of every field, and darker where one writes. */
+export const WRITING = "border border-input bg-field focus-within:border-muted-foreground shadow-[0_1px_2px_rgba(0,0,0,0.04),0_6px_20px_rgba(0,0,0,0.05)] transition-colors duration-150";
 
 interface FieldProps {
   label: string;

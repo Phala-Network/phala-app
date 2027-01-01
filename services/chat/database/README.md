@@ -36,7 +36,7 @@ One port, 5432. The platform's gateway passes TLS on unopened (`<app>-5432s.<dom
 | --- | --- | --- |
 | The service | Password. It takes only the machine that our certificate names | Read and write chats |
 | A standby | Password and certificate | Copy everything |
-| The operator | Password and certificate | See how the machines are, promote a standby, tell a standby whom to follow |
+| The operator | Password and certificate | See how the machines are, promote a standby, tell a standby whom to follow, change passwords. With a new one for the service they could read and write what it does |
 
 No machine has a shell. What a machine does is changed by an update from the platform (`DO=…`), or by `operate.sh`.
 
@@ -64,7 +64,7 @@ After a restore the service, the fourth machine and the other two get the new va
 
 The old machine is never started again. If it is, it answers no save, as no standby follows it, and the service refuses it.
 
-**A standby is dead**: step 3. **Certificates** hold for 5 years, and the alarm rings 30 days before. **Passwords**: `alter role` is for the superuser, whom nobody reaches from outside. So new ones come with a restore, or with a new image that sets them.
+**A standby is dead**: step 3. **Certificates** hold for 5 years, and the alarm rings 30 days before. **Passwords**: `operate.sh password a chat`, and then the service gets the new one. After a new one for `replicator`, each standby is made anew with `copy`, one after the other.
 
 ## Alarms
 

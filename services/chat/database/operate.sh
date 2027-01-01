@@ -6,6 +6,8 @@
 #   operate.sh switch <name>      the main machine <name> is dead: a standby takes its place
 #   operate.sh switch <name> without <other>   the same, if that standby is lost as well. What it
 #                                 alone had of the last seconds is lost with it
+#   operate.sh password <name> <role>   gives `chat`, `replicator` or `operator` the password in
+#                                 NEW_PASSWORD, on the main machine <name>
 #
 # In the directory where it is called:
 #   machines.json   {"a": {"cvm": "<its id>", "address": "<app id>.<gateway's domain>"}, …}
@@ -37,6 +39,10 @@ status)
     done
     ;;
 settings) settings "$2" ;;
+password)
+    [[ $3 =~ ^(chat|replicator|operator)$ ]] || fail "there is no role $3"
+    sql "$2" --set role="$3" --set password="${NEW_PASSWORD:?}" <<<"set password_encryption = 'scram-sha-256'; alter role :\"role\" password :'password';"
+    ;;
 switch)
     old=$2 lost=
     [ "${3:-}" != without ] || lost=${4:?}
@@ -72,5 +78,5 @@ switch)
     settings "$best" >database.json
     echo "database.json has the settings of the service. Nothing is saved until it runs with them, and a standby follows."
     ;;
-*) sed -n '2,15s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+*) sed -n '2,18s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

@@ -74,8 +74,9 @@ first)
     sql -d postgres <<'END'
 create role chat login connection limit 80;
 create role replicator login replication;
--- For operate.sh: to look, and to change which machine leads.
-create role operator login in role pg_monitor;
+-- For operate.sh: to look, to change which machine is the main one, and to change passwords.
+create role operator login createrole in role pg_monitor;
+grant chat, replicator to operator with admin true, inherit false, set false;
 grant execute on function pg_promote, pg_reload_conf to operator;
 grant alter system on parameter primary_conninfo to operator;
 create database chat owner chat;

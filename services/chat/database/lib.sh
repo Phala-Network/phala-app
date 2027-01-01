@@ -32,7 +32,7 @@ recover() {
     esac
     base=$(store "$from" backup-list --detail --json | jq -er --argjson by "$by" 'map(.finish = (.finish_time | sub("[.][0-9]+"; "") | fromdateiso8601) | select(.finish < $by))
         | if length == 0 then error("no base backup had ended by then") else max_by(.finish).backup_name end')
-    STORE_TIME=7200 store "$from" backup-fetch "$to" "$base"
+    STORE_TIME=${STORE_TIME:-7200} store "$from" backup-fetch "$to" "$base"
     chmod 700 "$to"
     touch "$to/recovery.signal"
     printf 'local all all trust\n' >/tmp/local.hba

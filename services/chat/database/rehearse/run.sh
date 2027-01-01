@@ -72,8 +72,9 @@ esac
 END
     chmod +x "$work/bin/phala"
 }
+# Postgres keeps 4 GB of changes for a standby that was away.
 disk() {
-    docker volume create --label stage --opt type=tmpfs --opt device=tmpfs --opt o=size=${2:-4g},uid=999,gid=999,mode=700 "stage-disk-$1" >/dev/null
+    docker volume create --label stage --opt type=tmpfs --opt device=tmpfs --opt o=size=6g,uid=999,gid=999,mode=700 "stage-disk-$1" >/dev/null
     docker volume create --label stage --opt type=tmpfs --opt device=tmpfs --opt o=size=1m,uid=999,gid=999,mode=700 "stage-socket-$1" >/dev/null
     run -d --init --name "stage-$1" --network "stage-$1" --network-alias "machine-$1" -v "stage-disk-$1:/data" -v "stage-socket-$1:/run/postgresql" --entrypoint sleep "$IMAGE" infinity
 }
@@ -163,10 +164,11 @@ begin() {
 replace() {
     local m=$1; lose_disk "$m"; disk "$m"
     jq --arg m "$m" --arg a "$m$RANDOM.new.test" '.[$m].address = $a' "$work/machines.json" >"$work/new.json"; mv "$work/new.json" "$work/machines.json"
-    rm "$work/keys/$m".*; certificate "$m" "$(address "$m")"; door
+    rm "$work/keys/$m".*; certificate "$m" "$(address "$m")"; door; until_ok 60 "the door" operate settings "$(main)"
     made "$m" copy -e PRIMARY="$(address "$(main)")"
 }
-switch() { # [without <other>]
+# switch [without <other>]
+switch() {
     local began=$SECONDS
     operate switch "$(main)" "$@" | sed 's/^/     /'
     main=$(jq -r '.address' "$work/database.json"); main=$(jq -r --arg host "${main%-5432s*}" 'to_entries[] | select(.value.address | startswith($host + ".")).key' "$work/machines.json"); echo "$main" >"$work/main"
@@ -204,6 +206,14 @@ network_is_cut() {
     saves_nothing 15 "the main machine is cut off"
     switch; plug_in "$old"; point_service "$work/database.json"; saves_again 60; replace "$old"; settled; count; ok "$(main) has taken over"
 }
+two_are_lost() {
+    step "The main machine and a standby are gone for good"
+    local old other last; old=$(main); read -r other last <<<"$(others | tr '\n' ' ')"; service; saves_again 30; count
+    die "$old"; die "$other"
+    if operate switch "$old" >/dev/null 2>"$work/why"; then fail "it switches without having asked $other"; fi
+    grep -q "$other does not answer" "$work/why"; [ "$(sql "$last" -c 'select pg_is_in_recovery()')" = t ]; ok "nothing is switched while a standby may have more than the other one"
+    switch without "$other"; point_service "$work/database.json"; replace "$other"; replace "$old"; settled; service; saves_again 60; count; ok "$(main) goes on, and has two new standbys"
+}
 disk_is_full() {
     step "The disk of the main machine is full"
     service; : >"$work/alarms/$(main)"; docker exec "stage-$(main)" sh -c 'head -c $(($(df --output=avail -B1 /data | tail -1) * 9 / 10)) /dev/zero >/data/filler'
@@ -221,6 +231,9 @@ archive_is_away() {
 update() {
     step "All three machines are updated, the main one last and in its place"
     service; for m in $(others) "$(main)"; do machine "$m" run; settled; done; saves_again 30; count
+    local login=(docker run --rm --network stage-wan -v "$work/keys:/k:ro" --user "$(id -u):$(id -g)" "$IMAGE" psql "host=$(address "$(main)" | sed 's/[.]/-5432s./') port=443 user=chat dbname=chat password=chat-test sslmode=verify-full sslnegotiation=direct sslrootcert=/k/ca.crt" -Atc 'select 1')
+    "${login[@]}" >/dev/null; NEW_PASSWORD=another operate password "$(main)" chat; if "${login[@]}" >/dev/null 2>&1; then fail "the old password is still good"; fi
+    NEW_PASSWORD=chat-test operate password "$(main)" chat; "${login[@]}" >/dev/null; ok "the service's password is changed without a shell on the machine"
 }
 restore() {
     step "Somebody deletes chats by mistake: back to the moment before"
@@ -253,6 +266,6 @@ archive_is_checked() {
 }
 
 [ "${CONTINUE:-}" = yes ] || begin
-[ $# -gt 0 ] || set -- main_dies standbys_die network_is_cut disk_is_full archive_is_away update archive_is_checked restore
+[ $# -gt 0 ] || set -- main_dies standbys_die network_is_cut two_are_lost disk_is_full archive_is_away update archive_is_checked restore
 for one in "$@"; do "$one"; done
 step "Done"

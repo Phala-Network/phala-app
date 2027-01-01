@@ -13,6 +13,7 @@ import type { Found } from "./find";
 import { asDocument, readMarkdown } from "./markdown-document";
 import { type CodeFolds, FoundText, Markdown } from "./Markdown";
 import { MessageInput } from "./MessageInput";
+import { MessageTime, messageTime } from "./MessageTime";
 import { itemInPlaceOf, type PreviewItem } from "./preview/find";
 import { FileCards } from "./preview/FileCards";
 import { PreviewCard, PreviewCards } from "./preview/Preview";
@@ -128,8 +129,8 @@ function More(props: { message: Message; actions: MessageActions; /** Begins to 
       ...message.role === "assistant" && text && branch ? [{ label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", disabled, onSelect: () => branch(message) }] : [],
     ];
     return [
-      ...further.length ? [{ actions: further }] : [],
-      { actions: [{ label: t("message.delete"), icon: icons.trash, symbol: "trash", destructive: true, disabled, onSelect: () => remove(message) }] },
+      ...further.length ? [{ title: messageTime(message), actions: further }] : [],
+      { title: further.length ? undefined : messageTime(message), actions: [{ label: t("message.delete"), icon: icons.trash, symbol: "trash", destructive: true, disabled, onSelect: () => remove(message) }] },
     ];
   };
   return <ActionsButton label={t("message.more")} icon={icons.ellipsis} sections={sections()} />;
@@ -220,6 +221,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
         </View>
       </If>
       <View class={`-mr-2 flex-row items-center ${REVEALED}`}>
+        <MessageTime message={props.message} />
         <Versions message={props.message} version={props.version} actions={props.actions} />
         <If when={text()}>
           <Action label={copied() === props.message.id ? t("common.copied") : t("message.copy")} icon={copied() === props.message.id ? icons.check : icons.copy}
@@ -437,6 +439,7 @@ export function Reply(props: {
               </View>
             )}
           </If>
+          <If when={!streaming()}><MessageTime message={props.message} /></If>
         </View></Unfold>
       </If>
     </View>

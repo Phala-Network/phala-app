@@ -24,6 +24,8 @@ export interface AskingOptions {
   originalOf?: (attachment: string) => Bytes | undefined;
   /** How long the user wants this model to think in this chat, empty for as usual. Without it, or without an answer, that cannot be chosen. */
   thinking?: (model: string, conversation: Conversation) => string | undefined;
+  /** For a run that nobody waits for, so that it ends though this device is gone. Nothing where the service keeps to none. */
+  limit?: () => Turn["limit"];
   /** What a model is called, while the catalog has it. */
   nameOf?: (model: string) => string | undefined;
   chats: Chats;
@@ -119,7 +121,7 @@ export function createAsking(options: AskingOptions) {
     const text = ownWords(textOf(question));
     if (!text) return;
     const { memories: asked = [] } = state().settings;
-    const turn: Turn = { id: uuidv7(now()), model: reply.model, instructions: askMemory(asked), messages: [{ ...question, parts: [{ type: "text", text }] }] };
+    const turn: Turn = { id: uuidv7(now()), model: reply.model, instructions: askMemory(asked), messages: [{ ...question, parts: [{ type: "text", text }] }], limit: options.limit?.() };
     let answer = "";
     try {
       await answered(transport.start(turn, lifetime.signal));
@@ -128,6 +130,8 @@ export function createAsking(options: AskingOptions) {
         const { event } = item;
         if (event.type === "snapshot") answer = textOf(event);
         else if (event.type === "text") answer += event.text;
+        // The last fact may be half of one.
+        else if (event.type === "finish" && event.truncated) return;
         else if (event.type === "end" && event.state !== "done") return;
       }
     } catch {

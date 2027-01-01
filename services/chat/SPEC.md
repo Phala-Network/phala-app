@@ -11,6 +11,7 @@ Clients seal requests to an attested instance. It calls the verified gateway wit
 - Only who started a run can follow or cancel it in memory: the same issuer, user id and access secret, as that request proved them (§7).
 - `GET …/events?after=<cursor>` follows from an in-memory log. Disconnecting changes nothing. Deleting the chat wipes the log on every instance and ends its followers.
 - `POST …/cancel` keeps the partial text; tokens already produced are billed. An unknown id is recorded as stopped, so a late start never runs.
+- A run on the side, for what to remember or to ask next, may bring a limit of its own. The service keeps to it, so nothing goes on and costs because a device went away. A client of somebody's own could use the separate count (below) for ordinary short messages. That is accepted: each is within those bounds, and who sends them pays for them.
 - A run names the reply revision it builds on. Continuing a reply appends to it. While a run is active, only the service writes that reply.
 - The partial reply is saved every 5 s, sealed with the chat key.
 
@@ -50,7 +51,7 @@ Four rules stand behind the table:
 1. Nobody waits for a lock that somebody else holds (§4), and whoever waits for a lock keeps no connection from others. The one exception is Postgres's own: transactions that tell the instances of a change commit one after another.
 2. Every byte is counted from its arrival until it is released: up to 64 KiB of a request or an answer as part of its connection, more in a budget. Not counted are the copies made while an answer is written out, at most one for each connection to the database, and one for each thread while an answer is filled up (§2).
 3. What is not expected is refused.
-4. A limit counts for what the request itself proves, never for what the database says of it. Only the 20 starts a minute and the searches of a day are counted in the database, which can refuse service anyway (§7).
+4. A limit counts for what the request itself proves, never for what the database says of it. Only the starts of a minute and the searches of a day are counted in the database, which can refuse service anyway (§7).
 
 | Resource | Limit | For | At the limit | Test |
 | --- | --- | --- | --- | --- |
@@ -75,6 +76,8 @@ Four rules stand behind the table:
 | **Runs** | 4 | Vault | `busy` | `a_vault_has_so_many_runs` |
 | Runs in a chat | 1 of each kind | Chat | `busy` | `only_the_service_writes_a_reply_in_progress` |
 | Starts, and stops of unknown runs | 20 a minute, on all instances | Vault | `rateLimit` | `a_vault_has_so_many_runs` |
+| **Runs with a limit of their own** | 4 at once, 20 starts a minute on all instances. They take no place from the others. One that yields, for what to ask next, ends when another needs its place, and has 10 of the starts | Vault | `busy`, `rateLimit` | `a_run_keeps_to_its_own_limit_and_takes_no_place_from_messages`, `what_is_only_offered_gives_way` |
+| What one may ask for | 60 s and 16 KiB of what the model writes, its reasoning included; nothing stored, no title, no tool | Run | `invalidRequest`. At its limit it ends: as failed, `timeout`, or cut off | The same, `only_a_small_run_on_the_side_has_a_limit` |
 | **Web searches** | 50 a day in UTC, a measured setting, on all instances | Person | The model answers without | `a_search_that_is_not_made_ends_no_run` |
 | | 3, each with 10 s, 256 KiB and 5 pages of 3000 characters; 2 MiB of the run's memory | Run | The same | `a_model_searches_three_times_and_answers`; none for the time |
 | **A computer** (§5) | 1, which one run has at a time | Vault | The model learns that it is busy | `one_run_has_the_computer_and_the_next_finds_it` |
@@ -214,12 +217,12 @@ records  (vault_id, chat_id, id, compaction, revision, seq, ciphertext, updated_
 blobs    (vault_id, chat_id, id, ciphertext, erased, created_at)
 shares   (id, vault_id, chat_id, sealed_link, ciphertext, created_at, expires_at, ended_at, removed_at)
 share_ids(id)
-runs     (vault_id, id, kind, chat_id, record_id, instance, state, error, lease_until, created_at, ended_at)
+runs     (vault_id, id, kind, chat_id, record_id, instance, state, error, lease_until, created_at, ended_at, limited)
 draining (instance, unfinished, seen_at)
 computers(address, vault_id, run_id)
 ```
 
-Titles, models, receipts and settings are ciphertext. openapi.yaml defines the content of each record (`StoredRecord`); [fixtures](fixtures/README.md) hold examples that client and service both replay. Temporary runs store only the run row, without chat or record. `draining` names the instances that an operator wants to empty, and how many runs each still has. `computers` has the machines for agents (§5): a row without a vault is a blank one. It shows which vault has which machine.
+Titles, models, receipts and settings are ciphertext. openapi.yaml defines the content of each record (`StoredRecord`); [fixtures](fixtures/README.md) hold examples that client and service both replay. Temporary runs store only the run row, without chat or record; `limited` tells those with a limit of their own, which a device starts by itself. `draining` names the instances that an operator wants to empty, and how many runs each still has. `computers` has the machines for agents (§5): a row without a vault is a blank one. It shows which vault has which machine.
 
 - **Sync:** writes take the next `vaults.seq` under a row lock; clients read changes after a cursor. Each answer is one consistent state of the database, and its cursor belongs to that state.
 - **No vault waits for another.** A transaction locks one vault, or one person to make a vault or count a search, and whoever waits for either holds no connection meanwhile. A statement that changes rows of several vaults is short and passes over what is locked: renewing leases, ending the runs of an earlier process, removing old runs and people. The rest of the upkeep takes one vault at a time, and leaves a busy one for the next hour.

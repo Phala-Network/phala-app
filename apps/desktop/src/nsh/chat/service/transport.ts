@@ -65,7 +65,7 @@ export function serviceTransport({ service, inVault, chats, platform }: {
       const start = () => askRun(turn.id, {
         method: "PUT", signal,
         body: {
-          kind: turn.compaction ? "compaction" : undefined, model: turn.model, messages: contextOf(turn), title: turn.title, search: turn.search, store,
+          kind: turn.compaction ? "compaction" : undefined, model: turn.model, messages: contextOf(turn), title: turn.title, search: turn.search, limit: turn.limit, store,
           computer: computer ? { chat_id: turn.computer, key: toBase64(computer) } : undefined,
           reasoning: thinking && reasoningOf(thinking),
           parts: turn.resume && !store ? turn.messages.at(-1)!.parts : undefined,

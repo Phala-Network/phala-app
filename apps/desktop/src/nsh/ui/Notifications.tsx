@@ -6,13 +6,19 @@ import { Icon } from "./Icon";
 import { icons } from "./icons";
 import { labels } from "./labels";
 
-const marks = { success: icons.check, danger: icons.triangleAlert, neutral: icons.info };
+const marks = { success: icons.check, danger: icons.triangleAlert, neutral: icons.info, passing: icons.info };
 type NoticeTone = keyof typeof marks;
+const colorOf = (tone: NoticeTone) => tone === "passing" ? "neutral" : tone;
 interface NoticeAction {
   label: string;
   onPress: () => void;
 }
 const notice = signal<{ message: string; tone: NoticeTone; action?: NoticeAction } | undefined>(undefined);
+/**
+ * How long those last that go by themselves; with a button 10 seconds, as an action takes time to reach.
+ * The others stay until they are dismissed: what is still going on, what did not go well, and what was not kept or checked.
+ */
+const LASTS: Partial<Record<NoticeTone, number>> = { success: 4000, passing: 6000 };
 /** The window around what is drawn. Most apps have only the main one. */
 export const NoticeWindow = context("main");
 /** The window the user works in, or did last: a question of the system has the focus for itself. */
@@ -53,9 +59,9 @@ export function Notifications(props: { inSheet?: boolean; /** Over the foot of w
   const current = () => windowInUse() === place && sheets().findLast((open) => open.place === place) === sheet ? notice() : undefined;
   effect(() => {
     const shown = current();
-    if (shown?.tone !== "success" || expanded() || focused()) return;
-    // An action takes time to reach.
-    const timer = setTimeout(dismiss, shown.action ? 10_000 : 4000);
+    const lasts = shown && LASTS[shown.tone];
+    if (!lasts || expanded() || focused()) return;
+    const timer = setTimeout(dismiss, shown.action ? 10_000 : lasts);
     return () => clearTimeout(timer);
   });
   /** On a phone, and over a page, the text would be a narrow column beside the button. A short one to undo something stays beside it. */
@@ -69,7 +75,7 @@ export function Notifications(props: { inSheet?: boolean; /** Over the foot of w
             accessible={platform.os === "ios" ? false : undefined}
             accessibilityLabel={item().message} onDismissRequest={dismiss}
             class={`flex-row items-center gap-2 rounded-(--radius-toast) border border-border py-2 pl-4 pr-2 ${isBelow() ? "flex-wrap" : ""} ${props.inSheet && !props.over ? "bg-muted" : "bg-popover shadow-lg"}`}>
-            <Icon source={marks[item().tone]} color={toneColor(item().tone)} />
+            <Icon source={marks[item().tone]} color={toneColor(colorOf(item().tone))} />
             <Scroll class="min-w-0 flex-1 max-h-40">
               <Text class="text-sm text-foreground">{item().message}</Text>
             </Scroll>

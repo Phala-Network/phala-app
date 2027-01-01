@@ -36,7 +36,8 @@ import { askingAgain, askSignOut, type Leaving, SignOutSheet } from "./sign-out"
 import { bindShortcuts, hasKeyboard, ShortcutsSheet } from "./shortcuts";
 import type { ChatStore } from "./store";
 import { Around } from "./surround";
-import { type Places, Transcript } from "./Transcript";
+import { tabPlaces } from "./tab";
+import { Transcript } from "./Transcript";
 import type { VaultStore } from "./vault-store";
 import { tellDeletionStopped } from "./VaultSettings";
 
@@ -65,7 +66,7 @@ export function ChatPage(props: {
   const around = Around();
   const wide = () => !isPhone && windowSize().width >= (around ? WIDE_IN_APP : WIDE);
   const navigation = createChatNavigation(around?.onChat);
-  const places: Places = new Map();
+  const places = tabPlaces(store);
   const edits = createEdits(store.unsent.endEdit);
   effect(() => { const back = store.unsent.returned(); untracked(() => edits.bringBack(back)); });
   const insets = safeAreaInsets();

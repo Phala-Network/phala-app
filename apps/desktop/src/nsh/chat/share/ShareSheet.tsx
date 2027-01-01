@@ -93,6 +93,7 @@ export function ShareSheet(props: { store: ChatStore; conversation: Conversation
         {(ready) => <>
           <Button label={t("share.links")} onPress={props.onLinks} />
           <Button ref={(button) => requestAnimationFrame(() => button.focus())} variant="primary" label={t("share.copyLink")} icon={icons.copy} onPress={() => void copySecret(ready().link, store.copySecret)} />
+          <If when={store.shareLink}>{(share) => <Button label={t("share.action")} icon={icons.upload} onPress={() => void share()(ready().link).catch(() => trouble.set(t("share.noMenu")))} />}</If>
         </>}
       </If>
     }>

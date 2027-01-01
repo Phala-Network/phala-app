@@ -56,8 +56,8 @@ docker run --rm --init --cpus 4 --user "$(id -u):$(id -g)" -e HOME=/tmp "${mount
   (cd .nsh/share && nsh check . && nsh package . --target web --out ../run/share)
   rm -rf .nsh/run/share/site
   mv .nsh/run/share/Shared* .nsh/run/share/site
-  cp .nsh/share/_headers .nsh/share/404.html .nsh/run/share/site/
+  node scripts/finish-web.mjs .nsh/share .nsh/run/share/site
   cp -r .nsh/run/list .nsh/run/web/Phala/list
-  cp .nsh/chat/_headers .nsh/chat/404.html .nsh/run/web/Phala/
+  node scripts/finish-web.mjs .nsh/chat .nsh/run/web/Phala
   npx playwright test --config tests/chat/playwright.config.mjs ${1:+--grep \"$1\"}
 " || { status=$?; docker logs "$name-service" 2>&1 | tail -20; exit "$status"; }

@@ -10,7 +10,7 @@ import { readPdf } from "../documents/pdf-web";
 import { shrinkPicture } from "../picture-web";
 import { passkeysOf } from "../service/passkey";
 import type { ReleaseList, Releases } from "../service/channel";
-import { webPlatform, webReleases } from "../service/platform-web";
+import { loadAhead, webPlatform, webReleases } from "../service/platform-web";
 import { type SignInConfig, webSignIn } from "../sign-in-web";
 import { t } from "../i18n";
 import { StartPage, Step } from "../StartPage";
@@ -29,8 +29,10 @@ interface ServiceConfig {
 export async function startWeb({ addresses, releases, signIn }: ServiceConfig) {
   const page = new URL(String(await host.call("page.address")));
   const accounts = webSignIn(signIn, page, openDevice("sign-in"));
+  const accepted = webReleases(releases, releaseValues);
+  loadAhead(accepted);
   const setup = {
-    addresses, accounts, platform: webPlatform(webReleases(releases, releaseValues), accounts.credential), device: vaultDevice, host: { readPdf, shrinkPicture, speech, voices },
+    addresses, accounts, platform: webPlatform(accepted, accounts.credential), device: vaultDevice, host: { readPdf, shrinkPicture, speech, voices },
     passkeys: passkeysOf(page.hostname),
   };
   setCodeColors(workerColors);

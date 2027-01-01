@@ -13,5 +13,5 @@ cp "$1" "$repo/$work/machine.json"
 docker run --rm --init --cpus 4 --shm-size 1g -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$repo:$repo" -w "$repo/apps/desktop" \
   --entrypoint sh "${CHAT_IMAGE:?a container image with nsh and Playwright}" -c '
   node chat-web/build.mjs && node scripts/stage-chat.mjs --service .nsh/run/machine.json &&
-  (cd .nsh/chat && nsh check . && nsh package . --target web --out ../run/web) && cp .nsh/chat/_headers .nsh/chat/404.html .nsh/run/web/Phala/ &&
+  (cd .nsh/chat && nsh check . && nsh package . --target web --out ../run/web) && node scripts/finish-web.mjs .nsh/chat .nsh/run/web/Phala &&
   CHAT_SETTINGS=.nsh/run/machine.json npx playwright test --config tests/chat/playwright.config.mjs ${1:+--project "$1"}' sh "${2:-}"

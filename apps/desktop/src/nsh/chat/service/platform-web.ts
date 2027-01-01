@@ -72,9 +72,6 @@ async function inTime(address: RequestInfo | URL, init: RequestInit = {}): Promi
 }
 
 function openChannel(origin: string, releases: Releases, credential: () => Credential): SealedChannel {
-  // Ahead of their use, as an update may take them off the server.
-  reports.ready();
-  void records().catch(() => {});
   const client = part(async () => (await verifier()).createOhttpFetch({ gateway: origin, acceptedReleases: releases.service, fetch: inTime, reportTranscript: reports.check }));
   const proven = dated(async () => (await (await client()).confirm()).transcript);
   const explained = async (error: unknown, report?: (proof: ChannelProof) => void): Promise<never> => {
@@ -111,6 +108,13 @@ export const webReleases = (releases: Releases | ReleaseList, values: KeyValues)
     const { readReleaseList } = await verifier();
     return readReleaseList(releases, values).catch((error: Error) => { throw unreadableList(error.message, ["TypeError", "TimeoutError"].includes(error.name)); });
   }) : fixedReleases(releases);
+
+/** Loads beside the first question to the service what its check needs, and ahead of use, as an update may take it off the server. A failure shows when it is used. */
+export function loadAhead(accepted: AcceptedReleases) {
+  reports.ready();
+  void records().catch(() => {});
+  void accepted.now().catch(() => {});
+}
 
 /** `credential` gives that of an account, and throws when another one is signed in. */
 export const webPlatform = (accepted: AcceptedReleases, credential: (account: string) => Credential): ServicePlatform => ({

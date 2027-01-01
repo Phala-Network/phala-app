@@ -196,7 +196,8 @@ What the service does, stores and sees, and which claims hold, is in its
   (`chat-colors`). A new version of NSH needs `chat-colors` and `code-language.ts` to
   follow; `chat-web/build.mjs` stops until they do.
 - **Web server.** `stage-chat.mjs --service` and `stage-share.mjs` write `_headers` and
-  `404.html`, which go into the served folder after `nsh package`.
+  `404.html`. After `nsh package`, `finish-web.mjs` puts them into the served folder and lets
+  the browser load NSH's start files side by side.
 
 ## Texts and languages
 

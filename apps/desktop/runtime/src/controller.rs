@@ -557,6 +557,7 @@ impl DesktopRuntime {
                 if runtime.closing() {
                     break;
                 }
+                runtime.end_unused_keys().await;
                 if runtime
                     .local_state
                     .read()

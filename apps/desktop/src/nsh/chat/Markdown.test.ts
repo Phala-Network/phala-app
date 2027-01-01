@@ -2,7 +2,8 @@ import { expect, open, test } from "nsh/test";
 import { memoryValues, plainStorage } from "./engine/storage";
 import { recordsOf } from "./engine/stored";
 
-const TABLE = ["Name", "---", ...Array<string>(100).fill("12.50")].map((cell) => `|${`${cell}|`.repeat(60)}`).join("\n");
+/** Only its cells make it heavy. Links weigh more, so that there are fewer to read: the tests give a step 2 seconds. With more links their brackets alone would do. */
+const TABLE = ["Name", "---", ...Array<string>(27).fill("12.50"), ...Array<string>(15).fill("[1](b)")].map((cell) => `|${`${cell}|`.repeat(60)}`).join("\n");
 
 /** What the demo keeps of a chat whose reply is being written. */
 async function writing(text: string): Promise<Record<string, string>> {
@@ -20,7 +21,7 @@ async function writing(text: string): Promise<Record<string, string>> {
   const kept = await values.entriesOf("");
   return {
     ...Object.fromEntries(kept), [`demo.seeded.${prefix}`]: "1",
-    [`demo.run.${run.id}`]: JSON.stringify({ ...run, before: [], startedAt: now + 1000, pace: 2, reasoning: "", text, verified: true, truncated: false, usage: { inputTokens: 1, outputTokens: 1 } }),
+    [`demo.run.${run.id}`]: JSON.stringify({ ...run, before: [], startedAt: now + 1000, pace: 4, reasoning: "", text, verified: true, truncated: false, usage: { inputTokens: 1, outputTokens: 1 } }),
   };
 }
 

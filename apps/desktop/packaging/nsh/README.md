@@ -4,7 +4,12 @@ Run from apps/desktop with NSH 0.12.0 on PATH or set NSH_BIN to the executable. 
 
 The installer CLI reads Cargo metadata from `src-tauri`. Its dependency-free library target lets the CLI resolve the package name without creating a desktop binary. On macOS and Windows, `scripts/nsh-package.mjs` stages the NSH runner under that name in a distribution-specific target directory before calling `tauri bundle --no-binary-patching`. Linux packages the runner directly. CI checks the separate `ext/pap-host` workspace and generates the host SBOM from its manifest.
 
-Every package is built from a copy of the app under `target/nsh`, whose `nsh.json` has the features of that package: a release has no Chat. NSH compiles the app in a Cargo workspace that it generates. `Cargo.lock` in this directory is that workspace's: the script puts it in place before `nsh package`, and stops when the build took a crate that is not in it. RustSec audits the same file. After a change of NSH or of a host's dependencies the script names the new crates. Take over `.nsh/rust-describe/Cargo.lock` then, and check its diff. For the update of a single crate run `cargo update --manifest-path .nsh/rust-describe/Cargo.toml -p <crate>` first. After a new version of NSH see that `nsh package` still builds in that folder: the check reads the lock file there.
+Every package is built from a copy of the app under `target/nsh`, whose `nsh.json` has the features of that package: a release has no Chat. NSH compiles the app in a Cargo workspace that it generates. `Cargo.lock` in this directory is that workspace's: the script puts it in place before `nsh package`, and stops when the build took a crate that is not in it. RustSec audits the same file.
+
+- **After a change of NSH or of a host's dependencies** the script names the new crates. Take over `.nsh/rust-describe/Cargo.lock` then, and check its diff.
+- **To update a single crate** copy this file to `.nsh/rust-describe/` after a run of `nsh check .`, run `cargo update --manifest-path .nsh/rust-describe/Cargo.toml -p <crate>`, and take the result over.
+- **Dependabot** updates `Cargo.lock` and `ext/pap-host/Cargo.lock`, but cannot update this file, whose workspace is generated: its pull request needs the same crates updated here, else the packaged app keeps the versions it had.
+- **After a new version of NSH** see that `nsh package` still builds in that folder: the check reads the lock file there.
 
 ## Build and release
 

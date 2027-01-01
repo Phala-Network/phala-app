@@ -1,9 +1,19 @@
 // Which way to pay a sign-in is for, where the provider's page does not ask: RedPill's.
-import type { Account, Adding, ChoosePayer, Funding, PayerPlace } from "./account-store";
+import type { Account, Adding, ChoosePayer, Funding, Payer, PayerPlace } from "./account-store";
 
 export const payerId = (place: string, funding?: Funding) => `${place}/${funding ?? ""}`;
 /** Two workspaces can have one name. */
 export const placeOf = (payer: string) => payer.slice(0, payer.lastIndexOf("/"));
+/** Begins the place where the provider told only a name. Nobody knows whether it is that of another one. */
+export const UNKNOWN_PLACE = "sign-in:";
+
+/** What can pay in place of a plan that is used up: the balance of its workspace, `"ask"` where one of these can be it, or none. */
+export function balanceBeside(payer: PayerPlace, payers: readonly Payer[]): Payer | "ask" | undefined {
+  const balances = payers.filter(({ funding }) => funding === "credits");
+  const isKnown = ({ id }: PayerPlace) => !id.startsWith(UNKNOWN_PLACE);
+  const same = isKnown(payer) ? balances.find(({ id }) => placeOf(id) === placeOf(payer.id)) : undefined;
+  return same ?? (balances.some((other) => !isKnown(payer) || !isKnown(other)) ? "ask" : undefined);
+}
 
 interface Choice extends PayerPlace {
   /** The workspace, as the provider names it. */

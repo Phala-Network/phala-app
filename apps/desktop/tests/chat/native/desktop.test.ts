@@ -58,6 +58,7 @@ test("signs in with the browser flow, sends, switches what pays, the account and
   await app.waitFor("text:You said: Hello from the desktop", long);
   await app.press("label:/^Account: /");
   await app.press("text:Sign out");
+  await app.waitFor("role:button[Sign out]", long);
   await app.press("role:button[Sign out]");
   await app.waitFor("role:button[Continue with Phala]", long);
   expect(app.shows("text:You said: Hello from the desktop")).toBe(false);

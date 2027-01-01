@@ -197,11 +197,19 @@ export type ConfidentialProfileInput = { id: string, name: string, provider: Ser
 export type AccountWorkspace = { id: number, name: string, isDefault: boolean, };
 export type AccountLoginDetails = { auth: ProfileAuth, workspaces: Array<AccountWorkspace>, };
 export type AccountFunding = "credits" | "subscription";
-export type AccountBalance = { balanceUsd: string | null, canTopUp: boolean, organizationId: string | null, grantedUsd: string | null, scope: AccountScope, usedPercent: number | null, resetsAt: string | null, planName: string | null, subscriptionInactive: boolean,
+export type AccountBalance = { balanceUsd: string | null, canTopUp: boolean, organizationId: string | null, grantedUsd: string | null, scope: AccountScope, usedPercent: number | null, resetsAt: string | null, planName: string | null,
 /**
- * What the key pays with, where the provider says it.
+ * Whether the plan has lapsed; absent when the account does not report it.
  */
-funding: AccountFunding | null, overflowToCredits: boolean | null, };
+subscriptionInactive?: boolean | null,
+/**
+ * The key's billing method as the account reports it; `None` when unknown.
+ */
+funding: AccountFunding | null,
+/**
+ * Whether the subscription key bills the balance beyond the plan, when reported.
+ */
+overflowToCredits: boolean | null, };
 export type AccountBalanceTarget = { "kind": "login", id: string, } | { "kind": "profile", profileId: string, };
 export type LoginPresentation = { id: string, url: string, userCode: string | null, };
 export type StartConfig = { remoteUrl: string, };
@@ -643,9 +651,20 @@ export const SERVICE_TEXTS = {
   "accountUnavailable": "Account: This account is unavailable. Contact your organization administrator.",
   "accountSignInUnavailable": "Account: Account sign-in is not enabled for this provider.",
   "accountDeclined": "Account: Authorization was declined.",
-  "accountExpired": "Account: Authorization expired; sign in again.",
-  "accountAnswerLost": "Account: Sign-in was approved, but the answer was lost. Delete the newest unused key \"private-ai-proxy\" in the Phala console, then sign in again.",
+  "accountExpired": "Account: The sign-in expired before it finished. Sign in again.",
+  "accountAnswerLost": "Account: Phala may have made a key that did not arrive. If there is a new unused key \"private-ai-proxy\" in the Phala console, delete it. Then sign in again.",
   "accountUnread": "Account: Sign-in was approved, but your account could not be read. Sign in again.",
+  "accountPhalaDeclined": "Account: Phala Cloud did not approve this sign-in. Sign in again; to use a subscription, check your Private AI plan in Phala Cloud first.",
+  "accountPhalaKeyRefused": "Account: Phala Cloud no longer accepts this key. Sign in again.",
+  "accountPhalaNoPlan": "Account: This workspace has no active Private AI plan. Sign in again and choose Balance, or renew the plan in Phala Cloud first.",
+  "accountPhalaPlanKeyLimit": "Account: This Private AI plan has reached its key limit. Delete a subscription key in Phala Cloud, then sign in again, or choose Balance.",
+  "accountPhalaPlanKeysUnavailable": "Account: New subscription keys are unavailable for this Phala Cloud account. Sign in again and choose Balance, or contact Phala support.",
+  "accountPhalaPlanNotOwner": "Account: Only the owner of a personal workspace can use its Private AI plan. Sign in again and choose Balance, or your own personal workspace.",
+  "accountPhalaPlanUnknown": "Account: Phala Cloud could not check your Private AI plan. Sign in again in a moment.",
+  "accountPhalaPlanUnpaid": "Account: The payment for this Private AI plan is not confirmed or is past due. Check the plan in Phala Cloud, then sign in again, or choose Balance.",
+  "accountPhalaPrivateAiOff": "Account: Private AI is turned off for this Phala Cloud workspace. Sign in again with another workspace, or contact Phala support.",
+  "accountPhalaRejected": "Account: Phala Cloud rejected the request (HTTP %{status}). Retry, or check Private AI in Phala Cloud.",
+  "accountPhalaSignInLimit": "Account: This workspace has reached Phala Cloud's limit on sign-in attempts for now. Try again later.",
   "accountRejected": "Account: Service rejected the request (HTTP %{status}). Retry or contact support.",
   "accountBusy": "Account: An account operation is in progress. Finish it before signing in again.",
   "accountSignInOpen": "Account: Another sign-in is open. Finish or cancel it in the other window.",

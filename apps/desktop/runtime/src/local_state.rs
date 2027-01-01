@@ -27,6 +27,10 @@ pub struct LocalSecrets {
     pub agent_restore: BTreeMap<String, String>,
     /// Replaced account keys still to revoke or activate, by record ID.
     pub account_cleanup: IndexMap<String, RetiredCredential>,
+    /// Keys of cancelled sign-ins that their provider still has to end. Older builds keep them in
+    /// `extra`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unused_keys: Vec<UnusedKey>,
     /// Hex verifiers of the open web UI sessions, least recently used first;
     /// see `crate::web_ui::Auth`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -35,6 +39,19 @@ pub struct LocalSecrets {
     /// the file so a downgrade does not discard newer local state.
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
+}
+
+/// A key that was made for a cancelled sign-in. No profile ever had it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnusedKey {
+    pub provider: ServiceProvider,
+    pub key: String,
+    /// How often the provider could not be asked, and when to try again, in Unix seconds.
+    #[serde(default)]
+    pub tries: u32,
+    #[serde(default)]
+    pub after: u64,
 }
 
 /// An account key replaced or removed locally that the provider still has to

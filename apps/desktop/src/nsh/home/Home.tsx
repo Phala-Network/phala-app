@@ -1,6 +1,6 @@
 // The app with Chat: one sidebar, with Protection and its pages above the chats, and a new chat as the home.
 // All that is particular to this arrangement is in this file.
-import { cleanup, effect, linkedSignal, platform, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
+import { cleanup, effect, linkedSignal, platform, signal, Text, token, untracked, View, windowSize, type JSX } from "nsh";
 import { Sheet } from "nsh/base";
 import { Bar, BarTitle, SidebarTop } from "../chat/ChatLayout";
 import { Entry } from "../chat/ConversationList";
@@ -24,10 +24,8 @@ import { t } from "../i18n";
 import { openSettings, SettingsHeading, SettingsPanes } from "./Settings";
 import { needsAttention, protectionState, protectionWord, usesProxy } from "./state";
 
-/** As wide as the chat page draws it. */
-const SIDEBAR = 256;
 /** The window of the app is never narrower, but its previews are. */
-const sidebar = () => windowSize().width >= 720 ? SIDEBAR : 0;
+const sidebar = () => windowSize().width >= 720 ? token("width-sidebar") : 0;
 
 export function Home(props: HomeProps & { /** In previews, in each header, or below it where that is narrow, and under Protection beside Chat. */ corner?: () => JSX.Element }) {
   /** The chat page, once somebody is signed in and the chats are open. It brings the sidebar. */
@@ -128,14 +126,14 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
 
   /** While Chat opens, or asks to sign in or to unlock, there is no list yet: the way to everything else stays. */
   const Without = () => (
-    <View role="navigation" accessibilityLabel={t("page.chat")} class="border-border" classList={{ "w-64 border-r": sidebar() > 0, "border-b": !sidebar() && !shown() }}>
+    <View role="navigation" accessibilityLabel={t("page.chat")} classList={{ "w-(--width-sidebar)": sidebar() > 0, "bg-sidebar": !windowMaterial() || !sidebar() }}>
       <If when={sidebar() || shown()}><SidebarTop /></If>
-      <View class="gap-0.5 px-2 pb-2 pt-1">
+      <View class="gap-0.5 px-2.5 pb-2 pt-1">
         <Entry icon={icons.squarePen} label={t("page.home")} selected={page() === "chat"} onPress={() => props.request("chat")} />
         <Protection onChosen={() => menu.set(false)} />
       </View>
       <View class="mt-auto">{around.foot()}</View>
-      <View class="border-t border-border px-2 py-1">
+      <View class="px-2.5 pb-2 pt-1">
         <Entry icon={icons.settings} label={titleOf("settings")} selected={page() === "settings"} onPress={() => { menu.set(false); props.request("settings"); }} />
       </View>
     </View>
@@ -159,7 +157,7 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
             </Bar>
             {view().view()}
             <Sheet open={menu() && !sidebar()} side="left" accessibilityLabel={t("page.chat")} onOpenChange={({ open }) => menu.set(open)}
-              popupClass="w-80 max-w-[85%] bg-background" backdropClass="bg-neutral-950/40">
+              popupClass="w-80 max-w-[85%] bg-sidebar" backdropClass="bg-neutral-950/40">
               <Layer menu />
               <Without />
             </Sheet>

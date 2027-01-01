@@ -831,6 +831,8 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
     };
     let release = |key| GatewayRelease::parse(&measurements(key)).unwrap();
     Config {
+        identity: None,
+        guests: None,
         instance: format!("http://{address}"),
         instances: vec![format!("http://{address}")],
         guest: guest_agent(),

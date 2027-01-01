@@ -19,7 +19,7 @@ export function Wave(props: { /** By the clock of `Date.now`. */ began: number; 
     <View accessibilityElementsHidden class="h-full w-full justify-center overflow-hidden">
       <If when={lifecycle() !== "background"}>
         <If when={!reduceMotion()} else={
-          <View class="h-0.5 rounded-full bg-muted"><View class="h-full rounded-full bg-foreground" style={{ width: `${loud(Math.max(...props.levels.slice(-3))) * 100}%` }} /></View>
+          <View class="h-0.5 rounded-full bg-foreground/10"><View class="h-full rounded-full bg-foreground" style={{ width: `${loud(Math.max(...props.levels.slice(-3))) * 100}%` }} /></View>
         }>
           <Bars began={props.began} levels={props.levels} />
         </If>

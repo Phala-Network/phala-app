@@ -11,7 +11,7 @@ import type { AssistantMessage, ChatModel, Conversation, OutcomePart, StepPart }
 import { countText, sentences, t } from "./i18n";
 import { SourceList } from "./SourceList";
 
-const FIELD = `min-w-0 flex-1 rounded-(--radius-control) border border-input bg-field px-2.5 py-1.5 ${CONTROL_TEXT} text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/30`;
+const FIELD = `min-w-0 flex-1 rounded-(--radius-field) border border-input bg-field px-2.5 py-1.5 ${CONTROL_TEXT} text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/30`;
 
 /** Where a research may start, and with which model. */
 interface Place {
@@ -54,7 +54,7 @@ export function PlanCard(props: { id: string; steps: readonly string[]; offer: R
   };
   const start = () => { changedPlans.delete(props.id); props.offer.start(written()); };
   return (
-    <View role="group" accessibilityLabel={t("research.plan")} class={props.bare ? "gap-3" : "gap-3 rounded-(--radius-group) border border-border bg-card p-4"}>
+    <View role="group" accessibilityLabel={t("research.plan")} class={props.bare ? "gap-3" : "gap-3 rounded-(--radius-group) bg-muted p-4"}>
       <If when={!props.bare}><View class="flex-row items-center gap-2"><Icon source={icons.listChecks} muted /><Text role="header" accessibilityLevel={3} class="text-sm font-semibold text-foreground">{t("research.plan")}</Text></View></If>
       <View class="gap-2">
         <Each of={steps()} key={({ id }) => id}>
@@ -114,7 +114,7 @@ export function ResearchStep(props: { part: StepPart; /** Nothing works on it an
       </PressTarget>
       <If when={props.broken}><Text class="text-xs text-muted-foreground">{t("research.broken")}</Text></If>
       <If when={props.open && noted()}>
-        <View class="gap-1 border-l-2 border-border pl-3">
+        <View class="gap-1 rounded-(--radius-group) bg-muted px-4 py-3">
           <Text class="text-xs font-medium text-muted-foreground">{t("research.notes")}</Text>
           <Text class="select-text text-sm leading-5 text-foreground">{withoutMarks(props.part.notes!)}</Text>
         </View>

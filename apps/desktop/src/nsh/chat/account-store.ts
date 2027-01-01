@@ -80,7 +80,11 @@ export interface Unfinished {
 /** Phala made a key that this device never got, so only the user can delete it. */
 export class AnswerLost extends Error {}
 
+export const ALL_PROVIDERS: readonly AccountProvider[] = ["phala", "redpill"];
+
 export interface AccountService {
+  /** Where one can sign in now. Without it at all. */
+  providers?: readonly AccountProvider[];
   /** The account of the last session, if it is still signed in. */
   restore(): Promise<Account | undefined>;
   /** Ends a sign-in for which the page went away. */
@@ -238,6 +242,7 @@ export function createAccountStore(service: AccountService, device: AccountDevic
   return {
     account, loading, waiting, code: () => waiting() && code(), ending: () => Boolean(givenUp()), error, leaving, cancel, choosing, refresh,
     clearsAllCopies: device.clearsAllCopies ?? false,
+    providers: service.providers ?? ALL_PROVIDERS,
 
     signIn: (provider: AccountProvider, adding?: Adding) => run(provider, (signal, choose, showCode) => service.signIn(provider, signal, choose, adding, showCode)),
 

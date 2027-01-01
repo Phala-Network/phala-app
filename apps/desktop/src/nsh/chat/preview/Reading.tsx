@@ -35,7 +35,7 @@ export function Reading(props: { item: PreviewItem }) {
       <Each of={piecesOf(props.item.source, props.item.passages)}>
         {(piece) => (
           <If when={piece().passage} else={<Text class="select-text text-sm leading-6 text-foreground">{piece().text}</Text>}>
-            <View role="group" accessibilityLabel={t("links.passage")} class="rounded-(--radius-control) border-l-2 border-success bg-muted px-3 py-2">
+            <View role="group" accessibilityLabel={t("links.passage")} class="border-l-2 border-success bg-muted px-3 py-2">
               <Text class="select-text text-sm leading-6 text-foreground">{piece().text}</Text>
             </View>
           </If>

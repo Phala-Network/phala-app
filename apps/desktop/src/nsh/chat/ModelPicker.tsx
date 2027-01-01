@@ -1,7 +1,7 @@
 import { announce, cleanup, computed, fontScale, type JSX, Scroll, type Signal, signal, Text, View, type ViewRef, windowSize } from "nsh";
 import { Command, HoverCard, type Placement, Popover } from "nsh/base";
 import { formatCompact, shortCurrency } from "../../shared/lib/intl";
-import { CONTROL_TEXT, Hint, Icon, IconButton, icons, isLow, isPhone, Layer, ModelMark, popup, Segmented, SheetFrame, SheetHead, Switch, TEE, TeeMark } from "../ui";
+import { CONTROL_TEXT, FLOATING, Hint, Icon, IconButton, icons, isLow, isPhone, Layer, popup, Segmented, SheetFrame, SheetHead, Switch, TEE, TeeMark } from "../ui";
 import { t } from "./i18n";
 import type { ChatModel } from "./engine/types";
 import { asksForVariant, type ListedModel, listModels, modelName, plainName, remarksOn, rowOf } from "./models";
@@ -41,7 +41,7 @@ export function ModelPicker(props: { store: ChatStore; /** Whether the list is o
   props.onReady?.(() => void show(true));
   const button = (onPress?: () => void) => (
     <View role="button" focusable accessibilityLabel={[t("models.label", { name: label() }), store.selectedModel() && TEE, thinking() && t("thinking.label", { level: thinking()! })].filter(Boolean).join(", ")} onPress={onPress}
-      class="min-h-(--height-input) pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 rounded-(--radius-control) px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
+      class="min-h-(--height-composer) pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 rounded-(--radius-control) px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
       {/* In a narrow composer, what else is chosen stands below the name. */}
       <View class="min-w-0 shrink" classList={{ "flex-row items-center gap-1.5": !narrow() }}>
         <Text class={`min-w-0 shrink text-foreground ${narrow() ? "text-xs leading-4" : "text-sm"}`} style={{ numberOfLines: 1 }}>{store.selectedModel() ? plainName(store.selectedModel()!) : label()}</Text>
@@ -66,7 +66,7 @@ export function ModelPicker(props: { store: ChatStore; /** Whether the list is o
       anchor={props.box} placement={side()} align="end" offset={6} margin={8}
       onPosition={({ placement, available }) => { side.set(placement); room.set(available.height); }}
       popupStyle={{ maxHeight: room() }}
-      {...popup("max-w-full overflow-hidden rounded-(--radius-popup) border border-border bg-popover shadow-lg")}
+      {...popup(`max-w-full overflow-hidden rounded-(--radius-popup) ${FLOATING}`)}
       trigger={button()}
     >
       <Layer />
@@ -220,7 +220,6 @@ export function ModelList(props: {
           return (
             <View class="min-w-0 flex-1 gap-1">
               <View class="w-full min-w-0 flex-row items-center gap-2">
-                <ModelMark id={entry.id} />
                 <View class="min-w-0 flex-1">
                   <View classList={{ "flex-row items-center gap-2": !stacked(), "items-start gap-1": stacked() }}>
                     <Text class="min-w-0 shrink text-sm text-foreground">{item() && plainName(item()!.model)}</Text>
@@ -233,15 +232,15 @@ export function ModelList(props: {
                 {/* Nothing hovers on a touch screen, however wide it is. */}
                 <View accessibilityElementsHidden testID={`about-${entry.id}`} tooltip={<Hint label={t("models.details", { name: item()?.model.name ?? "" })} />}
                   onPress={() => toggle(entry.id)}
-                  class={`size-(--height-button) pointer-coarse:size-(--touch) -my-1 -mr-2 pointer-coarse:-ml-2 shrink-0 items-center justify-center rounded-(--radius-control) hover:bg-muted pointer-coarse:hover:bg-transparent ${props.beside ? "hidden pointer-coarse:flex" : ""}`}><Icon source={icons.info} muted /></View>
+                  class={`size-(--height-button) pointer-coarse:size-(--touch) -my-1 -mr-2 pointer-coarse:-ml-2 shrink-0 items-center justify-center rounded-(--radius-control) hover:bg-foreground/8 pointer-coarse:hover:bg-transparent ${props.beside ? "hidden pointer-coarse:flex" : ""}`}><Icon source={icons.info} muted /></View>
               </View>
-              <If when={opened() === entry.id ? choice() : undefined}>{(shown) => <View class="pb-2 pl-8"><Facts of={shown()} /></View>}</If>
+              <If when={opened() === entry.id ? choice() : undefined}>{(shown) => <View class="pb-2"><Facts of={shown()} /></View>}</If>
               {/* Over the row, not around it: around it, it would take the tap that chooses the model. */}
               <If when={props.beside && about() === entry.id && opened() !== entry.id ? choice() : undefined}>
                 {(shown) => (
                   <HoverCard open onOpenChange={({ reason }) => { if (reason === "cancel") leave(); }} openDelay={Infinity} placement="left" align="start" offset={20} margin={8}
                     class="absolute inset-0" style={{ pointerEvents: "none" }} trigger={<View class="size-full" />}
-                    {...popup("w-76 rounded-(--radius-popup) border border-border bg-popover p-3 shadow-lg")}>
+                    {...popup(`w-76 rounded-(--radius-popup) ${FLOATING} p-3`)}>
                     <View testID="model-facts" class="gap-2">
                       <Text class="text-sm font-semibold text-foreground">{shown().fullName}</Text>
                       <Facts of={shown()} />

@@ -85,8 +85,8 @@ export async function startShare({ services, report }: ShareConfig) {
 /** Whose page it is, whatever the link holds. */
 function Top(props: { children?: JSX.Element }) {
   return (
-    <View class="h-12 shrink-0 border-b border-border">
-      <View class="w-full max-w-3xl flex-1 flex-row items-center gap-2 self-center px-4">
+    <View class="h-14 shrink-0">
+      <View class="w-full max-w-[768px] flex-1 flex-row items-center gap-2 self-center px-4 sm:px-5">
         <Image src={phala} accessibilityElementsHidden class="size-5" />
         <Text class="min-w-0 flex-1 text-sm font-semibold text-foreground">Phala</Text>
         {props.children}
@@ -116,8 +116,8 @@ function Without(props: { trouble?: Trouble; onRetry: () => void }) {
 /** What stands above the messages, and goes with them. */
 function About(props: { chat: SharedChat }) {
   return (
-    <View class="w-full max-w-3xl gap-1 self-center px-4 pb-3 pt-4">
-      <Text role="header" accessibilityLevel={1} class="select-text text-xl font-semibold leading-7 text-foreground">{props.chat.title}</Text>
+    <View class="w-full max-w-[768px] gap-1 self-center px-4 pb-3 pt-6 sm:px-5">
+      <Text role="header" accessibilityLevel={1} class="select-text text-2xl font-medium tracking-[-0.018em] text-foreground">{props.chat.title}</Text>
       <Text class="text-sm leading-5 text-muted-foreground">{t("share.page.dates", { made: dayOf(props.chat.sharedAt), until: dayOf(props.chat.expiresAt) })}</Text>
     </View>
   );
@@ -126,8 +126,8 @@ function About(props: { chat: SharedChat }) {
 /** What is known of the copy. It stays in view, however far one reads. */
 function Note() {
   return (
-    <View class="border-b border-border bg-card">
-      <View class="w-full max-w-3xl flex-row items-start gap-2.5 self-center px-4 py-2.5">
+    <View class="w-full max-w-[768px] self-center px-4 sm:px-5">
+      <View class="flex-row items-start gap-2.5 rounded-(--radius-group) bg-muted px-4 py-3">
         <View class="pt-0.5"><Icon source={icons.info} muted /></View>
         <Text class="min-w-0 flex-1 text-sm leading-5 text-foreground">{t("share.page.about")}</Text>
       </View>

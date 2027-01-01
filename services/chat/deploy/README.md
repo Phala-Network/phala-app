@@ -25,6 +25,25 @@ Measured on dstack 0.6.7 with 4 CPUs and 8 GB, as a guide for planning. The mach
 | Start after a shutdown until the service answers | about 55 s |
 | 507 replies at once with a reader each, the most that one instance took | 275 MiB of memory, 2 CPUs |
 
+## Making a release
+
+1. Somebody other than its author approves the commit: in the repository's environment `chat-image` they set `APPROVED_COMMIT` to it. That environment lets in tags `chat-service-v*` alone and asks for a reviewer, a rule of the repository lets nobody change or delete such a tag, and only this workflow may write these packages: the look whether a name is taken comes before the push, and another writer could come between.
+2. Tag the commit `chat-service-v<number>`. The workflow [Chat image](../../../.github/workflows/chat-image.yml) builds the service on two machines and compares, breaks exactly this image of the database in every way, and then publishes both, with that of the [program that makes the computers](../../computer-pool/README.md). Whoever signs the release builds the service once more with [build-image.sh](build-image.sh) and compares the digest.
+3. Write the compose of each instance with [make-compose.sh](make-compose.sh). The address of an instance is known only after its machine exists, so a new machine first runs any small image, made with the same options as below.
+4. Ask the platform what it would run. `phala deploy --help` explains the options; three of them undo a default of the platform:
+
+   ```sh
+   phala --profile <workspace> deploy --cvm-id <machine> --compose compose.json --env DATABASE_PASSWORD=… --env SEARCH_KEY=… --env PUSH_KEY=… \
+     --no-pre-launch-script --clear-init-scripts --secure-time --ephemeral-data-disk \
+     --no-public-logs --no-public-sysinfo --no-public-tcbinfo --no-listed --prepare-only
+   ```
+
+   Nothing changes yet. Before anybody signs, [check-compose.sh](../release-list/check-compose.sh) has to pass the `app-compose.json` that this prepares.
+5. The release goes on the [list](../release-list/README.md). Then the same command without `--prepare-only`.
+6. Compare the machine's own `app-compose.json` with the one that was signed, byte for byte, before the instance gets any traffic.
+
+**To shut the service off at once**, stop its machines. Taking a release off the list is not enough: a device that has read the list today may go by it until tomorrow, or until it expires if it cannot read a newer one.
+
 ## Restoring the database
 
 A restore takes every vault back to an earlier moment: also its dates, and the numbers by which clients know what they have read. [after-restore.sql](after-restore.sql) puts that right.
@@ -32,28 +51,12 @@ A restore takes every vault back to an earlier moment: also its dates, and the n
 **Before the first restore** the clients in use must know `vaultDeleted` and `whole` ([openapi.yaml](../openapi.yaml)). Release them first.
 
 1. Stop all instances. Nothing may write to the old database, or read the new one yet: the upkeep of an instance begins as soon as it starts, and deletes what is due.
-2. Restore, then run the script once on the restored database. Take it from the release that ran at that moment, as it fits that database:
+2. Make a new database from the archive, at the moment you choose, and its two standbys: [database/README.md](../database/README.md#commands). The restore runs [after-restore.sql](after-restore.sql) once, before anybody reaches the database. There is nothing to run by hand.
 
-   ```sh
-   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f after-restore.sql
-   ```
-
-   It makes every client read everything again and tells it to which state the database went back, counts every vault as used today, withdraws the wishes to delete one without its key, lets no chat go in the next 7 days by its date or from the bin, and ends every link to a copy of a chat.
-3. If the old database can still be read, take over the ids of the links made since, so that no address is ever used again:
-
-   ```sh
-   set -o pipefail
-   psql "$OLD_DATABASE_URL" -v ON_ERROR_STOP=1 -c 'copy share_ids to stdout' |
-     psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
-       -c 'create temp table old_ids (id uuid)' \
-       -c 'copy old_ids from stdin' \
-       -c 'insert into share_ids select id from old_ids on conflict do nothing'
-   ```
-
-   If it cannot, these addresses are free again. An id is made from the secret in its link, so only somebody who has that link can put another copy there, and whoever opens the link then sees that copy. Tell people that links made since that moment are void.
-
-   A database from before migration 0002 has no table for the ids. Keep them. Start the release with links without `share_page` first, which makes the table; take them over; then set `share_page`.
-4. Start the instances.
+   It makes every client read everything again and tells it to which state the database went back, counts every vault as used today, withdraws the wishes to delete one without its key, lets no chat go in the next 7 days by its date or from the bin, and ends every link to a copy of a chat. The addresses for notices go: each device says its own again when it starts.
+3. Where there are computers for agents: stop [the program that makes them](../../computer-pool/README.md), and delete all machines of their app but the template by hand. The database knows nothing of those made since that moment, and may call one blank that somebody has used. Such a one proves that it has an owner and gets nothing, but the program stops at a machine that nobody noted. What people had on them since the last save is lost. Then start the program with the settings of the new database. If the moment is before `operate.sh pool`, call that again first.
+4. Where sharing is on, and the old database can still be read, take over its `share_ids`, so that no address is ever used again. If it cannot, these addresses are free again. An id is made from the secret in its link, so only somebody who has that link can put another copy there, and whoever opens the link then sees that copy. Tell people that links made since that moment are void.
+5. Start the instances with the settings of the new database.
 
 What people see afterwards:
 
@@ -68,6 +71,7 @@ What people see afterwards:
 | Links to copies of chats | All ended, for good. People share again |
 | Addresses of devices that are told of replies | All gone. Each device that still has one says it again when Phala starts there |
 | Replies under way at that moment | Marked as interrupted |
+| Guests who gave the invitation code after it | They are asked for it again, and it works again |
 
 A client that was in the middle of reading everything gets no answer while the instances are down. It then starts from its last cursor, without `whole`, and is told to read everything again. One that kept `whole` would miss what the restore changed in the part it had read.
 
@@ -90,7 +94,7 @@ Without `computer` in the settings nothing of this exists. With it, `"computer":
 
 **The service and the computers change their release together**, with no computer left between the two, in both directions: an instance refuses every computer of another release than its own, and with it whatever changed there since the last save. The steps are in [services/computer-pool](../../computer-pool/README.md#another-release).
 
-The service makes no machines. [services/computer-pool](../../computer-pool/README.md) does, on another machine and with its own key: it adds each blank one, and deletes it when it is used up or no good. **A spending alert or a quota on the workspace is a condition for switching it on:** its own limit does not stop somebody who has its key.
+The service makes no machines. [services/computer-pool](../../computer-pool/README.md) does, on another machine and with its own key: it adds each blank one, and deletes it when it is used up or no good. **A quota, or a workspace of its own with little credit, is a condition for switching it on:** its own limit does not stop somebody who has its key ([why](../../computer-pool/README.md#limits)).
 
 For a test, add a machine by its address:
 

@@ -5,7 +5,7 @@ import { agentsView, working } from "./pages/agents";
 import { AccessNotice, AgentRow } from "./pages/agent-row";
 import { t } from "./i18n";
 
-const FRAME = "overflow-hidden rounded-(--radius-card) border border-card-border bg-card";
+const FRAME = "overflow-hidden rounded-(--radius-card) bg-card";
 
 /** Every supported agent: the detected ones with their connection switch, the rest with their website. */
 export function Agents(): JSX.Element {
@@ -19,7 +19,7 @@ export function Agents(): JSX.Element {
   return (
     <View class="gap-5" classList={{ hidden: backendUnavailable() }}>
       <AccessNotice />
-      <Section plain title={label() ? t("common.agents") : t("agents.detected")} detail={listed() ? t("agents.connectedCount", { count: connected() }) : undefined}>
+      <Section title={label() ? t("common.agents") : t("agents.detected")} detail={listed() ? t("agents.connectedCount", { count: connected() }) : undefined}>
         <View class={FRAME}>
           <If when={label()} else={
             <If when={installed().length > 0} else={<Empty text={agentsView.detecting() ? t("agents.detecting") : t("agents.none")} />}>
@@ -45,7 +45,7 @@ export function Agents(): JSX.Element {
         </View>
       </Section>
       <If when={listed() && missing().length > 0}>
-        <Section plain title={t("agents.missing")}>
+        <Section title={t("agents.missing")}>
           <View class={FRAME}>
             <Each of={missing()} key={(agent) => agent.id}>
               {(agent, index) => (

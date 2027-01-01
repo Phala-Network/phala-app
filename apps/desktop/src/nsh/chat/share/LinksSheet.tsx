@@ -46,7 +46,7 @@ export function LinksSheet(props: { store: ChatStore; onClose: () => void }) {
         <View role="group" accessibilityLabel={t("share.links")}>
           <Each of={shown()} key={({ id }) => id}>
             {(link) => (
-              <View class="min-h-(--height-row) flex-row items-center gap-1 border-b border-border py-1.5">
+              <View class="min-h-(--height-row) flex-row items-center gap-1 border-b border-border py-1.5 last:border-b-0">
                 <View class="min-w-0 flex-1 gap-0.5 py-1">
                   <Text class="truncate text-sm text-foreground">{titleOf(link())}</Text>
                   <Text class="text-xs leading-4" classList={{ "text-destructive": link().removed, "text-muted-foreground": !link().removed }}>

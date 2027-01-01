@@ -1,7 +1,7 @@
 // A shared copy as its readers see it: on the page the link leads to, and in the
 // preview before the link is made. It only shows; a page of a reply stays source code.
 import { List, signal, Text, View, type JSX } from "nsh";
-import { Icon, icons, LIT_QUIET, PressTarget } from "../../ui";
+import { BUBBLE, Icon, icons, LIT_QUIET, PressTarget } from "../../ui";
 import { passagesOf } from "../engine/quote";
 import { t } from "../i18n";
 import { Markdown } from "../Markdown";
@@ -31,7 +31,7 @@ export function SharedChatView(props: {
       {(message, index) => {
         const mine = () => message().role === "user";
         return (
-          <View class="w-full max-w-3xl gap-2 self-center px-4 py-2" classList={{ "items-end": mine() }}>
+          <View class="w-full max-w-[768px] gap-2 self-center px-4 py-2 sm:px-5" classList={{ "items-end": mine() }}>
             <If when={!mine()}>
               <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: message().model ?? "" })} class="truncate text-sm font-medium text-muted-foreground">{message().model}</Text>
             </If>
@@ -59,7 +59,7 @@ export function SharedChatView(props: {
 
 function Sent(props: { text: string }) {
   return (
-    <View class="max-w-[85%] gap-2 rounded-(--radius-bubble) bg-accent px-4 py-2.5">
+    <View class={BUBBLE}>
       <Each of={passagesOf(props.text)}>
         {(passage) => (
           <View classList={{ "border-l-2 border-input pl-3": passage().quote }}>
@@ -82,7 +82,7 @@ function Attached(props: { part: SharedAttachment; open: boolean; onToggle: () =
     </If>
     <If when={file()}>
       {(part) => (
-        <View class="max-w-full gap-2 rounded-(--radius-chip) border border-border bg-card px-3 py-1">
+        <View class="max-w-full gap-2 rounded-(--radius-chip) bg-muted px-3 py-1">
           <PressTarget accessibilityLabel={part().name} accessibilityState={{ expanded: props.open }} onPress={props.onToggle} class={`-mx-2 min-h-9 pointer-coarse:min-h-(--touch) flex-row items-center gap-2.5 rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
             <Icon source={icons.fileText} size={20} muted />
             <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground">{part().name}</Text>

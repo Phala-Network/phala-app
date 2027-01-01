@@ -470,7 +470,8 @@ test("Overview aligns the controls above recent usage and keeps narrow session c
   await expect(page.getByRole("switch", { name: "OpenCode connection" })).toBeVisible();
 });
 
-test("the example model mark follows the selected model and generated code", async ({ page }) => {
+// Models have no picture of their maker any more: the name says it.
+test("the example follows the selected model", async ({ page }) => {
   const chat = { kind: "chat", supportedEndpoints: ["/v1/chat/completions"], inputModalities: ["text"], outputModalities: ["text"], capabilities: [] };
   const models = [
     { ...chat, id: "deepseek/chat", name: "DeepSeek Chat" },
@@ -485,11 +486,8 @@ test("the example model mark follows the selected model and generated code", asy
   for (const model of [models[1], models[0]]) {
     await picker.click();
     const option = page.getByRole("option", { name: model.name });
-    await expect(option.locator("img").first()).toBeVisible();
-    const mark = await option.locator("img").first().getAttribute("src");
     await option.click();
     await expect(picker).toHaveText(model.name);
-    await expect(picker.locator("img").first()).toHaveAttribute("src", mark);
     await expect(sheet).toContainText(model.id);
   }
 });
@@ -697,7 +695,6 @@ test("usage separates agent and model and keeps media, tokens and cost visible o
   const row = page.getByRole("button", { name: /View receipt/ }).first();
   await expect(row).toHaveAccessibleName(/^Codex, .*deepseek\/mixed/);
   await expect(row.locator('img[src*="codex"]')).toBeVisible();
-  await expect(row.locator('img[src*="deepseek-color"]')).toBeVisible();
   const agent = row.getByText("Codex", { exact: true });
   const model = row.getByText(item.model, { exact: true });
   const name = await agent.boundingBox();
@@ -1584,7 +1581,7 @@ test("reset warns about web access and excludes agent changes across navigation"
   await button("Agents").click();
   await expect(toggle).toBeDisabled();
   reset.resolve();
-  await expect(page.getByText("Reset failed")).toBeVisible();
+  await expect(page.getByRole("alert", { name: "Reset failed", exact: true })).toBeVisible();
   await expect(toggle).toBeEnabled();
   expect(resets).toBe(1);
 });

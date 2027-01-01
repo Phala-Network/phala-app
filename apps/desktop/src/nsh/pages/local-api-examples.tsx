@@ -1,7 +1,7 @@
 import { computed, signal, Text, View, type JSX } from "nsh";
 import { exampleModels, localApiExample, type ExampleKind, type ExampleLanguage } from "../../shared/lib/local-api-example";
 import { state } from "../session";
-import { IconButton, icons, type IconSource, ModelMark, Segmented, Select, Sheet } from "../ui";
+import { IconButton, icons, type IconSource, Segmented, Select, Sheet } from "../ui";
 import { useCopy } from "./use-copy";
 import { localEndpoint, maskClientKey } from "../../shared/lib/format";
 import { t } from "../i18n";
@@ -47,7 +47,7 @@ export function LocalApiExamples(props: { token?: string; visible: boolean; onCl
           <Segmented<ExampleKind> label={t("example.label")} value={kind()} options={kinds().map((entry) => ({ ...entry, label: t(`example.kind.${entry.value}`) }))} onChange={(value) => tab.set(value)} />
         </If>
         <Select
-          label={t("common.model")} renderMark={(id) => <ModelMark id={id()} />}
+          label={t("common.model")}
           value={model()}
           disabled={models().length === 0}
           searchable={models().length > 8}
@@ -68,7 +68,7 @@ export function LocalApiExamples(props: { token?: string; visible: boolean; onCl
             onPress={() => { const code = examples()?.copied; if (code) void copy(code, true); }}
           />
         </View>
-        <View class="rounded-(--radius-group) bg-muted/50">
+        <View class="rounded-(--radius-group) bg-code">
           <Text class="select-text p-4 font-mono text-xs leading-relaxed text-foreground">{examples()?.shown ?? t("example.unavailable")}</Text>
         </View>
         <If when={!props.token}>

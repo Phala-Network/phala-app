@@ -1,5 +1,5 @@
 import { resolve, sep } from "node:path";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { fakeVoices, LOCAL, REMOTE } from "./voices.mjs";
@@ -1934,7 +1934,193 @@ test("on a phone the message box of a new chat is at the foot, where the first m
   }
   await page.setViewportSize({ width: 1280, height: 844 });
   await page.getByRole("button", { name: "New chat", exact: true }).first().click();
-  await expect.poll(top).toBeLessThan(844 / 2);
+  // On a wide page it stands right under the greeting, and both around the middle.
+  const greeting = page.getByText("What can I help with?");
+  await expect.poll(async () => {
+    const words = await greeting.boundingBox();
+    return words.y < 844 / 2 && 844 / 2 < await top() + 100 && await top() - words.y - words.height < 60;
+  }).toBe(true);
+});
+
+for (const colorScheme of ["light", "dark"]) {
+  test(`the line of the message box stands out from both sides in ${colorScheme}, more while somebody writes`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await open(page);
+    const field = page.getByRole("textbox", { name: "Message", exact: true });
+    /** The line as it is seen, over the ground of the box, against that and against the page. */
+    const contrasts = () => field.evaluate((node) => {
+      const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      const seen = (...layers) => { canvas.clearRect(0, 0, 1, 1); for (const layer of layers) { canvas.fillStyle = layer; canvas.fillRect(0, 0, 1, 1); } return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+      const light = (color) => color.map((value) => value / 255).map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4).reduce((sum, value, at) => sum + value * [0.2126, 0.7152, 0.0722][at], 0);
+      const grounds = [];
+      let border;
+      for (let at = node; at; at = at.parentElement) {
+        const color = getComputedStyle(at).backgroundColor;
+        if (color === "rgba(0, 0, 0, 0)") continue;
+        grounds.push(color);
+        // NSH draws a line as an element of its own.
+        border ??= getComputedStyle(at.querySelector(":scope > .nsh-border")).borderTopColor;
+      }
+      const line = light(seen(grounds[0], border));
+      return [grounds[0], grounds[1]].map((ground) => light(seen(ground))).map((ground) => (Math.max(line, ground) + 0.05) / (Math.min(line, ground) + 0.05));
+    });
+    await field.blur();
+    // It changes softly.
+    await page.waitForTimeout(400);
+    expect(Math.min(...await contrasts())).toBeGreaterThanOrEqual(3);
+    const quiet = Math.min(...await contrasts());
+    await field.focus();
+    await expect.poll(async () => Math.min(...await contrasts())).toBeGreaterThan(quiet * 1.3);
+  });
+}
+
+test("the menu of the message box stays open, with its place, when the box goes from one row to two", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).first().click({ force: true });
+  const field = page.getByRole("textbox", { name: "Message", exact: true });
+  const add = page.getByRole("button", { name: "Add", exact: true });
+  const rows = async () => Math.abs((await add.boundingBox()).y - (await field.boundingBox()).y) < 20 ? 1 : 2;
+  await expect.poll(rows).toBe(1);
+  // The field comes before its buttons for the keyboard, in one row as in two.
+  await field.focus();
+  await page.keyboard.press("Tab");
+  await expect(add).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowDown");
+  const chosen = () => page.evaluate(() => document.activeElement.textContent);
+  await expect.poll(chosen).toBe("Add files");
+  for (const [width, lines] of [[825, 2], [1440, 1]]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(rows).toBe(lines);
+    await expect(page.getByRole("menuitem")).toHaveCount(4);
+    expect(await chosen()).toBe("Add files");
+  }
+  await page.keyboard.press("Escape");
+  await expect(add).toBeFocused();
+});
+
+test("the settings keep the keyboard's place when their names go from a column to a list", async ({ page }) => {
+  const size = (width) => page.setViewportSize({ width, height: 844 });
+  await size(825);
+  await open(page);
+  await page.keyboard.press("Control+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const [close, tabs] = [settings.getByRole("button", { name: "Close" }), settings.getByRole("tab")];
+  await expect(close).toBeFocused();
+  await size(590);
+  await expect(tabs).toHaveCount(0);
+  await expect(close).toBeFocused();
+  await size(825);
+  await expect(tabs).toHaveCount(4);
+  await expect(close).toBeFocused();
+  // A name that goes away hands it on to what stands for it.
+  await tabs.first().focus();
+  for (const at of [1, 2]) {
+    await page.keyboard.press("ArrowDown");
+    await expect(tabs.nth(at)).toBeFocused();
+  }
+  await size(590);
+  await expect(settings.getByRole("button", { name: "Back to Settings" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  const chat = settings.getByRole("button", { name: "Chat", exact: true });
+  await expect(chat).toBeFocused();
+  // Beside the column one part is always open, here the first.
+  await size(825);
+  await expect(tabs.first()).toBeFocused();
+});
+
+test("what is written in the settings goes on in the same place while the window gets wider and narrower", async ({ page }) => {
+  const size = (width) => page.setViewportSize({ width, height: 844 });
+  await size(825);
+  await open(page);
+  await page.keyboard.press("Control+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const tabs = settings.getByRole("tab");
+  await settings.getByRole("tab", { name: "General" }).focus();
+  for (const at of [1, 2]) {
+    await page.keyboard.press("ArrowDown");
+    await expect(tabs.nth(at)).toBeFocused();
+  }
+  await size(590);
+  const back = settings.getByRole("button", { name: "Back to Settings" });
+  await expect(back).toBeFocused();
+  const field = settings.getByRole("textbox", { name: "Custom instructions" });
+  await field.click();
+  await page.keyboard.type("one three");
+  for (let press = 0; press < 5; press++) await page.keyboard.press("ArrowLeft");
+  /** Longer than a focus that comes late would take. */
+  const settled = async (width, count) => { await size(width); await expect(tabs).toHaveCount(count); await page.waitForTimeout(200); };
+  await settled(825, 4);
+  await page.keyboard.type("two ");
+  await settled(590, 0);
+  await page.keyboard.type("and ");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("one two and three");
+  // What does go away hands it on: the way back to its name, and a part that has no room to its name in the list.
+  await expect(async () => {
+    await page.keyboard.press("Shift+Tab");
+    await expect(back).toBeFocused({ timeout: 300 });
+  }).toPass();
+  await settled(825, 4);
+  await expect(tabs.nth(2)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+,");
+  await settings.getByRole("combobox", { name: "Language" }).or(settings.getByRole("button", { name: /^Language/ })).first().focus();
+  await settled(590, 0);
+  await expect(settings.getByRole("button", { name: "General", exact: true })).toBeFocused();
+});
+
+test("who asked for less motion sees no button shrink", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page);
+  await page.getByRole("textbox", { name: "Message" }).fill("Hello");
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  const { x, y, width, height } = await send.boundingBox();
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(300);
+  expect((await send.boundingBox()).width).toBe(width);
+});
+
+test("each button under a question answers over its whole height", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).first().click({ force: true });
+  for (const name of ["Copy message", "Edit message"]) {
+    const button = page.getByRole("button", { name, exact: true }).last();
+    await button.scrollIntoViewIfNeeded();
+    await button.hover();
+    expect(await button.evaluate((node) => {
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return Array.from({ length: Math.floor(height) }, (_, at) => document.elementFromPoint(x + width / 2, y + at + 0.5)).filter((hit) => !node.contains(hit)).length;
+    }), name).toBe(0);
+  }
+});
+
+test("the name of the model stands over a reply while it is written and after, without the pointer", async ({ page }) => {
+  await open(page);
+  await ask(page);
+  const name = page.getByRole("heading", { level: 2, name: /DeepSeek V4\.1 Flash/ }).last();
+  const shown = () => name.evaluate((node) => {
+    for (let at = node; at; at = at.parentElement) if (getComputedStyle(at).opacity !== "1") return false;
+    const { x, y, height } = node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(x + 4, y + height / 2));
+  });
+  await expect(page.getByRole("button", { name: "Stop the reply" })).toBeVisible();
+  await expect.poll(shown).toBe(true);
+  await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
+  await page.mouse.move(1, 1);
+  await expect.poll(shown).toBe(true);
+});
+
+test("the licenses of the fonts go along with them", async () => {
+  const assets = resolve(import.meta.dirname, "../../.nsh/ui/chat/assets");
+  const files = (await readdir(assets, { recursive: true })).filter((file) => /-OFL.*\.txt$/.test(file));
+  const texts = await Promise.all(files.map((file) => readFile(resolve(assets, file), "utf8")));
+  for (const owner of ["The Figtree Project Authors", "The JetBrains Mono NL Project Authors"]) {
+    expect(texts.find((text) => text.includes(owner)), owner).toContain("SIL OPEN FONT LICENSE Version 1.1");
+  }
 });
 
 test("from the empty message field, a key edits the last message and another regenerates the reply", async ({ page }) => {

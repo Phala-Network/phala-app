@@ -41,7 +41,7 @@ export function WebSearch(props: { part: SearchPart; active: boolean; open: bool
         <If when={sent()}><Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted /></If>
       </PressTarget>
       <If when={props.open && sent()}>
-        <Unfold class="gap-3 border-l-2 border-border pl-3">
+        <Unfold class="gap-3 rounded-(--radius-group) bg-muted px-4 py-3">
           <View class="gap-1">
             <Text class="text-xs font-medium text-muted-foreground">{t("webSearch.sent")}</Text>
             <Text class="select-text text-sm leading-5 text-foreground">{props.part.query}</Text>

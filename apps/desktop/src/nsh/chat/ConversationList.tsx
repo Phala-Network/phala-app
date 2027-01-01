@@ -1,7 +1,7 @@
 import { announce, computed, effect, keymap, List, Scroll, signal, Text, token, untracked, View, type JSX, type ViewRef } from "nsh";
 import { Checkbox, Toolbar } from "nsh/base";
 import { inLanguage } from "../../shared/lib/intl";
-import { ActionArea, ActionMenu, createRows, FoldButton, Hint, Icon, IconButton, icons, isLow, LIT_PLACE, Muted, pressRow, PressTarget, type IconSource } from "../ui";
+import { ActionArea, ActionMenu, createRows, FoldButton, Hint, Icon, IconButton, icons, isLow, LIT_PLACE, Muted, OPEN_PLACE, pressRow, PressTarget, type IconSource } from "../ui";
 import { noticeOver } from "../ui/Notifications";
 import { conversationActions, ConversationMenu, MORE } from "./ConversationMenu";
 import { archiveConversations, binConversations, binning } from "./dialogs";
@@ -108,7 +108,7 @@ export function ConversationList(props: {
     </If>
   );
   const starts = () => (
-    <View class="gap-0.5 pb-2 pt-1">
+    <View class="gap-0.5 pb-4 pt-1">
       <Entry label={t("page.newChat")} icon={icons.squarePen} selected={starting()} onPress={() => create()} />
       {/* It is in no list, so the way back to it is here. */}
       <If when={!props.wide && store.selected().temporary}><Entry label={t("page.temporary")} icon={icons.messageCircleDashed} onPress={() => props.onChosen?.()} /></If>
@@ -131,9 +131,9 @@ export function ConversationList(props: {
           </View>
         </View>
       }>
-        <If when={!isLow()}><View class="px-2">{starts()}</View></If>
+        <If when={!isLow()}><View class="px-2.5">{starts()}</View></If>
       </If>
-      <Scroll class="min-h-0 flex-1" contentClass="px-2 pb-3" onTouchStartCapture={() => held.set(true)} onTouchEnd={letGo} onTouchCancel={letGo}>
+      <Scroll class="min-h-0 flex-1" contentClass="px-2.5 pb-3" onTouchStartCapture={() => held.set(true)} onTouchEnd={letGo} onTouchCancel={letGo}>
         {/* Else they would leave room for a chat or two. */}
         <If when={isLow()}>
           <View class="-mx-2">{props.top?.()}</View>
@@ -143,13 +143,13 @@ export function ConversationList(props: {
         <If when={history().state === "failed" && !props.toldFailed}>
           <View class="px-3 py-2"><Trouble text={t("list.failed")} onAgain={() => void store.engine.load()} /></View>
         </If>
-        <View class="gap-3">
+        <View class="gap-5">
           <Group title={t("list.pinned")} chats={groups().pinned} />
           <If when={history().state === "ready"}>
             <View class="gap-0.5">
               <View class="flex-row items-center justify-between pr-0.5">
                 <Heading text={t("project.title")} />
-                <View class="pt-1"><IconButton ghost size="sm" label={t("project.new")} icon={icons.plus} onPress={() => props.onProject()} /></View>
+                <View class="-my-1 pointer-coarse:my-0"><IconButton ghost size="xs" label={t("project.new")} icon={icons.plus} onPress={() => props.onProject()} /></View>
               </View>
               <Each of={projects()} key={({ id }) => id}>
                 {(project) => {
@@ -188,16 +188,16 @@ export function ConversationList(props: {
 }
 
 function Heading(props: { text: string }) {
-  return <Text role="header" class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{props.text}</Text>;
+  return <Text role="header" class="px-2.5 py-1 text-xs font-medium text-muted-foreground">{props.text}</Text>;
 }
 
 /** One of the places at the top of the sidebar, or without an icon a page of the one above. `accessibilityLabel` may say more than the text. */
 export function Entry(props: { label: string; accessibilityLabel?: string; icon?: IconSource; selected?: boolean; hint?: string; onPress: () => void; children?: JSX.Element }) {
   return (
     <PressTarget accessibilityLabel={props.accessibilityLabel} accessibilityState={{ current: props.selected ? "page" : undefined }} onPress={props.onPress}
-      class={`h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center gap-2.5 rounded-(--radius-nav) px-3 ${props.selected ? "bg-accent active:bg-accent-active" : LIT_PLACE}`}>
+      class={`h-(--height-nav) pointer-coarse:h-(--touch) flex-row items-center gap-3 rounded-(--radius-nav) px-2.5 ${props.selected ? OPEN_PLACE : LIT_PLACE}`}>
       <If when={props.icon}>{(icon) => <Icon source={icon()} />}</If>
-      <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": !!props.selected }}>{props.label}</Text>
+      <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{props.label}</Text>
       {props.children}
       <If when={props.hint}><Text class="text-xs text-muted-foreground">{props.hint}</Text></If>
     </PressTarget>
@@ -216,7 +216,7 @@ function ProjectRow(props: { store: ChatStore; project: Project; open: boolean; 
   return (
     <ActionArea sections={actions()}><View {...row.area} class="group h-(--height-nav) pointer-coarse:h-(--touch) rounded-(--radius-nav)" classList={row.look()}><Toolbar class="h-full flex-row items-center pr-0.5">
       <row.Target />
-      <View class="min-w-0 flex-1 flex-row items-center gap-2.5 pl-3">
+      <View class="min-w-0 flex-1 flex-row items-center gap-3 pl-2.5">
         <Icon source={icons.folder} />
         <Text class="min-w-0 shrink truncate text-sm text-foreground" classList={{ "font-medium": props.current }}>{props.project.name}</Text>
         <If when={props.onToggle}>{(toggle) => <FoldButton label={t("project.chats", { name: props.project.name })} open={props.open} onToggle={toggle()} />}</If>
@@ -240,9 +240,9 @@ function Row(props: { ref: (row: ViewRef) => void; store: ChatStore; conversatio
   return (
     <ActionArea sections={conversationActions(props.store, props.conversation, props.onRename, props)}><View {...row.area} class="group h-(--height-nav) pointer-coarse:h-(--touch) rounded-(--radius-nav)" classList={row.look()}><Toolbar class="h-full flex-row items-center pr-0.5">
       {/* Around the button, so that the keyboard shows the hint too, but not the menu, whose arrow key would put it away. It stands outside the list. */}
-      <View tooltip={<Hint beside={BESIDE_LIST} label={exactly().format(props.conversation.updatedAt)} />} class="h-full min-w-0 flex-1 flex-row items-center gap-2 pl-3">
+      <View tooltip={<Hint beside={BESIDE_LIST} label={exactly().format(props.conversation.updatedAt)} />} class="h-full min-w-0 flex-1 flex-row items-center gap-2 pl-2.5">
         <row.Target ref={props.ref} />
-        <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": selected() || Boolean(props.conversation.unread) }}>{props.conversation.title}</Text>
+        <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": Boolean(props.conversation.unread) }}>{props.conversation.title}</Text>
         <If when={props.conversation.unread}><UnreadDot /></If>
       </View>
       <ConversationMenu store={props.store} conversation={props.conversation} onRename={props.onRename} onMove={props.onMove} onShare={props.onShare} onLeave={props.onLeave} onSelect={props.onSelect}
@@ -271,7 +271,7 @@ export function UnreadDot(props: { class?: string }) {
 function Skeleton() {
   return (
     <View role="status" accessibilityLabel={t("list.loading")} class="animate-pulse gap-4 px-3 py-3 motion-reduce:animate-none">
-      <Each of={["w-24", "w-40", "w-32", "w-44", "w-28"]}>{(width) => <View class={`h-3.5 rounded-(--radius-tag) bg-muted ${width()}`} />}</Each>
+      <Each of={["w-24", "w-40", "w-32", "w-44", "w-28"]}>{(width) => <View class={`h-3.5 rounded-(--radius-tag) bg-foreground/8 ${width()}`} />}</Each>
     </View>
   );
 }

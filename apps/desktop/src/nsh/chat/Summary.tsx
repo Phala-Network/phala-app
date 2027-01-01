@@ -27,7 +27,7 @@ export function Summary(props: { compaction: AssistantMessage; modelName: string
         <Line />
       </View>
       <If when={props.open && props.compaction.status !== "streaming"}>
-        <View class="gap-3 rounded-(--radius-group) border border-border px-4 py-3">
+        <View class="gap-3 rounded-(--radius-group) bg-muted px-4 py-3">
           <Text class="text-xs leading-4 text-muted-foreground">{t("compact.about")}</Text>
           <Markdown text={textOf(props.compaction)} streaming={false} saveFile={props.saveFile} />
           <View class="flex-row flex-wrap items-center gap-x-2 gap-y-1">

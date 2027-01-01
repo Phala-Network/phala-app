@@ -39,7 +39,7 @@ It keeps the states of its machines as the [cluster autoscaler](https://github.c
 
 ## Alarms
 
-It writes to its log and does nothing else. Watch for these:
+The main machine of the database looks at its notes every minute and raises the alarm ([database/README.md](../chat/database/README.md#alarms)): if it does nothing for 20 minutes, if none is free, if one after the other fails, or if the platform does not delete them. So it rings also at the limit of a day, after a stop with no computer left, and while you drain. It begins with `operate.sh pool` and ends with `operate.sh pool … off`. Why, the program's log says:
 
 | In the log | Means |
 | --- | --- |
@@ -49,7 +49,7 @@ It writes to its log and does nothing else. Watch for these:
 | `nothing was done` (error) | The settings do not fit the app, the database is another one, or it is not clear which machine is which. The line names it |
 | No line `works` after a start, or the program does not run | Nobody replaces or deletes computers. They still switch themselves off |
 
-The spending alert of the workspace is a second one, as it does not depend on this program.
+The low balance alert of the workspace is a second one, as it does not depend on this program.
 
 ## Limits
 
@@ -62,33 +62,29 @@ These are known and accepted for a small trial that somebody watches:
 - A machine whose making gave no answer, and that is not listed, counts for `max` for an hour, and is not waited for after 10 minutes. If it comes even later, there is one more for a moment, until it is deleted.
 - The platform takes no mark that makes a request count once. So nothing proves that it never makes two for one request. Two with one name stop the program.
 
-**The money limit is part of this program, so it does not stop somebody who has its key.** Do not switch this on without a spending alert or a quota on the workspace.
+**The money limit is part of this program, so it does not stop somebody who has its key.** Do not switch this on without a limit that does not depend on it: a quota of the workspace, or a workspace of its own with little credit, no automatic top-up and a low balance alert.
 
 ## Set up
 
 1. **App and template.** The accepted release names one app ID, so all computers are machines of one app, which holds nothing else. Create its first machine from the released compose, with port 8443 in its `port_policy`, on a host whose processor and version the release was measured on (`phala deploy --node …`): on another kind it does not start, or the chat service refuses it and all that are made like it. New ones are made like it. They get its SSH keys too: it must have none (`phala ssh-keys show <machine>`, then `phala ssh-keys revoke`). Give it a name of another form than `<name>-<number>`, or the program refuses to work. Then stop it. It must stay, and costs its disk.
-2. **Key.** In the dashboard, make a service account and a key for it, with access to **this app only**, the scopes `apps:write`, `cvms:write` and `cvms_delete:write`, and an IP rule for the address of this program. Only a person can do that.
-3. **Database user.** It sees which addresses are taken, whether a run has them, and when it was last. Like every user of the database it can also listen when the chat service tells its instances that something changed. It does not learn whose a computer is or what changed for whom, nor anything else.
-
-   ```sql
-   create role computer_pool login password '…';
-   grant select, insert, update, delete on pool_machines, pool_days to computer_pool;
-   grant usage on sequence pool_numbers to computer_pool;
-   grant select, delete, insert (address) on pool_computers to computer_pool;
-   ```
-
-4. **Program.** Run the image away from the chat service, with the settings as a file and `PHALA_CLOUD_API_KEY` and `DATABASE_URL` from a secret store. The database needs a certificate that can be verified.
+2. **Key.** In the dashboard, make a service account and a key for it, with the scopes `apps:write`, `cvms:write` and `cvms_delete:write` (under `Custom`: Apps and CVMs on Write, Delete CVMs on Allow), without approvals, and with an IP rule for the address of this program. Only a signed-in person can do that. It must reach **this app only**, and the dashboard has no field for that: give the app a workspace of its own, or make the key through the API with `app_access`. It ends after a year at most, and with it the program's work.
+3. **Database user.** `computer_pool` is there from the database's first start, with its password (`POOL_PASSWORD`), and `operate.sh pool` gives it its rights ([database/README.md](../chat/database/README.md#commands)). It sees which addresses are taken, whether a run has them, and when it was last. Like every user of the database it can also listen when the chat service tells its instances that something changed, and so hears the id of each vault in that moment. From the times it can guess which vault a computer belongs to. It reads no chat, name or account.
+4. **Program.** Run the image away from the chat service, on a machine of its own, with what [deploy/make-compose.sh](deploy/make-compose.sh) makes of the settings below, without public logs and SSH keys, and with `PHALA_CLOUD_API_KEY` and `DATABASE_PASSWORD` from a secret store. `database` names the same files as for the chat service: the one machine that leads, and who it has to be. It refuses every other one. **After a switch or a restore of the database it needs the new settings, as the service does.** Until then it makes and deletes nothing, and the database's alarm says so.
 
 ```json
 {
-  "app": "<app ID>",
-  "template": "<UUID of the template>",
-  "release": "<compose hash of the accepted release>",
-  "name": "chat-computer",
-  "ready": 2,
-  "max": 20,
-  "dollars_per_day": 20,
-  "dollars_per_hour": 0.12
+  "image": "ghcr.io/phala-network/phala-computer-pool@sha256:<digest>",
+  "database": {"settings": "<database.json>", "authority": "<ca.crt>"},
+  "pool": {
+    "app": "<app ID>",
+    "template": "<UUID of the template>",
+    "release": "<compose hash of the accepted release>",
+    "name": "chat-computer",
+    "ready": 2,
+    "max": 20,
+    "dollars_per_day": 20,
+    "dollars_per_hour": 0.12
+  }
 }
 ```
 
@@ -106,12 +102,12 @@ The chat service accepts exactly one release. While the two differ, it refuses e
 
 The way back is the same, with the release before. The chat service for it must be a build that knows migration 0009.
 
-To switch everything off, set `ready` to 0 and wait for `drained`. Only then delete the template by hand: without it this program does nothing, so the others would stay. `drained` does not know of a machine whose making gave no answer more than an hour ago and that may still come. If the log has `no machine was made` with `the platform failed` from the last day, leave the template and this program for one more day.
+To switch everything off, set `ready` to 0 and wait for `drained`. Then stop the program, and end the alarm with `operate.sh pool a off`. Only then delete the template by hand: without it this program does nothing, so the others would stay. `drained` does not know of a machine whose making gave no answer more than an hour ago and that may still come. If the log has `no machine was made` with `the platform failed` from the last day, leave the template and this program for one more day.
 
 ## If something is stolen
 
 - **The key** can make machines in this app, up to the workspace's quota and at our cost, and run any program in them. It can change or delete machines, so that people lose what changed since the last save and find none free. It cannot read files, chats or keys: a machine that runs another program does not pass the chat service's checks, and gets nothing. It cannot reach other apps, SSH keys, secrets or billing.
-- **The database password** can add addresses, which fail the same checks, and remove computers.
+- **The database password** can add addresses, which fail the same checks, and remove computers. It hears which vault changes when, without what, and can so guess whose a computer is. It can send such notices itself: a device then looks for nothing new, or a notice of a reply does not come.
 
 The chat service never trusts a machine because it comes from here.
 
@@ -122,3 +118,5 @@ Needs Postgres in `DATABASE_URL`. The platform is a stand-in with the real one's
 ```sh
 cargo test
 ```
+
+[deploy/make-compose.test.sh](deploy/make-compose.test.sh) needs Docker Compose, jq and openssl.

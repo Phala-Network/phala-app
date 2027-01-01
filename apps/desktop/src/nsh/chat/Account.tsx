@@ -11,7 +11,6 @@ import { SignInCode } from "./SignInCode";
 import { StartPage, Step } from "./StartPage";
 import { Around } from "./surround";
 
-const PROVIDERS: readonly AccountProvider[] = ["phala", "redpill"];
 const labelOf = (provider: AccountProvider) => SERVICE_PROVIDERS[provider].label;
 
 export function SignInPage(props: { account: AccountStore; corner?: JSX.Element }) {
@@ -21,7 +20,7 @@ export function SignInPage(props: { account: AccountStore; corner?: JSX.Element 
     <StartPage corner={props.corner}>
       <Step icon={icons.lock} title={t("signIn.title")} text={t("page.welcomeAbout")}>
         <SignInChoices account={props.account} />
-        <Text class="text-pretty pt-1 text-center text-sm leading-5 text-muted-foreground">{t("signIn.choose")}</Text>
+        <Text class="text-pretty pt-1 text-center text-sm leading-5 text-muted-foreground">{t(props.account.providers.length > 1 ? "signIn.choose" : "signIn.onlyOne")}</Text>
       </Step>
     </StartPage>
   );
@@ -33,7 +32,7 @@ function SignInChoices(props: { account: AccountStore; onDone?: () => void }) {
   return (
     <View class="gap-3">
       <If when={account.waiting()} else={
-        <Each of={PROVIDERS}>
+        <Each of={account.providers}>
           {(provider) => <Button size="md" label={t("signIn.continueWith", { provider: labelOf(provider()) })} mark={providerMark(provider())} disabled={account.loading()} onPress={() => void signIn(provider())} />}
         </Each>
       }>
@@ -69,7 +68,7 @@ export function AccountAvatar(props: { account: Account; small?: boolean }) {
   // Grows with the initials.
   const size = () => (props.small ? 24 : 32) * Math.min(2, fontScale());
   return <Avatar name={props.account.name} accessibilityLabel="" class="shrink-0 rounded-full" style={{ width: size(), height: size() }}
-    fallbackClass={`items-center justify-center rounded-full font-medium text-muted-foreground ${props.small ? "bg-accent-active pt-0.5 text-[10px] leading-4" : "bg-muted text-xs"}`} />;
+    fallbackClass={`items-center justify-center rounded-full font-medium text-muted-foreground ${props.small ? "bg-accent pt-0.5 text-[10px] leading-4" : "bg-muted text-xs"}`} />;
 }
 
 export function AccountMenu(props: { store: AccountStore; account: Account; onSettings: () => void; onSignOut: () => void; onShortcuts?: () => void }) {
@@ -94,9 +93,9 @@ export function AccountMenu(props: { store: AccountStore; account: Account; onSe
     ] },
   ];
   return (
-    <View class="border-t border-border px-2 py-1">
+    <View class="px-2.5 pb-2 pt-1">
       <ActionMenu placement="top" label={t("account.label", { name: [props.account.name, ...new Set([paidBy(), payer().workspace])].filter(Boolean).join(", ") })} sections={sections()}
-        class={`min-h-(--height-nav) pointer-coarse:min-h-(--touch) w-full flex-row items-center gap-1.5 rounded-(--radius-nav) px-2 ${LIT_PLACE} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted`}>
+        class={`min-h-(--height-nav) pointer-coarse:min-h-(--touch) w-full flex-row items-center gap-1.5 rounded-(--radius-nav) px-2.5 ${LIT_PLACE} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-sidebar-accent`}>
         <AccountAvatar small account={props.account} />
         <View class="min-w-0 shrink flex-row items-center gap-1">
           <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground">{props.account.name}</Text>

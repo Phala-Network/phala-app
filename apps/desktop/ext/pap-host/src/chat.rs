@@ -79,9 +79,9 @@ pub(crate) async fn cancel_login(client: &impl Backend, params: &Value) -> Resul
     let id: String = field(params, "id")?;
     let request = rpc::CancelChatLogin { id: id.clone() };
     account::cancel_login(id, async {
-        let late = ui_api::call(client, request).await?;
-        let late = late.map(|(provider, key)| Ok::<_, String>(credential(issuer(provider)?, key)));
-        Ok::<_, CallError>(late.transpose()?)
+        // The background service ends the key itself, as this app can be gone before it comes.
+        ui_api::call(client, request).await?;
+        Ok::<_, CallError>(None)
     })
     .await
 }

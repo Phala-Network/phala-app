@@ -154,7 +154,7 @@ export function versionsOfItem(messages: readonly Message[], item: PreviewItem):
 
 /** More characters are shown as source only: a device may take too long to draw them, and holds up the app meanwhile. */
 const LARGEST: Record<PreviewKind, number> = { page: 500_000, document: 500_000, drawing: 100_000, diagram: 10_000 };
-export const tooLarge = ({ kind, source }: PreviewItem) => source.length > LARGEST[kind];
+export const tooLarge = ({ kind, source }: Pick<PreviewItem, "kind" | "source">) => source.length > LARGEST[kind];
 
 /** The tags of a page, up to the `>` that is in no value. */
 function tagsOf(page: string): string[] {

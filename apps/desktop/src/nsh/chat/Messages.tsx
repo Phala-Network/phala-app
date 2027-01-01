@@ -14,6 +14,7 @@ import { asDocument, readMarkdown } from "./markdown-document";
 import { type CodeFolds, FoundText, Markdown } from "./Markdown";
 import { MessageInput } from "./MessageInput";
 import { itemInPlaceOf, type PreviewItem } from "./preview/find";
+import { FileCards } from "./preview/FileCards";
 import { PreviewCard, PreviewCards } from "./preview/Preview";
 import type { ReadAloud } from "./read-aloud";
 import { cutShort, endedBy, shownProof } from "./reply-end";
@@ -52,9 +53,12 @@ export interface MessageActions {
   openMemory: () => void;
   /** Opens something the reply made beside the chat. */
   preview: (item: PreviewItem) => void;
+  /** Opens a file that the model gave beside the chat. */
+  openGiven: (message: Message, file: GivenFile) => void;
   /** Saves a file that the model gave. */
   saveGiven: (file: GivenFile) => Promise<void>;
-  openBilling: () => void;
+  /** Absent where the provider has no page for it. */
+  openBilling?: () => void;
   signIn: () => void;
 }
 
@@ -371,9 +375,10 @@ export function Reply(props: {
         <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
       </View>
       <Each of={parts().map((_, index) => index)}>
-        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} complete={props.message.status === "done"} onFlow={index() === parts().length - 1 ? flows.set : undefined} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} onSave={props.saveFile && props.actions?.saveGiven} found={props.found?.(index())} instead={instead} />}
+        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} complete={props.message.status === "done"} onFlow={index() === parts().length - 1 ? flows.set : undefined} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} found={props.found?.(index())} instead={instead} />}
       </Each>
       <If when={streaming() || settled() ? props.actions : undefined}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
+      <FileCards message={props.message} onOpen={props.actions && ((file) => props.actions!.openGiven(props.message, file))} onSave={props.saveFile && props.actions?.saveGiven} />
       {/* As high as the lines that may take its place, with the mark where theirs is. */}
       <If when={streaming() && !stopping() && thinking()}><View class="min-h-8 pointer-coarse:min-h-(--touch) justify-center"><WorkingMark working /></View></If>
       <If when={streaming() && !stopping() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
@@ -399,7 +404,7 @@ export function Reply(props: {
               <If when={error().kind === "verification" ? undefined : props.actions}>
                 {(actions) => (
                   <View class="flex-row gap-2">
-                    <If when={error().kind === "quota"}><Button size="xs" label={t("common.billing")} icon={icons.creditCard} onPress={actions().openBilling} /></If>
+                    <If when={error().kind === "quota" ? actions().openBilling : undefined}>{(open) => <Button size="xs" label={t("common.billing")} icon={icons.creditCard} onPress={() => open()()} />}</If>
                     <If when={error().kind === "unauthorized"}><Button size="xs" label={t("account.again")} onPress={actions().signIn} /></If>
                     <If when={props.asked}><Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} disabled={actions().busy() || !actions().ready()} onPress={() => actions().retry(props.message)} /></If>
                     {more(actions())}
@@ -468,7 +473,7 @@ function Again(props: { message: AssistantMessage; actions: MessageActions }) {
 }
 
 /** One piece of a reply, at its place. Kinds without a look of their own are left out. */
-function Part(props: { part?: MessagePart; sources: readonly Source[]; active: boolean; /** Whether the reply ended by itself. */ complete: boolean; /** Is told whether its words are still coming to the page. */ onFlow?: (flows: boolean) => void; /** Whether it begins in front of the reader. */ fresh: boolean; /** Whether its stream is lost for now. */ lost: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; onSave?: (file: GivenFile) => Promise<void>; found?: Found; instead?: (code: string) => (() => JSX.Element) | undefined }) {
+function Part(props: { part?: MessagePart; sources: readonly Source[]; active: boolean; /** Whether the reply ended by itself. */ complete: boolean; /** Is told whether its words are still coming to the page. */ onFlow?: (flows: boolean) => void; /** Whether it begins in front of the reader. */ fresh: boolean; /** Whether its stream is lost for now. */ lost: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; found?: Found; instead?: (code: string) => (() => JSX.Element) | undefined }) {
   const reasoning = () => props.part?.type === "reasoning" ? props.part : undefined;
   const text = () => props.part?.type === "text" ? props.part.text : undefined;
   const search = () => props.part?.type === "search" ? props.part : undefined;
@@ -477,7 +482,7 @@ function Part(props: { part?: MessagePart; sources: readonly Source[]; active: b
   const step = () => props.part?.type === "tool" ? props.part : undefined;
   const line = () => <>
     <If when={search()}>{(part) => <WebSearch part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>
-    <If when={step()}>{(part) => <ComputerStep part={part()} active={props.active} open={props.open} onToggle={props.onToggle} onSave={props.onSave} />}</If>
+    <If when={step()}>{(part) => <ComputerStep part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>
   </>;
   return (
     <If when={reasoning()} else={<If when={text()} else={line()}>{(value) => <Markdown text={props.found ? value() : smooth.text()} sources={props.sources} streaming={smooth.flowing()} soft={smooth.soft()} folds={props.folds} saveFile={props.saveFile} found={props.found} instead={props.instead} />}</If>}>

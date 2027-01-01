@@ -7,6 +7,7 @@ import type { PhoneUser } from "./AppLock";
 import { originalOf, type ShrinkPicture, type TakePhoto } from "./attachments";
 import { noticeReply, noticesOn } from "./reply-notice";
 import type { ReadPdf } from "./documents/document";
+import type { DrawPdf } from "./documents/pdf-pages";
 import type { AskWindow } from "./AskWindow";
 import { downloadFile, type SaveFile } from "./save-file";
 import type { Shares } from "./service/shares";
@@ -28,6 +29,8 @@ export interface ChatHost {
   /** Opens the system's share menu with a link. Without it there is none. Closing the menu is no error. */
   shareLink?: (link: string) => Promise<void>;
   readPdf?: ReadPdf;
+  /** Without it a PDF is shown as its text. */
+  drawPdf?: DrawPdf;
   shrinkPicture?: ShrinkPicture;
   /** Without it there is no camera to use. An error with the code `EACCES` says that the user does not allow it. */
   takePhoto?: TakePhoto;
@@ -353,6 +356,7 @@ export function createChatStore(options: ChatStoreOptions) {
     copySecret: options.host?.copySecret,
     shareLink: options.host?.shareLink,
     readPdf: options.host?.readPdf,
+    drawPdf: options.host?.drawPdf,
     shrinkPicture: options.host?.shrinkPicture,
     takePhoto: options.host?.takePhoto,
     /** The import under way: it goes on when its sheet is closed. */

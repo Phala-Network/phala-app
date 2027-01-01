@@ -6,7 +6,7 @@ import { clientKeyView } from "./client-key";
 import { maskClientKey } from "../shared/lib/format";
 import { formatCount } from "../shared/lib/intl";
 import { useCopy } from "./pages/use-copy";
-import { followBalance, showsPlan, usedUpPlan, weeklyUsage } from "./pages/account-balance";
+import { confirmedBilling, followBalance, showsPlan, usedUpPlan, weeklyUsage } from "./pages/account-balance";
 import { agentsView } from "./pages/agents";
 import { AccessNotice, AgentRow } from "./pages/agent-row";
 import { LocalApiExamples } from "./pages/local-api-examples";
@@ -204,7 +204,13 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
   const balances = resource(identity, async (key) => ({
     key, value: await api.getAccountBalance({ kind: "profile", profileId: props.profile.id }),
   }));
-  const balance = () => balances()?.key === identity() ? balances()?.value : undefined;
+  const reported = () => balances()?.key === identity() ? balances()?.value : undefined;
+  const confirmed = confirmedBilling(identity, reported);
+  const balance = (): AccountBalance | null | undefined => {
+    const value = reported();
+    const billing = confirmed();
+    return value && { ...value, funding: value.funding ?? billing?.funding ?? null, overflowToCredits: value.overflowToCredits ?? billing?.overflowToCredits ?? null };
+  };
   const usedUp = () => { const value = balance(); return value && usedUpPlan(props.profile, value); };
   followBalance(() => props.enabled, balances);
   const scopeSlug = (value: AccountBalance) => props.profile.provider === "phala" ? value.scope.workspaceSlug : value.scope.organizationSlug;
@@ -231,8 +237,8 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
           </View>
         }>
           <If when={usedUp()} else={
-            <If when={value().subscriptionInactive || value().usedPercent != null}>
-              <Text class="min-w-32 flex-1 text-xs text-muted-foreground">{weeklyUsage(value()) ?? ""}</Text>
+            <If when={props.profile.provider === "phala" || value().subscriptionInactive || value().usedPercent != null ? weeklyUsage(value(), props.profile.provider) : undefined}>
+              {(usage) => <Text class="min-w-32 flex-1 text-xs text-muted-foreground">{usage()}</Text>}
             </If>
           }>
             {(plan) => (

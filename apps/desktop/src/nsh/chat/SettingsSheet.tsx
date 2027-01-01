@@ -182,7 +182,7 @@ export function ChatSettings(props: ChatSettingsProps) {
           </SettingRow>
           <SettingRow title={t("common.pair", { name: t("payer.title"), value: payerOf(props.account).workspace })} description={aboutPayer(payerOf(props.account))} last>
             <If when={props.accounts.severalPayers}><Button label={t("payer.change")} onPress={() => props.onOpen("payer")} /></If>
-            <Button label={t("common.billing")} onPress={() => void props.accounts.openBilling()} />
+            <If when={!payerOf(props.account).withoutBilling}><Button label={t("common.billing")} onPress={() => void props.accounts.openBilling()} /></If>
           </SettingRow>
         </Group>
         <If when={props.vault}>{(vault) => <CodeSettings vault={vault()} onShow={() => props.onOpen("code")} />}</If>

@@ -1071,7 +1071,8 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       try {
         await send({
           method: "POST", path: `/v1/chats/${chat}/erase`,
-          body: { state: nowAfter(chat, state ?? 0), messages: shells, blobs: images, compactions },
+          // A pending deletion can precede the head of a new copy. The chat itself already has a state.
+          body: { state: nowAfter(chat, state ?? (await keptChat(chat))?.seq ?? 0), messages: shells, blobs: images, compactions },
         });
       } catch (error) {
         return refused(chat, error);

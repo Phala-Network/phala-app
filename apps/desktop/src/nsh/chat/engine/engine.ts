@@ -871,7 +871,7 @@ export function createChatEngine(options: EngineOptions) {
       if (!conversation || !messageOf(id, messageId)) return;
       if (streaming(id)) throw new ChatError("busy", "A reply is being written.");
       const local = following ? withFollowing(conversation.messages, messageId).map((one) => one.id) : [messageId];
-      const stored = conversation.temporary ? { ids: [], others: false } : await records.erase(id, messageId, following, shown).catch(async (error) => {
+      const stored = conversation.temporary ? { ids: [], others: false } : await records.erase(id, messageId, following, shown, local).catch(async (error) => {
         // Whoever asks again shows what there is now.
         if (error instanceof ChatError && error.kind === "conflict") await settle(id);
         throw error;

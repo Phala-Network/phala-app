@@ -119,6 +119,8 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
   const revisions = new Map<string, number>();
   /** What the last known revision holds. */
   const storedMessages = new Map<string, Message>();
+  /** Deleted here before this device knew that they had arrived: they still have to go. */
+  const leaving = new Set<string>();
   const heads = new Map<string, Head>();
   const images = new Set<string>();
   const projects = new Map<string, StoredProject>();
@@ -132,9 +134,13 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
   const computers = new Map<string, StoredComputer>();
   let making: Promise<void> | undefined;
   const place = (chat: string, id: string) => `${chat}/${id}`;
+  const remember = (message: Message) => {
+    storedMessages.set(message.id, message);
+    if (message.erased) leaving.delete(message.id);
+  };
   const noteStored = (message: Message) => {
     const first = !storedMessages.has(message.id);
-    storedMessages.set(message.id, message);
+    remember(message);
     if (first && message.role === "user") onStored?.(message.id);
   };
   let settings: ChatSettings = { instructions: "" };
@@ -267,16 +273,14 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
     }
   };
 
-  /** Deleted here before this device knew that they had arrived: they still have to go. */
-  const leaving = new Set<string>();
-
   /** What is not stored yet. A reply is the service's to write until its run is over. */
   const changed = ({ messages: all, compactions = [] }: Conversation) => [...all, ...compactions].filter((message) => {
     const stored = storedMessages.get(message.id);
     // A summary is only ever written here as a copy, for a chat made from another.
     if (message.role === "assistant" && message.compaction && (stored || !isUsable(message))) return false;
     // Only a deletion empties one that is stored, as it takes along what belongs to it, and only bringing it back fills it again. The page hears of both a moment later.
-    if (stored && Boolean(stored.erased) !== Boolean(message.erased)) return leaving.has(message.id);
+    if (leaving.has(message.id)) return Boolean(message.erased);
+    if (stored && Boolean(stored.erased) !== Boolean(message.erased)) return false;
     return message !== stored && (message.role === "user" || message.run.state === "over")
       && !(stored && encodeMessage(stored) === encodeMessage(message));
   });
@@ -313,13 +317,12 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
     shells.forEach(known);
     // An unsaved version of the message may still need them.
     for (const id of removed) images.delete(id);
-    for (const message of erased) storedMessages.set(message.id, shellOf(message));
+    for (const message of erased) remember(shellOf(message));
     return { ids: [...ids], others: messages.some((message) => !message.erased && !ids.has(message.id)) || stored.some(({ record, role }) => role !== "compaction" && !isMessage(record)) };
   };
 
   /** One that was deleted here before this device knew of it at the service stays deleted. Any other may have been brought back. */
   const joined = (theirs: Message, ours: Message): Message => {
-    if (ours.erased && !storedMessages.has(ours.id)) leaving.add(ours.id);
     return leaving.has(ours.id) ? ours : mergeMessage(theirs, ours);
   };
 
@@ -336,7 +339,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       // It had arrived.
       await storage.sync?.(chat);
       await eraseStored(chat, message.id, false, (await storage.heads()).find((head) => head.chat === chat)?.state);
-      return void leaving.delete(message.id);
+      return;
     }
     await writeImages(chat, message);
     let stored: Message;
@@ -547,7 +550,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
   };
   const taken = (opened: readonly Awaited<ReturnType<typeof open>>[]): Message[] => opened.map(({ record, message }) => {
     known(record);
-    storedMessages.set(message.id, message);
+    remember(message);
     for (const part of message.parts) if (part.type === "image") images.add(part.id);
     return message;
   });
@@ -889,7 +892,10 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
         const conversation = find(id);
         const reply = conversation?.messages.find((message) => message.id === replyId);
         if (!conversation || !reply?.parentId) throw new ChatError("interrupted", "The chat was deleted.");
-        const unsent = changed(conversation);
+        // A plain write at the start of a turn would leave the images and summaries behind.
+        const pending = changed(conversation);
+        for (const message of pending) if (message.erased) await writeMessage(id, message);
+        const unsent = pending.filter((message) => !message.erased);
         for (const message of unsent) await writeImages(id, message);
         const head = nextHead(conversation);
         const next = (record: string, data: string): ChatRecord => ({ chat: id, id: record, revision: (revisions.get(place(id, record)) ?? 0) + 1, data });
@@ -920,7 +926,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       const gone = new Set(erased.map((record) => record.id));
       if (covered.some((message) => !message.erased && gone.has(message.id))) {
         erased.forEach(known);
-        for (const { id: messageId, data } of erased) storedMessages.set(messageId, decodeMessage(data));
+        for (const { data } of erased) remember(decodeMessage(data));
         update(id, (conversation) => eraseFrom(conversation, gone));
         throw new ChatError("conflict", "A message was deleted.");
       }
@@ -979,17 +985,19 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
      * when the chat is not in this `state` any more, which is the one that the user saw. Tells which went,
      * and whether anything else is stored in the chat.
      */
-    erase: (chat: string, messageId: string, following: boolean, state: number | undefined) => inTurn(async () => {
+    erase: (chat: string, messageId: string, following: boolean, state: number | undefined, local: readonly string[]) => inTurn(async () => {
+      let offline = false;
       try {
         await storage.sync?.(chat);
       } catch (error) {
         // Without a connection only what never arrived can go. If it did, the empty place is written over it later.
-        const here = find(chat)?.messages ?? [];
-        const leaving = following ? withFollowing(here, messageId) : here.filter(({ id }) => id === messageId);
-        if (!(error instanceof ChatError && error.kind === "network") || leaving.some(({ id }) => storedMessages.has(id))) throw error;
-        return { ids: [], others: true };
+        if (!(error instanceof ChatError && error.kind === "network") || local.some((id) => storedMessages.has(id))) throw error;
+        offline = true;
       }
-      return eraseStored(chat, messageId, following, state);
+      // A new request is limited to what was shown, even if this chat had no state yet.
+      const result = offline ? { ids: [], others: true } : await eraseStored(chat, messageId, following, state ?? 0);
+      for (const id of local) if (!storedMessages.has(id)) leaving.add(id);
+      return result;
     }),
 
     /** The chat is back in the list when this fails. Tells whether it is in the bin. */
@@ -1066,7 +1074,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
     },
 
     /** Whether the service has the message as it was, also again. */
-    isThere(id: string) { const stored = storedMessages.get(id); return !!stored && !stored.erased; },
+    isThere(id: string) { const stored = storedMessages.get(id); return !!stored && !stored.erased && !leaving.has(id); },
 
     /** What can be brought back, by chat: whole ones by their title, and messages that were erased or that another reply took the place of. */
     async removed(): Promise<RemovedList> {

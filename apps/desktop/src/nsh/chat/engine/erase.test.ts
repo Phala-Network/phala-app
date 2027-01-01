@@ -3,7 +3,7 @@ import { createChatEngine } from "./engine";
 import { idleService } from "./fake-service";
 import { type ChatStorage, memoryValues, plainStorage } from "./storage";
 import { decode, encode, encodeMessage, recordsOf } from "./stored";
-import { activePath, textOf, versionsOf } from "./tree";
+import { activePath, shellOf, textOf, versionsOf } from "./tree";
 import { ChatError, type Conversation, type Message, type MessagePart } from "./types";
 import { contextOf } from "./wire";
 import { offered } from "./trial";
@@ -107,6 +107,55 @@ test("what is saved while a message is being deleted does not bring it back", as
   await engine.saved();
   const stored = (await storage.record("chat", "q2"))!;
   expect([shown(now()), stored.revision, decode<Message>(stored.data).erased, now().title]).toEqual([["q1b", "a1b", "deleted", "a2"], 2, true, "Renamed"]);
+});
+
+/** Saving the first message of a copy failed, possibly after it arrived. */
+async function unsavedCopy(arrived: boolean, onErase?: () => Promise<void>) {
+  let fail = true;
+  const { storage, open } = await saved((storage) => ({
+    ...storage,
+    async write(record) {
+      if (!fail || record.chat === chat.id) return storage.write(record);
+      fail = false;
+      if (arrived) await storage.write(record);
+      throw new ChatError("network", "No answer.");
+    },
+  }), onErase);
+  const { engine } = await open();
+  engine.branch("a1b", "Copy");
+  await engine.saved();
+  const id = engine.state().selectedId;
+  const first = () => engine.state().conversations.find((one) => one.id === id)?.messages[0];
+  const message = first();
+  if (!message || id === chat.id) throw new Error("Missing copy.");
+  expect(Boolean(await storage.record(id, message.id))).toBe(arrived);
+  return { engine, storage, id, first, message };
+}
+
+test("a save while an unsaved message is being deleted cannot write it back", async () => {
+  const { engine, storage, id, first, message } = await unsavedCopy(false, async () => {
+    engine.rename(id, "Renamed");
+    await engine.saved();
+    expect(await storage.record(id, message.id)).toBe(undefined);
+  });
+  await engine.erase(message.id, false);
+  await engine.saved();
+  expect([first()?.erased, (await storage.record(id, message.id))?.data]).toEqual([true, encodeMessage(shellOf(message))]);
+  engine.dispose();
+});
+
+test("after a lost answer, another device can delete and bring back the message", async () => {
+  const { engine, storage, id, first, message } = await unsavedCopy(true);
+  const record = { chat: id, id: message.id, revision: 2, data: encodeMessage(shellOf(message)) };
+  await storage.erase(id, { messages: [record], images: [], compactions: [] });
+  await engine.refresh(id);
+  expect(first()?.erased).toBe(true);
+  await storage.write({ ...record, revision: 3, data: encodeMessage(message) });
+  await engine.refresh(id);
+  engine.rename(id, "Renamed");
+  await engine.saved();
+  expect([first()?.erased, (await storage.record(id, message.id))?.data]).toEqual([undefined, encodeMessage(message)]);
+  engine.dispose();
 });
 
 test("deleting all that follows, and what the versions of a message share", async () => {

@@ -338,6 +338,20 @@ const aChat = (chat: number, about: Partial<Conversation> = {}): Conversation =>
   messages: [{ role: "user", id: id(chat + 1), parentId: null, createdAt: 1, parts: [{ type: "text", text: "Hello" }] }],
 });
 
+test("a chat deleted during the check for what is gone for good can still be brought back", async () => {
+  const { tab, connection, model } = await devices([10]);
+  const here = tab(unshared(memoryValues()));
+  connection.answer = async () => {
+    connection.answer = undefined;
+    const other = tab();
+    await other.heads();
+    await remove(other, id(10));
+    await other.delivered?.();
+  };
+  expect(await here.gone?.([id(10), id(20)])).toEqual([id(20)]);
+  expect(model.rows.get(id(10))?.deleted).toBe(true);
+});
+
 test("what is deleted without a connection is gone here at once and after a restart, and at the service once it can be asked", async () => {
   const { tab, rows, asked, connection } = await devices([10, 20, 30]);
   const values = memoryValues();
@@ -1774,6 +1788,35 @@ test("a message that never arrived is deleted without a connection, and one that
     expect([arrived, stored(), textsOf(now())!.includes("Rolls"), textsOf(now())!.includes("Bread")]).toEqual([arrived, true, false, true]);
     engine.dispose();
   }
+});
+
+test("a copy can finish saving after its first message arrived without an answer and was deleted offline", async () => {
+  const { open, connection, records, elsewhere } = await withEngine([saying(10, "One", "Two", "Three", "Four")]);
+  const { engine } = await open();
+  engine.select(id(10));
+  await engine.readAll();
+  connection.answer = (method, path) => {
+    if (method === "PUT" && path.includes("/records/")) {
+      connection.answer = undefined;
+      connection.up = false;
+      throw new Unanswered();
+    }
+  };
+  engine.branch(id(14), "Copy");
+  await engine.saved();
+  const copy = engine.state().selectedId;
+  const [first] = [...records.values()].filter((record) => record.chat_id === copy);
+  if (!first || copy === id(10)) throw new Error("Missing copy.");
+  expect([connection.up, records.has(copy)]).toEqual([false, false]);
+  await engine.erase(first.id, false);
+  await engine.saved();
+  connection.up = true;
+  engine.rename(copy, "Renamed");
+  await engine.saved();
+  const stored = await elsewhere.records([copy]);
+  expect([stored.length, records.has(copy), Boolean(engine.state().history.unsaved)]).toEqual([5, true, false]);
+  expect(decode<{ erased?: boolean }>((await elsewhere.record(copy, first.id))?.data ?? "").erased).toBe(true);
+  engine.dispose();
 });
 
 test("a chat that was just begun with a turn is not deleted with what another device wrote there before this one heard of it", async () => {

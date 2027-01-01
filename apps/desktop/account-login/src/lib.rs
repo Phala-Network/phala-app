@@ -389,7 +389,16 @@ impl PendingLogin {
 
     /// Gives the sign-in up, and tells the key that Phala made for it. RedPill makes one only
     /// for `credential`. Fails when Phala can have made one that does not come.
-    pub async fn unused_key(mut self) -> Result<Option<(ServiceProvider, String)>, Error> {
+    pub async fn unused_key(self) -> Result<Option<(ServiceProvider, String)>, Error> {
+        let provider = self.profile.provider;
+        Ok(self
+            .unused_chat_key()
+            .await?
+            .map(|(key, _)| (provider, key)))
+    }
+
+    /// Wait for the final device poll before deciding whether to revoke a refresh token.
+    pub async fn unused_chat_key(mut self) -> Result<Option<(String, bool)>, Error> {
         let provider = self.profile.provider;
         if self.saved || provider != ServiceProvider::Phala {
             return Ok(None);
@@ -401,7 +410,11 @@ impl PendingLogin {
                 return Err(lost);
             }
         }
-        Ok(self.making.key.get().map(|key| (provider, key.clone())))
+        Ok(self
+            .making
+            .key
+            .get()
+            .map(|key| (key.clone(), self.making.pair.get().is_some())))
     }
 
     pub async fn cancel(&mut self) -> Result<(), Error> {
@@ -454,8 +467,7 @@ pub async fn end_key(provider: ServiceProvider, key: &str, phala: &str) -> Resul
                 Some(http.get(account).bearer_auth(key)),
             )
         }
-        // Its answer comes when it is done. What is asked with an ended key says 403, as for a
-        // key that may not see the account.
+        // RedPill reports an already ended key with device_unavailable.
         _ => (http.delete(KEY_URL).bearer_auth(key), None),
     };
     timeout(Duration::from_secs(5), end_at(revoke, account))
@@ -468,16 +480,28 @@ async fn end_at(
     revoke: reqwest::RequestBuilder,
     account: Option<reqwest::RequestBuilder>,
 ) -> Result<(), Error> {
-    let status = |request: reqwest::RequestBuilder| async {
-        let sent = request.send().await.ok().map(|answer| answer.status());
-        let status = sent
-            .filter(|status| !status.is_server_error() && *status != StatusCode::TOO_MANY_REQUESTS);
-        status.ok_or("The provider could not be asked to end the key.")
+    let status = |status: StatusCode| {
+        if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {
+            Err("The provider could not be asked to end the key.")
+        } else {
+            Ok(status)
+        }
     };
-    let revoked = status(revoke).await?;
+    let (revoked, _, body) = receive(revoke).await?;
+    let revoked = status(revoked)?;
     let ended = match account {
-        Some(account) => status(account).await? == StatusCode::UNAUTHORIZED,
-        None => revoked.is_success(),
+        Some(account) => {
+            let reply = account
+                .send()
+                .await
+                .map_err(|_| "The provider could not be asked to end the key.")?;
+            status(reply.status())? == StatusCode::UNAUTHORIZED
+        }
+        None => {
+            revoked.is_success()
+                || (revoked == StatusCode::UNAUTHORIZED
+                    && refusal(body)["detail"]["error"] == "device_unavailable")
+        }
     };
     ended
         .then_some(())
@@ -711,9 +735,15 @@ pub async fn begin(
 }
 
 /// The desktop Chat host alone asks for a refresh token. Proxy profiles use begin.
-pub async fn begin_chat(profile: ConfidentialProfileInput) -> Result<PendingLogin, Error> {
+pub async fn begin_chat(
+    profile: ConfidentialProfileInput,
+    can_store: bool,
+) -> Result<PendingLogin, Error> {
     if profile.provider != ServiceProvider::Phala || !short::enabled("phala") {
         return Err("Chat tokens are unavailable.".into());
+    }
+    if !can_store {
+        return begin(profile, short::APP).await;
     }
     Waiting::request(profile, short::APP, "redpill:api-key offline_access")
         .await?

@@ -124,3 +124,86 @@ test("an exchange refusal leaves the key usable, and a 401 renews only the refus
     expect(await access(api, disk, save, pair.access)).toBe("new1");
   }
 });
+
+const live = (age: number): Secret => ({
+  key: "access", pair: { access: "access", refresh: "refresh", received: Date.now() - age, expires: Date.now() - age + 3600_000 },
+});
+const granted = () => Response.json({ access_token: "fresh", refresh_token: "next", expires_in: 3600, token_type: "Bearer" });
+
+test("a transient renewal failure keeps working access during backoff, never a rejected or disabled token", async () => {
+  for (const config of [cloud, redpill]) {
+    const api = issuer(config);
+    let disk = live(30 * 60_000);
+    const save = async (next: Secret) => { disk = next; };
+    let calls = 0;
+    globalThis.fetch = async () => { calls++; return Response.json({}, { status: 503 }); };
+    expect(await access(api, disk, save)).toBe("access");
+    expect(await access(api, disk, save)).toBe("access");
+    expect(calls).toBe(1);
+    await expect(access(api, disk, save, "access")).rejects.toThrow("renew");
+    await expect(access(api, disk, save)).rejects.toThrow("renew");
+    disk = live(30 * 60_000);
+    globalThis.fetch = async () => Response.json(config === cloud ? { error: "device_disabled" } : { detail: { error: "device_disabled" } }, { status: 403 });
+    await expect(access(api, disk, save)).rejects.toThrow("disabled");
+    await expect(access(api, disk, save)).rejects.toThrow("disabled");
+  }
+});
+
+test("an unanswered renewal of an expired token is a network failure, including during backoff", async () => {
+  const api = issuer(cloud);
+  let disk = live(3600_000);
+  globalThis.fetch = async () => { throw new TypeError("offline"); };
+  for (let n = 0; n < 2; n++) {
+    const failure = await access(api, disk, async next => { disk = next; }).catch(error => error.kind);
+    expect(failure).toBe("network");
+  }
+});
+
+test("setting the clock back eight hours cannot prolong a pause", async () => {
+  const api = issuer(cloud);
+  let now = clock();
+  Date.now = () => now;
+  let disk = live(3600_000);
+  const save = async (next: Secret) => { disk = next; };
+  now += 8 * 3600_000;
+  globalThis.fetch = async () => Response.json({}, { status: 503 });
+  await expect(access(api, disk, save)).rejects.toThrow("renew");
+  now -= 8 * 3600_000;
+  globalThis.fetch = async () => granted();
+  expect(await access(api, disk, save)).toBe("fresh");
+});
+
+test("a failed exchange pauses without blocking the key, and a failed proof uses the stored access", async () => {
+  for (const config of [cloud, redpill]) {
+    const api = issuer(config);
+    let now = clock(), calls = 0;
+    Date.now = () => now;
+    let disk: Secret = { key: "legacy" };
+    const save = async (next: Secret) => { disk = next; };
+    globalThis.fetch = async () => ++calls === 2 ? granted() : Response.json({}, { status: 503 });
+    expect(await access(api, disk, save)).toBe("legacy");
+    expect(await access(api, disk, save)).toBe("legacy");
+    expect(calls).toBe(1);
+    now += 60_000;
+    expect(await access(api, disk, save)).toBe("fresh");
+    expect(disk.key).toBe("legacy");
+    expect(disk.pair?.refresh).toBe("next");
+  }
+});
+
+test("RedPill renews a stale first token and saves its replacement before retrying activation", async () => {
+  const api = issuer(redpill);
+  let disk: Secret = { ...live(3600_000), key: "legacy", swapping: true };
+  const calls: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    const bearer = new Headers(init?.headers).get("authorization");
+    calls.push(String(url));
+    if (bearer === "Bearer access") return Response.json({ detail: { error: "device_unavailable" } }, { status: 401 });
+    if (url === "/key/refresh" && JSON.parse(String(init?.body)).refresh_token === "refresh") return granted();
+    if (bearer === "Bearer fresh" && disk.pair?.refresh === "next" && disk.key === "legacy") return new Response(null, { status: 204 });
+    return Response.json({}, { status: 400 });
+  };
+  expect(await access(api, disk, async next => { disk = next; })).toBe("fresh");
+  expect(calls).toEqual(["/key/activate", "/key/refresh", "/key/activate"]);
+  expect(disk.key).toBe("fresh");
+});

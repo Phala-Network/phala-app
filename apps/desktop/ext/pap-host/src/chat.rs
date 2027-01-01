@@ -31,10 +31,13 @@ pub(crate) fn switches() -> Value {
 
 pub(crate) async fn begin(params: &Value) -> Result<Value, CallError> {
     let mut slot = PHALA.lock().await;
-    if slot.is_some() {
-        return Err("A sign-in is in progress.".to_owned().into());
+    if let Some(previous) = slot.take() {
+        let id = previous.presentation.id.clone();
+        if account::cancel_login(id, unused(previous)).await.is_err() {
+            tracing::warn!("Could not end the previous Chat sign-in.");
+        }
     }
-    let pending = account_login::begin_chat(field(params, "profile")?)
+    let pending = account_login::begin_chat(field(params, "profile")?, account::can_store().await)
         .await
         .map_err(|_| "Could not begin sign-in.".to_owned())?;
     let result = json!(pending.presentation);
@@ -130,6 +133,14 @@ pub(crate) async fn finish_login(client: &impl Backend, params: &Value) -> Resul
     }
 }
 
+async fn unused(pending: PendingLogin) -> Result<Option<(Credential, bool)>, CallError> {
+    let key = pending
+        .unused_chat_key()
+        .await
+        .map_err(|_| CallError::Local(Text::AccountAnswerLost.into()))?;
+    Ok(key.map(|(key, direct)| (credential("phala", key), direct)))
+}
+
 pub(crate) async fn cancel_login(client: &impl Backend, params: &Value) -> Result<(), CallError> {
     let id: String = field(params, "id")?;
     let request = rpc::CancelChatLogin { id: id.clone() };
@@ -139,11 +150,7 @@ pub(crate) async fn cancel_login(client: &impl Backend, params: &Value) -> Resul
             .await
             .take_if(|pending| pending.presentation.id == request.id);
         if let Some(pending) = pending {
-            let key = pending
-                .unused_key()
-                .await
-                .map_err(|_| CallError::Local(Text::AccountAnswerLost.into()))?;
-            return Ok(key.map(|(_, key)| credential("phala", key)));
+            return unused(pending).await;
         }
         // The background service ends the key itself, as this app can be gone before it comes.
         ui_api::call(client, request).await?;
@@ -218,6 +225,19 @@ mod tests {
     use sha2::{Digest, Sha256};
 
     use super::*;
+
+    #[tokio::test]
+    async fn beginning_again_releases_a_leftover_device_login() {
+        let old = PendingLogin::new(
+            serde_json::from_value(json!({"id":"pending","url":"https://example.org"})).unwrap(),
+            serde_json::from_value(json!({"id":"chat","provider":"phala","name":"Phala","remoteUrl":"https://example.org"})).unwrap(),
+            tokio::spawn(async { Err("expired".into()) }),
+        );
+        *PHALA.lock().await = Some(old);
+        // Even a replacement that stops before requesting its code clears the old slot.
+        assert!(begin(&json!({})).await.is_err());
+        assert!(PHALA.lock().await.is_none());
+    }
 
     /// The system's own store, with a throwaway account that is gone after it:
     /// `cargo test --lib -- --ignored system_credential_store`. For CI and

@@ -100,10 +100,6 @@ function openChannel(origin: string, releases: Releases, credential: (rejected?:
       if (first.renewable && response.status === 401) {
         await response.body?.cancel();
         response = await send(await credential(first.token));
-        if (response.status === 401) {
-          await response.body?.cancel();
-          throw new ChatError("renewal", "The service refused the renewed sign-in.");
-        }
       }
       const answer = response.body ?? new ReadableStream<Uint8Array>({ start: (controller) => controller.close() });
       const size = response.headers.get("content-size");

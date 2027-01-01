@@ -52,9 +52,17 @@ impl Pair {
         })
     }
 
+    pub fn live(&self) -> bool {
+        self.start
+            .elapsed()
+            .is_ok_and(|age| age < Duration::from_secs(self.life))
+    }
+
     pub fn ready(&self) -> bool {
+        // In the last half hour no renewal can extend the session.
+        let life = Duration::from_secs(self.life);
         self.start.elapsed().is_ok_and(|age| {
-            Duration::from_secs(self.life).saturating_sub(age) >= Duration::from_secs(31 * 60)
+            age < life && (self.life <= 31 * 60 || life - age >= Duration::from_secs(31 * 60))
         })
     }
 }
@@ -62,6 +70,7 @@ impl Pair {
 #[derive(Debug, PartialEq)]
 pub enum Failure {
     Legacy,
+    Network,
     Ended,
     Stale,
     Disabled,
@@ -95,7 +104,7 @@ impl Issuer<'_> {
         request: reqwest::RequestBuilder,
         expected: u16,
     ) -> Result<Value, Failure> {
-        let (status, headers, body) = receive(request).await.map_err(|_| Failure::Later(0))?;
+        let (status, headers, body) = receive(request).await.map_err(|_| Failure::Network)?;
         let data = refusal(body);
         if status.as_u16() == expected {
             return Ok(data);
@@ -120,15 +129,23 @@ impl Issuer<'_> {
     }
 
     pub async fn exchange(&self, key: &str) -> Result<Pair, Failure> {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        // An issuer that is still off should be asked only at the next launch.
-        static PHALA: AtomicBool = AtomicBool::new(false);
-        static REDPILL: AtomicBool = AtomicBool::new(false);
-        let legacy = match self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        // Skip a failed exchange briefly. Cloud asks us to wait until the next
+        // launch if the grant itself is disabled.
+        static PHALA: AtomicU64 = AtomicU64::new(0);
+        static REDPILL: AtomicU64 = AtomicU64::new(0);
+        let pause = match self {
             Self::Phala(_) => &PHALA,
             Self::RedPill(_) => &REDPILL,
         };
-        if legacy.load(Ordering::Relaxed) {
+        let millis = || {
+            SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64
+        };
+        let until = pause.load(Ordering::Relaxed);
+        if until == u64::MAX || (1..=1000).contains(&until.saturating_sub(millis())) {
             return Err(Failure::Legacy);
         }
         let http = client().map_err(|_| Failure::Later(0))?;
@@ -148,12 +165,17 @@ impl Issuer<'_> {
             Self::RedPill(key_url) => http.post(format!("{key_url}/exchange")).bearer_auth(key),
         };
         let start = SystemTime::now();
-        let data = self.request(request, 200).await.inspect_err(|error| {
-            if *error == Failure::Legacy {
-                legacy.store(true, Ordering::Relaxed);
-            }
-        })?;
-        Pair::read(&data, start).map_err(|_| Failure::Later(0))
+        self.request(request, 200)
+            .await
+            .and_then(|data| Pair::read(&data, start).map_err(|_| Failure::Later(0)))
+            .inspect_err(|error| {
+                let until = if matches!(self, Self::Phala(_)) && *error == Failure::Legacy {
+                    u64::MAX
+                } else {
+                    millis() + 1000
+                };
+                pause.store(until, Ordering::Relaxed);
+            })
     }
 
     pub async fn renew(&self, refresh: &str) -> Result<Pair, Failure> {

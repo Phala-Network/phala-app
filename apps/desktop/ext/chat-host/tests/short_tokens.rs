@@ -24,6 +24,7 @@ use serde_json::{json, Value};
 
 static STORE: LazyLock<Arc<CredentialStore>> = LazyLock::new(|| mock::Store::new().unwrap());
 static FOLDER: LazyLock<tempfile::TempDir> = LazyLock::new(|| tempfile::tempdir().unwrap());
+static ISSUING: AtomicBool = AtomicBool::new(true);
 static OFFLINE: AtomicBool = AtomicBool::new(false);
 static SWAPS: AtomicUsize = AtomicUsize::new(0);
 static ACTIVATIONS: AtomicUsize = AtomicUsize::new(0);
@@ -87,6 +88,9 @@ async fn app() -> String {
     let routes = Router::new()
         .route("/oauth/token", post(cloud))
         .route("/oauth/revoke", post(|Form(form): Form<Fields>| async move {
+            if form["token"].starts_with("access-") {
+                return StatusCode::BAD_REQUEST;
+            }
             assert!(matches!(form["token"].as_str(), "refresh-2" | "refresh-8"));
             status(StatusCode::OK)
         }))
@@ -127,10 +131,10 @@ async fn app() -> String {
         .route("/api/v1/auth/device/token", post(|Json(body): Json<Value>| async move {
             assert_eq!(body["grant_type"], "urn:ietf:params:oauth:grant-type:device_code");
             assert_eq!(body["device_code"], "test");
-            pair(8)
+            if ISSUING.load(SeqCst) { pair(8) } else { Json(json!({"access_token":"raw-key"})) }
         }))
         .route("/api/v1/private_ai/self", get(|headers: HeaderMap| async move {
-            assert_eq!(headers["authorization"], "Bearer access-8");
+            assert_eq!(headers["authorization"], if ISSUING.load(SeqCst) { "Bearer access-8" } else { "Bearer raw-key" });
             Json(json!({"user":{"id":"user","username":"Alex"},"workspace":{"name":"Team","slug":"team"}, "funding":"subscription", "used_percent":42}))
         }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -140,9 +144,9 @@ async fn app() -> String {
 }
 
 async fn access() -> Result<String, String> {
-    account::payer_credential("plan".into())
+    account::payer_access("plan".into())
         .await
-        .map(|c| c.unwrap().token.to_string())
+        .map(|c| c.unwrap().0.token.to_string())
 }
 
 #[tokio::test]
@@ -179,10 +183,13 @@ async fn desktop_rotates_only_after_a_sealed_read_and_retries_sign_out() {
         chat_host::keep_sign_in(format!("{issuer}-user"), None, "plan".into(), credential).unwrap();
         if issuer == "redpill" {
             assert_eq!(access().await.unwrap(), "legacy");
+            assert_eq!(access().await.unwrap(), "legacy");
+            assert_eq!(SWAPS.load(SeqCst), 1);
         } else {
-            assert!(access().await.is_err());
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert_eq!(access().await.unwrap(), "access-1");
+            assert_eq!(saved()["held"][0]["session"]["old"], "legacy");
         }
+        tokio::time::sleep(Duration::from_secs(1)).await;
         let (a, b) = tokio::join!(access(), access());
         let n = if issuer == "redpill" { 3 } else { 2 };
         assert_eq!(a.unwrap(), format!("access-{n}"));
@@ -206,11 +213,15 @@ async fn desktop_rotates_only_after_a_sealed_read_and_retries_sign_out() {
             .unwrap();
         assert!(chat_host::keys_to_end().is_empty());
     }
-    let profile = serde_json::from_value(
+    let profile = || {
+        serde_json::from_value(
         json!({"id":"chat","provider":"phala","name":"Phala","remoteUrl":"https://example.org"}),
     )
-    .unwrap();
-    let mut login = account_login::begin_chat(profile).await.unwrap();
+    .unwrap()
+    };
+    let mut login = account_login::begin_chat(profile(), account::can_store().await)
+        .await
+        .unwrap();
     let id = login.presentation.id.clone();
     tokio::time::timeout(Duration::from_secs(10), async {
         while login.poll(&id).await.unwrap().is_none() {
@@ -226,5 +237,37 @@ async fn desktop_rotates_only_after_a_sealed_read_and_retries_sign_out() {
         .unwrap();
     assert_eq!(balance.used_percent, Some(42));
     assert!(balance.balance_usd.is_none() && balance.granted_usd.is_none());
-    assert_eq!(login.unused_key().await.unwrap().unwrap().1, "refresh-8");
+    assert_eq!(
+        login.unused_chat_key().await.unwrap(),
+        Some(("refresh-8".into(), true))
+    );
+    ISSUING.store(false, SeqCst);
+    let mut fallback = account_login::begin_chat(profile(), account::can_store().await)
+        .await
+        .unwrap();
+    let id = fallback.presentation.id.clone();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while fallback.poll(&id).await.unwrap().is_none() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let (token, direct) = fallback.unused_chat_key().await.unwrap().unwrap();
+    assert!(!direct);
+    account::cancel_login(id, async {
+        Ok::<_, String>(Some((
+            Credential {
+                issuer: "phala".into(),
+                token: token.into(),
+            },
+            direct,
+        )))
+    })
+    .await
+    .unwrap();
+    account::end_keys(|key| async move { key.token.as_str() == "raw-key" })
+        .await
+        .unwrap();
+    assert!(chat_host::keys_to_end().is_empty());
 }

@@ -66,7 +66,7 @@ interface Follower {
 }
 
 /** Failures that say nothing about a run that has started: its events are asked for again. */
-const PASSING: ReadonlySet<ChatErrorKind> = new Set(["clock", "network", "interrupted", "service", "timeout", "busy", "rateLimit"]);
+const PASSING: ReadonlySet<ChatErrorKind> = new Set(["clock", "network", "interrupted", "renewal", "service", "timeout", "busy", "rateLimit"]);
 
 type End = Extract<ReplyEvent, { type: "end" }>;
 

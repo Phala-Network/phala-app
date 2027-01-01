@@ -27,6 +27,7 @@ pub(crate) enum SignIn {
     /// The system's key store does not give it now. Trying again may help.
     Locked,
     Disabled,
+    Network,
     Later,
 }
 
@@ -47,6 +48,10 @@ struct Session {
     pair: Pair,
     old: Option<String>,
     retry: Option<(u64, u64, bool)>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    network: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    rejected: bool,
 }
 
 impl Held {
@@ -63,7 +68,7 @@ impl Held {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct GivenUp {
     pub credential: Credential,
-    /// Never pass a refresh token to the background service, even after a rollback.
+    /// Never pass a refresh token to the background service, even when new issuance is off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) direct: bool,
     /// The account's name, where it is known. Only to be shown, never for a log.
@@ -173,17 +178,11 @@ fn hold(kept: Option<Kept>) {
     *HELD.lock().unwrap_or_else(PoisonError::into_inner) = kept;
 }
 
-/// The key that pays now, if the sign-in is this account's. What a page of another account still
-/// asks for goes nowhere: the answer would not be about its chats.
-#[cfg(test)]
-pub(crate) fn sign_in_of(account: &str) -> SignIn {
-    let kept = match sign_in() {
-        Ok(kept) if kept.account == account => kept,
-        Ok(_) => return SignIn::Out,
-        Err(none) => return none,
-    };
-    kept.of(&kept.paying)
-        .map_or(SignIn::Out, |credential| SignIn::In(credential.clone()))
+pub(crate) fn can_store() -> bool {
+    values()
+        .ok()
+        .flatten()
+        .is_some_and(|values| matches!(values.open(PLACE), Ok(Opened::Ready { .. })))
 }
 
 fn sign_in() -> Result<Kept, SignIn> {
@@ -316,6 +315,8 @@ pub(crate) fn keep_login(
             pair,
             old: None,
             retry: None,
+            network: false,
+            rejected: false,
         }),
         until: 0,
     });
@@ -364,12 +365,6 @@ pub fn payers() -> Result<Vec<String>, String> {
     let mut payers: Vec<_> = kept.held.into_iter().map(|held| held.payer).collect();
     payers.sort_by_key(|payer| *payer != kept.paying);
     Ok(payers)
-}
-
-/// The key of one way to pay, to ask the provider what is left of it.
-#[cfg(test)]
-pub fn payer_credential(payer: &str) -> Option<Credential> {
-    sign_in().ok()?.of(payer).cloned()
 }
 
 /// From the next request on. What runs goes on with the key it began with.
@@ -505,42 +500,51 @@ fn of_test() -> Option<Kept> {
     serde_json::from_str(&std::env::var("CHAT_TEST_SIGN_IN").ok()?).ok()
 }
 
-/// Reads the current payer after taking the same lock as login and revocation.
-/// No network request can rotate the previous refresh token twice before a save.
+/// A legacy request does not wait for a provider ending an unrelated key.
+/// For rotation, read again under the same lock as login and revocation.
 pub(crate) async fn access(
     account: Option<String>,
     payer: Option<String>,
     rejected: Option<Credential>,
 ) -> SignIn {
-    let _owner = super::account::KEYS.write().await;
-    let read = tokio::task::spawn_blocking(move || {
+    let read = move || {
         let kept = sign_in()?;
-        if account.is_some_and(|id| id != kept.account) {
+        if account.as_ref().is_some_and(|id| *id != kept.account) {
             return Err(SignIn::Out);
         }
-        let id = payer.unwrap_or(kept.paying);
-        kept.held
+        let id = payer.as_ref().unwrap_or(&kept.paying);
+        let held = kept
+            .held
             .into_iter()
-            .find(|one| one.payer == id)
-            .ok_or(SignIn::Out)
-    })
-    .await;
-    let held = match read {
-        Ok(Ok(one)) => one,
-        Ok(Err(error)) => return error,
-        Err(_) => return SignIn::Locked,
+            .find(|one| one.payer == *id)
+            .ok_or(SignIn::Out)?;
+        if held.credential.token.is_empty() {
+            return Err(SignIn::Out);
+        }
+        if held.session.is_none() && !enabled(&held.credential.issuer) {
+            return Err(SignIn::In(held.credential));
+        }
+        Ok(held)
     };
-    if held.credential.token.is_empty() {
-        return SignIn::Out;
+    if let Err(outcome) = tokio::task::spawn_blocking(read.clone())
+        .await
+        .unwrap_or(Err(SignIn::Locked))
+    {
+        return outcome;
     }
-    let name = &held.credential.issuer;
-    if !enabled(name) && held.session.is_none() {
-        return SignIn::In(held.credential);
-    }
-    let Some(api) = Issuer::of(name) else {
+    let _owner = super::account::KEYS.write().await;
+    let held = match tokio::task::spawn_blocking(read)
+        .await
+        .unwrap_or(Err(SignIn::Locked))
+    {
+        Ok(one) => one,
+        Err(outcome) => return outcome,
+    };
+    let Some(api) = Issuer::of(&held.credential.issuer) else {
         return SignIn::Later;
     };
-    let force = rejected.is_some_and(|used| *used.token == *held.credential.token);
+    let force = held.session.is_some()
+        && rejected.is_some_and(|used| *used.token == *held.credential.token);
     match rotate(held, &api, force).await {
         Ok(credential) => SignIn::Renewable(credential),
         Err(error) => error,
@@ -575,31 +579,57 @@ async fn store(one: &Held) -> Result<(), SignIn> {
     }
 }
 
+fn during_pause(one: &Held, session: &Session, disabled: bool) -> Result<Credential, SignIn> {
+    if disabled {
+        return Err(SignIn::Disabled);
+    }
+    if !session.rejected && session.pair.live() {
+        return Ok(one.credential.clone());
+    }
+    Err(if session.network {
+        SignIn::Network
+    } else {
+        SignIn::Later
+    })
+}
+
 async fn rotate(mut one: Held, api: &Issuer<'_>, force: bool) -> Result<Credential, SignIn> {
     if one.session.is_none() {
+        if !super::account::can_store().await {
+            return Ok(one.credential);
+        }
         let Ok(pair) = api.exchange(&one.credential.token).await else {
             // Exchange never proves possession. The old key is still valid.
             return Ok(one.credential);
         };
+        let original = one.credential.clone();
         let old = Some(one.credential.token.to_string());
         one.credential.token = pair.access.clone().into();
         one.session = Some(Session {
             pair,
             old,
             retry: None,
+            network: false,
+            rejected: false,
         });
-        store(&one).await?;
-    }
-    let mut session = one.session.clone().ok_or(SignIn::Later)?;
-    if let Some((until, _, disabled)) = session.retry {
-        if until > now() {
-            return Err(if disabled {
-                SignIn::Disabled
-            } else {
-                SignIn::Later
-            });
+        if store(&one).await.is_err() {
+            // No proof was sent, so the original key still works.
+            return Ok(original);
         }
     }
+    let mut session = one.session.clone().ok_or(SignIn::Later)?;
+    if let Some((until, delay, disabled)) = session.retry {
+        let remaining = until.saturating_sub(now());
+        if remaining > 0 && remaining <= delay {
+            if force && !session.rejected {
+                session.rejected = true;
+                one.session = Some(session.clone());
+                store(&one).await?;
+            }
+            return during_pause(&one, &session, disabled);
+        }
+    }
+    session.rejected |= force;
     let swapping = session.old.is_some();
     if !swapping && !force && session.retry.is_none() && session.pair.ready() {
         return Ok(one.credential);
@@ -610,11 +640,13 @@ async fn rotate(mut one: Held, api: &Issuer<'_>, force: bool) -> Result<Credenti
         api.renew(&session.pair.refresh).await
     };
     if swapping && matches!(result, Err(Failure::Stale)) {
+        session.rejected = true;
         // RedPill may have activated before this computer went to sleep.
         result = match api.renew(&session.pair.refresh).await {
             Ok(pair) => {
                 one.credential.token = pair.access.clone().into();
                 session.pair = pair;
+                session.rejected = false;
                 one.session = Some(session.clone());
                 store(&one).await?;
                 api.prove(&session.pair).await
@@ -625,9 +657,11 @@ async fn rotate(mut one: Held, api: &Issuer<'_>, force: bool) -> Result<Credenti
     match result {
         Ok(pair) => {
             one.credential.token = pair.access.clone().into();
-            let ready = pair.ready();
+            let ready = pair.live();
             session.pair = pair;
             session.retry = None;
+            session.network = false;
+            session.rejected = false;
             if swapping {
                 one.session = Some(session.clone());
                 store(&one).await?;
@@ -654,6 +688,7 @@ async fn rotate(mut one: Held, api: &Issuer<'_>, force: bool) -> Result<Credenti
         }
         Err(error) => {
             let disabled = error == Failure::Disabled;
+            session.rejected |= disabled;
             let requested = if let Failure::Later(seconds) = error {
                 seconds
             } else {
@@ -664,13 +699,11 @@ async fn rotate(mut one: Held, api: &Issuer<'_>, force: bool) -> Result<Credenti
                 .map_or(1, |(_, delay, _)| delay.saturating_mul(2).min(60))
                 .max(requested);
             session.retry = Some((now().saturating_add(delay), delay, disabled));
+            session.network = error == Failure::Network;
+            let fallback = during_pause(&one, &session, disabled);
             one.session = Some(session);
             store(&one).await?;
-            Err(if disabled {
-                SignIn::Disabled
-            } else {
-                SignIn::Later
-            })
+            fallback
         }
     }
 }
@@ -680,8 +713,8 @@ mod tests {
     use super::*;
 
     /// One for all: the sign-in is the app's.
-    #[test]
-    fn each_way_to_pay_has_its_key_and_another_account_gets_none() {
+    #[tokio::test]
+    async fn each_way_to_pay_has_its_key_and_another_account_gets_none() {
         let credential = |token: &str| Credential {
             issuer: "phala".to_owned(),
             token: token.to_owned().into(),
@@ -701,7 +734,7 @@ mod tests {
             credential: credential(token),
             name: None,
         };
-        let token = |account| match sign_in_of(account) {
+        let token = async |account: &str| match access(Some(account.to_owned()), None, None).await {
             SignIn::In(credential) => Some(credential.token.to_string()),
             _ => None,
         };
@@ -711,10 +744,10 @@ mod tests {
         };
         add("one", "plan", "first");
         add("one", "balance", "second");
-        assert_eq!(token("one").as_deref(), Some("second"));
+        assert_eq!(token("one").await.as_deref(), Some("second"));
         assert_eq!(payers().unwrap(), ["balance", "plan"]);
         use_payer("plan".to_owned()).unwrap();
-        assert_eq!(token("one").as_deref(), Some("first"));
+        assert_eq!(token("one").await.as_deref(), Some("first"));
         assert!(use_payer("other".to_owned()).is_err());
 
         // The one that pays stays. The other's key waits for the replies on their way.
@@ -777,7 +810,16 @@ mod tests {
         })
         .unwrap();
         assert!(keys_to_end().is_empty());
-        assert_eq!(payer_credential("balance").unwrap().token.as_str(), "fifth");
+        assert_eq!(
+            super::super::account::payer_access("balance".to_owned())
+                .await
+                .unwrap()
+                .unwrap()
+                .0
+                .token
+                .as_str(),
+            "fifth"
+        );
         // One that was made for nothing ends at once, but not one that is in use.
         give_up_key(made("first")).unwrap();
         give_up_key(made("sixth")).unwrap();
@@ -788,8 +830,8 @@ mod tests {
 
         // The page of the first account is still there for a moment.
         add("two", "plan", "third");
-        assert_eq!(token("one"), None);
-        assert_eq!(token("two").as_deref(), Some("third"));
+        assert_eq!(token("one").await, None);
+        assert_eq!(token("two").await.as_deref(), Some("third"));
         let left = forget_sign_in().unwrap();
         let mut named: Vec<_> = left
             .iter()
@@ -801,7 +843,7 @@ mod tests {
             named,
             [name("first", "Name of one"), name("third", "Name of two")]
         );
-        assert_eq!(token("two"), None);
+        assert_eq!(token("two").await, None);
         assert!(payers().unwrap().is_empty());
         // The app may end before the providers have answered: the next start still has them, by name.
         assert_eq!(keys_to_end().len(), 2);
@@ -812,7 +854,7 @@ mod tests {
         // What could not be saved is not in use.
         add("one", "plan", "first");
         crate::keep_values_with(|| Err("The disk is full.".to_owned()));
-        let before = token("one");
+        let before = token("one").await;
         let kept = keep_sign_in(
             "one".to_owned(),
             None,
@@ -820,7 +862,7 @@ mod tests {
             credential("seventh"),
         );
         assert!(kept.is_err());
-        assert_eq!(token("one"), before);
+        assert_eq!(token("one").await, before);
 
         // The key store is locked: a key that comes now is told, and not ended before it is
         // known whether it is in use.

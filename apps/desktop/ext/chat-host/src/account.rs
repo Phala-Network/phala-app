@@ -125,12 +125,12 @@ pub async fn finish_login<E: From<String>>(
 /// all the same.
 pub async fn cancel_login<E: From<String>>(
     id: String,
-    cancelling: impl Future<Output = Result<Option<Credential>, E>>,
+    cancelling: impl Future<Output = Result<Option<(Credential, bool)>, E>>,
 ) -> Result<(), E> {
     cancelled().push(id);
-    if let Some(credential) = cancelling.await? {
+    if let Some((credential, direct)) = cancelling.await? {
         let key = GivenUp {
-            direct: account_login::short::enabled(&credential.issuer),
+            direct,
             credential,
             name: None,
         };
@@ -157,8 +157,9 @@ pub async fn payers() -> Result<Vec<String>, String> {
     blocking(sign_in::payers).await
 }
 
-pub async fn payer_credential(payer: String) -> Result<Option<Credential>, String> {
-    Ok(payer_access(payer).await?.map(|(key, _)| key))
+/// Can this device reopen a short sign-in after the app exits?
+pub async fn can_store() -> bool {
+    blocking(|| Ok(sign_in::can_store())).await.unwrap_or(false)
 }
 
 /// A renewable credential stays in the Chat host even if new issuance was switched off.
@@ -227,8 +228,8 @@ pub async fn sign_out<F: Future<Output = bool> + Send>(
     end: impl Fn(Credential) -> F + Clone + Send + Sync + 'static,
 ) -> Result<Vec<KeyLeft>, String> {
     let mut ending = JoinSet::new();
-    let _keys = KEYS.read().await;
     let keys = blocking(sign_in::forget_sign_in).await?;
+    let _keys = KEYS.read().await;
     for key in keys {
         let end = end.clone();
         ending.spawn(async move {

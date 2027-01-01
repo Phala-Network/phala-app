@@ -402,7 +402,7 @@ test("neither issuer gets proof if a successful write reads back as the old key"
       return Response.json({ access_token: "access", refresh_token: "refresh", expires_in: 3600, token_type: "Bearer" });
     };
     await service.restore();
-    await expect(service.credential(id)).rejects.toThrow("Could not renew");
+    expect((await service.credential(id)).token).toBe("sk-1");
     expect(requests).toBe(1);
     expect(saved?.includes("sk-1")).toBe(true);
   }
@@ -422,7 +422,97 @@ test("a new RedPill key is not activated as a legacy key when the exchange answe
     return new Response(null, { status: 204 });
   };
   await service.restore();
-  await expect(service.credential(person.id)).rejects.toThrow("Could not renew");
-  expect((await service.credential(person.id)).token).toBe("new");
+  expect((await service.credential(person.id)).token).toBe("sk-1");
+  const next = webSignIn({ redpill }, new URL("https://chat.example/"), Promise.resolve(storage));
+  await next.restore();
+  expect((await next.credential(person.id)).token).toBe("new");
   expect(calls).toEqual(["/exchange Bearer sk-1", "/exchange Bearer sk-1", "/activate Bearer new"]);
+});
+
+for (const [status, error] of [[404, "not_available"], [403, "device_disabled"]] as const) {
+  test("RedPill exchange " + status + " leaves an unconfirmed key usable without activating it", async () => {
+    saved = JSON.stringify({ kept: { person, held: [{ ...held("1"), unconfirmed: true }], paying: "1" }, dropped: [] });
+    const redpill = { ...config.redpill, shortTokens: true };
+    const calls: string[] = [];
+    globalThis.fetch = async url => {
+      calls.push(String(url));
+      return Response.json({ detail: { error } }, { status });
+    };
+    const service = webSignIn({ redpill }, new URL("https://chat.example/"), Promise.resolve(storage));
+    await service.restore();
+    expect((await service.credential(person.id)).token).toBe("sk-1");
+    expect(calls).toEqual([redpill.key + "/exchange"]);
+  });
+}
+
+test("a full device can use the old key without sending proof", async () => {
+  for (const provider of ["phala", "redpill"] as const) {
+    const id = provider + "-1";
+    saved = JSON.stringify({ kept: { person: { ...person, provider, id }, held: [held("1")], paying: "1" }, dropped: [] });
+    const service = webSignIn({ [provider]: { ...config[provider], shortTokens: true } }, new URL("https://chat.example/"), Promise.resolve({
+      ...storage, writeBlob: async () => { throw new DOMException("full", "QuotaExceededError"); },
+    }));
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      return Response.json({ access_token: "a", refresh_token: "r", expires_in: 3600, token_type: "Bearer" });
+    };
+    await service.restore();
+    expect((await service.credential(id)).token).toBe("sk-1");
+    expect(calls).toBe(1);
+  }
+});
+
+test("sign-out stops retrying a dead raw key", async () => {
+  for (const provider of ["phala", "redpill"] as const) {
+    saved = JSON.stringify({ kept: { person: { ...person, provider }, held: [held("1")], paying: "1" }, dropped: [] });
+    const service = webSignIn({ [provider]: { ...config[provider], shortTokens: true } }, new URL("https://chat.example/"), Promise.resolve(storage));
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      return provider === "phala" ? Response.json({ error: "unsupported_token_type" }, { status: 400 })
+        : Response.json({ detail: { error: "device_unavailable" } }, { status: 401 });
+    };
+    await service.restore();
+    expect(await left(service.signOut)).toEqual([]);
+    await service.payers?.end(() => {});
+    expect(calls).toBe(1);
+    expect(saved).toBeUndefined();
+  }
+});
+
+test("two tabs share the final short token without a renewal loop", async () => {
+  const phala = { ...config.phala, shortTokens: true };
+  const id = "phala-1";
+  const pair = { access: "old", refresh: "refresh", received: 0, expires: 3600_000 };
+  saved = JSON.stringify({ kept: { person: { ...person, id, provider: "phala" }, held: [{ ...held("1"), key: pair.access, pair }], paying: "1" }, dropped: [] });
+  let calls = 0;
+  globalThis.fetch = async url => {
+    if (url !== phala.token) return Response.json({});
+    if (++calls > 3) return Response.json({ error: "slow_down" }, { status: 429 });
+    return Response.json({ access_token: "final" + calls, refresh_token: "last" + calls, expires_in: 1500, token_type: "Bearer" });
+  };
+  const open = () => webSignIn({ phala }, new URL("https://chat.example/"), Promise.resolve(storage));
+  const a = open(), b = open();
+  await a.restore();
+  await b.restore();
+  a.onChange?.(() => {});
+  b.onChange?.(() => {});
+  expect((await a.credential(id)).token).toBe("final1");
+  await new Promise(resolve => setTimeout(resolve, 5));
+  expect((await b.credential(id)).token).toBe("final1");
+  expect(calls).toBe(1);
+});
+
+test("a refused token during a pause keeps both ways to pay that share it", async () => {
+  const now = Date.now();
+  const pair = { access: "current", refresh: "next", received: now, expires: now + 3600_000 };
+  const retry = { at: now + 60_000, delay: 60_000, disabled: false };
+  const both = ["1", "2"].map(id => ({ ...held(id), key: pair.access, pair, retry }));
+  saved = JSON.stringify({ kept: { person, held: both, paying: "1" }, dropped: [] });
+  const service = webSignIn({ redpill: { ...config.redpill, shortTokens: true } }, new URL("https://chat.example/"), Promise.resolve(storage));
+  await service.restore();
+  await expect(service.credential(person.id, pair.access)).rejects.toThrow("renew");
+  expect((await service.restore())?.payers.map(({ id }) => id)).toEqual(["1", "2"]);
+  await expect(service.credential(person.id)).rejects.toThrow("renew");
 });

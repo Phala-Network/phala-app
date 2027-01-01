@@ -14,13 +14,13 @@ export interface Secret {
   pair?: Pair;
   swapping?: boolean;
   ended?: boolean;
-  retry?: { at: number; delay: number; disabled: boolean };
+  retry?: { at: number; delay: number; disabled: boolean; network?: boolean; rejected?: boolean };
 }
 
-const enough = (pair: Pair) => {
-  const now = Date.now();
-  return now >= pair.received && pair.expires - now >= 31 * 60_000;
-};
+const live = (pair: Pair, now: number) => pair.received <= now && now < pair.expires;
+// At the end of a session the issuer cannot give us a full run's lifetime.
+const enough = (pair: Pair, now: number) => live(pair, now) &&
+  (pair.expires - pair.received <= 31 * 60_000 || pair.expires - now >= 31 * 60_000);
 
 export function tokens(data: Record<string, unknown>, started: number): Pair {
   const { access_token, refresh_token, expires_in, token_type } = data;
@@ -32,7 +32,13 @@ export function tokens(data: Record<string, unknown>, started: number): Pair {
 
 export const unavailable = () => new ChatError("renewal", "Could not renew your sign-in. Try again later.");
 const expired = () => new ChatError("unauthorized", "Sign in again.");
-const blocked = (disabled: boolean) => disabled ? new ChatError("deviceDisabled", "This device was disabled in the dashboard.") : unavailable();
+const offline = () => new ChatError("network", "Could not reach the sign-in service.");
+
+function duringPause(pair: Pair, retry: NonNullable<Secret["retry"]>) {
+  if (retry.disabled) throw new ChatError("deviceDisabled", "This device was disabled in the dashboard.");
+  if (!retry.rejected && live(pair, Date.now())) return pair.access;
+  throw retry.network ? offline() : unavailable();
+}
 
 class Legacy extends Error {}
 
@@ -50,24 +56,26 @@ async function post(url: string, init: RequestInit, cloud: boolean, activate = f
   const started = Date.now();
   const reply = await fetch(url, {
     method: "POST", redirect: "error", credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(15_000), ...init,
-  });
+  }).catch(() => { throw offline(); });
   if (activate && reply.status === 204) return;
   const body = await reply.json().catch(() => undefined);
   if (reply.status === 200 && !activate) return tokens(body, started);
   const code = cloud ? body?.error : body?.detail?.error;
   const header = reply.headers.get("Retry-After");
   const wait = header && /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header ?? "") - Date.now();
-  if (cloud && reply.status === 400 && code === "unsupported_grant_type" || !cloud && reply.status === 404 && code === "not_available") throw new Legacy();
+  if (cloud && reply.status === 400 && code === "unsupported_grant_type") throw new Legacy();
   throw new Refusal(activate ? false : cloud ? reply.status === 400 && code === "invalid_grant" : reply.status === 401 && code === "sign_in_required",
     reply.status === 403 && code === "device_disabled", Number.isFinite(wait) ? wait : 0, reply.status === 401 && code === "device_unavailable");
 }
 
 export function issuer(config: SignInConfig[keyof SignInConfig]) {
-  let legacy = false;
+  let legacy = false, failedAt: number | undefined;
   const exchange = (swap: (key: string) => Promise<Pair | undefined>) => async (key: string) => {
-    if (legacy) return;
+    const now = Date.now();
+    if (legacy || failedAt !== undefined && now >= failedAt && now - failedAt < 1000) return;
     try { return await swap(key); } catch (error) {
       if (error instanceof Legacy) legacy = true;
+      else failedAt = Date.now();
       // A failed exchange leaves the key in use.
       return;
     }
@@ -82,7 +90,6 @@ export function issuer(config: SignInConfig[keyof SignInConfig]) {
   }
   const bearer = (key: string) => ({ headers: { authorization: `Bearer ${key}` } });
   return {
-    get legacy() { return legacy; },
     exchange: exchange((key) => post(config.key + "/exchange", bearer(key), false)),
     renew: (refresh_token: string) => post(config.key + "/refresh", { headers: { "content-type": "application/json" }, body: JSON.stringify({ refresh_token }) }, false),
     activate: (access: string) => post(config.key + "/activate", bearer(access), false, true),
@@ -94,20 +101,29 @@ export function issuer(config: SignInConfig[keyof SignInConfig]) {
 export async function access(api: ReturnType<typeof issuer>, stored: Secret, save: (next: Secret) => Promise<void>, rejected?: string): Promise<string> {
   let { key, pair, swapping, retry } = stored;
   if (stored.ended) throw expired();
-  if (retry && retry.at > Date.now()) throw blocked(retry.disabled);
+  const now = Date.now();
+  if (pair && retry && retry.at > now && retry.at - now <= retry.delay) {
+    if (!retry.rejected && rejected === pair.access) {
+      retry = { ...retry, rejected: true };
+      await save({ key, pair, swapping, retry });
+    }
+    return duringPause(pair, retry);
+  }
   if (!pair) {
     pair = await api.exchange(key);
     if (!pair) return key;
     swapping = true;
-    await save({ key, pair, swapping });
+    // No proof has been sent. A full device can still use the original key.
+    try { await save({ key, pair, swapping }); } catch { return key; }
   }
-  if (!swapping && !retry && enough(pair) && rejected !== pair.access) return pair.access;
+  if (!swapping && !retry && enough(pair, now) && rejected !== pair.access) return pair.access;
   try {
     if (swapping && api.activate) {
       try {
         await api.activate(pair.access);
       } catch (error) {
         if (!(error instanceof Refusal && error.stale)) throw error;
+        rejected = pair.access;
         // An activation answer may have been lost before a long sleep.
         const renewed = await api.renew(pair.refresh);
         if (!renewed) throw unavailable();
@@ -132,13 +148,14 @@ export async function access(api: ReturnType<typeof issuer>, stored: Secret, sav
       throw expired();
     }
     const delay = Math.max(Math.min((retry?.delay ?? 500) * 2, 60_000), refusal?.wait ?? 0);
-    const disabled = Boolean(refusal?.disabled);
-    await save({ key, pair, swapping, retry: { at: Date.now() + delay, delay, disabled } });
-    throw blocked(disabled);
+    retry = { at: Date.now() + delay, delay, disabled: Boolean(refusal?.disabled),
+      network: error instanceof ChatError && error.kind === "network", rejected: retry?.rejected || refusal?.disabled || rejected === pair.access };
+    await save({ key, pair, swapping, retry });
+    return duringPause(pair, retry);
   }
   // Keep the old key until the proof and the new pair have both survived a read.
   if (swapping) await save({ key, pair, swapping });
   await save({ key: pair.access, pair });
-  if (!enough(pair)) throw unavailable();
+  if (!live(pair, Date.now())) throw unavailable();
   return pair.access;
 }

@@ -200,11 +200,12 @@ export function webSignIn(registered: Partial<SignInConfig>, page: URL, storage:
   const revoke = async ({ provider, key }: Pick<Dropped, "provider" | "key">): Promise<boolean> => {
     const always = { redirect: "error", credentials: "omit", keepalive: true, signal: AbortSignal.timeout(END_TIME) } as const;
     try {
-      const { ok } = await (provider === "phala"
+      const response = await (provider === "phala"
         ? fetch(at("phala").revoke, { ...always, method: "POST", body: new URLSearchParams({ token: key, client_id: at("phala").client }) })
         : fetch(at("redpill").key, { ...always, method: "DELETE", headers: bearer(key) }));
-      // Both answer so for one that is gone already too.
-      return ok;
+      if (response.ok) return true;
+      if (provider === "phala") return response.status === 400;
+      return response.status === 401 && (await response.json()).detail?.error === "device_unavailable";
     } catch {
       return false;
     }
@@ -324,13 +325,6 @@ export function webSignIn(registered: Partial<SignInConfig>, page: URL, storage:
       const api = issuers[provider];
       if (!api) throw unavailable();
       const token = await access(api, latest, save, rejected);
-      if (latest.unconfirmed && token === latest.key && !latest.pair) {
-        // A lost exchange must be repeated. Only an explicit legacy answer
-        // permits activating a newly issued long-lived secret.
-        if (!("legacy" in api) || !api.legacy) throw unavailable();
-        await ask(at("redpill").key + "/activate", { method: "POST", headers: bearer(token) });
-        await save({ key: token });
-      }
       return { issuer: provider, token, renewable: true };
     })).catch((error) => { throw error instanceof ChatError ? error : unavailable(); });
   };

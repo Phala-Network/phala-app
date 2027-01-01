@@ -136,6 +136,9 @@ impl ChatRequest {
                 SignIn::Disabled => {
                     return Err(failure("deviceDisabled", "This device was disabled."))
                 }
+                SignIn::Network => {
+                    return Err(failure("network", "Could not reach the sign-in service."))
+                }
                 SignIn::Later => return Err(failure("renewal", "Could not renew the sign-in.")),
                 SignIn::Locked => return Err(failure("locked", "The sign-in cannot be read now.")),
             };
@@ -147,16 +150,10 @@ impl ChatRequest {
                 }
             })
             .await?;
-            if reply.status != 401 || !retry {
+            if reply.status != 401 || !retry || retried {
                 let status = reply.status.into();
                 *slot.lock().await = Some(reply);
                 return Ok(status);
-            }
-            if retried {
-                return Err(failure(
-                    "renewal",
-                    "The service refused the renewed sign-in.",
-                ));
             }
             retried = true;
             rejected = Some(used);

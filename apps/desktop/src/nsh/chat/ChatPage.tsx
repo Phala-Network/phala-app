@@ -430,7 +430,7 @@ export function ChatPage(props: {
             onSaved={({ id }) => { if (!shown().project) { endEditing(); store.engine.create({ project: id }); navigation.openChat(); } }} />
         )}
       </If>
-      <SettingsPartSheet part={part()} store={store} accounts={props.accounts} account={props.account} onChosen={openChosen} onClose={closePart} />
+      <SettingsPartSheet part={part()} store={store} accounts={props.accounts} account={props.account} vault={props.vault} onChosen={openChosen} onSaveCode={() => { part.set(undefined); savingCode.set(true); }} onClose={closePart} />
       <If when={choosing()}>
         {(reply) => (
           <SheetFrame open title={t("again.modelTitle")} onClose={() => choosing.set(undefined)}>

@@ -70,8 +70,8 @@ export function toJson(conversations: readonly Conversation[], projects: readonl
     version: 1,
     exportedAt: new Date(now).toISOString(),
     settings: { instructions, memories },
-    projects,
-    conversations: conversations.filter(({ temporary, messages }) => !temporary && messages.length).map((chat) => partial?.has(chat.id) ? { ...chat, partial: true } : chat),
+    projects: projects.map(({ imported, ...project }) => project),
+    conversations: conversations.filter(({ temporary, messages }) => !temporary && messages.length).map((chat) => partial?.has(chat.id) ? { ...chat, partial: true, imported: chat.imported?.from === "RedPill" ? undefined : chat.imported } : chat),
   }, null, 2)}\n`;
 }
 

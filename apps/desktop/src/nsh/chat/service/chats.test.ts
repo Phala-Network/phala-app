@@ -15,7 +15,10 @@ import { createUnsent } from "../unsent";
 import { SAYS } from "../way-back";
 import { type Bytes, fromBase64, fromUtf8, randomBytes, toBase64, utf8 } from "./bytes";
 import { carryNote, deletionsWaiting, vaultChats } from "./chats";
-import { type AccountKey, holdKey, newAccountKey, wrapChatKey } from "./keys";
+import { openZip } from "../documents/zip";
+import { readOldPackage } from "../engine/import-redpill";
+import { history, packageOf, plainChat, said } from "../engine/old-chats-fixture";
+import { type AccountKey, holdKey, idFrom, newAccountKey, wrapChatKey } from "./keys";
 import { modelService, type Stored, wired } from "./model-service";
 import { createService, type VaultService } from "./service";
 import { sumOf } from "./sum";
@@ -1321,6 +1324,39 @@ test("what is done to all chats is done to those that only the service has, or n
   }
 });
 
+test("old chats come into a vault under ids that only its devices can make, once for all of them, and a deleted one stays away", async () => {
+  const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const { tab, rows, records, blobs } = await devices([]);
+  const file = await packageOf({ chats: ["a", "b"].map((name) => plainChat(name, name.toUpperCase(), { history: history(said("m1", null, "user", "Hi", { files: [{ type: "image", url: PNG }] }), said("m2", "m1", "assistant", "Hello")) })) });
+  const old = await readOldPackage(openZip(file, 1e8), { now: 1, missing: () => "", lostBefore: "" });
+  if (!old || old === "newer") throw new Error("No package.");
+  const open = async () => {
+    const engine = createChatEngine({ transport: idleService(), storage: tab(), account: VAULT, device: memoryValues(), retryDelay: () => 10, onChange: () => {} });
+    await Promise.all([engine.load(), engine.verify()]);
+    return { engine, move: () => engine.moveChats(old, new Set(), new AbortController().signal, () => {}) };
+  };
+  const [one, other] = await Promise.all([open(), open()]);
+  const both = await Promise.all([one.move(), other.move()]);
+  expect(both.map(({ whole, leftOut }) => [whole, leftOut])).toEqual([[true, []], [true, []]]);
+  expect([rows.size, records.size, blobs.size]).toEqual([3, 9, 2]);
+  // The old ids are nowhere but in what is sealed, and nothing made of them alone is an id here.
+  const made = [...rows.keys(), ...records.keys(), ...blobs.keys()];
+  const guess = new Set(await Promise.all(["RedPill chat a", "m1", "m2"].map((name) => idFrom(new Uint8Array(32), name))));
+  expect([made.every((one) => /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(one)), made.some((one) => guess.has(one))]).toEqual([true, false]);
+
+  const gone = one.engine.state().conversations.find(({ title }) => title === "A")?.id;
+  if (!gone) throw new Error("Missing imported chat.");
+  // Nothing is deleted before this device has heard of the state that the chat is in.
+  await pause();
+  one.engine.remove(gone);
+  await one.engine.saved();
+  await pause();
+  expect(rows.get(gone)?.deleted).toBe(true);
+  const last = await open();
+  expect(await last.move()).toEqual({ added: 0, separate: [], preserved: [], same: 1, messages: 0, projects: 0, leftOut: [{ title: "A", why: "deleted" }], folders: [], whole: true });
+  for (const { engine } of [one, other, last]) engine.dispose();
+});
+
 // --- What was lost once. `no-loss.test.ts` looks for the rest. ---
 
 /** A device with an engine, over a service that has these chats. */
@@ -1640,6 +1676,8 @@ test("every text that says what is final, or can be brought back, is one of thos
     file: ["project.fileFinal"],
     // What changed since the question stays: "a deletion that waited takes nothing that was written since".
     refused: ["delete.changed"],
+    // A changed source chat or project is offered switched off after a local deletion (move.test.ts).
+    import: ["old.deletedBefore", "old.deletedProject", "old.backup"],
     // Nothing brings a link back: `what_was_deleted_erased_or_replaced_comes_back_for_seven_days`.
     links: ["delete.links", "share.ends.one", "share.ends.other", "share.maybe"],
     // `a_deleted_vault_is_final`.

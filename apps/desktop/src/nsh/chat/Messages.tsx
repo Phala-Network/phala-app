@@ -1,6 +1,7 @@
 import { type ClipboardItem, computed, createMotion, effect, type InputRef, linkedSignal, platform, signal, Text, untracked, View, type ViewRef, type JSX } from "nsh";
 import { ActionMenu, type ActionSection, BUBBLE, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, SENT, toneColor, type IconSource, Unfold, WorkingMark, WRITING } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
+import { AttachedInReply } from "./AttachmentSheet";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
 import { attachmentsOf, sourcesOf, textOf, textWithSources } from "./engine/tree";
@@ -202,10 +203,31 @@ export function createEdits(onEnd: (isSent: boolean, returned?: string) => void)
   };
 }
 
+function Attached(props: { of: readonly Attachment[]; actions: MessageActions }) {
+  return (
+    <View class="mb-1 max-w-full flex-row flex-wrap items-end justify-end gap-2">
+      <Each of={props.of} key={({ id }) => id}>{(item) => <AttachmentChip attachment={item()} onOpen={() => props.actions.openAttachment(item())} />}</Each>
+    </View>
+  );
+}
+
 export function SentMessage(props: { message: UserMessage; version: Version; found: (place: number) => Found | undefined; edits: Edits; actions: MessageActions }) {
   const text = () => textOf(props.message);
   /** The first passage in the user's own words. */
-  const own = () => passagesOf(text()).findIndex(({ quote }) => !quote);
+  const own = () => pieces().flatMap(({ passages }) => passages).find(({ quote }) => !quote)?.place;
+  /** What was attached and what was written, in their order. A message from another app may have a picture after its text. */
+  const pieces = computed(() => {
+    const all: { attachments: Attachment[]; passages: { quote: boolean; text: string; place: number }[] }[] = [];
+    let place = 0;
+    for (const part of props.message.parts) {
+      const attachments = attachmentsOf({ ...props.message, parts: [part] });
+      const passages = part.type === "text" ? passagesOf(part.text).map((passage) => ({ ...passage, place: place++ })) : [];
+      const last = all.at(-1);
+      if (last && Boolean(last.passages.length) === Boolean(passages.length)) { last.attachments.push(...attachments); last.passages.push(...passages); }
+      else if (attachments.length || passages.length) all.push({ attachments, passages });
+    }
+    return all;
+  });
   const editing = () => props.edits.text(props.message.id) !== undefined;
   let pencil: ViewRef | undefined;
   const edit = () => {
@@ -223,31 +245,27 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
   const motion = createMotion(untracked(() => Date.now() - props.message.createdAt < 1200) ? { enter: SENT } : {});
   return (
     <View style={motion.style} class="group/message items-end gap-1 pb-1 pt-2">
-      <If when={attachmentsOf(props.message).length}>
-        <View class="mb-1 max-w-full flex-row flex-wrap items-end justify-end gap-2">
-          <Each of={attachmentsOf(props.message)} key={({ id }) => id}>{(item) => <AttachmentChip attachment={item()} onOpen={() => props.actions.openAttachment(item())} />}</Each>
-        </View>
-      </If>
+      <If when={editing() && attachmentsOf(props.message).length}><Attached of={attachmentsOf(props.message)} actions={props.actions} /></If>
       <If when={!editing()} else={<EditedMessage message={props.message} edits={props.edits} actions={props.actions} onCancel={cancel} />}>
-      <If when={text()}>
+      <Each of={pieces()}>{(piece) => <If when={piece().passages.length} else={<Attached of={piece().attachments} actions={props.actions} />}>
         <View class={BUBBLE}>
-          <Each of={passagesOf(text())}>
-            {(passage, index) => (
+          <Each of={piece().passages}>
+            {(passage) => (
               <View classList={{ "border-l-2 border-input pl-3": passage().quote }}>
-                <If when={!props.found(index())} else={
-                  <FoundText selectable document={asDocument(passage().text)} found={props.found(index())}
+                <If when={!props.found(passage().place)} else={
+                  <FoundText selectable document={asDocument(passage().text)} found={props.found(passage().place)}
                     class={passage().quote ? "text-sm leading-5 text-muted-foreground" : "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground"} />
                 }>
                 {/* A heading, as over a reply. Without a role a browser leaves the label out. */}
-                <Text role={index() === own() ? "header" : undefined} accessibilityLevel={index() === own() ? 2 : undefined}
-                  accessibilityLabel={passage().quote ? t("message.quoted", { text: passage().text }) : index() === own() ? t("message.sent", { text: passage().text }) : undefined}
+                <Text role={passage().place === own() ? "header" : undefined} accessibilityLevel={passage().place === own() ? 2 : undefined}
+                  accessibilityLabel={passage().quote ? t("message.quoted", { text: passage().text }) : passage().place === own() ? t("message.sent", { text: passage().text }) : undefined}
                   class="select-text" classList={{ "text-sm leading-5 text-muted-foreground": passage().quote, "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground": !passage().quote }}>{passage().text}</Text>
                 </If>
               </View>
             )}
           </Each>
         </View>
-      </If>
+      </If>}</Each>
       <View class={`-mr-2 flex-row items-center ${REVEALED}`}>
         <MessageTime message={props.message} />
         <Versions message={props.message} version={props.version} actions={props.actions} />
@@ -551,7 +569,9 @@ function Part(props: { part?: MessagePart; /** A step of a research that broke o
   const smooth = smoothText({ text: () => text() ?? reasoning()?.text ?? "", live: () => props.active, fresh: untracked(() => props.fresh), lost: () => props.lost, complete: () => props.complete && Boolean(props.onFlow) });
   effect(() => props.onFlow?.(smooth.flowing()));
   const step = () => props.part?.type === "tool" ? props.part : undefined;
+  const attached = () => props.part?.type === "image" || props.part?.type === "file" ? props.part : undefined;
   const line = () => <>
+    <If when={attached()}>{(part) => <AttachedInReply attachment={part()} />}</If>
     <If when={search()}>{(part) => <WebSearch part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>
     <If when={page()}>{(part) => <LinkedPage part={part()} active={props.active} open={props.open} onToggle={props.onToggle} onText={props.onText && (() => props.onText!(part()))} />}</If>
     <If when={plan()}>{(part) => <ResearchStep part={part()} broken={props.broken} open={props.open} onToggle={props.onToggle} />}</If>

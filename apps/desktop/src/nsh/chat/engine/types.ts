@@ -312,6 +312,8 @@ interface MessageBase {
   parts: readonly MessagePart[];
   /** It was deleted. Only its place is left, for the messages after it. */
   erased?: boolean;
+  /** Its place among the versions beside it, in a chat from another app: times do not tell that. */
+  order?: number;
 }
 
 export interface UserMessage extends MessageBase {
@@ -367,8 +369,8 @@ export interface AssistantMessage extends MessageBase {
 
 export type Message = UserMessage | AssistantMessage;
 
-/** `Phala`: the file that "Export all chats" saves. */
-export type ImportSource = "ChatGPT" | "Claude" | "Phala";
+/** `Phala`: the file that "Export all chats" saves. `RedPill`: the package of the old RedPill Chat. */
+export type ImportSource = "ChatGPT" | "Claude" | "Phala" | "RedPill";
 
 export interface Conversation {
   id: string;
@@ -387,7 +389,7 @@ export interface Conversation {
   /** The project it is in. One that is gone counts as none. */
   project?: string;
   /** Where it came from, its id there, and when. A chat is taken over once, and kept from then on as if just written in. */
-  imported?: { from: ImportSource; id: string; at: number };
+  imported?: { from: ImportSource; /** The account it is from there, where two may have a chat of the same id. */ account?: string; digest?: string; id: string; at: number };
   /** Kept in memory only, and gone once the user leaves it. */
   temporary?: boolean;
   /** It is in the bin, and deleted for good at this time. */
@@ -429,6 +431,8 @@ export interface Project {
   instructions: string;
   files: readonly ProjectFile[];
   createdAt: number;
+  /** The folder it was made from, if that may be taken over again. */
+  imported?: { from: "RedPill"; account: string; digest: string; id: string };
 }
 
 /** A project with the texts of its files, as an export has it. */

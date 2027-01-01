@@ -58,7 +58,10 @@ export interface StoredComputer {
 
 export const isComputer = (stored: Entry): stored is StoredComputer => "kind" in stored && stored.kind === "computer";
 
-type Entry = Head | StoredProject | StoredComputer;
+/** Private import metadata. Neither a receipt nor an unverified summary is a visible chat. */
+export type ImportHead = { kind: "moves"; secret: string } | (Head & { kind: "checking" });
+export const isImport = (value: Entry): value is ImportHead => "kind" in value && (value.kind === "moves" || value.kind === "checking");
+type Entry = Head | StoredProject | StoredComputer | ImportHead;
 
 /** Only a chat has no `kind`. An entry of one that this version does not know is left alone: it is nothing that the user sees or deletes here. */
 export const isChat = (stored: Entry): stored is Head => !("kind" in stored);
@@ -83,7 +86,7 @@ export function decodeMessage(data: string): Message {
 /** Images have entries of their own: the message only names them. */
 export function encodeMessage(message: Message): string {
   const { role, id, parentId, createdAt, erased } = message;
-  if (erased) return encode({ role, id, parentId, createdAt, erased });
+  if (erased) return encode({ role, id, parentId, createdAt, order: message.order, erased });
   const parts = message.parts.map((part) => part.type === "image" ? { ...part, dataUrl: "" } : part);
   if (message.role === "user") return encode({ ...message, parts });
   const { status, error, verification, compaction, ...reply } = message;

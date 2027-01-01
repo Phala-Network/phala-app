@@ -1,8 +1,10 @@
 // Saves chats as records: only what changed, in order, and never over what
 // another tab or device wrote meanwhile.
+import { rememberRemoval } from "./move";
+import { offered } from "./trial";
 import { dateFits, deleteDate } from "./auto-delete";
 import { type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type HeadChange, RevisionConflict, type Shown } from "./storage";
-import { bothNotes, changedIn, decode, decodeMessage, encode, encodeMessage, givenWay, type Head, headOf, type HeadNote, isChat, isComputer, isProject, joinNote, mergeHead, mergeMessage, mergeProject, NewerVersion, recordsOf, type SettingsNote, settingsNoteIn, settingsNow, same, type StoredComputer, type StoredProject, withChange, withNote, withSettings } from "./stored";
+import { bothNotes, changedIn, decode, decodeMessage, encode, encodeMessage, givenWay, type Head, headOf, type HeadNote, isChat, isComputer, isImport, isProject, joinNote, mergeHead, mergeMessage, mergeProject, NewerVersion, recordsOf, type SettingsNote, settingsNoteIn, settingsNow, same, type StoredComputer, type StoredProject, withChange, withNote, withSettings } from "./stored";
 import { isUsable } from "./compaction";
 import { titlesIn } from "./research";
 import { activePath, attachmentsOf, choose, covers, eraseFrom, filesGivenIn, shellOf, textOf, withFollowing } from "./tree";
@@ -461,6 +463,13 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
     }));
   };
 
+  const beforeRemoval = (id: string, scheduled = false) => {
+    // A durable queue records offline actions first and writes the receipt at delivery.
+    if (storage.deliver && !scheduled) return;
+    const head = heads.get(id);
+    if (offered.oldChats && head?.imported?.from === "RedPill") return rememberRemoval(storage, { ...head, id, messages: [] });
+  };
+
   /** Every chat, and apart from them what may be one: it cannot be read, or is of a kind that this version does not know. */
   const chatHeads = async (here?: boolean) => {
     const chats: ChatHead[] = [];
@@ -470,7 +479,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       try {
         const stored = decode<Head | StoredProject | StoredComputer>(head.data);
         if (isChat(stored)) chats.push(head);
-        else if (!isProject(stored) && !isComputer(stored)) unknown.push(head);
+        else if (!isProject(stored) && !isComputer(stored) && !isImport(stored)) unknown.push(head);
       } catch {
         // One that is in the list is a chat.
         (heads.has(head.chat) ? chats : unknown).push(head);
@@ -535,6 +544,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       return dateFits({ ...head, deleteAt }, days, now) ? [] : [{ chat, deleteAt: deleteDate(head, days, now), state }];
     });
     if (!dates.length) return;
+    if (offered.oldChats) for (const { chat, deleteAt } of dates) if (deleteAt) await beforeRemoval(chat, true);
     for (const { chat, deleteAt } of await storage.setDeleteDates(dates)) update(chat, (conversation) => ({ ...conversation, deleteAt: deleteAt ?? undefined }));
   };
 
@@ -733,6 +743,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
           // What was deleted and is brought back has the revision it had.
           const isBack = (head.state ?? 0) > (states.get(chat) ?? 0);
           states.set(chat, head.state);
+          if (isImport(stored)) continue;
           if (isComputer(stored)) {
             if (isNew || (isBack && !computers.has(chat))) computers.set(chat, stored);
             known(head);
@@ -819,6 +830,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
           }
           known(record);
           const head = decode<Head | StoredProject | StoredComputer>(record.data);
+          if (isImport(head)) continue;
           if (isComputer(head)) {
             computers.set(record.chat, head);
             continue;
@@ -959,7 +971,21 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       heads.set(id, headOf(conversation));
     },
 
-    /** `before` is the list of memories that `change` was made to. */
+    /** A reviewed addition is conditional on the original settings revision and is confirmed by reading it back. */
+    importSettings: (before: ChatSettings, change: Partial<ChatSettings>) => inTurn(async () => {
+      await giveWaySettings();
+      if (!same(before, settingsNew()) || Object.keys(changes).length) return false;
+      const data = encode({ ...settings, ...change });
+      const revision = (revisions.get(place(account, account)) ?? 0) + 1;
+      await storage.write({ chat: account, id: account, revision, data });
+      const read = storage.stored ? (await storage.stored(account)).find((one) => one.id === account) : await storage.record(account, account);
+      if (read?.data !== data) return false;
+      takeSettings(read);
+      onSettings(settingsNew());
+      return true;
+    }),
+
+    /** The list of memories before this change supplies the base for a merge. */
     saveSettings(change: Partial<ChatSettings>, before: readonly Memory[] = []) {
       changes = withChange(changes, change, before, Date.now());
       void noteSettings();
@@ -1002,7 +1028,9 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
 
     /** The chat is back in the list when this fails. Tells whether it is in the bin. */
     bin(id: string): Promise<boolean> {
-      const binned = storage.bin(id, writes).then((binnedUntil) => {
+      const after = writes;
+      const noted = beforeRemoval(id);
+      const binned = (noted ? noted.then(() => storage.bin(id, after)) : storage.bin(id, after)).then((binnedUntil) => {
         // Unless it was taken out again meanwhile.
         update(id, (conversation) => conversation.binnedUntil ? { ...conversation, binnedUntil } : conversation);
       }, (error) => {
@@ -1030,6 +1058,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
 
     /** Puts every chat into the bin. */
     binAll: (known: readonly string[]) => eachDelivered(eachChat(known, async (chat, after) => {
+      if (offered.oldChats) await beforeRemoval(chat);
       const binnedUntil = await storage.bin(chat, after);
       update(chat, (conversation) => ({ ...conversation, binnedUntil }));
     }, ({ binnedUntil }) => !binnedUntil)),
@@ -1043,6 +1072,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       const left = new Set(all.map(({ chat }) => chat));
       const ended = (async () => {
         for (const one of all) {
+          if (offered.oldChats) await beforeRemoval(one.chat);
           await storage.remove(one, before);
           left.delete(one.chat);
           // Nothing of it is to be saved any more.
@@ -1063,10 +1093,15 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
 
     /** Deletes a chat, or a project with its files, if it still is as it was shown: without that, as it was told of last. Resolves once it is done, or noted. */
     remove(id: string, as: Shown = { chat: id, state: states.get(id) }): Promise<void> {
-      let first: Promise<void> | undefined = storage.remove(as, writes);
+      const after = writes;
+      const remove = () => {
+        const noted = beforeRemoval(id);
+        return noted ? noted.then(() => storage.remove(as, after)) : storage.remove(as, after);
+      };
+      let first: Promise<void> | undefined = remove();
       first.catch(() => {});
       return new Promise((resolve) => insist(id, async () => {
-        const removed = first ?? storage.remove(as);
+        const removed = first ?? remove();
         first = undefined;
         await removed;
         resolve();
@@ -1083,6 +1118,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
         if (head === undefined) return [];
         try {
           const entry = decode<Head | StoredProject | StoredComputer>(head);
+          if (isImport(entry)) return [];
           if (isComputer(entry)) return holds(entry) ? [{ chat, at, kind: "computer" }] : [];
           return [isProject(entry) ? { chat, at, kind: "project", title: entry.name } : { chat, at, kind: "chat", title: entry.title }];
         } catch {

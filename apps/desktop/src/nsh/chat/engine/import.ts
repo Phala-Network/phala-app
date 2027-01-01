@@ -75,7 +75,8 @@ const timeOf = (value: unknown): number | undefined => {
 const writtenAt = (time: number | undefined, place: number) => time === undefined ? { createdAt: place, undated: true as const } : { createdAt: time };
 
 /** Where a chat came from first. Two chats with one origin are the same chat. */
-export const originOf = ({ id, imported }: Pick<Conversation, "id" | "imported">) => `${imported?.from ?? "Phala"} ${imported?.id ?? id}`;
+export const originOf = ({ id, imported }: Pick<Conversation, "id" | "imported">) => imported?.from === "RedPill"
+  ? JSON.stringify([imported.from, imported.account, imported.id, imported.digest]) : `${imported?.from ?? "Phala"} ${imported?.id ?? id}`;
 
 /** The chats of one `conversations.json`, or of a file of ours. Nothing when it is neither. */
 export function readExport(content: unknown, options: ImportOptions): ImportedChats | undefined {
@@ -146,12 +147,16 @@ function ownChat(chat: Row, { newId, now, missing }: ImportOptions): Conversatio
   const found = rows(chat.messages).filter((message) => words(message.id) && (message.role === "user" || message.role === "assistant"));
   if (!id || !found.length) return undefined;
   const ids = new Map(found.map((message) => [message.id, newId()]));
+  let whole = !chat.partial && Array.isArray(chat.messages) && found.length === chat.messages.length && ids.size === found.length;
   const messages = found.map((message): Message => {
     const createdAt = isTime(message.createdAt) ? message.createdAt : undefined;
     const base = {
       id: ids.get(message.id)!, parentId: ids.get(message.parentId) ?? null, ...writtenAt(message.undated === true ? undefined : createdAt, createdAt ?? now), erased: message.erased === true || undefined,
+      ...Number.isSafeInteger(message.order) && { order: Number(message.order) },
       parts: rows(message.parts).filter(isPart).map((part) => part.type === "image" ? ownImage(part, newId(), missing) : part.type === "file" ? { ...part, id: newId() } : withoutFile(part)),
     };
+    if (!Array.isArray(message.parts) || message.parts.length !== base.parts.length || (message.parentId && !base.parentId)
+      || rows(message.parts).some((part, index) => part.type === "image" && base.parts[index]?.type !== "image")) whole = false;
     if (message.role === "user") return { role: "user", ...base };
     const { model, status, truncated, finishReason, error } = message as unknown as AssistantMessage;
     return {
@@ -162,9 +167,11 @@ function ownChat(chat: Row, { newId, now, missing }: ImportOptions): Conversatio
   const { title, renamed, pinned, archived, project } = chat as Partial<Conversation>;
   const createdAt = Number(chat.createdAt) || now;
   const origin = row(chat.imported);
+  const old = origin.from === "RedPill" && whole && words(origin.account) && words(origin.digest)
+    ? { account: words(origin.account), digest: words(origin.digest) } : undefined;
   return {
     id: newId(), title: words(title) ?? "", renamed, pinned, archived, project, createdAt, updatedAt: Number(chat.updatedAt) || createdAt, messages,
-    imported: { ...(words(origin.from) && words(origin.id) ? { from: origin.from as ImportSource, id: origin.id as string } : { from: "Phala", id }), at: now },
+    imported: { ...(words(origin.from) && words(origin.id) && (origin.from !== "RedPill" || old) ? { ...old, from: origin.from as ImportSource, id: origin.id as string } : { from: "Phala", id }), at: now },
     chosen: Object.fromEntries(Object.entries(row(chat.chosen)).flatMap(([parent, child]) => ids.has(child) && (!parent || ids.has(parent)) ? [[ids.get(parent) ?? "", ids.get(child)!]] : [])),
   };
 }

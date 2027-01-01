@@ -68,6 +68,9 @@ export function modelService(page = Infinity, { onRemoval = (_removal: Removal, 
     const [, , kind, chat, part, record] = place!.split("/") as [string, string, string, string?, string?, string?];
     const sent = () => JSON.parse(fromUtf8(body as Bytes));
     if (kind === "changes") return changes(query);
+    if (kind === "vault" && method === "GET") return [200, {
+      id: "01941a00-0000-7000-8000-000000000001", stored_bytes: 0, limits: { vault_bytes: full ? 0 : 2 ** 31 },
+    }];
     // What a message brings for the computer is no part of a chat.
     if (kind === "runs" && part === "files") return [200, {}];
     if (kind === "inventory") return [200, { chats: await Promise.all(there().map(inventory)) }];

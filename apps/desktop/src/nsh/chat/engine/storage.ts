@@ -1,8 +1,10 @@
-import { type Bytes, fromBase64, toBase64, utf8 } from "../service/bytes";
+import { type Bytes, fromBase64, toBase64, toHex, utf8 } from "../service/bytes";
 import { ChatError, type RemovalWaits } from "./types";
 
 /** What the service takes for one record. */
-const MAX_RECORD = 1024 * 1024;
+export const MAX_RECORD = 1024 * 1024;
+/** So many chats and projects it keeps for a person. */
+export const MAX_CHATS = 20_000;
 
 /** One encrypted entry at the service, and one entry here: a message, or what the list shows of a chat. */
 export interface ChatRecord {
@@ -139,6 +141,17 @@ export interface ChatStorage {
   readTo(chat: string): Promise<number>;
   /** One record as it is now. */
   record(chat: string, id: string): Promise<ChatRecord | undefined>;
+  /** Account-scoped name for the sealed import secret. */
+  idFor(name: string): Promise<string>;
+  /** Also includes chats with no summary, for the service limit and interrupted projects. */
+  slots?(): Promise<string[]>;
+  reserve?(chat: string): Promise<void>;
+  /** Space available before import, including the service slots still reserved for deletions. */
+  capacity?(): Promise<{ bytes: number; deleted: number }>;
+  /** The records of a chat as the service has them, whatever this device keeps. */
+  stored?(chat: string): Promise<ChatRecord[]>;
+  /** The same for an image. */
+  storedBlob?(chat: string, id: string): Promise<string | undefined>;
   /**
    * Writes the next revision. Throws `RevisionConflict` when the stored one is not
    * the one before it, and `ChatError` with `busy` for a reply the service still writes.
@@ -411,6 +424,12 @@ export function plainStorage(values: KeyValues & Partial<Pick<SharedValues, "tog
     // Here nothing is ever behind.
     readTo: async () => 0,
     record: (chat, id) => read(chat, id),
+    slots: async () => [...new Set((await values.keys()).filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length).split("/", 1)[0] ?? ""))],
+    reserve: (chat) => values.setItem(place(chat, "key/slot"), "1"),
+    async idFor(name) {
+      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(name)));
+      return toHex(hash).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/, "$1-$2-$3-$4-$5");
+    },
     write({ chat, id, revision, data, follows }) {
       const written = last.then(() => together(async (from) => {
         const current = await read(chat, id, from);

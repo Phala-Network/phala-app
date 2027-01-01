@@ -411,8 +411,14 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   const isGoing = (key: string) => messages().some((message) => message.place === key && leaving().has(message.id));
   /** It does not go now. `waits`: it does as soon as it can. */
   const stay = (id: string, waits = false) => {
+    // An empty Ask chat has no page of its own. Only the user can send its question from a new chat.
+    const sending = find(id);
+    if (sending?.mine && !sending.edits && sending.place !== NEW && place(sending.place) === NEW) {
+      disallow([sending]);
+      return change(id, (one) => ({ ...one, ...forUser(one), place: NEW }));
+    }
     if (!waits) disallow([{ id }]);
-    if (!find(id)?.mine) return;
+    if (!sending?.mine) return;
     change(id, ({ mine: _, ...message }) => message.edits ? { ...message, offered: true, back: true } : { ...message, state: "waiting" });
   };
   /** Notes on this device that the message is on its way, and only then lets it `go`: so one that has gone does not come back. */

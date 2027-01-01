@@ -1251,6 +1251,20 @@ test("after a crash before the Ask chat arrived its question comes back beside t
   expect([next.draft().text, next.waiting(), again.sent]).toEqual(["half a thought", [], []]);
 });
 
+test("if the connection ends while the first Ask question is being saved it waits on the new chat page", async () => {
+  const app = await device();
+  const page = await app.start();
+  page.write("half a thought");
+  app.addChat("ask");
+  expect(page.sendTo("ask", "how tall?", "m")).toBe(true);
+  app.online.set(false);
+  await settle();
+  expect([page.waiting(), page.draft().text]).toEqual([["how tall?"], "half a thought"]);
+  app.online.set(true);
+  await settle();
+  expect([app.sent, page.waiting()]).toEqual([[], ["how tall?"]]);
+});
+
 test("what the Ask window sends beside the draft is this window's, like all else", async () => {
   const disk = locked();
   const tab = channel();

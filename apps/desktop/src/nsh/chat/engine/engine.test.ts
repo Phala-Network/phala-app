@@ -724,7 +724,7 @@ test("a chat saved by a newer version is reported and left as it is", async () =
   for (const record of recordsOf(chat("b", "Half", 1, ["one", "two"]))) await storage.write(record);
   await storage.write({ chat: "b", id: "b1", revision: 2, data: newer.data });
   const { engine, conversation } = await ready({ storage });
-  expect(engine.state().history).toEqual({ state: "ready", unreadable: 1 });
+  expect(engine.state().history).toEqual({ state: "ready", unreadable: 1, settingsHeard: true });
   engine.select("b");
   await settle();
   expect([conversation().body, engine.send({ text: "x" }, "m")]).toEqual(["failed", false]);

@@ -21,7 +21,7 @@ use crate::page::{self, Links};
 use crate::reply::{Event, Found, Hit, SearchError, Shortfall, fitting};
 use crate::search::{self, Search, TITLE_LENGTH, begin, is_web_address};
 use crate::store;
-use crate::tools::{Lookup, Tools, Web, Wish};
+use crate::tools::{Lookup, Tool, Tools, Web, Wish};
 
 /// Of a plan.
 pub const STEPS: usize = 6;
@@ -399,7 +399,7 @@ impl Job {
             ));
             let reason = self.falls_short(ends, until);
             let may = reason.is_none() && taken < LOOKUPS;
-            let tools = Tools::Web(if may { web } else { Web::of(0, 0) });
+            let tools = Tools::from(Tool::Web(if may { web } else { Web::of(0, 0) }));
             if !tools.has_step(0) {
                 added.push(json!({
                     "role": "user",

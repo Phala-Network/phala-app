@@ -4,6 +4,7 @@ import { createChatEngine, type ChatEngine } from "./engine/engine";
 import { isRefused, type Link, linksIn, mayHoldSecret } from "./engine/links";
 import { LEAST_CONTEXT } from "./engine/research";
 import type { ChatStorage, KeyValues } from "./engine/storage";
+import { allowsComputer } from "./engine/state";
 import { activePath } from "./engine/tree";
 import type { PhoneUser } from "./AppLock";
 import { originalOf, type ShrinkPicture, type TakePhoto } from "./attachments";
@@ -133,7 +134,7 @@ export function createChatStore(options: ChatStoreOptions) {
         return decided || [];
       });
     }),
-    usesComputer: (model) => untracked(() => usesComputer(model)),
+    computerFor: (model) => untracked(() => takesTools(model) ? features()?.workspace : undefined),
     originalOf,
     nameOf: (model) => untracked(() => models().find(({ id }) => id === model)?.name),
     thinking: (model, chat) => untracked(() => thinking.wanted(chat, model)),
@@ -202,6 +203,7 @@ export function createChatStore(options: ChatStoreOptions) {
   effect(() => {
     if (!online()) {
       again = true;
+      untracked(engine.disconnected);
       return;
     }
     untracked(() => {
@@ -266,11 +268,14 @@ export function createChatStore(options: ChatStoreOptions) {
   const linksToAsk = (text: string): Link[] => {
     const { links } = state().settings;
     // An answer that could not be kept would be asked for each time.
-    if (links === false || !features()?.search?.links || !takesTools(model()) || selected().computer || state().history.state !== "ready" || state().history.settingsUnreadable) return [];
+    if (links === false || !features()?.search?.links || !takesTools(model()) || state().history.state !== "ready" || state().history.settingsUnreadable) return [];
     return linksIn(text).filter((found) => !isRefused(found.link) && (links === undefined || (isUnsure(found) && !decidedLinks.has(found.link))));
   };
-  /** The same for the user's computer. */
-  const usesComputer = (id: string) => Boolean(features()?.computer) && takesTools(id);
+  /** Whether the model of the open chat can use the user's computer there. */
+  const mayCompute = computed(() => Boolean(features()?.workspace) && allowsComputer(state()));
+  const canCompute = () => mayCompute() && Boolean(state().computerReady) && !selected().temporary && !unsent.draft().research && takesTools(model());
+  // Ahead of the first question, which does not wait for it.
+  effect(() => { if (mayCompute()) untracked(() => void engine.makeComputer()); });
 
   const thinking = createThinking({ models, offered: () => features() && Boolean(features()!.reasoning), ask: askFeatures, device: options.device });
 
@@ -441,7 +446,7 @@ export function createChatStore(options: ChatStoreOptions) {
     /** For a message with links while it is not known yet what the service does or what the user said of links: resolves once it is, or after a while without. */
     linksWait: (text: string) => ((!features() && proving()) || state().history.state === "loading") && !linksGivenUp && linksIn(text).length
       ? Promise.race([Promise.all([connecting, loaded]), new Promise((resolve) => setTimeout(resolve, LINKS_WAIT))]).then(() => { linksGivenUp = true; }, () => { linksGivenUp = true; }) : undefined,
-    decideLink: ({ link }: Link, opens: string | false) => void decidedLinks.set(link, opens), usesComputer, computer: () => state().computer, computerWaits: () => state().computerWaits, links,
+    decideLink: ({ link }: Link, opens: string | false) => void decidedLinks.set(link, opens), canCompute, computer: () => state().computer, computerWaits: () => state().computerWaits, links,
     /** Sends the draft of a chat, or puts it in the queue while a reply is written there, the connection is being proven or the chat is being read. While its files are being read it waits for them. Returns which, or nothing when it cannot go now. */
     sendDraft, proving,
     /** Whether a message to the open chat goes, or waits to go by itself. */

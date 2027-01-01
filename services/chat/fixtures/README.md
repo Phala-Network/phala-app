@@ -8,6 +8,7 @@ Samples of the contract in [openapi.yaml](../openapi.yaml). The service and ever
 | `computer-runs.json` | The same for runs with a computer | The same | The same |
 | `page-runs.json` | The same for runs that read what the user linked | The same | The same |
 | `research-runs.json` | The same for a deep research | The same | The same |
+| `computer-tools.json` | The computer's tools as a model is told of them, for trying models | | It offers the same |
 | `records.json` | One content of each `StoredRecord` kind, with a part no version knows | It reads each one, and writes it back without losing anything | |
 | `summaries.json` | A summary, the stored messages `after` what it covers, and the `messages` of a request for an answer | It builds the same `messages` | |
 | `sealed.json` | A key, and a sealed record and blob with their associated data | It opens and refuses them as the service does | It opens the record, and only at its place |

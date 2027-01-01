@@ -18,9 +18,9 @@ use crate::page::LINKS;
 use crate::registry::Registry;
 use crate::reply::ENTRY;
 use crate::research::{self, Plan};
-use crate::store::{RECORD_LIMIT, RunKind};
+use crate::store::{RECORD_LIMIT, RUN_FILES, RunKind};
 use crate::title;
-use crate::tools::{Tools, Web};
+use crate::tools::{Tool, Tools, Web};
 
 const MESSAGES: usize = 10_000;
 const MODEL_LENGTH: usize = 256;
@@ -85,6 +85,16 @@ struct RunStart<'a> {
 pub struct ComputerIn {
     pub chat_id: Uuid,
     pub key: SecretText,
+    /// What the message brought, as the client stored it for this run. Absent from an
+    /// older client, which does not know the step that edits a file either.
+    pub files: Option<Vec<RunFile>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunFile {
+    pub id: Uuid,
+    pub name: String,
 }
 
 #[derive(Deserialize)]
@@ -147,6 +157,16 @@ pub struct RecordIn {
     pub revision: i64,
     #[serde(deserialize_with = "crate::routes::from_base64")]
     pub ciphertext: Vec<u8>,
+}
+
+impl RunFile {
+    /// A name is one step of a path, and nothing else.
+    fn is_valid(&self) -> bool {
+        let Self { name, .. } = self;
+        (1..=255).contains(&name.len())
+            && ![".", ".."].contains(&name.as_str())
+            && !name.contains(|char: char| char == '/' || char.is_control())
+    }
 }
 
 impl RunStart<'_> {
@@ -240,14 +260,22 @@ pub fn prepare(
     }
     let links = start.research.is_none() && !start.links.is_empty();
     let web = Web::new(start.search, links);
-    let tools = match (web, &start.computer, &start.store) {
-        (web, None, _) => web.map(Tools::Web),
-        (None, Some(computer), Some(store)) if computer.chat_id != store.chat_id => {
-            Some(Tools::Computer)
+    let computer = match (&start.computer, &start.store) {
+        (None, _) => None,
+        (Some(computer), Some(store)) if computer.chat_id != store.chat_id => {
+            let files = computer.files.as_deref();
+            if !files.unwrap_or_default().iter().all(RunFile::is_valid)
+                || files.is_some_and(|files| files.len() > RUN_FILES)
+            {
+                return Err(ErrorKind::InvalidRequest.into());
+            }
+            let edits = files.is_some();
+            Some(Tool::Computer { edits })
         }
-        // Not both, and never for a temporary chat.
+        // Never for a temporary chat.
         _ => return Err(ErrorKind::InvalidRequest.into()),
     };
+    let tools = Tools::new(web, computer);
     check_list(start.messages, MESSAGES)?;
     let messages: Vec<Message<'_>> = serde_json::from_str(start.messages.get()).map_err(invalid)?;
     if messages.is_empty() {

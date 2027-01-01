@@ -22,8 +22,8 @@ use crate::research::Research;
 use crate::search::{self, Page};
 use crate::store::{self, RunKind, RunState, Writer};
 use crate::title;
-use crate::tools::{Lookup, Tools, Wish};
-use crate::workspace::Workspace;
+use crate::tools::{Lookup, Tool, Tools, Wish};
+use crate::workspace::{COMPUTER_BYTES, Workspace};
 use crate::{App, now_ms};
 
 const RUN_TIME: Duration = Duration::from_secs(30 * 60);
@@ -64,7 +64,7 @@ pub struct Job {
     pub research: Option<Research>,
     /// What a call says that is not for the user, while there is one.
     pub quiet: Option<String>,
-    /// Only with `Tools::Computer`.
+    /// Only with `Tool::Computer`.
     pub workspace: Option<Workspace>,
     /// Ends the run earlier than the service would.
     pub limit: Option<Limit>,
@@ -222,7 +222,7 @@ impl Job {
         &mut self,
         workspace: &mut Option<Workspace>,
         deadline: Instant,
-        held: usize,
+        mut held: usize,
     ) -> Outcome {
         let mut added = Vec::new();
         // Only the runs of a stored chat share one.
@@ -258,28 +258,39 @@ impl Job {
             let (Some(tools), Some(wish)) = (tools, wish) else {
                 return Outcome::Done(exchange);
             };
+            let tool = tools.named(&wish.name);
             if !has_room(self) {
                 return self.cut_off();
             }
-            let step = match (tools, &mut *workspace) {
-                (Tools::Computer, Some(workspace)) => {
+            // The first that it uses takes the other away.
+            self.tools = Some(tool.into());
+            let step = match (tool, &mut *workspace) {
+                (Tool::Computer { .. }, Some(workspace)) => {
+                    if !workspace.has_room {
+                        let allowance = &self.active.allowance;
+                        if let Ok(room) = self.app.registry.room(allowance, COMPUTER_BYTES) {
+                            self.active.grow(room);
+                            held += COMPUTER_BYTES;
+                            workspace.has_room = true;
+                        }
+                    }
                     self.work(workspace, wish, &exchange, deadline).await
                 }
-                (Tools::Web(web), _) => {
+                (Tool::Web(web), _) => {
                     let (lookup, left) = web.take(&wish.name);
-                    self.tools = Some(Tools::Web(left));
+                    self.tools = Some(Tool::Web(left).into());
                     match lookup {
                         Lookup::Search => self.search(wish, &exchange, deadline).await,
                         Lookup::Page => {
                             let step = self.read_page(wish, &exchange, deadline, left).await;
                             if self.links.was_idle() {
-                                self.tools = Some(Tools::Web(web));
+                                self.tools = Some(Tool::Web(web).into());
                             }
                             step
                         }
                     }
                 }
-                (Tools::Computer, None) => return Outcome::Failed(ErrorKind::Service),
+                (Tool::Computer { .. }, None) => return Outcome::Failed(ErrorKind::Service),
             };
             match step {
                 Ok(messages) => added.extend(messages),

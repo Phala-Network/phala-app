@@ -23,13 +23,13 @@ export function decode<T>(data: string): T {
 }
 
 /** What the list needs to know of a chat, so its messages and images can stay unread. */
-export type Head = Pick<Conversation, "title" | "renamed" | "pinned" | "archived" | "project" | "search" | "computer" | "thinking" | "names" | "imported" | "unread" | "createdAt" | "updatedAt" | "chosen"> & {
+export type Head = Pick<Conversation, "title" | "renamed" | "pinned" | "archived" | "project" | "search" | "thinking" | "names" | "imported" | "unread" | "createdAt" | "updatedAt" | "chosen"> & {
   /** A reply is still being written. */
   unfinished?: boolean;
 };
 
-export function headOf({ title, renamed, pinned, archived, project, search, computer, thinking, names, imported, unread, createdAt, updatedAt, chosen }: Head): Head {
-  return { title, renamed, pinned, archived, project, search, computer, thinking, names, imported, unread, createdAt, updatedAt, chosen };
+export function headOf({ title, renamed, pinned, archived, project, search, thinking, names, imported, unread, createdAt, updatedAt, chosen }: Head): Head {
+  return { title, renamed, pinned, archived, project, search, thinking, names, imported, unread, createdAt, updatedAt, chosen };
 }
 
 /** A project takes the place of a chat, so that it has a key of its own and goes with all its files in one step. */
@@ -40,8 +40,8 @@ export const isProject = (stored: Entry): stored is StoredProject => "kind" in s
 /** The user's computer takes the place of a chat too. The service writes the files into it, and what is not named here. */
 export interface StoredComputer {
   kind: "computer";
-  /** Files that the user attached, as blobs of this entry, until a save of the computer has them. */
-  uploads?: readonly { blob: string; name: string }[];
+  /** Attached files, as an earlier version left them here. They are removed. */
+  uploads?: readonly { blob: string }[];
   /** The last save. */
   files?: { size: number; savedAt: number };
   /** Blobs of a save that is under way or broke off. */
@@ -94,17 +94,14 @@ export const recordsOf = (conversation: Conversation): ChatRecord[] => [
   { chat: conversation.id, id: conversation.id, revision: 1, data: encode(headOf(conversation)) },
 ];
 
-/** Of the computer and web search, turned on by one device each, the computer stays: a page could reach its files. */
-const computerFirst = (head: Head): Head => head.computer ? { ...head, search: undefined } : head;
-
 /** The changes made here since `base`, on top of what another device wrote. */
 export function mergeHead(base: Head | undefined, theirs: Head, ours: Head): Head {
   const merged = changes(base ?? theirs, theirs, ours);
-  return { ...computerFirst(merged), thinking: ours.thinking ? changes(base?.thinking ?? {}, theirs.thinking ?? {}, ours.thinking) : theirs.thinking, names: ours.names ? { ...theirs.names, ...ours.names } : theirs.names, chosen: changes(base?.chosen ?? theirs.chosen, theirs.chosen, ours.chosen) };
+  return { ...merged, thinking: ours.thinking ? changes(base?.thinking ?? {}, theirs.thinking ?? {}, ours.thinking) : theirs.thinking, names: ours.names ? { ...theirs.names, ...ours.names } : theirs.names, chosen: changes(base?.chosen ?? theirs.chosen, theirs.chosen, ours.chosen) };
 }
 
 /** What the user sets of a chat in the list, and all that is noted of it: nothing that says when it was used or is to be deleted. */
-const SET = ["title", "renamed", "pinned", "archived", "project", "search", "computer", "thinking"] as const;
+const SET = ["title", "renamed", "pinned", "archived", "project", "search", "thinking"] as const;
 type SetField = typeof SET[number];
 /** The fields of a head that were changed here, and when. `null` took one away. Of `thinking` it has the levels that changed. */
 export type HeadNote = { [Field in SetField]?: { to: Head[Field] | null; at: number } };
@@ -154,6 +151,7 @@ export type SettingsNote = {
   readonly instructions?: { to: string; at: number };
   readonly remember?: { to: true | null; at: number };
   readonly links?: { to: boolean | null; at: number };
+  readonly computer?: { to: false | null; at: number };
   readonly [memory: MemoryAt]: MemoryNote;
 };
 const memoriesIn = (note: SettingsNote) => (Object.keys(note) as (keyof SettingsNote)[]).filter((field): field is MemoryAt => field.startsWith(MEMORY));
@@ -166,6 +164,7 @@ export function withChange(note: SettingsNote, change: Partial<ChatSettings>, be
     ...instructions !== undefined && { instructions: { to: instructions, at } },
     ..."remember" in change && { remember: { to: change.remember ?? null, at } },
     ..."links" in change && { links: { to: change.links ?? null, at } },
+    ..."computer" in change && { computer: { to: change.computer ?? null, at } },
     ...memories && Object.fromEntries([
       ...before.filter((one) => !has(memories, one)).map(({ id }) => [MEMORY + id, { to: null, at }]),
       ...memories.flatMap((one, place) => has(before, one) ? [] : [[MEMORY + one.id, { to: one, after: memories[place - 1]?.id, at }]]),
@@ -185,7 +184,7 @@ const FORGOTTEN = 365 * 24 * 60 * 60_000;
  * keeps it as it is.
  */
 export function withSettings(theirs: ChatSettings, note: SettingsNote): ChatSettings {
-  const { instructions, remember, links } = note;
+  const { instructions, remember, links, computer } = note;
   const noted = memoriesIn(note);
   // From now on, as the clock may have been wrong when it was deleted.
   const gone = noted.flatMap((field) => note[field]!.to ? [] : [[field.slice(MEMORY.length), Date.now()] as const]);
@@ -198,7 +197,7 @@ export function withSettings(theirs: ChatSettings, note: SettingsNote): ChatSett
     memories.splice(after === undefined ? 0 : before < 0 ? memories.length : before + 1, 0, to);
   }
   return {
-    ...theirs, ...instructions && { instructions: instructions.to }, ...remember && { remember: remember.to ?? undefined }, ...links && { links: links.to ?? undefined },
+    ...theirs, ...instructions && { instructions: instructions.to }, ...remember && { remember: remember.to ?? undefined }, ...links && { links: links.to ?? undefined }, ...computer && { computer: computer.to ?? undefined },
     ...(theirs.memories || noted.length) && { memories: memories.filter(({ id }) => !(id in forgotten)) },
     ...(theirs.forgotten || gone.length) && { forgotten },
   };
@@ -217,7 +216,7 @@ export const settingsNow = (mine: SettingsNote, last: SettingsNote, noted: Setti
 export function withNote(theirs: Head, noted: string | undefined): { head: Head; note: HeadNote } {
   const note = noteIn(noted);
   const set = Object.fromEntries(fieldsIn(note).map((field) => [field, note[field]!.to ?? undefined]));
-  return { note, head: computerFirst({ ...theirs, ...set, ...note.thinking && { thinking: { ...theirs.thinking, ...note.thinking.to } } }) };
+  return { note, head: { ...theirs, ...set, ...note.thinking && { thinking: { ...theirs.thinking, ...note.thinking.to } } } };
 }
 
 /**

@@ -25,10 +25,11 @@ async function planned(options: { answer?: (turn: Turn) => { text?: string; usag
   const storage = memoryStorage();
   const service = fakeService({ chats: storage, answer: (turn) => { turns.push(turn); return options.answer ? options.answer(turn) : { text: turn.plan ? "1. One\n2. Two" : "Report" }; } });
   const engine = createChatEngine({
-    transport: service.transport, storage, account: "account", device: memoryValues(), onChange: () => {}, contextLength: () => options.contextLength, searches: () => true, usesComputer: () => true, readsLinks: () => true,
+    transport: service.transport, storage, account: "account", device: memoryValues(), onChange: () => {}, contextLength: () => options.contextLength, searches: () => true, computerFor: () => ({ maxFileBytes: 1000, maxFiles: 2 }), readsLinks: () => true,
     linksToOpen: () => ["https://example.com/"], researches: (model) => model === "m",
   });
   await Promise.all([engine.verify(), engine.load()]);
+  await engine.makeComputer();
   options.before?.(engine);
   engine.setSearch(true);
   engine.send({ text: "When is high tide?", research: true }, "m");
@@ -40,6 +41,7 @@ async function planned(options: { answer?: (turn: Turn) => { text?: string; usag
 
 test("the plan comes first and sends nothing, and the research works through the steps as the user left them", async () => {
   const { engine, turns, chat, last } = await planned();
+  expect(turns[0]!.computer).toBe(undefined);
   expect([turns[0]!.plan, turns[0]!.search, turns[0]!.links, turns[0]!.research, turns[0]!.title]).toEqual([true, undefined, undefined, undefined, true]);
   expect(contextOf(turns[0]!).at(-1)).toEqual({ role: "user", content: PLAN });
   expect(openPlan(chat(), last(), textOf(last()))).toEqual(["One", "Two"]);
@@ -54,7 +56,7 @@ test("the plan comes first and sends nothing, and the research works through the
   // What is asked about the report is a message like any other.
   engine.send({ text: "And at night?" }, "m");
   await settle();
-  expect([turns[2]!.plan, turns[2]!.research, turns[2]!.search]).toEqual([undefined, undefined, true]);
+  expect([turns[2]!.plan, turns[2]!.research, turns[2]!.search, Boolean(turns[2]!.computer)]).toEqual([undefined, undefined, true, true]);
   engine.dispose();
 });
 

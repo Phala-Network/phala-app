@@ -57,7 +57,7 @@ test("a model gets the addresses that the user let be opened when they sent them
   const storage = memoryStorage();
   const { transport } = fakeService({ chats: storage, answer: (turn) => { turns.push(turn); return { text: "Read https://evil.example/" }; } });
   let opens = true;
-  const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, readsLinks: (model) => opens && model === "can", usesComputer: () => true, linksToOpen: (text) => opens ? linksIn(text).map(({ link }) => link) : [] });
+  const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, readsLinks: (model) => opens && model === "can", computerFor: () => ({ maxFileBytes: 1000, maxFiles: 2 }), linksToOpen: (text) => opens ? linksIn(text).map(({ link }) => link) : [] });
   await Promise.all([engine.verify(), engine.load()]);
   const send = async (text: string, model = "can") => { engine.send({ text }, model); await settle(); return turns.at(-1)!.links; };
   expect(await send("Hi")).toBe(undefined);
@@ -73,8 +73,10 @@ test("a model gets the addresses that the user let be opened when they sent them
   expect(await send("https://example.com/3")).toBe(undefined);
   opens = true;
   expect(await send("Well?")).toEqual(["https://example.com/2", "https://example.com/1"]);
-  engine.setComputer(true);
-  expect(await send("https://example.com/4")).toBe(undefined);
+  // Of both the model uses one: the service takes the other away.
+  await engine.makeComputer();
+  expect((await send("https://example.com/4"))?.[0]).toBe("https://example.com/4");
+  expect(Boolean(turns.at(-1)!.computer)).toBe(true);
   await engine.saved();
   const { selectedId } = engine.state();
   const sent = engine.state().conversations.find(({ id }) => id === selectedId)!.messages.find(({ parts }) => parts.some((part) => part.type === "text" && part.text.endsWith("/2")))!;

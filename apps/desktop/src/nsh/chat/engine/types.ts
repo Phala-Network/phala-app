@@ -140,6 +140,8 @@ export interface StepOutput {
   killed?: string;
   /** All that the command wrote, in bytes, if `text` has less. */
   length?: number;
+  /** In how many places a file was changed. */
+  places?: number;
   file?: GivenFile;
 }
 
@@ -151,7 +153,7 @@ export interface StepOutput {
 export interface ToolPart {
   type: "tool";
   callId: string;
-  /** `run_command`, `write_file`, `give_file`, or what else the model wrote. */
+  /** `run_command`, `write_file`, `edit_file`, `give_file`, or what else the model wrote. */
   name: string;
   state: "input-available" | "output-available" | "output-error";
   input: Readonly<Record<string, unknown>>;
@@ -376,8 +378,6 @@ export interface Conversation {
   archived?: boolean;
   /** The user turned web search on for this chat. */
   search?: boolean;
-  /** The user lets its models use the computer. They do not search the web then. */
-  computer?: boolean;
   /** How long each of its models thinks: one of `ChatModel.thinking.levels`, or empty for as usual. */
   thinking?: Readonly<Record<string, string>>;
   /** What its models were called when they answered: one that is taken out of the catalog has no name there any more. */
@@ -451,6 +451,8 @@ export interface ChatSettings {
   forgotten?: Readonly<Record<string, number>>;
   /** Delete a chat for good this many days after its last message. Never when absent. */
   autoDeleteDays?: number;
+  /** `false`: no model may use the user's computer. */
+  computer?: false;
 }
 
 /** How long a deletion waits for the service: until it is done, or only as long as this page is open, for want of room to note it. */
@@ -460,15 +462,15 @@ export type RemovalWaits = "kept" | "page";
 export interface SavedComputer {
   /** Bytes of the last save, and when that was. Absent before the first. */
   files?: { size: number; savedAt: number };
-  /** There are files that the user attached and no save has yet. */
-  attached: boolean;
 }
 
 export interface ChatState {
   conversations: readonly Conversation[];
   projects: readonly Project[];
-  /** Absent until a run is to use it. */
+  /** Absent while nothing is saved of it. */
   computer?: SavedComputer;
+  /** It has its place at the service, so runs can use it. */
+  computerReady?: boolean;
   /** One was deleted here, and the service has not confirmed it. */
   computerWaits?: RemovalWaits;
   selectedId: string;
@@ -483,6 +485,8 @@ export interface ChatState {
     state: "loading" | "ready" | "failed";
     /** Saved chats that this version cannot read. They are left as they are. */
     unreadable: number;
+    /** The service has confirmed the settings since somebody looks here. Without it another device may have changed them. */
+    settingsHeard?: true;
     /** So are the settings, and what is shown of them is not what is stored. */
     settingsUnreadable?: boolean;
     /** The list is the one this device had, and the service was not heard yet: a chat that is not in it may be there. */
@@ -537,8 +541,8 @@ export interface Turn {
   plan?: boolean;
   /** Work through these steps and write a report. */
   research?: readonly string[];
-  /** The model may use the user's computer, whose files are stored in the place of this chat. */
-  computer?: string;
+  /** The model may use the user's computer. `chat`: where its files are stored. `files`: what the message brings, which waits at the service for this run. */
+  computer?: { chat: string; files: readonly { id: string; name: string }[] };
   /** One of the model's `thinking.levels`. Absent, the model does as usual. */
   thinking?: string;
   /** Also give the conversation a short title. */
@@ -622,8 +626,8 @@ export interface Transcript {
 export interface Features {
   /** `provider`: who gets the queries, by the name to show. `links`: it also reads pages that the user links. Absent in an older service, which refuses them. */
   search?: { provider: string; perDay: number; links?: boolean };
-  /** A computer that the user's models may use. `maxFileBytes`: of a file for it. */
-  computer?: { maxFileBytes: number };
+  /** A computer that the user's models may use. `maxFileBytes`, `maxFiles`: what a message may bring for it. */
+  workspace?: { maxFileBytes: number; maxFiles: number };
   /** A run may work through the plan of a research. */
   research?: { stepsPerDay: number; maxSteps: number };
   transcription?: { model: string; maxBytes: number; maxSeconds: number };
@@ -665,8 +669,8 @@ export interface ChatTransport {
   keepPush(device: string, address: string): Promise<void>;
   /** Tells it of nothing any more. */
   forgetPush(device: string): Promise<void>;
-  /** Starts the turn's run and stores its records with it. With an id the service already knows, cancelled ones included, it does nothing. */
-  start(turn: Turn, signal: AbortSignal): Promise<StartedRun>;
+  /** Starts the turn's run and stores its records with it. With an id the service already knows, cancelled ones included, it does nothing. Once `computerOff` aborts, nothing leaves any more with `turn.computer`: the turn goes without. */
+  start(turn: Turn, signal: AbortSignal, computerOff?: AbortSignal): Promise<StartedRun>;
   /**
    * The run's events after this cursor, then new ones as they happen, up to its
    * `end`. `alive` passes on that the service wrote to say it is still there.

@@ -23,7 +23,7 @@ import { shownParts } from "./reply-parts";
 import type { SaveFile } from "./save-file";
 import { smoothText } from "./smooth-text";
 import type { ThinkingLevel } from "./thinking";
-import { ComputerStep, filesNote } from "./Computer";
+import { ComputerStep, ComputerUse, filesNote } from "./Computer";
 import { LinkedPage, readingOf, UnreadLinks } from "./LinkedPage";
 import { unreadLinks } from "./engine/links";
 import { costOf, isPlan, linksFor, openPlan, plannedFor, workIn } from "./engine/research";
@@ -50,6 +50,7 @@ export interface MessageActions {
   chooseModel: (message: AssistantMessage) => void;
   sayWish: (message: AssistantMessage) => void;
   resume: (message: AssistantMessage) => void;
+  stop: () => void;
   switchVersion: (message: Message, step: number) => void;
   /** Starts a new chat with everything up to a reply. A temporary chat has no such copy. */
   branch?: (message: AssistantMessage) => void;
@@ -437,6 +438,7 @@ export function Reply(props: {
       <If when={streaming() && !stopping() && thinking()}><View class="min-h-8 pointer-coarse:min-h-(--touch) justify-center"><WorkingMark working /></View></If>
       <If when={streaming() && !stopping() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
       <If when={stopping() && (props.reconnecting || stopsSlowly())}><Note text={t(props.reconnecting ? "message.stopsLater" : "message.stopping")} /></If>
+      <ComputerUse message={props.message} working={streaming() && !stopping()} onStop={props.actions?.stop} />
       <If when={settled() ? filesNote(props.message) : undefined}>{(note) => <View role="status"><Note text={note()} /></View>}</If>
       <If when={settled() && early()}>
         <View class="flex-row flex-wrap items-center gap-2">

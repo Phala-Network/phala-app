@@ -21,7 +21,7 @@ use crate::reply::{ReplyHead, ReplyLog};
 use crate::request::{ComputerIn, Limit, Prepared, SecretText, StoreIn, prepare, reserve_base};
 use crate::research::{self, Research, Steer};
 use crate::store::{self, DeleteDate, NewRun, Run, RunKind, RunState, Writer};
-use crate::tools::Tools;
+use crate::tools::{Tool, Tools};
 use crate::workspace::Workspace;
 use crate::{App, Stage, now};
 
@@ -88,21 +88,25 @@ pub async fn start(
         Some(limit) => allowance.limited_run(limit.yields).await?,
         None => allowance.run()?,
     };
-    let offered = match tools {
-        None => true,
-        Some(Tools::Web(_)) => app.search.is_some(),
-        Some(Tools::Computer) => app.computers.is_some(),
+    let offered = |tool| match tool {
+        Tool::Web(_) => app.search.is_some(),
+        Tool::Computer { .. } => app.computers.is_some(),
     };
     // Off means refused, whatever the client was told before.
     let may_research = app
         .search
         .as_ref()
         .is_some_and(|search| search.research_steps() > 0);
-    if !offered || (research.is_some() && !may_research) {
+    if !tools.is_none_or(|tools| tools.all().all(offered)) || (research.is_some() && !may_research)
+    {
         return Err(ErrorKind::InvalidRequest.into());
     }
     let workspace = match computer {
-        Some(ComputerIn { chat_id, key }) => Some(Workspace::new(chat_id, chat_key(&key)?)),
+        Some(ComputerIn {
+            chat_id,
+            key,
+            files,
+        }) => Some(Workspace::new(chat_id, chat_key(&key)?, files)),
         None => None,
     };
     if let Some(reasoning) = &request.reasoning {
@@ -272,6 +276,7 @@ pub async fn cancel(app: &App, owner: &Owner, vault: Uuid, id: Uuid) -> Result<R
             limited: false,
         })
         .await?;
+    writer.delete_run_files(id).await?;
     writer.commit().await?;
     Ok(run)
 }
@@ -319,7 +324,7 @@ pub async fn keep_leases(app: &App) -> Result<()> {
 }
 
 /// A client-made UUIDv7 from the last 24 hours.
-fn check_id(id: Uuid) -> Result<()> {
+pub fn check_id(id: Uuid) -> Result<()> {
     let invalid = || Error::from(ErrorKind::InvalidRequest);
     let made = match (id.get_version_num(), id.get_timestamp()) {
         (7, Some(time)) => Duration::from_secs(time.to_unix().0),

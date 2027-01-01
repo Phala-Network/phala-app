@@ -237,3 +237,62 @@ test("a message goes out without its level of thinking when an instance does not
   expect(await start("max", refused("reasoningUnsupported"))).toEqual({ result: "reasoningUnsupported", asked: [{ effort: "max" }] });
   expect(await start(undefined, refused("invalidRequest"))).toEqual({ result: "invalidRequest", asked: [undefined] });
 });
+
+test("a message goes out without the computer where an older instance takes it over, and the search stays", async () => {
+  const refused = (kind: string): SealedReply => ({ status: 400, body: new Response(JSON.stringify({ error: { kind, message: kind } })).body! });
+  const begun = (): SealedReply => ({ status: 201, body: new Response(JSON.stringify({ instance, started_at: 5 })).body! });
+  const start = async (...answers: SealedReply[]) => {
+    const asked: unknown[] = [];
+    const vault = inVault(answering(...answers).service, Promise.resolve("secret"), () => {});
+    const transport = serviceTransport({
+      service: { leaveDraining: async () => true } as unknown as Service, chats: { keyOf: async () => new Uint8Array(1) } as unknown as VaultChats, platform: {} as ServicePlatform,
+      inVault: { ...vault, open: (ask) => {
+        const { computer, reasoning, search } = ask.body as { computer?: { files: unknown }; reasoning?: unknown; search?: boolean };
+        asked.push([ask.path, computer?.files, Boolean(reasoning), search]);
+        return vault.open({ ...ask, instance });
+      } } as VaultService,
+    });
+    const computer = { chat: "c", files: [{ id: "f", name: "a.csv" }] };
+    await transport.start({ id: "run", model: "m", messages: [], thinking: "max", search: true, computer }, new AbortController().signal);
+    return asked;
+  };
+  const [path, files] = ["/v1/runs/run", [{ id: "f", name: "a.csv" }]];
+  expect(await start(begun())).toEqual([[path, files, true, true]]);
+  // The new instance drains, and the older one knows neither the files nor the level of thinking.
+  expect(await start(refused("service"), refused("invalidRequest"), refused("invalidRequest"), begun())).toEqual([
+    [path, files, true, true], [path, files, true, true], [path, undefined, true, true], [path, undefined, false, true],
+  ]);
+});
+
+test("a message that is being sealed when the computer is turned off goes without it, also on another try", async () => {
+  const begun = (): SealedReply => ({ status: 200, body: new Response(JSON.stringify({ instance, started_at: 5 })).body! });
+  const start = async (refusals: number) => {
+    const off = new AbortController();
+    const left: unknown[] = [];
+    let sealing = 0;
+    const draining = inVault(answering({ status: 503, body: new Response(JSON.stringify({ error: { kind: "service", message: "No." } })).body! }).service, Promise.resolve("secret"), () => {});
+    const transport = serviceTransport({
+      service: { leaveDraining: async () => true } as unknown as Service, chats: { keyOf: async () => new Uint8Array(1) } as unknown as VaultChats, platform: {} as ServicePlatform,
+      inVault: { open: async ({ body, signal }) => {
+        // The instance drains, and another one takes the message.
+        if (sealing++ < refusals) return draining.open({ method: "GET", path: "/", instance });
+        // Pressed while this is on its way through the seal.
+        if (!off.signal.aborted) setTimeout(() => off.abort(), 5);
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        signal!.throwIfAborted();
+        left.push(Boolean((body as { computer?: unknown }).computer));
+        return begun();
+      } } as VaultService,
+    });
+    await transport.start({ id: "run", model: "m", messages: [], computer: { chat: "c", files: [] } }, new AbortController().signal, off.signal);
+    return left;
+  };
+  expect(await start(0)).toEqual([false]);
+  expect(await start(1)).toEqual([false]);
+  // Who stops the message sends nothing.
+  const stopped = new AbortController();
+  stopped.abort();
+  const none = serviceTransport({ service: {} as Service, chats: { keyOf: async () => new Uint8Array(1) } as unknown as VaultChats, platform: {} as ServicePlatform, inVault: { open: () => { throw new Error("sent"); } } as unknown as VaultService });
+  await expect(none.start({ id: "run", model: "m", messages: [], computer: { chat: "c", files: [] } }, stopped.signal)).rejects.toThrow("abort");
+});
+

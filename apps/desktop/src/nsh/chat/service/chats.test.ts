@@ -300,9 +300,9 @@ test("a late answer to one tab does not undo what another tab did since", async 
 });
 
 /** A service with chats that other devices change too, and devices of the same account whose connection can go. */
-async function devices(chats: number[]) {
+async function devices(chats: number[], page?: number) {
   const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
-  const model = modelService();
+  const model = modelService(page);
   const { rows, blobs } = model;
   const records = model.records as Map<string, Required<Stored>>;
   const say = (chat: number, n: number, data: string) => model.say({ id: id(n), chat_id: id(chat), revision: 1, ciphertext: toBase64(utf8(data)) });
@@ -1292,8 +1292,8 @@ test("what is done to all chats is done to those that only the service has, or n
 // --- What was lost once. `no-loss.test.ts` looks for the rest. ---
 
 /** A device with an engine, over a service that has these chats. */
-async function withEngine(chats: Conversation[]) {
-  const made = await devices([]);
+async function withEngine(chats: Conversation[], page?: number) {
+  const made = await devices([], page);
   const elsewhere = made.tab();
   for (const one of chats) for (const record of recordsOf(one)) await elsewhere.write(record);
   const values = memoryValues();
@@ -1790,5 +1790,44 @@ test("an export without a connection has what shows, though the copy lost it, an
   for (const key of await values.keysOf("record/")) await values.removeItem(key);
   const { chats, partial, unread } = await engine.readWhole();
   expect([chats.map(textsOf), [...partial], unread]).toEqual([[["One", "Two"]], [id(10)], []]);
+  engine.dispose();
+});
+
+test("an export without a connection has every chat of this device, though it lost its note of how far the list goes", async () => {
+  const { open, values, connection } = await withEngine([saying(10, "One"), saying(20, "Two")]);
+  const { engine } = await open();
+  await engine.readAll();
+  engine.dispose();
+  connection.up = false;
+  const again = (await open()).engine;
+  for (const key of await values.keysOf("cursor/")) await values.removeItem(key);
+  const { chats, unread, heard } = await again.readWhole();
+  expect([chats.map(textsOf).sort(), unread, heard]).toEqual([[["One"], ["Two"]], [], false]);
+  again.dispose();
+});
+
+test("a chat that was deleted and brought back elsewhere shows all of itself, also when the connection broke between two pages of it", async () => {
+  const texts = ["1", "2", "3", "4", "5", "6", "7", "8"];
+  const { open, elsewhere, connection } = await withEngine([saying(10, ...texts)], 3);
+  const { engine, chat } = await open();
+  engine.select(id(10));
+  for (let tries = 0; tries < 100 && textsOf(chat(10))?.length !== 8; tries++) await pause();
+  engine.create();
+  await elsewhere.heads();
+  await remove(elsewhere, id(10));
+  for (let tries = 0; tries < 100 && chat(10); tries++) await pause();
+  let pages = 0;
+  connection.answer = (method, path) => { if (path.includes(`chat=${id(10)}`) && (pages += 1) === 2) connection.up = false; };
+  await elsewhere.bringBack!(id(10));
+  for (let tries = 0; tries < 100 && !chat(10); tries++) await pause();
+  engine.select(id(10));
+  for (let tries = 0; tries < 20 && connection.up; tries++) await pause();
+  await pause();
+  // While something is missing the chat says so.
+  expect([connection.up, textsOf(chat(10))?.length === 8 || Boolean(chat(10)!.behind ?? chat(10)!.body)]).toEqual([false, true]);
+  connection.up = true;
+  engine.reconnect();
+  for (let tries = 0; tries < 100 && textsOf(chat(10))?.length !== 8; tries++) await pause();
+  expect([textsOf(chat(10)), chat(10)!.behind]).toEqual([texts, undefined]);
   engine.dispose();
 });

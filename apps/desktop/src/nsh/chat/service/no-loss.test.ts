@@ -116,6 +116,8 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
   const model = modelService(one([2, 5, Infinity]), { onRemoval, onChange: (chat, who) => {
     note(ever, chat, atService(chat));
     const { seq } = model.rows.get(chat)!;
+    // Asked for once more, and nothing changed.
+    if (last.get(chat) === seq && states.has(stateAt(chat, seq))) return;
     states.set(stateAt(chat, seq), { content: atService(chat), look: lookAt(chat), who, before: last.get(chat) });
     last.set(chat, seq);
   } });
@@ -518,7 +520,8 @@ test("the mistakes that were made on purpose are found", async () => {
 
 test("whatever people do on three devices, and whatever goes wrong, nothing goes that nobody was asked about, and what is missing is said", async () => {
   const failed: string[] = [];
-  const seeds = Array.from({ length: COUNT }, (_, at) => FIRST + at);
+  // And one that found a chat which looked whole without a message.
+  const seeds = [...Array.from({ length: COUNT }, (_, at) => FIRST + at), 9290];
   const lane = async () => { for (let seed; (seed = seeds.shift()) !== undefined;) { const wrong = await run(seed); if (wrong) failed.push(wrong); } };
   await Promise.all(Array.from({ length: 8 }, lane));
   expect(failed.length ? failed.sort((a, b) => a.length - b.length)[0] : "").toBe("");

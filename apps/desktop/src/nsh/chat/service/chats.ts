@@ -912,7 +912,9 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     deliver: deliverAll,
     delivered: allDelivered,
     async gone(chats) {
-      const [{ chats: there }, { chats: hidden }] = await Promise.all([ask<{ chats: Inventory[] }>({ method: "GET", path: "/v1/inventory" }), ask<WireRemoved>({ method: "GET", path: "/v1/removed" })]);
+      // In this order one that is brought back in between is in both, and not in neither.
+      const { chats: hidden } = await ask<WireRemoved>({ method: "GET", path: "/v1/removed" });
+      const { chats: there } = await ask<{ chats: Inventory[] }>({ method: "GET", path: "/v1/inventory" });
       return chats.filter((chat) => ![...there, ...hidden].some(({ id }) => id === chat));
     },
     async records(chats, known = () => 0, here) {

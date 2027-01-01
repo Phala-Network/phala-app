@@ -387,7 +387,9 @@ export function createChatEngine(options: EngineOptions) {
       const partial = new Set<string>();
       for (let from = 0; from < listed.length; from += AT_ONCE) {
         const part = listed.slice(from, from + AT_ONCE);
-        const found = await records.messages(part.map(({ id }) => id), false, true).catch(() => undefined);
+        const ids = part.map(({ id }) => id);
+        // Without the service, what this device has is read all the same, even if it lost its note of how far that goes.
+        const found = await records.messages(ids, false, true).catch((error) => error instanceof ChatError && error.kind === "network" ? records.messages(ids, true, true) : undefined).catch(() => undefined);
         for (const chat of part) {
           // What is being written here is further than what is stored.
           const isAhead = !chat.body && (!records.isStored(chat.id) || streaming(chat.id) || records.unsaved(chat.id));

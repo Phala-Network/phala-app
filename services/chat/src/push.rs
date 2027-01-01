@@ -89,6 +89,8 @@ enum Answer {
     Sent,
     /// The browser or its user ended it.
     Gone,
+    /// Not for this instance. One of a later release may know it, so it stays.
+    Unknown,
     Failed(Option<StatusCode>),
 }
 
@@ -174,9 +176,8 @@ impl Push {
 
     /// Sends the empty message, once.
     async fn send(&self, address: &str) -> Answer {
-        // What is in the database may be from an earlier release, or from nobody we know.
         let Some(address) = self.address(address) else {
-            return Answer::Gone;
+            return Answer::Unknown;
         };
         let request = self
             .http
@@ -268,7 +269,7 @@ pub fn notify(app: &App, vault: Uuid, seq: i64) {
         let mut gone = Vec::new();
         for (PushAddress { address, .. }, answer) in devices.iter().zip(sent) {
             match answer {
-                Answer::Sent => {}
+                Answer::Sent | Answer::Unknown => {}
                 Answer::Gone => gone.push(address.as_str()),
                 // Not where to: an address belongs to one device.
                 Answer::Failed(status) => {

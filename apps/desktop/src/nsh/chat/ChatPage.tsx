@@ -22,6 +22,7 @@ import { ModelList } from "./ModelPicker";
 import { copyReply, createEdits } from "./Messages";
 import { NewChat } from "./NewChat";
 import { ProjectPage } from "./ProjectPage";
+import { type FileItem, fileOf, givenItem } from "./preview/file";
 import type { PreviewItem } from "./preview/find";
 import { WithPreview } from "./preview/Preview";
 import { MoveSheet, ProjectSheet } from "./Projects";
@@ -166,7 +167,12 @@ export function ChatPage(props: {
 
   /** A picture or file that is shown as a whole. */
   const attachment = signal<Attachment | undefined>(undefined);
-  const opened = signal<PreviewItem | undefined>(undefined);
+  const opened = signal<PreviewItem | FileItem | undefined>(undefined);
+  /** A picture or file of a message. */
+  const openSent = (attachment: Attachment) => {
+    const message = store.messages().find((message) => attachmentsOf(message).some(({ id }) => id === attachment.id));
+    if (message) opened.set(fileOf(message.id, attachment));
+  };
   /** What is shown beside the chat, as long as its reply is: another page closes it for that time, and so stops one that runs. */
   const preview = () => { const item = opened(); return item && shown(item.messageId) ? item : undefined; };
 
@@ -320,7 +326,7 @@ export function ChatPage(props: {
             <If when={!selected().body && !store.opening()} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
             <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} sought={sought()} onSought={() => sought.set(undefined)} wentAlone={store.unsent.wentAlone} edits={edits} onEditLast={(edit) => { editLast = edit; }} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
               busy: store.streaming,
-              openAttachment: attachment.set,
+              openAttachment: openSent,
               ready: store.ready,
               edit: (message) => { endEditing(); editing.set(message); },
               sendEdited: (message, text) => { endEditing(); void store.unsent.edit(message.id, text, store.model()); backToMessage(); },
@@ -336,6 +342,7 @@ export function ChatPage(props: {
               remembered: (id) => store.settings().memories?.flatMap((kept) => kept.from === id ? kept.text : []) ?? [],
               openMemory: () => part.set("memory"),
               preview: opened.set,
+              openGiven: (message, file) => opened.set(givenItem(message.id, file, () => store.engine.givenFile(file.blob!))),
               saveGiven: (file) => saveGiven(store, file),
               branch: selected().temporary ? undefined : (reply) => {
                 endEditing();
@@ -363,7 +370,7 @@ export function ChatPage(props: {
 
   return (
     <View class="flex-1">
-      <WithPreview item={preview()} messages={store.messages()} saveFile={store.saveFile} onItem={opened.set} onClose={() => { opened.set(undefined); backToMessage(); }}>
+      <WithPreview item={preview()} messages={store.messages()} readers={{ drawPdf: store.drawPdf, readPdf: store.readPdf }} saveFile={store.saveFile} onItem={opened.set} onClose={() => { opened.set(undefined); backToMessage(); }}>
         <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} trouble={store.history().unsaved ? t("list.unsaved") : undefined} onCreate={create} onSkip={focusMessage} list={list} settings={() => settingsPage()} onSettingsClose={() => settings.set(false)} chat={chat} heading={heading} trailing={trailing} />
       </WithPreview>
       <If when={signingIn()}>

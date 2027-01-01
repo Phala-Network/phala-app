@@ -50,7 +50,7 @@ export interface FilePart {
   /** Bytes of the original file. */
   size: number;
   text: string;
-  /** How much of the document `text` holds: always when it has pages, otherwise only when it was too long. */
+  /** How much of the document `text` holds: always when it has pages or was read elsewhere, otherwise only when it was too long. */
   extent?: Extent;
 }
 

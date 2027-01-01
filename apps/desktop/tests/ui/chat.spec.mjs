@@ -2079,7 +2079,7 @@ test("a question for the computer shows each step, what is used and how to stop 
   await expect(about).toHaveCount(0);
   await page.getByTestId("transcript").getByRole("button", { name: "Stop the reply", exact: true }).click();
   await expect(inUse).toHaveCount(0);
-  await expect(page.getByText("You stopped this reply", { exact: false })).toBeVisible();
+  await expect(page.getByTestId("transcript").getByText("You stopped this reply.", { exact: true })).toBeVisible();
 
   await page.keyboard.press("Control+,");
   await page.getByRole("tab", { name: "Data", exact: true }).click();

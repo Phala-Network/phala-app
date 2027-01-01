@@ -18,6 +18,8 @@ import { Summary } from "./Summary";
 
 /** How close to the end still counts as reading the newest text. */
 const FOLLOW = 40;
+/** How close to it a reader who scrolls down has come to it: it moves on meanwhile. The measure of use-stick-to-bottom. */
+const ARRIVED = 70;
 /** While a reply is written: from how far away the button to the end shows, and how close to it it goes again. */
 const FAR = 200;
 const NEAR = 60;
@@ -29,6 +31,10 @@ const NEAR = 60;
 const NOTHING_FOUND: Found = { ranges: [] };
 /** How quickly the page goes after the end: most of the way in this many ms. */
 const GLIDE = 80;
+/** The longest that the way to a message takes. */
+const OWN_MOVE = 600;
+/** And that the list takes to tell of a move. */
+const HEARD = 200;
 /** The keys that scroll back. */
 const BACK = ["pageup", "home", "up", "shift+space"];
 /** The room above and below the messages, `py-3`. */
@@ -45,9 +51,10 @@ export type Places = Map<string, { messageId: string; offset: number }>;
 /**
  * One conversation. Mount a new one for another conversation, so it opens at its end.
  *
- * A new reply starts with its question at the top and grows below it, and the
- * page stays where it is. It follows the text only after "go to the latest
- * message", until the reader scrolls back.
+ * A new reply starts with its question at the top and grows below it, and the page stays where it is, as
+ * in ChatGPT and Gemini: an answer is read from its beginning, and comes faster than that. Who goes to its
+ * end, by the button or by scrolling, goes on with the text, until they scroll back, mark something or open a
+ * block. Those rules are of use-stick-to-bottom (MIT) and assistant-ui (MIT).
  */
 export function Transcript(props: {
   conversation: Conversation;
@@ -78,6 +85,12 @@ export function Transcript(props: {
   onEditLast: (edit: (back: () => void) => void) => void;
 }) {
   let list: ListRef | undefined;
+  /** Until when the page moves by itself. What it does then says nothing about the reader. */
+  let ownUntil = performance.now() + OWN_MOVE;
+  const goToRow: ListRef["scrollToIndex"] = (to) => {
+    ownUntil = performance.now() + OWN_MOVE;
+    list?.scrollToIndex(to);
+  };
   const writing = () => { const reply = props.messages.at(-1); return reply?.role === "assistant" && reply.status === "streaming"; };
   const { places, conversation: { id: conversationId } } = props;
   /**
@@ -95,6 +108,8 @@ export function Transcript(props: {
   const toEnd = () => contentHeight() - unused() - offset() - height();
   const atEnd = () => toEnd() <= FOLLOW;
   const following = signal(false);
+  /** The height of everything when the page last moved. */
+  let scrolled = 0;
   const height = signal(0);
   /** The heights of the messages laid out so far, without the room kept below the last one. */
   const heights = signal<Readonly<Record<string, number>>>({});
@@ -130,7 +145,7 @@ export function Transcript(props: {
     // Two frames later the new rows have their room.
     requestAnimationFrame(() => requestAnimationFrame(() => rest(!opening)));
   });
-  const rest = (animated = true) => untracked(() => list?.scrollToIndex({
+  const rest = (animated = true) => untracked(() => goToRow({
     index: props.messages.length - 1 - (heights()[resting()!] ? 0 : 1), viewOffset: shown(), animated: animated && !reduceMotion(),
   }));
   const measure = (id: string, size: number) => {
@@ -148,7 +163,7 @@ export function Transcript(props: {
   };
   requestAnimationFrame(() => {
     const index = props.messages.findIndex(({ id }) => id === place?.messageId);
-    if (place && index >= 0) list?.scrollToIndex({ index, viewOffset: -place.offset, animated: false });
+    if (place && index >= 0) goToRow({ index, viewOffset: -place.offset, animated: false });
   });
   // An edit that never arrived may be far from the end. It is known only once the device's notes are read.
   let brought = Boolean(place);
@@ -157,7 +172,7 @@ export function Transcript(props: {
     if (index < 0) return;
     brought = true;
     untracked(() => announce(countText("queue.closed", 1)));
-    requestAnimationFrame(() => list?.scrollToIndex({ index, viewOffset: PADDING, animated: false }));
+    requestAnimationFrame(() => goToRow({ index, viewOffset: PADDING, animated: false }));
   });
   /**
    * NSH follows the end in one step for each new line. This goes there evenly, as
@@ -166,6 +181,8 @@ export function Transcript(props: {
   let held = false;
   let gliding = false;
   let gone = 0;
+  /** Where the step before it went. */
+  let came = 0;
   let then = 0;
   // Together with the text that moves the end, so that a frame has one layout for both.
   const glide = onBeats((now) => untracked(() => {
@@ -173,6 +190,7 @@ export function Transcript(props: {
     if (!following() || held) return false;
     const end = Math.max(0, contentHeight() - height());
     const gap = end - gone;
+    came = gone;
     gone = gap < 1 || reduceMotion() ? end : gone + gap * (1 - Math.exp((then - now) / GLIDE));
     then = now;
     list?.scrollToOffset({ offset: gone, animated: false });
@@ -181,7 +199,7 @@ export function Transcript(props: {
   }));
   const follow = () => {
     if (gliding || !untracked(following)) return;
-    gone = untracked(offset);
+    gone = came = untracked(offset);
     then = performance.now();
     gliding = true;
     glide.start();
@@ -192,6 +210,8 @@ export function Transcript(props: {
     height();
     if (following()) follow();
   });
+  // The last steps of the glide are heard of only after it.
+  effect(() => { if (!following()) ownUntil = Math.max(ownUntil, performance.now() + HEARD); });
   // After a click into the text they scroll the page without a focus on it.
   effect(() => { if (following()) for (const key of BACK) keymap.bind(key, () => following.set(false), { when: "notEditing", passThrough: true }); });
   const hold = () => { held = true; };
@@ -219,6 +239,11 @@ export function Transcript(props: {
   cleanup(() => clearTimeout(still));
   // List cells are reused, so a row's own state is kept here, by message and part.
   const unfolded = createUnfolded();
+  /** What opens stays where it is: its end is not what the reader wants to see. */
+  const unfold = (id: string, part?: number) => {
+    if (!unfolded.has(id, part)) following.set(false);
+    unfolded.toggle(id, part);
+  };
   const openCode = signal<ReadonlySet<string>>(new Set());
   /** Replies seen while they were written. */
   const written = new Set<string>();
@@ -235,7 +260,10 @@ export function Transcript(props: {
       found: (code: string) => foundLine(id, code),
       toggle: (code: string) => openCode.update((open) => {
         const next = new Set(open);
-        if (!next.delete(`${id} ${code}`)) next.add(`${id} ${code}`);
+        if (!next.delete(`${id} ${code}`)) {
+          next.add(`${id} ${code}`);
+          following.set(false);
+        }
         return next;
       }),
     };
@@ -260,7 +288,7 @@ export function Transcript(props: {
     if (!id) return;
     following.set(false);
     // The text itself brings the match into view once its row is there.
-    list?.scrollToIndex({ index: props.messages.findIndex((message) => message.id === id), viewOffset: PADDING, animated: false });
+    goToRow({ index: props.messages.findIndex((message) => message.id === id), viewOffset: PADDING, animated: false });
   };
   effect(() => {
     const { sought } = props;
@@ -275,7 +303,7 @@ export function Transcript(props: {
       batch(() => { typing.set(false); query.set(text ?? ""); finding.set(Boolean(text)); });
       requestAnimationFrame(() => {
         if (text) goTo(matches().findIndex(({ messageId }) => messageId === message.id));
-        else list?.scrollToIndex({ index: props.messages.indexOf(message), viewOffset: PADDING, animated: false });
+        else goToRow({ index: props.messages.indexOf(message), viewOffset: PADDING, animated: false });
       });
     });
   });
@@ -287,7 +315,7 @@ export function Transcript(props: {
     if (message?.role !== "user" || props.actions.busy() || !props.actions.ready()) return;
     if (isPhone) return props.actions.edit(message);
     following.set(false);
-    list?.scrollToIndex({ index, viewOffset: PADDING, animated: false });
+    goToRow({ index, viewOffset: PADDING, animated: false });
     props.edits.begin(message.id, textOf(message), back);
   });
   const find = async (text: string) => {
@@ -338,6 +366,7 @@ export function Transcript(props: {
       <View selectable class="min-h-0 flex-1" style={begins.style} contextMenu={platform.os === "android" ? undefined : [{ role: "copy" }, { role: "selectAll" }, ...props.actions.quote ? [{ label: t("message.quote"), onSelect: quote }] : []]} onSelectionChange={(event) => {
         const text = event.text.trim();
         selection.set(text);
+        if (text) following.set(false);
         if (text) marked.set(!event.dragging && event.pageBounds ? { text, bounds: event.pageBounds } : undefined);
       }}>
         <List
@@ -347,17 +376,24 @@ export function Transcript(props: {
           estimatedItemSize={estimate}
           initialScrollAtEnd
           keyboardDismissMode="interactive"
-          // The next step of the glide would end the reader's own scrolling before it shows in the position.
-          scrollEventThrottle={following() ? 0 : 100}
+          // The next step of the glide would end the reader's own scrolling before it shows in the position, and the end of a growing reply would have moved on.
+          scrollEventThrottle={writing() || following() ? 0 : 100}
           onWheel={({ delta }) => { if (delta.y < 0) following.set(false); }}
           onScrollDragStart={hold}
           onScrollDragEnd={release}
           onLayout={({ bounds }) => height.set(bounds.size.height)}
           onContentSizeChange={({ size }) => contentHeight.set(size.height)}
           onScroll={({ offset: { y } }) => {
-            // Growing text never moves the page up, so that was the reader.
-            if (y < offset() - 1) following.set(false);
+            const moved = y - offset();
+            const shorter = contentHeight() < scrolled;
+            scrolled = contentHeight();
             offset.set(y);
+            // Steps of the glide are heard of a little later, when the reader may be further on.
+            const glided = y >= Math.min(came, gone) - 1 && y <= Math.max(came, gone) + 1;
+            // Growing text moves the page neither up nor down, so that was the reader. What got shorter pulls it up.
+            if (!glided && moved < -1 && !shorter) following.set(false);
+            // Below a reply that leaves room there is no end to go to.
+            if (moved > 1 && toEnd() <= ARRIVED && writing() && !unused() && !finding() && performance.now() > ownUntil) following.set(true);
             noteMove();
             if (following()) places.delete(conversationId);
             else void keepPlace();
@@ -392,7 +428,7 @@ export function Transcript(props: {
                       research={researchOf(message() as AssistantMessage)}
                       aloud={props.aloud}
                       shown={props.shown}
-                      unfolded={unfolded}
+                      unfolded={{ has: unfolded.has, toggle: unfold }}
                       folds={foldsOf(message() as AssistantMessage)}
                       searched={(code) => foundLine(message().id, code) !== undefined}
                       found={(index) => foundIn().get(`${message().id} ${index}`)}
@@ -409,7 +445,7 @@ export function Transcript(props: {
                 <If when={compactionBelow(props.conversation, message().id)}>
                   {(compaction) => (
                     <Summary compaction={compaction()} modelName={modelName(props.models, compaction().model, props.conversation.names)} sample={props.sample} saveFile={props.saveFile}
-                      open={unfolded.has(compaction().id)} onToggle={() => unfolded.toggle(compaction().id)} />
+                      open={unfolded.has(compaction().id)} onToggle={() => unfold(compaction().id)} />
                   )}
                 </If>
                 </View>

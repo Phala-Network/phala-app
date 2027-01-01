@@ -276,7 +276,7 @@ fn leaving(query: &str) -> (String, bool) {
             (pieces, digits) = (0, NUMBER_LENGTH);
             continue;
         }
-        if piece.contains(AT) || is_key(piece) {
+        if piece.contains(AT) || is_key(piece) || is_address(piece) {
             (pieces, digits) = (0, 0);
             continue;
         }
@@ -426,7 +426,7 @@ fn split(query: &str) -> Vec<Range<usize>> {
         let start = end + query[end..].find(word).unwrap_or_default();
         end = start + word.len();
         let chars: Vec<char> = word.chars().collect();
-        let whole = word.contains("://")
+        let whole = is_address(word)
             || chars.windows(2).any(|pair| {
                 (AT.contains(&pair[0]) && is_unspaced(pair[1]))
                     || (is_unspaced(pair[0]) && AT.contains(&pair[1]))
@@ -452,6 +452,18 @@ fn is_unspaced(char: char) -> bool {
         && matches!(char, '\u{0e00}'..='\u{0eff}' | '\u{3005}'..='\u{30ff}'
             | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}'
             | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}')
+}
+
+/// A web address with more than the name of a site, a field of one that is named like a
+/// secret, or an id such as one-time links have. A page is opened only where the user let
+/// it, and its address must not go to the same company as a query instead.
+fn is_address(word: &str) -> bool {
+    static ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"(?i)://|%3a%2f%2f|(?:\.[a-z][a-z0-9-]+|\d(?:\.\d{1,3}){3}|localhost)(?::\d+)?[/?#]\S|(?:pass|password|passwd|pwd|passcode|token|secret|key|sig|signature|sid|auth|code)\]?=\S|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}",
+        )
+    });
+    ADDRESS.is_match(word)
 }
 
 fn is_key(word: &str) -> bool {
@@ -613,6 +625,25 @@ mod tests {
             ("wechat id jodoe88 blocked", "wechat id blocked"),
             ("我的QQ是12345怎么找回", "我的QQ是 怎么找回"),
             ("QQ号 123456 找回", "QQ号 找回"),
+            // An address is opened only where the user let it, and never goes as a query.
+            ("https://example.org/private?token=abcdefgh1234", ""),
+            (
+                "read https://example.org/a?password=hunter2 please",
+                "read please",
+            ),
+            ("http://wiki.corp/salaries", ""),
+            ("(HTTPS://Example.org/a)", ""),
+            ("看https://example.com/a?pwd=ab12这篇文章", ""),
+            ("example.org/private?token=abc news", "news"),
+            ("wiki.corp/salaries 2026", "2026"),
+            ("wiki.corp:8080/salaries", ""),
+            ("example.org?pwd=ab12 login", "login"),
+            ("https%3A%2F%2Fexample.org%2Freset login", "login"),
+            ("login password=hunter2 accessToken=12", "login"),
+            (
+                "example.org reset 3f2b8c1e-9d4a-4c6b-8e7f-0a1b2c3d4e5f",
+                "example.org reset",
+            ),
         ] {
             assert_eq!(leaving(query), (left.to_owned(), true), "{query}");
         }
@@ -641,6 +672,9 @@ mod tests {
             "微信 Android 聊天记录备份",
             "QQ 2026 新版本",
             "vxlan100 configuration",
+            "example.org opening hours",
+            "TCP/IP and/or UDP 3.5/5",
+            "node.js 24 a=b",
         ] {
             assert_eq!(leaving(query), (query.to_owned(), false), "{query}");
         }

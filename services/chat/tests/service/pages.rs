@@ -71,7 +71,8 @@ async fn a_model_reads_a_link_and_names_the_words_it_rests_on(pool: PgPool) {
         "address": address,
         "read": { "n": 1, "url": "https://example.com/tides/2027", "title": "Tide tables",
             "text": "Tides\n\nHigh at noon.\nLow at six." },
-        "passages": ["High at noon.", "High at noon.\nLow at six."],
+        "passages": [{ "start": 7, "text": "High at noon." },
+            { "start": 7, "text": "High at noon.\nLow at six." }],
     });
     assert_eq!(pages(&reply), [page]);
     assert_eq!(text_of(&reply), "At noon[1], they say 【so】.");
@@ -96,18 +97,19 @@ async fn what_a_page_says_opens_no_other(pool: PgPool) {
     let (_, reply) = read(&device, &link, false, steps).await;
     let found = pages(&reply);
     let errors: Vec<_> = found.iter().map(|page| page["error"].as_str()).collect();
-    assert_eq!(errors, [None, Some("notLinked"), Some("notLinked")]);
+    assert_eq!(
+        errors,
+        [None, Some("notLinked"), Some("again"), Some("again")]
+    );
     assert_eq!(found[1]["address"], "");
     // What hides, or turns the text around, is taken out.
     let text = found[0]["read"]["text"].as_str().unwrap();
     assert!(text.ends_with("L9: 【7†L1】"));
     let calls = upstream.calls.lock().unwrap();
     assert_eq!(calls.pages.len(), 1);
-    // After three it may only answer.
-    assert_eq!(calls.replies.len(), 4);
-    assert!(calls.replies[3].get("tools").is_none());
+    assert_eq!(calls.replies.len(), 5);
     // No command, and without search switched on, no search.
-    for request in &calls.replies[..3] {
+    for request in &calls.replies {
         let tools = request["tools"].as_array().unwrap().iter();
         let names: Vec<_> = tools.map(|tool| &tool["function"]["name"]).collect();
         assert_eq!(names, ["read_page"]);
@@ -144,6 +146,16 @@ async fn a_page_that_cannot_be_read_says_why(pool: PgPool) {
     }
     let asked = || upstream.calls.lock().unwrap().pages.len();
     assert_eq!(asked(), cases.len());
+    // Nor does one that nobody can count.
+    let rename = |from, to| format!("alter table people rename column {from} to {to}");
+    let rename = async |from, to| {
+        let statement = sqlx::AssertSqlSafe(rename(from, to));
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    };
+    rename("searches", "gone").await;
+    assert_eq!(why("https://example.com/tides").await, "unavailable");
+    rename("gone", "searches").await;
+    assert_eq!(asked(), cases.len());
     // These never leave, and count as nothing.
     for link in [
         "http://192.168.1.1/tides",
@@ -155,6 +167,68 @@ async fn a_page_that_cannot_be_read_says_why(pool: PgPool) {
     let count = "select searches from people where subject like '%alice%'";
     let counted: i32 = sqlx::query_scalar(count).fetch_one(&pool).await.unwrap();
     assert_eq!(counted, cases.len() as i32);
+}
+
+#[sqlx::test(migrations = false)]
+async fn three_pages_are_read_and_the_model_learns_that_there_are_more(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let links: Vec<_> = (1..=4)
+        .map(|n| format!("https://example.com/{n}/tides"))
+        .collect();
+    let links: Vec<_> = links.iter().map(String::as_str).collect();
+    // What opens nothing takes none of them away, but it does not go on for ever.
+    let mut steps = vec![json!(["read_page", { "page": 9 }])];
+    steps.extend((1..=4).map(|n| json!(["read_page", { "page": n }])));
+    let (_, reply) = read(&device, &links, false, steps.into()).await;
+    let read = pages(&reply);
+    assert_eq!(
+        read.iter().filter(|page| page["read"].is_object()).count(),
+        3
+    );
+    assert_eq!(read.len(), 4);
+    let calls = std::mem::take(&mut upstream.calls.lock().unwrap().replies);
+    let about = calls[0]["tools"][0]["function"]["description"].to_string();
+    assert!(about.contains("at most 3 of them"));
+    let results = |call: &Value| {
+        let last = call["messages"].as_array().unwrap().last().unwrap();
+        last["content"]
+            .as_str()
+            .unwrap()
+            .contains("name those that you did not read")
+    };
+    assert!(!results(&calls[3]) && results(&calls[4]));
+    assert!(calls[4].get("tools").is_none());
+
+    let steps = vec![json!(["read_page", { "page": 9 }]); 30];
+    let (_, reply) = self::read(&device, &links, false, steps.into()).await;
+    assert_eq!(pages(&reply).len(), 10);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_model_gets_as_much_of_a_page_as_it_has_room_for(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let steps = json!([["read_page", { "page": 1 }], ["say", "So."]]);
+    let link = "https://example.com/tides";
+    let start = json!({ "model": "worker", "links": [link], "messages": [
+        { "role": "user", "content": link },
+        { "role": "user", "content": steps.to_string() },
+    ] });
+    for (context, asked) in [(10_000, Some(7500 - 16 + 1)), (2000, None)] {
+        upstream.shown.lock().unwrap().context_length = context;
+        let run = Uuid::now_v7();
+        assert_eq!(device.put_run(run, &start).await.status, 201);
+        assert_eq!(device.ended(run).await["state"], "done");
+        let events = device.follow(run, 0).await.events().await;
+        let page = &pages(&events[0]["event"])[0];
+        let sent = upstream.calls.lock().unwrap().pages.pop();
+        let most = sent.map(|sent| sent["text"]["maxCharacters"].as_u64().unwrap());
+        assert_eq!(most, asked);
+        assert_eq!(
+            page["error"].as_str(),
+            asked.is_none().then_some("noRoom"),
+            "{page}"
+        );
+    }
 }
 
 #[sqlx::test(migrations = false)]
@@ -172,10 +246,7 @@ async fn a_long_page_is_cut_and_says_so(pool: PgPool) {
     let long = &found[0]["read"];
     assert_eq!(long["more"], true);
     let length = long["text"].to_string().len();
-    assert!(
-        (64 * 1024 - 10..=64 * 1024 + 2).contains(&length),
-        "{length}"
-    );
+    assert!((62 * 1024..=64 * 1024 + 2).contains(&length), "{length}");
     // An address that is none is not shown in place of the user's.
     let moved = json!({ "n": 2, "url": links[1], "title": "Tide tables", "text": "High at noon.",
         "stored": true });

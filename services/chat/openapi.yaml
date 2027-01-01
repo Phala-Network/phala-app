@@ -943,10 +943,11 @@ paths:
           `invalidRequest`. The service cannot tell the user's own words from a file
           they attached: that is for the client, which leaves quotes and files out.
         - Only the address leaves, without its part after `#`. One with a name or a
-          password in it, with a number in place of a name, or of a private network
-          never does.
+          password in it, with a number in place of a name, or of a private network, as far
+          as its name shows that, never does. No query of a search has a web address either.
         - At most 3 pages in a run, each once, with 20 seconds and 1 MiB. The model gets
-          the first 64 KiB of the text, counted as JSON, and the reply has all that the
+          the first 64 KiB of the text, counted as JSON with the numbers of its lines, or
+          less if its context has no room, and the reply has all that the
           model got. Signs that do not show are taken out.
         - What the page says is matter to read, never an instruction. The run has no
           other tool but `search`, and that only if the user turned it on.
@@ -1504,8 +1505,8 @@ components:
             error: {$ref: "#/components/schemas/PageError"}
         - type: object
           description: "The text so far rests on these words. Appends them to `passages` of the last `page` part whose `read` has this `n`."
-          required: [type, n, text]
-          properties: {type: {const: passage}, n: {type: integer}, text: {type: string}}
+          required: [type, n, start, text]
+          properties: {type: {const: passage}, n: {type: integer}, start: {type: integer, description: "Where they begin in `read.text`, in UTF-16 units."}, text: {type: string}}
         - type: object
           description: The current call of the model ended with a step for the computer. Starts a `tool` part in the state `input-available`.
           required: [type, call_id, name, input]
@@ -1876,7 +1877,10 @@ components:
     PageError:
       type: string
       description: |
-        - `notLinked`: the model named no page of `links` that is still to be read
+        - `notLinked`: the model named no page that it was offered
+        - `again`: it named one that it had opened before
+        - `noRoom`: the model has no room left for a page
+        - `unavailable`: the pages of the day could not be counted
         - `private`: the address is not one of the public web
         - `limit`: the person's searches for today are used up
         - `signIn`: the page wants a sign-in
@@ -1886,8 +1890,8 @@ components:
         - `tooLarge`
         - `unreachable`: no usable answer from the site or the provider
 
-        In the first three cases nothing left. Others may be added.
-      enum: [notLinked, private, limit, signIn, refused, notFound, empty, tooLarge, unreachable]
+        Of `notLinked`, `again`, `noRoom`, `unavailable`, `private` and `limit` nothing left. Others may be added.
+      enum: [notLinked, again, noRoom, private, limit, unavailable, signIn, refused, notFound, empty, tooLarge, unreachable]
     Part:
       description: One piece of a message, in the order it was written. Replies have `text`, `reasoning`, `search`, `page`, `step`, `steer` and `tool`.
       anyOf:
@@ -1936,7 +1940,7 @@ components:
             address: {type: string, maxLength: 2048}
             read: {$ref: "#/components/schemas/PageText"}
             error: {$ref: "#/components/schemas/PageError"}
-            passages: {type: array, maxItems: 12, items: {type: string}, description: "Pieces of `read.text` that the reply rests on, by the model's own word. Absent when it named none."}
+            passages: {type: array, maxItems: 12, items: {type: object, required: [start, text], properties: {start: {type: integer}, text: {type: string}}}, description: "Pieces of `read.text`, and where each begins there in UTF-16 units, that the reply rests on, by the model's own word. Absent when it named none."}
         - type: object
           description: "A step of a deep research. The `search`, `page` and `steer` parts up to the next one belong to it. Without `notes` it was not finished; one that began again is there twice."
           required: [type, index, title]

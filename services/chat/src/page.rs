@@ -14,15 +14,15 @@ use reqwest::Url;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::error::ErrorKind;
 use crate::gateway::Exchange;
 use crate::job::{Job, Outcome};
-use crate::reply::{Event, PageError, PageRead, PageText, fitting};
+use crate::reply::{Event, PageError, PageRead, PageText, escaped_length, fitting};
 use crate::search::{self, Search, TITLE_LENGTH, begin, is_web_address};
 use crate::store;
-use crate::tools::Wish;
+use crate::tools::{Web, Wish};
 
 /// The tool, as the model calls it.
 pub const NAME: &str = "read_page";
@@ -36,6 +36,10 @@ pub const PAGE_BYTES: usize = 4 * 1024 * 1024;
 /// Of a page, in bytes of JSON. All that the model reads is in the reply, for the user
 /// to see.
 const TEXT_ROOM: usize = 64 * 1024;
+/// Less room than this in the model's context is not worth opening a page.
+const LEAST_ROOM: usize = 2 * 1024;
+/// To ask the catalog how much the model reads.
+const CATALOG_TIME: Duration = Duration::from_secs(5);
 const TIME: Duration = Duration::from_secs(20);
 /// For the provider to fetch the page, in milliseconds.
 const FETCH_TIME: u32 = 15_000;
@@ -58,8 +62,12 @@ pub struct Links {
     research: bool,
     /// How many the user gave. They come first.
     linked: usize,
-    /// Of each page, in bytes of JSON.
+    /// Of each page, in bytes of JSON with the numbers of its lines.
     room: usize,
+    /// How many tokens the model reads at most, once that was asked and if it is known.
+    context: Option<Option<u64>>,
+    /// The last wish opened nothing that counts.
+    idle: bool,
     opened: HashSet<usize>,
     pages: Vec<Lines>,
     /// The end of the text so far, which may be the beginning of a mark.
@@ -80,8 +88,16 @@ struct Lines {
 #[derive(Debug, Default, PartialEq)]
 pub struct Plain {
     pub text: String,
-    /// What it rests on: the source, and the words there.
-    pub passages: Vec<(usize, String)>,
+    /// What it rests on.
+    pub passages: Vec<Passage>,
+}
+
+/// Words of the source `n`, and where they begin there, in UTF-16 units.
+#[derive(Debug, PartialEq)]
+pub struct Passage {
+    pub n: usize,
+    pub start: usize,
+    pub text: String,
 }
 
 impl Links {
@@ -91,6 +107,8 @@ impl Links {
             offered,
             research: false,
             room: TEXT_ROOM,
+            context: None,
+            idle: false,
             opened: HashSet::new(),
             pages: Vec::new(),
             held: String::new(),
@@ -143,7 +161,7 @@ impl Links {
                 } else {
                     format!("Reads a page that the user linked in a message, and returns its \
                         text. Use it when the answer depends on what the page says. Only these pages can be \
-                        read, each once:{list}")
+                        read, each once, and at most {PAGES} of them in one reply:{list}")
                 },
                 "parameters": {
                     "type": "object",
@@ -159,15 +177,27 @@ impl Links {
         })
     }
 
+    /// Whether the last wish took no page away, as nothing was opened. Told once.
+    pub fn was_idle(&mut self) -> bool {
+        std::mem::take(&mut self.idle)
+    }
+
     /// Which link the model means, unless it was opened before.
-    fn take(&mut self, wish: &Wish) -> Option<usize> {
+    fn take(&mut self, wish: &Wish) -> Result<usize, PageError> {
         #[derive(Deserialize)]
         struct Arguments {
             page: usize,
         }
-        let Arguments { page } = serde_json::from_str(&wish.arguments).ok()?;
-        let at = page.checked_sub(1).filter(|at| *at < self.offered.len())?;
-        self.opened.insert(at).then_some(at)
+        let at = serde_json::from_str(&wish.arguments)
+            .ok()
+            .and_then(|Arguments { page }| page.checked_sub(1))
+            .filter(|at| *at < self.offered.len())
+            .ok_or(PageError::NotLinked)?;
+        if self.opened.insert(at) {
+            Ok(at)
+        } else {
+            Err(PageError::Again)
+        }
     }
 
     /// The model marks what it takes from a page with the lines, in the form that
@@ -250,7 +280,11 @@ impl Links {
             };
             let named = self.named.iter().filter(|(page, _)| *page == n).count();
             if named < PASSAGES && self.named.insert((n, passage.clone())) {
-                plain.passages.push((n, page.text[passage].to_owned()));
+                plain.passages.push(Passage {
+                    n,
+                    start: page.text[..passage.start].encode_utf16().count(),
+                    text: page.text[passage].to_owned(),
+                });
             }
         }
         true
@@ -288,6 +322,27 @@ impl Lines {
     }
 }
 
+/// How much of a text fits with the numbers that its lines get. A page of very short lines
+/// would else be several times as long for the model, in each call that follows.
+fn readable(text: &str, room: usize) -> usize {
+    let text = &text[..fitting(text, room)];
+    let (mut lines, mut start) = (Vec::new(), 0);
+    for line in text.split_inclusive('\n') {
+        split_line(line, start, &mut lines);
+        start += line.len();
+    }
+    let (mut left, mut end) = (room, 0);
+    for (number, line) in (1_usize..).zip(lines) {
+        // `L`, the number, a colon, a space and the end of the line, which JSON escapes.
+        let around = 5 + number.ilog10() as usize + 1;
+        let Some(rest) = left.checked_sub(around + escaped_length(&text[line.clone()])) else {
+            break;
+        };
+        (left, end) = (rest, line.end);
+    }
+    end
+}
+
 /// A line without the space around it. A long one is several, which end with a
 /// sentence or else with a word, if there is one.
 fn split_line(line: &str, start: usize, lines: &mut Vec<Range<usize>>) {
@@ -318,11 +373,24 @@ fn split_line(line: &str, start: usize, lines: &mut Vec<Range<usize>>) {
     }
 }
 
-/// The address as it may leave: of the public web, and without what never goes to a
+/// The address as it may leave: of the public web as far as its name shows it, and without what never goes to a
 /// server. The provider would reach no other one, but would learn of it.
 fn public(link: &str) -> Option<Url> {
-    const PRIVATE: [&str; 9] = [
+    /// Names that stand for an address of a private network, or for the device itself.
+    const INWARD: [&str; 6] = [
+        "nip.io",
+        "sslip.io",
+        "xip.io",
+        "localtest.me",
+        "lvh.me",
+        "ts.net",
+    ];
+    const PRIVATE: [&str; 13] = [
         "localhost",
+        "localdomain",
+        "test",
+        "invalid",
+        "private",
         "local",
         "internal",
         "intranet",
@@ -338,7 +406,15 @@ fn public(link: &str) -> Option<Url> {
     let mut url = Url::parse(link).ok()?;
     let host = url.domain()?.trim_end_matches('.');
     let (_, end) = host.rsplit_once('.')?;
-    if PRIVATE.contains(&end) || !url.username().is_empty() || url.password().is_some() {
+    let inward = |name: &str| {
+        let before = host.strip_suffix(name);
+        before.is_some_and(|before| before.is_empty() || before.ends_with('.'))
+    };
+    if INWARD.iter().any(|name| inward(name))
+        || PRIVATE.contains(&end)
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
         return None;
     }
     url.set_fragment(None);
@@ -350,10 +426,23 @@ fn public(link: &str) -> Option<Url> {
 fn visible(text: &str) -> String {
     let hidden = |char: char| {
         (char.is_control() && char != '\n' && char != '\t')
-            || matches!(char, '\u{ad}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
-                | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e0fff}')
+            || matches!(char, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{200b}' | '\u{200e}'
+                | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0d}'
+                | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
     };
-    text.chars().filter(|char| !hidden(*char)).collect()
+    // One of these says whether the sign before it is a picture. More of them say nothing.
+    let styles = |char: char| matches!(char, '\u{fe0e}' | '\u{fe0f}');
+    let mut last = '\n';
+    let mut seen = String::with_capacity(text.len());
+    for char in text.chars() {
+        if hidden(char) || (styles(char) && (styles(last) || last.is_whitespace())) {
+            continue;
+        }
+        last = char;
+        // Braille writes its space so. Elsewhere it is a sign that does not show.
+        seen.push(if char == '\u{2800}' { ' ' } else { char });
+    }
+    seen
 }
 
 /// What a stranger wrote, in one line.
@@ -409,16 +498,19 @@ impl Search {
             let tag = status.and_then(|status| status.error);
             return Err(tag.map_or(PageError::Unreachable, |error| why(&error.tag)));
         };
-        let whole = visible(&found.text.unwrap_or_default());
+        let came = found.text.unwrap_or_default();
+        // The provider cut it where it was told to, before anything was taken out of it.
+        let cut = came.chars().nth(room).is_some();
+        let whole = visible(&came);
         let whole = whole.trim();
-        let text = whole[..fitting(whole, room)].to_owned();
+        let text = whole[..readable(whole, room)].to_owned();
         if text.is_empty() {
             return Err(PageError::Empty);
         }
         let title = line(&found.title.unwrap_or_default());
         Ok(Came {
             title: begin(&title, TITLE_LENGTH),
-            more: text.len() < whole.len(),
+            more: cut || text.len() < whole.len(),
             text,
             // It says so only of what it has just fetched.
             stored: status.and_then(|status| status.source).as_deref() != Some("crawled"),
@@ -455,8 +547,12 @@ fn why(tag: &str) -> PageError {
 fn told(error: PageError) -> &'static str {
     match error {
         PageError::NotLinked => {
-            "Nothing was opened. Only the pages of the list can be read, by their number and once."
+            "Nothing was opened. Only pages that you were given a number for can be read, by that \
+             number."
         }
+        PageError::Again => "You have opened this page before. Use what it gave you.",
+        PageError::NoRoom => "You have no room left to read a page. Answer with what you have.",
+        PageError::Unavailable => "Pages cannot be opened just now.",
         PageError::Private => "Nothing was opened: the address is not one of the public web.",
         PageError::Limit => "The user has no searches and pages left today.",
         PageError::SignIn => {
@@ -481,10 +577,16 @@ impl Job {
         wish: Wish,
         exchange: &Exchange,
         deadline: Instant,
+        left: Web,
     ) -> Result<[Value; 2], Outcome> {
-        let at = self.links.take(&wish);
+        let taken = self.links.take(&wish);
+        let at = taken.ok();
         let link = at.map(|at| self.links.offered[at].clone());
         let address = link.as_deref().and_then(public);
+        let room = match &address {
+            Some(_) => self.page_room().await,
+            None => 0,
+        };
         let usage = self.active.log.borrow().usage();
         let shown = address.as_ref().map(Url::to_string);
         self.push(Event::Page {
@@ -497,9 +599,9 @@ impl Job {
         }
         let come = async {
             match &address {
-                Some(address) => self.open(address).await,
-                None if link.is_some() => Err(PageError::Private),
-                None => Err(PageError::NotLinked),
+                Some(_) if room < LEAST_ROOM => Err(PageError::NoRoom),
+                Some(address) => self.open(address, room).await,
+                None => Err(taken.err().unwrap_or(PageError::Private)),
             }
         };
         let work = async { tokio::join!(come, self.add_receipt(exchange)) };
@@ -514,6 +616,7 @@ impl Job {
         let came = match came {
             Ok(came) => came,
             Err(error) => {
+                self.links.idle = matches!(error, PageError::NotLinked | PageError::Again);
                 self.push(Event::PageRead {
                     result: PageRead::Error(error),
                 });
@@ -546,6 +649,15 @@ impl Job {
             came.url,
             page.numbered(),
         );
+        let result = match (left.has_page(), self.links.research) {
+            (true, _) => result,
+            (false, true) => result + "\n\nNo more pages can be read in this step.",
+            (false, false) => {
+                result
+                    + "\n\nNo more pages can be read in this reply. If the user gave more of them, \
+                       name those that you did not read."
+            }
+        };
         self.links.pages.push(page);
         self.push(Event::PageRead {
             result: PageRead::Read(PageText {
@@ -560,11 +672,36 @@ impl Job {
         Ok(wish.answered(NAME, &arguments, result))
     }
 
+    /// How much of a page the model has room for, in bytes of JSON. By measurement a token
+    /// is 2.5 to 3.3 bytes of usual pages, but a page of numbers has hardly more than one,
+    /// so it is reckoned with one.
+    async fn page_room(&mut self) -> usize {
+        let context = match self.links.context {
+            Some(context) => context,
+            None => {
+                let ask = self
+                    .app
+                    .gateway
+                    .context_length(&self.credential, &self.model);
+                timeout(CATALOG_TIME, ask).await.unwrap_or_default()
+            }
+        };
+        self.links.context = Some(context);
+        // What the model has read and said until now, which goes to it again.
+        let usage = self.active.log.borrow().usage();
+        let (Some(context), Some(usage)) = (context, usage) else {
+            return self.links.room;
+        };
+        let free = (context / 4 * 3).saturating_sub(usage.input_tokens + usage.output_tokens);
+        self.links
+            .room
+            .min(usize::try_from(free).unwrap_or(usize::MAX))
+    }
+
     /// A page counts as a search: the operator pays for both. Those of a research are
     /// counted with its steps.
-    async fn open(&self, address: &Url) -> Result<Came, PageError> {
-        let search = self.app.search.as_ref().ok_or(PageError::Unreachable)?;
-        let room = self.links.room;
+    async fn open(&self, address: &Url, room: usize) -> Result<Came, PageError> {
+        let search = self.app.search.as_ref().ok_or(PageError::Unavailable)?;
         if self.links.research {
             return search.open(address, room).await;
         }
@@ -572,7 +709,7 @@ impl Job {
         match store::count_search(&self.app.database.runs, person, search.per_day()).await {
             Ok(true) => search.open(address, room).await,
             Ok(false) => Err(PageError::Limit),
-            Err(_) => Err(PageError::Unreachable),
+            Err(_) => Err(PageError::Unavailable),
         }
     }
 }
@@ -610,6 +747,11 @@ mod tests {
             "http://nas.local/",
             "http://metadata.google.internal/computeMetadata/v1/",
             "http://a.home.arpa/",
+            "http://router.localdomain/",
+            "http://x.test/",
+            "http://nas.private/",
+            "http://10.0.0.1.nip.io/",
+            "http://box.tail1234.ts.net/",
             "https://jo:secret@example.com/",
             "https://jo@example.com/",
             "https://example.com@127.0.0.1/",
@@ -665,7 +807,7 @@ mod tests {
             for size in [1, 2, 100] {
                 let found = plain(said, size);
                 assert_eq!(found.text, text, "{said} by {size}");
-                let words: Vec<_> = found.passages.iter().map(|(_, words)| words).collect();
+                let words: Vec<_> = found.passages.iter().map(|passage| &passage.text).collect();
                 assert_eq!(words, passages, "{said} by {size}");
             }
         }
@@ -703,6 +845,49 @@ mod tests {
     fn nothing_hides_from_the_user_in_a_page() {
         let text = "a\u{200b}b\u{202e}c\u{e0041}\u{e0042}\u{1b}[2J\r\nd\te 👩‍👩‍👧";
         assert_eq!(visible(text), "abc[2J\nd\te 👩‍👩‍👧");
+        let text = "a\u{61c}\u{180e}\u{3164}\u{115f}\u{fe00}b\u{2800}c ❤\u{fe0f}\u{fe0f}\u{fe0e}!";
+        assert_eq!(visible(text), "ab c ❤\u{fe0f}!");
+    }
+
+    #[test]
+    fn a_page_is_cut_with_the_numbers_of_its_lines() {
+        let numbered = |line: &str| {
+            let text = line.repeat(TEXT_ROOM);
+            let text = &text[..readable(&text, TEXT_ROOM)];
+            let numbered = Lines::new(1, text.into()).numbered();
+            (text.len(), escaped_length(&numbered))
+        };
+        for line in [
+            "a\n",
+            "\n\n\na\n",
+            "\"\u{1}天\n",
+            "A line of some forty letters, as usual.\n",
+        ] {
+            let (text, length) = numbered(line);
+            assert!(
+                length <= TEXT_ROOM && length > TEXT_ROOM - 2000,
+                "{length} of {line:?}"
+            );
+            assert!(text > 0);
+        }
+        // Usual lines lose about a sixth to their numbers.
+        assert!(numbered("A line of some forty letters, as usual.\n").0 > 53 * 1024);
+        assert_eq!(readable("short", TEXT_ROOM), 5);
+        assert_eq!(readable("", TEXT_ROOM), 0);
+    }
+
+    #[test]
+    fn words_that_stand_twice_have_their_own_place() {
+        let mut links = links_with(1, "Pro 😀\n$20 a month\nMax\n$20 a month");
+        let plain = links.plain("Max is 20【1†L4】.".into());
+        assert_eq!(
+            plain.passages,
+            [Passage {
+                n: 1,
+                start: 23,
+                text: "$20 a month".into()
+            }]
+        );
     }
 
     #[test]
@@ -713,8 +898,8 @@ mod tests {
             wish.arguments = arguments.into();
             links.take(&wish)
         };
-        assert_eq!(take(r#"{"page":2}"#), Some(1));
-        assert_eq!(take(r#"{"page":2}"#), None);
+        assert_eq!(take(r#"{"page":2}"#), Ok(1));
+        assert_eq!(take(r#"{"page":2}"#), Err(PageError::Again));
         for other in [
             r#"{"page":0}"#,
             r#"{"page":3}"#,
@@ -722,7 +907,7 @@ mod tests {
             r#"{"url":"https://example.com/"}"#,
             "",
         ] {
-            assert_eq!(take(other), None, "{other}");
+            assert_eq!(take(other), Err(PageError::NotLinked), "{other}");
         }
     }
 }

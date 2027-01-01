@@ -216,6 +216,8 @@ function thoughts(usual: string, level: string | undefined) {
   return level === "max" || level === "xhigh" ? [usual, t("demo.thinking")].filter(Boolean).join("\n\n") : usual;
 }
 
+const placeOf = (text: string) => ({ start: pageSample.read.text.indexOf(text), text });
+
 /** Everything a run ever says and when: the same on each visit. */
 function timeline({ id, startedAt, pace, title, search, links = [], research = [], computer, reasoning, text, truncated, verified, usage }: SampleRun): RunEvent[] {
   const events: RunEvent[] = [];
@@ -257,8 +259,8 @@ function timeline({ id, startedAt, pace, title, search, links = [], research = [
     add({ type: "page_read", ...(index ? { error: "signIn" } : { read: { ...pageSample.read, url: address } }) }, 55);
   });
   for (const piece of chunks(text)) add({ type: "text", text: piece }, 1);
-  research.slice(0, 2).forEach((_, index) => add({ type: "passage", n: index + 1, text: researchSample.steps[index]!.passage }, 0));
-  if (links.length) for (const passage of pageSample.passages) add({ type: "passage", n: 1, text: passage }, 0);
+  research.slice(0, 2).forEach((_, index) => add({ type: "passage", n: index + 1, ...placeOf(researchSample.steps[index]!.passage) }, 0));
+  if (links.length) for (const passage of pageSample.passages) add({ type: "passage", n: 1, ...placeOf(passage) }, 0);
   add({ type: "finish", truncated }, 0);
   add({ type: "receipt", receipt: { valid: verified } }, 5);
   if (computer) at += 60 * pace;

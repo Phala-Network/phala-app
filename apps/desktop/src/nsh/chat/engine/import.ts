@@ -179,7 +179,7 @@ const isPart = (part: Row): part is Row & MessagePart => {
   if (part.type === "step") return typeof part.title === "string" && Number.isSafeInteger(part.index) && (part.notes === undefined || typeof part.notes === "string");
   if (part.type === "steer") return typeof part.text === "string";
   if (part.type === "page") return typeof part.address === "string" && (part.error === undefined || typeof part.error === "string") && (part.read === undefined || isSource(part.read) && typeof row(part.read).text === "string")
-    && (part.passages === undefined || Array.isArray(part.passages) && part.passages.every((passage) => typeof passage === "string"));
+    && (part.passages === undefined || Array.isArray(part.passages) && part.passages.every((passage) => isRow(passage) && typeof passage.text === "string" && Number.isSafeInteger(passage.start)));
   if (part.type === "tool") return typeof part.name === "string" && isRow(part.input) && (part.output === undefined || isRow(part.output) && (part.output.text === undefined || typeof part.output.text === "string") && isGiven(part.output.file));
   return typeof part.type === "string";
 };

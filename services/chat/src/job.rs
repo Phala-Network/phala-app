@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 use crate::crypto::{ChatKey, OVERHEAD, RecordPlace};
 use crate::error::{ErrorKind, Result};
 use crate::gateway::{Exchange, ReplyRequest};
-use crate::page::{Links, Plain};
+use crate::page::{Links, Passage, Plain};
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{EndState, Event, Found, ReplyError, SearchError};
 use crate::research::Research;
@@ -191,10 +191,10 @@ impl Job {
     /// The same for text whose marks are taken out. A passage without room is left out.
     fn write_plain(&self, Plain { text, passages }: Plain) -> bool {
         let whole = self.write(text, |text| Event::Text { text });
-        for (n, text) in passages {
+        for Passage { n, start, text } in passages {
             let (text, whole) = self.active.log.borrow().fit(text);
             if whole {
-                self.push(Event::Passage { n, text });
+                self.push(Event::Passage { n, start, text });
             }
         }
         whole
@@ -261,7 +261,13 @@ impl Job {
                     self.tools = Some(Tools::Web(left));
                     match lookup {
                         Lookup::Search => self.search(wish, &exchange, deadline).await,
-                        Lookup::Page => self.read_page(wish, &exchange, deadline).await,
+                        Lookup::Page => {
+                            let step = self.read_page(wish, &exchange, deadline, left).await;
+                            if self.links.was_idle() {
+                                self.tools = Some(Tools::Web(web));
+                            }
+                            step
+                        }
                     }
                 }
                 (Tools::Computer, None) => return Outcome::Failed(ErrorKind::Service),

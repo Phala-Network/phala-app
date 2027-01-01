@@ -23,8 +23,9 @@ import type { SaveFile } from "./save-file";
 import { smoothText } from "./smooth-text";
 import type { ThinkingLevel } from "./thinking";
 import { ComputerStep, filesNote } from "./Computer";
-import { LinkedPage, readingOf } from "./LinkedPage";
-import { openPlan, plannedFor, workIn, costOf } from "./engine/research";
+import { LinkedPage, readingOf, UnreadLinks } from "./LinkedPage";
+import { unreadLinks } from "./engine/links";
+import { costOf, isPlan, linksFor, openPlan, plannedFor, workIn } from "./engine/research";
 import { PlanCard, ReadSources, type ResearchOffer, ResearchStep, SteerBar, WorkLine } from "./Research";
 import { WebSearch } from "./WebSearch";
 
@@ -36,6 +37,8 @@ export interface MessageActions {
   edit: (message: UserMessage) => void;
   /** Sends a message again with another text. */
   sendEdited: (message: UserMessage, text: string) => void;
+  /** What the user is asked about such a text before it goes, if anything. False when it is not to go. */
+  askFirst: (text: string) => Promise<boolean> | undefined;
   /** Whether the chosen model cannot read what is attached. */
   unreadable: (message: UserMessage) => boolean;
   /** Asks for another version, with what should be different if anything. */
@@ -255,9 +258,16 @@ function EditedMessage(props: { message: UserMessage; edits: Edits; actions: Mes
   });
   const unreadable = () => props.actions.unreadable(props.message);
   const canSend = () => !props.actions.busy() && props.actions.ready() && !unreadable() && Boolean(text().trim() || attachmentsOf(props.message).length);
-  const send = () => {
-    if (!canSend()) return;
+  let asking = false;
+  const send = (asked = false) => {
+    if (!canSend() || asking) return;
     const edited = text();
+    const answer = asked ? undefined : props.actions.askFirst(edited);
+    if (answer) {
+      asking = true;
+      void answer.then((goes) => { asking = false; if (goes) send(true); });
+      return;
+    }
     props.edits.end(props.message.id);
     props.actions.sendEdited(props.message, edited);
   };
@@ -348,6 +358,8 @@ export function Reply(props: {
     const step = parts()[index];
     return step?.type === "step" && step.notes === undefined && (!streaming() || parts().slice(index + 1).some(({ type }) => type === "step"));
   };
+  /** The linked pages that the finished reply was written without. */
+  const unread = () => { const chat = props.research?.chat; return chat && props.message.status === "done" && !isPlan(chat, props.message) ? unreadLinks(linksFor(chat, props.message), parts()) : []; };
   const price = () => props.research?.offer?.price;
   /** A research that broke off goes on behind its last notes. */
   const goesOn = () => props.last && work() > 0 && !streaming() && props.message.status !== "done";
@@ -396,6 +408,7 @@ export function Reply(props: {
         {(index) => <Part part={partAt(index())} broken={brokenStep(index())} sources={sources()} active={active(index())} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} onText={props.actions && ((page) => props.actions!.preview(readingOf(props.message.id, page)))} found={props.found?.(index())} instead={instead} />}
       </Each>
       <If when={streaming() && !stopping() && work() === parts().length && work() ? props.research?.steer : undefined}>{(steer) => <SteerBar steer={steer()} />}</If>
+      <If when={unread().length}><UnreadLinks links={unread()} /></If>
       <If when={!streaming() && work() && text()}><ReadSources message={props.message} /></If>
       <If when={props.actions && !planned() ? props.actions : undefined}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
       <FileCards message={props.message} onOpen={props.actions && ((file) => props.actions!.openGiven(props.message, file))} onSave={props.saveFile && props.actions?.saveGiven} />

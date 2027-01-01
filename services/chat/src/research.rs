@@ -27,6 +27,8 @@ const STEP_LENGTH: usize = 500;
 /// In one step.
 const SEARCHES: u8 = 4;
 const PAGES: u8 = 4;
+/// Of both together, with those that came to nothing.
+const LOOKUPS: usize = 12;
 /// After this no step begins and nothing more is looked up, so that the report has the
 /// rest of the run's time.
 const TIME: Duration = Duration::from_secs(20 * 60);
@@ -342,7 +344,7 @@ impl Job {
         });
         let mut added = vec![research.step(index)];
         let mut web = Web::of(SEARCHES, PAGES);
-        loop {
+        for taken in 0.. {
             match self.renew_lease().await {
                 Ok(true) => {}
                 Ok(false) => return Err(Outcome::Stopped),
@@ -353,7 +355,8 @@ impl Job {
             added.extend(wishes.into_iter().map(
                 |wish| json!({ "role": "user", "content": format!("The user adds: {wish}") }),
             ));
-            let may = !ends && Instant::now() < until && self.has_research_room();
+            let may =
+                !ends && taken < LOOKUPS && Instant::now() < until && self.has_research_room();
             let tools = Tools::Web(if may { web } else { Web::of(0, 0) });
             if !tools.has_step(0) {
                 added.push(json!({
@@ -382,12 +385,15 @@ impl Job {
                 return Ok(if ends { Turn::Report } else { Turn::Next });
             };
             let (lookup, left) = web.take(&wish.name);
-            web = left;
             added.extend(match lookup {
                 Lookup::Search => self.look_for(wish, &exchange, deadline).await?,
-                Lookup::Page => self.read_page(wish, &exchange, deadline).await?,
+                Lookup::Page => self.read_page(wish, &exchange, deadline, left).await?,
             });
+            if !self.links.was_idle() {
+                web = left;
+            }
         }
+        unreachable!("the last call of a step has no tools")
     }
 
     fn has_research_room(&self) -> bool {

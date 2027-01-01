@@ -51,6 +51,12 @@ export interface SteerPart {
   text: string;
 }
 
+/** Words of a page, and where they begin in its text. */
+export interface Passage {
+  start: number;
+  text: string;
+}
+
 /** A page that the user linked. With neither `read` nor `error` it is being read, or was when the run ended. */
 export interface PagePart {
   type: "page";
@@ -72,7 +78,7 @@ export interface PagePart {
   /** Why there is no text: `PageError` in services/chat/openapi.yaml. */
   error?: string;
   /** Words of `text` that the reply rests on, by the model's own word. */
-  passages?: readonly string[];
+  passages?: readonly Passage[];
 }
 
 export interface ImagePart {
@@ -548,7 +554,7 @@ export type ReplyEvent =
   /** The research took up what the user added. */
   | { type: "steer"; text: string }
   /** The text so far rests on these words of page `n`. */
-  | { type: "passage"; n: number; text: string }
+  | { type: "passage"; n: number; start: number; text: string }
   /** The current call of the model ended with a step for the computer. `usage` is that call's. */
   | { type: "tool"; call_id: string; name: string; input: ToolPart["input"]; shortened?: boolean; usage?: Usage }
   /** More of what the command writes. */

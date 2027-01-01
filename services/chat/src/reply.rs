@@ -129,12 +129,18 @@ pub struct PageText {
 #[cfg_attr(test, derive(Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub enum PageError {
-    /// The model named none of the user's links that is still to be read.
+    /// The model named no page that it was offered.
     NotLinked,
+    /// The model named one that it had opened before.
+    Again,
+    /// The model has no room left for a page.
+    NoRoom,
     /// The address is not one of the public web.
     Private,
     /// The person's searches of today are used up, and a page counts as one.
     Limit,
+    /// Nobody could count it, so nothing left.
+    Unavailable,
     SignIn,
     /// The site or the provider does not give it.
     Refused,
@@ -271,6 +277,8 @@ pub enum Event {
     /// The text so far rests on these words of page `n`.
     Passage {
         n: usize,
+        /// Where they begin in the text, in UTF-16 units as clients count.
+        start: usize,
         text: String,
     },
     /// The model asked for this step on the computer, and its call is over.
@@ -569,8 +577,8 @@ impl ReplyLog {
                 self.begin_call();
                 true
             }
-            Event::Passage { n, text } => {
-                self.add_passage(*n, text);
+            Event::Passage { n, start, text } => {
+                self.add_passage(*n, *start, text);
                 true
             }
             Event::Tool {
@@ -694,13 +702,14 @@ impl ReplyLog {
         &self.parts
     }
 
-    fn add_passage(&mut self, n: usize, text: &str) {
+    fn add_passage(&mut self, n: usize, start: usize, text: &str) {
+        let passage = json!({ "start": start, "text": text });
         let page = |part: &&mut Value| part["read"]["n"] == n;
         if let Some(part) = self.parts.iter_mut().rfind(page) {
             let before = weigh(part);
             match part["passages"].as_array_mut() {
-                Some(passages) => passages.push(text.into()),
-                None => part["passages"] = json!([text]),
+                Some(passages) => passages.push(passage),
+                None => part["passages"] = json!([passage]),
             }
             self.weight = self.weight + weigh(part) - before;
             self.room = self.room.saturating_sub(escaped_length(text) + PART_COST);

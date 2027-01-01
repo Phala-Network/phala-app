@@ -59,6 +59,7 @@
         "event": {
           "type": "passage",
           "n": 1,
+          "start": 7,
           "text": "High at noon."
         }
       },
@@ -116,6 +117,7 @@
         "event": {
           "type": "passage",
           "n": 1,
+          "start": 21,
           "text": "Low at six."
         }
       },
@@ -175,8 +177,14 @@
                     "stored": true
                   },
                   "passages": [
-                    "High at noon.",
-                    "Low at six."
+                    {
+                      "start": 7,
+                      "text": "High at noon."
+                    },
+                    {
+                      "start": 21,
+                      "text": "Low at six."
+                    }
                   ]
                 },
                 {
@@ -292,8 +300,14 @@
                     "stored": true
                   },
                   "passages": [
-                    "High at noon.",
-                    "Low at six."
+                    {
+                      "start": 7,
+                      "text": "High at noon."
+                    },
+                    {
+                      "start": 21,
+                      "text": "Low at six."
+                    }
                   ]
                 },
                 {
@@ -397,6 +411,7 @@
             "event": {
               "type": "passage",
               "n": 1,
+              "start": 21,
               "text": "Low at six."
             }
           },
@@ -458,8 +473,14 @@
               "stored": true
             },
             "passages": [
-              "High at noon.",
-              "Low at six."
+              {
+                "start": 7,
+                "text": "High at noon."
+              },
+              {
+                "start": 21,
+                "text": "Low at six."
+              }
             ]
           },
           {

@@ -238,11 +238,11 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     if (!canSend() || asking || (props.editing && !props.editing.queued && store.streaming())) return;
     if (asksAboutLinks(store, text())) {
       asking = true;
-      void askAboutLinks(store, text()).catch(() => {}).then(() => {
+      void askAboutLinks(store, text()).catch(() => false).then((goes) => {
         asking = false;
         refocusAfter();
         // Where the answers could not be kept, the message stays as it is.
-        if (there && !asksAboutLinks(store, text())) send();
+        if (there && goes && !asksAboutLinks(store, text())) send();
       });
       return;
     }

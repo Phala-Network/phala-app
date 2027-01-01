@@ -99,6 +99,8 @@ pub struct Shown {
     pub obeys_header_at: Vec<&'static str>,
     /// Whether its reports are still to come.
     pub reports_late: bool,
+    /// How many tokens its model `worker` reads.
+    pub context_length: u64,
     /// When it confirmed its list of model releases, in Unix seconds.
     pub list_verified_at: Option<u64>,
 }
@@ -113,6 +115,7 @@ impl Shown {
             nonce: None,
             obeys_header_at: vec!["/v1/audio/transcriptions"],
             list_verified_at: Some(now()),
+            context_length: 1_000_000,
             reports_late: false,
         }
     }
@@ -220,7 +223,7 @@ pub async fn upstream() -> Upstream {
         .route("/v1/aci/receipts/{id}", get(receipt))
         .route(
             "/v1/models",
-            get(async || {
+            get(async |State(upstream): State<Upstream>| {
                 let entry = |id: &str| json!({ "id": id, "context_length": 1000 });
                 let mut entries = ["Quick", "optional", "slow", "unlisted"]
                     .map(entry)
@@ -241,6 +244,8 @@ pub async fn upstream() -> Upstream {
                         json!({ "mandatory": false, "supported_efforts": "high" }),
                     ),
                 ];
+                let worker = upstream.shown.lock().unwrap().context_length;
+                entries.push(json!({ "id": "worker", "context_length": worker }));
                 entries.extend(thinking.map(|(id, how)| json!({ "id": id, "reasoning": how })));
                 Json(json!({ "data": entries }))
             }),

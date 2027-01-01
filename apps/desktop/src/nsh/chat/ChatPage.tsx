@@ -332,10 +332,10 @@ export function ChatPage(props: {
               edit: (message) => { endEditing(); editing.set(message); },
               sendEdited: (message, text) => {
                 endEditing();
-                const asked = asksAboutLinks(store, text) ? askAboutLinks(store, text).catch(() => {}) : undefined;
-                const send = () => { void store.unsent.edit(message.id, text, store.model()); backToMessage(); };
-                if (asked) void asked.then(send); else send();
+                void store.unsent.edit(message.id, text, store.model());
+                backToMessage();
               },
+              askFirst: (text) => asksAboutLinks(store, text) ? askAboutLinks(store, text).catch(() => false) : undefined,
               unreadable: (message) => store.unreadable(attachmentsOf(message)),
               retry,
               thinking: () => store.thinking()?.levels.filter(({ value }) => value !== (store.thinking()?.chosen ?? store.thinking()?.usual)) ?? [],

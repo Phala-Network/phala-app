@@ -75,9 +75,9 @@ export function applyEvent(reply: AssistantMessage, { cursor, at, event }: RunEv
     case "steer":
       return { ...next, parts: [...reply.parts, { type: "steer", text: event.text }] };
     case "passage": {
-      const { n, text } = event;
+      const { n, start, text } = event;
       const at = reply.parts.findLastIndex((part) => part.type === "page" && part.read?.n === n);
-      return { ...next, parts: reply.parts.map((part, index) => index === at && part.type === "page" ? { ...part, passages: [...part.passages ?? [], text] } : part) };
+      return { ...next, parts: reply.parts.map((part, index) => index === at && part.type === "page" ? { ...part, passages: [...part.passages ?? [], { start, text }] } : part) };
     }
     case "tool": {
       const { call_id: callId, name, input, shortened, usage } = event;

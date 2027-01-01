@@ -28,6 +28,12 @@ const question = (conversation: Conversation, reply: AssistantMessage): UserMess
 
 /** The steps that this reply works through. */
 export const plannedFor = (conversation: Conversation, reply: AssistantMessage): readonly string[] | undefined => question(conversation, reply)?.research?.steps;
+/** The links of the message that this reply answers. A research answers the one that asked for its plan. */
+export function linksFor(conversation: Conversation, reply: AssistantMessage): readonly string[] {
+  const asked = question(conversation, reply);
+  const plan = asked?.research?.steps && conversation.messages.find(({ id }) => id === asked.parentId);
+  return (plan && plan.role === "assistant" ? question(conversation, plan) : asked)?.links ?? [];
+}
 /** Whether this reply is to be a plan. */
 export const isPlan = (conversation: Conversation, reply: AssistantMessage): boolean => {
   const asked = question(conversation, reply)?.research;

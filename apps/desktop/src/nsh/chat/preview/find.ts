@@ -3,7 +3,7 @@
 import type { TextViewBlock, TextViewCodeBlock } from "nsh/base";
 import { openCode } from "../engine/markdown";
 import { textOf } from "../engine/tree";
-import type { Message } from "../engine/types";
+import type { Message, Passage } from "../engine/types";
 import { readMarkdown } from "../markdown-document";
 
 export type PreviewKind = "page" | "drawing" | "diagram" | "document" | "reading";
@@ -17,7 +17,7 @@ export interface PreviewItem {
   title?: string;
   source: string;
   /** For a `reading`, the text of a linked page: what of it the reply rests on. */
-  passages?: readonly string[];
+  passages?: readonly Passage[];
   /** The reply itself, not a code block in it. */
   whole?: boolean;
 }

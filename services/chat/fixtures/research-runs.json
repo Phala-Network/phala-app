@@ -136,6 +136,7 @@
         "event": {
           "type": "passage",
           "n": 1,
+          "start": 0,
           "text": "High at noon."
         }
       },
@@ -210,7 +211,10 @@
                     "text": "High at noon."
                   },
                   "passages": [
-                    "High at noon."
+                    {
+                      "start": 0,
+                      "text": "High at noon."
+                    }
                   ]
                 },
                 {
@@ -349,7 +353,10 @@
                     "text": "High at noon."
                   },
                   "passages": [
-                    "High at noon."
+                    {
+                      "start": 0,
+                      "text": "High at noon."
+                    }
                   ]
                 },
                 {
@@ -461,6 +468,7 @@
             "event": {
               "type": "passage",
               "n": 1,
+              "start": 0,
               "text": "High at noon."
             }
           },
@@ -537,7 +545,10 @@
               "text": "High at noon."
             },
             "passages": [
-              "High at noon."
+              {
+                "start": 0,
+                "text": "High at noon."
+              }
             ]
           },
           {

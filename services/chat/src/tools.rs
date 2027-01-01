@@ -10,6 +10,8 @@ use crate::{search, workspace};
 /// More than any server makes them. A model could write without end.
 const ID_LENGTH: usize = 256;
 const NAME_LENGTH: usize = 64;
+/// Searches and pages of one run together, with those that came to nothing.
+const LOOKUPS: usize = 10;
 
 /// The tools of a run. They come as a set, because not all go together: a page from
 /// the web must not steer commands, and no query may carry a file out.
@@ -43,6 +45,11 @@ impl Web {
             searches: if search { search::SEARCHES } else { 0 },
             pages: if links { page::PAGES } else { 0 },
         })
+    }
+
+    /// Whether more pages can be read.
+    pub fn has_page(self) -> bool {
+        self.pages > 0
     }
 
     /// So many of each.
@@ -82,7 +89,8 @@ impl Tools {
     /// Whether a run that took so many steps may take another one.
     pub fn has_step(self, taken: usize) -> bool {
         match self {
-            Self::Web(Web { searches, pages }) => searches > 0 || pages > 0,
+            // What opened nothing takes no page away, but a step.
+            Self::Web(Web { searches, pages }) => (searches > 0 || pages > 0) && taken < LOOKUPS,
             Self::Computer => taken < workspace::STEPS,
         }
     }

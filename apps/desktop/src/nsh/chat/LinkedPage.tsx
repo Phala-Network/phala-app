@@ -2,41 +2,57 @@
 import { Text, View } from "nsh";
 import { Button, Icon, icons, LIT_QUIET, PressTarget } from "../ui";
 import { choose } from "../ui/alert";
-import { siteOf } from "./engine/links";
+import { mayHoldSecret, siteOf } from "./engine/links";
 import type { PagePart } from "./engine/types";
-import { sentences, t } from "./i18n";
+import { countText, sentences, t } from "./i18n";
 import type { PreviewItem } from "./preview/find";
 import type { ChatStore } from "./store";
 
 /** Whether something is to be asked, or waited for, before a message with this text goes. */
 export const asksAboutLinks = (store: ChatStore, text: string): boolean => Boolean(store.linksWait(text)) || store.linksToAsk(text).length > 0;
 
-/** Asks once whether linked pages may be read, and about each address that may hold a secret. The message goes either way. */
-export async function askAboutLinks(store: ChatStore, text: string): Promise<void> {
+/**
+ * Asks once whether linked pages may be read, and about each address that may hold a secret or whose end is not
+ * certain: the user sees it as it would be opened. False when they went back to the message, and nothing of it is kept.
+ */
+export async function askAboutLinks(store: ChatStore, text: string): Promise<boolean> {
   await store.linksWait(text);
-  if (!store.linksToAsk(text).length) return;
+  if (!store.linksToAsk(text).length) return true;
   const provider = store.features().search!.provider;
+  const cancel = t("links.back");
   if (store.settings().links === undefined) {
-    const links = await choose({ title: t("links.title"), description: t("links.first", { provider }), note: t("links.later"), cancel: t("links.no"), answers: [{ id: "yes", label: t("links.yes") }] });
+    const links = await choose({ title: t("links.title"), description: t("links.first", { provider }), note: t("links.later"), cancel, answers: [{ id: "yes", label: t("links.yes") }, { id: "no", label: t("links.no") }] });
+    if (!links) return false;
     store.engine.setLinks(links === "yes");
   }
-  for (const link of store.linksToAsk(text)) {
-    const opens = await choose({ title: t("links.secretTitle"), description: t("links.secret", { provider, site: siteOf(link) }), cancel: t("links.secretNo"), answers: [{ id: "yes", label: t("links.secretYes") }] });
-    store.decideLink(link, opens === "yes");
+  for (const found of store.linksToAsk(text)) {
+    const { link, longer } = found;
+    const warning = (mayHoldSecret(link) || (longer && mayHoldSecret(longer))) && t("links.secret", { provider });
+    const not = { id: "none", label: t("links.secretNo") };
+    const opens = longer
+      ? await choose({ title: t("links.whichTitle"), description: [t("links.which", { provider }), `1. ${link}`, `2. ${longer}`, warning].filter(Boolean).join("\n\n"), cancel, answers: [{ id: "link", label: t("links.openFirst") }, { id: "longer", label: t("links.openSecond") }, not] })
+      : await choose({ title: t("links.secretTitle"), description: [link, warning].filter(Boolean).join("\n\n"), cancel, answers: [{ id: "link", label: t("links.secretYes") }, not] });
+    if (!opens) return false;
+    store.decideLink(found, opens === "link" ? link : opens === "longer" ? longer! : false);
   }
+  return true;
 }
 
 /** How much of the page the model got. */
 const amountOf = ({ text, more, stored }: NonNullable<PagePart["read"]>) =>
   sentences(t(more ? "links.beginning" : "links.whole", { count: [...text].length }), stored && t("links.stored"));
 
-const ERRORS = ["notLinked", "private", "limit", "signIn", "refused", "notFound", "empty", "tooLarge"] as const;
+const ERRORS = ["notLinked", "again", "noRoom", "private", "limit", "unavailable", "signIn", "refused", "notFound", "empty", "tooLarge"] as const;
 /** In these cases nothing left. */
-const UNSENT: readonly string[] = ["notLinked", "private", "limit"];
+const UNSENT: readonly string[] = ["notLinked", "again", "noRoom", "private", "limit", "unavailable"];
 
 /** The text that was read, as it opens beside the chat. */
 export const readingOf = (messageId: string, { read, passages }: PagePart): PreviewItem =>
   ({ kind: "reading", messageId, place: -read!.n, title: read!.title || siteOf(read!.url), source: read!.text, passages });
+
+/** The linked pages that a reply was written without, for the user to know. */
+export const UnreadLinks = (props: { links: readonly string[] }) =>
+  <Text class="select-text text-xs leading-4 text-muted-foreground">{countText("links.unread", props.links.length, { links: props.links.join(", ") })}</Text>;
 
 /** One linked page of a reply. A stranger wrote its title and its text, so both are shown as text and nothing else. */
 export function LinkedPage(props: { part: PagePart; active: boolean; open: boolean; onToggle: () => void; /** Opens the text beside the chat. */ onText?: () => void }) {
@@ -68,7 +84,7 @@ export function LinkedPage(props: { part: PagePart; active: boolean; open: boole
           <If when={props.part.passages?.length}>
             <View class="gap-2">
               <Text class="text-xs font-medium text-muted-foreground">{t("links.passages")}</Text>
-              <Each of={props.part.passages!}>{(passage) => <Text class="select-text border-l-2 border-border pl-2.5 text-sm leading-5 text-foreground">{passage()}</Text>}</Each>
+              <Each of={props.part.passages!}>{(passage) => <Text class="select-text border-l-2 border-border pl-2.5 text-sm leading-5 text-foreground">{passage().text}</Text>}</Each>
             </View>
           </If>
           <If when={props.part.read && props.onText}>{(open) => <View class="items-start"><Button size="xs" label={t("links.open")} icon={icons.fileText} onPress={() => open()()} /></View>}</If>

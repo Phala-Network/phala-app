@@ -84,7 +84,10 @@ async fn a_research_reads_its_sources_and_reports(pool: PgPool) {
     assert_eq!(text_of(&reply), "High at noon[1], they say.");
     let pages = of_type(&reply, "page");
     assert_eq!(pages.len(), 2);
-    assert_eq!(pages[0]["passages"], json!(["High at noon."]));
+    assert_eq!(
+        pages[0]["passages"],
+        json!([{ "start": 7, "text": "High at noon." }])
+    );
     assert_eq!(
         (&pages[1]["read"]["n"], pages[1].get("passages")),
         (&json!(2), None)
@@ -153,7 +156,7 @@ async fn a_restart_loses_one_step_of_a_research_at_most(pool: PgPool) {
     assert_eq!(text_of(&reply), "High at noon[1], they say.");
     assert_eq!(
         of_type(&reply, "page")[0]["passages"],
-        json!(["High at noon."])
+        json!([{ "start": 7, "text": "High at noon." }])
     );
     let searches = upstream.calls.lock().unwrap().searches.clone();
     let queries: Vec<_> = searches.iter().map(|search| &search["query"]).collect();

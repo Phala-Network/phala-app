@@ -2,6 +2,7 @@
 // as plain text, with no links, pictures or marks of its own.
 import { Scroll, Text, View } from "nsh";
 import { t } from "../i18n";
+import type { Passage } from "../engine/types";
 import type { PreviewItem } from "./find";
 
 interface Piece {
@@ -10,11 +11,9 @@ interface Piece {
 }
 
 /** The text in order, with the passages that the reply rests on apart from the rest. */
-export function piecesOf(text: string, passages: readonly string[] = []): Piece[] {
-  const places = passages.flatMap((passage) => {
-    const from = passage ? text.indexOf(passage) : -1;
-    return from < 0 ? [] : [{ from, to: from + passage.length }];
-  }).sort((a, b) => a.from - b.from);
+export function piecesOf(text: string, passages: readonly Passage[] = []): Piece[] {
+  // Words that are not where they are said to be are not looked for elsewhere: they may stand there twice.
+  const places = passages.flatMap((passage) => passage.text && text.startsWith(passage.text, passage.start) ? [{ from: passage.start, to: passage.start + passage.text.length }] : []).sort((a, b) => a.from - b.from);
   const pieces: Piece[] = [];
   let at = 0;
   const add = (to: number, passage: boolean) => {

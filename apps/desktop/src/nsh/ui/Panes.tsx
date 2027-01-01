@@ -18,11 +18,20 @@ let chosen = false;
 /** The way back while there is one. */
 let back: ViewRef | undefined;
 
+/** What has the keyboard: one of the names, the way back, or something in the open part. */
+let holder: "names" | "back" | "part" | undefined;
+let moves = 0;
+/** One that is taken away may lose the focus first, so what had it is known for a frame longer. */
+const holds = (who: typeof holder) => ({
+  onFocusIn: () => { holder = who; moves++; },
+  onFocusOut: () => { const at = moves; requestAnimationFrame(() => { if (at === moves) holder = undefined; }); },
+});
+
 /** The way from a part to the list. Whatever holds the parts has it in its head, before the name of the open one. */
 export function PaneBack(props: { label: string; onPress: () => void }): JSX.Element {
   let own: ViewRef | undefined;
   cleanup(() => { if (back === own) back = undefined; });
-  return <IconButton ghost ref={(button) => { back = own = button; if (chosen) requestAnimationFrame(() => button.focus()); chosen = false; }} label={props.label} icon={icons.chevronLeft} onPress={props.onPress} />;
+  return <View {...holds("back")}><IconButton ghost ref={(button) => { back = own = button; if (chosen) requestAnimationFrame(() => button.focus()); chosen = false; }} label={props.label} icon={icons.chevronLeft} onPress={props.onPress} /></View>;
 }
 
 export function Panes<Name extends string>(props: {
@@ -47,25 +56,24 @@ export function Panes<Name extends string>(props: {
   /** Its row has the keyboard again when the list comes back. */
   let last: Name | undefined;
   effect(() => { if (props.value) last = props.value; });
-  // The names are a column or a list, and the keyboard goes along from one to the other, or to the way back.
+  // Only what goes away with the other layout hands the keyboard on: a name to itself there or to the way back, and that one, or a part without room, to the name.
   const names = new Map<Name, ViewRef>();
   const named = (name: Name) => (row: ViewRef) => { names.set(name, row); cleanup(() => { if (names.get(name) === row) names.delete(name); }); };
-  let within = false;
   let before = untracked(() => props.column);
-  /** One that is taken away loses the focus first. */
-  const left = () => { const was = before; requestAnimationFrame(() => { if (was === before) within = false; }); };
+  cleanup(() => { holder = undefined; });
   effect(() => {
     const column = props.column;
     if (column === before) return;
     before = column;
-    if (!within) return;
+    const listed = !column && !untracked(() => props.value);
+    if (!(holder === "names" || (holder === "back" && column) || (holder === "part" && listed))) return;
     const name = untracked(() => shown()?.name) ?? last ?? props.panes[0]?.name;
-    requestAnimationFrame(() => (column || untracked(() => !props.value) ? name && names.get(name) : back)?.focus());
+    requestAnimationFrame(() => (column || listed ? name && names.get(name) : back)?.focus());
   });
   return (
     <View class="min-h-0 flex-1" classList={{ "flex-row": props.column }}>
       <If when={props.column}>
-        <View class="shrink-0 grow-0" classList={{ "bg-sidebar": !!props.toned }} onFocusIn={() => { within = true; }} onFocusOut={left} style={{ width: props.columnWidth ?? PANES }}>{props.columnTop?.()}<Scroll class="min-h-0 flex-1">
+        <View class="shrink-0 grow-0" classList={{ "bg-sidebar": !!props.toned }} {...holds("names")} style={{ width: props.columnWidth ?? PANES }}>{props.columnTop?.()}<Scroll class="min-h-0 flex-1">
           <Tabs accessibilityLabel={props.label} orientation="vertical" class={`gap-0.5 px-2.5 ${props.columnTop ? "py-1" : "py-2.5"}`}>
             <Each of={props.panes} key={({ name }) => name}>
               {(pane) => {
@@ -84,7 +92,7 @@ export function Panes<Name extends string>(props: {
       </If>
       <If when={shown()} else={
         <Scroll class="min-h-0 flex-1" keyboardShouldPersistTaps="handled">
-          <View role="group" accessibilityLabel={props.label} onFocusIn={() => { within = true; }} onFocusOut={left} class="px-2 py-2">
+          <View role="group" accessibilityLabel={props.label} {...holds("names")} class="px-2 py-2">
             <Each of={props.panes} key={({ name }) => name}>
               {(pane) => (
                 <PressTarget ref={(row) => { named(pane().name)(row); if (last === pane().name) requestAnimationFrame(() => row.focus()); }} accessibilityLabel={pane().title()} onPress={() => { chosen = true; props.onChange(pane().name); }}
@@ -98,7 +106,7 @@ export function Panes<Name extends string>(props: {
           </View>
         </Scroll>
       }>
-        <View class="min-h-0 min-w-0 flex-1">
+        <View {...holds("part")} class="min-h-0 min-w-0 flex-1">
           {props.column ? props.top?.() : undefined}
           {/* Each starts at its top. */}
           <Each of={props.panes.filter((pane) => pane === shown()).map(({ name }) => name)}>{(name) => <>{props.view(name())}</>}</Each>

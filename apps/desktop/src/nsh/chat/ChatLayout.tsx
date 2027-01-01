@@ -1,7 +1,7 @@
 // The list of chats and the open chat: side by side where there is room, else
 // the chat with the list in a side menu, as in other chat apps. iOS and Android
 // draw the header of the page; elsewhere the page brings its own.
-import { Image, platform, safeAreaInsets, Scroll, signal, Storage, Text, untracked, View, type JSX, type ViewRef } from "nsh";
+import { Image, platform, safeAreaInsets, Scroll, signal, Storage, Text, token, untracked, View, type JSX, type ViewRef } from "nsh";
 import { createNavStack, NavPage, NavStack, Sheet } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import phala from "../assets/service-phala.svg";
@@ -171,7 +171,7 @@ export function ChatLayout(props: {
         </Sheet>
       </>}>
         <View class="min-h-0 flex-1 flex-row overflow-hidden">
-          <View role="navigation" accessibilityLabel={t("list.chats")} class="w-(--width-sidebar) shrink-0" classList={{ "bg-sidebar": !windowMaterial(), hidden: props.navigation.gone(), "-ml-[264px]": props.navigation.beside() }}>
+          <View role="navigation" accessibilityLabel={t("list.chats")} class="w-(--width-sidebar) shrink-0" classList={{ "bg-sidebar": !windowMaterial(), hidden: props.navigation.gone() }} style={{ marginLeft: props.navigation.beside() ? -token("width-sidebar") : 0 }}>
             <SidebarTop>
               {/* The first stop of the keyboard: past the whole sidebar. Over the name, and seen only with the focus. */}
               <View class="absolute top-2 opacity-0 focus-within:opacity-100" style={{ left: titleBar().left + 8, pointerEvents: "none" }}>

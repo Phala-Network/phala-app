@@ -2030,6 +2030,47 @@ test("the settings keep the keyboard's place when their names go from a column t
   await expect(tabs.first()).toBeFocused();
 });
 
+test("what is written in the settings goes on in the same place while the window gets wider and narrower", async ({ page }) => {
+  const size = (width) => page.setViewportSize({ width, height: 844 });
+  await size(825);
+  await open(page);
+  await page.keyboard.press("Control+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const tabs = settings.getByRole("tab");
+  await settings.getByRole("tab", { name: "General" }).focus();
+  for (const at of [1, 2]) {
+    await page.keyboard.press("ArrowDown");
+    await expect(tabs.nth(at)).toBeFocused();
+  }
+  await size(590);
+  const back = settings.getByRole("button", { name: "Back to Settings" });
+  await expect(back).toBeFocused();
+  const field = settings.getByRole("textbox", { name: "Custom instructions" });
+  await field.click();
+  await page.keyboard.type("one three");
+  for (let press = 0; press < 5; press++) await page.keyboard.press("ArrowLeft");
+  /** Longer than a focus that comes late would take. */
+  const settled = async (width, count) => { await size(width); await expect(tabs).toHaveCount(count); await page.waitForTimeout(200); };
+  await settled(825, 4);
+  await page.keyboard.type("two ");
+  await settled(590, 0);
+  await page.keyboard.type("and ");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("one two and three");
+  // What does go away hands it on: the way back to its name, and a part that has no room to its name in the list.
+  await expect(async () => {
+    await page.keyboard.press("Shift+Tab");
+    await expect(back).toBeFocused({ timeout: 300 });
+  }).toPass();
+  await settled(825, 4);
+  await expect(tabs.nth(2)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+,");
+  await settings.getByRole("combobox", { name: "Language" }).or(settings.getByRole("button", { name: /^Language/ })).first().focus();
+  await settled(590, 0);
+  await expect(settings.getByRole("button", { name: "General", exact: true })).toBeFocused();
+});
+
 test("who asked for less motion sees no button shrink", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await open(page);

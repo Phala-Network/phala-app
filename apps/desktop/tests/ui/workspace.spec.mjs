@@ -1580,7 +1580,7 @@ test("reset warns about web access and excludes agent changes across navigation"
   await button("Agents").click();
   await expect(toggle).toBeDisabled();
   reset.resolve();
-  await expect(page.getByText("Reset failed")).toBeVisible();
+  await expect(page.getByRole("alert", { name: "Reset failed", exact: true })).toBeVisible();
   await expect(toggle).toBeEnabled();
   expect(resets).toBe(1);
 });

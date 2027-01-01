@@ -35,6 +35,7 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::issuer::Issuer;
 use crate::job::end_event;
 use crate::link::ProvenReport;
+use crate::push;
 use crate::registry::{ActiveRun, Follower};
 use crate::reply::{EndState, RunEvent, Step};
 use crate::request::{ChatKeyIn, LIMIT_BYTES, LIMIT_SECONDS};
@@ -248,9 +249,6 @@ impl FromRequestParts<App> for Member {
         // counts for itself.
         let allowance = sign_in.allowance(parts, app, Some(&secret));
         let turn = Some(allowance.turn().await?);
-        if parts.headers.get(IN_FRONT).is_some_and(|yes| yes == "?1") {
-            allowance.look();
-        }
         let (issuer, subject) = sign_in.user();
         let requests = &app.database.requests;
         let vault = store::unlock(requests, issuer, subject, &secret).await?;
@@ -495,7 +493,7 @@ async fn forget_push(
     member: Member,
     Params(device): Params<Uuid>,
 ) -> Result<StatusCode> {
-    store::forget_push(&app.database.requests, member.vault.id, device, None).await?;
+    store::forget_push(&app.database.requests, member.vault.id, device).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -627,7 +625,12 @@ async fn changes(
     State(app): State<App>,
     mut member: Member,
     Asked(query): Asked<ChangesQuery>,
+    headers: HeaderMap,
 ) -> Result<Json<Changes>> {
+    // Only what comes now: one that waits may be from a device that has gone since.
+    if headers.get(IN_FRONT).is_some_and(|yes| yes == "?1") {
+        push::look(&app, member.vault.id).await;
+    }
     let filter = ChangesFilter {
         chat: query.chat,
         summaries: query.summaries,

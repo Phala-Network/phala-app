@@ -7,29 +7,32 @@
 //! Whatever ends without its user may call `notify`: now a reply, later a scheduled task.
 
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::future::join_all;
 use p256::ecdsa::{Signature, SigningKey, signature::Signer};
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::{Client, StatusCode, Url, header};
 use serde_json::json;
 use tokio::sync::Semaphore;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::allowances::Allowance;
 use crate::store::{self, PushAddress};
-use crate::{App, now};
+use crate::{App, gateway, now};
 
 /// Devices of a vault. One more replaces the one that was heard of least recently.
 pub const DEVICES: i64 = 20;
 pub const ADDRESS_LENGTH: usize = 2048;
-/// How long a push service keeps the message for a device that is off.
-const KEPT: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long a push service keeps the message for a device that is off. Late it only bothers.
+const KEPT: Duration = Duration::from_secs(5 * 60);
 const TIME: Duration = Duration::from_secs(10);
+/// Longer than any save with its tries and the wait after it.
+const MEMORY: Duration = Duration::from_secs(2 * 60);
 /// Notices on their way.
 const NOTICES: usize = 64;
 /// RFC 8292 allows a day at most. Apple wants a token to be used for an hour or longer.
@@ -75,7 +78,10 @@ pub struct Push {
     http: Client,
     /// By origin: until when a token holds, and the header with it.
     tokens: Mutex<HashMap<String, (u64, String)>>,
-    places: Arc<Semaphore>,
+    places: Semaphore,
+    /// Vaults in which something has become ready, and those somebody looked at since.
+    ready: Mutex<HashMap<Uuid, Instant>>,
+    seen: Mutex<HashMap<Uuid, Instant>>,
 }
 
 enum Answer {
@@ -86,7 +92,7 @@ enum Answer {
 }
 
 impl Push {
-    pub fn new(config: PushConfig, http: Client) -> Result<Self, PushConfigError> {
+    pub fn new(config: PushConfig) -> Result<Self, PushConfigError> {
         let bytes = Zeroizing::new(
             URL_SAFE_NO_PAD
                 .decode(config.key.trim())
@@ -97,14 +103,17 @@ impl Push {
         if !matches!(contact.scheme(), "mailto" | "https") {
             return Err(PushConfigError);
         }
+        let http = gateway::client_builder().dns_resolver(Arc::new(PublicOnly));
         Ok(Self {
             public: URL_SAFE_NO_PAD.encode(key.verifying_key().to_sec1_point(false)),
             key,
             contact: config.contact,
             services: config.services,
-            http,
+            http: http.build().map_err(|_| PushConfigError)?,
             tokens: Mutex::default(),
-            places: Arc::new(Semaphore::new(NOTICES)),
+            places: Semaphore::new(NOTICES),
+            ready: Mutex::default(),
+            seen: Mutex::default(),
         })
     }
 
@@ -115,9 +124,11 @@ impl Push {
 
     /// The address, if it is one of a push service.
     pub fn address(&self, text: &str) -> Option<Url> {
-        let url = Url::parse(text)
-            .ok()
-            .filter(|_| text.len() <= ADDRESS_LENGTH)?;
+        // As it is stored and asked: that may be longer than it came.
+        let url = Url::parse(text).ok()?;
+        if url.as_str().len() > ADDRESS_LENGTH || url.fragment().is_some() {
+            return None;
+        }
         #[cfg(feature = "stand-ins")]
         if let PushServices::StandIn(origin) = &self.services {
             return (url.origin().ascii_serialization() == *origin).then_some(url);
@@ -185,42 +196,122 @@ impl Push {
     }
 }
 
-/// Tells the devices of this vault, unless somebody looks at Phala on one of them: that
-/// one shows it by itself. A device in front hears of every change and asks for more at
-/// once, which one that is gone never does, however alive its connection looks. `looks` is
-/// how often such a device had asked before the change.
-pub fn notify(app: &App, vault: Uuid, allowance: Arc<Allowance>, looks: u64) {
-    let Some(push) = &app.push else { return };
-    let Ok(place) = push.places.clone().try_acquire_owned() else {
-        return tracing::warn!("too many notices at once");
-    };
-    let app = app.clone();
-    tokio::spawn(async move {
-        let _place = place;
+/// Finds only addresses of the public internet, whatever a name server says: nothing beside
+/// this machine is asked for anybody.
+struct PublicOnly;
+
+impl Resolve for PublicOnly {
+    fn resolve(&self, name: Name) -> Resolving {
+        Box::pin(async move {
+            let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
+            let public: Vec<SocketAddr> = found.filter(|found| is_public(found.ip())).collect();
+            Ok(Box::new(public.into_iter()) as Addrs)
+        })
+    }
+}
+
+/// By the registries of IANA for addresses with a special purpose.
+fn is_public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [a, b, c, _] = ip.octets();
+            !(matches!(a, 0 | 10 | 127 | 224..)
+                || (a == 100 && (64..128).contains(&b))
+                || (a == 169 && b == 254)
+                || (a == 172 && (16..32).contains(&b))
+                || (a == 192
+                    && (b == 168 || (b == 0 && matches!(c, 0 | 2)) || (b == 88 && c == 99)))
+                || (a == 198 && (matches!(b, 18 | 19) || (b == 51 && c == 100)))
+                || (a == 203 && b == 0 && c == 113))
+        }
+        IpAddr::V6(ip) => {
+            let [a, b, ..] = ip.segments();
+            // Global unicast, but for protocols, documentation and 6to4.
+            (0x2000..0x4000).contains(&a)
+                && !(a == 0x2001 && (b < 0x200 || b == 0xdb8))
+                && !matches!(a, 0x2002 | 0x3fff)
+        }
+    }
+}
+
+/// Tells the devices of this vault that something is ready, unless somebody looks at Phala
+/// on one of them: that one shows it by itself. `since` is from before it was saved.
+///
+/// All instances hear of it with the commit (`READY`). A page in front asks for the change at
+/// once, and the instance that it asks tells the others (`SEEN`). One that is hidden does
+/// not say that it is in front, and one that is gone asks nothing, however alive its
+/// connection looks. An instance that ends finishes its notices; a crash loses them.
+pub fn notify(app: &App, vault: Uuid, since: Instant) {
+    if app.push.is_none() {
+        return;
+    }
+    let task = app.clone();
+    app.notices.spawn(async move {
+        let app = task;
+        let Some(push) = &app.push else { return };
         sleep(app.timing.notice_after).await;
-        if allowance.looks() != looks {
+        if push.was_seen(vault, since) {
             return;
         }
-        let Some(push) = &app.push else { return };
-        let Ok(devices) = store::push_addresses(&app.database.requests, vault).await else {
+        let pool = &app.database.requests;
+        let Ok(devices) = store::push_addresses(pool, vault).await else {
             return;
         };
-        join_all(devices.iter().map(async |device: &PushAddress| {
-            match push.send(&device.address).await {
+        if devices.is_empty() {
+            return;
+        }
+        let Ok(_place) = push.places.try_acquire() else {
+            return tracing::warn!("too many notices at once");
+        };
+        let sent = join_all(devices.iter().map(|device| push.send(&device.address))).await;
+        let mut gone = Vec::new();
+        for (PushAddress { address, .. }, answer) in devices.iter().zip(sent) {
+            match answer {
                 Answer::Sent => {}
-                Answer::Gone => {
-                    let (requests, address) = (&app.database.requests, &device.address);
-                    let _ = store::forget_push(requests, vault, device.id, Some(address)).await;
-                }
+                Answer::Gone => gone.push(address.as_str()),
                 // Not where to: an address belongs to one device.
                 Answer::Failed(status) => {
                     let status = status.map(|status| status.as_u16());
                     tracing::warn!(status, "a notice could not be sent");
                 }
             }
-        }))
-        .await;
+        }
+        if !gone.is_empty() {
+            let _ = store::forget_addresses(pool, vault, &gone).await;
+        }
     });
+}
+
+impl Push {
+    fn was_seen(&self, vault: Uuid, since: Instant) -> bool {
+        let seen = self.seen.lock().expect("the lock is never poisoned");
+        seen.get(&vault).is_some_and(|at| *at >= since)
+    }
+}
+
+/// What an instance said of this vault: something is ready there, or somebody has looked.
+pub fn hear(app: &App, seen: bool, vault: Uuid) {
+    let Some(push) = &app.push else { return };
+    let now = Instant::now();
+    let heard = if seen { &push.seen } else { &push.ready };
+    let mut heard = heard.lock().expect("the lock is never poisoned");
+    // Nobody asks for what is older.
+    heard.retain(|_, at| now - *at < MEMORY);
+    heard.insert(vault, now);
+}
+
+/// A page in front of its user asks what is new.
+pub async fn look(app: &App, vault: Uuid) {
+    let Some(push) = &app.push else { return };
+    let was_ready = push
+        .ready
+        .lock()
+        .expect("the lock is never poisoned")
+        .remove(&vault);
+    if was_ready.is_some() {
+        // Without an answer the devices are told, which is no harm.
+        let _ = store::tell(&app.database.requests, store::SEEN, vault).await;
+    }
 }
 
 #[cfg(test)]
@@ -234,7 +325,7 @@ mod tests {
             contact: "mailto:push@example.com".into(),
             services,
         };
-        Push::new(config, Client::new()).unwrap()
+        Push::new(config).unwrap()
     }
 
     #[test]
@@ -251,6 +342,7 @@ mod tests {
         for address in [
             "http://fcm.googleapis.com/fcm/send/abc",
             "https://fcm.googleapis.com:8443/fcm/send/abc",
+            "https://fcm.googleapis.com/fcm/send/abc#another",
             "https://a@fcm.googleapis.com/fcm/send/abc",
             "https://fcm.googleapis.com.example.com/",
             "https://evilpush.apple.com/",
@@ -264,6 +356,49 @@ mod tests {
         }
         let long = format!("https://web.push.apple.com/{}", "a".repeat(ADDRESS_LENGTH));
         assert!(push.address(&long).is_none());
+        // Written out it is three times as long.
+        let long = format!(
+            "https://web.push.apple.com/{}",
+            "\"".repeat(ADDRESS_LENGTH / 2)
+        );
+        assert!(push.address(&long).is_none());
+    }
+
+    #[test]
+    fn only_the_public_internet_is_asked() {
+        for ip in [
+            "142.250.1.95",
+            "17.57.146.1",
+            "192.0.1.1",
+            "2a00:1450:4001::5f",
+            "2620:149::1",
+        ] {
+            assert!(is_public(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in [
+            "0.0.0.0",
+            "10.0.0.1",
+            "100.64.0.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "172.16.0.1",
+            "172.31.255.255",
+            "192.168.1.1",
+            "198.18.0.1",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::1",
+            "::",
+            "::ffff:10.0.0.1",
+            "fd00::1",
+            "fe80::1",
+            "64:ff9b::a00:1",
+            "2001:db8::1",
+            "2002:a00:1::",
+            "ff02::1",
+        ] {
+            assert!(!is_public(ip.parse().unwrap()), "{ip}");
+        }
     }
 
     #[test]
@@ -307,7 +442,7 @@ mod tests {
                 contact: contact.into(),
                 services: PushServices::Known,
             };
-            assert!(Push::new(config, Client::new()).is_err(), "{key} {contact}");
+            assert!(Push::new(config).is_err(), "{key} {contact}");
         }
     }
 }

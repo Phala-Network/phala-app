@@ -282,11 +282,15 @@ test("a device whose page is closed is told that a reply is ready, and of nothin
   const address = `${push}/${randomUUID()}`;
   // A browser for tests has no push service. All else is as it is, the worker too.
   await context.addInitScript((endpoint) => {
-    let subscription = null;
-    PushManager.prototype.getSubscription = async () => subscription;
+    const subscription = (key) => ({
+      endpoint, options: { applicationServerKey: Uint8Array.from(atob(key.replaceAll("-", "+").replaceAll("_", "/")), (char) => char.charCodeAt(0)).buffer },
+      unsubscribe: async () => { localStorage.removeItem("test.push"); return true; },
+    });
+    PushManager.prototype.getSubscription = async () => { const key = localStorage.getItem("test.push"); return key && subscription(key); };
     PushManager.prototype.subscribe = async ({ userVisibleOnly, applicationServerKey }) => {
       if (!userVisibleOnly || applicationServerKey.length !== 87) throw new Error("No key.");
-      return subscription = { endpoint, unsubscribe: async () => { subscription = null; return true; } };
+      localStorage.setItem("test.push", applicationServerKey);
+      return subscription(applicationServerKey);
     };
   }, address);
   const told = async () => (await request.get(address)).json();
@@ -298,7 +302,7 @@ test("a device whose page is closed is told that a reply is ready, and of nothin
   const wanted = page.getByRole("switch", { name: "Tell me when a reply is ready" });
   await wanted.click();
   await expect(wanted).toBeChecked();
-  await expect(page.getByText("When Phala is closed, too.")).toBeVisible();
+  await expect(page.getByText("Also when Phala is closed, if this device can be reached.")).toBeVisible();
   await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.active?.state)).toBe("activated");
   await page.keyboard.press("Escape");
 
@@ -324,6 +328,34 @@ test("a device whose page is closed is told that a reply is ready, and of nothin
   await devtools.send("ServiceWorker.deliverPushMessage", { origin: new URL(baseURL).origin, registrationId: await registration, data: "" });
   const shown = () => second.evaluate(async () => (await (await navigator.serviceWorker.getRegistration()).getNotifications()).map(({ title, body }) => [title, body]));
   await expect.poll(shown).toEqual([["Your reply is ready", ""]]);
+
+  // A press leads to the page of the chats, and leaves alone what else is open of the site.
+  const press = () => context.serviceWorkers()[0].evaluate(async () => {
+    const went = [];
+    // Only a real press may do either.
+    clients.openWindow = async (url) => { went.push(`open ${new URL(url).pathname}`); };
+    WindowClient.prototype.focus = async function () { went.push(`focus ${new URL(this.url).pathname}`); };
+    await registration.showNotification("Again", { tag: "ready" });
+    const [notification] = await registration.getNotifications();
+    dispatchEvent(Object.defineProperty(new NotificationEvent("notificationclick", { notification }), "waitUntil", { value: () => {} }));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return went;
+  });
+  expect(await press()).toEqual(["open /"]);
+  await expect.poll(shown).toEqual([]);
+  const third = await context.newPage();
+  await third.goto("/");
+  await expect(third.getByRole("button", { name: `Account: ${user}` })).toBeVisible();
+  expect(await press()).toEqual(["focus /"]);
+
+  // Signing out ends the address in the browser.
+  const subscribed = () => third.evaluate(() => localStorage.getItem("test.push") !== null);
+  expect(await subscribed()).toBe(true);
+  await third.getByRole("button", { name: `Account: ${user}` }).click();
+  await third.getByText("Sign out", { exact: true }).click();
+  await signOut(third).click();
+  await expect(third.getByRole("button", { name: "Continue with RedPill" })).toBeVisible();
+  expect(await subscribed()).toBe(false);
   await browser.close();
 });
 

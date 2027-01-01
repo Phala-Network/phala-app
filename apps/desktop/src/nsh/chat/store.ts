@@ -6,7 +6,7 @@ import { activePath } from "./engine/tree";
 import type { PhoneUser } from "./AppLock";
 import { originalOf, type ShrinkPicture, type TakePhoto } from "./attachments";
 import { createPush, type PushDevice } from "./push";
-import { noticeReply, noticesOn } from "./reply-notice";
+import { noticeReply, noticesOn, noticesWanted } from "./reply-notice";
 import type { ReadPdf } from "./documents/document";
 import type { AskWindow } from "./AskWindow";
 import { downloadFile, type SaveFile } from "./save-file";
@@ -81,6 +81,8 @@ interface ChatStoreOptions {
   shares?: Shares;
   /** The account's id at the service. */
   account: string;
+  /** The account of the sign-in, if that is another name. */
+  signedIn?: string;
   /** This device's own storage. It holds no content. */
   device: KeyValues;
   /** The model chosen last, for a new chat. */
@@ -122,8 +124,8 @@ export function createChatStore(options: ChatStoreOptions) {
       await unsent.erase(messages);
       if (chat) await unsent.clear([chat]);
     },
-    // Where the service tells of it, a page that is hidden need not.
-    onReply: (id, whole) => untracked(() => { if (!push.active()) noticeReply(id, whole); }),
+    // Where the service may tell of it, nothing here does.
+    onReply: (id, whole) => void push.mayTell().then((may) => untracked(() => { if (!may) noticeReply(id, whole); })),
     onAnswered: (id, replyId) => untracked(() => next.answered(id, replyId)),
     awaited: (id) => untracked(() => noticesOn() && !push.active() || unsent.waiting(id)),
     // Text that arrives within one frame renders once.
@@ -137,7 +139,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const features = signal<Features | undefined>(undefined);
   /** The service does not take the sign-in any more. */
   const expired = signal(false);
-  const push = createPush({ device: options.host?.push, transport: options.transport, offered: () => features()?.push, on: noticesOn });
+  const push = createPush({ device: options.host?.push, account: options.signedIn ?? options.account, vault: options.account, transport: options.transport, features, on: noticesWanted });
   const links = createSharedLinks(options.shares, () => features()?.shares);
   const lifetime = new AbortController();
   cleanup(() => {

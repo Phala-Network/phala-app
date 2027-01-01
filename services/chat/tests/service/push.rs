@@ -8,18 +8,31 @@ use crate::*;
 
 const LATER: Duration = Duration::from_millis(2500);
 
-async fn setup_push(pool: &PgPool) -> (Upstream, Instance, Device) {
-    let upstream = upstream().await;
-    let origin = format!("http://{}", upstream.address);
+async fn instance(upstream: &Upstream, pool: &PgPool) -> Instance {
     let push = PushConfig {
         key: URL_SAFE_NO_PAD.encode([7; 32]).into(),
         contact: "mailto:push@example.com".into(),
-        services: PushServices::StandIn(origin),
+        services: PushServices::StandIn(format!("http://{}", upstream.address)),
     };
-    let home = Instance::start_with(&upstream, pool, move |config| config.push = Some(push)).await;
+    Instance::start_with(upstream, pool, move |config| config.push = Some(push)).await
+}
+
+async fn setup_push(pool: &PgPool) -> (Upstream, Instance, Device) {
+    let upstream = upstream().await;
+    let home = instance(&upstream, pool).await;
     let device = Device::new(home.address, "redpill", "sk-alice").await;
     device.make_vault().await;
     (upstream, home, device)
+}
+
+/// Asks for changes as a page does that is in front of its user.
+async fn look(device: &Device) {
+    let now = SystemTime::now();
+    let mut look = device.message("GET", "/v1/changes?after=0", b"", now);
+    look.put_header("in-front", "?1");
+    let (sealed, request) = device.seal_message(&look).await;
+    let answer = Device::open(device.post(sealed).await, &request).await;
+    assert_eq!(answer.status, 200);
 }
 
 /// Lets the push service reach a device of this name.
@@ -84,7 +97,7 @@ async fn closed_devices_are_told_of_a_reply_with_an_empty_message(pool: PgPool) 
         let sent = |name: &str| headers[name].to_str().unwrap();
         assert!(sent("authorization").starts_with("vapid t="));
         assert!(sent("authorization").ends_with(key));
-        assert_eq!(sent("ttl"), "86400");
+        assert_eq!(sent("ttl"), "300");
         assert_eq!(sent("topic"), "ready");
         // Nothing says whose it is, or of what.
         let all = format!("{headers:?}");
@@ -110,16 +123,7 @@ async fn nobody_is_told_where_phala_is_open_or_no_reply_is_ready(pool: PgPool) {
     let (run, _, start) = ChatOnDevice::new(&device).first_run("quick", "Hello");
     assert_eq!(device.put_run(run, &start).await.status, 201);
     ends(&pool, run).await;
-    let now = SystemTime::now();
-    let mut look = device.message("GET", "/v1/changes?after=0", b"", now);
-    look.put_header("in-front", "?1");
-    let (sealed, request) = device.seal_message(&look).await;
-    assert_eq!(
-        Device::open(device.post(sealed).await, &request)
-            .await
-            .status,
-        200
-    );
+    look(&device).await;
     tokio::time::sleep(LATER).await;
     // A temporary chat, a reply that failed and one that was stopped.
     let (temporary, status, _) = crate::start(&device, "quick").await;
@@ -175,4 +179,71 @@ async fn addresses_are_taken_only_of_push_services_and_where_it_is_offered(pool:
     );
     assert_eq!(device.put(&path, &body).await.status, 404);
     assert_eq!(device.delete(&path).await.status, 204);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_look_counts_on_every_instance_and_only_once_the_reply_is_there(pool: PgPool) {
+    let (upstream, _home, device) = setup_push(&pool).await;
+    register(&upstream, &device, "phone").await;
+    let elsewhere = instance(&upstream, &pool).await;
+    let laptop = device.at(elsewhere.address).await;
+
+    // The run is on one instance, and the page in front asks the other.
+    let (run, _, start) = ChatOnDevice::new(&device).first_run("quick", "Hello");
+    assert_eq!(device.put_run(run, &start).await.status, 201);
+    ends(&pool, run).await;
+    look(&laptop).await;
+    tokio::time::sleep(LATER).await;
+    assert_eq!(names(&told(&upstream)), [""; 0]);
+
+    // Who looked before the end, and left, has not seen it.
+    let (run, _, start) = ChatOnDevice::new(&device).first_run("slow", "Hello");
+    assert_eq!(device.put_run(run, &start).await.status, 201);
+    look(&device).await;
+    look(&laptop).await;
+    ends(&pool, run).await;
+    tokio::time::sleep(LATER).await;
+    assert_eq!(names(&told(&upstream)), ["phone"]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_address_belongs_to_one_vault_and_its_key(pool: PgPool) {
+    let (upstream, _home, alice) = setup_push(&pool).await;
+    let bob = Device::new(&alice.instance, "redpill", "sk-bob").await;
+    bob.make_vault().await;
+    let reply = async |device: &Device| {
+        let (run, _, start) = ChatOnDevice::new(device).first_run("quick", "Hello");
+        assert_eq!(device.put_run(run, &start).await.status, 201);
+        ends(&pool, run).await;
+        tokio::time::sleep(LATER).await;
+    };
+    // The same browser, now with another account.
+    register(&upstream, &alice, "shared").await;
+    register(&upstream, &bob, "shared").await;
+    reply(&alice).await;
+    assert_eq!(names(&told(&upstream)), [""; 0]);
+    reply(&bob).await;
+    assert_eq!(names(&told(&upstream)), ["shared"]);
+
+    // An instance from before this replaces a key or deletes a vault, and knows of no
+    // addresses. One that was not said for 90 days is over too, before the upkeep comes.
+    for change in [
+        "update vaults set key_version = key_version + 1",
+        "update vaults set key_version = key_version - 1, deleted_at = now()",
+        "update vaults set deleted_at = null",
+        "update push_addresses set renewed_on = (now() at time zone 'utc')::date - 90",
+    ] {
+        sqlx::query(change).execute(&pool).await.unwrap();
+        let left: i64 = sqlx::query_scalar(
+            "select count(*) from push_addresses join vaults on vaults.id = vault_id
+             where deleted_at is null and push_addresses.key_version = vaults.key_version
+               and renewed_on > (now() at time zone 'utc')::date - 90",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(left, i64::from(change.ends_with("null")), "{change}");
+    }
+    reply(&bob).await;
+    assert_eq!(names(&told(&upstream)), [""; 0]);
 }

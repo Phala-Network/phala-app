@@ -775,11 +775,12 @@ paths:
       summary: Have a device told that a reply is ready
       description: >-
         When a stored reply is complete and no client in front of its user (`In-Front`)
-        asks for the change within 5 s, the service sends an empty message to this address.
+        asks for changes within 5 s, the service sends an empty message to this address.
         The device shows a sentence of its own. Clients say the address again at every
         start: after 90 days without that it is forgotten. A vault has 20 devices; one more
-        replaces the one not heard of for longest. `invalidRequest`: no address of a
-        push service that the service knows. `notFound`: `GET /v1/features` has no `push`.
+        replaces the one not heard of for longest. An address belongs to one vault: it is
+        taken from any other. After a new key of the vault it has to be said again.
+        `invalidRequest`: no address of a push service that the service knows. `notFound`: `GET /v1/features` has no `push`.
       requestBody:
         required: true
         content:

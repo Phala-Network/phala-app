@@ -19,7 +19,7 @@ mod vaults;
 use std::time::Duration;
 
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
@@ -37,6 +37,10 @@ pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
 
 /// The channel on which instances tell each other which vault changed.
 pub const CHANGED: &str = "chat_vault_changed";
+/// The same for a vault in which something has become ready, and for one that somebody has
+/// looked at since.
+pub const READY: &str = "chat_vault_ready";
+pub const SEEN: &str = "chat_vault_seen";
 
 /// How long to wait for a vault that somebody else changes, and how often to look.
 const LOCK_TIME: Duration = Duration::from_secs(5);
@@ -116,6 +120,19 @@ async fn is_locked(error: Option<&sqlx::Error>, until: Instant) -> bool {
     locked
 }
 
+pub async fn tell(
+    connection: impl PgExecutor<'_>,
+    channel: &str,
+    vault: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("select pg_notify($1, $2)")
+        .bind(channel)
+        .bind(vault.to_string())
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
 /// A transaction that holds the vault's lock.
 pub struct Writer {
     tx: Transaction<'static, Postgres>,
@@ -128,6 +145,7 @@ pub struct Writer {
     deleted: bool,
     /// Kept free for the replies being written.
     reserved_bytes: i64,
+    ready: bool,
 }
 
 impl Writer {
@@ -188,6 +206,7 @@ impl Writer {
             limit_bytes,
             deleted,
             reserved_bytes: replies * RECORD_LIMIT as i64,
+            ready: false,
         }))
     }
 
@@ -202,14 +221,21 @@ impl Writer {
         .bind(self.stored_bytes)
         .execute(&mut *self.tx)
         .await?;
-        // Every instance is told once this commits.
-        sqlx::query("select pg_notify($1, $2)")
-            .bind(CHANGED)
-            .bind(self.vault.to_string())
-            .execute(&mut *self.tx)
-            .await?;
+        // Every instance is told once this commits, in this order: whoever then asks for the
+        // change is known to have seen what is ready.
+        for channel in [self.ready.then_some(READY), Some(CHANGED)]
+            .into_iter()
+            .flatten()
+        {
+            tell(&mut *self.tx, channel, self.vault).await?;
+        }
         self.tx.commit().await?;
         Ok(())
+    }
+
+    /// With this commit something is ready that its user may not be there for.
+    pub fn is_ready(&mut self) {
+        self.ready = true;
     }
 
     fn next_seq(&mut self) -> i64 {

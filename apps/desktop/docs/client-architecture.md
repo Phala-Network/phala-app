@@ -175,11 +175,14 @@ What the service does, stores and sees, and which claims hold, is in its
   shows, and nothing is tried again. The switch is a setting of the device, on until it is
   turned off, as each run costs a little.
 - **Notices on a closed device** (`push.ts`, `push-web.ts`, `app/host.js`, `app/notice.js`).
-  Where the service offers it and the user wants notices, the page asks the browser's push
-  service for an address and gives it to the service, at every start. From then on the
-  service tells of a reply, and a hidden page does not. The worker `notice.js` shows the one
+  Where the service offers it, a press on the switch for notices makes an address at the
+  browser's push service and gives it to the service, which hears it again at every start.
+  The note `chat.push` says whose it is, account and vault, and is there from before the
+  address until it is certain that there is none: for that long a hidden page tells of
+  nothing by itself. Whatever ends the address ends it in the browser first; `Chat.tsx` does
+  so for a page that is locked, or has another account. The worker `notice.js` shows the one
   sentence; it answers no requests, so the page loads without it. An iPhone offers this only
-  to a page on its home screen. Signing out ends the address in the browser first.
+  to a page on its home screen.
 - **Changes to the list and to memory** are noted on the device, sealed, until the
   service has them (`HeadNote`, `SettingsNote` in `engine/stored.ts`). Only the fields
   that changed are sent, and of two changes the one that reaches the service last

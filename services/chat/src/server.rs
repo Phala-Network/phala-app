@@ -63,6 +63,9 @@ pub async fn serve(listener: TcpListener, instance: Instance) -> io::Result<()> 
         server.close().await;
         // One that a request started before all this.
         runs_end(&app).await;
+        // The notices of the last ones.
+        app.notices.close();
+        app.notices.wait().await;
     };
     if timeout(app.timing.stop_within, end).await.is_err() {
         let runs = app.registry.unfinished().len();

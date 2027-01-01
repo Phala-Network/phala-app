@@ -228,8 +228,6 @@ export function ChatPage(props: {
   /** Whether a reply is in front of the user, and no other page of the app in its place. */
   const shown = (id: string) => !around?.page() && store.messages().some((message) => message.id === id && !message.erased);
   cleanup(store.aloud.stop);
-  // Nobody is told of the replies of an account that has left this device.
-  cleanup(() => { if (untracked(props.accounts.leaving)) store.push.leave(); });
   // Not while another page or something that is being changed has the user, or nothing pays for a message.
   effect(() => store.next.inView.set(!around?.page() && !change() && !usedUp() && store.messages().every(({ id }) => edits.text(id) === undefined)));
   cleanup(() => store.next.inView.set(false));

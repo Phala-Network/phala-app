@@ -593,16 +593,10 @@ impl Writer {
         let keys: usize = chat_keys.values().map(Vec::len).sum();
         self.store_bytes(-replaced)?;
         self.store_bytes(keys as i64)?;
-        // A device that got no new key is told of nothing any more. The others say theirs again.
-        for statement in [
-            "delete from key_wraps where vault_id = $1",
-            "delete from push_addresses where vault_id = $1",
-        ] {
-            sqlx::query(statement)
-                .bind(self.vault)
-                .execute(&mut *self.tx)
-                .await?;
-        }
+        sqlx::query("delete from key_wraps where vault_id = $1")
+            .bind(self.vault)
+            .execute(&mut *self.tx)
+            .await?;
         for wrap in wraps {
             self.insert_wrap(wrap).await?;
         }

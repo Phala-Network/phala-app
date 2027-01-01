@@ -52,6 +52,7 @@ use sqlx::postgres::{PgConnectOptions, PgListener};
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
 use tokio::time::{MissedTickBehavior, interval, sleep};
+use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -180,6 +181,8 @@ struct State {
     computers: Option<computer::Computers>,
     limited_runs: bool,
     push: Option<push::Push>,
+    /// Notices that wait or are on their way.
+    notices: TaskTracker,
     allowances: allowances::Allowances,
     registry: registry::Registry,
     /// What answers on their way may hold.
@@ -240,6 +243,7 @@ impl App {
             computers: None,
             limited_runs: false,
             push: None,
+            notices: TaskTracker::new(),
             allowances: allowances::Allowances::default(),
             registry: registry::Registry::default(),
             answers: allowances::Budget::new(answer::ANSWER_BYTES),
@@ -294,10 +298,7 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
         .computer
         .map(|computer| computer::Computers::new(computer.release, computer.quotes))
         .transpose()?;
-    let push = config
-        .push
-        .map(|push| push::Push::new(push, http.clone()))
-        .transpose()?;
+    let push = config.push.map(push::Push::new).transpose()?;
     let link = link::Link::new(config.gateway, releases.clone(), config.quotes);
     let app = App(Arc::new(State {
         instance: config.instance,
@@ -311,6 +312,7 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
         computers,
         limited_runs: config.limited_runs,
         push,
+        notices: TaskTracker::new(),
         allowances: allowances::Allowances::default(),
         registry: registry::Registry::default(),
         answers: allowances::Budget::new(answer::ANSWER_BYTES),
@@ -321,7 +323,9 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
         database,
     }));
     let mut listener = PgListener::connect_with(&app.database.leases).await?;
-    listener.listen(store::CHANGED).await?;
+    listener
+        .listen_all([store::READY, store::CHANGED, store::SEEN])
+        .await?;
     tokio::spawn(pass_on_changes(app.clone(), listener));
     tokio::spawn(keep_leases(app.clone()));
     tokio::spawn(hourly(app.clone(), releases));
@@ -344,6 +348,10 @@ async fn pass_on_changes(app: App, mut listener: PgListener) {
         match listener.recv().await {
             Ok(note) => {
                 if let Ok(vault) = note.payload().parse() {
+                    if note.channel() != store::CHANGED {
+                        push::hear(&app, note.channel() == store::SEEN, vault);
+                        continue;
+                    }
                     // Nobody may be waiting.
                     let _ = app.changed.send(vault);
                     let held = app.registry.held_by(vault);

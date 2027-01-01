@@ -9,7 +9,10 @@ addEventListener("push", (event) => event.waitUntil(registration.showNotificatio
 addEventListener("notificationclick", (event) => {
   event.notification.close();
   event.waitUntil((async () => {
-    const [page] = await clients.matchAll({ type: "window", includeUncontrolled: true });
-    return page ? page.focus() : clients.openWindow("./");
+    // The page of the chats and no other: an error page, or a file that is open, is one of this site too.
+    const { pathname } = new URL(registration.scope);
+    const page = (await clients.matchAll({ type: "window", includeUncontrolled: true }))
+      .find(({ url, frameType }) => frameType === "top-level" && new URL(url).pathname === pathname);
+    return page ? page.focus() : clients.openWindow(registration.scope);
   })());
 });

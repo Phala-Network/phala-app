@@ -13,53 +13,52 @@ pub struct PushAddress {
     pub address: String,
 }
 
+/// How long an address counts after the device last said it.
+const DAYS: i32 = 90;
+
+/// Those that count. An instance from before they existed may have replaced the vault's key
+/// or deleted it, and the upkeep comes only once an hour.
 pub async fn push_addresses(pool: &PgPool, vault: Uuid) -> Result<Vec<PushAddress>> {
-    Ok(
-        sqlx::query_as("select id, address from push_addresses where vault_id = $1 order by id")
-            .bind(vault)
-            .fetch_all(pool)
-            .await?,
+    Ok(sqlx::query_as(
+        "select push_addresses.id, address from push_addresses join vaults on vaults.id = vault_id
+         where vault_id = $1 and deleted_at is null and push_addresses.key_version = vaults.key_version
+           and renewed_on > (now() at time zone 'utc')::date - $2
+         order by push_addresses.id",
     )
+    .bind(vault)
+    .bind(DAYS)
+    .fetch_all(pool)
+    .await?)
 }
 
 /// Keeps the address of a device, for as long as it is said again in time. `verifier` is
-/// that of the request: a device that lost its access meanwhile adds none.
+/// that of the request: a device that lost its access meanwhile adds none. An address
+/// belongs to one vault, and to one device of it.
 pub async fn keep_push(
     pool: &PgPool,
     vault: Uuid,
     verifier: &[u8],
     device: &PushAddress,
 ) -> Result<()> {
-    let known: bool = sqlx::query_scalar(
-        "select exists (select from push_addresses where vault_id = $1 and id = $2 and address = $3
-           and renewed_on = (now() at time zone 'utc')::date)",
-    )
-    .bind(vault)
-    .bind(device.id)
-    .bind(&device.address)
-    .fetch_one(pool)
-    .await?;
-    if known {
-        return Ok(());
-    }
     let mut writer = Writer::begin(pool, vault).await?;
     if writer.access_verifier != verifier {
         return Err(ErrorKind::Locked.into());
     }
-    // A browser may have a new id for an address that it had before.
-    sqlx::query("delete from push_addresses where vault_id = $1 and address = $2 and id <> $3")
+    sqlx::query("delete from push_addresses where address = $2 and (vault_id, id) <> ($1, $3)")
         .bind(vault)
         .bind(&device.address)
         .bind(device.id)
         .execute(&mut *writer.tx)
         .await?;
     sqlx::query(
-        "insert into push_addresses (vault_id, id, kind, address) values ($1, $2, 'web', $3)
-         on conflict (vault_id, id) do update set address = excluded.address, renewed_on = excluded.renewed_on",
+        "insert into push_addresses (vault_id, id, kind, address, key_version) values ($1, $2, 'web', $3, $4)
+         on conflict (vault_id, id) do update
+           set address = excluded.address, key_version = excluded.key_version, renewed_on = excluded.renewed_on",
     )
     .bind(vault)
     .bind(device.id)
     .bind(&device.address)
+    .bind(writer.key_version)
     .execute(&mut *writer.tx)
     .await?;
     sqlx::query(
@@ -72,35 +71,41 @@ pub async fn keep_push(
     .bind(DEVICES - 1)
     .execute(&mut *writer.tx)
     .await?;
-    writer.commit().await
+    // No other device has to hear of it.
+    Ok(writer.tx.commit().await?)
 }
 
-/// Forgets a device; with an address, only if it is still that one.
-pub async fn forget_push(
-    pool: &PgPool,
-    vault: Uuid,
-    device: Uuid,
-    address: Option<&str>,
-) -> Result<()> {
+pub async fn forget_push(pool: &PgPool, vault: Uuid, device: Uuid) -> Result<()> {
     let mut writer = Writer::begin(pool, vault).await?;
-    sqlx::query(
-        "delete from push_addresses where vault_id = $1 and id = $2 and ($3 is null or address = $3)",
-    )
-    .bind(vault)
-    .bind(device)
-    .bind(address)
-    .execute(&mut *writer.tx)
-    .await?;
-    writer.commit().await
+    sqlx::query("delete from push_addresses where vault_id = $1 and id = $2")
+        .bind(vault)
+        .bind(device)
+        .execute(&mut *writer.tx)
+        .await?;
+    Ok(writer.tx.commit().await?)
 }
 
-/// Forgets those that nobody has said again for 90 days.
+/// Forgets what push services do not know any more, unless the device has a new address.
+pub async fn forget_addresses(pool: &PgPool, vault: Uuid, addresses: &[&str]) -> Result<()> {
+    let mut writer = Writer::begin(pool, vault).await?;
+    sqlx::query("delete from push_addresses where vault_id = $1 and address = any($2)")
+        .bind(vault)
+        .bind(addresses)
+        .execute(&mut *writer.tx)
+        .await?;
+    Ok(writer.tx.commit().await?)
+}
+
+/// Forgets those that do not count any more.
 pub(super) async fn purge_push(pool: &PgPool) -> Result<()> {
     sqlx::query(
         "delete from push_addresses where (vault_id, id) in (
-           select vault_id, id from push_addresses
-           where renewed_on < (now() at time zone 'utc')::date - 90 for update skip locked)",
+           select vault_id, push_addresses.id from push_addresses join vaults on vaults.id = vault_id
+           where renewed_on <= (now() at time zone 'utc')::date - $1
+             or deleted_at is not null or push_addresses.key_version <> vaults.key_version
+           for update of push_addresses skip locked)",
     )
+    .bind(DAYS)
     .execute(pool)
     .await?;
     Ok(())
@@ -133,9 +138,7 @@ mod tests {
         };
         keep(&moved).await.unwrap();
         // Gone is only what the push service spoke of.
-        forget_push(&pool, vault, moved.id, Some("first"))
-            .await
-            .unwrap();
+        forget_addresses(&pool, vault, &["first"]).await.unwrap();
         assert_eq!(kept().await, [moved]);
 
         let age = async |address: &str, days: i32| {
@@ -146,7 +149,7 @@ mod tests {
                 .await
                 .unwrap();
         };
-        age("moved", 90).await;
+        age("moved", 89).await;
         purge(&pool).await.unwrap();
         for number in 1..DEVICES {
             keep(&device(&number.to_string())).await.unwrap();
@@ -156,7 +159,7 @@ mod tests {
         let left = kept().await;
         assert_eq!(left.len(), DEVICES as usize);
         assert!(left.iter().all(|device| device.address != "moved"));
-        age("1", 91).await;
+        age("1", 90).await;
         purge(&pool).await.unwrap();
         assert_eq!(kept().await.len(), DEVICES as usize - 1);
 

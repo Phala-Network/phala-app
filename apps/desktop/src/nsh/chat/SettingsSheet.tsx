@@ -224,8 +224,8 @@ export function ChatSettings(props: ChatSettingsProps) {
           </If>
           <If when={noticePermission()}>
             {(permission) => (
-              <SettingRow title={t("notice.setting")} description={t(permission() === "denied" ? isWeb ? "notice.deniedWeb" : "notice.denied" : store.push.offered() ? "notice.aboutPush" : isWeb ? "notice.aboutWeb" : "notice.about")}>
-                <Switch label={t("notice.setting")} checked={noticesOn()} disabled={permission() === "denied"} onToggle={(on) => void setReplyNotices(on).catch(() => {})} />
+              <SettingRow title={t("notice.setting")} description={t(permission() === "denied" ? isWeb ? "notice.deniedWeb" : "notice.denied" : !store.push.offered() ? isWeb ? "notice.aboutWeb" : "notice.about" : !noticesOn() || store.push.active() ? "notice.aboutPush" : "notice.aboutOpen")}>
+                <Switch label={t("notice.setting")} checked={noticesOn()} disabled={permission() === "denied"} onToggle={(on) => void setReplyNotices(on).then(() => { if (noticesOn()) void store.push.start(); }).catch(() => {})} />
               </SettingRow>
             )}
           </If>

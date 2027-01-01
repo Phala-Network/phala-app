@@ -25,7 +25,8 @@ export const createHost = (player) => {
       if (name === "voices.speak") return voices.speak(value);
       if (name === "voices.stop") return voices.stop();
       if (name === "push.offered") return push.offered();
-      if (name === "push.address") return push.address(value);
+      if (name === "push.start") return push.start(value);
+      if (name === "push.current") return push.current(value);
       if (name === "push.end") return push.end();
       throw new Error(`No host function ${name}`);
     },
@@ -209,7 +210,7 @@ function createVoices(player) {
   };
 }
 
-/** The browser's push service, which wakes the worker `notice.js` while the page is closed. */
+/** The browser's push service, which wakes the worker `notice.js` while nobody looks. */
 function createPush() {
   const offered = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   const registered = async () => offered() ? navigator.serviceWorker.getRegistration() : undefined;
@@ -220,24 +221,32 @@ function createPush() {
   };
   document.addEventListener("visibilitychange", () => void clear().catch(() => {}));
   void clear().catch(() => {});
+  /** One after another, in all tabs: what is ended stays so, also when an earlier start was slow. */
+  const inTurn = (task) => navigator.locks.request("push", task);
+  /** The worker knows the words by its address. */
+  const ready = async (words) => {
+    await navigator.serviceWorker.register(`./notice.js?${new URLSearchParams({ words })}`);
+    return (await navigator.serviceWorker.ready).pushManager;
+  };
+  const endSubscription = async (registration) => { await (await registration?.pushManager.getSubscription())?.unsubscribe(); };
+  const isFor = (subscription, key) => btoa(String.fromCharCode(...new Uint8Array(subscription.options.applicationServerKey)))
+    .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") === key;
   return {
     offered,
-    async address({ key, words }) {
-      await navigator.serviceWorker.register(`./notice.js?${new URLSearchParams({ words })}`);
-      const { pushManager } = await navigator.serviceWorker.ready;
-      const ask = () => pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-      const { endpoint } = await ask().catch(async (error) => {
-        // The address is bound to an earlier key of the service.
-        if (error.name !== "InvalidStateError") throw error;
-        await (await pushManager.getSubscription())?.unsubscribe();
-        return ask();
-      });
-      return endpoint;
-    },
-    async end() {
+    start: ({ key, words }) => inTurn(async () => {
+      await endSubscription(await registered());
+      return (await (await ready(words)).subscribe({ userVisibleOnly: true, applicationServerKey: key })).endpoint;
+    }),
+    current: ({ key, words }) => inTurn(async () => {
+      const subscription = await (await registered())?.pushManager.getSubscription();
+      if (!subscription || !isFor(subscription, key)) return null;
+      await ready(words);
+      return subscription.endpoint;
+    }),
+    end: () => inTurn(async () => {
       const registration = await registered();
-      await (await registration?.pushManager.getSubscription())?.unsubscribe();
+      await endSubscription(registration);
       await registration?.unregister();
-    },
+    }),
   };
 }

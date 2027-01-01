@@ -488,12 +488,13 @@ impl Job {
             state,
             error.as_ref(),
         ));
-        let allowance = self.active.allowance.clone();
-        let looks = allowance.looks();
+        let is_reply = |store: &ReplyStore| store.kind == RunKind::Reply;
+        let ready = state == EndState::Done && self.store.as_ref().is_some_and(is_reply);
+        let began = Instant::now();
         let mut ended = Err(ErrorKind::Service.into());
         for attempt in 0..SAVE_TRIES {
             sleep(Duration::from_millis(500) * attempt * attempt).await;
-            ended = self.save_end(state, error.as_ref(), &content).await;
+            ended = self.save_end(state, error.as_ref(), &content, ready).await;
             // Only an unreachable database is worth another try.
             if !matches!(&ended, Err(error) if error.kind == ErrorKind::Service) {
                 break;
@@ -501,9 +502,8 @@ impl Job {
         }
         // Whoever hears of the end may start the next.
         drop(self.place);
-        let is_reply = self.store.is_some_and(|store| store.kind == RunKind::Reply);
-        if state == EndState::Done && is_reply && matches!(ended, Ok(Ok(_))) {
-            push::notify(&self.app, self.vault, allowance, looks);
+        if ready && matches!(ended, Ok(Ok(_))) {
+            push::notify(&self.app, self.vault, began);
         }
         let event = match ended {
             Ok(Ok(revision)) => Event::End {
@@ -528,6 +528,7 @@ impl Job {
         state: EndState,
         error: Option<&ReplyError>,
         content: &[u8],
+        ready: bool,
     ) -> Result<Result<Option<i64>, RunState>> {
         let mut writer = match Writer::begin(&self.app.database.runs, self.vault).await {
             Ok(writer) => writer,
@@ -546,6 +547,9 @@ impl Job {
             };
             let found = store.find_lost(&mut writer).await?;
             return Ok(found.then_some(Some(store.revision)).ok_or(stored));
+        }
+        if ready {
+            writer.is_ready();
         }
         match &mut self.store {
             Some(store) => {

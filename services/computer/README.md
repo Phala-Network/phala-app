@@ -75,4 +75,4 @@ volumes:
 
 The gateway must pass port 8443 through (`<app>-8443s.<domain>`), so that TLS ends in this program.
 
-Before it switches off, it tells the host so (`shutdown.progress`). Without that the host starts the machine again. A machine that is off still costs its disk until somebody deletes it.
+Before it switches off, it tells the host so (`shutdown.progress`). Without that the host starts the machine again. A machine that is off still costs its disk until [the program that makes them](../computer-pool/README.md) deletes it.

@@ -76,7 +76,9 @@ Without `computer` in the settings nothing of this exists. With it, `"computer":
 
 **Computers are updated first**, or together with the chat service, never after it: a computer that does not know a request of a newer chat service answers with an error, which ends the step as `lost`.
 
-The service makes no machines, and deletes none. Add a machine by its address:
+The service makes no machines. [services/computer-pool](../../computer-pool/README.md) does, on another machine and with its own key: it adds each blank one, and deletes it when it is used up or no good. **A spending alert or a quota on the workspace is a condition for switching it on:** its own limit does not stop somebody who has its key.
+
+For a test, add a machine by its address:
 
 ```sql
 insert into computers (address) values ('<host>:<port>');

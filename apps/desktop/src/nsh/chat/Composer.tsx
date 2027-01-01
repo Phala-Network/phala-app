@@ -10,6 +10,7 @@ import { DictateButton, DictationBar } from "./DictationBar";
 import { withQuote } from "./engine/quote";
 import type { Attachment, Conversation } from "./engine/types";
 import { t } from "./i18n";
+import { askAboutLinks, asksAboutLinks } from "./LinkedPage";
 import { MessageInput } from "./MessageInput";
 import { ModelPicker } from "./ModelPicker";
 import { notify } from "../ui/Notifications";
@@ -229,10 +230,22 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   // It is stopped from anywhere in the chat, as its button may be out of view.
   effect(() => { if (heard() && !isCovered()) keymap.bind("escape", () => ends()?.(), { when: "always" }); });
 
+  /** The user is being asked about the links in it. */
+  let asking = false;
   const send = () => {
     const spoken = dictation();
     if (spoken && spoken.state().step !== "failed") return spoken.finish(!props.editing);
-    if (!canSend() || (props.editing && !props.editing.queued && store.streaming())) return;
+    if (!canSend() || asking || (props.editing && !props.editing.queued && store.streaming())) return;
+    if (asksAboutLinks(store, text())) {
+      asking = true;
+      void askAboutLinks(store, text()).catch(() => {}).then(() => {
+        asking = false;
+        refocusAfter();
+        // Where the answers could not be kept, the message stays as it is.
+        if (there && !asksAboutLinks(store, text())) send();
+      });
+      return;
+    }
     if (props.editing) props.editing.save(text());
     else {
       // What an input method is still composing would change the message while it waits.

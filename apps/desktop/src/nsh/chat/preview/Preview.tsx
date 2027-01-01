@@ -13,6 +13,7 @@ import { Markdown } from "../Markdown";
 import { type SaveFile, savedName } from "../save-file";
 import { fileName, hasScripts, itemsOf, needsOthers, type PreviewItem, type PreviewKind, replacesCode, sameItem, tooLarge, versionsOfItem } from "./find";
 import { canRun, Frame } from "./Frame";
+import { Reading } from "./Reading";
 
 /** From this width there is room for the chats, the chat and a preview. */
 const BESIDE = 1080;
@@ -20,8 +21,8 @@ const BESIDE = 1080;
 const COLORED = 30_000;
 /** Up to this width it takes the whole screen. */
 const NARROW = 768;
-const LANGUAGE: Record<PreviewKind, string> = { page: "html", drawing: "xml", diagram: "", document: "markdown" };
-const ICON: Record<PreviewKind, IconSource> = { page: icons.globe, drawing: icons.image, diagram: icons.network, document: icons.fileText };
+const LANGUAGE: Record<PreviewKind, string> = { page: "html", drawing: "xml", diagram: "", document: "markdown", reading: "" };
+const ICON: Record<PreviewKind, IconSource> = { page: icons.globe, drawing: icons.image, diagram: icons.network, document: icons.fileText, reading: icons.link };
 
 const nameOf = (item: PreviewItem) => item.title ?? t(`preview.${item.kind}`);
 /** For a screen reader: the content chooses its title, so what the app calls it comes first. */
@@ -68,6 +69,7 @@ export function WithPreview(props: Omit<PreviewProps, "item"> & { item?: Preview
   const beside = () => windowSize().width >= BESIDE;
   const narrow = () => windowSize().width < NARROW;
   const fills = () => narrow() || isLow();
+  const bodyOf = (item: PreviewItem) => <If when={item.kind === "reading"} else={<Body {...props} item={item} />}><Reading item={item} /></If>;
   return (
     <View class="min-h-0 flex-1 flex-row">
       <View class="min-w-0 flex-1">{props.children}</View>
@@ -76,13 +78,13 @@ export function WithPreview(props: Omit<PreviewProps, "item"> & { item?: Preview
           <If when={beside()} else={
             <SheetFrame open full={narrow()} title={headingOf(item())} heading={nameOf(item())} mark={<Icon source={ICON[item().kind]} muted />} actions={<Actions item={item()} saveFile={props.saveFile} />} onClose={props.onClose}>
               <View class="min-h-0" classList={{ "flex-1": fills(), shrink: !fills() }} style={{ height: fills() ? undefined : Math.round(windowSize().height * 0.75) }}>
-                <Body {...props} item={item()} />
+                {bodyOf(item())}
               </View>
             </SheetFrame>
           }>
             <View role="region" accessibilityLabel={headingOf(item())} class="w-[42%] border-l border-border bg-background">
               <Heading item={item()} saveFile={props.saveFile} onClose={props.onClose} />
-              <Body {...props} item={item()} />
+              {bodyOf(item())}
             </View>
           </If>
         )}
@@ -111,7 +113,7 @@ function Actions(props: { item: PreviewItem; saveFile?: SaveFile }) {
     const { item } = props;
     try {
       await saveFile(savedName(fileName(item, t(`preview.${item.kind}`))), item.source);
-      if (item.kind !== "document" && hasScripts(item.source)) notify(t("preview.savedScripts"), "neutral");
+      if (item.kind !== "document" && item.kind !== "reading" && hasScripts(item.source)) notify(t("preview.savedScripts"), "neutral");
     } catch {
       notify(t("export.failed"), "danger");
     }

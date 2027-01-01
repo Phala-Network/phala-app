@@ -202,6 +202,22 @@ test("a vault is deleted only when that is certain", async () => {
   expect(await remove(lost(), lost())).toEqual({ result: false, requests: 2 });
 });
 
+test("a message with links goes out without them when an instance cannot read pages yet", async () => {
+  const asked: unknown[] = [];
+  const answers = [
+    { status: 400, body: new Response(JSON.stringify({ error: { kind: "invalidRequest", message: "" } })).body! },
+    { status: 201, body: new Response(JSON.stringify({ instance, started_at: 5 })).body! },
+  ];
+  const vault = inVault(answering(...answers).service, Promise.resolve("secret"), () => {});
+  const transport = serviceTransport({
+    service: {} as Service, chats: {} as VaultChats, platform: {} as ServicePlatform,
+    inVault: { ...vault, open: (ask) => { asked.push((ask.body as { links?: unknown }).links); return vault.open({ ...ask, instance }); } } as VaultService,
+  });
+  const links = ["https://example.com/"];
+  expect(await transport.start({ id: "run", model: "m", messages: [], links }, new AbortController().signal)).toEqual({ startedAt: 5, created: true, withoutThinking: false });
+  expect(asked).toEqual([links, undefined]);
+});
+
 test("a message goes out without its level of thinking when an instance does not know that yet, and any other refusal stands", async () => {
   const refused = (kind: string): SealedReply => ({ status: 400, body: new Response(JSON.stringify({ error: { kind, message: kind } })).body! });
   const begun = (): SealedReply => ({ status: 201, body: new Response(JSON.stringify({ instance, started_at: 5 })).body! });

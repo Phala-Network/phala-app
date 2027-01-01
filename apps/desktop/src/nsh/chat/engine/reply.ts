@@ -51,6 +51,21 @@ export function applyEvent(reply: AssistantMessage, { cursor, at, event }: RunEv
         responses: [...reply.responses, { runId: run.id, model: reply.model }],
       };
     }
+    case "page":
+      return { ...noteResponse(next, { usage: event.usage }), parts: [...reply.parts, { type: "page", address: event.address }] };
+    case "page_read": {
+      const last = reply.parts.at(-1);
+      return {
+        ...next, parts: last?.type === "page" ? replaceLast(reply.parts, { ...last, read: event.read, error: event.error }) : reply.parts,
+        // The model is called again.
+        responses: [...reply.responses, { runId: run.id, model: reply.model }],
+      };
+    }
+    case "passage": {
+      const { n, text } = event;
+      const at = reply.parts.findLastIndex((part) => part.type === "page" && part.read?.n === n);
+      return { ...next, parts: reply.parts.map((part, index) => index === at && part.type === "page" ? { ...part, passages: [...part.passages ?? [], text] } : part) };
+    }
     case "tool": {
       const { call_id: callId, name, input, shortened, usage } = event;
       return { ...noteResponse(next, { usage }), parts: [...reply.parts, { type: "tool", callId, name, state: "input-available", input, shortened }] };

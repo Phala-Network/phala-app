@@ -22,6 +22,7 @@ import { ModelList } from "./ModelPicker";
 import { copyReply, createEdits } from "./Messages";
 import { NewChat } from "./NewChat";
 import { ProjectPage } from "./ProjectPage";
+import { askAboutLinks, asksAboutLinks } from "./LinkedPage";
 import type { PreviewItem } from "./preview/find";
 import { WithPreview } from "./preview/Preview";
 import { MoveSheet, ProjectSheet } from "./Projects";
@@ -323,7 +324,12 @@ export function ChatPage(props: {
               openAttachment: attachment.set,
               ready: store.ready,
               edit: (message) => { endEditing(); editing.set(message); },
-              sendEdited: (message, text) => { endEditing(); void store.unsent.edit(message.id, text, store.model()); backToMessage(); },
+              sendEdited: (message, text) => {
+                endEditing();
+                const asked = asksAboutLinks(store, text) ? askAboutLinks(store, text).catch(() => {}) : undefined;
+                const send = () => { void store.unsent.edit(message.id, text, store.model()); backToMessage(); };
+                if (asked) void asked.then(send); else send();
+              },
               unreadable: (message) => store.unreadable(attachmentsOf(message)),
               retry,
               thinking: () => store.thinking()?.levels.filter(({ value }) => value !== (store.thinking()?.chosen ?? store.thinking()?.usual)) ?? [],

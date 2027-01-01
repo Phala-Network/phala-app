@@ -33,6 +33,30 @@ export interface SearchPart {
   error?: "limit" | "empty" | "unreachable";
 }
 
+/** A page that the user linked. With neither `read` nor `error` it is being read, or was when the run ended. */
+export interface PagePart {
+  type: "page";
+  /** Exactly what left for the provider, if it did. */
+  address: string;
+  read?: {
+    /** Counts on with the sources of searches. The text names the page as `[n]`. */
+    n: number;
+    /** Where the address led. */
+    url: string;
+    title: string;
+    /** All that the model got. */
+    text: string;
+    /** The page goes on. */
+    more?: boolean;
+    /** A copy that the provider had, which may be out of date. */
+    stored?: boolean;
+  };
+  /** Why there is no text: `PageError` in services/chat/openapi.yaml. */
+  error?: string;
+  /** Words of `text` that the reply rests on, by the model's own word. */
+  passages?: readonly string[];
+}
+
 export interface ImagePart {
   type: "image";
   id: string;
@@ -105,7 +129,7 @@ export interface ToolPart {
 }
 
 /** One piece of a message, in the order it was written. A later version may add kinds: they are kept as they are, and whoever reads parts skips them. */
-export type MessagePart = TextPart | ReasoningPart | SearchPart | ToolPart | Attachment;
+export type MessagePart = TextPart | ReasoningPart | SearchPart | PagePart | ToolPart | Attachment;
 
 export interface ChatModel {
   id: string;
@@ -248,6 +272,8 @@ interface MessageBase {
 
 export interface UserMessage extends MessageBase {
   role: "user";
+  /** The addresses in it that models may have opened, as the user decided when they sent it. */
+  links?: readonly string[];
 }
 
 /** `stopped` is the user's own choice; `interrupted` means that the service lost the run. */
@@ -377,6 +403,8 @@ export interface ChatSettings {
   /** Later chats may know what the user said in this one. Off when absent. */
   remember?: true;
   memories?: readonly Memory[];
+  /** Whether models may read the pages that the user links. Absent until they were asked. */
+  links?: boolean;
   /** The ids of deleted memories, and when: one of them in `memories` was sent late, and does not count. */
   forgotten?: Readonly<Record<string, number>>;
   /** Delete a chat for good this many days after its last message. Never when absent. */
@@ -461,6 +489,8 @@ export interface Turn {
   wish?: string;
   /** The model may search the web. */
   search?: boolean;
+  /** The model may read the pages with these addresses, which the user wrote in `messages`. */
+  links?: readonly string[];
   /** The model may use the user's computer, whose files are stored in the place of this chat. */
   computer?: string;
   /** One of the model's `thinking.levels`. Absent, the model does as usual. */
@@ -481,6 +511,12 @@ export type ReplyEvent =
   | { type: "search"; query: string; shortened?: boolean; usage?: Usage }
   /** That search is over. The model is called again. */
   | { type: "sources"; sources?: readonly Source[]; error?: SearchPart["error"] }
+  /** The current call of the model ended with a page to read, whose address leaves for the search provider. `usage` is that call's. */
+  | { type: "page"; address: string; usage?: Usage }
+  /** That page was read, or not. The model is called again. */
+  | { type: "page_read"; read?: PagePart["read"]; error?: string }
+  /** The text so far rests on these words of page `n`. */
+  | { type: "passage"; n: number; text: string }
   /** The current call of the model ended with a step for the computer. `usage` is that call's. */
   | { type: "tool"; call_id: string; name: string; input: ToolPart["input"]; shortened?: boolean; usage?: Usage }
   /** More of what the command writes. */
@@ -528,8 +564,8 @@ export interface Transcript {
 
 /** What the service offers besides models. What is absent is not shown. */
 export interface Features {
-  /** `provider`: who gets the queries, by the name to show. */
-  search?: { provider: string; perDay: number };
+  /** `provider`: who gets the queries, by the name to show. `links`: it also reads pages that the user links. Absent in an older service, which refuses them. */
+  search?: { provider: string; perDay: number; links?: boolean };
   /** A computer that the user's models may use. `maxFileBytes`: of a file for it. */
   computer?: { maxFileBytes: number };
   transcription?: { model: string; maxBytes: number; maxSeconds: number };

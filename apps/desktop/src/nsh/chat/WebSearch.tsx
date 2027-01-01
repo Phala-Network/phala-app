@@ -3,7 +3,7 @@ import { Storage, Text, View } from "nsh";
 import { Icon, icons, LIT_QUIET, PressTarget } from "../ui";
 import { choose } from "../ui/alert";
 import type { SearchPart } from "./engine/types";
-import { countText, t } from "./i18n";
+import { countText, sentences, t } from "./i18n";
 import { SourceList } from "./SourceList";
 import type { ChatStore } from "./store";
 
@@ -13,9 +13,12 @@ const TOLD = "chat.searchTold";
 export async function turnSearchOn(store: ChatStore) {
   const { id } = store.selected();
   if (!await Storage.getItem(TOLD).catch(() => null)) {
-    const { provider } = store.features().search!;
-    if (!await choose({ title: t("webSearch.title"), description: t("webSearch.first", { provider }), cancel: t("common.cancel"), answers: [{ id: "on", label: t("webSearch.turnOn") }] })) return;
+    const { provider, links } = store.features().search!;
+    // One question for both, as the same company gets them.
+    const both = Boolean(links) && store.settingsState() === "ready" && store.settings().links === undefined;
+    if (!await choose({ title: t("webSearch.title"), description: sentences(t("webSearch.first", { provider }), both && t("webSearch.links", { provider })), note: both ? t("links.later") : undefined, cancel: t("common.cancel"), answers: [{ id: "on", label: t("webSearch.turnOn") }] })) return;
     void Storage.setItem(TOLD, "1").catch(() => {});
+    if (both) store.engine.setLinks(true);
   }
   if (store.selected().id === id) store.engine.setSearch(true);
 }

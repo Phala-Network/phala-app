@@ -61,11 +61,11 @@ export function serviceTransport({ service, inVault, chats, platform }: {
       const store = turn.store && await chats.sealTurn(turn.store, turn.resume ?? false);
       const computer = turn.computer && await chats.keyOf(turn.computer);
       if (turn.computer && !computer) throw new ChatError("service", "The computer was deleted meanwhile.");
-      let { thinking } = turn;
+      let { thinking, links } = turn;
       const start = () => askRun(turn.id, {
         method: "PUT", signal,
         body: {
-          kind: turn.compaction ? "compaction" : undefined, model: turn.model, messages: contextOf(turn), title: turn.title, search: turn.search, store,
+          kind: turn.compaction ? "compaction" : undefined, model: turn.model, messages: contextOf(turn), title: turn.title, search: turn.search, links, store,
           computer: computer ? { chat_id: turn.computer, key: toBase64(computer) } : undefined,
           reasoning: thinking && reasoningOf(thinking),
           parts: turn.resume && !store ? turn.messages.at(-1)!.parts : undefined,
@@ -73,9 +73,9 @@ export function serviceTransport({ service, inVault, chats, platform }: {
       });
       const reply = await start().catch(async (error) => {
         if (refusedWith(error, "service") && await service.leaveDraining()) return start();
-        // While the service is updated, an older instance may not know the setting. The message matters more.
-        if (thinking && refusedWith(error, "invalidRequest")) {
-          thinking = undefined;
+        // While the service is updated, an older instance may not know the setting, or read links. The message matters more.
+        if ((thinking || links) && refusedWith(error, "invalidRequest")) {
+          thinking = links = undefined;
           return start();
         }
         throw error;

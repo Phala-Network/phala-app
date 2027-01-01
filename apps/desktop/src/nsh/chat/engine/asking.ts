@@ -1,6 +1,7 @@
 // Asks for replies: what a model reads, what is kept of it, and room for more.
 import { isUsable, nextToCover, shortened } from "./compaction";
 import { uuidv7 } from "./ids";
+import { offeredLinks } from "./links";
 import { askMemory, memoryText, ownWords, withAnswer } from "./memory";
 import type { Records, Upload } from "./records";
 import { beginRun } from "./reply";
@@ -17,6 +18,8 @@ export interface AskingOptions {
   contextLength?: (model: string) => number | undefined;
   /** Whether this model can search the web now. Without it none can. */
   searches?: (model: string) => boolean;
+  /** Whether it can read the pages that the user linked, and may. */
+  readsLinks?: (model: string) => boolean;
   /** The same for the user's computer. */
   usesComputer?: (model: string) => boolean;
   /** A document as the user attached it, if it is still at hand. */
@@ -100,7 +103,7 @@ export function createAsking(options: AskingOptions) {
     [state().settings.instructions, projectOf(conversation)?.instructions, state().settings.remember && !conversation.temporary && memoryText(state().settings.memories ?? [])].filter(Boolean).join("\n\n") || undefined;
 
   /** `seen` is the list that was edited, when that took a while: what changed since stays changed. */
-  const setMemory = (change: Pick<ChatSettings, "remember" | "memories">, seen?: readonly Memory[]) => {
+  const setMemory = (change: Pick<ChatSettings, "remember" | "memories" | "links">, seen?: readonly Memory[]) => {
     // It could never be stored.
     if (state().history.settingsUnreadable) return;
     if (seen && change.memories) change = { ...change, memories: mergeItems(seen, change.memories, state().settings.memories ?? []) };
@@ -150,6 +153,7 @@ export function createAsking(options: AskingOptions) {
       id: begun.run.id, model: before.model, resume, instructions: instructionsFor(conversation),
       messages, summary: compaction && textOf(compaction), wish: again?.wish,
       search: (!computer && conversation.search && options.searches?.(before.model)) || undefined,
+      links: (!computer && options.readsLinks?.(before.model) && offeredLinks(messages)) || undefined,
       thinking: options.thinking?.(before.model, conversation) || undefined,
       title: (conversation.messages.length === 2 && !conversation.renamed && !temporary) || undefined,
     } });

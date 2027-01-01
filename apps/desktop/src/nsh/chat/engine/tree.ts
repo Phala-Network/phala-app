@@ -121,8 +121,9 @@ export function textOf(message: Pick<Message, "parts">): string {
   return text;
 }
 
-/** What the searches of a reply found. */
-export const sourcesOf = (message: Message): Source[] => message.parts.flatMap((part) => part.type === "search" ? part.sources ?? [] : []);
+/** What the searches of a reply found, and the linked pages that were read. */
+export const sourcesOf = (message: Message): Source[] => message.parts.flatMap((part) =>
+  part.type === "search" ? part.sources ?? [] : part.type === "page" && part.read ? [{ n: part.read.n, url: part.read.url, title: part.read.title }] : []);
 
 /** The text for reading elsewhere: with the sources that its `[n]` mean. */
 export const textWithSources = (message: Message): string =>

@@ -15,11 +15,13 @@ import {
   type Message, type MessagePart, type Project, type ProjectFile, type UserMessage, type WholeProject,
 } from "./types";
 
-interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "usesComputer" | "originalOf" | "thinking" | "nameOf"> {
+interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "readsLinks" | "usesComputer" | "originalOf" | "thinking" | "nameOf"> {
   transport: ChatTransport;
   storage: ChatStorage;
   /** The account's id at the service, under which the settings are stored. */
   account: string;
+  /** The addresses in a text that models may have opened, now that the user sends it. */
+  linksToOpen?: (text: string) => readonly string[];
   /** Called with each new state; states are never changed in place. */
   onChange: (state: ChatState) => void;
   /** Called once a message the user sent is stored in its chat. */
@@ -58,6 +60,7 @@ export function createChatEngine(options: EngineOptions) {
   const { transport, storage } = options;
   const now = options.now ?? Date.now;
   const newId = options.newId ?? (() => crypto.randomUUID());
+  const linksOf = (text: string) => { const links = options.linksToOpen?.(text); return links?.length ? links : undefined; };
   const retryDelay = options.retryDelay ?? ((attempts: number) => Math.min(10_000, 1000 * 2 ** attempts));
   /** Fails like a lost connection when no answer comes. A connection can die without a word, as after sleep. */
   const answered = <T>(task: Promise<T>) => new Promise<T>((resolve, reject) => {
@@ -95,7 +98,7 @@ export function createChatEngine(options: EngineOptions) {
   const { followers, cancelling, follow, close, noteEnd, reconnect, cancel, stopping, stop, discard } = runs;
   const asking = createAsking({
     transport, chats, records, now, newId, answered, follow, reconnect,
-    contextLength: options.contextLength, searches: options.searches, usesComputer: options.usesComputer, originalOf: options.originalOf, thinking: options.thinking, nameOf: options.nameOf,
+    contextLength: options.contextLength, searches: options.searches, readsLinks: options.readsLinks, usesComputer: options.usesComputer, originalOf: options.originalOf, thinking: options.thinking, nameOf: options.nameOf,
   });
   const { wishes, setMemory, answer, run, free } = asking;
 
@@ -572,6 +575,9 @@ export function createChatEngine(options: EngineOptions) {
       records.saveSettings(change);
     },
 
+    /** Lets models read the pages that the user links, or no longer. */
+    setLinks: (links: boolean) => setMemory({ links }),
+
     /** Turns it on or off, or changes the list. Off, nothing is used or added, and the list stays. */
     setMemory,
 
@@ -590,7 +596,7 @@ export function createChatEngine(options: EngineOptions) {
       if (!conversation || conversation.body || !parts.length || !free(conversation.id)) return false;
       const { id } = conversation;
       const message: UserMessage = {
-        role: "user", id: draft.id ?? newId(), parentId: activePath(conversation).at(-1)?.id ?? null, createdAt: now(), parts,
+        role: "user", id: draft.id ?? newId(), parentId: activePath(conversation).at(-1)?.id ?? null, createdAt: now(), parts, links: linksOf(draft.text),
       };
       change(id, (current) => append({ ...current, title: current.title || firstLine(message) }, message));
       answer(id, message.id, model);
@@ -629,7 +635,7 @@ export function createChatEngine(options: EngineOptions) {
       if (original?.role !== "user") return false;
       const parts = draftParts({ text, attachments: attachmentsOf(original) });
       if (!parts.length || !free(id)) return false;
-      const message: UserMessage = { ...original, id: newVersion, createdAt: now(), parts };
+      const message: UserMessage = { ...original, id: newVersion, createdAt: now(), parts, links: linksOf(text) };
       change(id, (current) => append(current, message));
       answer(id, message.id, model);
       return true;

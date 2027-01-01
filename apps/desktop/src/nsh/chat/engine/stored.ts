@@ -153,6 +153,7 @@ type MemoryNote = { to: Memory | null; after?: string; at: number };
 export type SettingsNote = {
   readonly instructions?: { to: string; at: number };
   readonly remember?: { to: true | null; at: number };
+  readonly links?: { to: boolean | null; at: number };
   readonly [memory: MemoryAt]: MemoryNote;
 };
 const memoriesIn = (note: SettingsNote) => (Object.keys(note) as (keyof SettingsNote)[]).filter((field): field is MemoryAt => field.startsWith(MEMORY));
@@ -164,6 +165,7 @@ export function withChange(note: SettingsNote, change: Partial<ChatSettings>, be
   return joined(note, {}, {
     ...instructions !== undefined && { instructions: { to: instructions, at } },
     ..."remember" in change && { remember: { to: change.remember ?? null, at } },
+    ..."links" in change && { links: { to: change.links ?? null, at } },
     ...memories && Object.fromEntries([
       ...before.filter((one) => !has(memories, one)).map(({ id }) => [MEMORY + id, { to: null, at }]),
       ...memories.flatMap((one, place) => has(before, one) ? [] : [[MEMORY + one.id, { to: one, after: memories[place - 1]?.id, at }]]),
@@ -183,7 +185,7 @@ const FORGOTTEN = 365 * 24 * 60 * 60_000;
  * keeps it as it is.
  */
 export function withSettings(theirs: ChatSettings, note: SettingsNote): ChatSettings {
-  const { instructions, remember } = note;
+  const { instructions, remember, links } = note;
   const noted = memoriesIn(note);
   // From now on, as the clock may have been wrong when it was deleted.
   const gone = noted.flatMap((field) => note[field]!.to ? [] : [[field.slice(MEMORY.length), Date.now()] as const]);
@@ -196,7 +198,7 @@ export function withSettings(theirs: ChatSettings, note: SettingsNote): ChatSett
     memories.splice(after === undefined ? 0 : before < 0 ? memories.length : before + 1, 0, to);
   }
   return {
-    ...theirs, ...instructions && { instructions: instructions.to }, ...remember && { remember: remember.to ?? undefined },
+    ...theirs, ...instructions && { instructions: instructions.to }, ...remember && { remember: remember.to ?? undefined }, ...links && { links: links.to ?? undefined },
     ...(theirs.memories || noted.length) && { memories: memories.filter(({ id }) => !(id in forgotten)) },
     ...(theirs.forgotten || gone.length) && { forgotten },
   };

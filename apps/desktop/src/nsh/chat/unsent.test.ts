@@ -50,10 +50,10 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
     stop: () => reply("stopped", "over"),
     reconnect: () => { woken.push(waits()); },
   };
-  const start = async (opened?: Promise<ChatStorage>, storage = memoryStorage(), lifetime = new AbortController()) => {
+  const start = async (opened?: Promise<ChatStorage>, storage = memoryStorage(), lifetime = new AbortController(), onUnkept?: () => void) => {
     const unsent = createUnsent({
       engine, state, open: online, modelFor: () => "m", takes: () => true, onLeft: () => {}, onHeld: () => {}, storage, loaded: Promise.resolve(), signal: lifetime.signal,
-      device: opened ?? Promise.resolve(sealedStorage(plainStorage(values), secret)),
+      device: opened ?? Promise.resolve(sealedStorage(plainStorage(values), secret)), onUnkept,
     });
     waits = () => unsent.waiting("chat");
     await settle();
@@ -344,7 +344,7 @@ test("another wording of a message that never arrived can be taken back by itsel
   expect([again.draft().text, again.pending().map(({ text }) => text)]).toEqual(["", ["two"]]);
   const [message] = again.pending();
   if (!message) throw new Error("Missing edit");
-  again.takeBack(message.id);
+  await again.takeBack(message.id);
   expect([again.draft().text, again.returned(), again.pending()]).toEqual(["two", {}, []]);
 });
 
@@ -502,4 +502,151 @@ test("deleting an original in an older window also removes an edit saved since i
   const { read } = await saved({ text: "keep", sending: [{ ...earlier, edits: "original" }] }, "chat", disk);
   await old.erase(["original"]);
   expect(await read()).toEqual({ text: "keep", attachments: [], sending: [], queue: [] });
+});
+
+test("an explicit Stop and Send releases a held draft just once", async () => {
+  const { opened } = await saved({ sending: [], queue: [{ id: "h", model: "m", text: "held", attachments: [], held: true }] }, "chat");
+  const app = await device();
+  const page = await app.start(opened);
+  page.write("one");
+  page.sendDraft("m");
+  page.sendQueued("h");
+  await settle();
+  expect(app.sent).toEqual(["one (m)", "held (m)"]);
+  page.queueUp("three");
+  app.reply("stopped", "over");
+  await settle();
+  expect(page.waiting()).toEqual(["three"]);
+});
+
+test("another window waits for the sender even before the request leaves", async () => {
+  const locks = new Map<string, Promise<void>>();
+  const disk: ChatStorage = {
+    ...memoryStorage(),
+    alone: (key, work) => {
+      const done = (locks.get(key) ?? Promise.resolve()).then(work);
+      locks.set(key, done);
+      return done;
+    },
+  };
+  const service = memoryStorage();
+  const first = await (await device()).start(Promise.resolve(disk), service);
+  first.write("question");
+  first.sendDraft("m");
+  await first.flush();
+  const second = await (await device()).start(Promise.resolve(disk), service);
+  const [message] = second.pending();
+  if (!message) throw new Error("Missing question");
+  expect(message.missing).toBe(undefined);
+  await second.takeBack(message.id);
+  expect(second.draft().text).toBe("");
+  await service.write(receipt(message.id));
+  first.noteStored(message.id);
+  await settle();
+  expect(second.pending()).toEqual([]);
+});
+
+test("a late receipt clears Not sent on reconnect or before Add to draft", async () => {
+  for (const reconnect of [false, true]) {
+    const { opened } = await saved();
+    const app = await device();
+    let delivered = false;
+    const page = await app.start(opened, { ...memoryStorage(), record: async () => delivered ? receipt(earlier.id) : undefined });
+    expect(page.pending()[0]?.missing).toBe(true);
+    page.write("next");
+    delivered = true;
+    if (reconnect) {
+      app.online.set(false);
+      app.online.set(true);
+      await settle();
+    } else await page.takeBack(earlier.id);
+    expect([page.draft().text, page.pending()]).toEqual(["next", []]);
+  }
+});
+
+test("new words survive beside unreadable data and deleting elsewhere still works", async () => {
+  for (const data of ["damaged", '{"version":2,"value":{}}']) {
+    const disk = memoryStorage();
+    await disk.write({ chat: "new", id: "new", revision: 1, data });
+    const page = await (await device()).start(Promise.resolve(disk));
+    page.writeDraft((draft) => ({ ...draft, text: "typed", attachments: [picture] }));
+    await page.flush();
+    const again = await (await device()).start(Promise.resolve(disk));
+    expect([(await disk.record("new", "new"))?.data, again.draft().text, again.draft().attachments]).toEqual([data, "typed", [picture]]);
+    await again.erase(["elsewhere"]);
+  }
+});
+
+test("a broken seal leaves the original bytes intact and the next draft readable", async () => {
+  const app = await device();
+  const raw = "1 AAAAAAAA";
+  await app.values.setItem("new/new", raw);
+  const page = await app.start();
+  page.write("typed");
+  await page.flush();
+  const again = await (await device(app)).start();
+  expect([await app.values.getItem("new/new"), again.draft().text]).toEqual([raw, "typed"]);
+});
+
+test("if recovery storage fails the user is told when the first save fails", async () => {
+  const { disk } = await saved();
+  await disk.write({ chat: "new", id: "new", revision: 2, data: "damaged" });
+  let warned = false;
+  const full = { ...disk, write: async () => { throw new Error("Full"); } };
+  const page = await (await device()).start(Promise.resolve(full), memoryStorage(), new AbortController(), () => { warned = true; });
+  page.write("typed");
+  await page.flush();
+  expect([warned, page.lasting(), page.draft().text, (await disk.record("new", "new"))?.data]).toEqual([true, false, "typed", "damaged"]);
+});
+
+test("editing a queue entry another window removed preserves the new words as a held draft", async () => {
+  const { opened } = await saved({ sending: [], queue: [{ id: "q", text: "old", attachments: [], model: "m" }] });
+  const left = await (await device()).start(opened);
+  const right = await (await device()).start(opened);
+  left.removeQueued("q");
+  await left.flush();
+  right.changeQueued("q", "better");
+  await right.flush();
+  const [held] = right.queue();
+  if (!held || !held.held || held.id === "q") throw new Error("Missing recovered queue entry");
+  right.changeQueued(held.id, "best");
+  await right.flush();
+  const again = await (await device()).start(opened);
+  expect(again.queue().map(({ id, text, held }) => [id, text, held])).toEqual([[held.id, "best", true]]);
+});
+
+test("a missing picture does not turn the same draft into a competing one", async () => {
+  const { opened } = await saved({ sending: [], text: "with", attachments: [{ ...picture, dataUrl: "" }] });
+  const page = await (await device()).start(opened);
+  page.write("with more");
+  await page.flush();
+  const again = await (await device()).start(opened);
+  expect([again.draft().text, again.waiting()]).toEqual(["with more", []]);
+});
+
+test("a first question from a deleted chat stays off the new chat page", async () => {
+  const { opened } = await saved({ sending: [{ ...earlier, chat: "deleted" }] });
+  const page = await (await device()).start(opened, {
+    ...memoryStorage(), removed: async () => ({ chats: [{ chat: "deleted", at: 1 }], messages: [], evicted: false }),
+  });
+  expect(page.pending()).toEqual([]);
+});
+
+test("an edit follows a held draft that its writer moved to the queue", async () => {
+  const opened = Promise.resolve(memoryStorage());
+  const writer = await (await device()).start(opened);
+  const other = await (await device()).start(opened);
+  writer.write("first");
+  await writer.flush();
+  other.write("second");
+  await other.flush();
+  const editor = await (await device()).start(opened);
+  const [held] = editor.queue();
+  if (!held) throw new Error("Missing competing draft");
+  writer.enqueueDraft("m");
+  await writer.flush();
+  editor.changeQueued(held.id, "changed");
+  await editor.flush();
+  const again = await (await device()).start(opened);
+  expect([again.draft().text, again.waiting()]).toEqual(["second", ["changed"]]);
 });

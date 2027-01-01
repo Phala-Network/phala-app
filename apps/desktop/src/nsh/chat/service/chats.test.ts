@@ -1921,3 +1921,20 @@ test("a chat that was deleted and brought back elsewhere shows all of itself, al
   expect([textsOf(chat(10)), chat(10)!.behind]).toEqual([texts, undefined]);
   engine.dispose();
 });
+
+test("a question that arrives from another window reports its receipt", async () => {
+  const { tab } = await devices([]);
+  const elsewhere = tab();
+  for (const record of recordsOf(saying(10, "One"))) await elsewhere.write(record);
+  const received: string[] = [];
+  const engine = createChatEngine({
+    transport: idleService(), storage: tab(sharedCopy(memoryValues(), async () => {})), account: VAULT, device: memoryValues(),
+    retryDelay: () => 5, onChange: () => {}, onStored: (message) => { received.push(message); },
+  });
+  await Promise.all([engine.load(), engine.verify()]);
+  await pause();
+  engine.select(id(10));
+  await pause();
+  engine.dispose();
+  expect(received).toEqual([id(11)]);
+});

@@ -24,6 +24,8 @@ export interface Queued extends Draft {
 
 /** What one place holds: a chat, or the page of a new one. */
 export interface Kept {
+  /** A draft put aside by another window keeps this id when its writer queues it. */
+  draftId?: string;
   text: string;
   attachments: readonly Attachment[];
   research?: true;
@@ -36,6 +38,8 @@ interface DraftsOptions {
   storage: ChatStorage;
   /** The pause between two writes of one place, in milliseconds. */
   pause?: number;
+  onFailure?: () => void;
+  onRecovered?: (place: string, previous: string, id: string) => void;
 }
 
 const isEmpty = ({ text, attachments, sending, queue }: Kept) => !text.trim() && !attachments.length && !sending.length && !queue.length;
@@ -50,6 +54,17 @@ export const joinDrafts = (first: OwnDraft, second: OwnDraft) => ({
 });
 
 const empty: Kept = { text: "", attachments: [], sending: [], queue: [] };
+// A damaged record or one from a newer app keeps its own key and pictures.
+const RECOVERY = "recovery-";
+const placeOf = (key: string) => key.startsWith(RECOVERY) ? key.slice(RECOVERY.length) : key;
+function readDraft(data: string) {
+  const draft = decode<Kept>(data);
+  if (typeof draft.text !== "string" || !Array.isArray(draft.queue) || !Array.isArray(draft.sending)
+    || !Array.isArray(draft.attachments) || [...draft.sending, ...draft.queue].some((item) => !Array.isArray(item.attachments))) {
+    throw new Error("Unreadable draft");
+  }
+  return draft;
+}
 const images = (draft: Kept) => attachmentsIn(draft).filter((part) => part.type === "image");
 
 /** Only apply additions, removals, edits and moves made here. Never reinsert a message another tab removed. */
@@ -84,23 +99,27 @@ function merge(base: Kept, next: Kept, current: Kept): Kept {
   if (!same(base, current) && !same(next, current) && (text.trim() || attachments.length)) {
     // Clearing the field after sending our draft must leave the other window's draft in place.
     if (!next.text.trim() && !next.attachments.length) return { ...current, sending, queue };
-    return { ...next, sending, queue: [...queue, { id: crypto.randomUUID(), text, attachments, research, model: "", held: true }] };
+    return { ...next, sending, queue: [...queue, { id: current.draftId ?? crypto.randomUUID(), text, attachments, research, model: "", held: true }] };
   }
   return { ...next, sending, queue };
 }
 
-export function createDrafts({ storage, pause = 300 }: DraftsOptions) {
+export function createDrafts({ storage, pause = 300, onFailure, onRecovered }: DraftsOptions) {
   /** What this window has seen, to tell what it changed. */
   const seen = new Map<string, Kept>();
   const waiting = new Map<string, Kept>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const missing = new Set<string>();
   let writes = Promise.resolve();
 
-  const change = async (place: string, update: (current: Kept) => Kept) => {
+  const open = async (place: string) => {
+    const head = await storage.record(place, place);
+    return { place, head, current: head ? readDraft(head.data) : empty };
+  };
+  const change = async (key: string, update: (current: Kept) => Kept) => {
     const save = async () => {
       for (;;) {
-        const head = await storage.record(place, place);
-        const current = head ? decode<Kept>(head.data) : empty;
+        const { place, head, current } = await open(key).catch(() => open(RECOVERY + key));
         const kept = update(current);
         if (kept === current) return;
         const used = images(kept);
@@ -125,19 +144,35 @@ export function createDrafts({ storage, pause = 300 }: DraftsOptions) {
         return;
       }
     };
-    if (storage.alone) await storage.alone(place, save);
+    if (storage.alone) await storage.alone(key, save);
     else await save();
   };
   const write = async (place: string, next: Kept) => {
     const base = seen.get(place) ?? empty;
-    await change(place, (current) => merge(base, next, current));
-    seen.set(place, next);
+    // The other window may already have sent the old wording under its id.
+    const recovered = new Map<string, string>();
+    let local = next;
+    await change(place, (current) => {
+      recovered.clear();
+      const queue = next.queue.map((item) => {
+        const before = base.queue.find(({ id }) => id === item.id);
+        if (!before || before.text === item.text || current.queue.some(({ id }) => id === item.id)) return item;
+        const id = crypto.randomUUID();
+        recovered.set(item.id, id);
+        return { ...item, id, held: true as const };
+      });
+      local = { ...next, queue };
+      const attachments = current.attachments.filter((part) => !missing.has(part.id));
+      return merge(base, local, { ...current, attachments });
+    });
+    seen.set(place, local);
+    recovered.forEach((id, previous) => onRecovered?.(place, previous, id));
   };
 
   const inTurn = (task: () => Promise<void>) => {
     const written = writes.then(task);
     // Without room or a working storage, a draft lasts as long as the app is open.
-    writes = written.catch(() => {});
+    writes = written.catch(() => onFailure?.());
     return written;
   };
   const replace = (place: string, kept: Kept) => {
@@ -153,7 +188,10 @@ export function createDrafts({ storage, pause = 300 }: DraftsOptions) {
   const fill = async (place: string, attachments: readonly Attachment[]) => (await Promise.all(attachments.map(async (part) => {
     if (part.type !== "image") return [part];
     const dataUrl = await storage.readBlob(place, part.id).catch(() => undefined);
-    if (!dataUrl) return [];
+    if (!dataUrl) {
+      missing.add(part.id);
+      return [];
+    }
     return [{ ...part, dataUrl }];
   }))).flat();
 
@@ -161,9 +199,9 @@ export function createDrafts({ storage, pause = 300 }: DraftsOptions) {
     const found = new Map<string, Kept>();
     for (const { chat: place, data } of await storage.heads()) {
       try {
-        const kept = decode<Kept>(data);
+        const kept = readDraft(data);
         const all = <T extends Draft>(messages: readonly T[]) => Promise.all(messages.map(async (message) => ({ ...message, attachments: await fill(place, message.attachments) })));
-        found.set(place, { ...kept, attachments: await fill(place, kept.attachments), sending: await all(kept.sending), queue: await all(kept.queue) });
+        found.set(placeOf(place), { ...kept, attachments: await fill(place, kept.attachments), sending: await all(kept.sending), queue: await all(kept.queue) });
       } catch {
         // Written by another version: left as it is.
       }
@@ -194,7 +232,12 @@ export function createDrafts({ storage, pause = 300 }: DraftsOptions) {
     async remove(isGone: (message: Sending) => boolean, emptied: readonly string[]) {
       await this.flush();
       return inTurn(async () => {
-        for (const { chat } of await storage.heads()) await change(chat, (current) => {
+        const places = new Set<string>();
+        for (const { chat, data } of await storage.heads()) {
+          try { readDraft(data); } catch { continue; }
+          places.add(placeOf(chat));
+        }
+        for (const chat of places) await change(chat, (current) => {
           if (emptied.includes(chat)) return empty;
           if (!current.sending.some(isGone)) return current;
           return { ...current, sending: current.sending.filter((item) => !isGone(item)) };

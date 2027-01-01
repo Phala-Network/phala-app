@@ -284,9 +284,13 @@ export function createChatStore(options: ChatStoreOptions) {
     takes: (id, attachments) => { const chat = conversationOf(id); return !chat || Boolean(chat.body) || !unreadableIn(chat, attachments); },
     onLeft: () => notify(t("queue.left"), "neutral"),
     onHeld: () => notify(t("composer.unsent"), "neutral"),
+    onUnkept: () => notify(t("drafts.unkept"), "danger"),
     device: options.host?.openDevice?.(options.account) ?? Promise.resolve(undefined),
     tabs: options.host?.tabs,
     onForget: (chats) => dictations.forget(chats),
+  });
+  effect(() => {
+    if (lifecycle() === "background") void unsent.flush();
   });
 
   /** Whether the user wrote something or asked for a new chat since the app opened. That stays in view, and not the chat from before. */

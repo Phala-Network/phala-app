@@ -249,10 +249,14 @@ async function noted() {
   return { ...app, ...device };
 }
 
-test("when the app closes after a message was noted and before it is sent, the text is back in the field and nothing goes", async () => {
+test("closing between the note and the request keeps the message separate until the user takes it back", async () => {
   const { base, chats, turns } = await noted();
   const { store, waiting, turns: later, pass } = await setup({ kept: base, chats });
   await pass();
+  const [message] = store.unsent.pending();
+  if (!message) throw new Error("Missing send");
+  expect([store.unsent.draft().text, message.text, message.missing]).toEqual(["", "On its way", true]);
+  await store.unsent.takeBack(message.id);
   expect([store.unsent.draft().text, store.unsent.draft().attachments.length, waiting(), later.length, turns.length]).toEqual(["On its way", 1, [], 0, 0]);
 });
 

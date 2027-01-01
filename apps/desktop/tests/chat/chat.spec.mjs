@@ -2625,3 +2625,29 @@ test("an unanswered send stays separate from a new draft until delivery is check
   await expect(composer(page)).toHaveValue("Earlier question\n\nNew draft");
   await expect(page.getByText("Not sent", { exact: true })).toHaveCount(0);
 });
+
+test("another tab waits for a delayed request instead of offering to send it twice", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, "First");
+  await answered(page, "First");
+  await replyEnded(page);
+  const held = [];
+  const release = await standIn(page, "**/ohttp-gateway", (route) => { held.push(route); });
+  await send(page, "Delayed question");
+  await expect.poll(() => held.length).toBeGreaterThan(0);
+  // Wait out the device's draft save interval before opening the second tab.
+  await page.waitForTimeout(1000);
+  const other = await page.context().newPage();
+  await other.goto("/");
+  await chatRow(other, "(A title from the model|First)").click({ force: true });
+  await expect(other.getByText("You said: First")).toBeVisible();
+  await expect(encrypted(other)).toBeVisible();
+  await expect(other.getByText("Checking delivery…")).toBeVisible();
+  await expect(other.getByRole("button", { name: "Add to draft" })).toHaveCount(0);
+  release();
+  await Promise.all(held.map((route) => route.continue()));
+  await expect(other.getByText("You said: Delayed question")).toBeVisible();
+  await expect(other.getByText("Checking delivery…")).toHaveCount(0);
+  await expect(other.getByRole("button", { name: "Add to draft" })).toHaveCount(0);
+  await expect(composer(other)).toHaveValue("");
+});

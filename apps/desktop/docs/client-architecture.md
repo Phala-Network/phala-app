@@ -185,8 +185,12 @@ What the service does, stores and sees, and which claims hold, is in its
   earlier send waits separately for confirmation. A missing answer is checked again
   on reconnect. An undelivered message stays beside the draft until the user adds it,
   and an edit appears at the original. A competing draft from another tab waits in
-  the queue for the user. Each write changes the latest revision under a browser lock
-  and removes unused pictures only after committing the record.
+  the queue for the user, as does an edit whose queue entry another tab sent or
+  removed. A separate browser lock on each outgoing message makes another tab wait
+  until the sender finishes or closes. Adding it back to a draft checks delivery
+  again. Each write changes the latest revision under a browser lock and removes
+  unused pictures only after committing the record. An unreadable place keeps its
+  original data. New words and pictures use a separate recovery key on the device.
   What was not sent for a chat stays on the device, sealed, as long as the chat can be
   brought back, and waits for the user then. It goes once the service has the chat no more.
 - **What to ask next** (`next-questions.ts`). Under a reply that ended in front of the

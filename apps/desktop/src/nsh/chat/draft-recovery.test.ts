@@ -1,4 +1,4 @@
-// Each step closes one of two windows. The other can still receive an answer about an older revision.
+// Two windows take turns closing. A third stays open with an increasingly stale draft and queue.
 import { mount } from "nsh";
 import { expect, test } from "nsh/test";
 import type { Kept } from "./engine/drafts";
@@ -14,7 +14,7 @@ const state = (): ChatState => ({
 });
 
 type Answer = "yes" | "no" | "offline" | "wrong";
-async function open(disk: ChatStorage, requested: Map<string, string>) {
+async function open(disk: ChatStorage, requested: Map<string, string>, typed = "") {
   // The computer can take a few seconds to become ready after Send. Closing cancels that wait.
   const waiting: { id: string; text: string }[] = [];
   const send = ({ id, text }: { id?: string; text: string }) => {
@@ -42,11 +42,12 @@ async function open(disk: ChatStorage, requested: Map<string, string>) {
     page = createUnsent({
       device: Promise.resolve(disk), storage: { ...memoryStorage(), record }, loaded: Promise.resolve(), signal: lifetime.signal,
       engine: { state, send, edit: (_original, change) => send(change), stop: () => {}, reconnect: () => {} },
-      state, open: () => false, modelFor: () => "m", takes: () => true, onLeft: () => {}, onHeld: () => {},
+      state, open: () => true, modelFor: () => "m", takes: () => true, onLeft: () => {}, onHeld: () => {},
     });
     return null;
   });
   if (!page) throw new Error("The window did not open.");
+  if (typed) page.writeDraft((draft) => ({ ...draft, text: typed }));
   await page.flush();
   const close = () => {
     waiting.length = 0;
@@ -74,15 +75,39 @@ async function run(seed: number, mistake?: (value: Kept) => Kept) {
     return Math.floor(random / 2 ** 32 * limit);
   };
   const disk = memoryStorage();
-  const device = mistake ? { ...disk, write: (record: ChatRecord) => disk.write({ ...record, data: encode(mistake(decode<Kept>(record.data))) }) } : disk;
+  const damaged = below(3) === 0;
+  if (damaged) await disk.write({ chat: "chat", id: "chat", revision: 1, data: "unreadable" });
+  let prunedEarly = false;
+  const device: ChatStorage = {
+    ...disk,
+    write: (record) => disk.write(mistake ? { ...record, data: encode(mistake(decode<Kept>(record.data))) } : record),
+    removeBlob: async (chat, id) => {
+      const record = await disk.record(chat, chat);
+      if (record) {
+        const kept = decode<Kept>(record.data);
+        if ([kept, ...kept.queue, ...kept.sending].some((item) => item.attachments.some((part) => part.id === id))) prunedEarly = true;
+      }
+      await disk.removeBlob(chat, id);
+    },
+  };
   // One entry for each thing the person wrote, independent of device ids, revisions and timers.
   const expected = new Map<string, string>();
   const pictures = new Map<string, string>();
   const requested = new Map<string, string>();
   const service = new Set<string>();
-  let front = await open(device, requested);
   let other = await open(device, requested);
-  for (let step = 0; step < 15; step++) {
+  const image = { type: "image" as const, id: "start", name: "start", dataUrl: "picture-start" };
+  other.page.writeDraft((draft) => ({ ...draft, text: "start", attachments: [image] }));
+  other.page.enqueueDraft("m");
+  other.page.writeDraft((draft) => ({ ...draft, text: "before" }));
+  await other.page.flush();
+  const third = await open(device, requested);
+  let front = await open(device, requested, "during");
+  if (front.page.draft().text !== "before\n\nduring") return { seed, opening: front.page.draft().text };
+  expected.set("before\n\nduring", "draft");
+  expected.set("start", "queue");
+  pictures.set("start", image.dataUrl);
+  for (let step = 0; step < 20; step++) {
     const text = String(step + 1);
     const { page } = front;
     const write = () => {
@@ -94,8 +119,34 @@ async function run(seed: number, mistake?: (value: Kept) => Kept) {
       expected.set(text, "draft");
     };
     const queued = page.queue()[below(page.queue().length)];
-    const action = below(9);
-    if (action === 0 && queued) {
+    const action = below(12);
+    if (step === 0 || (action === 9 && queued)) {
+      const [first] = page.queue();
+      if (!first) return { seed, step, error: "lost queue" };
+      // A previously saved queue must be marked as sending before it leaves.
+      page.sendQueued();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (!front.waiting.some((item) => item.id === first.id)) return { seed, step, error: "queue stalled" };
+      const saved = (await disk.heads()).find(({ data }) => data !== "unreadable");
+      if (!saved || !decode<Kept>(saved.data).sending.some((item) => item.id === first.id)) return { seed, step, error: "sent before save" };
+      expected.set(first.text, "pending");
+    } else if (step === 1) {
+      const [old] = third.page.queue();
+      if (!old) return { seed, step, error: "no original queue" };
+      third.page.changeQueued(old.id, text);
+      expected.set(text, "queue");
+      pictures.set(text, image.dataUrl);
+    } else if (step === 2 || action === 10) {
+      const mine = third.page.draft().text;
+      // The third window can still have the unmerged value from before opening.
+      if (expected.get(mine) === "draft" || expected.get(mine) === "queue") expected.delete(mine);
+      const theirs = page.draft().text;
+      if (theirs && theirs !== mine) expected.set(theirs, "queue");
+      third.page.writeDraft((draft) => ({ ...draft, text }));
+      expected.set(text, "draft");
+    } else if (action === 11 && queued) {
+      page.moveQueued(queued.id, below(2) ? 1 : -1);
+    } else if (action === 0 && queued) {
       page.removeQueued(queued.id);
       expected.delete(queued.text);
     } else if (action === 1 && queued) {
@@ -126,6 +177,7 @@ async function run(seed: number, mistake?: (value: Kept) => Kept) {
     }
     if (below(2)) front.ready();
     await page.flush();
+    await third.page.flush();
     if (below(2)) other.ready();
     // Some answers never come. Others arrive after another write, or concern the wrong id.
     const waiting = other.page.pending().filter(({ id }) => other.answers.has(id));
@@ -147,6 +199,8 @@ async function run(seed: number, mistake?: (value: Kept) => Kept) {
     other.close();
     other = front;
     front = await open(device, requested);
+    if (prunedEarly) return { seed, step, error: "picture removed before commit" };
+    if (damaged && (await disk.record("chat", "chat"))?.data !== "unreadable") return { seed, step, error: "overwritten" };
     const actual: string[] = [];
     const add = (where: string, item: { text: string; attachments: readonly Attachment[] }) => {
       const image = item.attachments[0];
@@ -163,15 +217,17 @@ async function run(seed: number, mistake?: (value: Kept) => Kept) {
     if (actual.sort().join() !== wanted.sort().join()) {
       front.close();
       other.close();
+      third.close();
       return { seed, step, actual, wanted };
     }
   }
   front.close();
   other.close();
+  third.close();
 }
 
-test("two windows, closing at each step: every text is in exactly one place", async () => {
-  for (let seed = 1; seed <= 1000; seed++) {
+test("three windows, closing at each step: every text is in exactly one place", async () => {
+  for (let seed = 1001; seed <= 2000; seed++) {
     const failure = await run(seed);
     if (failure) expect(failure).toBe(undefined);
   }

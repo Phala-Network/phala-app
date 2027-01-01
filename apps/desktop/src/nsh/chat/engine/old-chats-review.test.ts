@@ -235,17 +235,37 @@ test("what is too large is known before anything is written, and the title is no
   first.engine.dispose();
 });
 
-test("folder and message depth, repeated picture references and oversized filenames are bounded before writes", async () => {
-  const chain = Array.from({ length: 520 }, (_, n) => said("m" + n, n ? "m" + (n - 1) : null, "user", "text"));
-  const folders = chain.map(([id, m]) => ({ id, name: id, parent_id: m.parentId }));
-  await expect(readPackage({ chats: [chat(...chain)] })).rejects.toThrow("tooLarge");
-  await expect(readPackage({ chats: [], more: { "folders.json": folders } })).rejects.toThrow("tooLarge");
+const good = plainChat("b", "Good", { history: history(where) });
+
+test("a 514-message conversation cannot keep a good chat out", async () => {
+  const chain = Array.from({ length: 514 }, (_, n) => said("m" + n, n ? "m" + (n - 1) : null, n % 2 ? "assistant" : "user", "t" + n));
+  const old = await readPackage({ chats: [chat(...chain), good] });
+  expect(old.chats.map((one) => one.title)).toEqual(["Good"]);
+  expect(old.unread).toEqual([{ title: "Trip", id: "a", why: "tooLarge" }]);
+});
+
+test("folder ancestry and oversized project names affect only those projects", async () => {
+  const folders = Array.from({ length: 513 }, (_, n) => ({ id: String(n), name: "Folder " + n, parent_id: n ? String(n - 1) : null }));
+  const huge = { id: "f", name: "Sea", data: { files: [{ name: "x".repeat(1050000), content: "text" }] } };
+  const old = await readPackage({ chats: [good], more: { "folders.json": [huge, ...folders] } });
+  expect(old.chats.map((one) => one.title)).toEqual(["Good"]);
+  expect(old.projects).toHaveLength(512);
+  expect(old.lost.map((one) => one.title)).toEqual(["Sea", "Folder 512"]);
+});
+
+test("repeated picture references stay bounded, the next chat still fits", async () => {
   const repeated = chat(where, answer("See", { files: Array.from({ length: 100 }, () => at("A")) }));
-  await expect(readPackage({ chats: [repeated], bytes: { A } }, { budget: 12000 })).rejects.toThrow("tooLarge");
-  const storage = memoryStorage();
-  const first = await device(storage);
-  await expect(first.move({ chats: [chat(where)], more: { "folders.json": [{ id: "f", data: { files: [{ name: "x".repeat(1050000), content: "text" }] } }] } })).rejects.toThrow("tooLarge");
-  expect(await storage.heads()).toEqual([]);
+  const old = await readPackage({ chats: [repeated, good], bytes: { A } }, { budget: 12000 });
+  expect(old.chats.map((one) => one.title)).toEqual(["Good"]);
+  expect(old.unread).toEqual([{ id: "a", title: "Trip", why: "tooLarge" }]);
+});
+
+test("fifteen references to a 200 KB PDF only charge its bytes once", async () => {
+  const files = [{ id: "p", filename: "big.pdf", meta: { content_type: "application/pdf" }, text: "t" }];
+  const many = Array.from({ length: 30 }, (_, n) => said("m" + n, n ? "m" + (n - 1) : null, n % 2 ? "assistant" : "user", "t" + n,
+    n % 2 ? {} : { files: [{ type: "file", id: "p" }] }));
+  const old = await readPackage({ chats: [chat(...many), good], files, bytes: { p: new Uint8Array(200000) } }, { budget: 1e6 });
+  expect(old.chats.map((one) => one.title)).toEqual(["Trip", "Good"]);
 });
 
 test("answers stay in the order they had, also when the device lists them otherwise, and the version that was open last shows", async () => {
@@ -338,4 +358,41 @@ test("mixed account rows refuse the file, a damaged folder list only leaves the 
   await expect(readPackage({ chats: [trip, other] })).rejects.toThrow("damaged");
   const read = await readPackage({ chats: [trip], more: { "folders.json": [{ name: "Broken" }] } });
   expect([read.damaged, read.chats.length, read.lost]).toEqual([["folders.json"], 1, [{ title: "Trip", losses: { unfiled: 1 } }]]);
+});
+
+for (const [name, extra] of [["empty sealed reply", { content: "" }], ["one-sided error", { error: { content: "late" } }]] as const) {
+  test(name + " does not duplicate the reply and follow-up", async () => {
+    const branch = (fields = {}) => history(where, answer("Paris", fields), follow("Thanks"));
+    const both = openedChat("a", "Trip", branch(extra), { history: branch() });
+    const old = await readPackage({ chats: [both] });
+    const trip = await old.read("a");
+    expect([linesOf(trip), shownIn(trip)]).toEqual([["Where? > Paris > Thanks"], ["Where?", "Paris", "Thanks"]]);
+    if ("error" in extra) expect(trip.messages[1]).toMatchObject({ status: "error", error: { message: "late" } });
+  });
+}
+
+test("a flat list missing the middle answer defers to the explicit history parent", async () => {
+  const both = plainChat("a", "Trip", { history: history(where, answer("Paris"), follow("Thanks")), messages: [where[1], { ...follow("Thanks")[1], parentId: undefined }] });
+  expect(linesOf(await (await readPackage({ chats: [both] })).read("a"))).toEqual(["Where? > Paris > Thanks"]);
+});
+
+test("an ambiguous parent is reported without guessing which answer the question follows", async () => {
+  const both = openedChat("a", "Trip", history(where, answer("Paris")), { history: history(where, answer("Lisbon")), messages: [follow("Which part of Lisbon?")[1]] });
+  const old = await readPackage({ chats: [both] });
+  expect(old.lost.map((one) => one.title)).toEqual(["Trip"]);
+  expect(linesOf(await old.read("a"))).toContain("Which part of Lisbon?");
+});
+
+test("a missing parent keeps the detached branch and names the affected chat", async () => {
+  const broken = chat(where, answer("Paris"), said("m3", "gone", "user", "And then?"), said("m4", "m3", "assistant", "Lyon"));
+  const old = await readPackage({ chats: [broken] });
+  expect(linesOf(await old.read("a"))).toContain("And then? > Lyon");
+  expect(old.lost.map((one) => one.title)).toEqual(["Trip"]);
+});
+
+test("an empty reply with an embed, code result and source retains its place and losses", async () => {
+  const reply = answer("", { embeds: ["<p>map</p>"], code_executions: [{ result: 1 }], sources: [{ source: { name: "x", url: "https://x.y" }, document: ["d"] }] });
+  const old = await readPackage({ chats: [chat(where, reply, follow("Thanks"))] });
+  expect(shownIn(await old.read("a"))).toEqual(["Where?", "", "Thanks"]);
+  expect(old.lost).toEqual([{ title: "Trip", losses: { results: 1, passages: 1 } }]);
 });

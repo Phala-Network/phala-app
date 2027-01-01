@@ -194,3 +194,40 @@ test("the reference detects twelve independent mistakes in a reopened chat", asy
   for (const wrong of mistakes) expect(() => compare([view(wrong)], [file.expected])).toThrow();
   reopened.engine.dispose();
 });
+
+for (const action of ["remove", "bin"]) {
+  test("offline " + action + " of an imported chat survives closing and reconnecting", async () => {
+    const model = modelService();
+    const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
+    const copy = memoryValues();
+    let offline = false;
+    const service = wired(async (method, path, body) => {
+      if (offline) throw new Unanswered();
+      return model.act(method, path, body);
+    });
+    const open = () => {
+      const storage = vaultChats({ service, key, cipher, copy });
+      return device({ ...storage, changes: undefined }).then((on) => ({ ...on, storage }));
+    };
+    const first = await open();
+    const file = sample(0, 42);
+    await first.move(file.data);
+    const chat = await first.open();
+    const shown = await first.engine.asked([chat.id]);
+    offline = true;
+    if (action === "bin") await first.engine.bin(chat.id);
+    else first.engine.remove(chat.id, shown);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    first.engine.dispose();
+    const mid = await open();
+    const during = mid.chats().filter((c) => !c.binnedUntil);
+    mid.engine.dispose();
+    offline = false;
+    const last = await open();
+    await last.storage.delivered?.();
+    await last.engine.refreshList();
+    expect([during.length, last.chats().filter((c) => !c.binnedUntil).length]).toEqual([0, 0]);
+    expect((await last.move(file.data)).leftOut[0]?.why).toBe(action === "bin" ? "binned" : "deleted");
+    last.engine.dispose();
+  });
+}

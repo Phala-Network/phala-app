@@ -47,3 +47,7 @@ The settings tests cover append once, fresh memory IDs, intervening changes, fai
 ## Verification
 
 Focused reader, engine, service, UI, localization and ordinary backup tests use synthetic data. The service model compares each step and a reopened device against explicit expected paths. The browser flow uses the trial demo at 390, 768 and 1440 pixels in light and dark themes. The rollout switch stays off.
+
+## Repair pass on 701d986b
+
+Reproduce whole-file limits, stuck unpublished chats, lost offline deletion, deleted folders returning, and mismatched paths with the reviewer’s synthetic examples. Cover both attempts failing, long conversations, offline closure and default refusal in 1,000 fresh model sequences. Integrate the deletion fixes and upstream changes locally, keeping the import switch off.

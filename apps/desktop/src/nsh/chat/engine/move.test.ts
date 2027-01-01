@@ -1,4 +1,5 @@
 import { expect, test } from "nsh/test";
+import { fromBase64 } from "../service/bytes";
 import { readExport } from "./import";
 import { device, readPackage } from "./old-chats-device";
 import { toJson } from "./history";
@@ -217,4 +218,66 @@ test("a break in the second project reports the first, then retries only the unf
   const next = await device(storage);
   expect(await next.move(file)).toMatchObject({ whole: true, projects: 1 });
   expect(next.engine.state().projects.map((p) => p.name).sort()).toEqual(["Land", "Sea"]);
+});
+
+const runOn = (on: Awaited<ReturnType<typeof device>>, old: Awaited<ReturnType<typeof readPackage>>) =>
+  on.engine.moveChats(old, new Set(), new AbortController().signal, () => {});
+
+for (const mode of ["language", "picture", "project"]) {
+  test("two interrupted attempts recover after a change of " + mode, async () => {
+    const file = { type: "image", id: "x", name: "a.png" };
+    const data: OldData = {
+      chats: [trip([said("m1", null, "user", "Look", { files: [file] }), one[1]], { folder_id: "f" })],
+      more: { "folders.json": [{ id: "f", name: "Sea" }] },
+      bytes: mode === "picture" ? { x: new Uint8Array([0]) } : {},
+    };
+    const storage = memoryStorage();
+    const broken = { ...storage, write: async (r: Parameters<ChatStorage["write"]>[0]) => {
+      if (r.revision === 2) throw new ChatError("network", "Interrupted");
+      await storage.write(r);
+    } };
+    const first = await device(broken);
+    const picture = fromBase64(PNG.slice(PNG.indexOf(",") + 1));
+    const changed = fromBase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=");
+    expect((await runOn(first, await readPackage(data, { shrink: async () => picture }))).whole).toBe(false);
+    if (mode === "project") {
+      await first.engine.removeProject(required(first.engine.state().projects[0]).id);
+      await first.engine.saved();
+    }
+    first.engine.dispose();
+    const retry = await readPackage(data, { now: 1900000000000, ...(mode === "language" && { missing: () => "[fehlt]" }), shrink: async () => changed });
+    const second = await device(broken);
+    expect((await runOn(second, retry)).whole).toBe(false);
+    second.engine.dispose();
+    const last = await device(storage);
+    expect(await runOn(last, retry)).toMatchObject({ added: 1, leftOut: [] });
+    expect(await runOn(last, retry)).toMatchObject({ same: 1, added: 0 });
+    expect(last.titles()).toEqual(["Trip"]);
+    const saved = await last.open();
+    if (mode === "project") expect(saved.project).toBe(undefined);
+    else expect(saved.messages[0]?.parts).toMatchObject(required(retry.chats[0]).messages[0]?.parts.map((p) => p.type === "image" ? { dataUrl: p.dataUrl } : p));
+    last.engine.dispose();
+  });
+}
+
+test("two devices with different clocks can verify the same chat", async () => {
+  const storage = memoryStorage();
+  const files = await Promise.all([1800000000000, 1800000000005].map((now) => readPackage({ chats: [trip(one)] }, { now })));
+  const devices = await Promise.all([device(storage), device(storage)]);
+  const results = await Promise.all(devices.map((on, i) => runOn(on, required(files[i]))));
+  expect(results.map((r) => r.leftOut)).toEqual([[], []]);
+  expect((await device(storage)).titles()).toEqual(["Trip"]);
+});
+
+test("a changed deleted project needs its own opt-in even if the old chat id matches", async () => {
+  const on = await device(memoryStorage());
+  const folder = (content: string) => ({ chats: [], more: { "folders.json": [{ id: "trip", name: "Sea", data: { files: [{ name: "x", content: "secret" }, { name: "y", content }] } }] } });
+  await on.move(folder("1"));
+  await on.engine.removeProject(required(on.engine.state().projects[0]).id);
+  await on.engine.saved();
+  const changed = folder("2");
+  expect((await on.engine.previewOld(await readPackage(changed)))[0]?.ask).toBe(true);
+  expect((await on.move(changed, undefined, undefined, new Set(["trip"]))).folders).toEqual([{ name: "Sea", why: "declined" }]);
+  expect(on.engine.state().projects).toHaveLength(0);
+  expect((await on.move(changed, undefined, undefined, new Set(["folder:trip"]))).projects).toBe(1);
 });

@@ -522,19 +522,19 @@ async fn phala_polling_uses_the_device_authorization_contract() {
     );
 }
 
-// The paused clock skips the polling sleeps. Polling ends before the metadata
-// request and the client has no timeouts, so no timer can fire during I/O.
+// The paused clock skips the polling sleeps. It can also jump during I/O, so the
+// pauses themselves are counted.
 #[tokio::test(start_paused = true)]
 async fn phala_slow_down_adds_five_seconds_to_later_polls() {
     let (base, calls, _server) = phala_mock(&["slow_down", "access_denied"]).await;
-    let started = Instant::now();
+    let making = Making::default();
     let error = approved_key(
         &Client::new(),
         "test-app",
         "test-device".into(),
         0,
         valid(),
-        &Making::default(),
+        &making,
         &base,
     )
     .await
@@ -543,7 +543,7 @@ async fn phala_slow_down_adds_five_seconds_to_later_polls() {
     assert_eq!(error, crate::Error::Account(Reason::Declined));
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
     // RFC 8628 §3.5.
-    assert!(started.elapsed() >= Duration::from_secs(5));
+    assert_eq!(making.paused.lock().unwrap().as_secs(), 5);
 }
 
 #[tokio::test]
@@ -567,34 +567,37 @@ async fn phala_sign_in_survives_broken_connections() {
 async fn phala_pauses_grow_while_connections_break() {
     let (base, _, _server) =
         phala_mock(&["broken", "broken", "broken", "broken", "access_denied"]).await;
-    let started = Instant::now();
+    let making = Making::default();
     let error = approved_key(
         &Client::new(),
         "test-app",
         "test-device".into(),
         5,
         valid(),
-        &Making::default(),
+        &making,
         &base,
     )
     .await
     .err()
     .unwrap();
     assert_eq!(error, crate::Error::Account(Reason::Declined));
-    assert_eq!(started.elapsed().as_secs(), 5 + 10 + 20 + 30 + 30);
+    assert_eq!(
+        making.paused.lock().unwrap().as_secs(),
+        5 + 10 + 20 + 30 + 30
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn phala_asks_again_only_after_temporary_server_errors() {
     let (base, _, _server) = phala_mock(&["503", "temporarily_unavailable", "500"]).await;
-    let started = Instant::now();
+    let making = Making::default();
     let error = approved_key(
         &Client::new(),
         "test-app",
         "test-device".into(),
         5,
         valid(),
-        &Making::default(),
+        &making,
         &base,
     )
     .await
@@ -605,7 +608,7 @@ async fn phala_asks_again_only_after_temporary_server_errors() {
         crate::Error::Account(Reason::Rejected { status: 500 })
     );
     // `Retry-After`, then the doubled interval's next step.
-    assert_eq!(started.elapsed().as_secs(), 5 + 45 + 20);
+    assert_eq!(making.paused.lock().unwrap().as_secs(), 5 + 45 + 20);
 }
 
 #[tokio::test]

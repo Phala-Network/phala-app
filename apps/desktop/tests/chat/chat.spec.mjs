@@ -618,6 +618,9 @@ test("an edit in the middle of a chat that never arrived comes back in its place
   await expect(encrypted(page)).toBeVisible();
   await expect(edited).toHaveValue("Rolls");
   await expect(page.getByRole("heading", { name: "You: Rolls" })).toHaveCount(0);
+  // The device can show the edit before this chat is ready to send again.
+  await expect(page.getByText("Checking delivery…")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Send", exact: true }).first()).toBeEnabled();
   await edited.press("Enter");
   await answered(page, "Rolls");
   await expect(page.getByRole("heading", { name: /^You: Butter/ })).toHaveCount(0);
@@ -740,10 +743,21 @@ test("a lost connection does not stop the reply, Stop does", async ({ page }) =>
 });
 
 test("a stop without a connection is said to wait for it, also after a reload, and what is written after it goes once the reply has stopped", async ({ page }) => {
+  // Keep the outstanding changes request from filling in the reply on this device before Stop.
+  let sending = false;
+  let held = false;
+  await page.route("**/ohttp-gateway", async (route) => {
+    if (sending) return route.fallback();
+    const response = await route.fetch();
+    if (sending) held = true;
+    else await route.fulfill({ response });
+  });
   await setUp(page, newUser());
   await useModel(page, "Slow");
+  sending = true;
   await send(page, "Count");
   await expect(page.getByText(/\bn3\b/).first()).toBeVisible();
+  expect(held).toBe(true);
   const connect = await cutOff(page);
   await page.getByRole("button", { name: "Stop the reply" }).click();
   const waits = page.getByText("This reply will stop once the connection is back. It may go on until then.");
@@ -2587,4 +2601,27 @@ test("a chat that changed is looked at again before it is shared, and its links 
   await page.getByText("Sign out", { exact: true }).click();
   await expect(page.getByText("Your shared links could not be checked.", { exact: false })).toBeVisible();
   await expect(signOut(page)).toBeEnabled();
+});
+
+test("an unanswered send stays separate from a new draft until delivery is checked again", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, "First");
+  await answered(page, "First");
+  await replyEnded(page);
+  const connect = await cutOff(page);
+  await send(page, "Earlier question");
+  await expect(page.getByRole("heading", { name: "You: Earlier question" })).toBeVisible();
+  // Allow the device to save the send while the service is unavailable.
+  await page.waitForTimeout(1000);
+  await page.reload();
+  await expect(page.getByText("Checking delivery…")).toBeVisible();
+  await expect(page.getByText("Earlier question", { exact: true })).toBeVisible();
+  await composer(page).fill("New draft");
+  connect();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("Not sent", { exact: true })).toBeVisible();
+  await expect(composer(page)).toHaveValue("New draft");
+  await page.getByRole("button", { name: "Add to draft" }).click();
+  await expect(composer(page)).toHaveValue("Earlier question\n\nNew draft");
+  await expect(page.getByText("Not sent", { exact: true })).toHaveCount(0);
 });

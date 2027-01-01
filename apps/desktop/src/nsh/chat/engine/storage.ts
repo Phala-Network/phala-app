@@ -48,6 +48,8 @@ export interface DeleteDate {
 
 /** A chat that is to go, as the person saw it. Only one that still is so is deleted: what came since they did not mean. */
 export interface Shown {
+  /** Device draft only. Remove the record only at this revision. */
+  draftRevision?: number;
   chat: string;
   /** `ChatHead.state`. Absent for one that was made here and of which the list did not tell yet: then nobody else may have written in it. */
   state?: number;
@@ -107,6 +109,8 @@ export interface HeadNews {
  * memory must encrypt it on this device, bound to its chat, id and revision.
  */
 export interface ChatStorage {
+  /** On a device shared by tabs, also protects the images of a draft. */
+  alone?: SharedValues["alone"];
   /** The record that describes each chat, and the settings. `here`: as this device knows them, without asking anybody. */
   heads(here?: boolean): Promise<ReadHeads>;
   /**
@@ -445,9 +449,17 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
       }
       return set;
     },
-    async remove({ chat }, after) {
+    async remove({ chat, draftRevision }, after) {
       await after;
-      await remove(chat);
+      if (draftRevision === undefined) return remove(chat);
+      const removed = last.then(async () => {
+        const current = await read(chat, chat);
+        if (!current) return;
+        if (current.revision !== draftRevision) throw new RevisionConflict(current);
+        await values.removeItem(place(chat, chat));
+      });
+      last = removed.catch(() => {});
+      await removed;
     },
   };
 }

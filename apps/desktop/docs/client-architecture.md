@@ -181,6 +181,12 @@ What the service does, stores and sees, and which claims hold, is in its
   by itself after the proof. That permission belongs to the one message, is never
   stored, and ends with a failed proof, a stopped reply or a reload. The device
   notes that a message is on its way before it goes, so that it does not go twice.
+  On opening, the device reads the draft and queue before saving local changes. Each
+  earlier send waits separately for confirmation. A missing answer is checked again
+  on reconnect. An undelivered message stays beside the draft until the user adds it,
+  and an edit appears at the original. A competing draft from another tab waits in
+  the queue for the user. Each write changes the latest revision under a browser lock
+  and removes unused pictures only after committing the record.
   What was not sent for a chat stays on the device, sealed, as long as the chat can be
   brought back, and waits for the user then. It goes once the service has the chat no more.
 - **What to ask next** (`next-questions.ts`). Under a reply that ended in front of the

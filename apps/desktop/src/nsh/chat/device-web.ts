@@ -163,7 +163,10 @@ export const vaultDevice: VaultDevice = {
   },
   removeKey: async (account) => done((await store(database(databaseOf(account)), "keys", "readwrite")).delete(ACCOUNT_KEY)),
   openCopy: (account, vault) => copyOf(databaseOf(account), `copy/${vault}/`, "cursor/"),
-  openDrafts: async (account, vault) => sealedStorage(plainStorage(valuesOf(databaseOf(account), `drafts/${vault}/`)), await sealingKey(databaseOf(account), DRAFTS_KEY)),
+  openDrafts: async (account, vault) => {
+    const values = valuesOf(databaseOf(account), `drafts/${vault}/`);
+    return { ...sealedStorage(plainStorage(values), await sealingKey(databaseOf(account), DRAFTS_KEY)), alone: values.alone };
+  },
   tabsOf(account, vault) {
     const name = `${databaseOf(account)}/drafts/${vault}`;
     const channel = new BroadcastChannel(name);

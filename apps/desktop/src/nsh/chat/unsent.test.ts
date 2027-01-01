@@ -3,7 +3,8 @@ import { expect, test } from "nsh/test";
 import { KeyLost, sealedStorage } from "./engine/sealed";
 import { type ChatStorage, type KeyValues, memoryStorage, memoryValues, plainStorage } from "./engine/storage";
 import { append } from "./engine/tree";
-import { encodeMessage } from "./engine/stored";
+import type { Kept, Sending } from "./engine/drafts";
+import { decode, encode, encodeMessage } from "./engine/stored";
 import type { AssistantMessage, ChatState, Conversation, Message } from "./engine/types";
 import { createUnsent } from "./unsent";
 
@@ -49,9 +50,9 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
     stop: () => reply("stopped", "over"),
     reconnect: () => { woken.push(waits()); },
   };
-  const start = async (opened?: Promise<ChatStorage>, storage = memoryStorage()) => {
+  const start = async (opened?: Promise<ChatStorage>, storage = memoryStorage(), lifetime = new AbortController()) => {
     const unsent = createUnsent({
-      engine, state, open: online, modelFor: () => "m", takes: () => true, onLeft: () => {}, onHeld: () => {}, storage, loaded: Promise.resolve(), signal: new AbortController().signal,
+      engine, state, open: online, modelFor: () => "m", takes: () => true, onLeft: () => {}, onHeld: () => {}, storage, loaded: Promise.resolve(), signal: lifetime.signal,
       device: opened ?? Promise.resolve(sealedStorage(plainStorage(values), secret)),
     });
     waits = () => unsent.waiting("chat");
@@ -291,12 +292,14 @@ test("what waits is back, and what is written is kept, before the service can be
   // Like the service's storage while the connection is being proven: it answers only for what this device has.
   const storage = { ...memoryStorage(), record: () => new Promise<undefined>(() => {}) };
   await storage.write({ chat: "chat", id, revision: 1, data: encodeMessage(before.state().conversations[0]!.messages[0]!) });
-  before.end();
-  const second = await (await device(before)).start(undefined, storage);
+  // The first window is closed. End the reply in the next window only.
+  const later = await device(before);
+  later.end();
+  const second = await later.start(undefined, storage);
   expect([second.draft().text, second.waiting()]).toEqual(["", ["waits"]]);
   second.write("typed");
   await second.flush();
-  const third = await (await device(before)).start(undefined, storage);
+  const third = await (await device(later)).start(undefined, storage);
   expect([third.draft().text, third.waiting()]).toEqual(["typed", ["waits"]]);
 });
 
@@ -316,20 +319,19 @@ test("what is written is kept while nobody knows whether an earlier message arri
     const closed = await open();
     closed.write("typed");
     await closed.flush();
-    const { draft, write, any, flush } = await open();
-    expect([draft().text, any()]).toEqual(["typed", true]);
+    const { draft, write, pending, flush } = await open();
+    expect([draft().text, pending().map(({ text }) => text)]).toEqual(["typed", ["on its way"]]);
     write("typed more");
     answer();
     await settle();
-    const text = arrived ? "typed more" : "on its way\n\ntyped more";
-    expect(draft().text).toBe(text);
+    expect([draft().text, pending().map(({ missing }) => missing)]).toEqual(["typed more", arrived ? [] : [true]]);
     await flush();
-    // Now it is settled, so no later start asks again.
-    expect((await open()).draft().text).toBe(text);
+    const next = await open();
+    expect([next.draft().text, next.pending().map(({ text }) => text)]).toEqual(["typed more", arrived ? [] : ["on its way"]]);
   }
 });
 
-test("another wording of a message that never arrived takes its place in the draft", async () => {
+test("another wording of a message that never arrived can be taken back by itself", async () => {
   const first = await device();
   const before = first.state();
   const { write, sendDraft, edit, flush } = await first.start();
@@ -339,7 +341,11 @@ test("another wording of a message that never arrived takes its place in the dra
   await edit(first.state().conversations[0]!.messages[0]!.id, "two", "m");
   await flush();
   const again = await (await device({ ...first, state: () => before })).start();
-  expect([again.draft().text, again.returned()]).toEqual(["two", {}]);
+  expect([again.draft().text, again.pending().map(({ text }) => text)]).toEqual(["", ["two"]]);
+  const [message] = again.pending();
+  if (!message) throw new Error("Missing edit");
+  again.takeBack(message.id);
+  expect([again.draft().text, again.returned(), again.pending()]).toEqual(["two", {}, []]);
 });
 
 test("the wish for a research goes with its own message, also out of the queue and after the app was closed", async () => {
@@ -358,9 +364,142 @@ test("the wish for a research goes with its own message, also out of the queue a
   await unsent.flush();
   const again = await device({ values, secret, state });
   const next = await again.start();
-  // The one before it was never stored, and came back into the field as well.
-  expect([next.draft().text, next.draft().research]).toEqual(["Waiting\n\nLater", true]);
+  expect([next.draft().text, next.draft().research, next.pending().map(({ text }) => text)]).toEqual(["Later", true, ["First", "Waiting"]]);
   again.reply("done", "over");
   next.sendDraft("m");
-  expect(again.sent).toEqual(["Waiting\n\nLater (m) as a research"]);
+  expect(again.sent).toEqual(["Later (m) as a research"]);
+});
+
+const picture = { type: "image" as const, id: "pic", name: "pic.png", dataUrl: "data:image/png;base64,AA" };
+const earlier: Sending = { chat: "chat", id: "before", text: "earlier", attachments: [] };
+const unanswered = () => new Promise<undefined>(() => {});
+const receipt = (id: string) => ({ chat: "chat", id, revision: 1, data: "" });
+
+/** The version-one device format, before lookups were moved out of load(). */
+async function saved(more: Partial<Kept> = {}, key = "new", disk = memoryStorage()) {
+  const value: Kept = { text: "", attachments: [], queue: [], sending: [earlier], ...more };
+  await disk.write({ chat: key, id: key, revision: 1, data: encode(value) });
+  const read = async () => {
+    const record = await disk.record(key, key);
+    return record && decode<Kept>(record.data);
+  };
+  return { disk, read, opened: Promise.resolve(disk) };
+}
+
+test("opening a saved draft for reading changes no revision", async () => {
+  const { disk, opened } = await saved({ text: "read", sending: [] });
+  const reader = await (await device()).start(opened);
+  await reader.flush();
+  expect((await disk.record("new", "new"))?.revision).toBe(1);
+});
+
+test("one receipt in an idle window cannot erase another window's draft, queue or picture", async () => {
+  const { disk, opened, read } = await saved();
+  let answer = () => {};
+  const a = await (await device()).start(opened, { ...memoryStorage(), record: (_chat, id) => new Promise((resolve) => { answer = () => resolve(receipt(id)); }) });
+  const b = await (await device()).start(opened, { ...memoryStorage(), record: async (_chat, id) => receipt(id) });
+  b.queueUp("queued");
+  b.writeDraft((draft) => ({ ...draft, text: "typed", attachments: [picture] }));
+  await b.flush();
+  expect((await read())?.text).toBe("typed");
+  answer();
+  await settle();
+  await a.flush();
+  const after = await read();
+  expect([after?.text, after?.queue[0]?.text, after?.sending, await disk.readBlob("new", "pic")]).toEqual(["typed", "queued", [], picture.dataUrl]);
+});
+
+test("a stale queue edit changes only its message", async () => {
+  const { opened, read } = await saved({ sending: [], queue: [{ id: "q", model: "m", text: "q", attachments: [] }] });
+  const a = await (await device()).start(opened);
+  const b = await (await device()).start(opened);
+  b.write("later");
+  b.queueUp("second");
+  b.write("new draft");
+  await b.flush();
+  a.changeQueued("q", "edited");
+  await a.flush();
+  const current = await read();
+  expect([current?.text, current?.queue.map(({ text }) => text)]).toEqual(["new draft", ["edited", "second"]]);
+});
+
+test("close before opening merges the device before the first flush", async () => {
+  const { disk, read } = await saved({ text: "old" });
+  let open = () => {};
+  const lifetime = new AbortController();
+  const page = await (await device()).start(new Promise((resolve) => { open = () => resolve(disk); }), { ...memoryStorage(), record: unanswered }, lifetime);
+  page.write("typed");
+  lifetime.abort();
+  const closing = page.flush();
+  open();
+  expect(await Promise.race([closing.then(() => "saved"), settle().then(() => "stalled")])).toBe("saved");
+  const current = await read();
+  expect([current?.text, current?.sending]).toEqual(["old\n\ntyped", [earlier]]);
+});
+
+test("a missing chat check cannot delay a local flush", async () => {
+  const { opened, disk } = await saved({ text: "not shown", sending: [] }, "elsewhere");
+  const page = await (await device()).start(opened, { ...memoryStorage(), gone: () => new Promise(() => {}) });
+  page.write("independent");
+  await Promise.race([page.flush(), settle()]);
+  expect((await disk.record("new", "new"))?.data.includes("independent")).toBe(true);
+});
+
+test("a failed lookup stays separate from the next question and is retried on reconnect", async () => {
+  const { opened, read } = await saved();
+  const app = await device();
+  app.online.set(false);
+  let received = false;
+  const page = await app.start(opened, { ...memoryStorage(), record: async (_chat, id) => {
+    if (!received) throw new Error("Disconnected");
+    return receipt(id);
+  } });
+  await page.flush();
+  expect([(await read())?.sending, page.draft().text]).toEqual([[earlier], ""]);
+  page.write("next question");
+  received = true;
+  app.online.set(true);
+  await settle();
+  await page.flush();
+  expect((await read())?.sending).toEqual([]);
+  page.sendDraft("m", "other");
+  expect(app.sent).toEqual(["next question (m)"]);
+});
+
+test("a stalled lookup cannot hold a receipt for its neighbour", async () => {
+  const { opened, read } = await saved({ sending: [earlier, { ...earlier, id: "other" }] });
+  const page = await (await device()).start(opened, { ...memoryStorage(), record: async (_chat, id) => id === "other" ? receipt(id) : unanswered() });
+  await Promise.race([page.flush(), settle()]);
+  expect((await read())?.sending).toEqual([earlier]);
+});
+
+test("a failed write removing a sent picture leaves the previous record intact", async () => {
+  const { disk, read } = await saved({ text: "previous", sending: [{ ...earlier, attachments: [{ ...picture, dataUrl: "" }] }] });
+  await disk.writeBlob("new", "pic", picture.dataUrl);
+  const page = await (await device()).start(Promise.resolve({ ...disk, write: async () => { throw new Error("Full"); } }), { ...memoryStorage(), record: async (_chat, id) => receipt(id) });
+  await page.flush();
+  expect([(await read())?.text, await disk.readBlob("new", "pic")]).toEqual(["previous", picture.dataUrl]);
+});
+
+test("deleting an original ends the edit while its receipt is outstanding", async () => {
+  const { opened, read } = await saved({ sending: [{ ...earlier, edits: "original" }] });
+  let answer = () => {};
+  const page = await (await device()).start(opened, { ...memoryStorage(), record: async (_chat, id) => {
+    if (id === earlier.id) await new Promise<void>((resolve) => { answer = resolve; });
+    return undefined;
+  } });
+  const erased = page.erase(["original"]);
+  answer();
+  await erased;
+  await settle();
+  await page.flush();
+  expect([await read(), page.draft().text, page.returned()]).toEqual([undefined, "", {}]);
+});
+
+test("deleting an original in an older window also removes an edit saved since it opened", async () => {
+  const disk = memoryStorage();
+  const old = await (await device()).start(Promise.resolve(disk));
+  const { read } = await saved({ text: "keep", sending: [{ ...earlier, edits: "original" }] }, "chat", disk);
+  await old.erase(["original"]);
+  expect(await read()).toEqual({ text: "keep", attachments: [], sending: [], queue: [] });
 });

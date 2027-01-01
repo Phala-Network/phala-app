@@ -2,7 +2,7 @@
 // messages on their way, and those that wait: for the reply before them, or for
 // the proof of the connection.
 import { batch, effect, signal, untracked } from "nsh";
-import { createDrafts, joinDrafts, type Kept, type Queued, type Sending, withoutDraft } from "./engine/drafts";
+import { createDrafts, joinDrafts, type Kept, type Queued, type Sending } from "./engine/drafts";
 import type { ChatEngine } from "./engine/engine";
 import { KeyLost } from "./engine/sealed";
 import type { ChatStorage } from "./engine/storage";
@@ -85,8 +85,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   const returned = signal<Readonly<Record<string, Sending>>>({});
   /** The queued messages that went out, or are about to, without a word of the user. */
   const alone = new Set<string>();
-  /** The messages that never arrived and came back into a draft at the start, by its place. */
-  let joined: ByPlace<readonly Sending[]> = {};
+  /** Sends from the previous session, until confirmed or explicitly taken back. */
+  const pending = signal<readonly (Sending & { missing?: true })[]>([]);
 
   const conversationOf = (id: string) => state().conversations.find((conversation) => conversation.id === id);
   // Chats not written in share one draft, as only one of them is kept.
@@ -101,27 +101,32 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   const startOver = signal<(() => Promise<ChatStorage>) | undefined>(undefined);
   const recordsIn = (opened: ChatStorage | undefined) => {
     lasting.set(Boolean(opened));
-    return opened && createDrafts({ storage: opened, isStored: async (chat, id) => {
-      // Mostly this device knows, and the service may be out of reach for long.
-      const here = await storage.records([chat], undefined, true);
-      return here.some((record) => record.id === id) || Boolean(await storage.record(chat, id));
-    }, isThere: async (chat, id) => {
-      const record = await storage.record(chat, id);
-      return Boolean(record && !decodeMessage(record.data).erased);
-    } });
+    return opened && createDrafts({ storage: opened });
   };
   let kept = device.then(recordsIn, (error: unknown) => {
     if (error instanceof KeyLost) startOver.set(error.startOver);
     return recordsIn(undefined);
-  });
+  }).then(async (records) => {
+    // Closing also waits for this local merge. No network request is part of it.
+    const found = await records?.load();
+    if (found) batch(() => found.forEach(({ queue, sending: away, ...draft }, key) => {
+      sending = { ...sending, [key]: [...away, ...sending[key] ?? []] };
+      pending.update((all) => [...all, ...away]);
+      queues.update((all) => ({ ...all, [key]: all[key]?.some(({ id }) => due().has(id)) ? [...all[key] ?? [], ...queue] : [...queue, ...all[key] ?? []] }));
+      drafts.update((all) => {
+        const typed = all[key] ?? NO_DRAFT;
+        return { ...all, [key]: { ...typed, ...joinDrafts(draft, typed), goesTo: undefined } };
+      });
+    }));
+    return records;
+  }).catch(() => recordsIn(undefined));
   const keptAt = (key: string): Kept => {
     const away = sending[key] ?? [];
     return { ...contentOf(drafts()[key] ?? NO_DRAFT), sending: away, queue: (queues()[key] ?? []).filter(({ id }) => !away.some((message) => message.id === id)) };
   };
   const keep = (key: string) => untracked(() => {
     if (conversationOf(key)?.temporary) return;
-    const value = keptAt(key);
-    void kept.then((records) => records?.keep(key, value));
+    void kept.then((records) => records?.keep(key, keptAt(key)));
   });
   const changeDraft = (key: string, update: (draft: ComposerDraft) => ComposerDraft) => {
     drafts.update((all) => ({ ...all, [key]: update(all[key] ?? NO_DRAFT) }));
@@ -140,29 +145,15 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   };
 
   const drop = (concerns: (message: Sending) => boolean) => {
+    pending.update((all) => all.filter((message) => !concerns(message)));
     returned.update((all) => Object.values(all).some(concerns) ? Object.fromEntries(Object.entries(all).filter(([, message]) => !concerns(message))) : all);
     changeSending(concerns);
   };
-  /** Takes these messages, and all that was written in the `emptied` places, off this device. Rejects when that fails, and they stay. */
-  const takeOff = async (isGone: (message: Sending) => boolean, emptied: readonly string[] = []) => {
-    const places = Object.keys({ ...drafts(), ...queues(), ...sending }).filter((key) => emptied.includes(key) || sending[key]?.some(isGone));
-    const records = await kept;
-    try {
-      await Promise.all(places.map((key) => records?.replace(key, emptied.includes(key) ? { ...NO_DRAFT, sending: [], queue: [] }
-        : { ...keptAt(key), sending: sending[key]!.filter((message) => !isGone(message)) })));
-    } catch (error) {
-      places.forEach(keep);
-      throw error;
-    }
-  };
   /** Takes messages that the user deleted off this device, with all that came back of them. */
   const erase = (ids: readonly string[]) => untracked(async () => {
-    const back = returned();
-    // An edit that came back stands in the place of its message, and goes with it.
-    const isGone = ({ id, edits }: Sending) => ids.includes(id) || Boolean(edits && ids.includes(edits) && back[edits]?.id === id);
-    await takeOff(isGone);
+    const isGone = ({ id, edits }: Sending) => ids.includes(id) || Boolean(edits && ids.includes(edits));
+    await (await kept)?.remove(isGone, []);
     drop(isGone);
-    for (const [key, messages] of Object.entries(joined)) for (const message of messages.filter(isGone)) changeDraft(key, (draft) => withoutDraft(draft, message));
   });
 
   /** Sends to a chat, and remembers the message at `key` until that chat has stored it. */
@@ -218,7 +209,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     if (!conversationOf(chat)?.temporary) sending = { ...sending, [key]: [...sending[key] ?? [], { id, ...contentOf(message), chat }] };
     keep(key);
     await kept.then((records) => records?.flush());
-    // The app was closed: next time it is back in the message field, as its chat does not have it.
+    // If the app closed here, the next start checks this message like any other send.
     if (lifetime.aborted) return;
     batch(() => {
       leaving.update((all) => new Set([...all].filter((other) => other !== id)));
@@ -250,7 +241,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
         untracked(() => disallow(queue));
         continue;
       }
-      if (reply && running.delete(key)) {
+      if (reply && running.delete(key) && !queue[0]?.held) {
         const whole = reply.status === "done" && !reply.truncated;
         const wanted = hurried.delete(key);
         if (whole && !wanted) alone.add(queue[0]!.id);
@@ -295,7 +286,6 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   const away = signal<ReadonlySet<string>>(new Set());
   const isAway = (key: string) => away().has(key) && !conversationOf(key);
   /** These chats are gone. What was written for them stays on this device as long as they can be brought back, and nothing of it goes by itself. */
-  let asking: Promise<unknown> = Promise.resolve();
   const leaveWaiting = (keys: readonly string[]) => untracked(async () => {
     if (!storage.gone) return forget(keys);
     away.update((all) => new Set([...all, ...keys]));
@@ -306,60 +296,70 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       drafts.update((all) => all[key]?.goesTo ? { ...all, [key]: { ...all[key]!, goesTo: undefined } } : all);
     }
     // Without an answer the next start asks again.
-    const asked = storage.gone(keys).then((gone) => { if (gone.length && !lifetime.aborted) forget(gone); }, () => {});
-    asking = Promise.all([asking, asked]);
-    await asked;
+    await storage.gone(keys).then((gone) => { if (gone.length && !lifetime.aborted) forget(gone); }, () => {});
   });
 
   /** Takes what was written for these chats, or for all, off this device for good. */
   const clear = (chats?: readonly string[]) => untracked(async () => {
+    const records = await kept;
     const gone = chats ?? [...Object.keys({ ...drafts(), ...queues(), ...sending }), ...Object.values(sending).flat().map(({ chat }) => chat)];
-    await takeOff(({ chat }) => gone.includes(chat), gone);
+    await records?.remove(({ chat }) => gone.includes(chat), gone);
     forget(gone);
     if (!chats) onForget?.();
   });
 
-  /** Brings back those of these messages that never arrived. Until that is known they stay in `sending`, and so on this device. */
-  const bringBack = async (key: string, messages: readonly Sending[]) => {
-    const lost = await (await kept)?.lost(messages);
-    if (!lost || lifetime.aborted) return;
-    // Meanwhile one may have been deleted, been stored or got another wording.
-    const isStill = ({ id }: Sending) => Boolean(sending[key]?.some((message) => message.id === id));
-    const [edits, others] = [lost.edits.filter(isStill), lost.others.filter(isStill)];
-    batch(() => {
-      returned.update((all) => ({ ...all, ...Object.fromEntries(edits.map((edit) => [edit.edits!, edit])) }));
-      joined = { ...joined, [key]: others };
-      sending = { ...sending, [key]: (sending[key] ?? []).filter(({ id }) => edits.some((edit) => edit.id === id) || !messages.some((message) => message.id === id)) };
-      // They come before what was typed since.
-      if (others.length) changeDraft(key, (draft) => ({ ...draft, ...[...others].reverse().reduce<Pick<ComposerDraft, "text" | "attachments" | "research">>((after, message) => joinDrafts(message, after), draft), goesTo: undefined }));
-      else keep(key);
-    });
+  /** A late answer belongs only to this attempt and this message. */
+  const check = async (message: Sending) => {
+    const { chat, id, edits } = message;
+    const here = await storage.records([chat], undefined, true);
+    if (lifetime.aborted || !pending().includes(message)) return;
+    const local = here.find((item) => item.chat === chat && item.id === id);
+    if (local) return drop((item) => item.id === id);
+    // An offline edit can already be shown at its original. It still needs a receipt.
+    const before = edits && here.find((item) => item.chat === chat && item.id === edits);
+    if (edits && before && !decodeMessage(before.data).erased) returned.update((all) => ({ ...all, [edits]: message }));
+    const stored = await storage.record(chat, id);
+    if (stored && (stored.chat !== chat || stored.id !== id)) return;
+    const original = !stored && edits ? await storage.record(chat, edits) : undefined;
+    if (original && (original.chat !== chat || original.id !== edits)) return;
+    if (lifetime.aborted || !pending().includes(message)) return;
+    if (stored || (original && decodeMessage(original.data).erased)) return drop((item) => item.id === id);
+    if (original && edits) {
+      pending.update((all) => all.filter((item) => item !== message));
+      returned.update((all) => ({ ...all, [edits]: message }));
+    } else {
+      if (edits) returned.update(({ [edits]: _, ...others }) => others);
+      pending.update((all) => all.map((item) => item === message ? { ...item, missing: true } : item));
+    }
   };
-
-  const found = kept.then((records) => records?.load());
-  void found.then(async (found) => {
-    if (!found || lifetime.aborted) return;
-    batch(() => found.forEach(({ queue, sending: away, ...draft }, key) => {
-      sending = { ...sending, [key]: [...away, ...sending[key] ?? []] };
-      // Those just sent go first.
-      queues.update((all) => ({ ...all, [key]: all[key]?.some(({ id }) => due().has(id)) ? [...all[key] ?? [], ...queue] : [...queue, ...all[key] ?? []] }));
-      // What was typed before this was read comes after it.
-      changeDraft(key, (typed) => ({ ...typed, ...joinDrafts(draft, typed), goesTo: undefined }));
-    }));
-    // Nobody may be looking, and then only now it is known which replies are waited for.
+  const checkEach = () => {
+    for (const message of pending()) if (!message.missing) void check(message).catch(() => {});
+  };
+  let connected = false;
+  effect(() => {
+    const now = open();
+    if (now && !connected && !lifetime.aborted) untracked(checkEach);
+    connected = now;
+  });
+  void kept.then(async (records) => {
+    if (!records || lifetime.aborted) return;
     engine.reconnect();
-    for (const [key, { sending: away }] of found) if (away.length) void bringBack(key, away);
+    checkEach();
+    const keys = Object.keys(queues());
     await loaded;
     const { conversations, history } = engine.state();
-    const missing = [...found.keys()].filter((key) => key !== NEW && !conversations.some(({ id }) => id === key));
+    const missing = keys.filter((key) => key !== NEW && !conversations.some(({ id }) => id === key));
     if (!missing.length || history.state !== "ready" || history.unreadable) return;
-    // The list may be the one from before, or miss one whose deletion is not confirmed.
     await leaveWaiting(missing);
   }).catch(() => {});
 
-  tabs?.hear((ids) => void found.then(() => erase(ids)).catch(() => {}), lifetime);
+  tabs?.hear((ids) => void erase(ids).catch(() => {}), lifetime);
 
   const queue = () => queues()[place()] ?? [];
+  // A first send whose chat never came into existence stays separate on the new chat page.
+  const visible = () => pending().filter(({ chat, id }) => chat === state().selectedId || (
+    place() === NEW && state().history.state === "ready" && !conversationOf(chat) && sending[NEW]?.some((item) => item.id === id)
+  ));
   /** The user gave up an edit that had come back, or sends it again. */
   const endEdit = (messageId: string) => {
     const edit = returned()[messageId];
@@ -417,7 +417,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       keep(from);
       return true;
     }),
-    /** Sends a message beside the draft, which stays. The draft at `key` gets the text back if it is lost: that for a new chat, unless the chat is open. `suggested`: a model proposed it. */
+    /** Sends a message beside the draft, which stays. */
     sendTo(chat: string, text: string, model: string, key = NEW, suggested?: true) {
       const sent = send(key, chat, { text, attachments: [] }, model, suggested);
       if (sent) keep(key);
@@ -437,6 +437,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       const before = others.find((message) => message.id === messageId);
       // One that never arrived has no place to come back to: the new wording takes it over.
       const edits = before ? before.edits : messageId;
+      pending.update((all) => all.filter((item) => item.id !== messageId && !(edits && item.edits === edits)));
       const message: Sending = { id, text, attachments: attachmentsOf(original), chat, edits };
       sending = { ...sending, [key]: [...others.filter((other) => other !== before && !(edits && other.edits === edits)), message] };
       keep(key);
@@ -451,7 +452,15 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     },
     noteStored: (messageId: string) => drop(({ id }) => id === messageId),
     leave: leaveWaiting, forget, clear,
-    flush: () => asking.then(() => kept).then((records) => records?.flush()),
+    flush: () => kept.then((records) => records?.flush()),
+    pending: visible,
+    takeBack: (id: string) => batch(() => {
+      const message = visible().find((item) => item.id === id && item.missing);
+      if (!message) return;
+      const key = place();
+      changeDraft(key, (draft) => ({ ...draft, ...joinDrafts(message, draft), goesTo: undefined }));
+      drop((item) => item.id === id);
+    }),
 
     /** Whether the chat takes no message yet, so the next one waits. */
     writing: (chat?: string) => isOpen(lastReply(place(chat))),

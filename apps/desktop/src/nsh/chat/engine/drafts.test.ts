@@ -2,20 +2,19 @@ import { expect, test } from "nsh/test";
 import { createDrafts, type Kept } from "./drafts";
 import { sealedStorage } from "./sealed";
 import { type KeyValues, memoryStorage, memoryValues, plainStorage } from "./storage";
-import type { Attachment } from "./types";
+import type { ImagePart } from "./types";
 
 const key = () => crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
-const image = (id: string): Attachment => ({ type: "image", id, name: `${id}.png`, dataUrl: `data:image/png;base64,${id}` });
+const image = (id: string): ImagePart => ({ type: "image", id, name: `${id}.png`, dataUrl: `data:image/png;base64,${id}` });
 const kept = (text: string, more: Partial<Kept> = {}): Kept => ({ text, attachments: [], sending: [], queue: [], ...more });
 const all = async (values: KeyValues) => (await Promise.all((await values.keys()).map(async (name) => `${name} ${await values.getItem(name)}`))).join("\n");
 
 async function device() {
   const values = memoryValues();
   const secret = await key();
-  const stored = new Set<string>();
   /** The app, started once more on the same device. */
-  const start = () => createDrafts({ storage: sealedStorage(plainStorage(values), secret), isStored: async (_chat, id) => stored.has(id), isThere: async (_chat, id) => stored.has(id), pause: 1 });
-  return { values, stored, start };
+  const start = () => createDrafts({ storage: sealedStorage(plainStorage(values), secret), pause: 1 });
+  return { values, start };
 }
 
 test("a draft with its pictures survives closing the app, and nothing of it is readable on the device", async () => {
@@ -41,28 +40,14 @@ test("a picture that was taken off, and a draft that was emptied, leave nothing 
   expect(await values.keys()).toEqual([]);
 });
 
-test("a sent message is lost unless its chat has stored it, and is kept until that is known", async () => {
-  const { stored, start } = await device();
+test("sends on their way survive closing, in order and with their pictures", async () => {
+  const { start } = await device();
   const sending = [{ id: "m1", chat: "c", text: "first", attachments: [] }, { id: "m2", chat: "c", text: "second", attachments: [image("one")] }];
   const drafts = start();
   drafts.keep("new", kept("third", { sending }));
   await drafts.flush();
   const again = start();
   expect([...await again.load()]).toEqual([["new", kept("third", { sending })]]);
-  expect(await again.lost(sending)).toEqual({ edits: [], others: sending });
-  stored.add("m1");
-  expect(await again.lost(sending)).toEqual({ edits: [], others: [sending[1]] });
-});
-
-test("an edit that never arrived is one only while its message is there", async () => {
-  const { stored, start } = await device();
-  const edit = { id: "e1", chat: "chat", text: "other words", attachments: [image("one")], edits: "m1" };
-  const { lost } = start();
-  expect(await lost([edit])).toEqual({ edits: [], others: [edit] });
-  stored.add("m1");
-  expect(await lost([edit])).toEqual({ edits: [edit], others: [] });
-  stored.add("e1");
-  expect(await lost([edit])).toEqual({ edits: [], others: [] });
 });
 
 test("queued messages keep their order, model and pictures", async () => {
@@ -83,7 +68,8 @@ test("two tabs that write one draft end with the last one written", async () => 
   await two.flush();
   one.keep("new", kept("one more"));
   await one.flush();
-  expect((await start().load()).get("new")?.text).toBe("one more");
+  const after = (await start().load()).get("new");
+  expect([after?.text, after?.queue.map(({ text, held }) => [text, held])]).toEqual(["one more", [["two", true]]]);
 });
 
 test("what is typed at the start does not replace a draft that is still being read", async () => {
@@ -117,7 +103,7 @@ test("a replacement right behind a write that fails is not taken for written", a
     if (full) throw new Error("No room.");
     return disk.write(record);
   };
-  const drafts = createDrafts({ storage: { ...disk, write }, isStored: async () => false, isThere: async () => false, pause: 1 });
+  const drafts = createDrafts({ storage: { ...disk, write }, pause: 1 });
   drafts.keep("chat", kept("secret plan"));
   await drafts.flush();
   full = true;
@@ -127,4 +113,45 @@ test("a replacement right behind a write that fails is not taken for written", a
   full = false;
   await drafts.replace("chat", kept("plan"));
   expect((await drafts.load()).get("chat")?.text).toBe("plan");
+});
+
+test("a receipt racing with a write retries both replacement and deletion on the newest revision", async () => {
+  for (const text of ["", "kept"]) {
+    const disk = memoryStorage();
+    const message = { id: "m", chat: "chat", text: "sent", attachments: [image("old")] };
+    const writer = createDrafts({ storage: disk });
+    await writer.replace("chat", kept(text, { sending: [message] }));
+    let race = true;
+    const other = kept("newer", { attachments: [image("new")], sending: [message] });
+    const interrupt = async () => {
+      if (!race) return;
+      race = false;
+      await writer.replace("chat", other);
+    };
+    const reader = createDrafts({ storage: {
+      ...disk,
+      write: async (record) => { await interrupt(); await disk.write(record); },
+      remove: async (shown) => { await interrupt(); await disk.remove(shown); },
+    } });
+    await reader.load();
+    await reader.replace("chat", kept(text));
+    expect((await reader.load()).get("chat")).toEqual({ ...other, sending: [] });
+    expect(await disk.readBlob("chat", "old")).toBe(undefined);
+  }
+});
+
+test("the previous sealed format restores the draft, research, picture, edit and queue", async () => {
+  const secret = await key();
+  const values = memoryValues();
+  const storage = sealedStorage(plainStorage(values), secret);
+  const part = image("legacy");
+  const value = kept("draft", {
+    research: true, attachments: [part],
+    sending: [{ id: "edit", edits: "original", chat: "chat", text: "changed", attachments: [] }],
+    queue: [{ id: "next", text: "queued", attachments: [], model: "m" }],
+  });
+  await storage.writeBlob("chat", part.id, part.dataUrl);
+  await storage.write({ chat: "chat", id: "chat", revision: 1, data: JSON.stringify({ version: 1, value: { ...value, attachments: [{ ...part, dataUrl: "" }] } }) });
+  const reopened = createDrafts({ storage: sealedStorage(plainStorage(values), secret) });
+  expect((await reopened.load()).get("chat")).toEqual(value);
 });

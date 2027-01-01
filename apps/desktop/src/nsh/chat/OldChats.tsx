@@ -27,7 +27,7 @@ const lossesIn = (losses: Losses) => LOSSES.flatMap((loss) => losses[loss] ? cou
 function Lost(props: { old: OldChats; /** Every chat that is not in the package is said elsewhere. */ alone?: boolean }) {
   const all = signal(false);
   const { old } = props;
-  const lines = [...props.alone ? [] : missingOf(old), ...lossesIn(old.losses), ...old.damaged.map((path) => t("old.entry", { path }))];
+  const lines = [...props.alone ? [] : missingOf(old), ...lossesIn(old.losses), ...old.damaged.map((path) => t("old.entry", { path })), ...old.oversized.map((path) => t("old.largeEntry", { path }))];
   const shown = () => all() ? old.lost : old.lost.slice(0, SHOWN);
   return (
     <If when={lines.length || old.lost.length}>
@@ -89,18 +89,19 @@ export function reviewed(chosen: { instructions?: string; memories: readonly Mem
   };
 }
 
-const losesAny = ({ losses, lost, damaged }: OldChats) => Boolean(damaged.length || lost.length || Object.keys(losses).length);
+const losesAny = ({ losses, lost, damaged, oversized }: OldChats) => Boolean(oversized.length || damaged.length || lost.length || Object.keys(losses).length);
 /** All of the account is here, as it was. */
 export const isComplete = ({ whole, leftOut, folders }: Moved, old: OldChats) => whole && !leftOut.length && !folders.length && !old.unread.length && !losesAny(old);
 
 /** What came of it, in sentences. The first says whether it is done. `settings`: what became of those. */
-export function outcomeOf({ added, separate, preserved, same, messages, projects, leftOut, folders, whole, stopped }: Moved, old: OldChats, settings: readonly string[]): string[] {
-  const isMissing = leftOut.length || old.damaged.length || old.unread.length || old.lost.some(({ losses }) => losses.sealed);
+export function outcomeOf({ added, separate, preserved, same, messages, projects, leftOut, folders, whole, stopped, abandoned }: Moved, old: OldChats, settings: readonly string[]): string[] {
+  const isMissing = leftOut.length || old.oversized.length || old.damaged.length || old.unread.length || old.lost.some(({ losses }) => losses.sealed);
   return [
     whole ? t(isMissing ? "old.doneBut" : folders.length || losesAny(old) ? "old.doneLosing" : "old.done") : stopped ? `${errorText(stopped.kind)} ${t("old.again")}` : t("old.again"),
     ...added ? [countText("old.added", added)] : [], ...same ? [countText("old.same", same)] : [],
     ...messages ? [countText("old.messages", messages)] : [], ...projects ? [countText("old.projects", projects)] : [], ...settings,
-    ...whole && (leftOut.some(({ why }) => ["differs", "unread", "refused"].includes(why)) || folders.length) ? [t("old.hidden")] : [],
+    ...whole && (leftOut.some(({ why }) => ["differs", "unread", "refused"].includes(why)) || folders.some(({ why }) => why === "differs" || why === "refused")) ? [t("old.hidden")] : [],
+    ...abandoned ? [t("old.abandoned")] : [],
     ...preserved.map((title) => t("old.preserved", { title })),
     ...separate.map((title) => t("old.separateDone", { title })),
     ...leftOut.map(({ title, why }) => t(`old.left.${why}`, { title })),

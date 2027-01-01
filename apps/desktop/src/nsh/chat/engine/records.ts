@@ -463,7 +463,9 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
     }));
   };
 
-  const beforeRemoval = (id: string) => {
+  const beforeRemoval = (id: string, scheduled = false) => {
+    // A durable queue records offline actions first and writes the receipt at delivery.
+    if (storage.deliver && !scheduled) return;
     const head = heads.get(id);
     if (offered.oldChats && head?.imported?.from === "RedPill") return rememberRemoval(storage, { ...head, id, messages: [] });
   };
@@ -542,7 +544,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       return dateFits({ ...head, deleteAt }, days, now) ? [] : [{ chat, deleteAt: deleteDate(head, days, now), state }];
     });
     if (!dates.length) return;
-    if (offered.oldChats) for (const { chat, deleteAt } of dates) if (deleteAt) await beforeRemoval(chat);
+    if (offered.oldChats) for (const { chat, deleteAt } of dates) if (deleteAt) await beforeRemoval(chat, true);
     for (const { chat, deleteAt } of await storage.setDeleteDates(dates)) update(chat, (conversation) => ({ ...conversation, deleteAt: deleteAt ?? undefined }));
   };
 

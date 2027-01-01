@@ -6,6 +6,7 @@ import { notify } from "../ui/Notifications";
 import type { Account } from "./account-store";
 import { type ImportedChats, originOf } from "./engine/import";
 import type { OldChats } from "./engine/import-redpill";
+import { choiceOf } from "./engine/move";
 import { MAX_MEMORIES } from "./engine/memory";
 import { ChatError, type Conversation, MAX_INSTRUCTIONS, type WholeProject } from "./engine/types";
 import { offered } from "./engine/trial";
@@ -29,7 +30,7 @@ interface Found extends ImportedChats {
   /** The package of the old RedPill Chat, if it is one. */
   old?: OldChats;
   separate?: string[];
-  ask?: Conversation[];
+  ask?: { id: string; title: string; project: boolean }[];
   excluded?: string[];
 }
 
@@ -72,7 +73,8 @@ export function ImportSheet(props: { store: ChatStore; account?: Account; /** No
       const plans = await store.engine.previewOld(result.old).catch(() => undefined).finally(() => reading.set(false));
       if (!plans) return trouble.set(t("old.unasked"));
       result.fresh = plans.flatMap(({ item, same, skip }) => "messages" in item && !same && !skip ? item : []);
-      result.ask = plans.flatMap(({ item, ask, same, skip }) => "messages" in item && !same && !skip && ask ? item : []);
+      result.ask = plans.flatMap(({ item, ask, same, skip }) => !same && !skip && ask
+        ? [{ id: choiceOf(item), title: "messages" in item ? item.title : item.name, project: !("messages" in item) }] : []);
       result.separate = plans.flatMap(({ item, separate, same, skip }) => !skip && !same && separate ? "messages" in item ? item.title : item.name : []);
       result.excluded = plans.flatMap(({ item, skip }) => skip && "messages" in item ? t(`old.left.${skip}`, { title: item.title }) : []);
       result.instructed = plans.flatMap(({ item, same, skip }) => !("messages" in item) && !same && !skip && item.instructions && item.instructions.length <= MAX_INSTRUCTIONS ? item : []);
@@ -178,7 +180,7 @@ export function ImportSheet(props: { store: ChatStore; account?: Account; /** No
             <If when={trouble()}>{(text) => <Text role="alert" class="text-sm leading-5 text-destructive">{text()}</Text>}</If>
             <If when={chats().old}>{(old) => <OldChatsAbout old={old()} account={props.account} codeMissing={Boolean(props.codeMissing)} />}</If>
             <Each of={chats().ask ?? []}>{(chat) => (
-              <SettingRow title={chat().title} description={t("old.deletedBefore")}>
+              <SettingRow title={chat().title} description={t(chat().project ? "old.deletedProject" : "old.deletedBefore")}>
                 <Switch label={chat().title} checked={allowed().has(chat().id)} onToggle={(on) => allowed.update((all) => new Set(on ? [...all, chat().id] : [...all].filter((id) => id !== chat().id)))} />
               </SettingRow>
             )}</Each>
@@ -200,7 +202,7 @@ export function ImportSheet(props: { store: ChatStore; account?: Account; /** No
                 <Each of={chats().instructed} key={({ id }) => id}>
                   {(project, index) => (
                     <SettingRow title={t("import.projectInstructions", { name: project().name })} description={paragraphs(chats().old && t("old.promptOnce"), project().instructions)} last={index() === chats().instructed.length - 1}>
-                      <Switch label={t("import.projectInstructions", { name: project().name })} checked={withProjects().has(project().id)}
+                      <Switch label={t("import.projectInstructions", { name: project().name })} disabled={chats().ask?.some(({ id }) => id === choiceOf(project()) && !allowed().has(id))} checked={withProjects().has(project().id)}
                         onToggle={(on) => withProjects.update((all) => new Set(on ? [...all, project().id] : [...all].filter((id) => id !== project().id)))} />
                     </SettingRow>
                   )}

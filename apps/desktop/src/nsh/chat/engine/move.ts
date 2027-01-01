@@ -7,7 +7,7 @@ import { decode, decodeMessage, encode, headOf, type ImportHead, isChat, isProje
 import { ChatError, type Conversation, type Project, type WholeProject } from "./types";
 
 type Item = Conversation | WholeProject;
-type Receipt = { source: string; digest: string; place: string };
+type Receipt = { source: string; digest: string; place: string; messages?: number };
 type Reason = "deleted" | "binned" | "declined" | "differs" | "refused" | "unread";
 export interface Moved {
   added: number;
@@ -17,11 +17,13 @@ export interface Moved {
   separate: string[];
   preserved: string[];
   leftOut: { title: string; why: Reason }[];
-  folders: { name: string; why: "deleted" | "differs" | "refused" }[];
+  folders: { name: string; why: "deleted" | "declined" | "differs" | "refused" }[];
+  abandoned?: boolean;
   whole: boolean;
   stopped?: ChatError;
 }
 
+export const choiceOf = (item: Item) => ("messages" in item ? "chat:" : "folder:") + item.id;
 const sourceOf = (item: Conversation | Project) => JSON.stringify(["messages" in item ? "chat" : "folder", item.imported?.account, item.imported?.id]);
 const record = (chat: string, value: unknown, id = chat, revision = 1): ChatRecord => ({ chat, id, revision, data: encode(value) });
 const stored = (storage: ChatStorage, id: string) => storage.stored ? storage.stored(id) : storage.records([id]);
@@ -37,18 +39,18 @@ async function first(storage: ChatStorage, one: ChatRecord) {
 }
 
 /** The secret survives key rotation. Separate receipts let concurrent devices insert independently. */
-async function ledger(storage: ChatStorage) {
+async function ledger(storage: ChatStorage, removing = false) {
   const heads = await storage.heads();
   if (heads.partial) throw new ChatError("network", "Incomplete list.");
-  const slots = new Set([...heads.map(({ chat }) => chat), ...await storage.slots?.() ?? []]);
+  const slots = new Set(removing ? [] : [...heads.map(({ chat }) => chat), ...await storage.slots?.() ?? []]);
   const known = heads.find(({ data }) => {
     try { return decode<ImportHead>(data).kind === "moves"; } catch { return false; }
   });
   const id = known?.chat ?? await storage.idFor("RedPill moves");
-  const receipts = known ? (await stored(storage, id)).filter((one) => one.id !== id).map(({ data }) => decode<Receipt>(data)) : [];
+  const receipts = known && !removing ? (await stored(storage, id)).filter((one) => one.id !== id).map(({ data }) => decode<Receipt>(data)) : [];
   const fresh = record(id, { kind: "moves", secret: toBase64(randomBytes(32)) });
   const key = async () => fromBase64(decode<{ secret: string }>((known ?? await first(storage, fresh)).data).secret);
-  const noted = new Set(receipts.map(({ place }) => place));
+  const noted = new Map(receipts.map((one) => [one.place, one]));
   return { id, slots, heads, receipts, noted, key, existing: Boolean(known) };
 }
 type Ledger = Awaited<ReturnType<typeof ledger>>;
@@ -56,15 +58,18 @@ type Ledger = Awaited<ReturnType<typeof ledger>>;
 async function note(storage: ChatStorage, book: Ledger, key: Bytes, receipt: Receipt) {
   const id = await idFrom(key, "receipt " + receipt.place);
   const one = record(book.id, receipt, id);
-  if ((await first(storage, one)).data !== one.data) throw new ChatError("conflict", "Different receipt.");
+  const actual = decode<Receipt>((await first(storage, one)).data);
+  if (actual.place !== receipt.place || actual.digest !== receipt.digest || actual.source !== receipt.source) throw new ChatError("conflict", "Different receipt.");
 }
 
 /** A Phala restore has a new id. Remember it before its last copy can disappear. */
 export async function rememberRemoval(storage: ChatStorage, chat: Conversation) {
   const digest = chat.imported?.digest;
   if (!digest) return;
-  const book = await ledger(storage);
-  if (!book.noted.has(chat.id)) await note(storage, book, await book.key(), { place: chat.id, source: sourceOf(chat), digest });
+  const book = await ledger(storage, true);
+  const key = await book.key();
+  const id = await idFrom(key, "receipt " + chat.id);
+  if (!await storage.record(book.id, id)) await note(storage, book, key, { place: chat.id, source: sourceOf(chat), digest });
 }
 
 /** Same encoding for preflight and writing. UUIDs have fixed width. */
@@ -112,14 +117,15 @@ function prepared(item: Item, ids: readonly string[], project?: string) {
 export function fits(item: Item) {
   const { blobs, records, head } = prepared(item, [], "messages" in item && item.project ? "0".repeat(36) : undefined);
   // services/chat/src/crypto.rs OVERHEAD = version + nonce + authenticator.
-  return [...records, head].every(({ data }) => utf8(data).length + 41 <= MAX_RECORD)
+  return utf8(encode(receiptOf(item, head.id))).length + 41 <= MAX_RECORD
+    && [...records, head].every(({ data }) => utf8(data).length + 41 <= MAX_RECORD)
     && [...blobs.values()].every((data) => utf8(data).length + 41 <= 10 * MAX_RECORD);
 }
 
-type Plan = { item: Item; place?: string; same?: boolean; separate?: boolean; ask?: boolean; erased?: boolean; skip?: Reason; copies: number };
+type Plan = { item: Item; place?: string; same?: boolean; separate?: boolean; ask?: boolean; erased?: boolean; skip?: Reason; copies: number; abandoned?: boolean };
 
 /** Existing chats may have local edits. Check for missing records and unreadable blobs, respecting erasure. */
-async function inspect(storage: ChatStorage, plan: Plan, here: Conversation | Project, exact: boolean) {
+async function inspect(storage: ChatStorage, plan: Plan, here: Conversation | Project, exact: boolean, original?: number) {
   const all = await stored(storage, here.id);
   const head = all.find((one) => one.id === here.id);
   if (!head) throw new ChatError("network", "Missing summary.");
@@ -128,16 +134,20 @@ async function inspect(storage: ChatStorage, plan: Plan, here: Conversation | Pr
     const erased = messages.some((m) => m.erased);
     if (here.binnedUntil || erased) plan.ask = true;
     if (!exact) return;
-    if (here.binnedUntil) plan.skip = "binned";
+    if (here.binnedUntil) {
+      if (!plan.same) plan.skip = "binned";
+      return;
+    }
     const ids = new Set(messages.map((message) => message.id));
     // New local replies do not have an imported sibling position. Older clients erase that position too.
     const kept = messages.filter((m) => m.order !== undefined || m.erased);
-    let missing = kept.length < plan.item.messages.length || kept.some(({ parentId }) => parentId && !ids.has(parentId));
+    let missing = kept.length < (original ?? plan.item.messages.length) || kept.some(({ parentId }) => parentId && !ids.has(parentId));
     for (const message of kept) for (const part of message.parts) {
       if (part.type === "image" && !await blob(storage, here.id, part.id)) missing = true;
     }
     if (missing) { plan.separate = true; return; }
     if (erased) plan.erased = true;
+    plan.skip = undefined;
   } else if (!("messages" in here) && !("messages" in plan.item)) {
     if (!exact) return;
     if (head.revision === 1 && here.files.length !== plan.item.files.length) plan.skip = "differs";
@@ -166,38 +176,54 @@ export async function preview(storage: ChatStorage, old: OldChats) {
     const exact = value.imported.digest === plan.item.imported?.digest;
     if (exact) plan.copies++;
     else plan.separate = true;
-    if (head.waits) { plan.ask = true; if (exact) plan.skip = "deleted"; }
-    else await inspect(storage, plan, here, exact);
+    if (head.waits) { plan.ask = true; if (exact && !plan.same) plan.skip = "deleted"; }
+    else await inspect(storage, plan, here, exact, book.noted.get(here.id)?.messages);
   }
   for (const { source, digest, place } of book.receipts) {
     const plan = bySource.get(source);
     if (!plan || visible.has(place) || book.slots.has(place)) continue;
     if (digest === plan.item.imported?.digest) { if (!plan.same) plan.skip = "deleted"; }
-    else if ("messages" in plan.item) plan.ask = true;
+    else plan.ask = true;
   }
   return { book, plans: [...bySource.values()] };
 }
 
-/** A retry only inserts absent records. A racing writer must have stored exactly the same content. */
-async function save(storage: ChatStorage, book: Ledger, key: Bytes, plan: Plan, project?: string) {
-  const { item, copies } = plan;
-  const source = sourceOf(item);
-  const digest = item.imported?.digest;
-  if (!digest) throw new ChatError("invalidRequest", "Missing digest.");
-  const place = await idFrom(key, JSON.stringify([source, digest, copies]));
+// A racing device may have read the file at a different time. Only that timestamp can differ.
+function matches(one: ChatRecord, saved?: ChatRecord) {
+  if (!saved) return false;
+  if (one.data === saved.data) return true;
+  if (one.id !== one.chat) return false;
+  const expected = decode<Head>(one.data);
+  const actual = decode<Head>(saved.data);
+  if (!actual.imported || !expected.imported) return false;
+  actual.imported.at = expected.imported.at;
+  return encode(actual) === one.data;
+}
+
+async function atPlace(item: Item, key: Bytes, place: string, project?: string) {
   const ids = [place];
   const { count } = prepared(item, [], project);
   for (let index = 1; index < count; index++) ids.push(await idFrom(key, place + " " + index));
+  return prepared(item, ids, project);
+}
+
+const placeOf = (key: Bytes, { item, copies }: Plan) => idFrom(key, JSON.stringify([sourceOf(item), item.imported?.digest, copies]));
+const receiptOf = (item: Item, place: string): Receipt => {
+  const digest = item.imported?.digest;
+  if (!digest) throw new ChatError("invalidRequest", "Missing digest.");
+  return { source: sourceOf(item), digest, place, messages: "messages" in item ? item.messages.length : undefined };
+};
+
+/** A retry only inserts absent records. Check a racing writer's result before publication too. */
+async function save(storage: ChatStorage, book: Ledger, key: Bytes, plan: Plan, project?: string) {
+  const place = await placeOf(key, plan);
+  const { records, blobs, head } = await atPlace(plan.item, key, place, project);
   const before = new Map((await stored(storage, place)).map((one) => [one.id, one]));
   const existing = before.get(place);
-  // An interrupted summary retains its original import date even if retried days later.
-  const prior = existing && "messages" in item ? decode<Head>(existing.data).imported : undefined;
-  const sourceItem = prior && "messages" in item && item.imported ? { ...item, imported: { ...item.imported, at: prior.at } } : item;
-  const { records, blobs, head } = prepared(sourceItem, ids, project);
-  const matches = (saved: Map<string, ChatRecord>, published: boolean) =>
-    saved.size === records.length && records.every((one) => saved.get(one.id)?.data === (published && one.id === place ? head : one).data);
+  const complete = (saved: Map<string, ChatRecord>, published: boolean) =>
+    saved.size === records.length && records.every((one) => matches(published && one.id === place ? head : one, saved.get(one.id)));
   if (existing && existing.revision >= head.revision) {
-    if (existing.data !== head.data || (records.length && !matches(before, true))) return;
+    if (!matches(head, existing) || (records.length && !complete(before, true))) return;
     for (const [id, data] of blobs) if (await blob(storage, place, id) !== data) return;
     return place;
   }
@@ -209,45 +235,60 @@ async function save(storage: ChatStorage, book: Ledger, key: Bytes, plan: Plan, 
   for (const one of records) if (!before.has(one.id)) await first(storage, one);
   if (records.length) {
     const read = new Map((await stored(storage, place)).map((one) => [one.id, one]));
-    if (read.get(place)?.revision === 2) return matches(read, true) ? place : undefined;
-    if (!matches(read, false)) return;
+    if (read.get(place)?.revision === 2) return complete(read, true) ? place : undefined;
+    if (!complete(read, false)) return;
   }
-  if (!book.noted.has(place)) await note(storage, book, key, { source, digest, place });
+  if (!book.noted.has(place)) await note(storage, book, key, receiptOf(plan.item, place));
   await first(storage, head);
-  if ((await stored(storage, place)).find((one) => one.id === place)?.data === head.data) return place;
+  if (matches(head, (await stored(storage, place)).find((one) => one.id === place))) return place;
 }
 
-/** The service charges at least 4 KiB per record or blob, plus 61 bytes per wrapped key.
- * A checking summary is replaced in place. Credit records and blobs left by an interrupted attempt. */
-async function checkSpace(storage: ChatStorage, book: Ledger, fresh: Plan[]) {
+const cost = (data: string) => Math.max(4096, utf8(data).length + 41);
+
+/** Only credit a hidden upload we can finish. Another language, renderer or destination may need fresh ids. */
+async function credit(storage: ChatStorage, item: Item, key: Bytes, place: string, project?: string) {
+  const { records, blobs } = await atPlace(item, key, place, project);
+  const expected = new Map(records.map((one) => [one.id, one]));
+  let bytes = 0;
+  for (const one of await stored(storage, place)) {
+    const wanted = expected.get(one.id);
+    if (!wanted || !matches(wanted, one)) return;
+    bytes += cost(one.data);
+  }
+  for (const [id, data] of blobs) {
+    const saved = await blob(storage, place, id);
+    if (saved === undefined) continue;
+    if (data !== saved) return;
+    bytes += cost(data);
+  }
+  return bytes;
+}
+
+/** Charge at least 4 KiB per record or blob, plus 61 bytes per wrapped key. */
+async function checkSpace(storage: ChatStorage, book: Ledger, fresh: Plan[], folders: Map<string, string>) {
   const room = await storage.capacity?.();
-  const cost = (data: string) => Math.max(4096, utf8(data).length + 41);
   let slots = book.slots.size + (room?.deleted ?? 0) + Number(!book.existing);
   let bytes = book.existing ? 0 : 61 + 4096;
   const key = book.existing ? await book.key() : undefined;
-  for (const { item, copies } of fresh) {
+  for (const plan of fresh) {
+    const { item } = plan;
     if (!fits(item)) throw new ChatError("tooLarge", "Record too large.");
-    const source = sourceOf(item);
-    const digest = item.imported?.digest;
-    const place = key ? await idFrom(key, JSON.stringify([source, digest, copies])) : "0".repeat(36);
-    const pending = book.slots.has(place);
-    if (!pending) { slots++; bytes += 61; }
-    const receipt = encode({ source, digest, place });
-    if (utf8(receipt).length + 41 > MAX_RECORD) throw new ChatError("tooLarge", "Receipt too large.");
+    const project = "messages" in item && item.project ? folders.get(item.project) : undefined;
+    let place = key ? await placeOf(key, plan) : "0".repeat(36);
+    while (key && book.slots.has(place)) {
+      const paid = await credit(storage, item, key, place, project);
+      if (paid !== undefined) { bytes -= paid; break; }
+      plan.abandoned = true;
+      plan.copies++;
+      place = await placeOf(key, plan);
+    }
+    if (!("messages" in item)) folders.set(item.id, place);
+    if (!book.slots.has(place)) { slots++; bytes += 61; }
     if (!room) continue;
-    if (!book.noted.has(place)) bytes += cost(receipt);
-    const { head, records, blobs, count } = prepared(item, [], "messages" in item && item.project ? place : undefined);
+    if (!book.noted.has(place)) bytes += cost(encode(receiptOf(item, place)));
+    const { head, records, blobs } = prepared(item, [], project);
     for (const one of records.length ? records : [head]) bytes += cost(one.data);
     for (const data of blobs.values()) bytes += cost(data);
-    if (pending && key) {
-      const ids = [place];
-      for (let n = 1; n < count; n++) ids.push(await idFrom(key, place + " " + n));
-      for (const one of await stored(storage, place)) bytes -= cost(one.data);
-      for (const id of prepared(item, ids).blobs.keys()) {
-        const data = await blob(storage, place, id);
-        if (data !== undefined) bytes -= cost(data);
-      }
-    }
   }
   if (slots > MAX_CHATS || (room && bytes > room.bytes)) throw new ChatError("storageFull", "There are too many chats or files.");
 }
@@ -255,16 +296,21 @@ async function checkSpace(storage: ChatStorage, book: Ledger, fresh: Plan[]) {
 export async function move(storage: ChatStorage, old: OldChats, allowed: ReadonlySet<string>, stop: AbortSignal, progress: (done: number) => void) {
   const { plans, book } = await preview(storage, old);
   const moved: Moved = { added: 0, same: 0, messages: 0, projects: 0, separate: [], preserved: [], leftOut: [], folders: [], whole: false };
-  const fresh = plans.filter(({ item, same, skip, ask }) => !same && !skip && (!ask || allowed.has(item.id)));
-  if (fresh.length) await checkSpace(storage, book, fresh);
+  const fresh = plans.filter(({ item, same, skip, ask }) => !same && !skip && (!ask || allowed.has(choiceOf(item))));
+  if (fresh.length) {
+    const projects = new Map<string, string>();
+    for (const { item, place, skip } of plans) if (!("messages" in item) && place && !skip) projects.set(item.id, place);
+    await checkSpace(storage, book, fresh, projects);
+  }
   const folders = new Map<string, string>();
   let done = 0;
   let key: Bytes | undefined;
   for (const plan of plans) {
     if (stop.aborted) return moved;
     const { item, same } = plan;
+    if (plan.abandoned) moved.abandoned = true;
     let why = plan.skip;
-    if (!same && !why && plan.ask && !allowed.has(item.id)) why = "declined";
+    if (!same && !why && plan.ask && !allowed.has(choiceOf(item))) why = "declined";
     try {
       if (!same && !why) {
         key ??= await book.key();
@@ -287,7 +333,7 @@ export async function move(storage: ChatStorage, old: OldChats, allowed: Readonl
     } else if (plan.place && !why) {
       folders.set(item.id, plan.place);
       if (!same) moved.projects++;
-    } else moved.folders.push({ name: item.name, why: why === "deleted" || why === "differs" ? why : "refused" });
+    } else moved.folders.push({ name: item.name, why: why === "deleted" || why === "declined" || why === "differs" ? why : "refused" });
     if (plan.separate && !same && !why) moved.separate.push("messages" in item ? item.title : item.name);
   }
   moved.whole = !stop.aborted;

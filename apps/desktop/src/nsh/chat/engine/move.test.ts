@@ -153,7 +153,7 @@ test("changed chat after a deleted chat is offered off, same identity after bin 
   expect((await second.engine.previewOld(await readPackage(changed)))[0]?.ask).toBe(true);
   expect((await second.move(changed)).leftOut[0]?.why).toBe("declined");
   expect(second.titles()).toEqual([]);
-  expect(await second.move(changed, undefined, undefined, new Set(["trip"]))).toMatchObject({ added: 1, leftOut: [] });
+  expect(await second.move(changed, undefined, undefined, new Set(["chat:trip"]))).toMatchObject({ added: 1, leftOut: [] });
   expect(second.titles()).toEqual(["Trip"]);
 });
 
@@ -277,7 +277,17 @@ test("a changed deleted project needs its own opt-in even if the old chat id mat
   await on.engine.saved();
   const changed = folder("2");
   expect((await on.engine.previewOld(await readPackage(changed)))[0]?.ask).toBe(true);
-  expect((await on.move(changed, undefined, undefined, new Set(["trip"]))).folders).toEqual([{ name: "Sea", why: "declined" }]);
+  expect((await on.move(changed, undefined, undefined, new Set(["chat:trip"]))).folders).toEqual([{ name: "Sea", why: "declined" }]);
   expect(on.engine.state().projects).toHaveLength(0);
   expect((await on.move(changed, undefined, undefined, new Set(["folder:trip"]))).projects).toBe(1);
+});
+
+test("a newer reader recovering a turn leaves the original complete chat alone", async () => {
+  const storage = memoryStorage();
+  const on = await device(storage);
+  await on.move({ chats: [trip(one)] });
+  const later = await readPackage({ chats: [trip(one)] });
+  required(later.chats[0]).messages = required((await readPackage({ chats: [trip(more)] })).chats[0]).messages;
+  expect(await runOn(on, later)).toMatchObject({ added: 0, same: 1, separate: [] });
+  expect((await on.open()).messages).toHaveLength(2);
 });

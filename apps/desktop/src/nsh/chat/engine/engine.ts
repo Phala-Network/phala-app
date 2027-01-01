@@ -651,6 +651,8 @@ export function createChatEngine(options: EngineOptions) {
       };
       await Promise.all(Array.from({ length: LANES }, lane));
       list();
+      // A restored chat may be deleted offline before the next poll. Show its service state first.
+      if (offered.oldChats && !lifetime.signal.aborted && chats.some((one) => one.imported?.from === "RedPill")) await takeAll();
       renewDates();
       return { imported, refused, whole: !over && !waiting.length };
     },

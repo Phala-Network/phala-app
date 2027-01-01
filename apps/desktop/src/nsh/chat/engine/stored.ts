@@ -86,7 +86,7 @@ export function decodeMessage(data: string): Message {
 /** Images have entries of their own: the message only names them. */
 export function encodeMessage(message: Message): string {
   const { role, id, parentId, createdAt, erased } = message;
-  if (erased) return encode({ role, id, parentId, createdAt, erased });
+  if (erased) return encode({ role, id, parentId, createdAt, order: message.order, erased });
   const parts = message.parts.map((part) => part.type === "image" ? { ...part, dataUrl: "" } : part);
   if (message.role === "user") return encode({ ...message, parts });
   const { status, error, verification, compaction, ...reply } = message;

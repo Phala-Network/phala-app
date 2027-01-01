@@ -116,7 +116,7 @@ test("another answer under the id of a deleted one is a new one", async () => {
   await first.engine.saved();
   const data = { chats: [chat(where, answer("Lisbon"))] };
   expect((await first.move(data)).leftOut).toEqual([{ title: "Trip", why: "declined" }]);
-  expect(await first.move(data, undefined, undefined, new Set(["a"]))).toMatchObject({ added: 1, messages: 2 });
+  expect(await first.move(data, undefined, undefined, new Set(["chat:a"]))).toMatchObject({ added: 1, messages: 2 });
   expect(linesOf(await first.open())).toEqual(["Where?"]);
 });
 
@@ -303,7 +303,7 @@ test("each damaged entry is named and each remaining chat can be saved, extra ch
   expect(old.unread.map((one) => one.id)).toEqual(["a", "missing"]);
   const pictured = chat(said("m1", null, "user", "Photo", { files: [at("d")] }));
   const missing = await readPackage({ chats: [pictured], bytes: { d: A }, corrupt: ["files/d"] });
-  expect([missing.damaged, missing.lost]).toEqual([["files/d"], [{ title: "Trip", losses: { pictures: 1 } }]]);
+  expect([missing.damaged, missing.lost]).toEqual([["files/d · Trip"], [{ title: "Trip", losses: { pictures: 1 } }]]);
   const { again } = await after({ ...mixed, chats: [required(data.chats[0]), plainChat("b", "Trip", { history: history(where) })] });
   expect(again.titles()).toEqual(["Trip"]);
   for (const message of [{}, { role: "user", content: "Hey", files: [null] }]) {
@@ -395,4 +395,28 @@ test("an empty reply with an embed, code result and source retains its place and
   const old = await readPackage({ chats: [chat(where, reply, follow("Thanks"))] });
   expect(shownIn(await old.read("a"))).toEqual(["Where?", "", "Thanks"]);
   expect(old.lost).toEqual([{ title: "Trip", losses: { results: 1, passages: 1 } }]);
+});
+
+test("a binned twin does not hide a complete restored chat in the list", async () => {
+  const data = { chats: [chat(where, answer("Paris"))] };
+  const storage = memoryStorage();
+  const first = await device(storage);
+  await first.move(data);
+  const copy = await restored(first, memoryStorage());
+  await first.engine.bin(required(first.chats()[0]).id);
+  await first.engine.saved();
+  const two = await restored(copy, storage);
+  expect(await two.move(data)).toMatchObject({ added: 0, same: 1, leftOut: [] });
+});
+
+test("erasing the first version keeps its place beside the second after reopening", async () => {
+  const first = answer("Paris");
+  const second = said("m4", "m1", "assistant", "Lisbon");
+  const { storage, again, chat: now } = await after({ chats: [chat(where, first, follow("More?"), second)] });
+  again.engine.select(now.id);
+  await again.engine.erase(required(now.messages.find((message) => textOf(message) === "Paris")).id, false);
+  await again.engine.saved();
+  const reopened = await (await device(storage)).open();
+  const lisbon = required(reopened.messages.find((message) => textOf(message) === "Lisbon"));
+  expect(versionsOf(reopened, lisbon).map((message) => message.erased ? "deleted" : textOf(message))).toEqual(["deleted", "Lisbon"]);
 });

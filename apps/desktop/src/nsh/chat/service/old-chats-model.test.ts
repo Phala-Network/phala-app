@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
 import { toJson } from "../engine/history";
 import { readExport } from "../engine/import";
-import { device } from "../engine/old-chats-device";
+import { device, readPackage } from "../engine/old-chats-device";
 import { history, type OldData, required, openedChat, said } from "../engine/old-chats-fixture";
 import { type ChatStorage, memoryStorage, memoryValues } from "../engine/storage";
 import { activePath, textOf, versionsOf } from "../engine/tree";
@@ -61,13 +61,15 @@ function view(chat: Conversation): View {
   }));
   return { title: chat.title, selected: activePath(chat).map(textOf), lines: sorted(lines) };
 }
-function sample(version: number, seed: number) {
+function sample(version: number, seed: number, turns = 0) {
   const title = "Trip " + seed + "-" + version;
   const town = "Lisbon " + version;
   const model = "model/" + seed;
   const photo = (seed + version) % 2 ? PNG : fromBase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=");
   const question = said("q", null, "user", "Where?", { files: [{ type: "image", id: "p" }] });
-  const branch = (answer: string) => history(question, said("a", "q", "assistant", answer, { model }), said("b", "a", "user", "More?"), said("c", "b", "assistant", answer + " details", { model }));
+  const chain = Array.from({ length: turns }, (_, i) => said("t" + i, i ? "t" + (i - 1) : "c", i % 2 ? "assistant" : "user", "Turn " + i, { model }));
+  const branch = (answer: string) => history(question, said("a", "q", "assistant", answer, { model }), said("b", "a", "user", "More?"),
+    said("c", "b", "assistant", answer + " details", { model }), ...answer === town ? chain : []);
   const data: OldData = { chats: [openedChat("trip", title, branch(town), { history: branch("Paris") })], bytes: { p: photo },
     manifest: { parts: 2 }, unread: [{ id: "other", part: 2 }] };
   const user = (text: string, parent: string, picture = "") => ({ text, parent, role: "user", model: "", order: 0, picture });
@@ -76,6 +78,13 @@ function sample(version: number, seed: number) {
     user("Where?", "", "data:image/png;base64," + toBase64(photo)), reply(town, "Where?"), reply("Paris", "Where?", 1),
     user("More?", "Where?/" + town), user("More?", "Where?/Paris"), reply(town + " details", "Where?/" + town + "/More?"), reply("Paris details", "Where?/Paris/More?"),
   ]) };
+  for (let i = 0; i < turns; i++) {
+    const text = "Turn " + i;
+    const parent = expected.selected.join("/");
+    expected.lines.push(i % 2 ? reply(text, parent) : user(text, parent));
+    expected.selected.push(text);
+  }
+  sorted(expected.lines);
   return { title, expected, data };
 }
 
@@ -86,20 +95,22 @@ const compare = (actual: View[], expected: View[]) => {
 
 async function run(seed: number) {
   const random = dice(seed);
-  const files = [sample(0, seed), sample(1, seed), sample(2, seed)];
+  const retry = seed % 5 === 1;
+  const files = [sample(0, seed, seed % 20 === 1 ? 96 : 0), sample(1, seed), sample(2, seed)];
   const known = new Map<string, View>();
   const gone = new Set<string>();
   let model = modelService();
   const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
   let writes = Infinity;
-  const open = async () => {
+  let offline = false;
+  const open = async (copy = memoryValues()) => {
     const service = wired(async (method, path, body) => {
-      if (method !== "GET" && writes-- <= 0) throw new Unanswered();
+      if (offline || (method !== "GET" && writes-- <= 0)) throw new Unanswered();
       return model.act(method, path, body);
     });
-    const storage: ChatStorage = vaultChats({ service, key, cipher, copy: memoryValues() });
+    const storage: ChatStorage = vaultChats({ service, key, cipher, copy });
     // Pull explicitly at every observation instead of running a background poll.
-    return device({ ...storage, changes: undefined });
+    return { ...await device({ ...storage, changes: undefined }), storage, copy };
   };
   let current = await open();
   const check = async () => {
@@ -109,14 +120,25 @@ async function run(seed: number) {
   };
   for (let step = 0; step < STEPS; step++) {
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const file = required(files[Math.floor(random() * files.length)]);
-    const action = step === 0 ? 0 : Math.floor(random() * 9);
+    // A fresh upload breaks twice, then the user deletes it offline and declines the changed one.
+    const scripted = retry && step < 6;
+    const file = required(files[scripted ? Number(step >= 4) : Math.floor(random() * files.length)]);
+    const action = scripted ? [8, 8, 0, 9, 0, 0][step] : step === 0 ? 0 : Math.floor(random() * 10);
     const chat = current.chats()[0];
-    if (action === 4 && chat) {
-      current.engine.remove(chat.id, await current.engine.asked([chat.id]));
+    if ((action === 4 || action === 9) && chat) {
+      const shown = await current.engine.asked([chat.id]);
+      offline = action === 9;
+      current.engine.remove(chat.id, shown);
       await current.engine.saved();
       known.delete(chat.title);
       gone.add(chat.title);
+      if (offline) {
+        current.engine.dispose();
+        current = await open(current.copy);
+        expect(current.titles()).toEqual([...known.keys()].sort());
+        offline = false;
+      }
+      await current.storage.delivered?.();
       if (random() < 0.5) model.rows.delete(chat.id);
     } else if (action === 5 && chat) {
       const last = chat.messages.find((m) => textOf(m) === "Paris details");
@@ -136,16 +158,25 @@ async function run(seed: number) {
       current = await open();
       await current.engine.importChats(backup.chats, [], new AbortController().signal, () => {});
     } else {
+      const fresh = !gone.has(file.title) && !known.has(file.title);
+      const erased = [...known.values()].some(({ lines }) => !lines.some(({ text }) => text === "Paris details"));
+      const shouldAsk = fresh && (gone.size > 0 || erased);
+      const plans = await current.engine.previewOld(await readPackage(file.data));
+      expect(plans.some(({ ask, same, skip }) => ask && !same && !skip)).toBe(shouldAsk);
+      const accept = scripted ? step === 5 : random() < 0.5;
+      const allowed = new Set(accept ? ["chat:trip"] : []);
       const other = action === 7 ? await open() : undefined;
-      if (action === 8) writes = Math.floor(random() * 12);
-      const take = (on: typeof current) => on.move(file.data, undefined, undefined, new Set(["trip"]));
+      if (action === 8) writes = scripted ? 2 + Math.floor(random() * 3) : Math.floor(random() * 12);
+      const take = (on: typeof current) => on.move(file.data, undefined, undefined, allowed);
       const [result] = await Promise.all([take(current), other && take(other)]);
       writes = Infinity;
       other?.engine.dispose();
+      if (scripted) expect(result.whole).toBe(step >= 2);
       if (gone.has(file.title)) expect(result.leftOut[0]?.why).toBe("deleted");
+      else if (shouldAsk && !accept) expect(result.leftOut[0]?.why).toBe("declined");
       else if (result.whole) {
         expect(result.leftOut).toEqual([]);
-        if (!known.has(file.title)) known.set(file.title, copied(file.expected));
+        if (fresh) known.set(file.title, copied(file.expected));
       }
     }
     await check();
@@ -195,14 +226,20 @@ test("the reference detects twelve independent mistakes in a reopened chat", asy
   reopened.engine.dispose();
 });
 
-for (const action of ["remove", "bin"]) {
+for (const action of ["remove", "bin", "remove after restore"]) {
   test("offline " + action + " of an imported chat survives closing and reconnecting", async () => {
     const model = modelService();
     const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
     const copy = memoryValues();
     let offline = false;
+    const protectedDeletes: boolean[] = [];
     const service = wired(async (method, path, body) => {
       if (offline) throw new Unanswered();
+      if (method === "DELETE") {
+        const chat = path.split("?")[0]?.split("/").at(-1);
+        const protectedChat = [...model.records.values()].some(({ ciphertext }) => ciphertext && fromUtf8(fromBase64(ciphertext)).includes('"place":"' + chat + '"'));
+        protectedDeletes.push(protectedChat);
+      }
       return model.act(method, path, body);
     });
     const open = () => {
@@ -211,13 +248,20 @@ for (const action of ["remove", "bin"]) {
     };
     const first = await open();
     const file = sample(0, 42);
-    await first.move(file.data);
+    if (action === "remove after restore") {
+      const source = await device(memoryStorage());
+      await source.move(file.data);
+      const backup = toJson([await source.open()], [], { instructions: "" }, 1);
+      const restored = required(readExport(JSON.parse(backup), { newId: () => crypto.randomUUID(), now: 1, missing: () => "?" }));
+      await first.engine.importChats(restored.chats, [], new AbortController().signal, () => {});
+      source.engine.dispose();
+    } else await first.move(file.data);
     const chat = await first.open();
     const shown = await first.engine.asked([chat.id]);
     offline = true;
     if (action === "bin") await first.engine.bin(chat.id);
     else first.engine.remove(chat.id, shown);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await first.engine.saved();
     first.engine.dispose();
     const mid = await open();
     const during = mid.chats().filter((c) => !c.binnedUntil);
@@ -226,6 +270,10 @@ for (const action of ["remove", "bin"]) {
     const last = await open();
     await last.storage.delivered?.();
     await last.engine.refreshList();
+    if (action !== "bin") {
+      expect(protectedDeletes.length > 0).toBe(true);
+      expect(protectedDeletes.every(Boolean)).toBe(true);
+    }
     expect([during.length, last.chats().filter((c) => !c.binnedUntil).length]).toEqual([0, 0]);
     expect((await last.move(file.data)).leftOut[0]?.why).toBe(action === "bin" ? "binned" : "deleted");
     last.engine.dispose();

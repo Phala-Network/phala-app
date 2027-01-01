@@ -1987,7 +1987,7 @@ components:
         usage: {$ref: "#/components/schemas/Usage"}
     ErasedMessage:
       description: >-
-        What is left of a deleted message. It has the `role`, `id`, `parentId` and
+        What is left of a deleted message. It keeps its role, id, parent id, sibling order and
         `createdAt` it had, and nothing else that it held, unknown members included. It
         is left out of requests and shown as "Message deleted", or not at all.
       type: object
@@ -1997,6 +1997,7 @@ components:
         id: {$ref: "#/components/schemas/Id"}
         parentId: {type: [string, "null"], format: uuid}
         createdAt: {type: integer}
+        order: {$ref: "#/components/schemas/Order"}
         erased: {const: true}
     StoredCompaction:
       description: |
@@ -2126,6 +2127,7 @@ components:
         source: {type: string, description: JSON tuple of kind and original account and item ids.}
         digest: {type: string}
         place: {$ref: "#/components/schemas/Id"}
+        messages: {type: integer, minimum: 0, description: Number of messages when this chat was first imported.}
     StoredComputer:
       description: >-
         The files of the user's computer, between runs. It has no messages. The client

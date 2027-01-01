@@ -1,5 +1,8 @@
 // The chats of one vault. The service holds them, and this device keeps a copy
 // of the same ciphertext to read without a connection.
+import { rememberRemoval } from "../engine/move";
+import { decode, type Head, isChat } from "../engine/stored";
+import { offered } from "../engine/trial";
 import { BIN, type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type KeyValues, type HeadChange, type ManyValues, type ReadHeads, type ReadRecords, type Removed, RevisionConflict, type SharedValues, staged } from "../engine/storage";
 import { ChatError, type TurnStore } from "../engine/types";
 import { type Bytes, fromBase64, fromUtf8, readAll, randomBytes, toBase64, utf8 } from "./bytes";
@@ -730,6 +733,17 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     const waiting = await waitingOf(copy, chat);
     // What is written to it goes first, and then it is looked at again.
     if (!waiting || waiting.done || before.has(chat)) return;
+    if (offered.oldChats && waiting.to !== "restore" && !waiting.any) {
+      // Until delivery the encrypted head stays in the copy. A resync may have cleared the copy.
+      const local = await kept(chat, chat);
+      const record = local ? await openKept(chat, chat, local) : await storage.record(chat, chat);
+      if (record) {
+        let head: Head | undefined;
+        try { head = decode<Head>(record.data); } catch { /* An unknown record has no import identity we can use. */ }
+        if (head && isChat(head) && head.imported?.from === "RedPill") await rememberRemoval(storage, { ...head, id: chat, messages: [] });
+      }
+      if (!await stillWaits(chat, waiting, copy)) return;
+    }
     if (waiting.to === "remove") return erased(chat, waiting);
     try {
       const now = await ask<WireChat & { before: number }>({ method: waiting.to === "bin" ? "PUT" : "DELETE", path: `/v1/chats/${chat}/bin` });
@@ -878,7 +892,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     }
   };
 
-  return {
+  const storage: VaultChats = {
     async heads(here) {
       const { failure } = here ? { failure: undefined } : await syncIfPossible();
       const first = !told;
@@ -1204,4 +1218,5 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       return Object.fromEntries([...live, ...removed.flat()]);
     },
   };
+  return storage;
 }

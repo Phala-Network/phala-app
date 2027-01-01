@@ -1674,8 +1674,8 @@ test("every text that says what is final, or can be brought back, is one of thos
     file: ["project.fileFinal"],
     // What changed since the question stays: "a deletion that waited takes nothing that was written since".
     refused: ["delete.changed"],
-    // A changed source chat is offered switched off after a local deletion (move.test.ts).
-    import: ["old.deletedBefore"],
+    // A changed source chat or project is offered switched off after a local deletion (move.test.ts).
+    import: ["old.deletedBefore", "old.deletedProject"],
     // Nothing brings a link back: `what_was_deleted_erased_or_replaced_comes_back_for_seven_days`.
     links: ["delete.links", "share.ends.one", "share.ends.other", "share.maybe"],
     // `a_deleted_vault_is_final`.

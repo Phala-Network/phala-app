@@ -17,7 +17,7 @@ type Row = Record<string, unknown>;
 /** What of the old chats has no place here, or cannot be read. */
 export const LOSSES = [
   "pictures", "smaller", "originals", "files", "cut", "passages", "results", "tags", "prompts", "parameters", "ratings", "details", "system",
-  "links", "sealed", "shown", "unfiled", "folders", "instructions", "memories", "notes", "knowledge", "saved",
+  "links", "sealed", "shown", "parent", "largeFolder", "unfiled", "folders", "instructions", "memories", "notes", "knowledge", "saved",
 ] as const;
 export type Loss = typeof LOSSES[number];
 export type Losses = Partial<Record<Loss, number>>;
@@ -31,6 +31,7 @@ export interface OldChats {
   chats: Conversation[];
   /** Missing or damaged entries. Unverified bytes are never displayed. */
   damaged: string[];
+  oversized: string[];
   unread: readonly { id: string; title?: string; why: Unread }[];
   projects: WholeProject[];
   instructions: string;
@@ -135,17 +136,23 @@ export async function readOldPackage(zip: Zip, options: OldOptions): Promise<Old
   isSound(!zip.duplicate);
   const { account, part, chats: listed, entries } = manifestOf(told, zip.names);
   let room = (options.budget ?? 512 * MiB) - about.length;
-  const charge = (size: number) => { if ((room -= size) < 0) throw new PackageError("tooLarge"); };
+  const charge = (size: number) => {
+    if (size > room) throw new PackageError("tooLarge");
+    room -= size;
+  };
+  const oversized = new Set<string>();
   const damaged: string[] = [];
   const data = new Map<string, unknown>();
   const owners = new Set<string>();
   const blobs = new Map<string, Uint8Array>();
-  for (const [path, sum] of entries) {
-    if (sum.size > MAX_ENTRY) throw new PackageError("tooLarge");
-    charge(sum.size);
+  // Read small chat descriptions before large attachments can use up the unpack budget.
+  const priority = (path: string) => path.startsWith("chats/") ? 0 : path.startsWith("files/") ? 2 : 1;
+  for (const [path, sum] of [...entries].sort(([a, x], [b, y]) => priority(a) - priority(b) || x.size - y.size)) {
+    if (sum.size > MAX_ENTRY || sum.size > room) { oversized.add(path); continue; }
     try {
-      const bytes = await zip.read(path, MAX_ENTRY);
+      const bytes = await zip.read(path, Math.max(1, sum.size));
       isSound(bytes && bytes.length === sum.size && await hashOf(bytes) === sum.sha256);
+      charge(bytes.length);
       if (path.startsWith("files/")) blobs.set(path.slice(6), bytes);
       else if (path.endsWith(".json")) {
         const value = jsonOf(bytes);
@@ -155,8 +162,8 @@ export async function readOldPackage(zip: Zip, options: OldOptions): Promise<Old
         if (owner) owners.add(owner);
       }
     } catch (error) {
-      if (error instanceof DocumentError && error.trouble === "unpacked") throw new PackageError("tooLarge");
-      damaged.push(path);
+      if (error instanceof DocumentError && error.trouble === "unpacked") oversized.add(path);
+      else damaged.push(path);
     }
   }
   isSound(owners.size <= 1);
@@ -176,7 +183,8 @@ export async function readOldPackage(zip: Zip, options: OldOptions): Promise<Old
   };
   const files = byId("files.json");
   const folders = byId("folders.json");
-  const sizes = new Map([...files].map(([id, meta]) => [id, utf8(JSON.stringify(meta)).length]));
+  const badFiles = new Set(damaged);
+  const affected = new Map<string, Set<string>>();
   if (data.has("settings.json") && !isRow(data.get("settings.json"))) damaged.push("settings.json");
   const settings = row(data.get("settings.json"));
   const losses: Losses = {};
@@ -191,13 +199,18 @@ export async function readOldPackage(zip: Zip, options: OldOptions): Promise<Old
     rated.set(chat, (rated.get(chat) ?? new Set()).add(String(row(meta).message_id ?? id)));
   }
   // Include every original referenced file, even where conversion failed or was lossy.
+  const nameFiles = ({ used }: Context, title: string) => {
+    for (const id of used.keys()) {
+      const path = "files/" + id;
+      if (badFiles.has(path) || oversized.has(path)) affected.set(path, (affected.get(path) ?? new Set()).add(title));
+    }
+  };
   const context = (own: Losses): Context => {
     const used = new Map<string, unknown>();
     return { ...options, files, folders, rated, prompt, account: account.id, lose: countIn(own), used,
-      file(id) {
+      charge, file(id) {
         const bytes = blobs.get(id);
         const meta = files.get(id);
-        charge((bytes?.length ?? 0) * 2 + (sizes.get(id) ?? 0) * 2);
         used.set(id, [meta, bytes && entries.get("files/" + id)?.sha256]);
         return bytes;
       },
@@ -213,9 +226,18 @@ export async function readOldPackage(zip: Zip, options: OldOptions): Promise<Old
     const own: Losses = {};
     const source = data.get("chats/" + id + ".json");
     if (!entries.has("chats/" + id + ".json")) damaged.push("chats/" + id + ".json");
-    const chat = await chatOf(id, source, context(own));
+    const before = room;
+    const ctx = context(own);
+    const chat = await chatOf(id, source, ctx).catch((error): NotRead => {
+      if (!(error instanceof PackageError) && !(error instanceof RangeError)) throw error;
+      return { why: "tooLarge", title: titleOf(source)?.slice(0, 200) };
+    });
+    nameFiles(ctx, chat.title ?? id);
     rated.delete(id);
-    if ("why" in chat) unread.push({ id, ...chat });
+    if ("why" in chat) {
+      room = before;
+      unread.push({ id, ...chat, why: oversized.has("chats/" + id + ".json") ? "tooLarge" : chat.why });
+    }
     else {
       chats.push(chat);
       if (Object.keys(own).length) lost.push({ title: chat.title, losses: own });
@@ -235,18 +257,32 @@ export async function readOldPackage(zip: Zip, options: OldOptions): Promise<Old
   countIn(losses)("knowledge", (list("knowledge.json")).length);
   countIn(losses)("saved", (list("prompts.json")).length);
   const projects: WholeProject[] = [];
+  const unavailable = new Set<string>();
   for (const id of folders.keys()) {
     const own: Losses = {};
-    const project = await projectOf(id, context(own)).catch((error) => {
-      if (!(error instanceof Damaged)) throw error;
-      damaged.push(words(folders.get(id)?.name) ?? "folders.json/" + id);
+    const before = room;
+    const ctx = context(own);
+    const title = words(folders.get(id)?.name) ?? "folders.json/" + id;
+    const project = await projectOf(id, ctx).catch((error) => {
+      if (error instanceof Damaged) { damaged.push(title); return null; }
+      if (!(error instanceof PackageError) && !(error instanceof RangeError)) throw error;
     });
-    if (!project) continue;
-    if (!fits(project.instructions.length > MAX_INSTRUCTIONS ? { ...project, instructions: "" } : project)) throw new PackageError("tooLarge");
+    nameFiles(ctx, title);
+    if (!project || !fits(project.instructions.length > MAX_INSTRUCTIONS ? { ...project, instructions: "" } : project)) {
+      room = before;
+      if (project !== null) lost.push({ title, losses: { largeFolder: 1 } });
+      unavailable.add(id);
+      continue;
+    }
     projects.push(project);
     if (Object.keys(own).length) lost.push({ title: project.name, losses: own });
   }
-  return { source: "RedPill", account, chats, unread, losses, damaged, lost, memories, projects, instructions: prompt.length <= MAX_INSTRUCTIONS ? prompt : "" };
+  for (const chat of chats) if (chat.project && unavailable.has(chat.project)) {
+    chat.project = undefined;
+    lost.push({ title: chat.title, losses: { unfiled: 1 } });
+  }
+  const named = (path: string) => affected.has(path) ? [path, ...affected.get(path) ?? []].join(" · ") : path;
+  return { source: "RedPill", account, chats, unread, losses, damaged: damaged.map(named), oversized: [...oversized].map(named), lost, memories, projects, instructions: prompt.length <= MAX_INSTRUCTIONS ? prompt : "" };
 }
 
 type NotRead = { title?: string; why: Unread };
@@ -261,6 +297,7 @@ interface Context extends OldOptions {
   /** What the user told every reply. */
   prompt: string;
   account: string;
+  charge: (size: number) => void;
   file: (id: string) => Uint8Array | undefined;
   used: Map<string, unknown>;
 }
@@ -298,6 +335,7 @@ async function projectOf(id: string, context: Context): Promise<WholeProject> {
         lose("files");
         return [];
       }
+      context.charge(textSize);
       if (mediaType !== "text/plain") lose("originals");
       return [{ id: file, name, mediaType, size, text, textSize }];
     }),
@@ -319,7 +357,7 @@ function documentOf(item: Row, files: ReadonlyMap<string, Row>) {
 
 /** A message of the old history with the id it is stored under there. */
 type Old = Row & { id: string };
-interface Copy { messages: Map<string, Old>; current?: string }
+interface Copy { messages: Map<string, Old>; current?: string; line: boolean }
 const contentOf = ({ content }: Row): string => typeof content === "string" ? content : rows(content).flatMap((part) => words(part.text) ?? []).join("\n\n");
 class Damaged extends Error {}
 function check(ok: unknown): asserts ok { if (!ok) throw new Damaged(); }
@@ -331,7 +369,7 @@ function copiesOf(source: Row): Copy[] {
   const tree = row(history).messages;
   check((history == null || isRow(history)) && (tree == null || isRow(tree)) && validList(messages));
   const copies: Copy[] = [];
-  const add = (entries: [string, unknown][], current?: string) => {
+  const add = (entries: [string, unknown][], current?: string, line = false) => {
     const found = new Map<string, Old>();
     for (const [id, m] of entries) {
       check(words(id) && !found.has(id) && isRow(m) && (m.id == null || m.id === id) && (m.parentId == null || words(m.parentId))
@@ -339,24 +377,24 @@ function copiesOf(source: Row): Copy[] {
         && (m.role == null || ["assistant", "user", "system"].includes(String(m.role))) && (m.model == null || typeof m.model === "string")
         && (typeof m.content === "string" || validList(m.content)) && validList(m.files) && rows(m.files).every((item) => Object.keys(item).length)
         && (m.content != null || m.files || m.error || m.model || m.role));
-      found.set(id, { ...m, id });
+      found.set(id, { ...m, id, content: m.content === "" ? undefined : m.content });
     }
-    if (found.size) copies.push({ messages: found, current });
+    if (found.size) copies.push({ messages: found, current, line });
   };
   add(Object.entries(row(tree)), words(row(history).currentId));
   let before: string | undefined;
   const line = rows(messages).map((m, index): [string, Old] => {
     const id = words(m.id) ?? "line:" + index;
-    const message = { parentId: before, ...m, id };
+    const message = { ...m, id };
     before = id;
     return [id, message];
   });
-  add(line, before);
+  add(line, before, true);
   return copies;
 }
 
 /** Resolve each path before joining equivalent nodes. A child of a merged answer follows that version. */
-function treeOf(copies: Copy[]) {
+function treeOf(copies: Copy[], lose: Lose) {
   const all = new Map<string, Old[]>();
   const owner = new Map<Old, Copy>();
   const rank = new Map<Old, number>();
@@ -379,9 +417,17 @@ function treeOf(copies: Copy[]) {
   for (const [id, versions] of all) {
     const candidates = parents.get(id);
     if (candidates?.size === 1) for (const m of versions) m.parentId ??= [...candidates][0];
-    for (const field of ["parentId", "role", "model", "modelName", "selectedModelId", "timestamp", "files", "content", "sources"]) {
+    for (const field of ["parentId", "role", "model", "modelName", "selectedModelId", "timestamp", "files", "content", "sources", "citations", "error", "embeds", "code_executions"]) {
       const values = new Map(versions.filter((m) => m[field] != null).map((m) => [canonical(m[field]), m[field]]));
       if (values.size === 1) for (const m of versions) if (m[field] == null) m[field] = [...values.values()][0];
+    }
+  }
+  // A flat list may omit a turn. Use its order only after considering both histories.
+  for (const copy of copies) if (copy.line) {
+    let previous: string | undefined;
+    for (const m of copy.messages.values()) {
+      if (m.parentId === undefined) m.parentId = previous;
+      previous = m.id;
     }
   }
   const tree: { message: Old; parentId: string | null; id: string; order: number }[] = [];
@@ -389,25 +435,33 @@ function treeOf(copies: Copy[]) {
   const resolved = new Map<Old, string | null>();
   const depthAt = new Map<Old, number>();
   const groups = new Map<string | null, typeof tree>();
-  const parentOf = (m: Old) => {
+  const detached = new Set<Old>();
+  const parentOf = (m: Old, depth: number): Old | undefined => {
     const up = words(m.parentId);
-    return up && (owner.get(m)?.messages.get(up) ?? all.get(up)?.[0]);
+    if (!up) return;
+    const local = owner.get(m)?.messages.get(up);
+    if (local) return local;
+    const others = all.get(up) ?? [];
+    // Equal original IDs can resolve to different versions along different paths.
+    if (others.length && new Set(others.map((one) => place(one, depth + 1))).size === 1) return others[0];
+    detached.add(m);
+    return;
   };
   const place = (m: Old, depth = 0): string | null => {
     if (depth > DEPTH) throw new PackageError("tooLarge");
     if (resolved.has(m)) return resolved.get(m) ?? null;
     check(!depthAt.has(m));
     depthAt.set(m, 0);
-    const parent = parentOf(m);
+    const parent = parentOf(m, depth);
     const parentId = parent ? place(parent, depth + 1) : null;
     const level = (parent && depthAt.get(parent) || 0) + 1;
     if (level > DEPTH) throw new PackageError("tooLarge");
     depthAt.set(m, level);
-    const identity = (message: Old) => canonical([m.id, parentId, message.role, message.model, message.selectedModelId, message.files, message.error, message.sources]);
+    const identity = (message: Old) => canonical([m.id, parentId, message.role, message.model, message.selectedModelId, message.files, message.error, message.sources, message.citations, message.embeds, message.code_executions]);
     if (m.done === false && typeof m.content === "string") {
       const full = all.get(m.id)?.find((one) => {
         if (one.done === false || typeof one.content !== "string" || !one.content.startsWith(String(m.content)) || identity(one) !== identity(m)) return false;
-        const other = parentOf(one);
+        const other = parentOf(one, depth);
         return (other ? place(other, depth + 1) : null) === parentId;
       });
       if (full) { m.content = full.content; m.done = true; }
@@ -426,7 +480,9 @@ function treeOf(copies: Copy[]) {
       return id;
     };
     const merged = words(row(m.merged).content);
-    let id = m.role === "system" || !(m.content || m.error || m.files || m.role === "user" || merged) ? parentId : add(m);
+    const hasResult = [m.embeds].flat().some(Boolean) || rows(m.code_executions).length || rows(m.sources).length || rows(m.citations).length;
+    const keep = m.content || m.error || m.files || m.role === "user" || merged || hasResult;
+    let id = m.role !== "system" && keep ? add(m) : parentId;
     if (merged && merged !== m.content) id = add({ id: m.id, role: m.role, model: m.model, timestamp: m.timestamp, content: merged, done: true, files: [] });
     resolved.set(m, id);
     return id;
@@ -438,20 +494,27 @@ function treeOf(copies: Copy[]) {
     if (!shown && selected) shown = resolved.get(selected) ?? null;
   }
   for (const siblings of groups.values()) siblings.sort((a, b) => a.order - b.order).forEach((entry, index) => { entry.order = index; });
+  lose("parent", detached.size);
   return { tree, shown, all };
+}
+
+function titleOf(content: unknown) {
+  const { row: about, opened } = row(content);
+  const plain = row(row(about).chat);
+  return [...rows(opened).map((copy) => copy.title), plain.title, row(about).title].map(words).find((one) => one && one !== "New Chat");
 }
 
 async function chatOf(id: string, content: unknown, context: Context): Promise<Conversation | NotRead> {
   const { row: about, opened } = row(content);
   const plain = row(row(about).chat);
-  const named = [...rows(opened).map((copy) => copy.title), plain.title, row(about).title].map(words).find((one) => one && one !== "New Chat");
+  const named = titleOf(content);
   const not = (why: Unread): NotRead => ({ title: named?.slice(0, 200), why });
   if (!isRow(about) || !isRow(about.chat) || !Array.isArray(opened) || !opened.every(isRow)) return not("damaged");
   if (about.id !== id || !validList(plain.files)) return not("damaged");
   const { lose } = context;
   let result: ReturnType<typeof treeOf>;
   try {
-    result = treeOf([...opened, plain].flatMap(copiesOf));
+    result = treeOf([...opened, plain].flatMap(copiesOf), lose);
   } catch (error) {
     if (error instanceof Damaged) return not("damaged");
     throw error;
@@ -567,6 +630,7 @@ async function filesOf(message: Old, context: Context): Promise<MessagePart[]> {
       continue;
     }
     const read = fit({ unit: "percent", pieces: [whole], of: 1 }, room);
+    context.charge(sizeOf(read.text));
     room -= sizeOf(read.text);
     if (read.extent) lose("cut");
     if (mediaType !== "text/plain") lose("originals");
@@ -577,7 +641,7 @@ async function filesOf(message: Old, context: Context): Promise<MessagePart[]> {
 
 const AT_SERVER = /\/files\/([\w-]+)(?:\/content)?/;
 
-async function pictureIn(url: string, name: string | undefined, { lose, missing, shrink, file: bytesOf, files }: Context): Promise<MessagePart> {
+async function pictureIn(url: string, name: string | undefined, { lose, missing, shrink, file: bytesOf, files, charge }: Context): Promise<MessagePart> {
   const file = AT_SERVER.exec(url)?.[1];
   const called = name ?? words(files.get(file ?? "")?.filename);
   const bytes = url.startsWith("data:") ? fromDataUrl(url) : file ? bytesOf(file) : undefined;
@@ -587,8 +651,12 @@ async function pictureIn(url: string, name: string | undefined, { lose, missing,
       picture = withoutMetadata(await shrink(bytes, SMALL));
       if (picture) lose("smaller");
     }
-    if (bytes && picture && lengthOf(picture) <= MAX_BLOB) return { type: "image", id: "", name: called ?? "image", dataUrl: `data:${picture.type};base64,${toBase64(picture.bytes)}` };
-  } catch {
+    if (bytes && picture && lengthOf(picture) <= MAX_BLOB) {
+      charge(lengthOf(picture));
+      return { type: "image", id: "", name: called ?? "image", dataUrl: `data:${picture.type};base64,${toBase64(picture.bytes)}` };
+    }
+  } catch (error) {
+    if (error instanceof PackageError) throw error;
     // Of a kind that nothing here can show.
   }
   lose("pictures");
@@ -686,7 +754,7 @@ function sourceParts(message: Old, { lose }: Context): MessagePart[] {
       found.set(from, url ? { n: found.size + 1, url, title: words(meta.title) ?? words(meta.name) ?? words(about.name) ?? url } : undefined);
     }
   }
-  if (found.size) lose("passages");
+  if (all.length) lose("passages");
   const sources = [...found.values()].filter((source) => source !== undefined);
   // Some answers do not say what was searched for, and then it is named by what was found.
   return sources[0] ? [{ type: "search", query: [...asked].join(", ") || sources[0].title, sources }] : [];

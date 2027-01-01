@@ -63,8 +63,8 @@ export function withFollowing<T extends Pick<Message, "id" | "parentId">>(messag
 }
 
 /** What is left of a deleted message: its place among the others. */
-export function shellOf({ role, id, parentId, createdAt }: Message): Message {
-  const place = { id, parentId, createdAt, parts: [], erased: true };
+export function shellOf({ role, id, parentId, createdAt, order }: Message): Message {
+  const place = { id, parentId, createdAt, ...order !== undefined && { order }, parts: [], erased: true };
   return role === "user" ? { role, ...place }
     : { role, ...place, model: "", status: "done", responses: [], run: { id: "", cursor: 0, at: 0, state: "over" } };
 }

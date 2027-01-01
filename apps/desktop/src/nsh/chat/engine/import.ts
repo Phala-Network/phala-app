@@ -140,7 +140,7 @@ function ownChat(chat: Row, { newId, now, missing }: ImportOptions): Conversatio
   const ids = new Map(found.map((message) => [message.id, newId()]));
   const messages = found.map((message): Message => {
     const base = {
-      id: ids.get(message.id)!, parentId: ids.get(message.parentId) ?? null, createdAt: Number(message.createdAt) || now, erased: message.erased === true || undefined,
+      id: ids.get(message.id)!, parentId: ids.get(message.parentId) ?? null, createdAt: Number(message.createdAt) || now, erased: message.erased === true || undefined, origin: originIn(message),
       parts: rows(message.parts).filter(isPart).map((part) => part.type === "image" ? ownImage(part, newId(), missing) : part.type === "file" ? { ...part, id: newId() } : withoutFile(part)),
     };
     if (message.role === "user") return { role: "user", ...base };
@@ -158,6 +158,12 @@ function ownChat(chat: Row, { newId, now, missing }: ImportOptions): Conversatio
     imported: { ...(words(origin.from) && words(origin.id) ? { from: origin.from as ImportSource, id: origin.id as string } : { from: "Phala", id }), at: now },
     chosen: Object.fromEntries(Object.entries(row(chat.chosen)).flatMap(([parent, child]) => ids.has(child) && (!parent || ids.has(parent)) ? [[ids.get(parent) ?? "", ids.get(child)!]] : [])),
   };
+}
+
+/** What the message was made from in the old RedPill Chat, so that it is known when those chats are taken over again. */
+function originIn({ origin }: Row): Message["origin"] {
+  const { id, hash } = row(origin);
+  return words(id) && typeof hash === "string" ? { id: id as string, hash } : undefined;
 }
 
 /** Without metadata, as when it is added to a message: the file may be older than that rule. */

@@ -244,6 +244,8 @@ interface MessageBase {
   parts: readonly MessagePart[];
   /** It was deleted. Only its place is left, for the messages after it. */
   erased?: boolean;
+  /** What it was made from in another app, if that app's chats may be taken over again: its id there, and a hash of what it said. */
+  origin?: { id: string; hash: string };
 }
 
 export interface UserMessage extends MessageBase {

@@ -4,7 +4,7 @@ import { BIN, type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate,
 import { ChatError, type TurnStore } from "../engine/types";
 import { type Bytes, fromBase64, fromUtf8, readAll, randomBytes, toBase64, utf8 } from "./bytes";
 import { type RecordCipher, Unanswered } from "./channel";
-import { type AccountKey, unwrapChatKey, wrapChatKey } from "./keys";
+import { type AccountKey, idFrom, unwrapChatKey, wrapChatKey } from "./keys";
 import { refusedWith, shutOut, type VaultService } from "./service";
 
 interface WrappedKey {
@@ -394,6 +394,15 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     if (!wraps.length) return (await open(chat, chat, { revision: NOTE, ciphertext })).data;
     return fromUtf8(await cipher.openRecord(await Promise.any(wraps.map((wrapped) => unwrapChatKey(account, chat, wrapped))), place(chat, chat, NOTE), fromBase64(ciphertext)));
   };
+  /** All that the service has of a chat, whatever is in the copy. */
+  const pagesOf = async (chat: string): Promise<Changes[]> => {
+    const pages: Changes[] = [];
+    do {
+      const after = pages.at(-1)?.cursor ?? 0;
+      pages.push(await ask<Changes>({ method: "GET", path: `${changesAfter(after, chat)}${after ? "&whole=true" : ""}`, once: after > 0 }));
+    } while (pages.at(-1)!.more);
+    return pages;
+  };
   /** Chats whose copy was damaged and is read again. Once: what the service has may be no better. */
   const mended = new Map<string, Promise<void>>();
   const mend = (chat: string): Promise<void> => {
@@ -401,11 +410,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     if (known) return known;
     const mending = (async () => {
       const before = new Map(await copy.entriesOf(recordAt(chat)));
-      const pages: Changes[] = [];
-      do {
-        const after = pages.at(-1)?.cursor ?? 0;
-        pages.push(await ask<Changes>({ method: "GET", path: `${changesAfter(after, chat)}${after ? "&whole=true" : ""}`, once: after > 0 }));
-      } while (pages.at(-1)!.more);
+      const pages = await pagesOf(chat);
       await step(async (now) => {
         const here = await keptChat(chat, now);
         if (!here) return;
@@ -676,6 +681,17 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       return { changes: await news(), heard };
     },
     sync,
+    idFor: async (name, chat) => idFrom(chat ? await keyFor(chat) : account, name),
+    async stored(chat) {
+      const pages = await pagesOf(chat);
+      const about = pages.flatMap(({ chats }) => chats).findLast(({ id, deleted }) => id === chat && !deleted);
+      const records = pages.flatMap(({ records }) => records).filter(({ ciphertext }) => ciphertext);
+      return Promise.all(records.map(({ id, revision, ciphertext }) => open(chat, id, { revision: revision!, ciphertext: ciphertext! }, about)));
+    },
+    async storedBlob(chat, id) {
+      const [key, sealed] = [await knownKey(chat), await fetchBlob(chat, id)];
+      return key && sealed && fromUtf8(await cipher.openBlob(key, { vault, chat, blob: id }, sealed));
+    },
     deliver: deliverAll,
     delivered: allDelivered,
     async records(chats, known = () => 0, here) {

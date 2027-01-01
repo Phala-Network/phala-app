@@ -1487,6 +1487,21 @@ components:
             - {$ref: "#/components/schemas/StoredProject"}
             - {$ref: "#/components/schemas/StoredComputer"}
             - {$ref: "#/components/schemas/StoredSettings"}
+    Origin:
+      type: object
+      description: |
+        What a message was made from in an app whose chats may be taken over more than
+        once, as the old RedPill Chat. Who does it again adds only what is not here.
+
+        The ids of such a chat and of what is in it are made by the client, as UUIDs of
+        version 8: the first 16 bytes of HKDF-SHA256 without salt, info
+        `phala-chat ids v1|{name}`, with the version and variant bits set. The key is the
+        account key for the chat, and the chat key for all in it. So every device makes the
+        same ones, and who sees the ids cannot match them with those of the other app.
+      required: [id, hash]
+      properties:
+        id: {type: string, description: Its id there.}
+        hash: {type: string, description: Of what it said there. Empty for a message that stands for one that was lost.}
     StoredUserMessage:
       type: object
       required: [role, id, parentId, createdAt, parts]
@@ -1496,6 +1511,7 @@ components:
         parentId: {type: [string, "null"], format: uuid, description: The message this one follows. Messages with one parent are versions of each other.}
         createdAt: {type: integer}
         parts: {type: array, items: {$ref: "#/components/schemas/Part"}}
+        origin: {$ref: "#/components/schemas/Origin"}
     StoredReply:
       description: Written by the service while `run.state` is `open`; afterwards by clients, to add `verification`.
       type: object
@@ -1505,6 +1521,7 @@ components:
         id: {$ref: "#/components/schemas/Id"}
         parentId: {$ref: "#/components/schemas/Id"}
         createdAt: {type: integer}
+        origin: {$ref: "#/components/schemas/Origin"}
         model: {type: string}
         status:
           type: string

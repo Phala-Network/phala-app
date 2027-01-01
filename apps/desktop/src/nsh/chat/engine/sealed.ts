@@ -39,6 +39,7 @@ export function sealedStorage(storage: ChatStorage, key: CryptoKey): ChatStorage
     heads: async () => openAll(await storage.heads()),
     records: async (chats) => openAll(await storage.records(chats)),
     readTo: storage.readTo,
+    idFor: storage.idFor,
     async record(chat, id) {
       const record = await storage.record(chat, id);
       return record && { ...record, data: await open(record.data, "record", chat, id, record.revision) };

@@ -76,6 +76,19 @@ export async function unwrapChatKey(account: AccountKey, chat: string, wrapped: 
   return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: nonce, additionalData: utf8(chat) }, aes, whole.slice(1 + NONCE)));
 }
 
+/**
+ * An id made from a name under the account key, or a chat's: the same on every device and each time, and nobody
+ * without the key can tell what it was made from.
+ */
+export async function idFrom(key: AccountKey | Bytes, name: string): Promise<string> {
+  const base = key instanceof Uint8Array ? await crypto.subtle.importKey("raw", key, "HKDF", false, ["deriveBits"]) : key.key;
+  const bytes = (await derive(base, `phala-chat ids v1|${name}`)).slice(0, 16);
+  // Version 8 of RFC 9562 is for ids that are made in a way of their own.
+  bytes[6] = bytes[6]! & 0x0f | 0x80;
+  bytes[8] = bytes[8]! & 0x3f | 0x80;
+  return toHex(bytes).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
+}
+
 /** What a passkey or a recovery code turns into: a key for the wrap, and a secret that removes it. */
 export interface Wrapping {
   secret: Bytes;

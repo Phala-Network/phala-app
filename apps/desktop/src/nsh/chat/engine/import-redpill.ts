@@ -25,8 +25,7 @@ export type Unread = "locked" | "failed" | "damaged" | "elsewhere";
 
 /** A message with its old id as its id, and what it was made from. */
 export type OldMessage = Message & { origin: Origin };
-/** Kept with each message, so that a later package is known by it: the old id, and a hash of what was there. */
-export interface Origin { id: string; hash: string }
+type Origin = NonNullable<Message["origin"]>;
 /** All ids in it are old ones: whoever stores it gives it those of the vault. */
 export type OldChat = Omit<Conversation, "messages"> & { messages: OldMessage[] };
 

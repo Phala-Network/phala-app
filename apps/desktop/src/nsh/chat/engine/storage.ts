@@ -1,8 +1,8 @@
-import { type Bytes, fromBase64, toBase64, utf8 } from "../service/bytes";
+import { type Bytes, fromBase64, toBase64, toHex, utf8 } from "../service/bytes";
 import { ChatError, type RemovalWaits } from "./types";
 
 /** What the service takes for one record. */
-const MAX_RECORD = 1024 * 1024;
+export const MAX_RECORD = 1024 * 1024;
 
 /** One encrypted entry at the service, and one entry here: a message, or what the list shows of a chat. */
 export interface ChatRecord {
@@ -88,6 +88,15 @@ export interface ChatStorage {
   readTo(chat: string): Promise<number>;
   /** One record as it is now. */
   record(chat: string, id: string): Promise<ChatRecord | undefined>;
+  /**
+   * An id for a name, the same each time and on every device of the account: of a chat, or with `chat` of
+   * something in it, which makes that chat if there is none. Rejects with `conflict` for a chat that was deleted.
+   */
+  idFor(name: string, chat?: string): Promise<string>;
+  /** The records of a chat as the service has them, whatever this device keeps. */
+  stored?(chat: string): Promise<ChatRecord[]>;
+  /** The same for an image. */
+  storedBlob?(chat: string, id: string): Promise<string | undefined>;
   /**
    * Writes the next revision. Throws `RevisionConflict` when the stored one is not
    * the one before it, and `ChatError` with `busy` for a reply the service still writes.
@@ -329,6 +338,10 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
     // Here nothing is ever behind.
     readTo: async () => 0,
     record: read,
+    async idFor(name, chat = "") {
+      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(JSON.stringify([chat, name]))));
+      return toHex(hash).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/, "$1-$2-$3-$4-$5");
+    },
     write({ chat, id, revision, data }) {
       const written = last.then(async () => {
         const current = await read(chat, id);

@@ -788,6 +788,20 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       heads.set(id, headOf(conversation));
     },
 
+    /** Stores what describes a chat whose messages are stored. False when it is there already: another device was first. */
+    async addHead(conversation: Conversation): Promise<boolean> {
+      const record = recordsOf({ ...conversation, messages: [] })[0]!;
+      try {
+        await storage.write(record);
+      } catch (error) {
+        if (error instanceof RevisionConflict) return false;
+        throw error;
+      }
+      known(record);
+      heads.set(conversation.id, headOf(conversation));
+      return true;
+    },
+
     /** `before` is the list of memories that `change` was made to. */
     saveSettings(change: Partial<ChatSettings>, before: readonly Memory[] = []) {
       changes = withChange(changes, change, before, Date.now());

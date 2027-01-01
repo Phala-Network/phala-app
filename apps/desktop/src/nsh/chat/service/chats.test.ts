@@ -9,7 +9,10 @@ import { ChatError, type ChatSettings, type Conversation, type Memory } from "..
 import { createChatStore } from "../store";
 import { type Bytes, fromBase64, fromUtf8, randomBytes, toBase64, utf8 } from "./bytes";
 import { carryNote, deletionsWaiting, vaultChats } from "./chats";
-import { holdKey, newAccountKey, wrapChatKey } from "./keys";
+import { openZip } from "../documents/zip";
+import { readOldPackage } from "../engine/import-redpill";
+import { history, packageOf, plainChat, said } from "../engine/old-chats-fixture";
+import { holdKey, idFrom, newAccountKey, wrapChatKey } from "./keys";
 import { createService, type VaultService } from "./service";
 import { type ServicePlatform, Unanswered } from "./channel";
 
@@ -303,6 +306,7 @@ async function devices(chats: number[]) {
     say(chat, chat, 1, "head");
     say(chat, chat + 1, 1, "text");
   }
+  const blobs = new Map<string, Uint8Array>();
   const asked: string[] = [];
   const act = async (method: string, path: string, body?: Uint8Array): Promise<[number, object]> => {
     const [, , , chat, part, record] = path.split("?")[0]!.split("/");
@@ -312,6 +316,7 @@ async function devices(chats: number[]) {
       return [200, { chats: dates }];
     }
     const row = rows.get(chat ?? "");
+    if (part === "blobs" && method === "GET") return blobs.has(record!) ? [200, blobs.get(record!)!] : [404, { error: { kind: "notFound", message: "None." } }];
     if (method !== "GET") asked.push(`${method} ${path}`);
     if (method === "GET") {
       const query = new URLSearchParams(path.split("?")[1]);
@@ -327,12 +332,18 @@ async function devices(chats: number[]) {
       rows.set(chat!, { ...JSON.parse(new TextDecoder().decode(body)), id: chat!, seq: ++seq, deleted: false });
       return [200, {}];
     }
+    if (row?.deleted && method === "PUT" && !part) return [409, { error: { kind: "conflict", message: "It was deleted." } }];
     if (!row || row.deleted) return method === "DELETE" && !part ? [200, {}] : [404, { error: { kind: "notFound", message: "Gone." } }];
     if (part === "records") {
       const { revision, ciphertext } = JSON.parse(new TextDecoder().decode(body)) as { revision: number; ciphertext: string };
       const current = records.get(record!);
       if (revision !== (current?.revision ?? 0) + 1) return [409, { error: { kind: "conflict", message: "Not the next." }, current }];
       records.set(record!, { id: record!, chat_id: chat!, revision, ciphertext, seq: ++seq });
+      return [200, {}];
+    }
+    if (part === "blobs") {
+      if (blobs.has(record!)) return [409, { error: { kind: "conflict", message: "It is there." } }];
+      blobs.set(record!, body!);
       return [200, {}];
     }
     if (!part && method === "PUT") return [409, { error: { kind: "conflict", message: "It is there." } }];
@@ -351,7 +362,7 @@ async function devices(chats: number[]) {
           if (copy && connection.hangs) return new Promise(() => {});
           const [status, value] = await act(method, path, body);
           if (copy) await connection.answer?.(method, path);
-          return { status, body: new Response(JSON.stringify(value)).body! };
+          return { status, body: new Response(value instanceof Uint8Array ? value as Bytes : JSON.stringify(value)).body! };
         },
       }),
     } as Pick<ServicePlatform, "openChannel"> as ServicePlatform;
@@ -360,7 +371,7 @@ async function devices(chats: number[]) {
     const service: VaultService = { open: (ask) => own.open({ ...ask, instance }), send: (ask) => own.send({ ...ask, instance }), ask: (ask) => own.ask({ ...ask, instance }) };
     return vaultChats({ service, key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy: copy ?? memoryValues() });
   };
-  return { tab, rows, records, asked, connection };
+  return { tab, rows, records, blobs, asked, connection };
 }
 const shown = async (chats: ReturnType<typeof vaultChats>) => (await chats.heads()).map(({ chat, binnedUntil }) => `${Number(chat.slice(-12))}${binnedUntil ? " in the bin" : ""}`).sort();
 const pause = () => new Promise((resolve) => setTimeout(resolve, 30));
@@ -1289,4 +1300,34 @@ test("what is done to all chats is done to those that only the service has, or n
     expect(store.unsent.draft().text).toBe(task === "emptyBin" ? "Not sent" : "");
     store.engine.dispose();
   }
+});
+
+test("old chats come into a vault under ids that only its devices can make, once for all of them, and a deleted one stays away", async () => {
+  const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const { tab, rows, records, blobs } = await devices([]);
+  const file = await packageOf({ chats: ["a", "b"].map((name) => plainChat(name, name.toUpperCase(), { history: history(said("m1", null, "user", "Hi", { files: [{ type: "image", url: PNG }] }), said("m2", "m1", "assistant", "Hello")) })) });
+  const old = await readOldPackage(() => openZip(file, 1e8), { now: 1, missing: () => "", lostBefore: "" });
+  if (!old || old === "newer") throw new Error("No package.");
+  const open = async () => {
+    const engine = createChatEngine({ transport: idleService(), storage: tab(), account: VAULT, device: memoryValues(), retryDelay: () => 10, onChange: () => {} });
+    await Promise.all([engine.load(), engine.verify()]);
+    return { engine, move: () => engine.moveChats(old.chats, old.read, [], new AbortController().signal, () => {}) };
+  };
+  const [one, other] = await Promise.all([open(), open()]);
+  const both = await Promise.all([one.move(), other.move()]);
+  expect(both.map(({ whole, leftOut }) => [whole, leftOut])).toEqual([[true, []], [true, []]]);
+  expect([rows.size, records.size, blobs.size]).toEqual([2, 6, 2]);
+  // The old ids are nowhere but in what is sealed, and nothing made of them alone is an id here.
+  const made = [...rows.keys(), ...records.keys(), ...blobs.keys()];
+  const guess = new Set(await Promise.all(["RedPill chat a", "m1", "m2"].map((name) => idFrom(new Uint8Array(32), name))));
+  expect([made.every((one) => /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(one)), made.some((one) => guess.has(one))]).toEqual([true, false]);
+
+  const { id: gone } = one.engine.state().conversations.find(({ title }) => title === "A")!;
+  one.engine.remove(gone);
+  await one.engine.saved();
+  await pause();
+  expect(rows.get(gone)!.deleted).toBe(true);
+  const last = await open();
+  expect(await last.move()).toEqual({ added: 0, grown: 0, same: 1, messages: 0, leftOut: [{ title: "A", why: "deleted" }], whole: true });
+  for (const { engine } of [one, other, last]) engine.dispose();
 });

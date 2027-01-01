@@ -11,6 +11,7 @@ import { FindBar, type FindField } from "./FindBar";
 import { modelName } from "./models";
 import type { ReadAloud } from "./read-aloud";
 import type { SaveFile } from "./save-file";
+import { onBeats } from "./smooth-text";
 import { QUOTE_KEYS } from "./shortcuts";
 import { Summary } from "./Summary";
 
@@ -161,25 +162,27 @@ export function Transcript(props: {
    * use-stick-to-bottom (MIT) does, and lets go while a finger holds the page.
    */
   let held = false;
-  let frame = 0;
+  let gliding = false;
   let gone = 0;
   let then = 0;
-  const glide = () => untracked(() => {
-    frame = 0;
-    if (!following() || held) return;
-    const now = performance.now();
+  // Together with the text that moves the end, so that a frame has one layout for both.
+  const glide = onBeats((now) => untracked(() => {
+    gliding = false;
+    if (!following() || held) return false;
     const end = Math.max(0, contentHeight() - height());
     const gap = end - gone;
     gone = gap < 1 || reduceMotion() ? end : gone + gap * (1 - Math.exp((then - now) / GLIDE));
     then = now;
     list?.scrollToOffset({ offset: gone, animated: false });
-    if (gone !== end) frame = requestAnimationFrame(glide);
-  });
+    gliding = gone !== end;
+    return gliding;
+  }));
   const follow = () => {
-    if (frame || !untracked(following)) return;
+    if (gliding || !untracked(following)) return;
     gone = untracked(offset);
     then = performance.now();
-    frame = requestAnimationFrame(glide);
+    gliding = true;
+    glide.start();
   };
   effect(() => {
     // What moves the end.
@@ -191,7 +194,7 @@ export function Transcript(props: {
   effect(() => { if (following()) for (const key of BACK) keymap.bind(key, () => following.set(false), { when: "notEditing", passThrough: true }); });
   const hold = () => { held = true; };
   const release = () => { held = false; follow(); };
-  cleanup(() => cancelAnimationFrame(frame));
+  cleanup(glide.stop);
   let far = false;
   const away = computed(() => far = toEnd() > (!writing() || below() ? FOLLOW : far ? NEAR : FAR));
 

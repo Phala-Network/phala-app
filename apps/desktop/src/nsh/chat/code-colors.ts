@@ -32,6 +32,12 @@ export interface CodeColors {
 let source: CodeColors | undefined;
 export const setCodeColors = (colors: CodeColors) => { source = colors; };
 
+/** Gets the rules of a language ahead, which take the longest, with the first lines of some code whose end is yet to come. */
+export function warmColors(language: string, code: string) {
+  const name = languageOf(language);
+  if (name) void source?.find(name, code);
+}
+
 /** A block with `code()`, in color while there is a `language()`. */
 export function colorCode(code: () => string, language: () => string | undefined): { colored: () => boolean; document: () => TextViewDocument } {
   const colors = source;

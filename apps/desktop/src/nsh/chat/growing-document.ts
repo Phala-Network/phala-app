@@ -8,13 +8,17 @@ import { viewMarkdown } from "./markdown-document";
 export const FADE = 180;
 /** What gives a name to a link or a footnote, and tags that hold blocks: these change what stands before or after them. */
 const FAR_REACHING = /^ {0,3}(?:\[[^\]\n]+\]:|<[a-z!?/])/im;
+/** A finished piece has at least so many letters: what is before the last one costs nothing, but each view does a little while the page scrolls. */
+const PIECE = 1500;
 /** More than this is not read anew in each frame. */
 const LONG = 10_000;
 
+export interface Piece { document: TextViewDocument; from: number }
+
 export interface Grown {
-  /** The text in pieces. All but the last stay as they are. */
-  pieces: readonly TextViewDocument[];
-  /** The letters in the last one. */
+  /** The text in pieces, each with the letters before it. All but the last stay as they are. */
+  pieces: readonly Piece[];
+  /** All letters. */
   letters: number;
 }
 
@@ -23,24 +27,29 @@ export interface Grown {
  * own, as the memoized blocks of Streamdown (Apache-2.0) do, so that it stays as it is on
  * the page and costs nothing more. Undefined for a long text that cannot be taken apart.
  */
-export function growingDocument(): (markdown: string, live: boolean, sources?: readonly Source[]) => Grown | undefined {
+export function growingDocument(least = PIECE): (markdown: string, live: boolean, sources?: readonly Source[]) => Grown | undefined {
   let read = "";
-  let pieces: readonly TextViewDocument[] = [];
-  let cited: readonly Source[] | undefined;
+  let pieces: readonly Piece[] = [];
+  let letters = 0;
+  let cited: readonly Source[] = [];
   let whole = false;
-  return (markdown, live, sources) => {
-    if (sources !== cited || !markdown.startsWith(read)) [read, pieces, whole] = ["", [], false];
+  return (markdown, live, sources = []) => {
+    // The list is another one each time the reply changes, its sources are not.
+    const same = sources.length === cited.length && sources.every((source, index) => source === cited[index]);
+    if (!same || !markdown.startsWith(read)) [read, pieces, letters, whole] = ["", [], 0, false];
     cited = sources;
-    if (!whole && FAR_REACHING.test(markdown.slice(read.length))) [read, pieces, whole] = ["", [], true];
+    if (!whole && FAR_REACHING.test(markdown.slice(read.length))) [read, pieces, letters, whole] = ["", [], 0, true];
     if (whole && markdown.length > LONG) return undefined;
-    const end = whole ? 0 : settledEnd(markdown.slice(read.length));
-    if (end) {
-      pieces = [...pieces, TextView.parse(viewMarkdown(markdown.slice(read.length, read.length + end), sources))];
+    const end = whole || markdown.length - read.length < least ? 0 : settledEnd(markdown.slice(read.length));
+    if (end > least) {
+      const document = TextView.parse(viewMarkdown(markdown.slice(read.length, read.length + end), sources));
+      pieces = [...pieces, { document, from: letters }];
+      letters += lettersIn(document.blocks);
       read = markdown.slice(0, read.length + end);
     }
     const rest = markdown.slice(read.length);
     const last = TextView.parse(viewMarkdown(live ? openTable(openFormula(openDisplay(rest))) : rest, sources), { streaming: live });
-    return { pieces: [...pieces, last], letters: lettersIn(last.blocks) };
+    return { pieces: [...pieces, { document: last, from: letters }], letters: letters + lettersIn(last.blocks) };
   };
 }
 
@@ -80,6 +89,14 @@ export function createStretches() {
 /** A color as `#rrggbbaa`, by how much of it is there. */
 export const thinned = (color: string, share: number) => `${color.slice(0, 7)}${Math.round(share * parseInt(color.slice(7) || "ff", 16)).toString(16).padStart(2, "0")}`;
 
+/** The steps in which a word comes in. */
+const STEPS = 8;
+/** How much of its color a stretch has: most of it soon. */
+function shareOf({ at }: Stretch, now: number): number {
+  const left = 1 - Math.min(1, Math.max(0, now - at) / FADE);
+  return Math.round((1 - left * left) * STEPS) / STEPS;
+}
+
 /** The pieces of a text whose first letter is at `from`, each with how much of its color it has. */
 export function piecesOf(text: string, from: number, young: readonly Stretch[], now: number): { text: string; share: number }[] {
   const pieces: { text: string; share: number }[] = [];
@@ -88,21 +105,24 @@ export function piecesOf(text: string, from: number, young: readonly Stretch[], 
     if (low < high) pieces.push({ text: text.slice(low, high), share });
   };
   add(from, young[0]?.from ?? Infinity, 1);
-  young.forEach((stretch, index) => {
-    const left = 1 - Math.min(1, Math.max(0, now - stretch.at) / FADE);
-    add(stretch.from, young[index + 1]?.from ?? Infinity, 1 - left * left);
-  });
+  for (let index = 0; index < young.length;) {
+    const { from: start } = young[index]!;
+    const share = shareOf(young[index]!, now);
+    // Those that look alike are one piece: each more is work in each frame.
+    while (index < young.length && shareOf(young[index]!, now) === share) index++;
+    add(start, young[index]?.from ?? Infinity, share);
+  }
   return pieces;
 }
 
 /** The colors that words have, as `#rrggbbaa`. */
 export interface Inks { text: string; link: string; /** The head of a table and a done task. */ muted: string }
 
-/** This document with its newest letters as far as they are there. What is older stays the same object. */
-export function fadedIn(document: TextViewDocument, young: readonly Stretch[], now: number, inks: Inks): TextViewDocument {
+/** This piece with the newest letters of the text as far as they are there. What is older stays the same object. */
+export function fadedIn({ document, from: start }: Piece, young: readonly Stretch[], now: number, inks: Inks): TextViewDocument {
   if (!young.length) return document;
   const first = young[0]?.from ?? Infinity;
-  let place = 0;
+  let place = start;
   const through = <P extends Part>(parts: readonly P[], ink: string): P[] => parts.flatMap((part): P[] => {
     const from = place;
     const letters = lettersIn([part]);

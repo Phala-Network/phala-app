@@ -1,7 +1,7 @@
-import { type TextViewBlock, type TextViewDocument, TextView } from "nsh/base";
+import { type TextViewBlock, TextView } from "nsh/base";
 import { expect, test } from "nsh/test";
 import { openDisplay, settledEnd } from "./engine/markdown";
-import { createStretches, FADE, fadedIn, growingDocument, thinned } from "./growing-document";
+import { createStretches, FADE, fadedIn, growingDocument, type Piece, thinned } from "./growing-document";
 
 const REPLY = `First **bold** words.
 
@@ -31,24 +31,26 @@ $$
 
 Last words.`;
 
+const SOURCES = [{ n: 7, url: "https://example.com", title: "Example" }];
+
 test("read in pieces while it grows, a text is what it is when read in one go", () => {
-  const read = growingDocument();
-  const seen: TextViewDocument[] = [];
+  const read = growingDocument(0);
+  const seen: Piece[] = [];
   for (let end = 1; end <= REPLY.length; end += 3) {
-    const { pieces } = read(REPLY.slice(0, end), true)!;
+    const { pieces } = read(REPLY.slice(0, end), true, [...SOURCES])!;
     // A finished piece stays the same object, so its view has nothing to do.
     seen.forEach((piece, index) => { if (pieces[index] !== piece) throw new Error(`Piece ${index} changed at ${end}`); });
     seen.splice(0, seen.length, ...pieces.slice(0, -1));
   }
   expect(seen.length).toBe(3);
-  expect(read(REPLY, false)!.pieces.flatMap((piece) => piece.blocks)).toEqual(TextView.parse(REPLY).blocks);
+  expect(read(REPLY, false, SOURCES)!.pieces.flatMap(({ document }) => document.blocks)).toEqual(TextView.parse(REPLY).blocks);
 });
 
 test("what names a link or opens a tag for blocks is read with all before it", () => {
   const read = growingDocument();
   const text = "See [this][1] now.\n\nMore words.\n\n[1]: https://example.com";
   for (let end = 1; end < text.length; end += 5) read(text.slice(0, end), true);
-  expect(read(text, false)!.pieces).toEqual([TextView.parse(text)]);
+  expect(read(text, false)!.pieces).toEqual([{ document: TextView.parse(text), from: 0 }]);
   expect(growingDocument()("<details>\n\nIn it.\n\nStill in it.", true)!.pieces.length).toBe(1);
   expect(growingDocument()(`<div>\n\n${"A paragraph.\n\n".repeat(1000)}`, true)).toBe(undefined);
 });
@@ -73,12 +75,16 @@ test("new letters come in softly, in the color of their place, and older ones st
   const stretches = createStretches();
   stretches.of(7, 0);
   const young = stretches.of(14, 1000);
-  const shown = fadedIn({ blocks }, young, 1000 + FADE / 2, { text: "#000000ff", link: "#00ff00ff", muted: "#808080ff" }).blocks;
+  const shown = fadedIn({ document: { blocks }, from: 0 }, young, 1000 + FADE / 2, { text: "#000000ff", link: "#00ff00ff", muted: "#808080ff" }).blocks;
   expect(shown[0]).toBe(blocks[0]);
   expect(shown[1]).toEqual({ type: "paragraph", content: [
     { type: "text", text: "Old " }, { type: "textStyle", color: "#000000bf", content: [{ type: "text", text: "new" }] },
     { type: "link", url: "https://example.com", content: [{ type: "textStyle", color: "#00ff00bf", content: [{ type: "text", text: "link" }] }] },
   ] });
+  // The end of a paragraph goes on coming in while the next one begins.
+  expect(fadedIn({ document: { blocks: [blocks[0]!] }, from: 5 }, young, 1000 + FADE / 2, { text: "#000000ff", link: "", muted: "" }).blocks).toEqual([
+    { type: "paragraph", content: [{ type: "text", text: "Ol" }, { type: "textStyle", color: "#000000bf", content: [{ type: "text", text: "d" }] }] },
+  ]);
   expect(stretches.of(14, 1000 + FADE)).toEqual([]);
   expect(thinned("#11223380", 0.5)).toBe("#11223340");
 });

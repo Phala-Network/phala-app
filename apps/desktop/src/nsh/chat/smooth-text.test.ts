@@ -37,6 +37,27 @@ test("a text in bursts fills the pauses between them, and a slow device keeps up
   expect(play(Array(20).fill(100), 8).at(-1)!.shown).toBe(2000);
 });
 
+test("neither the size of a piece nor a late one shows in the speed", () => {
+  // As many letters in each second, in pieces of very different sizes.
+  const seen = play(Array.from({ length: 60 }, (_, index) => [20, 160, 60, 120][index % 4]!));
+  const later = steps(seen.filter(({ now }) => now > 2000 && now < 5900));
+  expect(Math.min(...later) >= 11 && Math.max(...later) <= 19).toBe(true);
+});
+
+test("once all is written the rest runs out quickly", () => {
+  const pace = createPace(0);
+  pace.arrive(600, 0);
+  pace.move(16);
+  pace.finish();
+  let now = 16;
+  let largest = 0;
+  for (let before = pace.move(now); !pace.done(); before = pace.move(now)) {
+    now += 16;
+    largest = Math.max(largest, pace.move(now) - before);
+  }
+  expect(now <= 300 && largest < 60).toBe(true);
+});
+
 test("a text is cut between words, and between characters where a script has no spaces", () => {
   const cut = (text: string, at: number, from = 0) => text.slice(0, cutBefore(text, at, from));
   expect(cut("The harbour works", 8)).toBe("The ");
@@ -77,7 +98,7 @@ test("what comes after a lost stream, or to a text that was there already, shows
   expect(smooth.text()).toBe("One two three. Four five six. Seven.");
 });
 
-test("once it is written, nothing of a text is held back", () => {
+test("stopped or broken off, nothing of a text is held back", () => {
   const live = signal(true);
   const text = signal("");
   const smooth = smoothText({ text, live, fresh: true, lost: () => false });

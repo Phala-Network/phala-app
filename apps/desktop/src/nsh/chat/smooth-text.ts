@@ -1,26 +1,30 @@
-import { batch, cleanup, effect, lifecycle, reduceMotion, signal, untracked } from "nsh";
+import { batch, cleanup, computed, effect, lifecycle, reduceMotion, signal, untracked } from "nsh";
 
-/** How long what has arrived takes to show. The service sends every 100 ms, so a late piece leaves no gap. */
-const DRAIN = 200;
-/** The longest it may take, for a model that writes in bursts. */
+/** How far the text that shows is behind, in ms. The service sends every 100 ms, so a late piece leaves no gap. */
+const LEAST = 200;
+/** The farthest, for a model that writes in bursts. */
 const MOST = 800;
-/** How much longer than the pauses of late it takes, so that the next piece is there before the last one is shown. */
-const SPARE = 1.6;
+/** How much longer than the pauses of late that is. */
+const SPARE = 1.8;
 /** How much of a long pause still counts at each piece after it. */
 const FORGET = 0.95;
-/** The pause to expect before any was seen. */
-const FIRST_PAUSE = 250;
+/** Between two pieces, before any pause was seen. */
+const USUAL = 100;
+/** The speed of the model is that of about so many ms. */
+const LATELY = 1500;
+/** Until it has written for so long there is no telling it. */
+const UNKNOWN = 300;
+/** A wrong distance to what has arrived is put right over about this time, too slowly to be seen. */
+const SETTLE = 800;
+/** How long the rest takes to run out once all is written. */
+const RUN_OUT = 250;
 /** Another speed is taken up over this many ms. */
 const EASE = 120;
 /** The longest word that is waited for. */
 const WORD = 24;
 
-/**
- * What grows on the page changes up to 30 times a second, all of it in one go.
- * New words come in softly, so the eye sees no steps, and more of them would only
- * take time from scrolling.
- */
-const BEAT = 28;
+/** What grows on the page changes in each frame, all of it in one go, but no more than about 60 times a second. */
+const BEAT = 12;
 /** Each says whether there is more to do. */
 const waiting = new Set<(now: number) => boolean>();
 let frame = 0;
@@ -91,12 +95,11 @@ export function cutBefore(text: string, at: number, from: number): number {
 }
 
 /**
- * How much of an arriving text to show. Each arrival sets the speed at which all
- * that waits is shown by the time the next one is due, and the text takes it up
- * softly. That time follows the pauses of late, as the jitter buffer of a call
- * does (WebRTC's NetEq): an even stream is shown 200 ms behind, one in bursts as
- * much later as it takes to fill its pauses. The idea of a speed from what waits
- * is that of assistant-ui's `useSmooth` (MIT).
+ * How much of an arriving text to show. It goes at the speed at which the model has
+ * written of late, pauses included, so neither the size of a piece nor a late one shows
+ * in it. How far behind it goes follows those pauses, as the jitter buffer of a call
+ * does (WebRTC's NetEq). That the speed of arrival leads is the idea of Hugging Face's
+ * chat-ui (Apache-2.0) and LobeHub's streamdown (MIT).
  */
 export function createPace(shown: number) {
   let at = shown;
@@ -105,12 +108,22 @@ export function createPace(shown: number) {
   let goal = 0;
   let moved = 0;
   let arrived: number | undefined;
-  let pause = FIRST_PAUSE;
+  let pause = USUAL;
+  /** The letters and the time that count for the speed of the model, the latest most. */
+  let letters = 0;
+  let time = 0;
   return {
     arrive(to: number, now: number) {
-      pause = Math.max(arrived === undefined ? 0 : now - arrived, pause * FORGET);
+      const gap = arrived === undefined ? USUAL : now - arrived;
+      const kept = Math.exp(-gap / LATELY);
       arrived = now;
-      goal = Math.max(0, to - at) / Math.min(MOST, Math.max(DRAIN, pause * SPARE));
+      letters = letters * kept + Math.max(0, to - length);
+      time = time * kept + gap;
+      pause = Math.max(gap, pause * FORGET);
+      const behind = Math.min(MOST, Math.max(LEAST, pause * SPARE));
+      const waits = Math.max(0, to - at);
+      const rate = letters / time;
+      goal = time < UNKNOWN ? waits / behind : Math.min(waits / USUAL, Math.max(rate / 4, rate + (waits - rate * behind) / SETTLE));
       // From a standstill there is no speed to come from, and no time to lose.
       if (at >= length) [speed, moved] = [goal, now];
       [length, at] = [to, Math.min(at, to)];
@@ -123,6 +136,8 @@ export function createPace(shown: number) {
       at = Math.min(length, at + speed * ms);
       return Math.floor(at);
     },
+    /** No more will come. */
+    finish() { speed = goal = Math.max(speed, (length - at) / RUN_OUT); },
     done: () => at >= length,
   };
 }
@@ -130,8 +145,8 @@ export function createPace(shown: number) {
 /**
  * The part of an arriving text to show now, so that it flows. For the eye alone:
  * whatever else uses the text takes the whole. A text that is there already shows
- * at once, as does one that nobody sees arrive or that follows a lost connection,
- * and at its end all of it.
+ * at once, as does one that nobody sees arrive or that follows a lost connection.
+ * At its end the rest runs out, or is there at once if it was stopped or broke off.
  */
 export function smoothText(props: {
   text: () => string;
@@ -141,37 +156,49 @@ export function smoothText(props: {
   fresh: boolean;
   /** Whether its stream is lost for now. */
   lost: () => boolean;
+  /** Once no more will come: whether it ended by itself, with nothing below it. */
+  complete?: () => boolean;
 }) {
   /** Nothing for the whole text. */
   const end = signal<number | undefined>(untracked(() => props.live() ? props.fresh && !reduceMotion() ? 0 : props.text().length : undefined));
   let known = props.fresh ? "" : untracked(props.text);
   /** What comes next catches up: with what was written before this was shown, or while the page was hidden or the stream lost. */
   let behind = !props.fresh && untracked(props.live);
+  let over = false;
   let pace = createPace(untracked(end) ?? 0);
   const steps = onBeats((now) => {
-    end.set(cutBefore(known, pace.move(now), untracked(end) ?? 0));
-    return !pace.done();
+    const at = pace.move(now);
+    const done = pace.done();
+    end.set(done && !untracked(props.live) ? undefined : cutBefore(known, at, untracked(end) ?? 0));
+    return !done;
   });
   effect(() => {
     const text = props.text();
     const live = props.live();
     const away = props.lost() || lifecycle() === "background";
-    // Once it is written nothing of it is held back.
-    const flows = live && !behind && !away && text.startsWith(known) && !reduceMotion();
+    const more = live || (untracked(end) !== undefined && props.complete?.());
+    const flows = more && !behind && !away && text.startsWith(known) && !reduceMotion();
     if (away) behind = true;
     else if (text !== known) behind = false;
     if (!flows) {
       steps.stop();
       end.set(live ? text.length : undefined);
       pace = createPace(text.length);
-    } else if (text.length > known.length) pace.arrive(text.length, performance.now());
+    } else {
+      const now = performance.now();
+      if (text.length > known.length) pace.arrive(text.length, now);
+      // Once: what the reply still hears of after its last word would start it anew.
+      if (!live && !over) pace.finish();
+    }
     known = text;
+    over = !live;
     if (flows) steps.start();
   });
   cleanup(steps.stop);
   return {
-    text: () => { const at = end(); return at === undefined ? props.text() : props.text().slice(0, at); },
-    /** Whether there is more to come. */
+    // Remembered, so that what arrives changes nothing on the page before it shows.
+    text: computed(() => { const at = end(); return at === undefined ? props.text() : props.text().slice(0, at); }),
+    /** Whether there is more to come or to show. */
     flowing: () => end() !== undefined,
   };
 }

@@ -1,9 +1,9 @@
 import { cleanup, Clipboard, computed, effect, linkedSignal, reduceMotion, signal, Text, token, untracked, View, type JSX } from "nsh";
-import { TextView, type TextViewCodeBlock, type TextViewProps, type TextViewRef, type TextViewTable } from "nsh/base";
+import { TextView, type TextViewCodeBlock, type TextViewDocument, type TextViewProps, type TextViewRef, type TextViewTable } from "nsh/base";
 import { ActionMenu, Button, Icon, IconButton, icons, LIT_QUIET, Unfold, WorkingMark } from "../ui";
 import { notify } from "../ui/Notifications";
 import { copyItem } from "./clipboard";
-import { colorCode } from "./code-colors";
+import { colorCode, warmColors } from "./code-colors";
 import { openCode, openDisplay, openFormula, openTable } from "./engine/markdown";
 import type { Source } from "./engine/types";
 import type { Found } from "./find";
@@ -76,15 +76,25 @@ const THERE = 40;
 /** A device that takes this long for a frame, so many times in a row, is spared the fading. */
 const SLOW_FRAME = 90;
 const SLOW_FRAMES = 4;
+/** So many of the last pieces can have words that still come in, short ones such as titles among them. */
+const COMING = 5;
 /** After this long without a new word the end of the text shows that more is to come. */
-const PAUSE = 600;
+const PAUSE = 500;
 
-/** How much of the newest letters of a growing text is there, in each frame until all are. `text` is another one each time the count starts anew. */
-function createFading(letters: () => number | undefined, text: () => unknown = () => undefined) {
-  const stretches = createStretches();
+type Stretches = ReturnType<typeof createStretches>;
+
+/** The code at the end of a text: once its own end is there, the finished block goes on with the words that still come in. */
+interface Ending { code: string; stretches?: Stretches }
+
+/** This code as it shows while its newest letters come in. */
+const comingCode = (code: string, young: ReturnType<Stretches["of"]>): TextViewDocument => ({ blocks: [{ type: "codeBlock", code, content: piecesOf(code, 0, young, performance.now()).map(({ text, share }) =>
+  share < 1 ? { type: "textStyle" as const, color: thinned(token("foreground"), share), content: [{ type: "text" as const, text }] } : { type: "text" as const, text }) }] });
+
+/** How much of the newest letters of a growing text is there, in each frame until all are. `begun` are those of a view whose place it takes. */
+function createFading(letters: () => number | undefined, begun?: Stretches) {
+  const stretches = begun ?? createStretches();
   const tick = signal(0);
-  let first = true;
-  let counted = text();
+  let first = !begun;
   let slow = 0;
   let last = Infinity;
   const young = () => {
@@ -93,10 +103,6 @@ function createFading(letters: () => number | undefined, text: () => unknown = (
     if (count === undefined) return [];
     const there = first && count > THERE;
     first = false;
-    if (text() !== counted) {
-      counted = text();
-      stretches.of(0, 0, false);
-    }
     return stretches.of(count, performance.now(), !there && !reduceMotion() && slow < SLOW_FRAMES);
   };
   const steps = onBeats((now) => {
@@ -114,11 +120,11 @@ function createFading(letters: () => number | undefined, text: () => unknown = (
   return young;
 }
 
-/** Whether a text that is still written has not grown for a while. */
-function pauses(text: () => string, live: () => boolean) {
-  const waiting = linkedSignal(() => { text(); return false; });
+/** Whether what shows of a text that is still written has not grown for a while: no word came, or a formula or a cell waits for its end. */
+function pauses(shown: () => unknown, live: () => boolean) {
+  const waiting = linkedSignal(() => { shown(); return false; });
   effect(() => {
-    text();
+    shown();
     if (!live()) return;
     const timer = setTimeout(() => waiting.set(true), PAUSE);
     cleanup(() => clearTimeout(timer));
@@ -136,12 +142,13 @@ export function Markdown(props: MarkdownProps): JSX.Element {
   const heavy = computed(() => (props.streaming ? whileWritten : isHeavy)(props.text));
   /** Code that is still written has a view of its own, which grows. Within the other it would be made anew with each change. */
   const open = computed(() => props.streaming ? openCode(props.text) : undefined);
-  const waiting = pauses(() => props.text, () => props.streaming);
+  const ending: Ending = { code: "" };
+  const width = signal(Infinity);
   return (
     <If when={!heavy()} else={<FoundText selectable found={props.found} document={asDocument(props.text)} class={READING} />}>
-      <View class="gap-3">
-        <If when={open()?.before.trim() !== ""}><Written {...props} text={open()?.before ?? props.text} caret={waiting() && !open()} /></If>
-        <If when={open()}>{(code) => <OpenCode language={code().language} code={code().code} caret={waiting()} />}</If>
+      <View class="gap-3" onLayout={({ bounds }) => width.set(bounds.size.width)}>
+        <If when={open()?.before.trim() !== ""}><Written {...props} text={open()?.before ?? props.text} last={!open()} ending={ending} width={width()} /></If>
+        <If when={open()}>{(code) => <OpenCode language={code().language} code={code().code} ending={ending} />}</If>
       </View>
     </If>
   );
@@ -160,9 +167,8 @@ interface MarkdownProps {
   instead?: (code: string) => (() => JSX.Element) | undefined;
 }
 
-function Written(props: MarkdownProps & { caret: boolean }) {
+function Written(props: MarkdownProps & { /** Nothing follows it, such as code. */ last: boolean; ending: Ending; width: number }) {
   const inWords = computed(() => !props.streaming && (props.text.match(MATH_MARKS)?.length ?? 0) <= MOST_MATH_MARKS);
-  const width = signal(Infinity);
   // A reply seen while it is written keeps its views after that.
   const read = untracked(() => props.streaming) ? growingDocument() : undefined;
   const grown = computed(() => props.found ? undefined : read?.(props.text, props.streaming, props.sources));
@@ -170,13 +176,15 @@ function Written(props: MarkdownProps & { caret: boolean }) {
   const count = computed(() => grown()?.pieces.length ?? 0);
   const places = computed(() => Array.from({ length: count() }, (_, index) => index));
   const inPieces = computed(() => count() > 0);
-  const young = createFading(() => grown()?.letters, count);
-  /** Only the last one has something to do when the text grows. */
+  const young = createFading(() => grown()?.letters);
+  const waiting = pauses(() => `${count()} ${grown()?.letters ?? props.text.length}`, () => props.streaming && props.last);
+  /** Only the last ones have something to do when the text grows: their words still come in. */
   const pieceAt = (index: () => number) => {
     const last = computed(() => index() === count() - 1);
     const piece = computed(() => {
-      const shown = grown()?.pieces[index()] ?? { blocks: [] };
-      return !last() ? shown : fadedIn(shown, young(), performance.now(), { text: token("foreground"), link: token("success"), muted: token("muted-foreground") });
+      const shown = grown()?.pieces[index()];
+      if (!shown) return { blocks: [] };
+      return index() < count() - COMING ? shown.document : fadedIn(shown, young(), performance.now(), { text: token("foreground"), link: token("success"), muted: token("muted-foreground") });
     });
     return view(() => ({ document: piece() }), last);
   };
@@ -185,14 +193,14 @@ function Written(props: MarkdownProps & { caret: boolean }) {
       found={props.found}
       document={shown().document}
       selectable
-      renderCodeBlock={(block) => <CodeBlock block={block} writing={props.streaming && props.text.trimEnd().endsWith(block.code)} folds={props.folds} instead={props.streaming ? undefined : props.instead} />}
+      renderCodeBlock={(block) => <CodeBlock block={block} writing={props.streaming && props.text.trimEnd().endsWith(block.code)} folds={props.folds} ending={props.ending} instead={props.streaming ? undefined : props.instead} />}
       // NSH 0.12 cannot hand out a table with a match in it ("Inline::SearchMatch cannot be serialized"). Its room goes too.
       renderTableActions={props.found ? undefined : (table) => <TableMenu table={table} saveFile={props.saveFile} />}
       onLinkPress={({ url }) => openLink(url)}
       markdown={shown().markdown}
       options={{ streaming: props.streaming }}
-      streamingCaret={props.caret && last() ? <Caret /> : undefined}
-      renderMath={(formula) => <Formula formula={formula} inWords={inWords()} width={width()} />}
+      streamingCaret={waiting() && last() ? <Caret /> : undefined}
+      renderMath={(formula) => <Formula formula={formula} inWords={inWords()} width={props.width} />}
       renderImage={(image) => <ImageLink source={image.src} alt={image.alt} />}
       class={`gap-3 ${READING}`}
       classes={{
@@ -217,9 +225,7 @@ function Written(props: MarkdownProps & { caret: boolean }) {
   );
   const whole = () => ({ markdown: viewMarkdown(props.streaming ? openTable(openFormula(openDisplay(props.text))) : props.text, props.sources) });
   return (
-    <View class="gap-3" onLayout={({ bounds }) => width.set(bounds.size.width)}>
-      <If when={inPieces()} else={view(whole, () => true)}><Each of={places()}>{pieceAt}</Each></If>
-    </View>
+    <If when={inPieces()} else={view(whole, () => true)}><Each of={places()}>{pieceAt}</Each></If>
   );
 }
 
@@ -246,15 +252,20 @@ function CodeFrame(props: { language?: string; code: string; /** A press on its 
 const CODE_CLASSES = { codeBlock: "rounded-none border-0 bg-transparent" };
 
 /** Code whose end is yet to come. It has no colors, which would take more of each frame the longer it gets. */
-function OpenCode(props: { language: string; code: string; caret: boolean }) {
+function OpenCode(props: { language: string; code: string; ending: Ending }) {
   // The start of its last line may be that of its end.
   const code = () => props.code.replace(/(?:^|\n) {0,3}[`~]+$/, "");
-  const young = createFading(() => code().length);
-  const content = () => piecesOf(code(), 0, young(), performance.now()).map(({ text, share }) =>
-    share < 1 ? { type: "textStyle" as const, color: thinned(token("foreground"), share), content: [{ type: "text" as const, text }] } : { type: "text" as const, text });
+  const stretches = createStretches();
+  const young = createFading(() => code().length, stretches);
+  props.ending.stretches = stretches;
+  effect(() => { props.ending.code = code(); });
+  const waiting = pauses(code, () => true);
+  // By its end the colors are quickly there.
+  const begun = computed(() => /^[^\n]*\S[^\n]*\n/.exec(props.code.trimStart())?.[0]);
+  effect(() => { const first = begun(); if (first) untracked(() => warmColors(props.language, first)); });
   return (
     <CodeFrame language={props.language} code={props.code} writing>
-      <TextView selectable codeBlockLanguageLabel={false} document={{ blocks: [{ type: "codeBlock", code: code(), content: content() }] }} streamingCaret={props.caret ? <Caret inCode /> : undefined} classes={CODE_CLASSES} />
+      <TextView selectable codeBlockLanguageLabel={false} document={comingCode(code(), young())} streamingCaret={waiting() ? <Caret inCode /> : undefined} classes={CODE_CLASSES} />
     </CodeFrame>
   );
 }
@@ -263,7 +274,7 @@ function CodeBlock(props: Parameters<typeof WrittenCode>[0] & Pick<MarkdownProps
   return <If when={props.instead?.(props.block.code)} else={<WrittenCode {...props} />}>{(other) => other()()}</If>;
 }
 
-function WrittenCode(props: { block: TextViewCodeBlock; /** Whether its own end is to come, as for one in a list. */ writing: boolean; folds?: CodeFolds }) {
+function WrittenCode(props: { block: TextViewCodeBlock; /** What it goes on from, if it was written by itself until now. */ ending?: Ending; /** Whether its own end is to come, as for one in a list. */ writing: boolean; folds?: CodeFolds }) {
   const { code, language } = props.block;
   const lines = code.split("\n");
   const long = Boolean(props.folds) && lines.length > FOLD_OVER;
@@ -287,13 +298,17 @@ function WrittenCode(props: { block: TextViewCodeBlock; /** Whether its own end 
     () => open() ? code : lines.slice(from(), from() + FOLDED).join("\n"),
     () => !colored() || props.writing || (lines.length > COLORED && open()) ? undefined : language,
   );
+  const { ending } = props;
+  const goesOn = ending?.stretches && ending.code !== "" && code.startsWith(ending.code);
+  const young = goesOn ? createFading(() => code.length, ending.stretches) : undefined;
+  if (goesOn) ending.stretches = undefined;
   return (
     <View class="gap-2" testID={block.colored() ? "code-colored" : "code"}>
       <CodeFrame language={language} code={code} writing={props.writing}>
         <TextView
           selectable
           codeBlockLanguageLabel={false}
-          document={block.document()}
+          document={young?.().length ? comingCode(code, young()) : block.document()}
           classes={CODE_CLASSES}
         />
       </CodeFrame>

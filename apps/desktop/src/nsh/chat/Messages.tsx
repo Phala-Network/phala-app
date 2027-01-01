@@ -348,6 +348,9 @@ export function Reply(props: {
     const last = parts().at(-1);
     return !last || (last.type === "search" && Boolean(last.sources ?? last.error)) || (last.type === "tool" && last.state !== "input-available");
   };
+  /** Whether the last words are still coming to the page. What stands below them waits, as it would be pushed down. */
+  const flows = signal(false);
+  const settled = () => !streaming() && !flows();
   /** The part being written now. */
   const active = (index: number) => streaming() && !stopping() && index === parts().length - 1;
   const early = () => cutShort(props.message, props.temporary);
@@ -368,15 +371,15 @@ export function Reply(props: {
         <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
       </View>
       <Each of={parts().map((_, index) => index)}>
-        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} onSave={props.saveFile && props.actions?.saveGiven} found={props.found?.(index())} instead={instead} />}
+        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} complete={props.message.status === "done"} onFlow={index() === parts().length - 1 ? flows.set : undefined} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} onSave={props.saveFile && props.actions?.saveGiven} found={props.found?.(index())} instead={instead} />}
       </Each>
-      <If when={props.actions}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
+      <If when={streaming() || settled() ? props.actions : undefined}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
       {/* As high as the lines that may take its place, with the mark where theirs is. */}
       <If when={streaming() && !stopping() && thinking()}><View class="min-h-8 pointer-coarse:min-h-(--touch) justify-center"><WorkingMark working /></View></If>
       <If when={streaming() && !stopping() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
       <If when={stopping() && (props.reconnecting || stopsSlowly())}><Note text={t(props.reconnecting ? "message.stopsLater" : "message.stopping")} /></If>
-      <If when={filesNote(props.message)}>{(note) => <View role="status"><Note text={note()} /></View>}</If>
-      <If when={early()}>
+      <If when={settled() ? filesNote(props.message) : undefined}>{(note) => <View role="status"><Note text={note()} /></View>}</If>
+      <If when={settled() && early()}>
         <View class="flex-row flex-wrap items-center gap-2">
           <Note text={early()!} />
           <If when={props.last && (text() || props.asked) ? props.actions : undefined}>
@@ -385,7 +388,7 @@ export function Reply(props: {
           </If>
         </View>
       </If>
-      <If when={endedBy(props.message)}>{(end) => <Note text={end()} />}</If>
+      <If when={settled() ? endedBy(props.message) : undefined}>{(end) => <Note text={end()} />}</If>
       <If when={waiting()}><View role="status"><Note text={t("compact.waiting")} /></View></If>
       <If when={waiting() ? undefined : props.message.error}>
         {(error) => (
@@ -407,7 +410,7 @@ export function Reply(props: {
           </View>
         )}
       </If>
-      <If when={!streaming() || proof()}>
+      <If when={settled() || (streaming() && proof())}>
         <Unfold still={!seen}><View class={`-ml-2 flex-row flex-wrap items-center ${revealed()}`}>
           <If when={!streaming()}>
             <If when={props.actions}>{(actions) => <Versions message={props.message} version={props.version} actions={actions()} />}</If>
@@ -465,11 +468,12 @@ function Again(props: { message: AssistantMessage; actions: MessageActions }) {
 }
 
 /** One piece of a reply, at its place. Kinds without a look of their own are left out. */
-function Part(props: { part?: MessagePart; sources: readonly Source[]; active: boolean; /** Whether it begins in front of the reader. */ fresh: boolean; /** Whether its stream is lost for now. */ lost: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; onSave?: (file: GivenFile) => Promise<void>; found?: Found; instead?: (code: string) => (() => JSX.Element) | undefined }) {
+function Part(props: { part?: MessagePart; sources: readonly Source[]; active: boolean; /** Whether the reply ended by itself. */ complete: boolean; /** Is told whether its words are still coming to the page. */ onFlow?: (flows: boolean) => void; /** Whether it begins in front of the reader. */ fresh: boolean; /** Whether its stream is lost for now. */ lost: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; onSave?: (file: GivenFile) => Promise<void>; found?: Found; instead?: (code: string) => (() => JSX.Element) | undefined }) {
   const reasoning = () => props.part?.type === "reasoning" ? props.part : undefined;
   const text = () => props.part?.type === "text" ? props.part.text : undefined;
   const search = () => props.part?.type === "search" ? props.part : undefined;
-  const smooth = smoothText({ text: () => text() ?? reasoning()?.text ?? "", live: () => props.active, fresh: untracked(() => props.fresh), lost: () => props.lost });
+  const smooth = smoothText({ text: () => text() ?? reasoning()?.text ?? "", live: () => props.active, fresh: untracked(() => props.fresh), lost: () => props.lost, complete: () => props.complete && Boolean(props.onFlow) });
+  effect(() => props.onFlow?.(smooth.flowing()));
   const step = () => props.part?.type === "tool" ? props.part : undefined;
   const line = () => <>
     <If when={search()}>{(part) => <WebSearch part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>

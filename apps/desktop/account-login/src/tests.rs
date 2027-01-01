@@ -865,6 +865,72 @@ async fn phala_backoff_stops_when_the_sign_in_expires_or_is_cancelled() {
     }
 }
 
+/// The key is there, and the account does not come: giving up does not wait for it.
+#[tokio::test]
+async fn giving_up_does_not_wait_for_the_account_of_a_key_that_is_there() {
+    let asked = Arc::new(tokio::sync::Notify::new());
+    let seen = asked.clone();
+    let account = get(move || async move {
+        seen.notify_one();
+        std::future::pending::<()>().await;
+    });
+    let (base, _, _server) = phala_server(&[], account).await;
+    let pending = phala_login(base, valid());
+    asked.notified().await;
+    let unused = timeout(Duration::from_secs(2), pending.unused_key());
+    let key = (ServiceProvider::Phala, "sk-test-credential".to_owned());
+    assert_eq!(
+        unused.await.expect("it waited for the account"),
+        Ok(Some(key))
+    );
+}
+
+// Counted, as the clock is paused.
+#[tokio::test(start_paused = true)]
+async fn phala_pauses_are_at_least_what_it_asks_for() {
+    use axum::response::IntoResponse;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let first = |body: Value, status: StatusCode, then: Value| {
+        let asked = Arc::new(AtomicUsize::new(0));
+        move || {
+            let is_first = asked.fetch_add(1, Ordering::SeqCst) == 0;
+            let (body, then) = (body.clone(), then.clone());
+            async move {
+                match is_first {
+                    true => (status, [("retry-after", "45")], Json(body)).into_response(),
+                    false => Json(then).into_response(),
+                }
+            }
+        }
+    };
+    let unconfirmed = json!({"detail": {"error": "temporarily_unavailable"}});
+    let key = json!({"access_token": "sk-test-credential"});
+    for status in [StatusCode::BAD_REQUEST, StatusCode::SERVICE_UNAVAILABLE] {
+        let app = Router::new()
+            .route(
+                "/api/v1/auth/device/token",
+                post(first(unconfirmed.clone(), status, key.clone())),
+            )
+            .route(
+                "/api/v1/private_ai/self",
+                get(first(
+                    json!({}),
+                    StatusCode::TOO_MANY_REQUESTS,
+                    phala_self(json!({})),
+                )),
+            );
+        let (base, _server) = serve_test_app(app).await;
+        let making = Making::default();
+        let (client, device) = (Client::new(), "test-device".into());
+        let key = approved_key(&client, "test-app", device, 5, valid(), &making, &base);
+        let key = key.await.unwrap();
+        // The usual 5 seconds, then what was asked for.
+        assert_eq!(making.paused.lock().unwrap().as_secs(), 5 + 45);
+        key_self(&client, &key, 5, &making, &base).await.unwrap();
+        assert_eq!(making.paused.lock().unwrap().as_secs(), 5 + 45 + 45);
+    }
+}
+
 /// Cloud may answer the token request long after the usual client timeout, and
 /// returns the key only once.
 #[tokio::test]

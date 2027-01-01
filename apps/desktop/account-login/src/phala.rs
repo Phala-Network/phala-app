@@ -7,6 +7,8 @@ use super::{billing::phala_key_billing, *};
 const MAX_PAUSE: u64 = 30;
 /// How long a sign-in that was given up waits for its last answer.
 const LAST_ANSWER: Duration = Duration::from_secs(5);
+/// The longest that [`PendingLogin::unused_key`] takes: for an answer on its way, then the last.
+pub const GIVING_UP: Duration = TOKEN_TIMEOUT.saturating_add(LAST_ANSWER);
 
 /// Cloud holds a poll for up to 25 seconds, then may connect the workspace (10),
 /// check its plan (30) and create the key (10), which it returns only once.
@@ -37,28 +39,33 @@ pub(super) async fn phala(
     .await
     .map_err(|_| Error::Account(Reason::Expired))??;
     // `making` has the key by now, and whoever gives the sign-in up ends it.
-    let metadata = timeout(left(), key_self(&client, &key, interval, making, base))
-        .await
-        .map_err(|_| Error::Account(Reason::Unread))??;
+    let metadata = tokio::select! {
+        biased;
+        // Who gives it up waits for the key alone.
+        () = making.stop.cancelled() => return Err(CANCELLED.into()),
+        read = timeout(left(), key_self(&client, &key, interval, making, base)) => {
+            read.map_err(|_| Error::Account(Reason::Unread))??
+        }
+    };
     let auth = key_account(&metadata)?;
     Ok(Credential { key, auth })
 }
 
 /// Repeats the request for the key while Phala is out of reach or its answer is
 /// lost, with growing pauses (RFC 8628 §3.5) and at least `Retry-After`. A
-/// refusal ends this also when its body cannot be read. `lost` tells afterwards
-/// whether an answer was lost.
+/// refusal ends this also when its body cannot be read, and comes with its
+/// `Retry-After`. `lost` tells afterwards whether an answer was lost.
 async fn answered(
     request: &reqwest::RequestBuilder,
     interval: u64,
     making: &Making,
     lost: &mut bool,
-) -> Result<(StatusCode, Value), Error> {
+) -> Result<(StatusCode, Value, Duration), Error> {
     let mut pause = interval;
     loop {
         let wait = match receive(again(request)?).await {
             Ok((status, _, Ok(bytes))) if status.is_success() => {
-                return Ok((status, decode(status, &bytes)?))
+                return Ok((status, decode(status, &bytes)?, Duration::ZERO))
             }
             Ok((status, _, Err(RequestError::Rejected(error)))) if status.is_success() => {
                 return Err(error)
@@ -72,18 +79,16 @@ async fn answered(
                         | StatusCode::GATEWAY_TIMEOUT
                 );
                 if !away || protocol_error(&data) == Some(UNCONFIRMED) {
-                    return Ok((status, data));
+                    return Ok((status, data, retry_after(&headers)));
                 }
                 retry_after(&headers)
             }
             // The connection broke, before the answer or within it.
-            _ => None,
+            _ => Duration::ZERO,
         };
         *lost = true;
         pause = (pause * 2).min(MAX_PAUSE).max(interval);
-        making
-            .pause(Duration::from_secs(pause).max(wait.unwrap_or_default()))
-            .await?;
+        making.pause(Duration::from_secs(pause).max(wait)).await?;
     }
 }
 
@@ -95,14 +100,19 @@ fn again(request: &reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder, E
     Ok(request.try_clone().ok_or("Cannot repeat account request")?)
 }
 
-/// `Retry-After` in seconds or as a date (RFC 9110 §10.2.3).
-fn retry_after(headers: &HeaderMap) -> Option<Duration> {
-    let value = headers.get(RETRY_AFTER)?.to_str().ok()?;
-    if let Ok(seconds) = value.parse() {
-        return Some(Duration::from_secs(seconds));
-    }
-    let date = httpdate::parse_http_date(value).ok()?;
-    date.duration_since(SystemTime::now()).ok()
+/// `Retry-After` in seconds or as a date (RFC 9110 §10.2.3), and nothing without one.
+fn retry_after(headers: &HeaderMap) -> Duration {
+    let value = headers
+        .get(RETRY_AFTER)
+        .and_then(|value| value.to_str().ok());
+    let wait = value.and_then(|value| match value.parse() {
+        Ok(seconds) => Some(Duration::from_secs(seconds)),
+        Err(_) => {
+            let date = httpdate::parse_http_date(value).ok()?;
+            date.duration_since(SystemTime::now()).ok()
+        }
+    });
+    wait.unwrap_or_default()
 }
 
 /// Polls Phala's device authorization (RFC 8628). Its endpoints take JSON and
@@ -126,22 +136,27 @@ pub(super) async fn approved_key(
         .json(&json!({"device_code":device,"client_id":app,"grant_type":"urn:ietf:params:oauth:grant-type:device_code"}));
     // Kept for good: a poll can be pending while an earlier one still makes the key.
     let mut lost = making.again;
+    let mut wait = Duration::ZERO;
     loop {
         let answer = async {
-            making.pause(Duration::from_secs(interval)).await?;
+            making
+                .pause(Duration::from_secs(interval).max(wait))
+                .await?;
             answered(&request, interval, making, &mut lost).await
         };
         let mut last = false;
-        let (status, data) = match answer.await {
+        let (status, data, asked) = match answer.await {
             // Given up, but the lost answer may have been the key: asks once more.
             Err(_) if lost && making.stop.is_cancelled() => {
                 last = true;
-                timeout(LAST_ANSWER, request_json(again(&request)?))
+                let (status, data) = timeout(LAST_ANSWER, request_json(again(&request)?))
                     .await
-                    .map_err(|_| Error::Account(Reason::TimedOut))??
+                    .map_err(|_| Error::Account(Reason::TimedOut))??;
+                (status, data, Duration::ZERO)
             }
             answer => answer?,
         };
+        wait = asked;
         if !status.is_success() {
             match protocol_error(&data) {
                 Some("authorization_pending") if !last => continue,
@@ -178,7 +193,7 @@ pub(super) async fn key_self(
         .timeout(KEY_SELF_TIMEOUT)
         .bearer_auth(key);
     loop {
-        match receive(again(&request)?).await {
+        let wait = match receive(again(&request)?).await {
             Ok((status, _, Ok(bytes))) if status.is_success() => return decode(status, &bytes),
             // A refusal is final even when its body is cut off or not JSON.
             Ok((status, _, body))
@@ -188,8 +203,12 @@ pub(super) async fn key_self(
             {
                 return Err(phala_error(status, &refusal(body)));
             }
-            _ => making.pause(Duration::from_secs(interval)).await?,
-        }
+            Ok((_, headers, _)) => retry_after(&headers),
+            Err(_) => Duration::ZERO,
+        };
+        making
+            .pause(Duration::from_secs(interval).max(wait))
+            .await?;
     }
 }
 

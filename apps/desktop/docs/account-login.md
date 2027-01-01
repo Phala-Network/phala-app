@@ -25,14 +25,16 @@ it asks again until the code expires or the user cancels, with pauses that doubl
 when that follows a lost answer while the code should still be valid, the app says that a
 key was issued but not received. `temporarily_unavailable` means Cloud could not
 confirm that it created the key: the approval stands, so polling goes on with the
-same device code, slowed down in the same way as by `slow_down`. Cloud counts every such attempt
+same device code, slowed down in the same way as by `slow_down` and by at least its
+`Retry-After`. Cloud counts every such attempt
 towards its limit on new keys and may leave an unused key behind. The endpoints take JSON bodies and nest errors under
 `detail`, as Phala's own CLI expects, so this polling is not the `oauth2`
 crate's form-encoded RFC 8628 client. Its returned token is an inference
 key, used as issued. Account metadata must load successfully before the
 authorization is ready. The approval is spent once Cloud returns the key, so the
 runtime keeps the key and repeats only the metadata read after a timeout, a
-connection failure, 429 or a server error, until the authorization expires. Any
+connection failure, 429 or a server error, each time after at least the `Retry-After`, until the
+authorization expires. Who cancels does not wait for it. Any
 other refusal ends the sign-in, even when its body cannot be read. Cloud can hold
 a poll for 25 seconds and then create the key, which it returns only once, so that
 request may take up to two minutes. A Phala sign-in still waiting after 30 seconds

@@ -28,6 +28,11 @@ fn as_kept(mut profile: ConfidentialProfileInput) -> Result<ConfidentialProfileI
     Ok(profile)
 }
 
+// Else the chat hears nothing of a key that comes at the end.
+const _: () = assert!(
+    account_login::GIVING_UP.as_secs() + 10 < desktop_core::client::CANCEL_TIMEOUT.as_secs()
+);
+
 impl DesktopRuntime {
     /// The sign-in in progress.
     async fn pending_login(&self) -> Result<MappedMutexGuard<'_, PendingLogin>, Error> {
@@ -213,6 +218,7 @@ impl DesktopRuntime {
         })
     }
 
+    /// Waits for a key that is still on its way.
     pub async fn cancel_chat_login(
         &self,
         id: &str,

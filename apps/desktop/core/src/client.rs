@@ -48,6 +48,9 @@ use crate::{
 mod shell_environment;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+/// Cancelling the chat's sign-in waits for a key that is still on its way, as only who gets it
+/// can end it. That takes up to `account_login::GIVING_UP`.
+pub const CANCEL_TIMEOUT: Duration = Duration::from_secs(140);
 /// Bounds the initial version handshake, including response headers and body.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// Bounds the response headers when opening an event stream.
@@ -1095,7 +1098,7 @@ impl Connection {
             let response = send(&mut self.sender, Method::POST, &path, Some(body)).await?;
             read(response).await
         };
-        let (status, bytes) = tokio::time::timeout(REQUEST_TIMEOUT, exchange)
+        let (status, bytes) = tokio::time::timeout(patience(command), exchange)
             .await
             .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))
             .and_then(|result| result)
@@ -1107,6 +1110,13 @@ impl Connection {
                 "Unexpected management response shape".into(),
             )),
         }
+    }
+}
+
+fn patience(command: &Command) -> Duration {
+    match command {
+        Command::CancelChatLogin { .. } => CANCEL_TIMEOUT,
+        _ => REQUEST_TIMEOUT,
     }
 }
 
@@ -1340,7 +1350,7 @@ mod tests {
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    use super::{acquire_startup, open_at, Text};
+    use super::{acquire_startup, open_at, Command, Text};
 
     fn local_endpoint() -> (tempfile::TempDir, PathBuf, tokio::net::UnixListener) {
         let temp = tempfile::tempdir().unwrap();
@@ -1354,7 +1364,8 @@ mod tests {
     async fn request_headers(stream: &mut tokio::net::UnixStream) {
         let mut bytes = Vec::new();
         let mut chunk = [0u8; 256];
-        while !bytes.ends_with(b"\r\n\r\n") {
+        // A call has a body, which may come along.
+        while !bytes.windows(4).any(|end| end == b"\r\n\r\n") {
             let read = stream.read(&mut chunk).await.unwrap();
             assert_ne!(read, 0, "client closed before sending request headers");
             bytes.extend_from_slice(&chunk[..read]);
@@ -1390,29 +1401,34 @@ mod tests {
         assert!(server.await.unwrap_err().is_cancelled());
     }
 
+    /// Answers `GET /api/version` as a backend of this build.
+    async fn answer_version(stream: &mut tokio::net::UnixStream) {
+        request_headers(stream).await;
+        let version = serde_json::json!({
+            "apiVersion": crate::protocol::API_VERSION,
+            "product": crate::brand::APP_IDENTIFIER,
+            "version": crate::protocol::BUILD_VERSION,
+            "instanceId": "test-instance",
+            "processId": 1,
+            "executable": "test-backend"
+        });
+        let body = serde_json::to_vec(&version).unwrap();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: keep-alive\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(response.as_bytes()).await.unwrap();
+        stream.write_all(&body).await.unwrap();
+        stream.flush().await.unwrap();
+    }
+
     #[tokio::test]
     async fn events_headers_timeout_after_a_successful_version_exchange() {
         let (_temp, endpoint, listener) = local_endpoint();
         let (requested, mut received) = tokio::sync::oneshot::channel();
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
-            request_headers(&mut stream).await;
-            let version = serde_json::json!({
-                "apiVersion": crate::protocol::API_VERSION,
-                "product": crate::brand::APP_IDENTIFIER,
-                "version": crate::protocol::BUILD_VERSION,
-                "instanceId": "test-instance",
-                "processId": 1,
-                "executable": "test-backend"
-            });
-            let body = serde_json::to_vec(&version).unwrap();
-            let response = format!(
-                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: keep-alive\r\n\r\n",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).await.unwrap();
-            stream.write_all(&body).await.unwrap();
-            stream.flush().await.unwrap();
+            answer_version(&mut stream).await;
             request_headers(&mut stream).await;
             requested.send(()).unwrap();
             std::future::pending::<()>().await;
@@ -1432,6 +1448,35 @@ mod tests {
             .expect("backend did not receive the request");
         server.abort();
         assert!(server.await.unwrap_err().is_cancelled());
+    }
+
+    /// Only the answer has the key that the chat must end.
+    #[tokio::test]
+    async fn cancelling_the_chats_sign_in_waits_for_a_key_that_is_on_its_way() {
+        let (_temp, endpoint, listener) = local_endpoint();
+        let (asked, on_its_way) = tokio::sync::oneshot::channel();
+        let (go_on, made) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            answer_version(&mut stream).await;
+            request_headers(&mut stream).await;
+            asked.send(()).unwrap();
+            made.await.unwrap();
+            let response = "HTTP/1.1 200 OK\r\ncontent-length: 17\r\n\r\n{\"result\":\"key\"} ";
+            stream.write_all(response.as_bytes()).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let mut connection = open_at(&endpoint, Duration::from_secs(1)).await.unwrap();
+        let cancel = Command::CancelChatLogin { id: "login".into() };
+        let call = tokio::spawn(async move { connection.call(&cancel).await.is_ok() });
+        on_its_way.await.unwrap();
+        tokio::time::pause();
+        // As long as the provider may take, and the last look after it.
+        tokio::time::advance(Duration::from_secs(126)).await;
+        tokio::time::resume();
+        go_on.send(()).unwrap();
+        assert!(call.await.unwrap());
+        server.abort();
     }
 
     #[test]

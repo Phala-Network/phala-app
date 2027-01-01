@@ -10,6 +10,7 @@ use billing::*;
 pub use billing::{account_balance, account_details};
 pub use error::{Error, Reason};
 use http::*;
+pub use phala::GIVING_UP;
 use phala::*;
 pub use redpill::transition_credential;
 use redpill::*;
@@ -207,11 +208,13 @@ struct Making {
     paused: Arc<std::sync::Mutex<Duration>>,
 }
 
+const CANCELLED: &str = "The sign-in was cancelled.";
+
 impl Making {
     async fn pause(&self, pause: Duration) -> Result<(), Error> {
         tokio::select! {
             biased;
-            () = self.stop.cancelled() => Err("The sign-in was cancelled.".into()),
+            () = self.stop.cancelled() => Err(CANCELLED.into()),
             () = tokio::time::sleep(pause) => {
                 #[cfg(test)]
                 {

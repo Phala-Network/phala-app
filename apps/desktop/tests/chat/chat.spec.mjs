@@ -2452,9 +2452,11 @@ test("a device that shares sends neither the link's secret nor a readable word o
 
   const [copy, ...more] = dataOf(device.notes, "content").filter((content) => content.includes('"sharedAt"'));
   expect(more).toEqual([]);
+  // The reply has just ended, so the device may also be asking a model what to ask next. That run is given the words on purpose.
+  const shared = requests.filter((request) => !request.includes("/v1/runs/"));
   for (const words of ["pelican", "A title from the model", '"sharedAt"']) {
     expect(copy).toContain(words);
-    expect(findIn([...requests, ...await device.outer()], words)).toEqual([]);
+    expect(findIn([...shared, ...await device.outer()], words)).toEqual([]);
   }
 });
 

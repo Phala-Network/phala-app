@@ -104,7 +104,7 @@ test("an entry of a kind that a later version stores is no chat: it shows nowher
   expect([news, shown()]).toEqual([[], [["One"], [], 0]]);
   const read: string[] = [];
   await engine.readTexts(new AbortController().signal, (texts) => read.push(...texts.keys()));
-  expect([read, await engine.wholeProjects()]).toEqual([[], []]);
+  expect([read, (await engine.wholeProjects()).projects]).toEqual([[], []]);
 
   // In the bin it is not listed, and is not deleted with what is.
   await storage.bin("later");

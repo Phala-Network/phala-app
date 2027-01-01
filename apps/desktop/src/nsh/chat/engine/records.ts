@@ -37,6 +37,8 @@ interface News {
   settings?: ChatSettings;
   /** There are other settings, which this version cannot read. */
   settingsUnreadable?: boolean;
+  /** How many chats this version cannot read, in all. */
+  unreadable: number;
 }
 
 /** A file for the user's computer. */
@@ -87,6 +89,8 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
   const heads = new Map<string, Head>();
   const images = new Set<string>();
   const projects = new Map<string, StoredProject>();
+  /** Chats outside the bin that this version cannot read, and so are not in the list. */
+  const unreadable = new Set<string>();
   /** One, unless two devices each made the first. */
   const computers = new Map<string, StoredComputer>();
   const place = (chat: string, id: string) => `${chat}/${id}`;
@@ -484,8 +488,9 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
 
     /** Takes over what changed at the service, in the chats that are here too. */
     take: (changes: readonly HeadChange[]) => inTurn(async (): Promise<News> => {
-      const news: News = { added: [], projects: [], gone: [] };
+      const news: News = { added: [], projects: [], gone: [], unreadable: 0 };
       for (const { chat, head } of changes) {
+        unreadable.delete(chat);
         if (!head) {
           if (computers.delete(chat)) uploaded.clear();
           if (heads.delete(chat) || projects.delete(chat)) news.gone.push(chat);
@@ -526,8 +531,10 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
         } catch {
           // What this version cannot read stays as it is here.
           if (chat === account) news.settingsUnreadable = true;
+          else if (!head.binnedUntil && ![heads, projects, computers].some((here) => here.has(chat))) unreadable.add(chat);
         }
       }
+      news.unreadable = unreadable.size;
       // With what was changed here while the rest was read.
       if (news.settings) news.settings = settingsNew();
       return news;
@@ -538,7 +545,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       const conversations: Conversation[] = [];
       const unfinished: string[] = [];
       const found: Project[] = [];
-      let unreadable = 0;
+      unreadable.clear();
       let settingsUnreadable: boolean | undefined;
       const here = await storage.heads(true);
       // One that does not open may need what the service has: after a change of the account key every chat does.
@@ -579,10 +586,10 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
           if (head.unfinished) unfinished.push(record.chat);
         } catch {
           if (record.chat === account) settingsUnreadable = true;
-          else if (!record.binnedUntil) unreadable += 1;
+          else if (!record.binnedUntil) unreadable.add(record.chat);
         }
       }
-      return { conversations, projects: found, unfinished, settings: settingsNew(), settingsUnreadable, unreadable };
+      return { conversations, projects: found, unfinished, settings: settingsNew(), settingsUnreadable, unreadable: unreadable.size };
     },
 
     /** The messages of each chat with their images, oldest first, and the summaries of them. In place of those of a chat that cannot be read is why. `here`: as this device has them. */

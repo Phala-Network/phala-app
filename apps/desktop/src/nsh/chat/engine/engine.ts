@@ -167,12 +167,12 @@ export function createChatEngine(options: EngineOptions) {
     }
   };
   const take = async (changes: readonly HeadChange[]) => {
-    const { added, projects, gone, settings, settingsUnreadable } = await records.take(changes);
+    const { added, projects, gone, settings, settingsUnreadable, unreadable } = await records.take(changes);
     const isListed = ({ id }: { id: string }) => Boolean(find(id));
     const goneHere = state().conversations.filter(({ id }) => gone.includes(id)).map(({ id }) => id);
     if (goneHere.length) drop(goneHere);
     publish({
-      ...state(), settings: settings ?? state().settings, computer: records.computer(), history: settings || settingsUnreadable ? { ...state().history, settingsUnreadable } : state().history,
+      ...state(), settings: settings ?? state().settings, computer: records.computer(), history: { ...state().history, unreadable, ...(settings || settingsUnreadable) && { settingsUnreadable } },
       conversations: [...state().conversations, ...added.filter((conversation) => !isListed(conversation))],
       projects: [...state().projects.filter(({ id }) => !gone.includes(id) && !projects.some((project) => project.id === id)), ...projects],
     });
@@ -433,10 +433,15 @@ export function createChatEngine(options: EngineOptions) {
     /** The text of a file of a project. Rejects when it cannot be read. */
     projectFile: (project: string, file: string) => records.projectFile(project, file),
 
-    /** The projects with the texts of their files, for an export. Rejects when one cannot be read. */
-    wholeProjects: (): Promise<WholeProject[]> => Promise.all(state().projects.map(async (project) => ({
-      ...project, files: await Promise.all(project.files.map(async (file) => ({ ...file, text: await records.projectFile(project.id, file.id) }))),
-    }))),
+    /** The projects with the texts of their files, for an export, and the names of the files that cannot be read. */
+    async wholeProjects(): Promise<{ projects: WholeProject[]; missing: string[] }> {
+      const missing: string[] = [];
+      const projects = await Promise.all(state().projects.map(async (project) => ({
+        ...project, files: (await Promise.all(project.files.map((file) =>
+          records.projectFile(project.id, file.id).then((text) => [{ ...file, text }], () => { missing.push(file.name); return []; })))).flat(),
+      })));
+      return { projects, missing };
+    },
 
     /**
      * Stores chats from a file, a few at a time, and tells how many there are so

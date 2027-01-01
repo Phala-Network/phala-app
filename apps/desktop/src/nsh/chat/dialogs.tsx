@@ -1,5 +1,5 @@
 import { announce, signal } from "nsh";
-import { inLanguage } from "../../shared/lib/intl";
+import { formatList, inLanguage } from "../../shared/lib/intl";
 import { Button, Field, Sheet } from "../ui";
 import { ask, canAsk, choose, confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
@@ -199,13 +199,30 @@ export async function exportConversation(store: ChatStore, { id }: Conversation)
   await save(store, savedName(fileName(conversation.title, "md")), toMarkdown(conversation, { modelName: (model) => modelName(store.models(), model, conversation.names), you: t("export.you"), attached: (name) => t("export.attached", { name }) }));
 }
 
+/** How many names a question lists. */
+const NAMED = 5;
+const named = (names: readonly string[]) =>
+  formatList(names.length > NAMED + 1 ? [...names.slice(0, NAMED), t("export.more", { count: names.length - NAMED })] : names);
+
+/** A backup that silently misses a chat is worse than none: what cannot be read is named first. */
 export async function exportAll(store: ChatStore) {
   await store.engine.readAll();
-  // A backup that silently misses a chat is worse than none.
-  const projects = await store.engine.wholeProjects().catch(() => undefined);
-  if (!projects || store.conversations().some(({ body }) => body)) return notify(t("export.someUnread"), "danger");
+  const { projects, missing } = await store.engine.wholeProjects();
+  const unread = store.conversations().filter(({ body }) => body);
+  const read = store.conversations().filter(({ body }) => !body);
+  if (!read.length) return notify(t("export.noneRead"), "danger");
+  const { unreadable, settingsUnreadable } = store.history();
+  const gaps = [
+    unread.length && t("export.chatsMissing", { chats: named(unread.map(({ title }) => title)) }),
+    unreadable && countText("list.unreadable", unreadable),
+    missing.length && t("export.filesMissing", { files: named(missing) }),
+    settingsUnreadable && t("export.settingsMissing"),
+  ].filter(Boolean);
+  if (gaps.length && !await choose({
+    title: t("export.missingTitle"), description: gaps.join("\n\n"), cancel: t("common.cancel"), answers: [{ id: "export", label: t("export.anyway") }],
+  })) return;
   const now = Date.now();
-  await save(store, `chats-${new Date(now).toISOString().slice(0, 10)}.json`, toJson(store.conversations(), projects, store.settings(), now));
+  await save(store, `chats-${new Date(now).toISOString().slice(0, 10)}.json`, toJson(read, projects, store.settings(), now));
 }
 
 /** Asks for the new name in the system's alert. Where that has no field, `sheet` opens ours. */

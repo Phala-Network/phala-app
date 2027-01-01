@@ -154,7 +154,7 @@ test("our own export comes back in another account: versions, images, project an
   expect(versionsOf(shown, activePath(shown)[1]!).length).toBe(2);
   expect(shown.messages.flatMap(({ parts }) => parts).filter((part) => part.type === "image")).toMatchObject([{ name: "a.png", dataUrl: `data:image/png;base64,${toBase64(withoutMetadata(fromBase64(PNG))!.bytes)}` }]);
   expect(textOf(activePath(shown)[0]!)).toContain(options.missing("b.png"));
-  expect((await again.wholeProjects())[0]).toMatchObject({ name: "Sea", instructions: "Be brief.", files: [{ name: "a.txt", text: "A" }] });
+  expect((await again.wholeProjects()).projects[0]).toMatchObject({ name: "Sea", instructions: "Be brief.", files: [{ name: "a.txt", text: "A" }] });
   again.dispose();
 });
 

@@ -362,6 +362,8 @@ paths:
                     required: [maxFileBytes]
                     properties:
                       maxFileBytes: {type: integer, description: "Of one of them, and of one that the user attaches."}
+                      edits: {type: boolean, description: "A run takes `computer.edits`. Absent in an older service, which refuses the member."}
+                      withSearch: {type: boolean, description: "A run takes `search` and `computer` together. Absent in an older service, which refuses them."}
                   transcription:
                     type: object
                     description: "`POST /v1/transcriptions`."
@@ -924,9 +926,9 @@ paths:
           with `search` is `invalidRequest`, and so is `search` when
           `GET /v1/features` has none.
 
-        **Computer.** With `computer` the service offers the model three tools,
-        `run_command`, `write_file` and `give_file`, on a machine that is the user's
-        alone. The model works there step by step, all in this run, and may not use it
+        **Computer.** With `computer` the service offers the model the tools
+        `run_command`, `write_file`, `give_file` and, with `computer.edits`, `edit_file`,
+        on a machine that is the user's alone. The model works there step by step, all in this run, and may not use it
         at all.
 
         - `chat_id` is a chat of its own, made with `PUT /v1/chats/{chat}` like a
@@ -951,10 +953,13 @@ paths:
         - After the last step the files are saved, which can take up to a minute
           before `end`. If that fails, `unsaved` says why, and the last save stays.
         - One run has the computer at a time. In another the step fails with `busy`.
-        - `invalidRequest` with `search`, for a `compaction`, without `store`, with the
-          same chat twice, or when `GET /v1/features` has no `computer`.
+        - With `search` too, the model may use either: the first that it uses takes the
+          other away for this run, so that no page steers a command and no query carries a
+          file out.
+        - `invalidRequest` for a `compaction`, without `store`, with the same chat twice,
+          or when `GET /v1/features` has no `computer`.
         - Models that take tools have `tools` in `supported_features`, as for search.
-          The client offers the computer only for them.
+          The client sends `computer` only for them.
 
         **Thinking.** `reasoning` says how long the model thinks, for this run: every
         call it makes for the reply has it, also after a search or a step, and the call for a
@@ -1262,12 +1267,13 @@ components:
         search: {type: boolean, default: false, description: "The model may search the web in this run. Only ever set because the user turned it on, for this message or this chat (`StoredSummary.search`)."}
         computer:
           type: object
-          description: The model may use the user's computer in this run. Only ever set because the user turned it on.
+          description: "The model may use the user's computer in this run. Clients set it unless the user turned it off (`StoredSettings.computer`)."
           required: [chat_id, key]
           additionalProperties: false
           properties:
             chat_id: {$ref: "#/components/schemas/Id", description: The chat that holds the computer's files (`StoredComputer`).}
             key: {$ref: "#/components/schemas/Bytes", description: "Its 32-byte chat key. Held in memory until the files are saved."}
+            edits: {type: boolean, default: false, description: "The client knows the step `edit_file`. Only sent if the feature `computer` has `edits`."}
         reasoning:
           description: "How long the model thinks, by the user's choice. Absent: the model's default. Only sent if `GET /v1/features` has `reasoning`."
           oneOf:
@@ -1671,6 +1677,8 @@ components:
             properties:
               blob: {$ref: "#/components/schemas/Id", description: "A blob of this chat, stored before it is named here."}
               name: {type: string, minLength: 1, maxLength: 255, description: "At most 255 bytes, without `/` and control characters. Not `.` or `..`. A file with another name is not used."}
+              file: {$ref: "#/components/schemas/Id", description: "The attachment that it is, so that no device stores it twice."}
+              at: {type: integer, description: "When it was stored. One that no run has used goes a day later, with the next message that a device sends. Absent, it stays."}
         files:
           type: object
           description: "The last save: a `tar.gz` of `/workspace`, cut into blobs of this chat."
@@ -1687,6 +1695,7 @@ components:
       type: object
       properties:
         instructions: {type: string}
+        computer: {type: boolean, description: "`false`: no model may use the user's computer. Absent, each may that takes tools, where the service has computers."}
         remember:
           type: boolean
           description: |
@@ -1769,9 +1778,9 @@ components:
           properties:
             type: {const: tool}
             callId: {type: string}
-            name: {type: string, description: "`run_command`, `write_file`, `give_file`, or what else the model wrote."}
+            name: {type: string, description: "`run_command`, `write_file`, `edit_file`, `give_file`, or what else the model wrote."}
             state: {type: string, enum: [input-available, output-available, output-error]}
-            input: {type: object, description: "`command` and `timeout_seconds`; `path` and `content`; `path`. Empty for a call that was not understood."}
+            input: {type: object, description: "`command` and `timeout_seconds`; `path` and `content`; `path`, `old_string`, `new_string` and `replace_all`; `path`. Empty for a call that was not understood."}
             shortened: {type: boolean, description: Input has only the beginning, 4 KiB as JSON. Absent when false.}
             output:
               type: object

@@ -18,7 +18,7 @@ use crate::registry::Registry;
 use crate::reply::ENTRY;
 use crate::store::{RECORD_LIMIT, RunKind};
 use crate::title;
-use crate::tools::Tools;
+use crate::tools::{Tool, Tools};
 
 const MESSAGES: usize = 10_000;
 const MODEL_LENGTH: usize = 256;
@@ -55,6 +55,9 @@ struct RunStart<'a> {
 pub struct ComputerIn {
     pub chat_id: Uuid,
     pub key: SecretText,
+    /// The client knows the step `edit_file`.
+    #[serde(default)]
+    pub edits: bool,
 }
 
 #[derive(Deserialize)]
@@ -177,15 +180,16 @@ pub fn prepare(
     if compaction && !start.may_compact() {
         return Err(ErrorKind::InvalidRequest.into());
     }
-    let tools = match (start.search, &start.computer, &start.store) {
-        (false, None, _) => None,
-        (true, None, _) => Some(Tools::Search),
-        (false, Some(computer), Some(store)) if computer.chat_id != store.chat_id => {
-            Some(Tools::Computer)
+    let computer = match (&start.computer, &start.store) {
+        (None, _) => None,
+        (Some(computer), Some(store)) if computer.chat_id != store.chat_id => {
+            let edits = computer.edits;
+            Some(Tool::Computer { edits })
         }
-        // Not both, and never for a temporary chat.
+        // Never for a temporary chat.
         _ => return Err(ErrorKind::InvalidRequest.into()),
     };
+    let tools = Tools::new(start.search, computer);
     check_list(start.messages, MESSAGES)?;
     let messages: Vec<Message<'_>> = serde_json::from_str(start.messages.get()).map_err(invalid)?;
     if messages.is_empty() {

@@ -19,7 +19,7 @@ use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{ReplyHead, ReplyLog};
 use crate::request::{ComputerIn, Prepared, SecretText, StoreIn, prepare, reserve_base};
 use crate::store::{self, DeleteDate, NewRun, Run, RunKind, RunState, Writer};
-use crate::tools::Tools;
+use crate::tools::{Tool, Tools};
 use crate::workspace::Workspace;
 use crate::{App, Stage, now};
 
@@ -77,16 +77,15 @@ pub async fn start(
         parts,
         store: input,
     } = prepared?;
-    let offered = match tools {
-        None => true,
-        Some(Tools::Search) => app.search.is_some(),
-        Some(Tools::Computer) => app.computers.is_some(),
+    let offered = |tool| match tool {
+        Tool::Search => app.search.is_some(),
+        Tool::Computer { .. } => app.computers.is_some(),
     };
-    if !offered {
+    if !tools.is_none_or(|tools| tools.all().all(offered)) {
         return Err(ErrorKind::InvalidRequest.into());
     }
     let workspace = match computer {
-        Some(ComputerIn { chat_id, key }) => Some(Workspace::new(chat_id, chat_key(&key)?)),
+        Some(ComputerIn { chat_id, key, .. }) => Some(Workspace::new(chat_id, chat_key(&key)?)),
         None => None,
     };
     if let Some(reasoning) = &request.reasoning {

@@ -18,8 +18,8 @@ use crate::reply::{EndState, Event, Found, ReplyError, SearchError};
 use crate::search::{self, Page};
 use crate::store::{self, RunKind, RunState, Writer};
 use crate::title;
-use crate::tools::{Tools, Wish};
-use crate::workspace::Workspace;
+use crate::tools::{Tool, Tools, Wish};
+use crate::workspace::{COMPUTER_BYTES, Workspace};
 use crate::{App, now_ms};
 
 const RUN_TIME: Duration = Duration::from_secs(30 * 60);
@@ -50,7 +50,7 @@ pub struct Job {
     pub title_prompt: Option<Zeroizing<String>>,
     /// What the model may do besides writing.
     pub tools: Option<Tools>,
-    /// Only with `Tools::Computer`.
+    /// Only with `Tool::Computer`.
     pub workspace: Option<Workspace>,
     pub store: Option<ReplyStore>,
     pub active: Arc<ActiveRun>,
@@ -191,7 +191,7 @@ impl Job {
         &mut self,
         workspace: &mut Option<Workspace>,
         deadline: Instant,
-        held: usize,
+        mut held: usize,
     ) -> Outcome {
         let mut added = Vec::new();
         // Only the runs of a stored chat share one.
@@ -224,11 +224,21 @@ impl Job {
             let (Some(tools), Some(wish)) = (tools, wish) else {
                 return Outcome::Done(exchange);
             };
+            let tool = tools.named(&wish.name);
             if !has_room(self) {
                 return self.cut_off();
             }
-            let step = match (tools, &mut *workspace) {
-                (Tools::Computer, Some(workspace)) => {
+            self.tools = Some(tool.into());
+            let step = match (tool, &mut *workspace) {
+                (Tool::Computer { .. }, Some(workspace)) => {
+                    if !workspace.has_room {
+                        let allowance = &self.active.allowance;
+                        if let Ok(room) = self.app.registry.room(allowance, COMPUTER_BYTES) {
+                            self.active.grow(room);
+                            held += COMPUTER_BYTES;
+                            workspace.has_room = true;
+                        }
+                    }
                     self.work(workspace, wish, &exchange, deadline).await
                 }
                 _ => self.search(wish, &exchange, deadline).await,

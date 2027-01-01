@@ -433,7 +433,8 @@ async fn features(State(app): State<App>, _member: Member) -> Json<Value> {
         features["search"] = json!({ "provider": PROVIDER, "perDay": search.per_day() });
     }
     if app.computers.is_some() {
-        features["computer"] = json!({ "maxFileBytes": FILE_LIMIT });
+        features["computer"] =
+            json!({ "maxFileBytes": FILE_LIMIT, "edits": true, "withSearch": true });
     }
     if let Some(model) = &app.transcription_model {
         features["transcription"] = json!({

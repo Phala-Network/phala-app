@@ -369,6 +369,79 @@ async fn what_goes_wrong_in_a_step_is_told_and_the_run_goes_on(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_part_of_a_file_is_changed_and_the_rest_stays(pool: PgPool) {
+    let (upstream, _home, device, files) = setup(&pool).await;
+    let computer = add(&pool, Fault::None).await;
+    let edit = |path: &str, old: &str, new: &str| json!(["edit_file", { "path": path, "old_string": old, "new_string": new }]);
+    let mut everywhere = edit("a", "one", "1");
+    everywhere[1]["replace_all"] = true.into();
+    let steps = json!([
+        command("put a one two one"),
+        edit("a", "two", "zwei é"),
+        edit("a", "one", "1"),
+        edit("a", "three", "3"),
+        edit("a", "zwei", "zwei"),
+        edit("missing", "a", "b"),
+        everywhere,
+        command("fill large 1048577"),
+        edit("large", "x", "y"),
+        command("fill wide 1048576"),
+        ["edit_file", { "path": "wide", "old_string": "x", "new_string": "y".repeat(50_000), "replace_all": true }],
+    ]);
+    let (chat, run, reply, mut start) = files.run(&device, &steps);
+    start["computer"]["edits"] = true.into();
+    assert_eq!(device.put_run(run, &start).await.status, 201);
+    assert_eq!(device.ended(run).await["state"], "done");
+    let reply = chat.read(&device, reply).await;
+    let went = outcomes(&reply);
+    let (done, refused) = ("output-available", "refused");
+    assert_eq!(went[1..7], [done, refused, refused, refused, refused, done]);
+    assert_eq!((&*went[8], &*went[10]), (refused, refused));
+    assert_eq!(computer.file("a").unwrap(), "1 zwei é 1".as_bytes());
+    let parts = tools(&reply);
+    assert_eq!(
+        parts[1]["input"],
+        json!({ "path": "a", "old_string": "two", "new_string": "zwei é", "replace_all": false })
+    );
+    let why = parts[2]["output"]["text"].as_str().unwrap();
+    assert!(why.starts_with("old_string is in a 2 times."), "{why}");
+    let calls = upstream.calls.lock().unwrap();
+    assert_eq!(calls.replies[0]["tools"].as_array().unwrap().len(), 4);
+    let last = calls.replies.last().unwrap();
+    assert_eq!(last["messages"][14]["content"], "Changed in 2 place(s).");
+}
+
+#[sqlx::test(migrations = false)]
+async fn of_search_and_computer_the_first_used_takes_the_other_away(pool: PgPool) {
+    let (upstream, _home, device, files) = setup(&pool).await;
+    add(&pool, Fault::None).await;
+    let search = json!(["web_search", { "query": "tides" }]);
+    let say = command("say hello");
+    for (steps, kinds, tools, searches) in [
+        (json!([say, search, say]), ["tool"; 3], 3, 0),
+        (json!([search, say, search]), ["search"; 3], 1, 1),
+    ] {
+        let (chat, run, reply, mut start) = files.run(&device, &steps);
+        start["search"] = true.into();
+        assert_eq!(device.put_run(run, &start).await.status, 201);
+        assert_eq!(device.ended(run).await["state"], "done");
+        let reply = chat.read(&device, reply).await;
+        let parts = reply["parts"].as_array().unwrap().iter();
+        let parts = parts.filter(|part| part["type"] == "tool" || part["type"] == "search");
+        let used: Vec<_> = parts.map(|part| part["type"].as_str().unwrap()).collect();
+        assert_eq!(used, kinds);
+        let mut calls = upstream.calls.lock().unwrap();
+        let offered = |call: &Value| call["tools"].as_array().map_or(0, Vec::len);
+        let replies = std::mem::take(&mut calls.replies);
+        assert_eq!((offered(&replies[0]), offered(&replies[1])), (4, tools));
+        // A query that is not the model's leaves nothing.
+        let asked = std::mem::take(&mut calls.searches);
+        assert!(asked.iter().all(|asked| asked["query"] == "tides"));
+        assert_eq!(asked.len().min(1), searches);
+    }
+}
+
+#[sqlx::test(migrations = false)]
 async fn output_never_shows_beside_silence(pool: PgPool) {
     let (_upstream, _home, device, files) = setup(&pool).await;
     add(&pool, Fault::None).await;
@@ -651,14 +724,13 @@ async fn a_run_with_a_computer_has_its_conditions(pool: PgPool) {
         device.put_run(run, &start).await.kind().await
     };
     for change in [
-        &|start: &mut Value| start["search"] = true.into(),
         &|start: &mut Value| start["kind"] = "compaction".into(),
         &|start: &mut Value| {
             start.as_object_mut().unwrap().remove("store");
         },
         &|start: &mut Value| start["computer"]["chat_id"] = start["store"]["chat_id"].clone(),
         &|start: &mut Value| start["computer"]["key"] = "AAAA".into(),
-    ] as [&dyn Fn(&mut Value); 5]
+    ] as [&dyn Fn(&mut Value); 4]
     {
         assert_eq!(refused(&device, change).await, "invalidRequest");
     }

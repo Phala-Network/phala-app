@@ -32,9 +32,11 @@ const TRIES: usize = 3;
 /// Files that a run gives.
 const FILES: usize = 10;
 const NAME_LENGTH: usize = 255;
+/// Of a file that a step edits.
+const EDIT_LIMIT: usize = 1024 * 1024;
 /// What the model may write in one step, such as a script.
 pub const ARGUMENTS_LENGTH: usize = 64 * 1024;
-/// What a run holds more: one piece four times, plain, sealed and twice on its way to
+/// What a run holds more from its first step on: one piece four times, plain, sealed and twice on its way to
 /// the database, and all that the model wrote and read in its steps, which its request
 /// repeats.
 pub const COMPUTER_BYTES: usize = 36 * 1024 * 1024;
@@ -93,6 +95,8 @@ pub struct Workspace {
     untold: Vec<Uuid>,
     changed: bool,
     given: usize,
+    /// The run holds `COMPUTER_BYTES` for it.
+    pub has_room: bool,
     /// It cannot be used any more in this run.
     pub gone: bool,
 }
@@ -110,7 +114,18 @@ struct Files {
 enum Action {
     Command { command: String, seconds: u64 },
     Write { path: String, content: String },
+    Edit(Edit),
     Give { path: String },
+}
+
+/// One text of a file in place of another.
+#[derive(Deserialize)]
+struct Edit {
+    path: String,
+    old_string: String,
+    new_string: String,
+    #[serde(default)]
+    replace_all: bool,
 }
 
 /// What came of a step: for the model, and for the reply.
@@ -120,7 +135,7 @@ struct Done {
 }
 
 /// As the model is told of them.
-pub fn tools() -> Vec<Value> {
+pub fn tools(edits: bool) -> Vec<Value> {
     let tool = |name: &str, description: &str, parameters: Value, required: &[&str]| {
         json!({
             "type": "function",
@@ -132,10 +147,12 @@ pub fn tools() -> Vec<Value> {
         })
     };
     let path = json!({ "type": "string", "description": "From /workspace on." });
-    vec![
+    let mut tools = vec![
         tool(
             "run_command",
-            "Runs a bash command on the user's private computer: Debian without network, with \
+            "Runs a bash command on the user's private computer. Use it when the task needs \
+             files, programs or exact work on data, and answer in text when that is enough. It is \
+             Debian without network, with \
              Python (pandas, matplotlib, openpyxl, python-docx, pypdf, reportlab), Node, git, \
              pandoc, poppler-utils and jq. Nothing can be installed. Work in /workspace, where \
              the command starts. Only its files stay between commands and between chats, so look \
@@ -165,7 +182,65 @@ pub fn tools() -> Vec<Value> {
             json!({ "path": path }),
             &["path"],
         ),
-    ]
+    ];
+    if edits {
+        let edit = tool(
+            "edit_file",
+            "Changes a part of a text file on the computer: puts new_string in the place of \
+             old_string, and leaves the rest as it is. Use it rather than writing a long file \
+             anew. old_string has to be in the file exactly so, spaces and line breaks included, \
+             and only once, unless replace_all is true: take in enough of the lines around it.",
+            json!({
+                "path": path,
+                "old_string": { "type": "string" },
+                "new_string": { "type": "string" },
+                "replace_all": {
+                    "type": "boolean",
+                    "description": "Every place where it is. false if absent.",
+                },
+            }),
+            &["path", "old_string", "new_string"],
+        );
+        tools.insert(2, edit);
+    }
+    tools
+}
+
+impl Edit {
+    /// The file as it is to be, and in how many places that differs. Or why not.
+    fn made_in(&self, content: &[u8]) -> Result<(String, usize), String> {
+        let Self {
+            path,
+            old_string,
+            new_string,
+            replace_all,
+        } = self;
+        if content.len() > EDIT_LIMIT {
+            return Err(format!(
+                "{path} is larger than 1 MiB. Change it with a command."
+            ));
+        }
+        let text = str::from_utf8(content)
+            .map_err(|_| format!("{path} is no text in UTF-8. Change it with a command."))?;
+        if old_string.is_empty() || old_string == new_string {
+            return Err("old_string has to be a text that differs from new_string.".into());
+        }
+        match text.matches(old_string.as_str()).count() {
+            0 => Err(format!("old_string is not in {path}. Read the file again.")),
+            places if places > 1 && !replace_all => Err(format!(
+                "old_string is in {path} {places} times. Take in more of the lines around it, or \
+                 set replace_all."
+            )),
+            places => {
+                // Known before it is made: many places for a long text are a lot.
+                let length = text.len() + places * new_string.len() - places * old_string.len();
+                if length > EDIT_LIMIT {
+                    return Err(format!("{path} would be larger than 1 MiB."));
+                }
+                Ok((text.replace(old_string.as_str(), new_string), places))
+            }
+        }
+    }
 }
 
 impl Action {
@@ -199,6 +274,7 @@ impl Action {
                 path: asked.path,
                 content: asked.content,
             }),
+            "edit_file" => from(wish).map(Self::Edit),
             "give_file" => from(wish).map(|asked: Give| Self::Give { path: asked.path }),
             _ => None,
         }
@@ -221,6 +297,12 @@ impl Action {
             Self::Write { path, content } => {
                 json!({ "path": begin(path), "content": begin(content) })
             }
+            Self::Edit(edit) => json!({
+                "path": begin(&edit.path),
+                "old_string": begin(&edit.old_string),
+                "new_string": begin(&edit.new_string),
+                "replace_all": edit.replace_all,
+            }),
             Self::Give { path } => json!({ "path": begin(path) }),
         };
         (input, !whole)
@@ -300,6 +382,7 @@ impl Workspace {
             untold: Vec::new(),
             changed: false,
             given: 0,
+            has_room: false,
             gone: false,
         }
     }
@@ -536,6 +619,9 @@ impl Job {
         workspace: &mut Workspace,
         action: Action,
     ) -> Result<Done, ToolError> {
+        if !workspace.has_room {
+            return Err(ToolError::Unavailable);
+        }
         if workspace.machine.is_none() {
             let machine = self.computer(workspace).await?;
             workspace.machine = Some(machine);
@@ -563,6 +649,24 @@ impl Job {
                 match computer.write(&path, content.into()).await {
                     Ok(()) => Ok(Done {
                         told: "Written.".into(),
+                        result: ToolResult::default(),
+                    }),
+                    Err(failure) => self.failed(failure),
+                }
+            }
+            Action::Edit(edit) => {
+                let content = match computer.read(&edit.path).await {
+                    Ok(content) => content,
+                    Err(failure) => return self.failed(failure),
+                };
+                let (content, places) = match edit.made_in(&content) {
+                    Ok(made) => made,
+                    Err(why) => return self.failed(Failure::Refused(why)),
+                };
+                *changed = true;
+                match computer.write(&edit.path, content.into()).await {
+                    Ok(()) => Ok(Done {
+                        told: format!("Changed in {places} place(s)."),
                         result: ToolResult::default(),
                     }),
                     Err(failure) => self.failed(failure),

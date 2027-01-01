@@ -549,7 +549,11 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
     if (missing) {
       addMessages(id, opened);
       // What does not pass by itself the chat says, and then it can be deleted as it is.
-      if (!(missing instanceof ChatError)) showState(id);
+      if (!(missing instanceof ChatError)) {
+        // Before the state: a question that is asked right then is about what the user is told.
+        update(id, (current) => ({ ...current, behind: missing instanceof NewerVersion ? "newer" : "damaged" }));
+        showState(id);
+      }
       throw missing;
     }
     showState(id);

@@ -1524,3 +1524,27 @@ test("after a restore of the database an open window shows what there is now, wi
   expect([chat(10)!.title, chat(10)!.state, textsOf(chat(10))]).toEqual(["About 10", rows.get(id(10))!.seq, ["One"]]);
   engine.dispose();
 });
+
+test("a question about a chat in which a newer app wrote is never about more than the chat tells", async () => {
+  const { tab, model, elsewhere } = await withEngine([saying(10, "One", "Two")]);
+  const told: string[] = [];
+  const engine: ReturnType<typeof createChatEngine> = createChatEngine({
+    transport: idleService(), storage: tab(unshared(memoryValues())), account: VAULT, device: memoryValues(), retryDelay: () => 5,
+    onChange: () => {
+      const chat = engine?.state().conversations.find((one) => one.id === id(10));
+      // What a question for the chat, or for this message of it, would hold at this very moment.
+      const { state } = chat && engine.state().selectedId === chat.id ? engine.askedMessage(id(11)) : { state: undefined };
+      if (chat && state === model.rows.get(id(10))!.seq) told.push(`${textsOf(chat)} ${chat.behind ?? chat.body ?? "whole"}`);
+    },
+  });
+  await Promise.all([engine.load(), engine.verify()]);
+  engine.select(id(10));
+  await pause();
+  expect(told.at(-1)).toBe("One,Two whole");
+  told.length = 0;
+  await elsewhere.write({ chat: id(10), id: id(12), revision: 2, data: JSON.stringify({ version: 99, value: {} }) });
+  for (let tries = 0; tries < 100 && !told.length; tries++) await pause();
+  await pause();
+  expect([...new Set(told)]).toEqual(["One,Two newer"]);
+  engine.dispose();
+});

@@ -267,8 +267,8 @@ export class ChatError extends Error {
  * proven. Only `verified` lets anything be sent: there is no plaintext fallback.
  */
 export interface Verification {
-  /** `unreachable`: there was no answer to check, so nothing is proven or disproven. `unproven`: a reply without a receipt, for good. `imported`: a reply from a file, for good. */
-  state: "verifying" | "verified" | "failed" | "unreachable" | "unproven" | "imported";
+  /** `unreachable`: there was no answer to check, so nothing is proven or disproven. `unproven`: a reply without a receipt, for good. `stopped`: the same, as the user stopped it before its receipt came. `imported`: a reply from a file, for good. */
+  state: "verifying" | "verified" | "failed" | "unreachable" | "unproven" | "stopped" | "imported";
   /** Why it failed, in words for the user. */
   detail?: string;
   /** Only the date and time of this device speak against it, so another check may pass. */

@@ -14,6 +14,7 @@ const STATES: Record<Verification["state"], { icon: IconSource; tone: Tone }> = 
   failed: { icon: icons.shieldX, tone: "danger" },
   unreachable: { icon: icons.shield, tone: "warning" },
   unproven: { icon: icons.shield, tone: "warning" },
+  stopped: { icon: icons.shield, tone: "neutral" },
   imported: { icon: icons.shield, tone: "neutral" },
 };
 

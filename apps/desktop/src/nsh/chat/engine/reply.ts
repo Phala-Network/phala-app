@@ -131,11 +131,12 @@ export function receiptsToCheck({ run, verification, responses, imported }: Assi
   return responses.flatMap(({ receipt }) => receipt ? [receipt] : []);
 }
 
-/** What to tell about a reply. No receipt comes after the end of a run. */
-export function proofOf({ run, verification, parts, responses, imported }: AssistantMessage): Verification | undefined {
+/** What to tell about a reply. No receipt comes after the end of a run, and a stop cuts off only the last call's. */
+export function proofOf({ status, run, verification, parts, responses, imported }: AssistantMessage): Verification | undefined {
   if (imported) return { state: "imported" };
   const lacksReceipt = run.state === "over" && parts.length > 0 && responses.some(({ receipt }) => !receipt);
-  return verification ?? (lacksReceipt ? { state: "unproven" } : undefined);
+  const stopped = status === "stopped" && responses.slice(0, -1).every(({ receipt }) => receipt);
+  return verification ?? (lacksReceipt ? { state: stopped ? "stopped" : "unproven" } : undefined);
 }
 
 /** A reply is as proven as the weakest of the model's calls, and not at all when one of them has no receipt. */

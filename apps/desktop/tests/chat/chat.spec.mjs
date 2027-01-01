@@ -64,8 +64,8 @@ async function replyEnded(page) {
   await expect(page.getByRole("button", { name: "Add to the queue" })).toHaveCount(0);
   await expect(reply(page, "Encrypted").last()).toBeInViewport();
 }
-/** Sends another wording of the first message. */
-async function editMessage(page, from, to) {
+/** Writes another wording of the first message. */
+async function rewrite(page, from, to) {
   await page.getByRole("heading", { name: `You: ${from}`, exact: true }).hover();
   await page.getByRole("button", { name: "Edit message" }).first().click();
   const field = page.getByRole("textbox", { name: "Edit message" });
@@ -73,8 +73,10 @@ async function editMessage(page, from, to) {
   // With the focus the caret goes to the end, a frame after the field opens. In the middle of `fill` it would undo the selection.
   await expect(field).toBeFocused();
   await field.fill(to);
-  await field.press("Enter");
+  return field;
 }
+/** Sends another wording of the first message. */
+const editMessage = async (page, from, to) => (await rewrite(page, from, to)).press("Enter");
 const partMissing = (page) => page.getByRole("alert").getByText("A part of the app did not load. Try again. If that does not help, reload the page.");
 
 /** For what needs an instance that takes new replies, or closes one to all tests: one at a time, in every browser. */
@@ -647,10 +649,12 @@ test("what never arrived and is deleted without a connection is gone, also after
   const edited = other.getByRole("textbox", { name: "Edit message" });
   const rolls = page.getByRole("heading", { name: "You: Rolls", exact: true });
 
+  // Nothing can be edited while the chat could not be read to its end, so the edit is written before.
+  const field = await rewrite(page, "Bread", "Rolls");
   // Refused, so that there is nothing left to stop before it can be deleted.
   await page.context().route("**/ohttp-gateway", (route) => route.request().method() === "POST"
     ? route.fulfill({ status: 413, headers: { "access-control-allow-origin": "*" } }) : route.continue());
-  await editMessage(page, "Bread", "Rolls");
+  await field.press("Enter");
   await expect(rolls).toBeVisible();
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
   await cutOff(page);
@@ -2663,13 +2667,14 @@ test("two tabs keep a draft each, and one that is closed leaves its words to the
   await send(page, "First");
   await answered(page, "First");
   await replyEnded(page);
-  await composer(page).fill("Written here");
-  await page.waitForTimeout(1000);
   const other = await page.context().newPage();
   await other.goto("/");
   await chatRow(other, "(A title from the model|First)").click({ force: true });
   await expect(other.getByText("You said: First")).toBeVisible();
   await expect(encrypted(other)).toBeVisible();
+  // Written after the other was opened.
+  await composer(page).fill("Written here");
+  await page.waitForTimeout(1000);
   await expect(composer(other)).toHaveValue("");
   await page.close();
   await expect(composer(other)).toHaveValue("Written here");
@@ -2732,6 +2737,43 @@ test("a message that was sent just before the page is closed is not in the field
     await expect(page.getByText(`You said: ${text}`)).toHaveCount(1);
     await expect(reply(page, "Encrypted")).toHaveCount(at + 2);
   }
+});
+
+test("an edit that came back is sent once when two tabs send it in the same moment", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, "Bread");
+  await answered(page, "Bread");
+  await replyEnded(page);
+  await expect(chatRow(page, "A title from the model")).toBeVisible();
+  const field = await rewrite(page, "Bread", "Rolls");
+  const connect = await cutOff(page);
+  await field.press("Enter");
+  await expect(page.getByRole("heading", { name: "You: Rolls", exact: true })).toBeVisible();
+  await page.waitForTimeout(500);
+  await page.close();
+  connect();
+  const tabs = [await page.context().newPage(), await page.context().newPage()];
+  for (const at of tabs) {
+    await at.goto("/");
+    await chatRow(at, "(A title from the model|Bread)").click({ force: true });
+    await expect(encrypted(at)).toBeVisible();
+    await expect(at.getByRole("textbox", { name: "Edit message" })).toHaveValue("Rolls");
+    await expect(at.getByText("Checking delivery…")).toHaveCount(0);
+    await expect(at.getByRole("button", { name: "Send", exact: true }).first()).toBeEnabled();
+  }
+  await Promise.all(tabs.map((at) => at.getByRole("textbox", { name: "Edit message" }).press("Enter")));
+  for (const at of tabs) await expect(at.getByText(/^[12]\/2$/)).toBeVisible();
+  await tabs[0].waitForTimeout(1500);
+  for (const at of tabs) {
+    await expect(at.getByRole("textbox", { name: "Edit message" })).toHaveCount(0);
+    await expect(at.getByText(/^\d\/3$/)).toHaveCount(0);
+  }
+  await tabs[0].reload();
+  // Which of the two versions is open depends on the tab that stored the chat last.
+  await expect(tabs[0].getByText(/^[12]\/2$/)).toBeVisible();
+  const later = tabs[0].getByRole("button", { name: "Later version" });
+  if (await later.isEnabled()) await later.click();
+  await answered(tabs[0], "Rolls");
 });
 
 test("an edit that is still on its way in one tab is not offered in another", async ({ page }) => {

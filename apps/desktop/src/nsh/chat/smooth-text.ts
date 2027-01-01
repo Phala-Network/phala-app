@@ -1,9 +1,47 @@
-import { cleanup, effect, lifecycle, reduceMotion, signal, untracked } from "nsh";
+import { batch, cleanup, effect, lifecycle, reduceMotion, signal, untracked } from "nsh";
 
-/** How long what has arrived may take to show. The service sends every 100 ms, so a late piece leaves no gap. */
+/** How long what has arrived takes to show. The service sends every 100 ms, so a late piece leaves no gap. */
 const DRAIN = 200;
+/** The longest it may take, for a model that writes in bursts. */
+const MOST = 800;
+/** How much longer than the pauses of late it takes, so that the next piece is there before the last one is shown. */
+const SPARE = 1.6;
+/** How much of a long pause still counts at each piece after it. */
+const FORGET = 0.95;
+/** The pause to expect before any was seen. */
+const FIRST_PAUSE = 250;
+/** Another speed is taken up over this many ms. */
+const EASE = 120;
 /** The longest word that is waited for. */
 const WORD = 24;
+
+/**
+ * What grows on the page changes up to 30 times a second, all of it in one go.
+ * New words come in softly, so the eye sees no steps, and more of them would only
+ * take time from scrolling.
+ */
+const BEAT = 28;
+/** Each says whether there is more to do. */
+const waiting = new Set<(now: number) => boolean>();
+let frame = 0;
+let last = -BEAT;
+const look = () => {
+  const now = performance.now();
+  frame = 0;
+  if (now - last >= BEAT) {
+    last = now;
+    batch(() => { for (const step of [...waiting]) if (!step(now)) waiting.delete(step); });
+  }
+  if (waiting.size) frame ||= requestAnimationFrame(look);
+};
+/** Runs `step` at each beat from `start` on, for as long as it says that there is more to do. */
+export const onBeats = (step: (now: number) => boolean) => ({
+  start() {
+    waiting.add(step);
+    frame ||= requestAnimationFrame(look);
+  },
+  stop() { waiting.delete(step); },
+});
 
 /** Letters of scripts that put spaces between words. */
 const LETTER = /^(?![\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}])[\p{L}\p{M}\p{N}_'’]/u;
@@ -54,30 +92,46 @@ export function cutBefore(text: string, at: number, from: number): number {
 
 /**
  * How much of an arriving text to show. Each arrival sets the speed at which all
- * that waits is shown within `DRAIN`, as assistant-ui's `useSmooth` (MIT) does in
- * each frame: set once, the speed is even while the pieces arrive evenly, and it
- * follows theirs, so the wait never grows.
+ * that waits is shown by the time the next one is due, and the text takes it up
+ * softly. That time follows the pauses of late, as the jitter buffer of a call
+ * does (WebRTC's NetEq): an even stream is shown 200 ms behind, one in bursts as
+ * much later as it takes to fill its pauses. The idea of a speed from what waits
+ * is that of assistant-ui's `useSmooth` (MIT).
  */
 export function createPace(shown: number) {
-  let from = shown;
-  let to = shown;
-  let since = 0;
-  const at = (now: number) => from + (to - from) * Math.min(1, Math.max(0, now - since) / DRAIN);
+  let at = shown;
+  let length = shown;
+  let speed = 0;
+  let goal = 0;
+  let moved = 0;
+  let arrived: number | undefined;
+  let pause = FIRST_PAUSE;
   return {
-    arrive(length: number, now: number) {
-      from = Math.min(at(now), length);
-      to = length;
-      since = now;
+    arrive(to: number, now: number) {
+      pause = Math.max(arrived === undefined ? 0 : now - arrived, pause * FORGET);
+      arrived = now;
+      goal = Math.max(0, to - at) / Math.min(MOST, Math.max(DRAIN, pause * SPARE));
+      // From a standstill there is no speed to come from, and no time to lose.
+      if (at >= length) [speed, moved] = [goal, now];
+      [length, at] = [to, Math.min(at, to)];
     },
-    at: (now: number) => Math.floor(at(now)),
-    done: (now: number) => now - since >= DRAIN,
+    /** The letters to show now. */
+    move(now: number) {
+      const ms = Math.max(0, now - moved);
+      moved = Math.max(moved, now);
+      speed += (goal - speed) * (1 - Math.exp(-ms / EASE));
+      at = Math.min(length, at + speed * ms);
+      return Math.floor(at);
+    },
+    done: () => at >= length,
   };
 }
 
 /**
  * The part of an arriving text to show now, so that it flows. For the eye alone:
  * whatever else uses the text takes the whole. A text that is there already shows
- * at once, as does one that nobody sees arrive or that follows a lost connection.
+ * at once, as does one that nobody sees arrive or that follows a lost connection,
+ * and at its end all of it.
  */
 export function smoothText(props: {
   text: () => string;
@@ -91,43 +145,33 @@ export function smoothText(props: {
   /** Nothing for the whole text. */
   const end = signal<number | undefined>(untracked(() => props.live() ? props.fresh && !reduceMotion() ? 0 : props.text().length : undefined));
   let known = props.fresh ? "" : untracked(props.text);
-  let wasLive = untracked(props.live);
   /** What comes next catches up: with what was written before this was shown, or while the page was hidden or the stream lost. */
-  let behind = !props.fresh && wasLive;
+  let behind = !props.fresh && untracked(props.live);
   let pace = createPace(untracked(end) ?? 0);
-  let frame = 0;
-  const step = () => {
-    const now = performance.now();
-    const live = untracked(props.live);
-    const from = untracked(end) ?? 0;
-    const at = pace.at(now);
-    const over = pace.done(now);
-    if (over && !live) end.set(undefined);
-    else {
-      end.set(cutBefore(known, at, from));
-      if (!over) frame = requestAnimationFrame(step);
-    }
-  };
+  const steps = onBeats((now) => {
+    end.set(cutBefore(known, pace.move(now), untracked(end) ?? 0));
+    return !pace.done();
+  });
   effect(() => {
     const text = props.text();
     const live = props.live();
     const away = props.lost() || lifecycle() === "background";
-    const flows = wasLive && !behind && !away && text.startsWith(known) && !reduceMotion();
+    // Once it is written nothing of it is held back.
+    const flows = live && !behind && !away && text.startsWith(known) && !reduceMotion();
     if (away) behind = true;
     else if (text !== known) behind = false;
-    wasLive = live;
-    cancelAnimationFrame(frame);
     if (!flows) {
+      steps.stop();
       end.set(live ? text.length : undefined);
       pace = createPace(text.length);
     } else if (text.length > known.length) pace.arrive(text.length, performance.now());
     known = text;
-    if (flows) frame = requestAnimationFrame(step);
+    if (flows) steps.start();
   });
-  cleanup(() => cancelAnimationFrame(frame));
+  cleanup(steps.stop);
   return {
     text: () => { const at = end(); return at === undefined ? props.text() : props.text().slice(0, at); },
-    /** Whether there is more to show or to come. */
+    /** Whether there is more to come. */
     flowing: () => end() !== undefined,
   };
 }

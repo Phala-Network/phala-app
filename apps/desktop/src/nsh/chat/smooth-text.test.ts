@@ -9,9 +9,9 @@ function play(pieces: readonly number[], frames = 60) {
   const seen: { now: number; shown: number; arrived: number }[] = [];
   let arrived = 0;
   let next = 0;
-  for (let now = 0; now <= pieces.length * 100 + 300; now += 1000 / frames) {
-    for (; next < pieces.length && now >= next * 100; next++) pace.arrive(arrived += pieces[next]!, next * 100);
-    seen.push({ now, shown: pace.at(now), arrived });
+  for (let now = 0; now <= pieces.length * 100 + 900; now += 1000 / frames) {
+    for (; next < pieces.length && now >= next * 100; next++) if (pieces[next]) pace.arrive(arrived += pieces[next]!, next * 100);
+    seen.push({ now, shown: pace.move(now), arrived });
   }
   return seen;
 }
@@ -19,19 +19,21 @@ const steps = (seen: ReturnType<typeof play>) => seen.slice(1).map(({ shown }, i
 
 test("a text that arrives in pieces flows evenly, at any speed", () => {
   for (const size of [30, 150, 1000]) {
-    const seen = play(Array(40).fill(size));
-    const steady = steps(seen.filter(({ now }) => now > 1000 && now < 3900));
+    const seen = play(Array(60).fill(size));
+    const steady = steps(seen.filter(({ now }) => now > 4000 && now < 5900));
     const even = size / 6;
     expect(Math.min(...steady) >= Math.floor(even * 0.8) && Math.max(...steady) <= Math.ceil(even * 1.2)).toBe(true);
-    // The wait stays at two pieces, however long the text gets.
-    expect(Math.max(...seen.map(({ shown, arrived: all }) => all - shown)) <= size * 2).toBe(true);
-    expect(seen.find(({ shown }) => shown === size * 40)!.now <= 3900 + 220).toBe(true);
+    // The first letters come at once, and the wait does not grow with the text.
+    expect(seen.find(({ shown }) => shown > 0)!.now < 50).toBe(true);
+    expect(Math.max(...seen.map(({ shown, arrived: all }) => all - shown)) <= size * 4.5).toBe(true);
+    expect(Math.max(...seen.filter(({ now }) => now > 4000).map(({ shown, arrived: all }) => all - shown)) <= size * 2.5).toBe(true);
   }
 });
 
-test("a late piece leaves no gap, and a slow device keeps up", () => {
-  const seen = play([40, 40, 40, 40, 0, 80, 40, 40]);
-  expect(Math.min(...steps(seen.filter(({ now }) => now > 50 && now < 750))) > 0).toBe(true);
+test("a text in bursts fills the pauses between them, and a slow device keeps up", () => {
+  const seen = play(Array.from({ length: 80 }, (_, index) => index % 5 ? 0 : 130));
+  const later = steps(seen.filter(({ now }) => now > 1000 && now < 7500));
+  expect(Math.min(...later) > 0 && Math.max(...later) < 10).toBe(true);
   expect(play(Array(20).fill(100), 8).at(-1)!.shown).toBe(2000);
 });
 
@@ -73,6 +75,17 @@ test("what comes after a lost stream, or to a text that was there already, shows
   lost.set(false);
   add(" Seven.");
   expect(smooth.text()).toBe("One two three. Four five six. Seven.");
+});
+
+test("once it is written, nothing of a text is held back", () => {
+  const live = signal(true);
+  const text = signal("");
+  const smooth = smoothText({ text, live, fresh: true, lost: () => false });
+  text.set("One two three four five six seven.");
+  expect(smooth.text()).toBe("");
+  live.set(false);
+  expect(smooth.text()).toBe("One two three four five six seven.");
+  expect(smooth.flowing()).toBe(false);
 });
 
 test("code whose end is yet to come is told from the text before it", () => {

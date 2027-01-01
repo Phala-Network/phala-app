@@ -72,14 +72,42 @@ const cellsIn = (line: string) => line.trim().replace(/^\||(?<!\\)\|$/g, "").spl
 
 /**
  * While a reply is written, a table is one only from its second line on: until then the reader would see the first
- * with its marks. This holds both back until the second is whole, as markdown-to-jsx does.
+ * with its marks. This holds both back until the second is whole, as markdown-to-jsx does. After that a cell comes
+ * when it is whole, as each word in it could widen its column and move the others.
  */
 export function openTable(markdown: string): string {
   const head = /(?:^|\n)( *\|[^\n]*)(?:\n([ |:-]*))?$/.exec(markdown);
-  if (!head || (head[2] !== undefined && cellsIn(head[2]).filter((cell) => cell.includes("-")).length >= cellsIn(head[1]!).length)) return markdown;
+  if (!head) return markdown;
   const before = markdown.slice(0, head.index);
   // A line below another one of the table, or within code.
-  return /(?:^|\n) *\|[^\n]*$/.test(before) || openCode(before) ? markdown : before;
+  if (openCode(before)) return markdown;
+  if (/(?:^|\n) *\|[^\n]*$/.test(before)) return markdown.slice(0, markdown.length - /(?:\\.|[^|\n])*$/.exec(markdown)![0].length);
+  return head[2] !== undefined && cellsIn(head[2]).filter((cell) => cell.includes("-")).length >= cellsIn(head[1]!).length ? markdown : before;
+}
+
+/** What begins a block that cannot belong to the one before it: a title, or a word without a mark or a number before it. */
+const BEGINS = /^(?:#{1,6} |(?:\*\*|["“‘(（])?\p{L}{2})/u;
+
+/** The end of what nothing that follows can change, for a text that is still written: at an empty line outside of code and formulas, before a line that begins a block. */
+export function settledEnd(markdown: string): number {
+  let fence = "";
+  let formula = "";
+  let empty = false;
+  let end = 0;
+  for (let from = 0; from < markdown.length;) {
+    const to = markdown.indexOf("\n", from) + 1 || markdown.length;
+    const line = markdown.slice(from, to);
+    const mark = FENCE.exec(line)?.[1];
+    if (empty && !fence && !formula && BEGINS.test(line)) end = from;
+    if (fence) { if (mark?.startsWith(fence) && line.trim() === mark) fence = ""; }
+    else if (mark) fence = mark;
+    else if (formula) { if (line.includes(formula)) formula = ""; }
+    else if ((line.match(/\$\$/g)?.length ?? 0) % 2) formula = "$$";
+    else if (line.lastIndexOf("\\[") > line.lastIndexOf("\\]")) formula = "\\]";
+    empty = !line.trim();
+    from = to;
+  }
+  return end;
 }
 
 /** The block of code at the end of a text that has yet to close it, and what is before it. None for one within a list or quote. */

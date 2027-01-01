@@ -454,7 +454,7 @@ export function ChatPage(props: {
 function Rest(props: { why: "stopped" | "damaged" | "newer"; onRetry: () => void }) {
   const text = () => t(props.why === "stopped" ? "page.restStopped" : props.why === "newer" ? "page.restNewer" : "page.restDamaged");
   return (
-    <View role="status" class="mx-auto w-full max-w-[752px] flex-row flex-wrap items-center gap-3 px-4 py-2">
+    <View role="status" class="mx-auto w-full max-w-(--width-column) flex-row flex-wrap items-center gap-3 px-4 py-2">
       <Text class="min-w-0 flex-1 text-sm leading-5 text-muted-foreground">{text()}</Text>
       <Button size="sm" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={props.onRetry} />
     </View>

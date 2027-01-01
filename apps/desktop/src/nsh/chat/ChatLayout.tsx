@@ -171,7 +171,7 @@ export function ChatLayout(props: {
         </Sheet>
       </>}>
         <View class="min-h-0 flex-1 flex-row overflow-hidden">
-          <View role="navigation" accessibilityLabel={t("list.chats")} class="w-[264px] shrink-0" classList={{ "bg-sidebar": !windowMaterial(), hidden: props.navigation.gone(), "-ml-[264px]": props.navigation.beside() }}>
+          <View role="navigation" accessibilityLabel={t("list.chats")} class="w-(--width-sidebar) shrink-0" classList={{ "bg-sidebar": !windowMaterial(), hidden: props.navigation.gone(), "-ml-[264px]": props.navigation.beside() }}>
             <SidebarTop>
               {/* The first stop of the keyboard: past the whole sidebar. Over the name, and seen only with the focus. */}
               <View class="absolute top-2 opacity-0 focus-within:opacity-100" style={{ left: titleBar().left + 8, pointerEvents: "none" }}>

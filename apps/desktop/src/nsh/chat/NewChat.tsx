@@ -29,7 +29,7 @@ export function NewChat(props: { store: ChatStore; composer?: () => JSX.Element;
   /** They go once something is written, and where a model could not do them. */
   const examples = () => (
     <If when={!low() && store.canCompute() && unwritten()}>
-      <View role="group" accessibilityLabel={t("example.label")} class="w-full max-w-[752px] flex-row flex-wrap justify-center gap-2 self-center px-3 pt-5">
+      <View role="group" accessibilityLabel={t("example.label")} class="w-full max-w-(--width-column) flex-row flex-wrap justify-center gap-2 self-center px-3 pt-5">
         {EXAMPLES.map((name) => <Button size="sm" label={t(`example.${name}`)} onPress={() => { store.unsent.writeDraft((draft) => ({ ...draft, text: t(`example.${name}.text`) })); props.onExample(); }} />)}
       </View>
     </If>
@@ -41,7 +41,7 @@ export function NewChat(props: { store: ChatStore; composer?: () => JSX.Element;
         <Text class="max-w-md text-pretty text-center text-sm leading-5 text-muted-foreground">{t("page.temporaryAbout")}</Text>
       </View>
     }>
-      <View class="w-full max-w-[752px] items-center gap-5 self-center px-5" classList={{ "pb-8": Boolean(props.composer) }}>
+      <View class="w-full max-w-(--width-column) items-center gap-5 self-center px-5" classList={{ "pb-8": Boolean(props.composer) }}>
         <StartMark size={36} />
         <Rise step={0} class="min-w-0 shrink"><Text role="header" class="text-center text-[30px] leading-[38px] font-medium tracking-[-0.022em] text-foreground">{t("page.welcome")}</Text></Rise>
       </View>

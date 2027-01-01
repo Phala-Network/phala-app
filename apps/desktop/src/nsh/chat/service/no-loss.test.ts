@@ -166,6 +166,8 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
       name, values, state, open,
       /** A chat is on its way into the bin or back. */
       moving: false,
+      /** So many own changes that are not saved yet. */
+      changing: 0,
       app: undefined as unknown as Awaited<ReturnType<typeof open>>,
       asked: () => { const now = requests; requests = 0; return now; },
       /** Questions on the screen that nobody has answered yet. */
@@ -178,6 +180,7 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
     one.app.end();
     one.questions = [];
     one.moving = false;
+    one.changing = 0;
     one.state.writes = Infinity;
     one.app = await one.open();
   };
@@ -202,7 +205,8 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
     const { engine } = on.app;
     // As at this very moment.
     const chat = engine.state().conversations.find((one) => one.id === id);
-    const unsure = engine.waits() || engine.state().history.unsaved;
+    // What somebody changes here shows a moment before the app has noted it.
+    const unsure = engine.waits() || engine.state().history.unsaved || on.changing > 0;
     const was = state === undefined ? undefined : states.get(stateAt(id, state));
     // It may show something newer: then the state is one before, and nothing goes. Never something older.
     const since = [...states].filter(([at]) => at.startsWith(`${id} `) && Number(at.split(" ")[1]) >= state!).map(([, one]) => one);
@@ -220,6 +224,13 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
     const yes = await Promise.all(chats.map((one) => agreeTo(on, one)));
     on.questions.push(async () => { for (const one of yes) one(); await then(); });
   };
+  /** Does something that changes what the list shows of a chat. */
+  const changes = (on: typeof devices[number], act: () => unknown) => {
+    const { app } = on;
+    on.changing += 1;
+    act();
+    void app.engine.saved().finally(() => { if (on.app === app) on.changing -= 1; });
+  };
   const actions: Record<string, [weight: number, (on: typeof devices[number]) => Promise<unknown> | unknown]> = {
     "writes a new chat": [6, async ({ app: { engine } }) => { engine.create(); engine.send({ text: say("New") }, "m"); }],
     "writes on": [7, async (on) => { const chat = await opened(on, one(listed(on))); if (chat) on.app.engine.send({ text: say("More") }, "m"); }],
@@ -229,8 +240,8 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
       if (message) on.app.engine.edit(message.id, { text: say("Edited") }, "m");
     }],
     // Not while a question is open, which covers the list.
-    "renames": [3, (on) => { const chat = one(listed(on)); if (chat && !on.questions.length) on.app.engine.rename(chat.id, say("Name")); }],
-    "pins": [2, (on) => { const chat = one(listed(on)); if (chat && !on.questions.length) on.app.engine.pin(chat.id, !chat.pinned); }],
+    "renames": [3, (on) => { const chat = one(listed(on)); if (chat && !on.questions.length) changes(on, () => on.app.engine.rename(chat.id, say("Name"))); }],
+    "pins": [2, (on) => { const chat = one(listed(on)); if (chat && !on.questions.length) changes(on, () => on.app.engine.pin(chat.id, !chat.pinned)); }],
     "bins": [4, (on) => { const chat = one(listed(on)); if (chat && !on.questions.length) { on.moving = true; void on.app.engine.bin(chat.id).finally(() => { on.moving = false; }); } }],
     "restores": [3, (on) => { const chat = one(listed(on, true)); if (chat && !on.questions.length) { on.moving = true; void on.app.engine.restore(chat.id).finally(() => { on.moving = false; }); } }],
     "brings something back": [5, async (on) => {
@@ -272,6 +283,7 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
       on.questions.push(async () => {
         yes();
         await engine.erase(asked, following).catch(() => {});
+        changes(on, () => {});
       });
     }],
     // As it shows right now, whatever is on its way.
@@ -285,6 +297,7 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
       on.questions.push(async () => {
         yes();
         await engine.erase(asked, false).catch(() => {});
+        changes(on, () => {});
       });
     }],
     "says yes": [12, (on) => on.questions.shift()?.()],

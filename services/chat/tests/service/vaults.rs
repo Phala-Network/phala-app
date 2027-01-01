@@ -220,6 +220,9 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
         for path in ["/v1/vaults", "/v1/models"] {
             assert_eq!(thief.get(path).await.status, 200, "{path}");
         }
+        // Who is let in at all does not depend on a vault.
+        let invitation = thief.put("/v1/invitation", &json!({"code": "any"})).await;
+        assert_eq!(invitation.status, 204);
         // An existing vault is not made anew.
         let vault = format!("/v1/vaults/{}", device.vault);
         let own = wrong.new_vault(&json!([device.vault]));
@@ -229,7 +232,7 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
     // has a test of its own.
     let api = include_str!("../../openapi.yaml");
     let sealed = api.matches("tags: [sealed]").count();
-    assert_eq!(sealed, refused.len() - 1 + 3 + 1);
+    assert_eq!(sealed, refused.len() - 1 + 4 + 1);
     assert_eq!(stored().await.len(), before);
     assert!(follower.event().await.is_some());
     assert_eq!(upstream.calls.lock().unwrap().abandoned, 0);

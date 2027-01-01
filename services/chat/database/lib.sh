@@ -20,6 +20,22 @@ store() { WALG_S3_PREFIX=$1 timeout --kill-after 5 "${STORE_TIME:-120}" wal-g "$
 sql() { psql -XAtq --set ON_ERROR_STOP=1 "$@"; }
 system() { "$bin/pg_controldata" "$1" | sed -n 's/^Database system identifier: *//p'; }
 
+# base_before <archive> <seconds> [timeline]: the newest base backup that had ended by then.
+base_before() {
+    local list
+    list=$(store "$1" backup-list --detail --json) || return 1
+    jq -er --argjson by "$2" --arg on "${3:+base_$(printf %08X "${3:-0}")}" 'map(.finish = (.finish_time | sub("[.][0-9]+"; "") | fromdateiso8601) | select(.finish < $by and (.backup_name | startswith($on))))
+        | if length == 0 then error("no base backup had ended by then") else max_by(.finish).backup_name end' <<<"$list"
+}
+# of_the_service: the service has made these tables, all of them and to the end.
+of_the_service() {
+    local said
+    said=$(sql -d chat -c "select (select count(*) from unnest(array['vaults', 'people', 'key_wraps', 'chats', 'records', 'blobs', 'runs', 'draining', 'share_ids', 'shares', 'computers', 'guests', '_sqlx_migrations']) name where to_regclass(name) is not null)") || fail "the tables cannot be read"
+    [ "$said" = 13 ] || fail "only $said of 13 tables are there"
+    said=$(sql -d chat -c 'select count(*) > 0 and bool_and(success) from _sqlx_migrations') || fail "the version of the tables cannot be read"
+    [ "$said" = t ] || fail "the tables were not finished"
+}
+
 # recover <to> <from archive> <target>: the state at that target, and nothing else. The target is a
 # point that the main machine has recorded, `minute-<seconds>`, or a time like 2027-01-31T18:00:00Z.
 # Postgres refuses to start if it does not get that far, as when a file is missing on the way.
@@ -30,9 +46,9 @@ recover() {
     20*Z) by=$(date -d "$target" +%s) goal="recovery_target_time=${target%Z}+00" ;;
     *) fail "the target is minute-<seconds>, or a time like 2027-01-31T18:00:00Z" ;;
     esac
-    base=$(store "$from" backup-list --detail --json | jq -er --argjson by "$by" 'map(.finish = (.finish_time | sub("[.][0-9]+"; "") | fromdateiso8601) | select(.finish < $by))
-        | if length == 0 then error("no base backup had ended by then") else max_by(.finish).backup_name end')
+    base=$(base_before "$from" "$by")
     STORE_TIME=${STORE_TIME:-7200} store "$from" backup-fetch "$to" "$base"
+    [ "$(system "$to")" = "${SYSTEM:?}" ] || fail "this is the archive of $(system "$to"), not of $SYSTEM"
     chmod 700 "$to"
     touch "$to/recovery.signal"
     printf 'local all all trust\n' >/tmp/local.hba

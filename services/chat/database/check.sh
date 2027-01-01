@@ -30,9 +30,7 @@ newest=$(store "$ARCHIVE" st ls progress | grep -oE 'minute-[0-9]+' | sort -V | 
 age=$((began - ${newest#minute-}))
 [ "$age" -lt 900 ] && [ "$age" -gt -120 ] || fail "the newest record of the main machine is $age s old"
 recover $db "$ARCHIVE" "$newest"
-[ "$(system $db)" = "${SYSTEM:?}" ] || fail "this is the archive of $(system $db), not of $SYSTEM"
-tables=$(sql -d chat -c "select count(*) from unnest(array['vaults', 'people', 'key_wraps', 'chats', 'records', 'blobs', 'runs', 'share_ids', 'shares', '_sqlx_migrations']) name where to_regclass(name) is not null")
-[ "$tables" = 10 ] || fail "only $tables of 10 tables are there"
+of_the_service
 # Every row, page and index.
 pg_dump --dbname chat --format custom --compress none >/dev/null
 pg_amcheck --database chat --install-missing >/tmp/amcheck.log 2>&1 || { tail -5 /tmp/amcheck.log >&2; fail "it is damaged"; }

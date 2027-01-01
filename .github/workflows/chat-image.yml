@@ -81,6 +81,7 @@ jobs:
         with:
           path: images
       - run: services/chat/deploy/publish-image.test.sh localhost:5000
+      - run: services/chat/database/operate.test.sh
       - name: The same service from both machines
         id: digests
         run: |

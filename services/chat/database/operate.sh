@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
 # What the operator does to the database, from their own computer. No machine has a shell.
 #
-#   operate.sh status             what each machine says of itself
+#   operate.sh status             what each machine says of itself. Only if it ends with `all is
+#                                 well` may one of them be taken down
 #   operate.sh settings <name>    that machine as the main one, for the settings of the service
 #   operate.sh switch <name>      the main machine <name> is dead: a standby takes its place
 #   operate.sh switch <name> without <other>   the same, if that standby is lost as well. What it
 #                                 alone had of the last seconds is lost with it
+#   operate.sh follow <name>      the standby <name> follows the main machine of database.json: what
+#                                 is left of a switch that stopped after the promotion
 #   operate.sh password <name> <role>   gives `chat`, `replicator` or `operator` the password in
 #                                 NEW_PASSWORD, on the main machine <name>
 #
 # In the directory where it is called:
-#   machines.json   {"a": {"cvm": "<its id>", "address": "<app id>.<gateway's domain>"}, …}
+#   machines.json   {"a": {"cvm": "<its id>", "address": "<app id>.<gateway's domain>"}, "b": …, "c": …}
+#   database.json   the settings that the service runs with. A switch goes by them and writes the new ones
 #   keys/           ca.crt, operator.crt, operator.key (certificates.sh)
 # In the environment: OPERATOR_PASSWORD, REPLICATION_PASSWORD, IMAGE (of the database, for its psql)
+#
+# An answer that does not come, or is not what was asked for, is never a yes: it stops.
 set -euo pipefail
 fail() { echo "STOPPED: $*" >&2; exit 1; }
 : "${OPERATOR_PASSWORD:?}" "${IMAGE:?}"
@@ -24,29 +30,112 @@ sql() {
         "host=$(host "$1") port=443 dbname=postgres user=operator connect_timeout=10 sslmode=verify-full sslnegotiation=direct sslrootcert=/keys/ca.crt sslcert=/keys/operator.crt sslkey=/keys/operator.key" \
         -XAtq --set ON_ERROR_STOP=1 "${@:2}"
 }
-# Whether it is a standby, and the last position that is on its disk.
-position() { sql "$1" -c "select pg_is_in_recovery(), case when pg_is_in_recovery() then greatest(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn()) else pg_current_wal_lsn() end"; }
+jq -e '(keys == ["a", "b", "c"]) and all(.[]; (keys == ["address", "cvm"]) and (.cvm | test("^[A-Za-z0-9_-]+$")) and (.address | test("^[a-z0-9]+([.][a-z0-9-]+)+$")))
+    and ([.[].cvm] | unique | length == 3) and ([.[].address] | unique | length == 3)' machines.json >/dev/null || fail "machines.json does not name three different machines a, b and c"
+named() { [[ $1 =~ ^[abc]$ ]] || fail "\"$1\" is no machine: a, b or c"; }
+
+# facts <machine>: what it says of itself, `main` or `standby`, its system identifier, its
+# timeline, and the last position that is on its disk.
+facts() {
+    local said
+    said=$(sql "$1" -F ' ' -c "select case when pg_is_in_recovery() then 'standby' else 'main' end, (select system_identifier from pg_control_system()),
+        case when pg_is_in_recovery() then (select timeline_id from pg_control_checkpoint()) else ('x' || substr(pg_walfile_name(pg_current_wal_insert_lsn()), 1, 8))::bit(32)::int end,
+        case when pg_is_in_recovery() then greatest(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn()) else pg_current_wal_flush_lsn() end") || return 1
+    [[ $said =~ ^(main|standby)\ [0-9]{15,20}\ [0-9]{1,9}\ [0-9A-F]{1,8}/[0-9A-F]{1,8}$ ]] || return 1
+    echo "$said"
+}
+# A position as a number. Compared here, where no question can fail.
+number() { echo $((16#${1%/*} * 4294967296 + 16#${1#*/})); }
+# streams <main machine> <standby> <position> <tries>: it really sends, and the standby has everything up to there.
+streams() {
+    local said
+    for _ in $(seq "$4"); do
+        said=$(sql "$1" -c "select count(*) = 1 and bool_and(state = 'streaming' and flush_lsn >= '$3') from pg_stat_replication where application_name = '$2'") || said=
+        [ "$said" != t ] || return 0
+        sleep 1
+    done
+    return 1
+}
 settings() {
-    sql "$1" -F ' ' -c "select system_identifier, ('x' || substr(pg_walfile_name(pg_current_wal_insert_lsn()), 1, 8))::bit(32)::int from pg_control_system()" |
-        { read -r system timeline && jq -n --arg address "$(host "$1"):443" --arg system "$system" --argjson timeline "$timeline" '{address: $address, system: $system, timeline: $timeline}'; }
+    local role system timeline at said
+    said=$(facts "$1") || fail "$1 does not say what it is"
+    read -r role system timeline at <<<"$said"
+    [ "$role" = main ] || fail "$1 is a $role"
+    jq -n --arg address "$(host "$1"):443" --arg system "$system" --argjson timeline "$timeline" '{address: $address, system: $system, timeline: $timeline}'
+}
+# Sets `known_address`, `known_system` and `known_timeline`.
+known() {
+    local said
+    said=$(jq -er 'select((.address | type == "string") and (.system | test("^[0-9]{15,20}$")) and (.timeline | type == "number")) | "\(.address) \(.system) \(.timeline)"' database.json) || fail "database.json does not say which database the service uses"
+    read -r known_address known_system known_timeline <<<"$said"
+}
+# follow <standby> <main machine>
+follow() {
+    local name=$1 to=$2 role system timeline at said
+    said=$(facts "$name") || fail "$name does not say what it is"
+    read -r role system _ _ <<<"$said"
+    [ "$role $system" = "standby $known_system" ] || fail "$name is a $role of the database $system"
+    sql "$name" --set main="host=$(host "$to") port=443 user=replicator password=$REPLICATION_PASSWORD sslmode=verify-full sslnegotiation=direct sslrootcert=/tmp/keys/ca.crt sslcert=/tmp/keys/node.crt sslkey=/tmp/keys/node.key application_name=$name" \
+        <<<"alter system set primary_conninfo = :'main'; select pg_reload_conf();" >/dev/null || return 1
+    said=$(facts "$to") || return 1
+    read -r _ _ timeline at <<<"$said"
+    streams "$to" "$name" "$at" "${FOLLOW_TRIES:-60}" || return 1
+    # Its own record of the timeline is what the next switch goes by.
+    sql "$to" -c checkpoint || return 1
+    for _ in $(seq 30); do
+        sql "$name" -c checkpoint || return 1
+        said=$(facts "$name") || return 1
+        [[ $said != "standby $known_system $timeline "* ]] || { echo "$name follows $to, and has everything up to $at"; return 0; }
+        sleep 1
+    done
+    return 1
 }
 power() { phala --profile phala cvms get --json --cvm-id "$1" | jq -er .status; }
 
 case ${1:-} in
 status)
-    for name in $(jq -r 'keys[]' machines.json); do
-        echo "$name: $(position "$name" 2>/dev/null | sed 's/^t|/standby at /; s/^f|/MAIN at /' || echo "does not answer")"
+    well=yes main='' main_says=''
+    declare -A says=()
+    for name in a b c; do
+        says[$name]=$(facts "$name") || { says[$name]=; well=; }
+        case ${says[$name]} in main*) [ -z "$main" ] || well=; main=$name main_says=${says[$name]} ;; esac
     done
+    read -r _ system timeline at <<<"$main_says"
+    for name in a b c; do
+        read -r role its_system its_timeline its_at <<<"${says[$name]}"
+        case $role in
+        main) echo "$name: MAIN of $its_system, timeline $its_timeline, at $its_at" ;;
+        standby)
+            if [ -n "$main" ] && [ "$its_system $its_timeline" = "$system $timeline" ] && streams "$main" "$name" "$at" 5; then echo "$name: follows $main, and has everything up to $at"
+            else echo "$name: IS BEHIND OR FOLLOWS NOBODY. Standby of $its_system, timeline $its_timeline, at $its_at"; well=; fi
+            ;;
+        *) echo "$name: DOES NOT ANSWER" ;;
+        esac
+    done
+    [ -n "$main" ] && [ -n "$well" ] || fail "not all is well. Take no machine down that answers"
+    echo "all is well"
     ;;
-settings) settings "$2" ;;
+settings) named "${2:-}"; settings "$2" ;;
 password)
-    [[ $3 =~ ^(chat|replicator|operator)$ ]] || fail "there is no role $3"
-    sql "$2" --set role="$3" --set password="${NEW_PASSWORD:?}" <<<"set password_encryption = 'scram-sha-256'; alter role :\"role\" password :'password';"
+    named "${2:-}"
+    [[ ${3:-} =~ ^(chat|replicator|operator)$ ]] || fail "there is no role ${3:-}"
+    sql "$2" --set role="$3" --set password="${NEW_PASSWORD:?}" <<<"select set_password(:'role', :'password');" >/dev/null
+    echo "$3 has a new password"
+    ;;
+follow)
+    named "${2:-}"; : "${REPLICATION_PASSWORD:?}"; known
+    to=$(jq -r --arg at "$known_address" 'to_entries[] | select((.value.address | sub("[.]"; "-5432s.")) + ":443" == $at).key' machines.json)
+    named "$to"
+    [ "$(settings "$to" | jq -S .)" = "$(jq -S '{address, system, timeline}' database.json)" ] || fail "$to is not what database.json says"
+    follow "$2" "$to" || fail "$2 DOES NOT FOLLOW $to"
     ;;
 switch)
-    old=$2 lost=
-    [ "${3:-}" != without ] || lost=${4:?}
+    old=${2:-} lost=
+    named "$old"
+    if [ $# -gt 2 ]; then [ "$3" = without ] || fail "without?"; lost=${4:-}; named "$lost"; [ "$lost" != "$old" ] || fail "$old is the main machine"; fi
     : "${REPLICATION_PASSWORD:?}"
+    known
+    [ "$known_address" = "$(host "$old"):443" ] || fail "database.json names another main machine than $old: $known_address"
     id=$(of "$old" cvm)
     # First of all, and before anything else is touched: the old one is off. What the platform
     # says counts, not that it does not answer here.
@@ -55,28 +144,34 @@ switch)
     [ "$(power "$id" || true)" = stopped ] || fail "the platform does not say that $old is off. Nothing was changed"
     echo "$old is off"
 
-    best='' best_at=
-    for name in $(jq -r --arg old "$old" --arg lost "$lost" 'keys[] | select(. != $old and . != $lost)' machines.json); do
-        at=$(position "$name") || fail "$name does not answer. It may have what the other one lacks. Nothing was changed"
-        [[ $at == t* ]] || fail "$name is no standby. Nothing was changed"
-        at=${at#*|}
-        echo "$name has everything up to $at"
-        [ -n "$best" ] && [ "$(sql "$name" -c "select '$at'::pg_lsn <= '$best_at'::pg_lsn")" = t ] || { best=$name best_at=$at; }
-    done
-    [ -n "$best" ] || fail "there is no standby"
-    [ "$(sql "$best" -c 'select pg_promote(true, 60)')" = t ] || fail "$best was not promoted"
-    echo "$best is the main machine"
-    for name in $(jq -r --arg old "$old" --arg lost "$lost" --arg best "$best" 'keys[] | select(. != $old and . != $lost and . != $best)' machines.json); do
-        sql "$name" --set main="host=$(host "$best") port=443 user=replicator password=$REPLICATION_PASSWORD sslmode=verify-full sslnegotiation=direct sslrootcert=/tmp/keys/ca.crt sslcert=/tmp/keys/node.crt sslkey=/tmp/keys/node.key application_name=$name" \
-            <<<"alter system set primary_conninfo = :'main'; select pg_reload_conf();" >/dev/null
-        for _ in $(seq 60); do
-            [ "$(sql "$best" -c "select count(*) from pg_stat_replication where application_name = '$name' and state = 'streaming'")" != 1 ] || break
-            sleep 1
+    best='' best_at='' rest=()
+    for name in a b c; do
+        [ "$name" != "$old" ] && [ "$name" != "$lost" ] || continue
+        # Until it says the same twice: it may still be reading what it has.
+        before='' said='' rests=''
+        for _ in $(seq 30); do
+            said=$(facts "$name") || fail "$name does not say what it has. It may have what the other one lacks. Nothing was promoted"
+            [ "$said" != "$before" ] || { rests=yes; break; }
+            before=$said; sleep 2
         done
-        echo "$name follows it"
+        [ -n "$rests" ] || fail "$name is still moving. Nothing was promoted"
+        read -r role system timeline at <<<"$said"
+        echo "$name is a $role of $system, timeline $timeline, and has everything up to $at"
+        [ "$role $system $timeline" = "standby $known_system $known_timeline" ] || fail "$name should be a standby of $known_system, timeline $known_timeline. Nothing was promoted"
+        if [ -z "$best" ]; then best=$name best_at=$at
+        elif [ "$(number "$at")" -gt "$(number "$best_at")" ]; then rest+=("$best"); best=$name best_at=$at
+        else rest+=("$name"); fi
     done
-    settings "$best" >database.json
-    echo "database.json has the settings of the service. Nothing is saved until it runs with them, and a standby follows."
+    echo "$best has the most"
+    [ "$(sql "$best" -c 'select pg_promote(true, 60)')" = t ] || fail "$best did not say that it is promoted. Look with \`operate.sh status\`, and go on by README.md, \"If a switch stops\""
+    new=$(settings "$best")
+    [ "$(jq -r .system <<<"$new")" = "$known_system" ] && [ "$(jq -r .timeline <<<"$new")" -gt "$known_timeline" ] || fail "$best is promoted, and says something else than it should: $new"
+    echo "$new" >database.json.new; mv database.json.new database.json
+    echo "$best is the main machine. database.json has the settings of the service. Nothing is saved until a standby follows, and the service runs with them"
+    known
+    for name in ${rest[@]+"${rest[@]}"}; do
+        follow "$name" "$best" || fail "$name DOES NOT FOLLOW $best. So nothing is saved yet. Try \`operate.sh follow $name\`, or make it anew with \`copy\`"
+    done
     ;;
-*) sed -n '2,18s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+*) sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

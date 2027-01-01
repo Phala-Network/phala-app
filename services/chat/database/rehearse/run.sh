@@ -141,7 +141,24 @@ saved() { wc -l <"$work/notes/saved"; }
 more_saved() { [ "$(saved)" -gt "$1" ]; }
 # Does the device get an answer that something is saved?
 saves_again() { local now; now=$(saved); until_ok "$1" "saves" more_saved $((now + 20)); }
-saves_nothing() { sleep 3; local now; now=$(saved); sleep "$1"; [ "$(saved)" = "$now" ] || fail "$(($(saved) - now)) saves were answered: $2"; }
+# saves_nothing <seconds> <why> [since]: from now on, or since so many were saved.
+saves_nothing() { [ $# -gt 2 ] || sleep 3; local now=${3:-$(saved)}; sleep "$1"; [ "$(saved)" = "$now" ] || fail "$(($(saved) - now)) saves were answered: $2"; }
+# as <role> <database> <query>: over the network, as the service, a standby and the operator come.
+as() {
+    local key=''; [ "$1" = chat ] || key="sslcert=/k/operator.crt sslkey=/k/operator.key"
+    docker run --rm --network stage-wan -v "$work/keys:/k:ro" --user "$(id -u):$(id -g)" "$IMAGE" psql "host=$(address "$(main)" | sed 's/[.]/-5432s./') port=443 user=$1 dbname=$2 password=$1-test sslmode=verify-full sslnegotiation=direct sslrootcert=/k/ca.crt $key" -Atc "$3" 2>&1
+}
+all_well() { until_ok 60 "\`operate.sh status\` says that all is well" operate status; }
+# No point may be recorded that nothing leads to: behind each there is a finished base backup of its timeline.
+points_hold() {
+    docker exec "stage-$(main)-on" bash -c '. lib.sh; n=0
+        for point in $(store $ARCHIVE st ls progress | grep -oE "minute-[0-9]+"); do
+            store $ARCHIVE st cat --decompress --decrypt "progress/$point.lz4" >/tmp/point; file=$(jq -er .file /tmp/point)
+            base_before "$ARCHIVE" "${point#minute-}" "$((16#${file:0:8}))" >/dev/null || { echo "$point of timeline ${file:0:8} has no base"; exit 1; }
+            n=$((n + 1))
+        done; [ $n -gt 0 ]' || fail "a point was recorded too early"
+    ok "behind every recorded point there is a base backup of its timeline"
+}
 count() { touch "$work/end"; until_ok 90 "the count" eval '[ "$(docker inspect -f "{{.State.Running}}" stage-service)" = false ]'; docker logs stage-service 2>&1 | grep -E "nothing was saved for|were answered" | sed 's/^/     /'; docker logs stage-service 2>&1 | grep -q " 0 of them are missing" || { docker logs stage-service 2>&1 | tail -15; fail "saves are missing"; }; }
 
 begin() {
@@ -155,7 +172,10 @@ begin() {
     refused_x() { docker run --rm --network stage-b --tmpfs /data:uid=999 $(secrets) -e DO=first -e MACHINE=c -e CA=eA== -e CERTIFICATE=eA== -e KEY=eA== "$@" 2>&1; }
     [[ $(refused_x "$IMAGE" node.sh first || true) == *"there is something in $store"* ]] || fail "a second first database"; ok "where there is any archive, no second first one"
     machine c run -e SYSTEM=7; until_ok 60 "the end" ended c; said c "not 7" || fail "another database is started"; machine c run; settled; ok "a disk with another database is not started"
-    [[ $(check || true) == *"of 10 tables"* ]] || fail "a database without tables is a good copy"; ok "a database that the service has never used is no copy"
+    [[ $(check || true) == *"of 13 tables"* ]] || fail "a database without tables is a good copy"; ok "a database that the service has never used is no copy"
+    unused() { docker run --rm --network stage-b --shm-size 256m --tmpfs /data:uid=999,size=3g --tmpfs /run/postgresql:uid=999 $(secrets) -e MACHINE=c -e CA=eA== -e CERTIFICATE=eA== -e KEY=eA== -e ARCHIVE=$store/unused -e FROM=$store/one -e TARGET="$(docker exec stage-store ls /store/archive/db/one/progress | grep -oE 'minute-[0-9]+' | sort -V | tail -1)" \
+        -e CHAT_PASSWORD=x -e OPERATOR_PASSWORD=x -e REPLICATION_PASSWORD=x "$IMAGE" timeout -s INT 60 node.sh restore 2>&1; }
+    said=$(unused || true); [[ $said == *"of 13 tables"* && $said != *"done: "* ]] || fail "it is restored without the repairs: $said"; ok "nor is it restored as if it had been repaired"
     operate settings a >"$work/database.json"; point_service "$work/database.json"; service; saves_again 30; count
     { echo 'set role chat;'; cat "$here/fill.sql"; } | sql a -d chat >/dev/null
     ok "the service has made the tables, and they are filled: $(sql a -d chat -c "select pg_size_pretty(pg_database_size('chat'))" </dev/null)"
@@ -171,8 +191,12 @@ replace() {
 switch() {
     local began=$SECONDS
     operate switch "$(main)" "$@" | sed 's/^/     /'
-    main=$(jq -r '.address' "$work/database.json"); main=$(jq -r --arg host "${main%-5432s*}" 'to_entries[] | select(.value.address | startswith($host + ".")).key' "$work/machines.json"); echo "$main" >"$work/main"
+    now_main
     ok "the switch itself took $((SECONDS - began)) s"
+}
+now_main() {
+    local main
+    main=$(jq -r '.address' "$work/database.json"); main=$(jq -r --arg host "${main%-5432s*}" 'to_entries[] | select(.value.address | startswith($host + ".")).key' "$work/machines.json"); echo "$main" >"$work/main"
 }
 
 main_dies() {
@@ -182,21 +206,27 @@ main_dies() {
     for m in $(others); do until_ok 60 "the alarm" alarm "$m" "does not follow"; done; ok "the alarm rings"
     touch "$work/bin/silent"; if POWER_TRIES=3 operate switch "$old" >/dev/null 2>"$work/why"; then fail "it switches without knowing that $old is off"; fi; rm "$work/bin/silent"
     grep -q "Nothing was changed" "$work/why"; ok "while the platform does not say that the old one is off, nothing is switched"
-    cp "$work/database.json" "$work/before.json"; switch
+    cp "$work/database.json" "$work/before.json"; switch; points_hold
     # The old machine comes back, by mistake. Whoever still has its address gets no answer.
     revive "$old"; until_ok 60 "the old one" sql "$old" -c 'select 1'
     saves_nothing 12 "the old main machine is back"; ok "the old one comes back, and answers no save"
     jq -s '.[0] + {address: .[1].address}' "$work/database.json" "$work/before.json" >"$work/mixed.json"; point_service "$work/mixed.json"; saves_nothing 6 "it is another database"; ok "the service with the new settings refuses the old machine"
     die "$old"; point_service "$work/database.json"; saves_again 60; ok "the service goes on with $(main)"
-    replace "$old"; settled; saves_again 30; count; ok "a new machine has taken the place of $old"
+    replace "$old"; settled; all_well; saves_again 30; count; points_hold; ok "a new machine has taken the place of $old"
 }
 standbys_die() {
     step "One standby dies, then both, and somebody cuts a waiting save off"
     local one two; read -r one two <<<"$(others | tr '\n' ' ')"; service; saves_again 30
     die "$one"; saves_again 40; ok "saving goes on without $one"
     die "$two"; saves_nothing 40 "there is no standby"; ok "without both nothing is answered, also after the service's longest time for a transaction"
-    sql "$(main)" -c "select count(pg_cancel_backend(pid)) from pg_stat_activity where wait_event = 'SyncRep' and usename = 'chat'" | sed 's/$/ waiting saves are cut off/; s/^/     /'
-    saves_nothing 10 "a wait was cut off"; ok "what was cut off is not answered as saved"
+    local cut before who
+    for who in "chat chat" "chat postgres" "operator postgres" "operator chat"; do
+        for cut in pg_cancel_backend pg_terminate_backend; do [[ $(as ${who% *} ${who#* } "select $cut(pid) from pg_stat_activity where wait_event = 'SyncRep'") =~ "permission denied for function"|"no pg_hba.conf entry"|"is not permitted" ]] || fail "$who may $cut"; done
+    done; ok "nobody who can come from outside may cut a waiting save off"
+    # The superuser inside the machine, whom nobody reaches, still could.
+    before=$(saved); cut=$(sql "$(main)" -c "select count(pg_cancel_backend(pid)) from pg_stat_activity where wait_event = 'SyncRep' and usename = 'chat' and query ~* 'commit'")
+    [ "$cut" -gt 0 ] || fail "there was no waiting save to cut off"; echo "     $cut waiting saves are cut off"
+    saves_nothing 15 "a wait was cut off" "$before"; ok "what was cut off is not answered as saved, neither then nor when it is sent again"
     machine "$(main)" run; saves_nothing 15 "the main machine was started anew"; ok "nor after a new start, which shows what no standby has"
     revive "$one"; revive "$two"; saves_again 90; settled; count
 }
@@ -204,15 +234,20 @@ network_is_cut() {
     step "The network of the main machine is cut"
     local old; old=$(main); service; saves_again 30; unplug "$old"
     saves_nothing 15 "the main machine is cut off"
-    switch; plug_in "$old"; point_service "$work/database.json"; saves_again 60; replace "$old"; settled; count; ok "$(main) has taken over"
+    if REPLICATION_PASSWORD=wrong FOLLOW_TRIES=5 operate switch "$old" >"$work/why" 2>&1; then fail "a switch is done though nobody follows"; fi
+    grep -q "DOES NOT FOLLOW" "$work/why" || fail "$(cat "$work/why")"; now_main
+    if operate status >"$work/why" 2>&1; then fail "all is well without a standby"; fi
+    grep -q "FOLLOWS NOBODY" "$work/why"; ok "a standby that does not follow stops the switch, and shows"
+    operate follow "$(others | grep -v "$old")" | sed 's/^/     /'; ok "and it follows when it is told again"
+    plug_in "$old"; point_service "$work/database.json"; saves_again 60; replace "$old"; settled; all_well; count; ok "$(main) has taken over"
 }
 two_are_lost() {
     step "The main machine and a standby are gone for good"
     local old other last; old=$(main); read -r other last <<<"$(others | tr '\n' ' ')"; service; saves_again 30; count
     die "$old"; die "$other"
     if operate switch "$old" >/dev/null 2>"$work/why"; then fail "it switches without having asked $other"; fi
-    grep -q "$other does not answer" "$work/why"; [ "$(sql "$last" -c 'select pg_is_in_recovery()')" = t ]; ok "nothing is switched while a standby may have more than the other one"
-    switch without "$other"; point_service "$work/database.json"; replace "$other"; replace "$old"; settled; service; saves_again 60; count; ok "$(main) goes on, and has two new standbys"
+    grep -q "$other does not say" "$work/why"; [ "$(sql "$last" -c 'select pg_is_in_recovery()')" = t ]; ok "nothing is switched while a standby may have more than the other one"
+    switch without "$other"; point_service "$work/database.json"; replace "$other"; replace "$old"; settled; all_well; service; saves_again 60; count; ok "$(main) goes on, and has two new standbys"
 }
 disk_is_full() {
     step "The disk of the main machine is full"
@@ -230,10 +265,10 @@ archive_is_away() {
 }
 update() {
     step "All three machines are updated, the main one last and in its place"
-    service; for m in $(others) "$(main)"; do machine "$m" run; settled; done; saves_again 30; count
-    local login=(docker run --rm --network stage-wan -v "$work/keys:/k:ro" --user "$(id -u):$(id -g)" "$IMAGE" psql "host=$(address "$(main)" | sed 's/[.]/-5432s./') port=443 user=chat dbname=chat password=chat-test sslmode=verify-full sslnegotiation=direct sslrootcert=/k/ca.crt" -Atc 'select 1')
-    "${login[@]}" >/dev/null; NEW_PASSWORD=another operate password "$(main)" chat; if "${login[@]}" >/dev/null 2>&1; then fail "the old password is still good"; fi
-    NEW_PASSWORD=chat-test operate password "$(main)" chat; "${login[@]}" >/dev/null; ok "the service's password is changed without a shell on the machine"
+    service; for m in $(others) "$(main)"; do machine "$m" run; settled; all_well; done; saves_again 30; count
+    [ "$(as chat chat 'select 1')" = 1 ]; NEW_PASSWORD=another-one operate password "$(main)" chat >/dev/null
+    [ "$(as chat chat 'select 1' || true)" != 1 ] || fail "the old password is still good"
+    NEW_PASSWORD=chat-test operate password "$(main)" chat >/dev/null; [ "$(as chat chat 'select 1')" = 1 ]; ok "the service's password is changed without a shell on the machine"
 }
 restore() {
     step "Somebody deletes chats by mistake: back to the moment before"
@@ -245,6 +280,7 @@ restore() {
     echo "$store/restored-$SECONDS" >"$work/archive"
     refused "is not reached" a restore -e FROM="$old" -e TARGET=minute-4000000000; refused "no base backup had ended" a restore -e FROM="$old" -e TARGET=2026-01-01T00:00:00Z
     refused "the target is" a restore -e FROM="$old" -e TARGET=latest; ok "a target that was never there, or is none, is refused"
+    refused "this is the archive of" a restore -e FROM="$old" -e TARGET="$point" -e SYSTEM=7000000000000000007; ok "nor is the archive of another database taken over"
     # One file in the middle is missing. All after it are there.
     docker exec stage-store sh -c 'cd /store/archive/db/'"${old##*/}"'/wal_005 && ls | grep -v history | sort | tail -n 4 | head -1 >/tmp/gone && mv "$(cat /tmp/gone)" /tmp/'
     refused "is not reached" a restore -e FROM="$old" -e TARGET="$(docker exec stage-store ls "/store/archive/db/${old##*/}/progress" | grep -oE 'minute-[0-9]+' | sort -V | tail -1)"; ok "a gap on the way is no end"

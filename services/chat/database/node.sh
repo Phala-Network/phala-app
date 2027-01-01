@@ -11,7 +11,8 @@
 #
 # From the environment, beside what lib.sh reads:
 #   MACHINE             its name: a, b or c
-#   SYSTEM              Postgres' system identifier of the database, which the others print
+#   SYSTEM              Postgres' system identifier of the database, which `first` prints. For restore
+#                       that of the archive FROM, from database.json and not from the archive
 #   CA, CERTIFICATE, KEY   in base64, from certificates.sh
 #   CHAT_PASSWORD, OPERATOR_PASSWORD   for first and restore
 #   REPLICATION_PASSWORD               for first, restore and copy
@@ -28,7 +29,7 @@ done
 
 empty_disk() { [ ! -e "$db" ] || fail "there is a database on this disk: system $(system "$db")"; }
 # nothing_in <folder of the store>. An answer that does not come is no empty folder.
-nothing_in() { local there; there=$(store "$1" st ls) || fail "$1 cannot be read"; [ "$(tail -n +2 <<<"$there" | grep -c .)" = 0 ] || fail "there is something in $1"; }
+nothing_in() { local there; there=$(store "$1" st ls) || fail "$1 cannot be read"; [[ $there =~ ^type[^$'\n']*$ ]] || fail "there is something in $1"; }
 passwords() {
     sql -d postgres --set chat="${CHAT_PASSWORD:?}" --set replication="${REPLICATION_PASSWORD:?}" --set operator="${OPERATOR_PASSWORD:?}" <<'END'
 set synchronous_commit = local;
@@ -72,11 +73,24 @@ first)
     initdb --pgdata "$db" --username postgres --encoding UTF8 --locale C.UTF-8 --data-checksums >/dev/null
     "$bin/pg_ctl" --pgdata "$db" --wait --log /tmp/first.log start --options "-c listen_addresses=''" >/dev/null
     sql -d postgres <<'END'
+-- Who cuts off the wait for the second machine makes a save visible that is on one alone. So
+-- nobody may end or cancel what another connection does, not even with a role of their own.
+-- It counts for each database, and for the new one by its template.
+revoke execute on function pg_cancel_backend, pg_terminate_backend from public;
+\connect template1
+revoke execute on function pg_cancel_backend, pg_terminate_backend from public;
+\connect postgres
 create role chat login connection limit 80;
 create role replicator login replication;
 -- For operate.sh: to look, to change which machine is the main one, and to change passwords.
-create role operator login createrole in role pg_monitor;
-grant chat, replicator to operator with admin true, inherit false, set false;
+create role operator login in role pg_monitor, pg_checkpoint;
+create function set_password(role text, password text) returns void language plpgsql security definer set search_path = pg_catalog as $$
+begin
+    if role is null or password is null or role not in ('chat', 'replicator', 'operator') or length(password) < 8 then raise 'not this role, or no password'; end if;
+    execute format('alter role %I password %L', role, password);
+end $$;
+revoke execute on function set_password from public;
+grant execute on function set_password to operator;
 grant execute on function pg_promote, pg_reload_conf to operator;
 grant alter system on parameter primary_conninfo to operator;
 create database chat owner chat;
@@ -102,14 +116,17 @@ restore)
     [ "$ARCHIVE" != "${FROM:?}" ] || fail "a restored database gets an archive of its own"
     nothing_in "$ARCHIVE"
     rm -rf "$db.part"
+    # It stops before the start if this is not the archive of SYSTEM.
     recover "$db.part" "$FROM" "${TARGET:?}"
-    # Once, and here, where nobody has reached it yet. Before the first start of the service there is nothing to repair.
-    [ -z "$(sql -d chat -c "select to_regclass('vaults')")" ] || sql -d chat -f "$(dirname "$(readlink -f "$0")")/after-restore.sql"
+    of_the_service
+    # Once, and here, where nobody has reached it yet.
+    sql -d chat -f "$(dirname "$(readlink -f "$0")")/after-restore.sql"
+    [ "$(sql -d chat -c 'select (select count(*) from vaults where seq <> purged_seq or deletion_asked_on is not null) + (select count(*) from shares where ended_at is null) + (select count(*) from draining)')" = 0 ] || fail "the repairs after a restore were not made"
     passwords
     "$bin/pg_ctl" --pgdata "$db.part" --wait stop >/dev/null
     rm -f "$db.part/postgresql.auto.conf"; touch "$db.part/postgresql.auto.conf"
     mv "$db.part" "$db"
     done_with
     ;;
-*) sed -n '2,23s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+*) sed -n '2,24s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

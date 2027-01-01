@@ -10,20 +10,28 @@ use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::FutureExt;
 use serde::Deserialize;
 use sqlx::PgConnection;
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy, split};
+use tokio::io::{
+    AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
+    BufWriter, copy, split,
+};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName, pem::PemObject};
 use tokio_rustls::rustls::{ClientConfig, RootCertStore, crypto::aws_lc_rs};
 
 const CONNECT_TIME: Duration = Duration::from_secs(10);
-/// Postgres says this, and then that the commit went well, if somebody cancels the wait for
-/// the second machine.
-const ALONE: &[u8] = b"canceling wait for synchronous replication";
+/// Postgres says this, and then that the commit went well, if the wait for the second machine
+/// was cut short, in whatever way. Nobody has the right to do that (database/node.sh).
+const ALONE: &[u8] = b"has already committed locally";
+/// Of a notice, one letter and a length before its text. Postgres' own are far shorter.
+const NOTICE: u8 = b'N';
+const LONGEST_NOTICE: usize = 64 * 1024;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -89,14 +97,17 @@ pub async fn connect_to(
     let local = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let port = local.local_addr()?.port();
     tokio::spawn(async move {
+        let alone = watch::Sender::new(());
         while let Ok((near, _)) = local.accept().await {
             let (tls, name, address) = (tls.clone(), name.clone(), address.clone());
+            let alone = alone.clone();
             tokio::spawn(async move {
+                let others = alone.subscribe();
                 let far = timeout(CONNECT_TIME, async {
                     tls.connect(name, TcpStream::connect(address).await?).await
                 });
                 match far.await {
-                    Ok(Ok(far)) => carry(near, far).await,
+                    Ok(Ok(far)) => carry(near, far, &alone, others).await,
                     Ok(Err(error)) => tracing::error!(%error, "the database is not reached"),
                     Err(_) => tracing::error!("the database does not answer"),
                 }
@@ -112,33 +123,73 @@ pub async fn connect_to(
         .database("chat"))
 }
 
-/// Ends with either side, and before a commit is answered that is on one machine alone.
-async fn carry(near: TcpStream, far: impl AsyncRead + AsyncWrite) {
+/// Ends with either side, and before a commit is answered that is on one machine alone. All
+/// others end with it: what was committed can be seen from then on, and a connection made
+/// before would tell whoever asks again that it is saved. A new one waits until it is.
+async fn carry(
+    near: TcpStream,
+    far: impl AsyncRead + AsyncWrite,
+    alone: &watch::Sender<()>,
+    mut others: watch::Receiver<()>,
+) {
     let (mut from_us, mut to_us) = near.into_split();
-    let (mut from_it, mut to_it) = split(far);
+    let (from_it, mut to_it) = split(far);
     tokio::select! {
+        biased;
+        _ = others.changed() => {}
+        answered = answers(BufReader::with_capacity(32 * 1024, from_it), &mut to_us) => {
+            if matches!(answered, Ok(Answered::Alone)) {
+                tracing::error!("a save was cut off while it waited for a second machine");
+                alone.send_replace(());
+            }
+        }
         _ = copy(&mut from_us, &mut to_it) => {}
-        _ = answers(&mut from_it, &mut to_us) => {}
     }
 }
 
+#[derive(Debug, PartialEq)]
+enum Answered {
+    All,
+    Alone,
+}
+
+/// Passes on message after message, as only a notice of Postgres counts, and not the same
+/// words in what somebody has saved.
 async fn answers(
-    from: &mut (impl AsyncRead + Unpin),
+    mut from: impl AsyncBufRead + Unpin,
     to: &mut (impl AsyncWrite + Unpin),
-) -> std::io::Result<()> {
-    // What came last is kept before what comes next, as the words may come in two parts.
-    let mut seen = Vec::with_capacity(32 * 1024);
+) -> std::io::Result<Answered> {
+    let mut to = BufWriter::with_capacity(32 * 1024, to);
     loop {
-        let kept = seen.len().min(ALONE.len() - 1);
-        seen.drain(..seen.len() - kept);
-        if from.read_buf(&mut seen).await? == 0 {
-            return Ok(());
+        if from.fill_buf().now_or_never().is_none() {
+            to.flush().await?;
         }
-        if seen.windows(ALONE.len()).any(|words| words == ALONE) {
-            tracing::error!("a save was cut off while it waited for a second machine");
-            return Ok(());
+        if from.fill_buf().await?.is_empty() {
+            to.flush().await?;
+            return Ok(Answered::All);
         }
-        to.write_all(&seen[kept..]).await?;
+        let kind = from.read_u8().await?;
+        let length = from.read_u32().await?;
+        let rest = length
+            .checked_sub(4)
+            .ok_or(std::io::ErrorKind::InvalidData)?;
+        if kind == NOTICE {
+            if rest as usize > LONGEST_NOTICE {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            let mut notice = vec![0; rest as usize];
+            from.read_exact(&mut notice).await?;
+            if notice.windows(ALONE.len()).any(|words| words == ALONE) {
+                return Ok(Answered::Alone);
+            }
+            to.write_u8(kind).await?;
+            to.write_u32(length).await?;
+            to.write_all(&notice).await?;
+        } else {
+            to.write_u8(kind).await?;
+            to.write_u32(length).await?;
+            copy(&mut (&mut from).take(rest.into()), &mut to).await?;
+        }
     }
 }
 
@@ -294,27 +345,66 @@ mod tests {
         }
     }
 
+    fn message(kind: u8, text: &[u8]) -> Vec<u8> {
+        let length = u32::try_from(text.len() + 4).unwrap();
+        [&[kind][..], &length.to_be_bytes(), text].concat()
+    }
+
     #[tokio::test]
     async fn an_answer_after_a_wait_that_was_cut_off_never_arrives() {
-        for cut in [1, ALONE.len() / 2, ALONE.len() - 1, ALONE.len()] {
-            let (mut postgres, mut from) = duplex(1024);
-            let (mut to, mut service) = duplex(1024);
-            let carried = tokio::spawn(async move { answers(&mut from, &mut to).await });
-            postgres.write_all(b"before ").await.unwrap();
-            postgres.write_all(&ALONE[..cut]).await.unwrap();
-            tokio::task::yield_now().await;
-            // It may be gone by now.
-            let _ = postgres.write_all(&ALONE[cut..]).await;
-            let _ = postgres.write_all(b"COMMIT").await;
-            carried.await.unwrap().unwrap();
+        let notice = message(NOTICE, &[b"SWARNING\0D", ALONE, b"\0\0"].concat());
+        let before = [message(b'D', ALONE), message(NOTICE, b"SWARNING\0")].concat();
+        let after = message(b'C', b"COMMIT\0");
+        let sent = [&before[..], &notice, &after].concat();
+        // Wherever it is cut into parts.
+        for cut in 1..sent.len() {
+            let (mut postgres, from) = duplex(1024);
+            let sent = sent.clone();
+            tokio::spawn(async move {
+                postgres.write_all(&sent[..cut]).await.unwrap();
+                tokio::task::yield_now().await;
+                // It may be gone by now.
+                let _ = postgres.write_all(&sent[cut..]).await;
+            });
             let mut arrived = Vec::new();
-            service.read_to_end(&mut arrived).await.unwrap();
-            assert!(!arrived.windows(6).any(|words| words == b"COMMIT"));
+            let answered = answers(BufReader::new(from), &mut arrived).await.unwrap();
+            assert_eq!(answered, Answered::Alone);
+            assert!(before.starts_with(&arrived));
         }
+        // Anything else passes as it is.
+        let sent = [before, message(b'D', &[b'x'; 99_999]), after].concat();
         let mut arrived = Vec::new();
-        // Anything else passes as it is, also what begins like it.
-        let sent = [&ALONE[1..], &ALONE[..20], &[b'x'; 99_999]].concat();
-        answers(&mut &sent[..], &mut arrived).await.unwrap();
-        assert_eq!(arrived, sent);
+        let answered = answers(&sent[..], &mut arrived).await.unwrap();
+        assert_eq!((answered, &arrived), (Answered::All, &sent));
+    }
+
+    /// The words in what somebody saved do nothing. In a notice they end every connection.
+    #[sqlx::test(migrations = false)]
+    async fn a_wait_that_was_cut_off_ends_the_other_connections_too(pool: PgPool) {
+        let ours = authority();
+        let (port, _) = machine(&ours, "localhost", &pool).await;
+        let known = pool.connect_options();
+        let options = way(&ours, port)
+            .await
+            .username(known.get_username())
+            .database(known.get_database().unwrap());
+        let mut writer = options.connect().await.unwrap();
+        let mut warm = options.connect().await.unwrap();
+        let words = std::str::from_utf8(ALONE).unwrap();
+        for connection in [&mut writer, &mut warm] {
+            let read: String = sqlx::query_scalar("select $1::text")
+                .bind(words)
+                .fetch_one(connection)
+                .await
+                .unwrap();
+            assert_eq!(read, words);
+        }
+        let notice = format!("do $$ begin raise warning '{words}'; end $$");
+        let cut = sqlx::raw_sql(sqlx::AssertSqlSafe(notice))
+            .execute(&mut writer)
+            .await;
+        assert!(cut.is_err());
+        assert!(warm.ping().await.is_err());
+        options.connect().await.unwrap().ping().await.unwrap();
     }
 }

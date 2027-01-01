@@ -2694,7 +2694,9 @@ test("a waiting message that two tabs send in the same moment goes once", async 
   const go = (at) => at.getByRole("button", { name: "Send next", exact: true });
   for (const at of [page, other]) await expect(at.getByRole("group", { name: "Queued messages" }).getByText("Once only")).toBeVisible();
   await expect(go(other)).toBeEnabled();
-  await Promise.all([page, other].map((at) => go(at).click()));
+  // Pressed without a wait: in the slower tab the button may be gone already.
+  const buttons = await Promise.all([page, other].map((at) => go(at).elementHandle()));
+  await Promise.all(buttons.map((button) => button.evaluate((element) => element.click())));
   for (const at of [page, other]) {
     await expect(at.getByRole("heading", { name: "You: Once only" })).toHaveCount(1);
     await expect(at.getByRole("group", { name: "Queued messages" })).toHaveCount(0);

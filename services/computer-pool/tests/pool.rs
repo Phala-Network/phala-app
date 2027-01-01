@@ -35,7 +35,9 @@ fn timing() -> Timing {
 /// So much time passes for the notes of machines.
 async fn later(pool: &PgPool, time: Duration) {
     let pass = "update pool_machines set asked_at = asked_at - make_interval(secs => $1),
-                  failed_at = failed_at - make_interval(secs => $1)";
+                  failed_at = failed_at - make_interval(secs => $1),
+                  retired_at = retired_at - make_interval(secs => $1),
+                  tried_at = tried_at - make_interval(secs => $1)";
     let pass = sqlx::query(pass).bind(time.as_secs_f64()).execute(pool);
     pass.await.unwrap();
 }
@@ -402,6 +404,7 @@ async fn refusals_are_retried_ever_more_slowly(pool: PgPool) {
     fill(&mut keeper).await;
     assert_eq!(cloud.names(), ["computer-7", "computer-8"]);
     cloud.set(|state| state.keeps = false);
+    later(&pool, timing().longest_pause).await;
     fill(&mut keeper).await;
     assert_eq!(cloud.names(), ["computer-8"]);
     assert_eq!(notes(&pool).await, 1);
@@ -512,6 +515,7 @@ async fn one_that_is_to_go_is_never_given(pool: PgPool) {
         assert!(known.iter().all(|(address, _)| *address != second));
     }
     cloud.set(|state| state.is_slow = false);
+    later(&pool, timing().delete_again).await;
     for _ in 0..3 {
         fill(&mut keeper).await;
     }
@@ -621,6 +625,132 @@ async fn a_round_deletes_only_some(pool: PgPool) {
     assert_eq!(cloud.made(), 9);
     keeper.round().await.unwrap();
     assert_eq!(cloud.deletions(), 6);
+}
+
+/// Review 2, 1: the platform had begun to delete it and stopped, so it was listed as
+/// `deleting` and never asked for again.
+#[sqlx::test(migrations = "../chat/migrations")]
+async fn a_deletion_that_hangs_is_asked_for_again(pool: PgPool) {
+    let logged = Arc::new(Mutex::new(Vec::new()));
+    let log = tracing_subscriber::fmt().with_writer(Log(logged.clone()));
+    let _log = tracing::subscriber::set_default(log.finish());
+    let alarms = || {
+        let logged = String::from_utf8(logged.lock().unwrap().clone()).unwrap();
+        let alarms = logged
+            .lines()
+            .filter(|line| line.contains("does not delete these machines"));
+        alarms.filter(|line| line.contains("computer-1")).count()
+    };
+    let cloud = Cloud::start().await;
+    let one = Settings {
+        max: 1,
+        ..settings()
+    };
+    let mut keeper = start(&cloud, &pool, one.clone()).await.unwrap();
+    fill(&mut keeper).await;
+    cloud.set(|state| {
+        state.off("computer-1");
+        state.gives_up = true;
+    });
+    fill(&mut keeper).await;
+    // Half an hour. The pauses grow, whatever starts anew.
+    let (mut asked, mut pauses) = (1, vec![0]);
+    for step in 0..58 {
+        if step % 10 == 0 {
+            drop(keeper);
+            keeper = restart(&cloud, &pool, one.clone()).await;
+        }
+        later(&pool, Duration::from_secs(30)).await;
+        keeper.round().await.unwrap();
+        *pauses.last_mut().unwrap() += 30;
+        cloud.set(|state| {
+            if state.deleted.len() > asked {
+                asked += 1;
+                pauses.push(0);
+            }
+            assert_eq!(state.deleted.len(), asked);
+        });
+    }
+    pauses.pop();
+    assert!(pauses.is_sorted() && pauses[0] >= 60, "{pauses:?}");
+    assert!((4..=6).contains(&pauses.len()), "{pauses:?}");
+    assert_eq!((cloud.made(), alarms()), (1, 0));
+    later(&pool, timing().gone_within).await;
+    cloud.set(|state| state.gives_up = false);
+    fill(&mut keeper).await;
+    assert_eq!(alarms(), 1);
+    fill(&mut keeper).await;
+    assert_eq!(cloud.names(), ["computer-2"]);
+    assert_eq!((notes(&pool).await, cloud.deletions()), (1, 1));
+}
+
+/// Review 2, 2: its host failed, so it never got a UUID. Nobody counted or deleted it, and
+/// the app was called drained.
+#[sqlx::test(migrations = "../chat/migrations")]
+async fn one_that_never_got_a_uuid_is_deleted(pool: PgPool) {
+    let logged = Arc::new(Mutex::new(Vec::new()));
+    let log = tracing_subscriber::fmt().with_writer(Log(logged.clone()));
+    let _log = tracing::subscriber::set_default(log.finish());
+    let told = |what: &str| {
+        let logged = String::from_utf8(logged.lock().unwrap().clone()).unwrap();
+        logged.lines().filter(|line| line.contains(what)).count()
+    };
+    let cloud = Cloud::start().await;
+    cloud.set(|state| {
+        state.host_fails = true;
+        state.keeps = true;
+    });
+    let one = Settings {
+        max: 1,
+        ..settings()
+    };
+    let mut keeper = start(&cloud, &pool, one.clone()).await.unwrap();
+    fill(&mut keeper).await;
+    assert_eq!(cloud.names(), ["computer-1"]);
+    drop(keeper);
+    // It counts for the limit as long as it is there.
+    later(&pool, timing().counts_for).await;
+    let mut keeper = restart(&cloud, &pool, one.clone()).await;
+    fill(&mut keeper).await;
+    assert_eq!(cloud.asked(), 1);
+    drop(keeper);
+    // Nor is it drained. Somebody has to look at it.
+    let mut keeper = restart(&cloud, &pool, Settings { ready: 0, ..one }).await;
+    fill(&mut keeper).await;
+    assert_eq!(told("drained"), 0);
+    let alarms = told("does not delete these machines names=[\"computer-1\"]");
+    assert!(alarms > 0);
+
+    cloud.set(|state| state.keeps = false);
+    later(&pool, timing().longest_pause).await;
+    fill(&mut keeper).await;
+    assert_eq!(cloud.names(), [""; 0]);
+    assert_eq!((notes(&pool).await, told("drained")), (0, 1));
+}
+
+/// One that is listed before its host has made it is waited for, and is not lost.
+#[sqlx::test(migrations = "../chat/migrations")]
+async fn one_may_get_its_uuid_later(pool: PgPool) {
+    let cloud = Cloud::start().await;
+    cloud.set(|state| state.refusal = Some((504, "")));
+    let mut keeper = start(&cloud, &pool, settings()).await.unwrap();
+    keeper.round().await.unwrap();
+    cloud.set(|state| {
+        state.refusal = None;
+        state.add_without_uuid("computer-1", "creating");
+    });
+    fill(&mut keeper).await;
+    later(&pool, timing().comes_within).await;
+    fill(&mut keeper).await;
+    assert_eq!(cloud.names(), ["computer-1"]);
+    assert_eq!(computers(&pool).await, []);
+    cloud.set(|state| state.host_answers("computer-1"));
+    fill(&mut keeper).await;
+    assert_eq!(
+        computers(&pool).await,
+        [(cloud.address("computer-1"), false)]
+    );
+    assert_eq!((cloud.asked(), cloud.deletions()), (1, 0));
 }
 
 /// What the platform says in words could repeat the key.
@@ -843,6 +973,15 @@ async fn foreign_machines_are_left_alone(pool: PgPool) {
     }
     assert!(cloud.has_template());
     assert_eq!(cloud.deletions(), 0);
+    cloud.set(|state| state.rename("computer-9", "template"));
+
+    // The database belongs to another app, which the platform may not show to this key.
+    let other = "update pool_machines set app = 'other'";
+    sqlx::query(other).execute(&pool).await.unwrap();
+    let had = computers(&pool).await;
+    let mut keeper = restart(&cloud, &pool, settings()).await;
+    assert!(matches!(keeper.round().await, Err(Error::Settings(_))));
+    assert_eq!(computers(&pool).await, had);
 }
 
 #[sqlx::test(migrations = "../chat/migrations")]

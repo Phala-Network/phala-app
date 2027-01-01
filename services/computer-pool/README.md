@@ -10,10 +10,10 @@ Every machine has one row in `pool_machines` with one state, which is written do
 
 | State | Means | Next |
 | --- | --- | --- |
-| `asked` | A name is noted, and the platform is asked for a machine with it. Without an answer it may still come | `made` when its UUID is known, `gone` if the platform refuses |
+| `asked` | A name is noted, and the platform is asked for a machine with it. Without an answer it may still come | `made` when its UUID is known, `gone` if the platform refuses, `retiring` if it is listed as failed without ever getting a UUID |
 | `made` | It may be starting | `given` when it answers. `retiring` if it ends, does not answer within 15 minutes, is of another release, or is too many |
 | `given` | The chat service has its address | `retiring` in the cases below |
-| `retiring` | It is to be deleted with its disk. It is never given again, whatever is wanted later | `gone` when the platform has none by its UUID |
+| `retiring` | It is to be deleted with its disk. It is never given again, whatever is wanted later | `gone` when the platform has none by its UUID. Until then its deletion is asked for again: after a minute, then after twice as long each time, up to 10 minutes |
 | `gone` | Kept for two days | |
 
 One that was given retires when
@@ -23,7 +23,7 @@ One that was given retires when
 - it is used, no run has it, and it was last used more than an hour ago, even if it answers: then its own switch-off has failed;
 - the chat service has it no more, as it failed its checks or its owner is gone.
 
-**Which machine is which.** A machine is known by its UUID. A new name changes nothing. A name is used only once, to find the UUID of one whose making gave no answer. If anything is not clear, the round ends before it changes anything, and says so in the log: a machine with a name of this program that nobody noted, two machines with one name, or one whose making was refused. One that is missing in the list is gone only if the platform has none by its UUID.
+**Which machine is which.** A machine is known by its UUID, and until it has one by the platform's own `id`. A new name changes nothing. A name is used only once, to find one whose making gave no answer. If anything is not clear, the round ends before it changes anything, and says so in the log: a machine with a name of this program that nobody noted, two machines with one name, or one whose making was refused. One that is missing in the list is gone only if the platform has none by its UUID or `id`.
 
 **Failures.** These count: a refusal or no answer when a machine is asked for, one that ends or is silent before its time, one that does not start, and one that the chat service refuses as it cannot prove itself. After one it waits 10 seconds, and twice as long with each other one within the hour, up to 10 minutes. They are counted in the database, so neither a new start nor a success in between makes it forget them.
 
@@ -31,7 +31,7 @@ A round asks for at most 4 deletions and 3 new machines, and those deletions fir
 
 It keeps the states of its machines as the [cluster autoscaler](https://github.com/kubernetes/autoscaler/blob/master/cluster-autoscaler/FAQ.md) of Kubernetes does (creating, running, deleting, and ever longer pauses for a group that fails), counts what is on its way, as the warm pool of [agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox) does, and writes its intent down before it makes anything, as [actions-runner-controller](https://github.com/actions/actions-runner-controller) does.
 
-**What it never deletes:** the template, and any machine whose UUID is not in its own notes. It does nothing at all while the settings do not fit the app: the list holds a machine of another app or lacks the template, or the template has a name of the form `<name>-<number>`.
+**What it never deletes:** the template, and any machine that is not in its own notes. It does nothing at all while the settings do not fit the app: the list holds a machine of another app or lacks the template, or the template has a name of the form `<name>-<number>`. Nor while the database has machines of another app.
 
 **One app, one database.** With another database on the same app it stops, as nobody noted the machines there. If the database was really lost, delete all machines of the app but the template by hand in the dashboard; after that the program goes on by itself.
 
@@ -45,6 +45,7 @@ It writes to its log and does nothing else. Watch for these:
 | --- | --- |
 | `no computer has been free` (error, every 10 minutes) | People get none. `spent` at `limit`: the limit of the day. Else the platform makes none, or they do not start |
 | `one computer after the other fails` (error, every 10 minutes) | Five failures within the hour. The release may be bad, or the chat service accepts another one |
+| `the platform does not delete these machines` (error, every 10 minutes) | Half an hour after they were to go they are still there. It keeps asking, and they count for `max`. Delete those that it names by hand in the dashboard |
 | `nothing was done` (error) | The settings do not fit the app, the database is another one, or it is not clear which machine is which. The line names it |
 | No line `works` after a start, or the program does not run | Nobody replaces or deletes computers. They still switch themselves off |
 
@@ -58,7 +59,7 @@ The spending alert of the workspace is a second one, as it does not depend on th
 These are known and accepted for a small trial that somebody watches:
 
 - The figure of a day is an estimate. What a machine costs between the last count and its end is missing, and a round that takes long goes on with the figure from its start.
-- A machine whose making gave no answer counts for `max` for an hour, and is not waited for after 10 minutes. If it comes even later, there is one more for a moment, until it is deleted.
+- A machine whose making gave no answer, and that is not listed, counts for `max` for an hour, and is not waited for after 10 minutes. If it comes even later, there is one more for a moment, until it is deleted.
 - The platform takes no mark that makes a request count once. So nothing proves that it never makes two for one request. Two with one name stop the program.
 
 **The money limit is part of this program, so it does not stop somebody who has its key.** Do not switch this on without a spending alert or a quota on the workspace.
@@ -105,7 +106,7 @@ The chat service accepts exactly one release. While the two differ, it refuses e
 
 The way back is the same, with the release before. The chat service for it must be a build that knows migration 0009.
 
-To switch everything off, set `ready` to 0 and wait for `drained`. Only then delete the template by hand: without it this program does nothing, so the others would stay.
+To switch everything off, set `ready` to 0 and wait for `drained`. Only then delete the template by hand: without it this program does nothing, so the others would stay. `drained` does not know of a machine whose making gave no answer more than an hour ago and that may still come. If the log has `no machine was made` with `the platform failed` from the last day, leave the template and this program for one more day.
 
 ## If something is stolen
 

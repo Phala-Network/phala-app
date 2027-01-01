@@ -77,6 +77,11 @@ pub struct Timing {
     pub off_after: Duration,
     /// After that its own switch-off must have failed, even if it still answers.
     pub stuck_after: Duration,
+    /// After its deletion was asked for, before it is asked for again. It doubles each
+    /// time, up to `longest_pause`.
+    pub delete_again: Duration,
+    /// How long one may be on its way out before that is an error in the log.
+    pub gone_within: Duration,
     /// How long there may be no free computer before it is an error in the log, and how
     /// often an error is repeated there.
     pub none_for: Duration,
@@ -97,6 +102,8 @@ impl Default for Timing {
             blank_for: Duration::from_secs(23 * 60 * 60),
             off_after: Duration::from_secs(4 * 60),
             stuck_after: Duration::from_secs(60 * 60),
+            delete_again: Duration::from_secs(60),
+            gone_within: Duration::from_secs(30 * 60),
             none_for: Duration::from_secs(10 * 60),
             pause: Duration::from_secs(10),
             longest_pause: Duration::from_secs(10 * 60),
@@ -136,6 +143,7 @@ pub struct Pool {
     /// Since when nobody could have got a computer, or since the last word of that.
     none_since: Option<Instant>,
     told_of_failures: Option<Instant>,
+    told_of_leftovers: Option<Instant>,
     drained: bool,
 }
 
@@ -158,7 +166,16 @@ struct Note {
     /// Since it was asked for, in seconds.
     age: f64,
     machine: Option<String>,
+    /// The platform's own id, if it was listed before it had a UUID.
+    platform_id: Option<String>,
     address: Option<String>,
+}
+
+impl Note {
+    /// What the platform finds it by.
+    fn id(&self) -> Option<&str> {
+        self.machine.as_deref().or(self.platform_id.as_deref())
+    }
 }
 
 /// A computer that the chat service has.
@@ -266,6 +283,7 @@ impl Pool {
             silent: HashMap::new(),
             none_since: None,
             told_of_failures: None,
+            told_of_leftovers: None,
             drained: false,
         }))
     }
@@ -287,8 +305,8 @@ impl Pool {
 
         let seconds = |time: Duration| time.as_secs_f64();
         let (coming, mut all): (i64, i64) = sqlx::query_as(
-            "select count(*) filter (where state = 'asked' and asked_at > now() - make_interval(secs => $1)),
-               count(*) filter (where state in ('made', 'given', 'retiring')
+            "select count(*) filter (where state = 'asked' and platform_id is null and asked_at > now() - make_interval(secs => $1)),
+               count(*) filter (where state in ('made', 'given', 'retiring') or platform_id is not null and state = 'asked'
                  or state = 'asked' and asked_at > now() - make_interval(secs => $2))
              from pool_machines",
         )
@@ -319,44 +337,63 @@ impl Pool {
     async fn notes(&mut self) -> Result<Vec<Note>, Error> {
         let notes = sqlx::query_as(
             "select number, name, state, extract(epoch from now() - asked_at)::float8 as age,
-               machine, address
+               machine, platform_id, address
              from pool_machines order by number",
         );
         Ok(notes.fetch_all(&mut self.database).await?)
     }
 
-    /// Which machine is which. One is known by its UUID. Its name counts only once: for
-    /// one that was asked for, and of which no UUID is known yet. If that leaves
-    /// anything open, this is an error, and nothing is changed: a machine that nobody
-    /// noted may be somebody else's, or this is not its database.
+    /// Which machine is which. One is known by its UUID, or by the platform's own id until
+    /// it has one. Its name counts only once: for one that was asked for, and of which
+    /// neither is known yet. If that leaves anything open, this is an error, and nothing
+    /// is changed: a machine that nobody noted may be somebody else's, or this is not its
+    /// database.
     ///
-    /// Returns the machines that there are, by their UUIDs.
-    async fn identify(&mut self, listed: Vec<Machine>) -> Result<HashMap<String, Machine>, Error> {
+    /// Returns the machines that there are, by their numbers.
+    async fn identify(&mut self, listed: Vec<Machine>) -> Result<HashMap<i64, Machine>, Error> {
+        let elsewhere: bool = sqlx::query_scalar(
+            "select exists (select from pool_machines where app <> $1 and state in ('made', 'given', 'retiring'))",
+        )
+        .bind(&self.settings.app)
+        .fetch_one(&mut self.database)
+        .await?;
+        if elsewhere {
+            return Err(Error::Settings("the database has machines of another app"));
+        }
         let notes = self.notes().await?;
         let unclear = |why, machine: &Machine| {
             let name = machine.name.clone();
             Err(Error::Unclear { why, name })
         };
-        let by_uuid: HashMap<_, _> = notes
-            .iter()
-            .filter_map(|note| Some((note.machine.as_deref()?, note)))
-            .collect();
         let (mut machines, mut came, mut names) = (HashMap::new(), Vec::new(), HashSet::new());
         let mut back = Vec::new();
+        let by_id: HashMap<_, _> = notes
+            .iter()
+            .flat_map(|note| {
+                [
+                    (note.machine.as_ref(), note),
+                    (note.platform_id.as_ref(), note),
+                ]
+            })
+            .filter_map(|(id, note)| Some((id?, note)))
+            .collect();
         for machine in listed {
             if self.settings.is_template(&machine) {
                 continue;
             }
-            let uuid = machine.vm_uuid.clone();
-            let known = uuid.as_deref().and_then(|uuid| by_uuid.get(uuid));
-            if let (Some(uuid), Some(note)) = (&uuid, known) {
+            let uuid = machine.vm_uuid.as_ref();
+            let known = uuid.and_then(|uuid| by_id.get(uuid));
+            if let Some(note) = known.or_else(|| by_id.get(&machine.id)) {
                 if note.name != machine.name {
                     tracing::warn!(note.name, now = machine.name, "a machine has another name");
                 }
                 if note.state == State::Gone {
                     back.push(note.number);
                 }
-                machines.insert(uuid.clone(), machine);
+                if note.machine.is_none() && uuid.is_some() {
+                    came.push((note.number, uuid.cloned(), None));
+                }
+                machines.insert(note.number, machine);
                 continue;
             }
             let Some(note) = notes.iter().find(|note| note.name == machine.name) else {
@@ -366,30 +403,28 @@ impl Pool {
                 tracing::warn!(machine.name, "not one of ours, it is left alone");
                 continue;
             };
-            if note.machine.is_some() || !names.insert(machine.name.clone()) {
+            if note.id().is_some() || !names.insert(machine.name.clone()) {
                 return unclear("two machines have had this name", &machine);
             }
             if note.state != State::Asked {
                 return unclear("the platform had refused to make this machine", &machine);
             }
-            // Without a UUID it is only about to be made.
-            if let Some(uuid) = uuid {
-                came.push((note.number, uuid.clone()));
-                machines.insert(uuid, machine);
-            }
+            // Without a UUID it is about to be made, or that has failed.
+            let id = uuid.is_none().then(|| machine.id.clone());
+            came.push((note.number, uuid.cloned(), id));
+            machines.insert(note.number, machine);
         }
 
         // A list may lack a machine. So one is gone only when the platform says so of its
-        // UUID.
-        let lacking = notes.iter().filter(|note| {
-            let uuid = note.machine.as_ref();
-            note.state != State::Gone && uuid.is_some_and(|uuid| !machines.contains_key(uuid))
-        });
+        // UUID or id.
+        let lacking = notes
+            .iter()
+            .filter(|note| note.state != State::Gone && !machines.contains_key(&note.number));
+        let lacking = lacking.filter_map(|note| Some((note, note.id()?)));
         let platform = &self.platform;
         let found: Vec<Option<(&Note, Option<Machine>)>> = stream::iter(lacking)
-            .map(|note| async move {
-                let uuid = note.machine.as_deref().unwrap_or_default();
-                match platform.find(uuid).await {
+            .map(|(note, id)| async move {
+                match platform.find(id).await {
                     Ok(machine) => Ok(Some((note, machine))),
                     // The others need not wait for what becomes of this one.
                     Err(failure) if note.state == State::Retiring => {
@@ -409,25 +444,30 @@ impl Pool {
                 continue;
             };
             if machine.app_id.as_ref() != Some(&self.settings.app)
-                || machine.vm_uuid != note.machine
+                || ![machine.vm_uuid.as_deref(), Some(&machine.id)].contains(&note.id())
             {
                 return unclear("the platform answers with another machine", &machine);
             }
             tracing::warn!(note.name, "the list lacks a machine that is there");
-            machines.extend(note.machine.clone().map(|uuid| (uuid, machine)));
+            machines.insert(note.number, machine);
         }
 
         let mut change = self.database.begin().await?;
-        for (number, uuid) in came {
-            sqlx::query("update pool_machines set machine = $2, state = 'made' where number = $1")
-                .bind(number)
-                .bind(uuid)
-                .execute(&mut *change)
-                .await?;
+        for (number, uuid, id) in came {
+            sqlx::query(
+                "update pool_machines set machine = $2, platform_id = coalesce($3, platform_id),
+                   state = case when state = 'asked' and $2 is not null then 'made' else state end
+                 where number = $1",
+            )
+            .bind(number)
+            .bind(uuid)
+            .bind(id)
+            .execute(&mut *change)
+            .await?;
         }
         // It was not gone after all.
         sqlx::query(
-            "update pool_machines set state = 'retiring', gone_at = null where number = any($1)",
+            "update pool_machines set state = 'retiring', retired_at = now(), gone_at = null where number = any($1)",
         )
         .bind(back)
         .execute(&mut *change)
@@ -441,7 +481,7 @@ impl Pool {
             // One that was never ready did not just end.
             sqlx::query(
                 "update pool_machines set gone_at = now(), state = 'gone',
-                   failed_at = case state when 'made' then now() else failed_at end where number = $1",
+                   failed_at = case when state in ('asked', 'made') then now() else failed_at end where number = $1",
             )
             .bind(note.number)
             .execute(&mut *change)
@@ -455,7 +495,7 @@ impl Pool {
     /// good, used up or too many. Returns how many wait or will.
     async fn sort_out(
         &mut self,
-        machines: &HashMap<String, Machine>,
+        machines: &HashMap<i64, Machine>,
         wanted: usize,
     ) -> Result<usize, Error> {
         let known: Vec<Known> = sqlx::query_as(
@@ -473,9 +513,9 @@ impl Pool {
         let notes = self.notes().await?;
         let mut there: Vec<(Note, &Machine)> = notes
             .into_iter()
-            .filter(|note| matches!(note.state, State::Made | State::Given))
+            .filter(|note| matches!(note.state, State::Asked | State::Made | State::Given))
             .filter_map(|note| {
-                let machine = machines.get(note.machine.as_ref()?)?;
+                let machine = machines.get(&note.number)?;
                 Some((note, machine))
             })
             .collect();
@@ -487,7 +527,7 @@ impl Pool {
         for ((note, machine), answers) in there.iter().zip(answers) {
             let old = machine.compose_hash.as_ref() != Some(&self.settings.release);
             let too_many = blank >= wanted;
-            if note.state == State::Made {
+            if note.state != State::Given {
                 let why = self.why_new(note, machine, old, too_many);
                 if let Some(why) = why {
                     self.retire(note, None, why).await?;
@@ -669,7 +709,7 @@ impl Pool {
             }
         }
         sqlx::query(
-            "update pool_machines set state = 'retiring',
+            "update pool_machines set state = 'retiring', retired_at = now(),
                failed_at = case when $2 then now() else failed_at end where number = $1",
         )
         .bind(note.number)
@@ -682,19 +722,23 @@ impl Pool {
     }
 
     /// The only place that deletes machines: those that are retiring, by their UUIDs, a
-    /// few in each round, and first those whose turn is longest ago.
-    async fn delete(&mut self, machines: &HashMap<String, Machine>) -> Result<(), Error> {
+    /// few in each round, and first those whose turn is longest ago. The platform may have
+    /// begun and given up, whatever it lists, so each is asked for again until it is gone.
+    async fn delete(&mut self, machines: &HashMap<i64, Machine>) -> Result<(), Error> {
+        self.tell_of_leftovers().await?;
         let retiring: Vec<(i64, String, String)> = sqlx::query_as(
-            "select number, name, machine from pool_machines where state = 'retiring'
+            "select number, name, coalesce(machine, platform_id) from pool_machines
+             where state = 'retiring' and (tried_at is null or now() - tried_at >=
+               least(greatest(tried_at - retired_at, make_interval(secs => $1)), make_interval(secs => $2)))
              order by tried_at nulls first, number",
         )
+        .bind(self.timing.delete_again.as_secs_f64())
+        .bind(self.timing.longest_pause.as_secs_f64())
         .fetch_all(&mut self.database)
         .await?;
-        // The platform is at some of them already.
-        let is_there = |uuid: &String| machines.get(uuid).is_some_and(|one| !one.is_leaving());
         let turn: Vec<_> = retiring
             .into_iter()
-            .filter(|(_, _, uuid)| is_there(uuid))
+            .filter(|(number, ..)| machines.contains_key(number))
             .take(DELETIONS)
             .collect();
         let numbers: Vec<_> = turn.iter().map(|(number, ..)| *number).collect();
@@ -703,13 +747,30 @@ impl Pool {
             .execute(&mut self.database)
             .await?;
         let platform = &self.platform;
-        join_all(turn.iter().map(|(_, name, uuid)| async move {
-            match platform.delete(uuid).await {
+        join_all(turn.iter().map(|(_, name, id)| async move {
+            match platform.delete(id).await {
                 Ok(()) => tracing::info!(name, "deletes a machine"),
                 Err(failure) => tracing::warn!(name, %failure, "it was not deleted"),
             }
         }))
         .await;
+        Ok(())
+    }
+
+    /// An error in the log, for an alarm: these cost money until somebody removes them.
+    async fn tell_of_leftovers(&mut self) -> Result<(), Error> {
+        let names: Vec<String> = sqlx::query_scalar(
+            "select name from pool_machines
+             where state = 'retiring' and retired_at < now() - make_interval(secs => $1) order by number",
+        )
+        .bind(self.timing.gone_within.as_secs_f64())
+        .fetch_all(&mut self.database)
+        .await?;
+        let told = self.told_of_leftovers;
+        if !names.is_empty() && told.is_none_or(|told| told.elapsed() >= self.timing.none_for) {
+            tracing::error!(?names, "the platform does not delete these machines");
+            self.told_of_leftovers = Some(Instant::now());
+        }
         Ok(())
     }
 
@@ -742,10 +803,11 @@ impl Pool {
         // First, so that it is never made without a note.
         let (number, name): (i64, String) = sqlx::query_as(
             "with next as (select nextval('pool_numbers') as number)
-             insert into pool_machines (number, name) select number, $1 || '-' || number from next
+             insert into pool_machines (number, name, app) select number, $1 || '-' || number, $2 from next
              returning number, name",
         )
         .bind(&self.settings.name)
+        .bind(&self.settings.app)
         .fetch_one(&mut self.database)
         .await?;
         let made = self.platform.make(&name, &self.settings.release).await;

@@ -53,7 +53,7 @@ impl Cloud {
 
     fn add(&self, uuid: &str, name: &str, release: &str, computer: Option<Computer>) -> Value {
         let machine = json!({
-            "name": name, "app_id": APP, "vm_uuid": uuid, "instance_id": uuid,
+            "id": uuid, "name": name, "app_id": APP, "vm_uuid": uuid, "instance_id": uuid,
             "status": "running", "compose_hash": release, "gateway": {},
         });
         let mut machines = self.0.lock().unwrap();

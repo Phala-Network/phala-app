@@ -57,6 +57,10 @@ pub struct Inside {
     pub broken: bool,
     /// It refuses to delete.
     pub keeps: bool,
+    /// It begins to delete, and then nobody goes on with it until it is asked again.
+    pub gives_up: bool,
+    /// Its host makes none. It keeps what it noted before it asked the host.
+    pub host_fails: bool,
     /// It deletes, but that takes long. Meanwhile they answer.
     pub is_slow: bool,
     pub lists_any_app: bool,
@@ -79,6 +83,7 @@ impl Inside {
         let instance = format!("{number:040x}");
         let release = self.releases.last().unwrap();
         self.machines.push(json!({
+            "id": format!("cvm_{number}"),
             "name": name,
             "app_id": APP,
             "vm_uuid": uuid,
@@ -100,6 +105,23 @@ impl Inside {
         if self.starts && !self.breaks {
             self.up.push(instance);
         }
+    }
+
+    /// It noted the machine, but the host has not made it, or never will.
+    pub fn add_without_uuid(&mut self, name: &str, status: &str) {
+        self.add(name);
+        let machine = self.named(name);
+        machine["vm_uuid"] = Value::Null;
+        machine["instance_id"] = Value::Null;
+        machine["status"] = status.into();
+    }
+
+    /// The host made it after all.
+    pub fn host_answers(&mut self, name: &str) {
+        let machine = self.named(name);
+        machine["vm_uuid"] = "33333333-3333-4333-8333-333333333333".into();
+        machine["instance_id"] = "3".repeat(40).into();
+        self.up(name);
     }
 
     fn named(&mut self, name: &str) -> &mut Value {
@@ -294,7 +316,9 @@ async fn list(State(inside): State<Shared>, Path(app): Path<String>) -> Response
         .collect();
     // What it deletes is listed for a while, and then gone.
     if !inside.is_slow {
-        inside.machines.retain(|one| one["status"] != "deleting");
+        inside
+            .machines
+            .retain(|one| one["status"] != "deleting" || one["given_up"] == true);
     }
     Json(listed).into_response()
 }
@@ -304,7 +328,8 @@ async fn find(State(inside): State<Shared>, Path(uuid): Path<String>) -> Respons
     if let Some((status, body)) = inside.find_refusal {
         return (StatusCode::from_u16(status).unwrap(), body).into_response();
     }
-    let machine = inside.machines.iter().find(|one| one["vm_uuid"] == uuid);
+    let is_meant = |one: &&Value| one["vm_uuid"] == uuid || one["id"] == uuid;
+    let machine = inside.machines.iter().find(is_meant);
     match machine {
         Some(machine) => Json(machine.clone()).into_response(),
         None => no_machine(),
@@ -344,6 +369,11 @@ async fn make(
         );
         return (StatusCode::BAD_REQUEST, Json(json!({ "detail": why }))).into_response();
     }
+    if inside.host_fails {
+        inside.add_without_uuid(name, "error");
+        let body = json!({ "detail": "Failed to replicate CVM" });
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(body)).into_response();
+    }
     inside.add(name);
     if inside.loses_answers {
         return StatusCode::GATEWAY_TIMEOUT.into_response();
@@ -358,14 +388,18 @@ async fn remove(State(inside): State<Shared>, Path(uuid): Path<String>) -> Respo
         let body = json!({ "detail": "This operation is already in progress" });
         return (StatusCode::CONFLICT, Json(body)).into_response();
     }
-    let machine = inside
-        .machines
-        .iter_mut()
-        .find(|one| one["vm_uuid"] == uuid.as_str());
-    let Some(machine) = machine else {
+    let gives_up = inside.gives_up;
+    let is_meant = |one: &Value| one["vm_uuid"] == uuid || one["id"] == uuid;
+    let Some(at) = inside.machines.iter().position(is_meant) else {
         return no_machine();
     };
-    machine["status"] = "deleting".into();
+    if inside.machines[at]["vm_uuid"].is_null() {
+        // No host has to do anything.
+        inside.machines.remove(at);
+    } else {
+        inside.machines[at]["status"] = "deleting".into();
+        inside.machines[at]["given_up"] = gives_up.into();
+    }
     StatusCode::NO_CONTENT.into_response()
 }
 

@@ -22,6 +22,8 @@ pub struct Platform {
 /// One machine of the app, as the platform lists it.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Machine {
+    /// The platform's own. One that failed before it reached its host has nothing else.
+    pub id: String,
     pub name: String,
     pub app_id: Option<String>,
     pub vm_uuid: Option<String>,
@@ -113,9 +115,9 @@ impl Platform {
         Ok(answered(request).await?.json().await?)
     }
 
-    /// One machine by its UUID. None only if the platform says that there is none.
-    pub async fn find(&self, uuid: &str) -> Result<Option<Machine>, Failure> {
-        match answered(self.request(Method::GET, &format!("/cvms/{uuid}"))).await {
+    /// One machine by its UUID or `id`. None only if the platform says that there is none.
+    pub async fn find(&self, id: &str) -> Result<Option<Machine>, Failure> {
+        match answered(self.request(Method::GET, &format!("/cvms/{id}"))).await {
             Ok(response) => Ok(Some(response.json().await?)),
             Err(failure) if failure.is_no_machine() => Ok(None),
             Err(failure) => Err(failure),
@@ -135,9 +137,11 @@ impl Platform {
         Ok(made.vm_uuid)
     }
 
-    /// Asks for the deletion of a machine and its disk. The platform may take a while.
-    pub async fn delete(&self, uuid: &str) -> Result<(), Failure> {
-        match answered(self.request(Method::DELETE, &format!("/cvms/{uuid}"))).await {
+    /// Asks for the deletion of a machine and its disk, by its UUID or `id`. The platform
+    /// may take a while. If it is at it already, this changes nothing; if it gave up, it
+    /// begins again.
+    pub async fn delete(&self, id: &str) -> Result<(), Failure> {
+        match answered(self.request(Method::DELETE, &format!("/cvms/{id}"))).await {
             Err(failure) if !failure.is_no_machine() => Err(failure),
             _ => Ok(()),
         }

@@ -157,7 +157,7 @@ async fn fill(pool: &PgPool, migration: i64) {
         9 => {
             sqlx::raw_sql(
                 "update computers set used_at = now();
-                 insert into pool_machines (name, state, machine, address) values ('computer-1', 'given', 'uuid', 'a:1');
+                 insert into pool_machines (name, app, state, machine, address) values ('computer-1', 'app', 'given', 'uuid', 'a:1');
                  insert into pool_days values (current_date, 1, now());",
             )
             .execute(pool)

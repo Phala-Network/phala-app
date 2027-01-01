@@ -11,6 +11,7 @@ create sequence pool_numbers;
 create table pool_machines (
   number bigint primary key default nextval('pool_numbers'),
   name text not null unique,
+  app text not null,
   -- asked: noted before the platform is asked. Whether it is made may stay unknown.
   -- made: the platform has it, by its UUID. It may be starting.
   -- given: the chat service has its address.
@@ -21,13 +22,18 @@ create table pool_machines (
   asked_at timestamptz not null default now(),
   -- Its UUID. From then on it is known by this alone, whatever its name is.
   machine text unique,
+  -- The platform's own id for it, if it was listed before it had a UUID: one that fails
+  -- early never gets one.
+  platform_id text unique,
   address text unique,
   -- It did not come, did not start, or the chat service refused it as a blank one.
   failed_at timestamptz,
-  -- When its deletion was last asked for.
+  -- Since when it is to be deleted, and when that was last asked for.
+  retired_at timestamptz,
   tried_at timestamptz,
   gone_at timestamptz,
-  check (state not in ('made', 'given', 'retiring') or machine is not null),
+  check (state not in ('made', 'given') or machine is not null),
+  check (state <> 'retiring' or coalesce(machine, platform_id) is not null and retired_at is not null),
   check (state <> 'given' or address is not null),
   check ((state = 'gone') = (gone_at is not null))
 );

@@ -7,7 +7,7 @@ import type { ImagePart } from "./types";
 
 const key = () => crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
 const image = (id: string): ImagePart => ({ type: "image", id, name: `${id}.png`, dataUrl: `data:image/png;base64,${id}` });
-const draft = (text: string, more: Partial<Unsent> = {}): Unsent => ({ id: "one", state: "draft", place: "chat", window: "a", order: 1, text, attachments: [], ...more });
+const draft = (text: string, more: Partial<Unsent> = {}): Unsent => ({ id: "one", state: "draft", place: "chat", order: 1, text, attachments: [], ...more });
 const waiting = (id: string, text = id, more: Partial<Unsent> = {}): Unsent => ({ id, state: "waiting", place: "chat", order: 1, text, attachments: [], model: "m", ...more });
 const all = async (values: KeyValues) => (await Promise.all((await values.keys()).map(async (name) => `${name} ${await values.getItem(name)}`))).join("\n");
 const textsOf = (messages: readonly Unsent[]) => messages.map(({ state, text, attachments }) => [state, text, ...attachments.map((part) => part.type === "image" && part.dataUrl)].join(" "));
@@ -22,7 +22,7 @@ async function opened(storage: ChatStorage, window: string, from?: string) {
 /** The same, and has written all of it as its own. */
 async function owner(storage: ChatStorage, window: string) {
   const all = await opened(storage, window);
-  for (const message of all.messages) await all.records.save(message.id, { ...message, window });
+  for (const message of all.messages) await all.records.save(message.id, message);
   return all;
 }
 
@@ -45,7 +45,7 @@ test("a draft with its pictures survives closing the app, and nothing of it is r
   await start().save("one", message);
   const raw = await all(values);
   for (const word of ["secret", "one.png", "base64"]) expect(raw.includes(word)).toBe(false);
-  expect((await opened(sealedStorage(plainStorage(values), secret), "b")).messages).toEqual([message]);
+  expect((await opened(sealedStorage(plainStorage(values), secret), "b")).messages).toEqual([{ ...message, window: "a" }]);
 });
 
 test("a picture that was taken off, and a draft that was emptied, leave nothing behind", async () => {
@@ -97,7 +97,7 @@ test("the turning over of old records, cut after each single write, goes on when
     const windows = await Promise.all(["b", "c"].map((window) => opened(disk, window, "old")));
     for (const window of windows) expect([window.whole, textsOf(window.messages).sort()]).toEqual([true, converted]);
     // Both wrote at once, which the lock prevents. Even so each message has one of them as its owner.
-    const wins = await Promise.all(windows.map(({ records, messages }, at) => Promise.all(messages.map((message) => records.save(message.id, { ...message, window: "bc"[at] })))));
+    const wins = await Promise.all(windows.map(({ records, messages }) => Promise.all(messages.map((message) => records.save(message.id, message)))));
     expect(wins[0]!.map((won, at) => won !== wins[1]![at])).toEqual([true, true, true, true]);
     expect((await disk.heads()).every(({ chat }) => chat.startsWith("item-"))).toBe(true);
     if (whole) break;
@@ -176,11 +176,11 @@ test("one failed read of a picture loses neither it nor the words", async () => 
 test("a window that another one went on from writes and removes nothing of it any more", async () => {
   const disk = sealedStorage(plainStorage(memoryValues()), await key());
   const first = createRecords(disk, "a");
-  for (const id of ["changed", "gone", "same"]) await first.save(id, waiting(id, id, { window: "a" }));
+  for (const id of ["changed", "gone", "same"]) await first.save(id, waiting(id, id));
   // Its lock was freed while the page was away.
   const { records: second } = await owner(disk, "b");
   await second.save("gone", undefined);
-  expect([await first.save("changed", waiting("changed", "late", { window: "a" })), await first.save("gone", waiting("gone", "late", { window: "a" })), first.isNew(waiting("changed", "late")), first.isNew(waiting("same"))]).toEqual([false, false, true, false]);
+  expect([await first.save("changed", waiting("changed", "late")), await first.save("gone", waiting("gone", "late")), first.isNew(waiting("changed", "late")), first.isNew(waiting("same"))]).toEqual([false, false, true, false]);
   await first.save("same", undefined);
   expect(textsOf((await opened(disk, "c")).messages).sort()).toEqual(["waiting changed", "waiting same"]);
 });
@@ -188,9 +188,9 @@ test("a window that another one went on from writes and removes nothing of it an
 test("a takeover that is cut between two writes leaves each message with one window", async () => {
   const disk = memoryStorage();
   const first = createRecords(disk, "a");
-  for (const id of ["x", "y", "z"]) await first.save(id, waiting(id, id, { window: "a" }));
+  for (const id of ["x", "y", "z"]) await first.save(id, waiting(id, id));
   const second = await opened(disk, "b");
-  await second.records.save("y", waiting("y", "y", { window: "b" }));
+  await second.records.save("y", waiting("y", "y"));
   expect([...await createRecords(disk, "c").windows()].sort()).toEqual(["a", "b"]);
   const third = await owner(disk, "c");
   expect([textsOf(third.messages).sort(), [...await createRecords(disk, "c").windows()]]).toEqual([["waiting x", "waiting y", "waiting z"], []]);
@@ -200,11 +200,11 @@ test("words that were taken in are never beside those that took them, whichever 
   for (const cut of [0, 1, 2]) {
     const disk = memoryStorage();
     const first = createRecords(disk, "a");
-    await first.save("old", waiting("old", "first", { window: "a" }));
+    await first.save("old", waiting("old", "first"));
     let left = cut;
     const step = <T extends unknown[], R>(work: (...given: T) => Promise<R>) => async (...given: T): Promise<R> => { if (left-- <= 0) throw new Error("Closed"); return work(...given); };
     const cutOff = (await opened({ ...disk, write: step(disk.write), remove: step(disk.remove) }, "b")).records;
-    await cutOff.save("new", draft("first\n\nsecond", { id: "new", window: "b", replaces: [{ id: "old", text: "first", files: [] }] })).catch(() => {});
+    await cutOff.save("new", draft("first\n\nsecond", { id: "new", replaces: [{ id: "old", text: "first", files: [] }] })).catch(() => {});
     const { records: last, messages } = await opened(disk, "c");
     expect(textsOf(messages)).toEqual(cut ? ["draft first\n\nsecond"] : ["waiting first"]);
     // They go before it does, so they cannot come back then.

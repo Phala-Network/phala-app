@@ -23,6 +23,7 @@ import { shownParts } from "./reply-parts";
 import type { SaveFile } from "./save-file";
 import { smoothText } from "./smooth-text";
 import type { ThinkingLevel } from "./thinking";
+import type { ReturnedEdit } from "./unsent";
 import { ComputerStep, ComputerUse, filesNote } from "./Computer";
 import { LinkedPage, readingOf, UnreadLinks } from "./LinkedPage";
 import { unreadLinks } from "./engine/links";
@@ -36,8 +37,8 @@ export interface MessageActions {
   ready: () => boolean;
   /** On phones, where the message field is the place for it. */
   edit: (message: UserMessage) => void;
-  /** Sends a message again with another text. `again`: an edit that had come back. */
-  sendEdited: (message: UserMessage, text: string, again: boolean) => void;
+  /** Sends a message again with another text. `again`: the edit that had come back, if it is one. */
+  sendEdited: (message: UserMessage, text: string, again?: string) => void;
   /** What the user is asked about such a text before it goes, if anything. False when it is not to go. */
   askFirst: (text: string) => Promise<boolean> | undefined;
   /** Whether the chosen model cannot read what is attached. */
@@ -164,9 +165,9 @@ export function DeletedMessage(props: { message: Message; version: Version; acti
 
 export type Edits = ReturnType<typeof createEdits>;
 
-/** The messages being edited in their place, by id, in all chats: they stay while another one is open. `onEnd` is told of each that is given up or sent. */
-export function createEdits(onEnd: (id: string, isSent: boolean, returned: boolean) => void) {
-  const edits = signal<Readonly<Record<string, { before: string; text: string; back?: () => void; returned?: boolean }>>>({});
+/** The messages being edited in their place, by id, in all chats: they stay while another one is open. `onEnd` is told of each that is given up or sent, with the id of one that had come back. */
+export function createEdits(onEnd: (isSent: boolean, returned?: string) => void) {
+  const edits = signal<Readonly<Record<string, { before: string; text: string; back?: () => void; returned?: string }>>>({});
   const entered = signal<string | undefined>(undefined);
   return {
     text: (id: string) => edits()[id]?.text,
@@ -175,20 +176,26 @@ export function createEdits(onEnd: (id: string, isSent: boolean, returned: boole
       edits.update((all) => ({ ...all, [id]: { ...(all[id] ?? { before: text, text }), back } }));
       entered.set(id);
     },
-    /** The edits that were sent and never arrived, by message. None takes the focus, and one that is not among them any more is closed. */
-    bringBack: (returned: Readonly<Record<string, { text: string }>>) => edits.update((all) => ({
-      ...Object.fromEntries(Object.entries(returned).map(([id, { text }]) => [id, { before: "", text, returned: true }])),
-      ...Object.fromEntries(Object.entries(all).filter(([id, edit]) => !edit.returned || returned[id])),
-    })),
-    returned: (id: string) => Boolean(edits()[id]?.returned),
+    /** The edits that were sent and never arrived. None takes the focus, and one that is not among them any more is closed. Of several for one message the next shows once the first is sent or given up. */
+    bringBack: (returned: readonly ReturnedEdit[]) => edits.update((all) => {
+      const next = Object.fromEntries(Object.entries(all).filter(([, edit]) => !edit.returned));
+      const shown = (id: string) => Object.entries(all).find(([, edit]) => edit.returned === id);
+      // What is written in a field stays, and goes where its message is shown.
+      for (const { id, at, text } of [...returned].sort((a, b) => Number(Boolean(shown(b.id))) - Number(Boolean(shown(a.id))))) {
+        const [from, edit] = shown(id) ?? [at, { before: "", text, returned: id }];
+        next[next[at] ? from : at] ??= edit;
+      }
+      return next;
+    }),
+    returned: (id: string) => edits()[id]?.returned,
     back: (id: string) => edits()[id]?.back,
     /** The one whose field is to take the focus. Not by `autoFocus`: scrolled back into view, the field would take it again. */
     entered,
     write: (id: string, text: string) => edits.update((all) => all[id] ? { ...all, [id]: { ...all[id], text } } : all),
     end: (id: string, isSent = false) => {
-      const returned = Boolean(edits()[id]?.returned);
+      const returned = edits()[id]?.returned;
       edits.update(({ [id]: _, ...others }) => others);
-      onEnd(id, isSent, returned);
+      onEnd(isSent, returned);
     },
     /** Whether something is written that was not sent. */
     any: () => Object.values(edits()).some(({ before, text }) => text !== before),

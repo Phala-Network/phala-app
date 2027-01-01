@@ -71,10 +71,10 @@ export function ChatPage(props: {
   const wide = () => !isPhone && windowSize().width >= (around ? WIDE_IN_APP : WIDE);
   const navigation = createChatNavigation(around?.onChat);
   const places = tabPlaces(store);
-  const edits = createEdits((id, isSent, returned) => {
-    if (returned) return isSent ? undefined : store.unsent.endEdit(id);
-    // One that came back while another one was written in its place shows now.
-    edits.bringBack(store.unsent.returned());
+  const edits = createEdits((isSent, returned) => {
+    if (returned && !isSent) store.unsent.endEdit(returned);
+    // Another one that came back shows now, unless the one that is being sent is still among them.
+    if (!returned) edits.bringBack(store.unsent.returned());
   });
   effect(() => { const back = store.unsent.returned(); untracked(() => edits.bringBack(back)); });
   const insets = safeAreaInsets();

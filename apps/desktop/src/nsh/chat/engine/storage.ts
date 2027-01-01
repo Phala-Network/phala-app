@@ -142,7 +142,7 @@ export interface ChatStorage {
   /**
    * Writes the next revision. Throws `RevisionConflict` when the stored one is not
    * the one before it, and `ChatError` with `busy` for a reply the service still writes.
-   * `follows`, only for what this device alone keeps: throws `notFound` when none is stored any more.
+   * `follows`, only for what this device alone keeps: throws `notFound` when none is stored any more, or if false `RevisionConflict` when there is one.
    */
   write(record: ChatRecord & { follows?: boolean }): Promise<void>;
   /**
@@ -414,7 +414,7 @@ export function plainStorage(values: KeyValues & Partial<Pick<SharedValues, "tog
     write({ chat, id, revision, data, follows }) {
       const written = last.then(() => together(async (from) => {
         const current = await read(chat, id, from);
-        if (current && current.revision !== revision - 1) throw new RevisionConflict(current);
+        if (current && (follows === false || current.revision !== revision - 1)) throw new RevisionConflict(current);
         if (!current && follows) throw new ChatError("notFound", "The record was removed.");
         if (!current) await takesNew(chat, from);
         if (utf8(data).length > MAX_RECORD) throw new ChatError("tooLarge", "The record is too large.");

@@ -231,7 +231,7 @@ async function cuttable({ kept, chats, tabs }: { kept: ChatStorage; chats: ChatS
   };
   const messages = () => activePath(store.selected());
   const question = (text: string) => messages().find((message) => message.role === "user" && textOf(message) === text)!.id;
-  const unsent = () => [Object.values(store.unsent.returned()).map(({ text }) => text), store.unsent.draft().text];
+  const unsent = () => [store.unsent.returned().map(({ text }) => text), store.unsent.draft().text];
   /** Sends another wording without a connection, and stops. */
   const editInVain = async (from: string, to: string) => {
     cut.set(true);

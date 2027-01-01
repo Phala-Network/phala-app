@@ -7,7 +7,7 @@ import { type ChatEngine, draftParts } from "./engine/engine";
 import { KeyLost } from "./engine/sealed";
 import type { ChatStorage } from "./engine/storage";
 import { decodeMessage } from "./engine/stored";
-import { activePath, attachmentsOf, textOf } from "./engine/tree";
+import { activePath, attachmentsOf, shownVersion, textOf } from "./engine/tree";
 import type { AssistantMessage, Attachment, ChatState, UserMessage } from "./engine/types";
 
 /** A file whose text is not read yet, or what a picker of the system has yet to give. */
@@ -42,6 +42,9 @@ export interface Waiting extends Unsent {
   back?: true;
   suggested?: true;
 }
+
+/** An edit that did not arrive. `at`: the message in whose place it waits. */
+export interface ReturnedEdit { id: string; at: string; text: string }
 
 /** Why the queue of a chat does not go on by itself. `closed`: the app was closed meanwhile. `unverified`: the proof failed. `images`: the model reads none. */
 type Hold = "stopped" | "failed" | "closed" | "unverified" | "images" | "picture";
@@ -152,14 +155,20 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     lasting.set(false);
     later(pause = Math.min(pause * 2, 60_000));
   };
+  /** A device that does not answer is told like one that fails. */
+  const timely = async <T>(work: Promise<T>) => {
+    const slow = setTimeout(notKept, NOTED_WITHIN);
+    try { return await work; } finally { clearTimeout(slow); }
+  };
   const save = async (id: string) => {
     const next = untracked(() => toStore(id));
     dirty.delete(id);
     try {
       const used = records!;
-      if (!await used.save(id, next) && used === records) untracked(beginAnew);
+      if (!await timely(used.save(id, next)) && used === records) untracked(beginAnew);
     } catch (error) {
-      dirty.add(id);
+      // One that was taken into another meanwhile is that one's to remove.
+      if (!next || find(id)) dirty.add(id);
       notKept();
       throw error;
     }
@@ -180,7 +189,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     clearTimeout(timer);
     timer = undefined;
     if (records) await inTurn(async () => {
-      if (!whole && !lifetime.aborted) await read().catch(missed);
+      if (!whole && !lifetime.aborted) await timely(read()).catch(missed);
       // One may be taken into another meanwhile. Then only that one's own write may remove it.
       for (const id of [...dirty]) if (dirty.has(id)) await save(id).catch(() => {});
       if (!whole || dirty.size) return;
@@ -212,11 +221,16 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   /** The lock of this window was freed while the page was away, so others may go on with what it had. It is another window from now on. Only words that were never written stay. */
   const beginAnew = () => batch(() => {
     const { isNew, has } = records!;
+    records = undefined;
     close();
     own = crypto.randomUUID();
-    const kept = messages().filter((message) => !toStore(message.id) || (isNew(message) && !isEmpty(message)))
+    const kept = messages().flatMap((message): Waiting[] => {
+      if (!toStore(message.id)) return [message];
+      if (!isNew(message)) return [];
       // What it took in comes back by itself.
-      .map((message): Waiting => toStore(message.id) ? { ...(message.replaces ?? []).filter(({ id }) => has(id)).reduce(withoutTaken, message), ...forUser(message), id: crypto.randomUUID(), window: own, replaces: undefined } : message);
+      const rest = (message.replaces ?? []).filter(({ id }) => has(id)).reduce(withoutTaken, message);
+      return isEmpty(rest) ? [] : [{ ...rest, ...forUser(message), id: crypto.randomUUID(), replaces: undefined }];
+    });
     messages.set(kept);
     dirty.clear();
     checks.clear();
@@ -238,7 +252,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     const again = draft && unsure.has(draft.id) ? draft : undefined;
     if (again) { messages.update((all) => all.filter((message) => message !== again)); dirty.delete(again.id); }
     const id = draft && !again ? draft.id : crypto.randomUUID();
-    add({ id, state: "draft", place: key, chat: key === NEW ? state().selectedId : key, order: Date.now(), window: own, ...contentOf(next), replaces: [...again ? [takenOf(again)] : [], ...taken, ...draft?.replaces ?? []] });
+    add({ id, state: "draft", place: key, chat: key === NEW ? state().selectedId : key, order: Date.now(), ...contentOf(next), replaces: [...again ? [takenOf(again)] : [], ...taken, ...draft?.replaces ?? []] });
     touch(id);
   });
   /** Puts a message before what is in the field. */
@@ -257,7 +271,6 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   /** Goes on with what a window left that is closed: a draft in the field if that is empty, and otherwise as a message that waits for the user. */
   const goOnWith = (item: Unsent) => {
     const { id, place: key, chat, replaces = [] } = item;
-    const message = { ...item, window: own };
     touch(id);
     cameAs.set(id, item.text);
     // It may have arrived.
@@ -265,13 +278,14 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       unsure.set(one.id, one.chat ?? "");
       if (asks) queueMicrotask(() => void look(one.id).catch(() => {}));
     }
-    if (item.state !== "draft") return add(message);
+    if (item.state !== "draft") return add(item);
     const isFree = isEmpty(fieldAt(key));
-    if (!isFree && (!filled || filled.has(key))) return add({ ...message, state: "waiting", held: true, model: "" });
+    if (!isFree && (!filled || filled.has(key))) return add({ ...item, state: "waiting", held: true, model: "" });
     filled?.add(key);
-    if (!isFree) return intoField(message);
-    messages.update((all) => all.filter((other) => other !== draftAt(key)));
-    add(message);
+    if (!isFree) return intoField(item);
+    // An emptied one takes along what it took in.
+    drop((other) => other === draftAt(key));
+    add(item);
   };
   let close = () => {};
   let closed = new Promise<void>(() => {});
@@ -286,6 +300,11 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       const left = await Promise.race([used.left(window), aborted]);
       // This one may be closed by now, or another window itself.
       if (!left || lifetime.aborted || used !== records) return resolve(true);
+      // One of this window's own was there: so its lock was lost.
+      if (left.messages.some(({ id }) => find(id))) {
+        resolve(true);
+        return untracked(beginAnew);
+      }
       untracked(() => batch(() => { for (const item of left.messages) goOnWith(item); }));
       if (left.whole) resolve(true); else reject(new Error("Not all could be read."));
       if (asks) void lookForChats().catch(() => {});
@@ -328,11 +347,13 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     lasting.set(Boolean(opened));
     if (!opened) return;
     records = createRecords(opened, own);
+    // Nobody would free a lock that is taken from now on. What is still written belongs to a closed window at once.
+    if (lifetime.aborted) return;
     const until = closed = new Promise<void>((resolve) => { close = resolve; });
     await new Promise<void>((resolve, reject) => { records!.alone(lockOf(own), () => { resolve(); return until; }).catch(reject); });
     page = await records.holder?.(lockOf(own));
     tellOfThis();
-    await read().catch(missed);
+    await timely(read()).catch(missed);
   };
   const noRecords = () => { records = undefined; return recordsIn(undefined); };
   let kept = Promise.resolve();
@@ -359,8 +380,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   const leaving = signal<ReadonlySet<string>>(new Set());
   /** The messages that this page sent, whether they arrived or not. */
   const sentHere = new Set<string>();
-  /** Chats whose reply is stopped to make way for the next message, or whose next message was written after Stop. */
-  const hurried = new Set<string>();
+  /** Chats whose reply is stopped to make way for a message, or with one that was written after Stop: each with that message. */
+  const hurried = new Map<string, string>();
   /** The queued message being changed. It is not sent meanwhile. */
   const editing = signal<string | undefined>(undefined);
   const allow = ({ id }: Waiting, chat: string) => due.update((all) => new Map(all).set(id, chat));
@@ -410,14 +431,14 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     try {
       for (const one of [id, ...find(id)?.replaces?.map((taken) => taken.id) ?? []]) await look(one);
       const message = untracked(() => find(id));
-      // If nothing could come back, it does not wait for a device that does not answer.
-      const must = Boolean(message && records?.mustNote(message));
-      if (!must) limit = setTimeout(start, NOTED_WITHIN);
+      // If nothing else could come back, it goes also when the device fails, or does not answer. What was being written before counts too.
+      const must = () => message && records?.mustNote(message);
+      limit = setTimeout(() => { notKept(); if (must()) end(() => stay(id)); else start(); }, NOTED_WITHIN);
       await kept;
       if (records && message) {
         const { attachments } = await records.fill(message);
         change(id, (now) => ({ ...now, attachments }));
-        await inTurn(() => save(id)).catch((error) => { if (must) throw error; });
+        await inTurn(() => save(id)).catch((error) => { if (must()) throw error; });
       }
       start();
     } catch {
@@ -451,6 +472,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   const order = (before?: number, after?: number) => after === undefined ? Math.max(Date.now(), (before ?? 0) + 1) : before === undefined ? after - 1 : (before + after) / 2;
   const depart = (message: Waiting, chat: string, queued: boolean) => {
     add({ ...message, chat, state: "sending", mine: true });
+    // If the page closes before it goes, it is written all the same.
+    touch(message.id);
     if (conversationOf(chat)!.temporary) send(message.id, queued); else void leave(message.id, () => send(message.id, queued));
   };
   const sendNow = (message: Waiting, chat: string) => {
@@ -461,7 +484,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   };
   /** The draft as a message, which takes its record along. */
   const fromDraft = (key: string, chat: string, model: string, at = order(queueAt(key).at(-1)?.order)): Waiting =>
-    ({ id: crypto.randomUUID(), ...draftAt(key), ...contentOf(fieldAt(key)), state: "waiting", place: key, chat, order: at, model, window: own });
+    ({ id: crypto.randomUUID(), ...draftAt(key), ...contentOf(fieldAt(key)), state: "waiting", place: key, chat, order: at, model });
   const enqueue = (message: Waiting) => { add(message); touch(message.id); emptyField(message.place); };
   const emptyField = (key: string) => fields.update(({ [key]: _, ...others }) => others);
   effect(() => {
@@ -476,11 +499,13 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
         untracked(() => disallow(queue));
         continue;
       }
-      if (reply && running.delete(key) && (!first.held || hurried.has(key))) {
-        const isWhole = reply.status === "done" && !reply.truncated;
-        const wanted = hurried.delete(key);
-        if (isWhole && !wanted) alone.add(first.id);
-        if (wanted || isWhole) untracked(() => allow(first, key));
+      if (reply && running.delete(key)) {
+        // Another one may stand before it by now, from a window that closed.
+        const wanted = queue.find(({ id }) => id === hurried.get(key));
+        hurried.delete(key);
+        const isNext = !first.held && reply.status === "done" && !reply.truncated;
+        if (isNext && !wanted) alone.add(first.id);
+        if (wanted || isNext) untracked(() => allow(wanted ?? first, key));
       }
       const next = queue.find(({ id }) => due().has(id));
       if (!next) continue;
@@ -670,8 +695,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   const pending = computed(() => messages().filter((message) => message.state === "sending" && !message.mine && !message.back && (message.chat === state().selectedId || (
     place() === NEW && message.place === NEW && state().history.state === "ready" && !conversationOf(message.chat!)
   ))));
-  /** The edits that did not arrive, by the message they are to change. They wait for the user in the place of that message. */
-  const returned = computed((): Readonly<Record<string, Waiting>> => Object.fromEntries(messages().flatMap((message) => message.offered && message.edits ? [[message.edits, message]] : [])));
+  /** The edits that did not arrive. They wait for the user in the place of the message they are to change. */
+  const returned = computed((): readonly ReturnedEdit[] => messages().flatMap(({ id, text, chat, edits, offered }) => offered && edits ? [{ id, text, at: shownVersion(conversationOf(chat!), edits) }] : []));
   return {
     lasting, startOver,
     /** Deletes what this device cannot read any more, and keeps all that is written from now on. */
@@ -730,8 +755,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     departing: (chat: string): readonly UserMessage[] => messages().flatMap(({ id, text, attachments, mine, edits, chat: to, order }) => mine && !edits && to === chat && !inChat(chat, id)
       ? [{ role: "user", id, parentId: null, createdAt: order, parts: draftParts({ text, attachments }) }] : []),
     returned,
-    /** Notes an edit on this device, and only then sends it. `again`: it is the one that had come back, and not another beside it. */
-    async edit(messageId: string, text: string, model: string, again = false) {
+    /** Notes an edit on this device, and only then sends it. `again`: the one that had come back, if it is not another beside it. */
+    async edit(messageId: string, text: string, model: string, again?: string) {
       const chat = state().selectedId;
       const original = conversationOf(chat)?.messages.find(({ id }) => id === messageId);
       if (!original) return;
@@ -739,11 +764,12 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       const before = find(messageId);
       // One that never arrived has no place to come back to: the new wording takes it over.
       const edits = before ? before.edits : messageId;
-      const old = messages().filter((message) => message === before || (again && edits && message === returned()[edits]));
+      const old = messages().filter((message) => message === before || message.id === again);
       const id = crypto.randomUUID();
       messages.update((all) => all.filter((message) => !old.includes(message)));
       for (const message of old) dirty.delete(message.id);
-      add({ id, state: "sending", mine: true, place: before?.place ?? chat, chat, order: order(), window: own, text, attachments: attachmentsOf(original), edits, replaces: old.flatMap((message) => [takenOf(message), ...message.replaces ?? []]) });
+      add({ id, state: "sending", mine: true, place: before?.place ?? chat, chat, order: order(), text, attachments: attachmentsOf(original), edits, replaces: old.flatMap((message) => [takenOf(message), ...message.replaces ?? []]) });
+      touch(id);
       await new Promise<void>((resolve) => {
         void leave(id, () => {
           sentHere.add(id);
@@ -753,7 +779,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       });
     },
     /** The user gave up an edit that had come back. */
-    endEdit: (messageId: string) => drop((message) => message === returned()[messageId]),
+    endEdit: (id: string) => drop((message) => message.id === id),
     async erase(ids: readonly string[]) {
       await erase(ids);
       tabs?.tell(ids);
@@ -796,8 +822,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       const key = place(chat);
       if (isEmpty(fieldAt(key))) return false;
       // Written after Stop, it does not wait for the user again.
-      if (!queueAt(key).length) lastReply(key)?.run.state === "cancelling" ? hurried.add(key) : hurried.delete(key);
       const message = fromDraft(key, chat, model);
+      if (!queueAt(key).length) lastReply(key)?.run.state === "cancelling" ? hurried.set(key, message.id) : hurried.delete(key);
       enqueue(message);
       return true;
     }),
@@ -831,15 +857,16 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       const to = Math.max(0, from + step);
       if (from >= 0) change(id, (message) => ({ ...message, order: order(rest[to - 1]?.order, rest[to]?.order) }));
     },
-    /** Sends one before all others, and stops the reply being written for it. Without an id the first. */
+    /** Sends one before all others, and stops the reply being written for it. Without an id the first. One that is gone sends no other. */
     sendQueued: (id?: string) => batch(() => {
+      if (id && !queue().some((message) => message.id === id)) return;
       const chat = place();
       const first = queue()[0];
       if (id && first && first.id !== id) change(id, (message) => ({ ...message, order: first.order - 1 }));
       const [next] = queue();
       if (next) alone.delete(next.id);
       if (!isOpen(lastReply(chat))) return next && allow(next, state().selectedId);
-      hurried.add(chat);
+      if (next) hurried.set(chat, next.id);
       engine.stop();
     }),
   };

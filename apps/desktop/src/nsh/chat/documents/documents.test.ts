@@ -12,6 +12,13 @@ const trouble = async (file: Uint8Array, kind: OfficeKind) => {
   await new Promise((resolve) => setTimeout(resolve));
   return open(file, kind).then(() => "read", (error: { trouble?: string }) => error.trouble);
 };
+/** As `trouble`, for a file made to be slow. Work that gives turns is never too long for the engine, so the whole time counts: about a second, and a few on a slow build machine. */
+const inTime = async (file: Uint8Array, kind: OfficeKind) => {
+  const started = Date.now();
+  const result = await trouble(file, kind);
+  expect(Date.now() - started < 7000).toBe(true);
+  return result;
+};
 const relationships = (...targets: [string, string][]) => `<Relationships>${targets.map(([type, target], index) => `<Relationship Id="r${index}" Type="http://x/${type}" Target="${target}"/>`).join("")}</Relationships>`;
 
 test("a Word file gives its paragraphs, tables and footnotes, each text once", async () => {
@@ -56,8 +63,8 @@ test("a file that claims or unpacks too much, or is broken, is refused", async (
   expect(await trouble(zip({ "word/document.xml": " ".repeat(65 * 1024 * 1024) }), "docx")).toBe("unpacked");
   expect(await trouble(Uint8Array.of(0xd0, 0xcf, 0x11, 0xe0), "xlsx")).toBe("password");
   expect(await trouble(zip({ "word/document.xml": "<w:p/>" }), "docx")).toBe("noText");
-  // Nothing in it ends, so a careless pattern would look for each end through all of it, and the engine ends a call that takes so long.
-  expect(await trouble(zip({ "word/document.xml": '<w:p a="'.repeat(500_000) + "<!--".repeat(500_000) }), "docx")).toBe("noText");
+  // Nothing in it ends, so a careless pattern would look for each end through all of it.
+  expect(await inTime(zip({ "word/document.xml": '<w:p a="'.repeat(500_000) + "<!--".repeat(500_000) }), "docx")).toBe("noText");
 });
 
 const SAMPLES: [OfficeKind, Record<string, string>][] = [
@@ -107,7 +114,6 @@ test("cut and altered files are read or refused, and never hold up the app", asy
   expect(slowest < 1000).toBe(true);
 });
 
-// Else a part takes minutes, and the engine ends the call or the test.
 test("a file made to be slow takes no longer than its size asks for", async () => {
   const many = 400_000;
   const word = (xml: string) => zip({ "word/document.xml": xml });
@@ -121,7 +127,7 @@ test("a file made to be slow takes no longer than its size asks for", async () =
     "entities": word(`<w:t>${"&".repeat(many * 5)}</w:t>`),
   };
   for (const [name, file] of Object.entries(slow)) {
-    const result = await trouble(file, "docx") ?? "another error";
+    const result = await inTime(file, "docx") ?? "another error";
     expect([name, REFUSALS.includes(result)]).toEqual([name, true]);
   }
 });

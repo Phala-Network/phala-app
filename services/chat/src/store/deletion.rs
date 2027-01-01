@@ -44,11 +44,12 @@ pub struct Erasure {
     pub compactions: Vec<Uuid>,
 }
 
-/// Deletes the chats whose time in the bin is over or whose date has come.
+/// Deletes the chats whose time in the bin is over. Their dates do nothing for now: no app
+/// offers automatic deletion, and one that is left from before would be seen nowhere.
 pub(super) async fn delete_due(pool: &PgPool) -> Result<()> {
     let due: Vec<(Uuid, Vec<Uuid>)> = sqlx::query_as(
         "select vault_id, array_agg(id) from chats
-         where least(delete_at, binned_until) <= now() and deleted_at is null group by vault_id",
+         where binned_until <= now() and deleted_at is null group by vault_id",
     )
     .fetch_all(pool)
     .await?;
@@ -140,9 +141,9 @@ impl Writer {
             Err(error) if error.kind == ErrorKind::NotFound => return Ok(false),
             chat => chat?,
         };
-        let dates = [chat.delete_at, chat.binned_until];
-        let first = dates.into_iter().flatten().min();
-        Ok(first.is_some_and(|date| date <= OffsetDateTime::now_utc()))
+        Ok(chat
+            .binned_until
+            .is_some_and(|date| date <= OffsetDateTime::now_utc()))
     }
 
     /// Puts a chat into the bin, where it stays for 30 days, and ends its links for
@@ -407,15 +408,16 @@ mod tests {
             (None, None, true),
             (Some(1), None, true),
             (None, Some(1), true),
-            (Some(0), None, false),
+            // A date from before does nothing.
+            (Some(0), None, true),
             (None, Some(0), false),
-            (Some(0), Some(1), false),
+            (Some(0), Some(1), true),
             (Some(1), Some(0), false),
         ] {
             let chat = Uuid::now_v7();
             let mut writer = Writer::begin(&pool, vault).await.unwrap();
             writer.create_chat(chat, b"wrapped", 1).await.unwrap();
-            if !kept && bin.is_none() {
+            if !kept && date.is_none() {
                 let new = NewRun {
                     id: run,
                     kind: RunKind::Reply,

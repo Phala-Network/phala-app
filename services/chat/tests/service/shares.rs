@@ -202,7 +202,7 @@ async fn an_address_is_used_once(pool: PgPool) {
         let done = tokio::time::timeout(PATIENCE, done);
         done.await.expect("the upkeep removes it");
     };
-    for end in ["one", "all", "removed", "expiry", "date", "chat", "vault"] {
+    for end in ["one", "all", "removed", "expiry", "chat", "vault"] {
         let chat = ChatOnDevice::made(&device).await;
         let id = Uuid::new_v4();
         assert_eq!(share(&device, id, chat.id, b"copy").await.0, 204);
@@ -223,13 +223,6 @@ async fn an_address_is_used_once(pool: PgPool) {
                 run("update shares set expires_at = now()").await;
                 let again = share(&device, id, chat.id, b"copy").await;
                 assert_eq!(again, (409, json!("conflict")));
-                upkeep().await;
-            }
-            "date" => {
-                run("update chats set delete_at = now() where id in (select chat_id from shares)")
-                    .await;
-                // From that moment, before anything is cleared away.
-                assert_eq!(open(&device.instance, id).await.status(), 404);
                 upkeep().await;
             }
             "chat" => assert_eq!(device.delete_chat(chat.id).await.status, 204),

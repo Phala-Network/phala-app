@@ -139,6 +139,8 @@ async fn fill(pool: &PgPool, migration: i64) {
             .await
             .unwrap();
         }
+        // No table: only what may be removed.
+        10 => {}
         other => panic!("fill here what migration {other} made, so that later ones meet it"),
     }
 }

@@ -160,6 +160,8 @@ impl Writer {
 
     /// Makes room for so much by removing the oldest of what is hidden, and nothing else.
     pub(super) async fn evict(&mut self, need: i64) -> Result<()> {
+        // The database lets nothing else take it early (migration 0010).
+        self.makes_room(true).await?;
         let freed: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "with few as materialized (
                select * from (
@@ -189,12 +191,21 @@ impl Writer {
         .bind(need)
         .fetch_one(&mut *self.tx)
         .await?;
+        self.makes_room(false).await?;
         if freed == 0 {
             return Ok(());
         }
         self.stored_bytes -= freed;
         sqlx::query("update vaults set evicted_at = now() where id = $1")
             .bind(self.vault)
+            .execute(&mut *self.tx)
+            .await?;
+        Ok(())
+    }
+
+    async fn makes_room(&mut self, does: bool) -> Result<()> {
+        sqlx::query("select set_config('chat.makes_room', $1, true)")
+            .bind(if does { "yes" } else { "" })
             .execute(&mut *self.tx)
             .await?;
         Ok(())
@@ -258,7 +269,7 @@ mod tests {
 
     use super::*;
     use crate::access::AccessSecret;
-    use crate::store::{KeyWrap, WrapKind, a_vault};
+    use crate::store::{KeyWrap, WrapKind, a_vault, remove_deleted};
 
     /// A chat with a message of so many bytes, deleted so many days ago if at all.
     async fn a_chat(pool: &PgPool, vault: Uuid, bytes: usize, deleted: Option<i32>) -> Uuid {
@@ -328,6 +339,106 @@ mod tests {
         assert_eq!((records, stored), (4, 7 + 2 * 10_000 + 5_000 + 30_000));
     }
 
+    /// What the upkeep of 02e03e08 removes, in its own words: src/store/vaults.rs there.
+    const OLDER_UPKEEP: [&str; 2] = [
+        "delete from blobs as held where held.erased or exists (
+           select from chats where vault_id = held.vault_id and id = held.chat_id and deleted_at is not null)",
+        "delete from records as held where false or exists (
+           select from chats where vault_id = held.vault_id and id = held.chat_id and deleted_at is not null)",
+    ];
+
+    #[sqlx::test]
+    async fn no_upkeep_of_another_release_takes_what_is_hidden_before_its_time(pool: PgPool) {
+        let vault = a_vault(&pool).await;
+        let [lives, gone] = [
+            a_chat(&pool, vault, 10, None).await,
+            a_chat(&pool, vault, 10, Some(0)).await,
+        ];
+        let (image, message): (Uuid, Uuid) = (
+            Uuid::now_v7(),
+            sqlx::query_scalar("select id from records where chat_id = $1 and id <> chat_id")
+                .bind(lives)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+        );
+        let mut writer = Writer::begin(&pool, vault).await.unwrap();
+        writer.write_blob(lives, image, b"image").await.unwrap();
+        writer
+            .write_record(lives, message, 2, b"shell")
+            .await
+            .unwrap();
+        writer.delete_blob(lives, image).await.unwrap();
+        writer.commit().await.unwrap();
+        // One with a shorter time, or that takes the keys.
+        let others = [
+            "delete from old_records",
+            "update chats set wrapped_key = null where deleted_at is not null",
+        ];
+        let older = async || {
+            for statement in OLDER_UPKEEP.into_iter().chain(others) {
+                sqlx::query(statement).execute(&pool).await.unwrap();
+            }
+            let held: (i64, i64, i64, i64) = sqlx::query_as(
+                "select (select count(*) from records), (select count(*) from blobs), (select count(*) from old_records),
+                   (select count(*) from chats where wrapped_key is not null)",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            held
+        };
+        assert_eq!(older().await, (4, 1, 1, 2));
+        let mut writer = Writer::begin(&pool, vault).await.unwrap();
+        writer.bring_back(gone).await.unwrap();
+        writer.bring_back_blobs(lives, &[image]).await.unwrap();
+        writer.delete_blob(lives, image).await.unwrap();
+        writer.delete_chat(gone).await.unwrap();
+        writer.commit().await.unwrap();
+        // Once it is over, each goes, and nothing that lives.
+        sqlx::raw_sql(
+            "update chats set deleted_at = deleted_at - interval '8 days'; update blobs set erased_at = erased_at - interval '8 days';
+             update old_records set removed_at = removed_at - interval '8 days'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(older().await, (2, 0, 0, 1));
+    }
+
+    #[sqlx::test]
+    async fn a_new_key_in_a_full_vault_brings_nothing_back_in_part(pool: PgPool) {
+        let vault = a_vault(&pool).await;
+        let shown = opened_by(&pool, vault, 7).await;
+        let lives = a_chat(&pool, vault, 9_000, None).await;
+        let gone = a_chat(&pool, vault, 9_000, Some(1)).await;
+        sqlx::query("update vaults set limit_bytes = stored_bytes")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let wrap = KeyWrap {
+            id: Uuid::new_v4(),
+            kind: WrapKind::Recovery,
+            wrapped: "w".repeat(200),
+            removal_verifier: String::new(),
+        };
+        let keys = HashMap::from([(lives, b"next".to_vec()), (gone, b"next".to_vec())]);
+        let mut writer = Writer::begin(&pool, vault).await.unwrap();
+        writer
+            .rotate_key(2, &shown, [8; 32], &[wrap], &keys)
+            .await
+            .unwrap();
+        writer.commit().await.unwrap();
+        let removed = removed(&pool, vault, None).await.unwrap();
+        assert!(removed.chats.is_empty() && removed.evicted);
+        remove_deleted(&pool, vault).await.unwrap();
+        let stored: i64 = sqlx::query_scalar("select stored_bytes from vaults")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(stored, 2 * 9_000 + 4 + 200);
+    }
+
     #[sqlx::test]
     async fn a_full_vault_can_still_be_erased_from(pool: PgPool) {
         let vault = a_vault(&pool).await;
@@ -348,19 +459,28 @@ mod tests {
         assert!(removed.records.is_empty() && removed.evicted);
     }
 
+    /// The secret that opens the vault from now on.
+    async fn opened_by(pool: &PgPool, vault: Uuid, secret: u8) -> AccessSecret {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            "x-access-secret",
+            BASE64.encode([secret; 32]).parse().unwrap(),
+        );
+        let shown = AccessSecret::from_headers(&headers).unwrap();
+        sqlx::query("update vaults set access_verifier = $1, subject = id::text where id = $2")
+            .bind(&shown.verifier()[..])
+            .bind(vault)
+            .execute(pool)
+            .await
+            .unwrap();
+        shown
+    }
+
     #[sqlx::test]
     async fn a_deleted_chat_outlasts_a_change_of_the_key_if_the_device_knows_of_it(pool: PgPool) {
         for knows in [true, false] {
             let vault = a_vault(&pool).await;
-            let mut headers = axum::http::HeaderMap::new();
-            headers.insert("x-access-secret", BASE64.encode([7; 32]).parse().unwrap());
-            let shown = AccessSecret::from_headers(&headers).unwrap();
-            sqlx::query("update vaults set access_verifier = $1, subject = id::text where id = $2")
-                .bind(&shown.verifier()[..])
-                .bind(vault)
-                .execute(&pool)
-                .await
-                .unwrap();
+            let shown = opened_by(&pool, vault, 7).await;
             let lives = a_chat(&pool, vault, 1, None).await;
             let gone = a_chat(&pool, vault, 1, Some(1)).await;
             let mut keys = HashMap::from([(lives, b"next".to_vec())]);

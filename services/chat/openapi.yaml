@@ -564,7 +564,7 @@ paths:
       summary: What was deleted, erased or replaced in the last 7 days
       description: |
         No request removes content. A chat that was deleted, by a person or because its time in
-        the bin or its date was over, a message that was erased, and a revision of a message
+        the bin was over, a message that was erased, and a revision of a message
         that another one took the place of, by a client or a run, stay for 7 days where nobody
         sees them. Only then the service removes them. Deleting the whole vault is the one
         exception. Shared copies end at once and do not come back; the content they had is
@@ -620,7 +620,8 @@ paths:
         A chat comes back with all it held, out of the bin and without a date, for every
         device. With `blobs`, only these come back, in a chat that is there. The message
         itself is written by the client with `writeRecord`, as its next revision: its seal is
-        bound to the revision.
+        bound to the revision. A blob that had to go already is passed over, and the client
+        shows that it is missing.
       requestBody:
         required: true
         content:
@@ -709,7 +710,8 @@ paths:
       description: |
         For the user's setting "delete chats after …". The service learns a date for
         each chat and neither the setting nor its reason. At that time it deletes the
-        chat, not into the bin, with or without a device online: exactly as
+        chat, not into the bin, with or without a device online (for now it passes over every date,
+        as no client offers the setting): exactly as
         `deleteChat` does, active runs included. No reply is lost by that, as each one
         moves the date, and a run is far shorter than the least time ahead. Needs the
         access secret: a sign-in key alone gets `locked`.
@@ -1341,13 +1343,13 @@ components:
         key_version: {type: integer}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
-        delete_at: {type: string, format: date-time, description: When the service deletes the chat by itself. Absent when never.}
+        delete_at: {type: string, format: date-time, description: When the service would delete the chat by itself. For now it does not. Absent when never.}
         binned_until:
           type: string
           format: date-time
           description: >-
             Present while the chat is in the bin. The service deletes it at
-            this time or at `delete_at`, whichever is first, within an hour.
+            this time, within an hour.
     Inventory:
       type: object
       description: |

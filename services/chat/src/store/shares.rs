@@ -64,7 +64,7 @@ pub async fn read_share<T>(
          join vaults on vaults.id = shares.vault_id
          where shares.id = $1 and ended_at is null and removed_at is null and expires_at > now()
            and chats.deleted_at is null and binned_until is null
-           and (delete_at is null or delete_at > now()) and vaults.deleted_at is null";
+           and vaults.deleted_at is null";
     let size: Option<i32> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "select octet_length(ciphertext) {from}"
     )))

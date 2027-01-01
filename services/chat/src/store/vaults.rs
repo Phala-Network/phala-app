@@ -424,8 +424,11 @@ pub async fn remove_deleted(pool: &PgPool, vault: Uuid) -> Result<()> {
             "with over as (
                select id, octet_length(wrapped_key) as size from chats
                where vault_id = $1 and wrapped_key is not null and deleted_at < now() - {HIDDEN}
-             ), gone as (update chats set wrapped_key = null from over where vault_id = $1 and chats.id = over.id)
-             select coalesce(sum(size), 0)::bigint from over"
+             ), gone as (
+               update chats set wrapped_key = null from over where vault_id = $1 and chats.id = over.id
+               returning size, wrapped_key is null as is_gone
+             )
+             select coalesce(sum(size) filter (where is_gone), 0)::bigint from gone"
         )))
         .bind(vault)
         .fetch_one(&mut *writer.tx)
@@ -632,16 +635,7 @@ impl Writer {
         .bind([&chats[..], &hidden[..]].concat())
         .fetch_one(&mut *self.tx)
         .await?;
-        let keys: usize = chat_keys.values().map(Vec::len).sum();
-        self.store_bytes(-replaced).await?;
-        self.store_bytes(keys as i64).await?;
-        sqlx::query("delete from key_wraps where vault_id = $1")
-            .bind(self.vault)
-            .execute(&mut *self.tx)
-            .await?;
-        for wrap in wraps {
-            self.insert_wrap(wrap).await?;
-        }
+        // Before they are counted: what goes for want of room then goes with the key that it has.
         let chats = [chats, hidden].concat();
         let keys: Vec<&[u8]> = chats.iter().map(|chat| &chat_keys[chat][..]).collect();
         let before = self.seq;
@@ -658,6 +652,16 @@ impl Writer {
         .bind(before)
         .execute(&mut *self.tx)
         .await?;
+        let keys: usize = chat_keys.values().map(Vec::len).sum();
+        self.store_bytes(-replaced).await?;
+        self.store_bytes(keys as i64).await?;
+        sqlx::query("delete from key_wraps where vault_id = $1")
+            .bind(self.vault)
+            .execute(&mut *self.tx)
+            .await?;
+        for wrap in wraps {
+            self.insert_wrap(wrap).await?;
+        }
         Ok(())
     }
 
@@ -965,7 +969,7 @@ mod tests {
             // chat whose date has come, an old run, a person, a vault that should grow.
             for statement in [
                 "insert into chats (vault_id, id, key_version, seq, deleted_at) values ($1, $1, 1, 5, now() - interval '91 days')",
-                "insert into chats (vault_id, id, wrapped_key, key_version, seq, delete_at) values ($1, gen_random_uuid(), 'x', 1, 4, now())",
+                "insert into chats (vault_id, id, wrapped_key, key_version, seq, binned_until) values ($1, gen_random_uuid(), 'x', 1, 4, now())",
                 "insert into runs (vault_id, id, kind, instance, state, lease_until, created_at) values ($1, $1, 'reply', 'here', 'done', now(), now() - interval '3 days')",
                 "insert into people (issuer, subject) values ('redpill', $1::text)",
             ] {

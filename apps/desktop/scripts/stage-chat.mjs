@@ -47,8 +47,10 @@ const maps = (await readdir(path.join(root, PDFJS, "cmaps"))).filter((file) => f
 await writeFile(path.join(app, PDFJS, "cmaps.json"), JSON.stringify(Object.fromEntries(await Promise.all(maps.map(async (file) =>
   [file.slice(0, -".bcmap".length), await readFile(path.join(root, PDFJS, "cmaps", file), "base64")])))));
 // The contract's samples stay where they are, two directories further up from here.
-const contract = path.join(app, "src/nsh/chat/engine/contract.test.ts");
-await writeFile(contract, (await readFile(contract, "utf8")).replaceAll("../services/", "../../../services/"));
+for (const name of ["engine/contract", "engine/frozen", "service/sum"]) {
+  const test = path.join(app, `src/nsh/chat/${name}.test.ts`);
+  await writeFile(test, (await readFile(test, "utf8")).replaceAll("../services/", "../../../services/"));
+}
 // Moved, not copied: NSH reads the nsh.json nearest to the entry.
 await rename(path.join(app, "src/nsh/chat/app/nsh.json"), path.join(app, "nsh.json"));
 const { compilerOptions } = JSON.parse(await readFile(path.join(root, "src/nsh/tsconfig.json"), "utf8"));

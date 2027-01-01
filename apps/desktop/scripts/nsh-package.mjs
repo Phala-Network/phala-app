@@ -10,6 +10,7 @@ import { versionRelease } from "./release-channel.mjs";
 import { releaseConfig } from "./release-config.mjs";
 import { stageStoreProject } from "./package-app-store.mjs";
 import { packageLinux } from "./nsh-linux.mjs";
+import { checkAuditedCrates, useAuditedCrates } from "./package-crates.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const { identifier, version } = JSON.parse(await readFile(path.join(root, "src-tauri/tauri.conf.json"), "utf8"));
@@ -57,12 +58,14 @@ await mkdir(staging, { recursive: true });
 const scratch = await mkdtemp(path.join(staging, ".package-"));
 try {
   const project = store ? await stageStoreProject(scratch, manifest) : root;
+  await useAuditedCrates(project);
   run(env.NSH_BIN || "nsh", [
     "package", project, "--target", platform, "--out", scratch,
     "--id", identifier, "--app-version", version,
     "--icon", path.join(project, "src-tauri/icons/icon.png"),
     ...(target ? ["--arch", "arm64"] : []),
   ]);
+  await checkAuditedCrates(project);
   const mac = platform === "macos";
   // The name people see. Tauri names the installed app after `productName`.
   const { name } = manifest;

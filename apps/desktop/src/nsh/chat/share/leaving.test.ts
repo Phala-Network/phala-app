@@ -23,6 +23,7 @@ test("a chat goes into the bin once, however often that is asked while the links
   const store = {
     links: { ending: () => new Promise<undefined>((resolve) => { listed = () => resolve(undefined); }), maybe: () => undefined, forget: () => {} },
     engine: { bin: async (id: string) => { binned.push(id); return true; } },
+    selected: () => ({ id: "another" }),
   } as unknown as ChatStore;
   const chats = [{ id: "one", title: "One" } as Conversation];
   const first = binConversations(store, chats);

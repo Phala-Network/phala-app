@@ -17,6 +17,8 @@ set -euo pipefail
 here=$(dirname "$(readlink -f "$0")")
 . "$here/lib.sh"
 umask 077
+# Nothing here ends without a word.
+trap 'echo "node.sh ${1:-}: line $LINENO failed" >&2' ERR
 
 # The generation that this one is made from. Never this one, and never a newer one.
 origin() {
@@ -172,8 +174,9 @@ restore)
     # It grows by all that was written since its base backup, so the older one is the better
     # measure, if it is here.
     size=$(bases 2>/dev/null | jq -er --arg base "$base" '.[] | select(.backup_name == $base).uncompressed_size')
-    older=$(du -sb "/data/chat-$from" 2>/dev/null | cut -f1)
-    needed=$(((${older:-0} > size ? older : size) * 5 / 4 + 1073741824))
+    older=0
+    [ ! -d "/data/chat-$from" ] || older=$(du -sb "/data/chat-$from" | cut -f1)
+    needed=$(((older > size ? older : size) * 5 / 4 + 1073741824))
     free=$(df --output=avail -B1 /data | tail -1)
     [ "$free" -ge "$needed" ] || fail "no room: $((needed >> 20)) MB are needed beside what is there, and $((free >> 20)) MB are free"
     fetch_base "/data/chat-$GENERATION" "$base"

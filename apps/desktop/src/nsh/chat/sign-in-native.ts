@@ -1,7 +1,7 @@
 // Sign-in in the apps for desktop and phones, in the browser and with keys of the
 // chat's own. No key ever comes here: `ext/chat-host/src/account.rs`.
 import { type AccountBalance, type AccountLoginDetails, type ConfidentialProfileInput, type DesktopApi, type LoginPresentation, SERVICE_PROVIDERS } from "../../shared/contracts";
-import { type Account, type AccountProvider, type AccountService, type Adding, AnswerLost, type Funding, PAGE_GONE, type PayerFacts, type PayerPlace, type Unfinished } from "./account-store";
+import { type Account, type AccountProvider, type AccountService, type Adding, ALL_PROVIDERS, AnswerLost, type Funding, PAGE_GONE, type PayerFacts, type PayerPlace, type Unfinished } from "./account-store";
 import type { SealedValues } from "./device-native";
 import type { ChatHostCalls } from "./host-native";
 import { choosePayer, payerId, UNKNOWN_PLACE } from "./payer-choice";
@@ -41,7 +41,8 @@ function factsOf(provider: AccountProvider, balance: AccountBalance | null, fund
   };
 }
 
-export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountService {
+/** `offered` is where a new user can sign in. */
+export function nativeSignIn(api: ChatSignIn, files: SealedValues, offered = ALL_PROVIDERS): AccountService {
   let kept: Kept | undefined;
   let cancelling: Promise<void> | undefined;
   /** By the id of the payer. Read from the provider, and never stored. */
@@ -139,6 +140,8 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
     return shown();
   };
   return {
+    // Who is signed in elsewhere can do so again: another provider would be another account, without the chats.
+    get providers() { return ALL_PROVIDERS.filter((provider) => offered.includes(provider) || provider === kept?.account.provider); },
     async restore() {
       const { state, items } = await files.open(PLACE);
       if (state === "locked") throw new Error("This device does not give its keys now.");

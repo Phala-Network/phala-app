@@ -26,6 +26,7 @@ function device(changed: Partial<Api> = {}) {
     }),
     cancel: async () => { state.cancelled++; given = "cancelled"; },
     endKeys: async () => [],
+    signOut: async () => { state.held = []; return []; },
     getAccountBalance: async () => ({ usedPercent: 0 }),
     finish: async ({ payer, account }: { payer: string; account: string }) => {
       given = "";
@@ -42,7 +43,7 @@ function device(changed: Partial<Api> = {}) {
     answerLost: (error: unknown) => error instanceof ServiceError && error.code?.code === "accountAnswerLost",
     ...changed,
   } as unknown as Api;
-  return { state, start: () => nativeSignIn(api, files) };
+  return { state, start: (offered?: Parameters<typeof nativeSignIn>[2]) => nativeSignIn(api, files, offered) };
 }
 const { signal } = new AbortController();
 const ways = (account?: Account) => account?.payers.map(({ id }) => id);
@@ -97,6 +98,22 @@ test("workspaces of Phala without a slug keep their own keys, and have no billin
   await service.openBilling();
   expect(opened).toEqual(["research"]);
   expect(account?.payers.map(({ since }) => since !== undefined)).toEqual([false, true, true]);
+});
+
+test("where new users have RedPill alone, who is signed in with Phala stays so and can sign in again", async () => {
+  const { start } = device();
+  expect(start().providers).toEqual(["phala", "redpill"]);
+  await start().signIn("phala", signal, async () => undefined);
+  // The next version of the app.
+  const service = start(["redpill"]);
+  expect(service.providers).toEqual(["redpill"]);
+  const account = await service.restore();
+  expect(account).toMatchObject({ id: "phala-1", provider: "phala" });
+  expect(ways(account)).toHaveLength(1);
+  expect(service.providers).toEqual(["phala", "redpill"]);
+  expect((await service.signIn("phala", signal, async () => undefined))?.id).toBe("phala-1");
+  await service.signOut(() => {});
+  expect(service.providers).toEqual(["redpill"]);
 });
 
 test("another person who signs in while adding gets nothing of the one before", async () => {

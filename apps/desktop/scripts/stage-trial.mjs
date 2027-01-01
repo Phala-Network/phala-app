@@ -43,11 +43,14 @@ function acceptedReleases(value, schemas, what) {
 /**
  * The settings of the chat service, in the one form that a build takes. `releases` is either
  * where the signed list is and the root metadata that makes it believable, or the releases
- * themselves. Nothing else may be in it, so a mistyped name does not pass.
+ * themselves. Only with `phalaSignIn` can new users sign in with Phala Cloud too, and not with
+ * RedPill alone. Nothing else may be in it, so a mistyped name does not pass.
  */
 export function parseService(text) {
-  const settings = JSON.parse(text);
-  if (!hasOnly(settings, ["addresses", "releases"])) throw new Error("The settings have `addresses` and `releases`, and nothing else");
+  const { phalaSignIn = false, ...settings } = JSON.parse(text);
+  if (!hasOnly(settings, ["addresses", "releases"])) throw new Error("The settings have `addresses`, `releases` and perhaps `phalaSignIn`, and nothing else");
+  if (typeof phalaSignIn !== "boolean") throw new Error("`phalaSignIn` is true or false");
+  const providers = phalaSignIn ? ["phala", "redpill"] : ["redpill"];
   const { addresses, releases } = settings;
   if (!Array.isArray(addresses) || !addresses.length) throw new Error("`addresses` names at least one instance of the service");
   const checked = addresses.map((address) => httpsAddress(address, "Each of `addresses`", { path: false }));
@@ -56,11 +59,12 @@ export function parseService(text) {
     if (metadata?.signed?._type !== "root" || !isObject(metadata.signed.keys) || !Object.keys(metadata.signed.keys).length || !Array.isArray(metadata.signatures) || !metadata.signatures.length) {
       throw new Error("`releases.root` must be the signed root metadata of the list");
     }
-    return { addresses: checked, releases: { url: httpsAddress(releases.url, "`releases.url`", { path: true }), root: metadata } };
+    return { addresses: checked, providers, releases: { url: httpsAddress(releases.url, "`releases.url`", { path: true }), root: metadata } };
   }
   if (!hasOnly(releases, ["service", "gateway"])) throw new Error("`releases` has `url` and `root`, or `service` and `gateway`");
   return {
     addresses: checked,
+    providers,
     releases: {
       service: acceptedReleases(releases.service, ["sealed-service-measurements/v1"], "`releases.service`"),
       gateway: acceptedReleases(releases.gateway, ["gateway-measurements/v1", "gateway-measurements/v2"], "`releases.gateway`"),

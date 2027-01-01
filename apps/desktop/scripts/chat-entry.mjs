@@ -4,9 +4,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 /** The source of such an entry, which finds `AppWithService` at `app`. */
-export function entryFor({ addresses, releases }, app) {
+export function entryFor({ addresses, releases, providers }, app) {
   if (!Array.isArray(addresses) || !addresses.length) throw new Error("`addresses` names at least one instance of the service.");
-  return `import { startWithService } from "${app}";\nawait startWithService(${JSON.stringify({ addresses, releases })});\n`;
+  return `import { startWithService } from "${app}";\nawait startWithService(${JSON.stringify({ addresses, releases, providers })});\n`;
 }
 
 if (import.meta.main) {

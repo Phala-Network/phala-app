@@ -589,6 +589,8 @@ The background service refuses to connect an agent, so the trial never edits the
 
 One file names the service and the releases it accepts: `addresses`, and `releases` with either the `url` and `root` of the signed list or the releases themselves as `service` and `gateway`. `packaging/trial/service.example.json` shows it. The build takes this form alone, and stops at the example's values.
 
+The trial offers "Continue with RedPill" alone. With `"phalaSignIn": true` in the same file it offers Phala Cloud too, from the next build on. Whoever is signed in with Phala on a computer stays so without it, and can sign in again when that expires, but not after signing out or changing to another account. The accounts of Protection do not depend on it.
+
 ```sh
 npm run dist:trial -- --service <service.json>
 ```

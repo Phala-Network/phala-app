@@ -36,7 +36,9 @@ test("the staged app is the trial, and has Chat", async (t) => {
   assert.deepEqual([manifest.name, manifest.window.title, manifest.id, manifest.schemes], [variant.name, variant.name, variant.identifier, [variant.identifier]]);
   assert.deepEqual(manifest.dependencies["pap-host"].features, ["chat", "trial"]);
   assert.ok(manifest.dependencies["chat-host"]);
-  assert.match(await readFile(path.join(project, manifest.entry), "utf8"), /"https:\/\/chat\.phala\.internal"/);
+  const entry = await readFile(path.join(project, manifest.entry), "utf8");
+  assert.match(entry, /"https:\/\/chat\.phala\.internal"/);
+  assert.match(entry, /"providers":\["redpill"\]/);
   assert.match(await readFile(path.join(project, "src/nsh/product.ts"), "utf8"), /"Phala Chat Trial"/);
   for (const [own, staged] of [["icons/icon.png", "src-tauri/icons/icon.png"], ["tray/protected.svg", "assets/tray/protected.svg"]]) {
     assert.deepEqual(await readFile(path.join(project, staged)), await readFile(path.join(root, "packaging/trial", own)));
@@ -77,8 +79,11 @@ test("the trial cannot be built with an updater or a release channel", () => {
 
 test("the settings of the service have one form", async () => {
   const parse = (settings) => parseService(JSON.stringify(settings));
-  assert.deepEqual(parse(service), service);
-  assert.deepEqual(parse({ ...service, addresses: ["https://CHAT.phala.internal./"] }), service);
+  const redpillAlone = { ...service, providers: ["redpill"] };
+  assert.deepEqual(parse(service), redpillAlone);
+  assert.deepEqual(parse({ ...service, phalaSignIn: false }), redpillAlone);
+  assert.deepEqual(parse({ ...service, phalaSignIn: true }), { ...service, providers: ["phala", "redpill"] });
+  assert.deepEqual(parse({ ...service, addresses: ["https://CHAT.phala.internal./"] }), redpillAlone);
   assert.deepEqual(parse({ ...service, releases: list }).releases, list);
   const { service: own, gateway } = service.releases;
   const wrong = {
@@ -87,6 +92,7 @@ test("the settings of the service have one form", async () => {
     "no address": { ...service, addresses: [] },
     "one address as a text": { ...service, addresses: "https://chat.phala.internal" },
     "another name": { ...service, adresses: [] },
+    "a text for the sign-in with Phala": { ...service, phalaSignIn: "no" },
     "releases and a list": { ...service, releases: { ...service.releases, ...list } },
     "only one kind": { ...service, releases: { service: own } },
     "empty objects": { ...service, releases: { service: [{}], gateway: [{}] } },

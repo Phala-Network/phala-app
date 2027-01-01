@@ -1,6 +1,7 @@
 // The desktop app with the real chat service: Chat first, then the pages of
 // `App.tsx`. scripts/chat-entry.mjs writes the entry that calls it.
 import { ServiceError } from "../shared/lib/error-message";
+import type { AccountProvider } from "./chat/account-store";
 import { askEntry, askWindow } from "./chat/AskWindow";
 import { Chat } from "./chat/Chat";
 import { deviceValues, nativeVaultDevice } from "./chat/device-native";
@@ -17,7 +18,7 @@ import { api, appearance, report, restorePlace, saveAppearance } from "./session
 import { Home } from "./home/Home";
 import { start } from "./shell";
 
-export async function startWithService({ addresses, releases }: { addresses: readonly string[]; releases: Releases | ReleaseList }) {
+export async function startWithService({ addresses, releases, providers }: { addresses: readonly string[]; releases: Releases | ReleaseList; providers?: readonly AccountProvider[] }) {
   const [host, calls] = await Promise.all([import("chat-host"), chatHostCalls(), restorePreferences(), restorePlace()]);
   const values = deviceValues(host.ChatValues);
   const platform = nativePlatform(host, nativeReleases(host, releases));
@@ -28,7 +29,7 @@ export async function startWithService({ addresses, releases }: { addresses: rea
   const setup = () => {
     return {
       addresses, platform, device,
-      accounts: nativeSignIn({ ...api, ...signIn, answerLost: (error) => error instanceof ServiceError && error.code?.code === "accountAnswerLost" }, values),
+      accounts: nativeSignIn({ ...api, ...signIn, answerLost: (error) => error instanceof ServiceError && error.code?.code === "accountAnswerLost" }, values, providers),
       host: { askWindow, saveFile, copySecret: (text: string) => api.copyText(text, true), readPdf: pdfReader(readPdf), shrinkPicture, speech: nativeSpeech(host.Microphone, host.LocalSpeech), voices: nativeVoices(host.LocalVoices) },
     };
   };

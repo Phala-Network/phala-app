@@ -12,7 +12,8 @@ if ! git cat-file -e "$before:$migrations" 2>/dev/null; then
   echo "There was no service at $before."
   exit
 fi
-if git diff --quiet "$before" -- "$migrations"; then
+# One that is not committed yet counts too.
+if git diff --quiet "$before" -- "$migrations" && [ -z "$(git ls-files --others "$migrations")" ]; then
   echo "The database is as it was at $before."
   exit
 fi

@@ -915,10 +915,12 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     deliver: deliverAll,
     delivered: allDelivered,
     async gone(chats) {
-      // In this order one that is brought back in between is in both, and not in neither.
+      // In this order one that is deleted or brought back in between is in one of them.
+      const inventory = async () => (await ask<{ chats: Inventory[] }>({ method: "GET", path: "/v1/inventory" })).chats;
+      const before = await inventory();
       const { chats: hidden } = await ask<WireRemoved>({ method: "GET", path: "/v1/removed" });
-      const { chats: there } = await ask<{ chats: Inventory[] }>({ method: "GET", path: "/v1/inventory" });
-      return chats.filter((chat) => ![...there, ...hidden].some(({ id }) => id === chat));
+      const there = new Set([...before, ...hidden, ...await inventory()].map(({ id }) => id));
+      return chats.filter((chat) => !there.has(chat));
     },
     async records(chats, known = () => 0, here) {
       // Not with a request for each.

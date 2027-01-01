@@ -878,6 +878,8 @@ export function createChatEngine(options: EngineOptions) {
       });
       const gone = new Set([...local, ...stored.ids]);
       if (!conversation.temporary) await options.onErase?.([...gone]);
+      // Another device may have brought it back already.
+      for (const one of gone) if (records.isThere(one)) gone.delete(one);
       // They hold what earlier messages said.
       for (const [replyId, { messages }] of wishes) if (messages.some((message) => gone.has(message.id))) wishes.delete(replyId);
       const isEmpty = !stored.others && find(id)?.messages.every((message) => message.erased || gone.has(message.id));

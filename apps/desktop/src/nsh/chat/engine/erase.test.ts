@@ -26,7 +26,7 @@ const chat: Conversation = {
   messages: [user("q1", null, 1, image), reply("a1", "q1", 2), user("q1b", null, 3, image), reply("a1b", "q1b", 4), user("q2", "a1b", 5), reply("a2", "q2", 6)],
 };
 
-async function saved(wrap: (storage: ChatStorage) => ChatStorage = (storage) => storage) {
+async function saved(wrap: (storage: ChatStorage) => ChatStorage = (storage) => storage, onErase?: () => Promise<void>) {
   const values = memoryValues();
   const storage = plainStorage(values);
   for (const record of recordsOf(chat)) await storage.write(record);
@@ -35,7 +35,7 @@ async function saved(wrap: (storage: ChatStorage) => ChatStorage = (storage) => 
   await summary("early", "a1b");
   await summary("late", "a2");
   const open = async () => {
-    const engine = createChatEngine({ transport, storage: wrap(storage), account: "account", device: memoryValues(), onChange: () => {} });
+    const engine = createChatEngine({ transport, storage: wrap(storage), account: "account", device: memoryValues(), onErase, onChange: () => {} });
     await engine.load();
     engine.select("chat");
     await engine.readAll(["chat"]);
@@ -79,6 +79,34 @@ test("the title stays while the question that it is about does, and then is that
   const other = await open();
   expect(other.now().title).toBe("New chat");
   for (const each of [engine, other.engine]) each.dispose();
+});
+
+test("a message that another device brings back while it is being deleted here stays", async () => {
+  let between = async () => {};
+  const { storage, open } = await saved(undefined, () => between());
+  const before = (await storage.record("chat", "q2"))!;
+  const { engine, now } = await open();
+  between = async () => {
+    await storage.write({ ...before, revision: 3 });
+    await engine.refresh("chat");
+  };
+  await engine.erase("q2", false);
+  await engine.saved();
+  expect([shown(now()), (await storage.record("chat", "q2"))!.data]).toEqual([["q1b", "a1b", "q2", "a2"], before.data]);
+});
+
+test("what is saved while a message is being deleted does not bring it back", async () => {
+  let between = async () => {};
+  const { storage, open } = await saved(undefined, () => between());
+  const { engine, now } = await open();
+  between = async () => {
+    engine.rename("chat", "Renamed");
+    await engine.saved();
+  };
+  await engine.erase("q2", false);
+  await engine.saved();
+  const stored = (await storage.record("chat", "q2"))!;
+  expect([shown(now()), stored.revision, decode<Message>(stored.data).erased, now().title]).toEqual([["q1b", "a1b", "deleted", "a2"], 2, true, "Renamed"]);
 });
 
 test("deleting all that follows, and what the versions of a message share", async () => {

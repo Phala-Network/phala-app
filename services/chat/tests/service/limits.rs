@@ -62,13 +62,16 @@ async fn limits_hold_for_runs_too(pool: PgPool) {
     // What is small counts as much as it takes to store it.
     let small = json!({ "revision": 1, "ciphertext": "AAAA" });
     let record = format!("{other}/records/{}", Uuid::now_v7());
-    assert_eq!(device.put(&record, &small).await.status, 204);
+    assert_eq!(device.put(&record, &small).await.status, 200);
     let blob = format!("{other}/blobs/{}", Uuid::now_v7());
     assert_eq!(device.send("PUT", &blob, b"small").await.status, 204);
     assert_eq!(stored_bytes().await, 60 + 2 * 4096);
     assert_eq!(device.delete(&blob).await.status, 204);
-    assert_eq!(stored_bytes().await, 60 + 4096);
+    assert_eq!(stored_bytes().await, 60 + 2 * 4096);
     device.delete_chat(id).await;
+    // What is hidden counts until it is gone.
+    assert_eq!(stored_bytes().await, 60 + 2 * 4096);
+    days_later(&pool, 8).await;
     assert_eq!(stored_bytes().await, 0);
 
     // A reply is cut off where its record is full, however it is written.

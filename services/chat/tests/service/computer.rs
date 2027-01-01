@@ -84,7 +84,7 @@ impl Files {
         let sealed = chat.seal(chat.id, revision, &head);
         let path = format!("{}/records/{}", chat.path(), chat.id);
         let record = json!({ "revision": revision, "ciphertext": sealed });
-        assert_eq!(device.put(&path, &record).await.status, 204);
+        assert_eq!(device.put(&path, &record).await.status, 200);
         blob
     }
 }
@@ -132,7 +132,7 @@ async fn known(pool: &PgPool) -> (i64, i64) {
 
 /// The blobs of this chat, as they are stored.
 async fn blobs(pool: &PgPool, chat: &ChatOnDevice) -> Vec<Uuid> {
-    sqlx::query_scalar("select id from blobs where chat_id = $1 order by id")
+    sqlx::query_scalar("select id from blobs where chat_id = $1 and not erased order by id")
         .bind(chat.id)
         .fetch_all(pool)
         .await

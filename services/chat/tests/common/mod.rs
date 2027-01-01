@@ -1289,6 +1289,23 @@ pub fn text_of(reply: &Value) -> String {
         .collect()
 }
 
+/// So many days after everything that is hidden was hidden, and after the upkeep.
+pub async fn days_later(pool: &PgPool, days: i32) {
+    for change in [
+        "chats set deleted_at = deleted_at",
+        "blobs set erased_at = erased_at",
+        "old_records set removed_at = removed_at",
+    ] {
+        let change = format!("update {change} - make_interval(days => $1)");
+        sqlx::query(sqlx::AssertSqlSafe(change))
+            .bind(days)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    assert!(chat_service::purge(pool).await.is_ok());
+}
+
 /// `Inventory.sum` in openapi.yaml.
 pub fn sum_of<'a>(records: impl IntoIterator<Item = &'a Value>) -> String {
     let mut lines: Vec<String> = records

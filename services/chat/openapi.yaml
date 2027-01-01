@@ -458,7 +458,7 @@ paths:
                   items: {$ref: "#/components/schemas/KeyWrap"}
                 chat_keys:
                   type: object
-                  description: The wrapped chat key by chat id.
+                  description: The wrapped chat key by chat id, of every chat that is not deleted. Those of `/v1/removed` too, or they cannot be brought back any more.
                   additionalProperties: {$ref: "#/components/schemas/Bytes"}
       responses:
         "204": {description: Set.}
@@ -530,9 +530,8 @@ paths:
                     type: string
                     description: |
                       Without `chat`, when `more` is false, also when nothing changed. Of
-                      the list of chats: as `Inventory.sum`, but over `<chat id> <revision>`
-                      for each chat that is not deleted, with the revision of the record
-                      that has the chat's id, or 0 without one.
+                      the list of chats: as `Inventory.sum`, but over `<chat id> <seq>` for
+                      each chat that is not deleted.
         "410":
           description: |
             The cursor is older than the deletion markers. The client reads everything again from 0, with `whole` from the second page on.
@@ -545,9 +544,7 @@ paths:
       operationId: inventory
       tags: [sealed]
       summary: What there is of every chat that is not deleted
-      description: For an export, and before a chat is deleted. As one consistent state.
-      parameters:
-        - {name: chat, in: query, description: Only this chat., schema: {$ref: "#/components/schemas/Id"}}
+      description: For an export. As one consistent state.
       responses:
         "200":
           description: All of them, by id, the chat of the settings too.
@@ -558,6 +555,86 @@ paths:
                 required: [chats]
                 properties:
                   chats: {type: array, items: {$ref: "#/components/schemas/Inventory"}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/removed:
+    get:
+      operationId: removed
+      tags: [sealed]
+      summary: What was deleted, erased or replaced in the last 7 days
+      description: |
+        No request removes content. A chat that was deleted, by a person or because its time in
+        the bin or its date was over, a message that was erased, and a revision of a message
+        that another one took the place of, by a client or a run, stay for 7 days where nobody
+        sees them. Only then the service removes them. Deleting the whole vault is the one
+        exception. Shared copies end at once and do not come back; the content they had is
+        in the chat.
+
+        All of it counts as stored. When the vault is full, the oldest of it goes early,
+        for what is new; that never costs anything that is not in this list. `evicted` says so.
+      parameters:
+        - {name: before, in: query, description: The `n` of the last record of the page before., schema: {type: integer}}
+      responses:
+        "200":
+          description: The client repeats the call while `more` is true.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [chats, records, more, evicted]
+                properties:
+                  chats:
+                    type: array
+                    description: All of them, the last one first, with the first page.
+                    items:
+                      type: object
+                      required: [id, removed_at, wrapped_key, key_version]
+                      properties:
+                        id: {$ref: "#/components/schemas/Id"}
+                        removed_at: {type: string, format: date-time}
+                        wrapped_key: {$ref: "#/components/schemas/WrappedKey"}
+                        key_version: {type: integer}
+                        revision: {type: integer, description: "Of the record that describes the chat, as `ciphertext`. Absent when it has none."}
+                        ciphertext: {$ref: "#/components/schemas/Bytes"}
+                  records:
+                    type: array
+                    description: Of chats that are not deleted, the last one first. Without compactions and the records that describe a chat.
+                    items:
+                      type: object
+                      required: [n, chat_id, id, revision, ciphertext, removed_at]
+                      properties:
+                        n: {type: integer}
+                        chat_id: {$ref: "#/components/schemas/Id"}
+                        id: {$ref: "#/components/schemas/Id"}
+                        revision: {type: integer}
+                        ciphertext: {$ref: "#/components/schemas/Bytes"}
+                        removed_at: {type: string, format: date-time}
+                  more: {type: boolean}
+                  evicted: {type: boolean, description: Something of the last 7 days went early.}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      operationId: bringBack
+      tags: [sealed]
+      summary: Bring back a deleted chat, or images and files of an erased message
+      description: |
+        A chat comes back with all it held, out of the bin and without a date, for every
+        device. With `blobs`, only these come back, in a chat that is there. The message
+        itself is written by the client with `writeRecord`, as its next revision: its seal is
+        bound to the revision.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [chat]
+              properties:
+                chat: {$ref: "#/components/schemas/Id"}
+                blobs: {type: array, maxItems: 10000, items: {$ref: "#/components/schemas/Id"}}
+      responses:
+        "204": {description: "It is there, now or before."}
+        "404":
+          description: It is gone, or its key was replaced since by a client that did not know of it.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         default: {$ref: "#/components/responses/Error"}
   /v1/chats/{chat}:
     parameters: [{$ref: "#/components/parameters/Chat"}]
@@ -578,14 +655,12 @@ paths:
     delete:
       operationId: deleteChat
       tags: [sealed]
-      summary: Cancel the chat's runs and delete its key, records and blobs for good
+      summary: Stop the chat's runs, end its links and delete it
       description: >-
-        Works in the bin too, as "delete now". It cannot be undone. From the first
-        moment nobody can read any of it. The answer comes when all is
-        removed, which takes half a minute for each GB. Whoever does not wait may
-        leave, or ask again: the service finishes it within an hour.
+        Works in the bin too, as "delete now". From here on nobody sees any of it. For 7
+        days it can be brought back (`/v1/removed`), and then the service removes it.
       parameters:
-        - {name: state, in: query, required: true, description: "`Inventory.state` of the chat when the user was asked.", schema: {type: integer}}
+        - {name: state, in: query, required: true, description: "`Inventory.state` of the chat as the user saw it. It is never looked up again for a request that waited.", schema: {type: integer}}
       responses:
         "204": {description: "Deleted, now or before. An id-only marker tells other devices."}
         "409":
@@ -688,8 +763,8 @@ paths:
       tags: [sealed]
       summary: Delete messages of a chat, and every compaction that holds them
       description: |
-        One transaction, for good. The service cannot see the tree, so the client
-        names everything:
+        One transaction. What it erases can be brought back for 7 days (`/v1/removed`). The
+        service cannot see the tree, so the client names everything:
 
         - `messages`: each deleted message, written over with its `ErasedMessage`. It
           keeps its place, so that the messages after it stay. The same rules as for
@@ -699,7 +774,7 @@ paths:
         - `compactions`: every compaction whose `parentId` is a deleted message or
           comes after one, that is, has it on its path up to the first message. Usable
           or not. Their records are removed and leave a marker (`Record.deleted`).
-        - `state`: `Inventory.state` of the chat when the user was asked.
+        - `state`: `Inventory.state` of the chat as the user saw it.
 
         If anything in the chat changed after `state`, nothing happens and the answer is
         `conflict` with `chat`: the client reads the changes, and asks the user again if
@@ -750,7 +825,16 @@ paths:
         required: true
         content: {application/json: {schema: {$ref: "#/components/schemas/RecordWrite"}}}
       responses:
-        "204": {description: Written.}
+        "200":
+          description: Written. The chat went from one `Inventory.state` to the next, and nothing came in between.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [before, state]
+                properties:
+                  before: {type: integer}
+                  state: {type: integer}
         "409":
           description: The stored revision is not `revision - 1`.
           content:
@@ -1080,7 +1164,7 @@ paths:
 
         The events stay for up to 10 minutes after `end`, less when the vault has
         many finished runs or the instance needs the memory. Deleting the chat
-        removes them at once, and ends open streams with `end`, state `stopped`. Later, and on every other
+        hides them at once, and ends open streams with `end`, state `stopped`. Later, and on every other
         instance, a run that is over is answered with `end` alone, numbered
         `after + 1`: the client reads the stored reply. A temporary chat has none, so
         `done` without a `finish` seen before means that the text is gone, and the
@@ -1274,22 +1358,16 @@ components:
         state:
           type: integer
           description: |
-            The greatest change number of anything in the chat: its row, with the bin, the
-            key and the date, and its records. After a restore of the database it is
-            greater than any before, so no two contents ever have the same.
+            `Chat.seq`. It grows with every change of anything in the chat: a record, a blob, the
+            bin, the key, the date, the start and the end of a reply, but not with each save
+            of one. It never comes back for other content, also not after a restore of the
+            database.
         sum:
           type: string
           description: |
             SHA-256, in lowercase hex, over a line `<id> <revision>` with a line feed for each record
             of the chat that is not `deleted`, sorted by id. `fixtures/inventory.json` has
             examples.
-        head:
-          type: string
-          description: |
-            SHA-256, in lowercase hex, of the ciphertext of the record that has the chat's id, if
-            there is one. By it a client knows whether a chat is as the list showed it to the
-            user. A revision cannot tell that: after a restore of the database it may come back
-            with other content.
         binned_until: {type: string, format: date-time, description: As in `Chat`.}
     DeleteAt:
       type: [string, "null"]

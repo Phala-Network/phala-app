@@ -20,6 +20,11 @@ where delete_at < now() + interval '7 days';
 update chats set binned_until = now() + interval '7 days'
 where binned_until < now() + interval '7 days';
 
+-- What was brought back since is hidden again, and can be brought back once more.
+update chats set deleted_at = now() where deleted_at is not null and wrapped_key is not null;
+update blobs set erased_at = now() where erased;
+update old_records set removed_at = now();
+
 -- Links that were ended or removed since would work again.
 update shares set ended_at = now() where ended_at is null;
 

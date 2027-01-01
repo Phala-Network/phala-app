@@ -159,7 +159,7 @@ async fn a_link_ends_for_good_with_the_bin_and_an_erasure(pool: PgPool) {
     let message = Uuid::now_v7();
     let record = format!("/v1/chats/{}/records/{message}", chat.id);
     let write = |revision: i64| json!({ "revision": revision, "ciphertext": chat.seal(message, revision, &json!({})) });
-    assert_eq!(device.put(&record, &write(1)).await.status, 204);
+    assert_eq!(device.put(&record, &write(1)).await.status, 200);
     assert_eq!(open(&device.instance, id).await.status(), 200);
     let mut shell = write(2);
     shell["id"] = json!(message);

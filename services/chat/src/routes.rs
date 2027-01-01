@@ -43,7 +43,7 @@ use crate::search::PROVIDER;
 use crate::shares::{self, SHARE_LIMIT};
 use crate::store::{
     self, BLOB_LIMIT, Changes, ChangesFilter, Chat, Erasure, KeyWrap, NewDeleteDate, NewShare,
-    NewVault, RECORD_LIMIT, Run, Vault, Writer,
+    NewVault, RECORD_LIMIT, Removed, Run, Vault, Writer,
 };
 use crate::transcription::{self, Form, RECORDING_LIMIT, RECORDING_SECONDS, Transcript};
 use crate::workspace::FILE_LIMIT;
@@ -65,6 +65,8 @@ const CONTENT_SIZE: HeaderName = HeaderName::from_static("content-size");
 const DELETE_DATES: usize = 1000;
 const ERASED_MESSAGES: usize = 1000;
 const ERASED_COMPACTIONS: usize = 1000;
+/// What a page of `/v1/removed` takes, in base64.
+const REMOVED_ROOM: usize = 8 * 1024 * 1024;
 const ERASED_BLOBS: usize = 10_000;
 
 pub fn router(app: App) -> Router {
@@ -86,6 +88,7 @@ pub fn router(app: App) -> Router {
         )
         .route("/v1/changes", get(changes))
         .route("/v1/inventory", get(inventory))
+        .route("/v1/removed", get(removed).post(bring_back))
         .route("/v1/chats/{chat}", put(create_chat).delete(delete_chat))
         .route("/v1/chats/delete-at", post(set_delete_dates))
         .route("/v1/chats/{chat}/bin", put(bin_chat).delete(restore_chat))
@@ -617,22 +620,51 @@ async fn changes(
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct InventoryOf {
-    chat: Option<Uuid>,
+async fn inventory(State(app): State<App>, member: Member) -> Result<Json<Value>> {
+    // For as many chats as there can be.
+    member.asker.make_room(&app, store::CHATS as usize * 192)?;
+    let chats = store::inventory(&app.database.requests, member.vault.id).await?;
+    Ok(Json(json!({ "chats": chats })))
 }
 
-async fn inventory(
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemovedQuery {
+    before: Option<i64>,
+}
+
+async fn removed(
     State(app): State<App>,
     member: Member,
-    Asked(InventoryOf { chat }): Asked<InventoryOf>,
-) -> Result<Json<Value>> {
-    // For as many chats as there can be.
-    let most = chat.map_or(store::CHATS as usize, |_| 1);
-    member.asker.make_room(&app, most * 288)?;
-    let chats = store::inventory(&app.database.requests, member.vault.id, chat).await?;
-    Ok(Json(json!({ "chats": chats })))
+    Asked(query): Asked<RemovedQuery>,
+) -> Result<Json<Removed>> {
+    member.asker.make_room(&app, REMOVED_ROOM)?;
+    let requests = &app.database.requests;
+    let removed = store::removed(requests, member.vault.id, query.before).await?;
+    Ok(Json(removed))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BringBack {
+    chat: Uuid,
+    /// Only these images and files of a chat that is there.
+    blobs: Option<Vec<Uuid>>,
+}
+
+async fn bring_back(
+    State(app): State<App>,
+    member: Member,
+    Body(back): Body<BringBack>,
+) -> Result<StatusCode> {
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    match back.blobs {
+        Some(blobs) if blobs.len() > ERASED_BLOBS => return Err(ErrorKind::TooLarge.into()),
+        Some(blobs) => writer.bring_back_blobs(back.chat, &blobs).await?,
+        None => writer.bring_back(back.chat).await?,
+    }
+    writer.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn create_chat(
@@ -749,13 +781,13 @@ async fn write_record(
     member: Member,
     Params((chat, record)): Params<(Uuid, Uuid)>,
     Body(body): Body<RecordWrite>,
-) -> Result<StatusCode> {
+) -> Result<Json<store::Written>> {
     let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
-    writer
+    let step = writer
         .write_record(chat, record, body.revision, &body.ciphertext)
         .await?;
     writer.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(step))
 }
 
 async fn write_blob(

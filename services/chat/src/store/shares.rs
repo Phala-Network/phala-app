@@ -156,7 +156,7 @@ impl Writer {
         if counted.rows_affected() == 0 {
             return Err(Error::from(ErrorKind::RateLimit).retry_after(60 * 60));
         }
-        self.store_bytes(cost(new.ciphertext.len()))?;
+        self.store_bytes(cost(new.ciphertext.len())).await?;
         sqlx::query(
             "insert into shares (id, vault_id, chat_id, sealed_link, expires_at, ciphertext)
              values ($1, $2, $3, $4, $5, $6)",

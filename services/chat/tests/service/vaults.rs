@@ -176,6 +176,8 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
         ("GET", "/v1/changes".into(), &none),
         ("PUT", format!("/v1/chats/{new}"), &none),
         ("GET", "/v1/inventory".into(), &none),
+        ("GET", "/v1/removed".into(), &none),
+        ("POST", "/v1/removed".into(), &none),
         ("DELETE", format!("/v1/chats/{id}?state=1"), &none),
         ("PUT", format!("/v1/chats/{id}/bin"), &none),
         ("DELETE", format!("/v1/chats/{id}/bin"), &none),

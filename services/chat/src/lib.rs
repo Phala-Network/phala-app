@@ -60,6 +60,9 @@ pub use link::QuoteCheck;
 pub use releases::ReleaseSource;
 pub use search::{PROVIDER_ADDRESS, SearchConfig};
 pub use server::{check_open_files, serve};
+/// One round of the upkeep, for tests.
+#[doc(hidden)]
+pub use store::purge;
 
 use releases::Releases;
 

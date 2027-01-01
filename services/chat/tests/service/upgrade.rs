@@ -129,6 +129,16 @@ async fn fill(pool: &PgPool, migration: i64) {
             .await
             .unwrap();
         }
+        5 => {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+                "insert into chats (vault_id, id, wrapped_key, key_version, seq, deleted_at) values ('{vault}', gen_random_uuid(), 'x', 1, 63, now());
+                 insert into old_records (vault_id, chat_id, id, revision, ciphertext) values ('{vault}', '{chat}', gen_random_uuid(), 1, 'old');
+                 update vaults set evicted_at = now();"
+            )))
+            .execute(pool)
+            .await
+            .unwrap();
+        }
         other => panic!("fill here what migration {other} made, so that later ones meet it"),
     }
 }

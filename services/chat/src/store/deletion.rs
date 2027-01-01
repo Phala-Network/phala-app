@@ -45,7 +45,6 @@ pub struct Erasure {
 }
 
 /// Deletes the chats whose time in the bin is over or whose date has come.
-/// `remove_deleted` then removes what they held.
 pub(super) async fn delete_due(pool: &PgPool) -> Result<()> {
     let due: Vec<(Uuid, Vec<Uuid>)> = sqlx::query_as(
         "select vault_id, array_agg(id) from chats
@@ -109,15 +108,14 @@ impl Writer {
         }
     }
 
-    /// Deletes a chat: its key goes at once, an id-only marker stays, and what it
-    /// held is gone for everybody. `remove_deleted` then removes that.
+    /// Deletes a chat: from here on nobody sees any of it, its runs are stopped and its
+    /// links end. What it held stays for a while, to be brought back (`removed`).
     pub async fn delete_chat(&mut self, id: Uuid) -> Result<()> {
-        let key = match self.chat(id).await {
+        match self.chat(id).await {
             // Repeating it changes nothing.
             Err(error) if error.kind == ErrorKind::NotFound => return Ok(()),
-            chat => chat?.wrapped_key,
+            chat => chat?,
         };
-        self.store_bytes(-(key.map_or(0, |key| key.len()) as i64))?;
         sqlx::query("update runs set state = 'stopped', ended_at = now() where vault_id = $1 and chat_id = $2 and state = 'running'")
             .bind(self.vault)
             .bind(id)
@@ -126,8 +124,7 @@ impl Writer {
         self.end_shares_of(id).await?;
         let seq = self.next_seq();
         sqlx::query(
-            "update chats set wrapped_key = null, delete_at = null, binned_until = null,
-               deleted_at = now(), seq = $3, updated_at = now()
+            "update chats set delete_at = null, binned_until = null, deleted_at = now(), seq = $3, updated_at = now()
              where vault_id = $1 and id = $2",
         )
         .bind(self.vault)
@@ -258,7 +255,7 @@ impl Writer {
 
     /// Writes what is left over messages, and removes every compaction that may hold
     /// them. Their images are gone for everybody, as are the chat's shared copies, of
-    /// which nobody can tell here what they hold. `remove_deleted` removes both.
+    /// which nobody can tell here what they hold. All but the copies can be brought back (`removed`).
     pub async fn erase(&mut self, chat: Uuid, erasure: &Erasure) -> Result<()> {
         self.require_open(chat).await?;
         // The answer to the same request may have been lost.
@@ -298,7 +295,7 @@ impl Writer {
         self.remove_compactions(chat, &compactions).await?;
         self.end_shares_of(chat).await?;
         sqlx::query(
-            "update blobs set erased = true where vault_id = $1 and chat_id = $2 and id = any($3)",
+            "update blobs set erased = true, erased_at = now() where not erased and vault_id = $1 and chat_id = $2 and id = any($3)",
         )
         .bind(self.vault)
         .bind(chat)
@@ -354,25 +351,30 @@ impl Writer {
 
     /// Leaves a marker of each, which counts as much as the smallest record.
     async fn remove_compactions(&mut self, chat: Uuid, ids: &[Uuid]) -> Result<()> {
-        let before = self.seq;
-        self.seq += ids.len() as i64;
-        let freed: i64 = sqlx::query_scalar(
-            "with old as (
-               select id, greatest(octet_length(ciphertext), 4096) - 4096 as freed, row_number() over () as place
-               from records where vault_id = $1 and chat_id = $2 and id = any($3) and ciphertext is not null
-             ), gone as (
-               update records set revision = null, ciphertext = null, seq = $4 + old.place, updated_at = now()
-               from old where vault_id = $1 and chat_id = $2 and records.id = old.id
-             )
-             select coalesce(sum(freed), 0)::bigint from old",
-        )
-        .bind(self.vault)
-        .bind(chat)
-        .bind(ids)
-        .bind(before)
-        .fetch_one(&mut *self.tx)
-        .await?;
-        self.store_bytes(-freed)
+        let mut change = 0;
+        for &id in ids {
+            change += self.keep_old(chat, id).await?;
+            let seq = self.next_seq();
+            let was: Option<Option<i32>> = sqlx::query_scalar(
+                "with old as (
+                   select id, greatest(octet_length(ciphertext), 4096) as size from records
+                   where vault_id = $1 and chat_id = $2 and id = $3 and ciphertext is not null
+                 ), gone as (
+                   update records set revision = null, ciphertext = null, seq = $4, updated_at = now()
+                   from old where vault_id = $1 and chat_id = $2 and records.id = old.id
+                 ) select size from old",
+            )
+            .bind(self.vault)
+            .bind(chat)
+            .bind(id)
+            .bind(seq)
+            .fetch_optional(&mut *self.tx)
+            .await?;
+            if let Some(size) = was.flatten() {
+                change += 4096 - i64::from(size);
+            }
+        }
+        self.store_bytes(change).await
     }
 
     /// Refuses content that a client read before messages were erased.

@@ -68,7 +68,8 @@ pub struct Chat {
     pub binned_until: Option<OffsetDateTime>,
 }
 
-const CHAT: &str = "select id, seq, deleted_at is not null as deleted, wrapped_key, key_version,
+const CHAT: &str = "select id, seq, deleted_at is not null as deleted,
+    case when deleted_at is null then wrapped_key end as wrapped_key, key_version,
     created_at, updated_at, delete_at, binned_until
   from chats";
 const RECORD: &str = "select id, chat_id, compaction, revision, seq, ciphertext,
@@ -89,20 +90,25 @@ pub struct Changes {
     pub sum: Option<String>,
 }
 
+/// A chat went from one state to the next by what a device wrote. So it knows that nothing
+/// else came in between.
+#[derive(Debug, Serialize)]
+pub struct Written {
+    pub before: i64,
+    pub state: i64,
+}
+
 /// What there is of a chat, for a device to compare with what it has and with what its
 /// user was shown.
 #[derive(Debug, Serialize, FromRow)]
 pub struct Inventory {
     pub id: Uuid,
-    /// Greater with every change of anything in the chat, and with a restore of the
-    /// database: no two contents ever have the same.
+    /// `seq` of the chat, which grows with every change of anything in it. A number never
+    /// comes back for other content: after a restore of the database they go on from a
+    /// greater one.
     pub state: i64,
     /// SHA-256 over a line `<id> <revision>` for each record with content, by id.
     pub sum: String,
-    /// SHA-256 of the record that describes the chat, if there is one. Unlike its
-    /// revision it never stands for other content, whatever was restored.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub head: Option<String>,
     #[serde(
         skip_serializing_if = "Option::is_none",
         with = "time::serde::rfc3339::option"
@@ -110,26 +116,22 @@ pub struct Inventory {
     pub binned_until: Option<OffsetDateTime>,
 }
 
-pub(super) const INVENTORY: &str = "select chats.id, chats.binned_until,
-    encode(sha256((select head.ciphertext from records head
-      where head.vault_id = chats.vault_id and head.chat_id = chats.id and head.id = chats.id)), 'hex') as head,
-    greatest(chats.seq, max(records.seq), (select restored_next from vaults where vaults.id = $1)) as state,
+pub(super) const INVENTORY: &str = "select chats.id, chats.binned_until, chats.seq as state,
     encode(sha256(convert_to(coalesce(string_agg(records.id::text || ' ' || records.revision || e'\n', '' order by records.id)
       filter (where records.ciphertext is not null), ''), 'UTF8')), 'hex') as sum
   from chats left join records on records.vault_id = chats.vault_id and records.chat_id = chats.id
   where chats.vault_id = $1 and chats.deleted_at is null and ($2::uuid is null or chats.id = $2)
   group by chats.vault_id, chats.id order by chats.id";
 
-/// The same over a line `<chat> <revision of the record that describes it, or 0>` for each chat.
-const LIST_SUM: &str = "select encode(sha256(convert_to(coalesce(string_agg(chats.id::text || ' ' || coalesce(records.revision, 0) || e'\n', '' order by chats.id), ''), 'UTF8')), 'hex')
-  from chats left join records on records.vault_id = chats.vault_id and records.chat_id = chats.id and records.id = chats.id
-  where chats.vault_id = $1 and chats.deleted_at is null";
+/// The same over a line `<chat> <seq>` for each chat: its bin, key and date count too.
+const LIST_SUM: &str = "select encode(sha256(convert_to(coalesce(string_agg(id::text || ' ' || seq || e'\n', '' order by id), ''), 'UTF8')), 'hex')
+  from chats where vault_id = $1 and deleted_at is null";
 
-/// Of every chat or of one, as one consistent state.
-pub async fn inventory(pool: &PgPool, vault: Uuid, chat: Option<Uuid>) -> Result<Vec<Inventory>> {
+/// Of every chat, as one consistent state.
+pub async fn inventory(pool: &PgPool, vault: Uuid) -> Result<Vec<Inventory>> {
     Ok(sqlx::query_as(INVENTORY)
         .bind(vault)
-        .bind(chat)
+        .bind(None::<Uuid>)
         .fetch_all(pool)
         .await?)
 }
@@ -153,7 +155,11 @@ pub struct ChangesFilter {
     pub whole: bool,
 }
 
-fn as_base64_option<S: Serializer>(
+pub(super) fn as_base64<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&BASE64.encode(bytes))
+}
+
+pub(super) fn as_base64_option<S: Serializer>(
     bytes: &Option<Vec<u8>>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
@@ -337,7 +343,7 @@ impl Writer {
         if chats >= CHATS {
             return Err(ErrorKind::StorageFull.into());
         }
-        self.store_bytes(wrapped_key.len() as i64)?;
+        self.store_bytes(wrapped_key.len() as i64).await?;
         let seq = self.next_seq();
         sqlx::query("insert into chats (vault_id, id, wrapped_key, key_version, seq) values ($1, $2, $3, $4, $5)")
             .bind(self.vault)
@@ -398,18 +404,19 @@ impl Writer {
         .await?)
     }
 
-    /// Writes a client's next revision of a record.
+    /// Writes a client's next revision of a record. Tells the state of the chat before and after.
     pub async fn write_record(
         &mut self,
         chat: Uuid,
         id: Uuid,
         revision: i64,
         ciphertext: &[u8],
-    ) -> Result<()> {
+    ) -> Result<Written> {
         if ciphertext.len() > RECORD_LIMIT {
             return Err(ErrorKind::TooLarge.into());
         }
         self.require_open(chat).await?;
+        let before = self.chat(chat).await?.seq;
         let writing: bool = sqlx::query_scalar(
             "select exists (select from runs where vault_id = $1 and chat_id = $2 and record_id = $3 and state = 'running')",
         )
@@ -426,9 +433,32 @@ impl Writer {
         if next != Some(revision) {
             return Err(conflict(current));
         }
-        self.store_bytes(cost(ciphertext.len()) - replaced)?;
+        let kept = self.keep_old(chat, id).await?;
         self.put_record(chat, id, RunKind::Reply, revision, ciphertext)
-            .await
+            .await?;
+        // Once the old one is among what may go for it.
+        self.store_bytes(kept + cost(ciphertext.len()) - replaced)
+            .await?;
+        self.touch(chat).await?;
+        Ok(Written {
+            before,
+            state: self.seq,
+        })
+    }
+
+    /// Counts a change of anything in a chat. By its number a device says which state of
+    /// the chat its user was shown.
+    pub(super) async fn touch(&mut self, chat: Uuid) -> Result<()> {
+        let seq = self.next_seq();
+        sqlx::query(
+            "update chats set seq = $3, updated_at = now() where vault_id = $1 and id = $2 and deleted_at is null",
+        )
+        .bind(self.vault)
+        .bind(chat)
+        .bind(seq)
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
     }
 
     /// Writes the next revision of a run's reply, if this one is stored now.
@@ -523,7 +553,7 @@ impl Writer {
             Some(false) => return Err(ErrorKind::Conflict.into()),
             None => {}
         }
-        self.store_bytes(cost(ciphertext.len()))?;
+        self.store_bytes(cost(ciphertext.len())).await?;
         sqlx::query(
             "insert into blobs (vault_id, chat_id, id, ciphertext) values ($1, $2, $3, $4)",
         )
@@ -533,19 +563,20 @@ impl Writer {
         .bind(ciphertext)
         .execute(&mut *self.tx)
         .await?;
-        Ok(())
+        self.touch(chat).await
     }
 
+    /// Hides a blob. Its id stays taken until it is gone.
     pub async fn delete_blob(&mut self, chat: Uuid, id: Uuid) -> Result<()> {
-        let freed: Option<i32> = sqlx::query_scalar(
-            "delete from blobs where vault_id = $1 and chat_id = $2 and id = $3 returning greatest(octet_length(ciphertext), 4096)",
+        sqlx::query(
+            "update blobs set erased = true, erased_at = now() where vault_id = $1 and chat_id = $2 and id = $3 and not erased",
         )
         .bind(self.vault)
         .bind(chat)
         .bind(id)
-        .fetch_optional(&mut *self.tx)
+        .execute(&mut *self.tx)
         .await?;
-        self.store_bytes(-i64::from(freed.unwrap_or(0)))
+        self.touch(chat).await
     }
 }
 
@@ -649,8 +680,11 @@ mod tests {
         let replace = |size| {
             assert_eq!(size, 5);
             meanwhile(&pool, vault, async |writer| {
-                writer.delete_blob(chat, id).await?;
-                writer.write_blob(chat, id, b"much larger").await
+                sqlx::query("update blobs set ciphertext = 'much larger' where id = $1")
+                    .bind(id)
+                    .execute(&mut *writer.tx)
+                    .await?;
+                Ok(())
             })
         };
         let read = read_blob(&pool, vault, chat, id, replace).await;
@@ -671,7 +705,8 @@ mod tests {
         // Room is made after the changes are listed and before their content is read.
         let save = |_| {
             meanwhile(&pool, vault, async |writer| {
-                writer.write_record(chat, id, 2, b"second").await
+                writer.write_record(chat, id, 2, b"second").await?;
+                Ok(())
             })
         };
         let read = changes(&pool, vault, 0, ChangesFilter::default(), save);
@@ -680,7 +715,8 @@ mod tests {
             page.records.iter().map(|record| record.revision).collect()
         };
         assert_eq!(revisions(&page), [Some(1)]);
-        assert_eq!(page.cursor, page.records[0].seq);
+        // The chat has the number after that of its record.
+        assert_eq!(page.cursor, page.chats[0].seq);
         let next = changes(&pool, vault, page.cursor, ChangesFilter::default(), |_| {
             Ok(())
         });

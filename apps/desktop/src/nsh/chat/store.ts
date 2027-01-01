@@ -276,7 +276,7 @@ export function createChatStore(options: ChatStoreOptions) {
   /** The connection is being proven, or the models are being read. What is sent now waits on this device for that. */
   const proving = () => online() && !selected().binnedUntil && (state().channel.state === "verifying" || (open() && !models().length && listings() > 0));
   /** The rest of a chat is still being read. What is sent to it now waits on this device for that. */
-  const readingIn = (chat: Conversation) => open() && !chat.binnedUntil && chat.body !== "failed" && Boolean(chat.body || chat.behind);
+  const readingIn = (chat: Conversation) => open() && !chat.binnedUntil && (chat.body === "absent" || Boolean(!chat.body && chat.behind));
   const unreadableIn = (chat: Conversation, attachments: readonly Attachment[]) => attachments.some(({ type }) => type === "image") && modelIn(chat)?.acceptsImages === false;
 
   const sendDraft = (id = selected().id): "sent" | "queued" | "proving" | "waits" | undefined => {

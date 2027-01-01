@@ -333,8 +333,8 @@ export interface Conversation {
   messages: readonly Message[];
   /** Summaries that models read in place of earlier messages. Written by a run, like a reply. */
   compactions?: readonly AssistantMessage[];
-  /** Why `messages` is empty: they are read once the chat is opened. */
-  body?: "absent" | "failed";
+  /** Why `messages` is empty: they are read once the chat is opened, could not be, or a newer version of the app saved some of them. */
+  body?: "absent" | "failed" | "newer";
   /** The messages are those that this device had, while the newer ones are being read. Nothing is sent meanwhile. */
   behind?: boolean;
   /** The version shown under each parent, by parent id (`""` for the first message). The newest when unset. */

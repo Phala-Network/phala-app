@@ -79,7 +79,7 @@ export interface ChatStorage {
   deliver?(): Promise<void>;
   /** The same, and waits for it. Rejects unless the service has done all of it. */
   delivered?(): Promise<void>;
-  /** Every record of these chats. Those with no newer revision than the known one may be left out. `here`: as with `heads`, and none if they were not read here yet. */
+  /** Every record of these chats. Those with no newer revision than the known one may be left out. `here`: as with `heads`, and none if they were not read here yet. One that does not open has no data. */
   records(chats: readonly string[], known?: (id: string) => number, here?: boolean): Promise<ChatRecord[]>;
   /**
    * How far this device has read the changes of a chat, by the service's count.

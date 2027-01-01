@@ -81,6 +81,16 @@ test("what is damaged in the copy is read from the service again, and nothing el
   expect((await chats.heads()).map(({ chat }) => chat)).toEqual([id(0), id(2)]);
 });
 
+test("a record that does not open, here or at the service, keeps no other chat from being read", async () => {
+  const copy = memoryValues();
+  const { chats } = await vaultWith(3, copy);
+  await chats.sync!();
+  // Newer than what the service answers here, so reading it again does not help.
+  await copy.setItem(`chat/${id(2)}`, JSON.stringify({ seq: 1, key_version: 1, wrapped_key: toBase64(Uint8Array.of(2)) }));
+  const read = await chats.records([id(0), id(2), id(4)]);
+  expect(read.map(({ data }) => data).sort()).toEqual(["", "", "head 0", "head 2", "text 0", "text 2"]);
+});
+
 test("without room on the device all goes on in memory, and what was there stays as it was", async () => {
   const values = memoryValues();
   let full = false;

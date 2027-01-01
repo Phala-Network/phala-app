@@ -15,9 +15,17 @@ interface Stored<T> {
 
 export const encode = <T>(value: T) => JSON.stringify({ version: VERSION, value } satisfies Stored<T>);
 
+/** A later version of the app saved it, in a form that this one would misread. */
+export class NewerVersion extends Error {
+  constructor() {
+    super("This was saved by a newer version.");
+  }
+}
+
 /** Throws for anything this version cannot read, so nobody saves over it. */
 export function decode<T>(data: string): T {
   const stored: Partial<Stored<T>> | null = JSON.parse(data);
+  if (Number(stored?.version) > VERSION) throw new NewerVersion();
   if (stored?.version !== VERSION || !stored.value) throw new Error("This was saved by another version.");
   return stored.value;
 }

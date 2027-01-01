@@ -660,7 +660,9 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       return Promise.all(found.records.flatMap(([key, value]) => {
         const [, chat, id] = key.split("/") as [string, string, string];
         const record = recordIn(value)!;
-        return record.revision > known(id) ? [(here ? open : openKept)(chat, id, record, abouts.get(chat))] : [];
+        return record.revision > known(id) ? [(here ? open : openKept)(chat, id, record, abouts.get(chat))
+          // As with a head: it must not keep the other chats from being read.
+          .catch((): ChatRecord => ({ chat, id, revision: record.revision, data: "" }))] : [];
       }));
     },
     readTo,

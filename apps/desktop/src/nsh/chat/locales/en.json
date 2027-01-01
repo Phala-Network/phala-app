@@ -102,6 +102,7 @@
   "page.leaveTemporary": "Leave the temporary chat",
   "page.drop": "Drop images, documents or code files here",
   "page.unread": "This chat could not be read. It may be damaged, or saved by another version of this app.",
+  "page.newer": "This chat was saved by a newer version of this app. Update or reload the app to read it.",
   "page.notHere": "This chat is not in this account.",
   "page.notAsked": "This chat is not on this device, and the service could not be asked for it. Check your connection and try again.",
   "page.welcome": "What can I help with?",

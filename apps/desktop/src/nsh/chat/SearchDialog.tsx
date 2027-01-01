@@ -30,7 +30,7 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; /*
       props.store.engine.readTexts(closed.signal, (read, remaining) => batch(() => {
         texts.update((before) => new Map<string, readonly Message[]>([...before, ...read]));
         left.set(remaining);
-      })).catch(() => failed.set(true));
+      })).then((missing) => batch(() => { left.set(missing); failed.set(missing > 0); }), () => failed.set(true));
     });
   });
   const conversations = computed(() => props.store.conversations().map((chat) => chat.body ? { ...chat, messages: texts().get(chat.id) ?? [] } : chat));

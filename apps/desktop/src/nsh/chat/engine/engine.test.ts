@@ -708,11 +708,26 @@ test("a chat saved by a newer version is reported and left as it is", async () =
   expect(engine.state().history).toEqual({ state: "ready", unreadable: 1 });
   engine.select("b");
   await settle();
-  expect([conversation().body, engine.send({ text: "x" }, "m")]).toEqual(["failed", false]);
+  expect([conversation().body, engine.send({ text: "x" }, "m")]).toEqual(["newer", false]);
   engine.rename("b", "Renamed");
   await engine.saved();
   expect(await storage.records(["a"])).toEqual([newer]);
   expect((await storage.records(["b"])).find(({ id }) => id === "b1")!.data).toBe(newer.data);
+});
+
+test("a message that cannot be read keeps only its own chat from being read and searched", async () => {
+  const storage = memoryStorage();
+  for (const id of ["a", "b", "c", "d"]) for (const record of recordsOf(chat(id, id, 1, [`one ${id}`, "two"]))) await storage.write(record);
+  await storage.write({ chat: "b", id: "b1", revision: 2, data: JSON.stringify({ version: 2, value: { anything: true } }) });
+  // As a storage gives one that does not open.
+  await storage.write({ chat: "c", id: "c1", revision: 2, data: "" });
+  const { engine } = await ready({ storage });
+  const found: string[] = [];
+  const missing = await engine.readTexts(new AbortController().signal, (texts) => found.push(...texts.keys()));
+  expect([found.sort(), missing]).toEqual([["a", "d"], 2]);
+  await engine.readAll();
+  const bodies = Object.fromEntries(engine.state().conversations.map(({ id, body, messages }) => [id, body ?? messages.length]));
+  expect(bodies).toMatchObject({ a: 2, b: "newer", c: "failed", d: 2 });
 });
 
 test("a chat that could not be saved stays marked until it is", async () => {

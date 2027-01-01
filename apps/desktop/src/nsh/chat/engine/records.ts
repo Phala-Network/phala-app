@@ -2,7 +2,7 @@
 // another tab or device wrote meanwhile.
 import { dateFits, deleteDate } from "./auto-delete";
 import { type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type HeadChange, RevisionConflict } from "./storage";
-import { bothNotes, changedIn, decode, decodeMessage, encode, encodeMessage, givenWay, type Head, headOf, type HeadNote, isChat, isComputer, isProject, joinNote, mergeHead, mergeMessage, mergeProject, recordsOf, type SettingsNote, settingsNoteIn, settingsNow, same, type StoredComputer, type StoredProject, withChange, withNote, withSettings } from "./stored";
+import { bothNotes, changedIn, decode, decodeMessage, encode, encodeMessage, givenWay, type Head, headOf, type HeadNote, isChat, isComputer, isProject, joinNote, mergeHead, mergeMessage, mergeProject, NewerVersion, recordsOf, type SettingsNote, settingsNoteIn, settingsNow, same, type StoredComputer, type StoredProject, withChange, withNote, withSettings } from "./stored";
 import { isUsable } from "./compaction";
 import { activePath, choose, covers, eraseFrom, shellOf, withFollowing } from "./tree";
 import { type AssistantMessage, ChatError, type ChatSettings, type Conversation, type Memory, type Message, type Project, type RemovalWaits, type SavedComputer, type TurnStore } from "./types";
@@ -53,19 +53,24 @@ const ERASE_TRIES = 5;
 const roleOf = ({ data }: ChatRecord) => decode<{ role: string }>(data).role;
 /** Not a summary of messages, or something a newer version stores beside them. */
 const isMessage = (record: ChatRecord) => ["user", "assistant"].includes(roleOf(record));
+/** What was read of a chat, or why it could not be. */
+type ReadChat = { messages: Message[]; compactions: AssistantMessage[] } | ReturnType<typeof whyUnread>;
+/** What `Conversation.body` says of a chat that could not be read. */
+export const whyUnread = (error: unknown) => error instanceof NewerVersion ? "newer" : "failed";
 const isCompaction = (message: Message): message is AssistantMessage => message.role === "assistant" && Boolean(message.compaction);
 const inOrder = <T extends Message>(messages: readonly T[]) => [...messages].sort((a, b) => a.createdAt - b.createdAt);
-/** The records of messages, and with `summaries` those of summaries, by their chats. */
-function messagesByChat(records: readonly ChatRecord[], summaries = false) {
+function byChat(records: readonly ChatRecord[]) {
   const chats = new Map<string, ChatRecord[]>();
   for (const record of records) {
-    if (record.id === record.chat || !(isMessage(record) || (summaries && roleOf(record) === "compaction"))) continue;
     const found = chats.get(record.chat);
     if (found) found.push(record);
     else chats.set(record.chat, [record]);
   }
   return chats;
 }
+/** Those of messages, and with `summaries` those of summaries. Throws when one cannot be read. */
+const messagesIn = (records: readonly ChatRecord[] = [], summaries = false) =>
+  records.filter((record) => record.id !== record.chat && (isMessage(record) || (summaries && roleOf(record) === "compaction")));
 const imagesOf = ({ parts }: Message) => parts.flatMap((part) => part.type === "image" ? part.id : part.type === "tool" ? part.output?.file?.blob ?? [] : []);
 /** What a deletion of a computer that waits is noted as. */
 const COMPUTER: StoredComputer["kind"] = "computer";
@@ -580,23 +585,29 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       return { conversations, projects: found, unfinished, settings: settingsNew(), settingsUnreadable, unreadable };
     },
 
-    /** The messages of each chat with their images, oldest first, and the summaries of them. A chat that cannot be read is missing. `here`: as this device has them. */
-    async messages(chats: readonly string[], here?: boolean): Promise<Map<string, { messages: Message[]; compactions: AssistantMessage[] }>> {
-      const records = messagesByChat(await storage.records(chats, undefined, here), true);
-      const read = await Promise.all(chats.map(async (chat) => {
+    /** The messages of each chat with their images, oldest first, and the summaries of them. In place of those of a chat that cannot be read is why. `here`: as this device has them. */
+    async messages(chats: readonly string[], here?: boolean): Promise<Map<string, ReadChat>> {
+      const records = byChat(await storage.records(chats, undefined, here));
+      return new Map(await Promise.all(chats.map(async (chat): Promise<[string, ReadChat]> => {
         try {
-          const found = inOrder(await Promise.all((records.get(chat) ?? []).map(open)));
-          return [[chat, { messages: found.filter((message) => !isCompaction(message)), compactions: found.filter(isCompaction) }] as const];
+          const found = inOrder(await Promise.all(messagesIn(records.get(chat), true).map(open)));
+          return [chat, { messages: found.filter((message) => !isCompaction(message)), compactions: found.filter(isCompaction) }];
+        } catch (error) {
+          return [chat, whyUnread(error)];
+        }
+      })));
+    },
+
+    /** What is written in these chats, for a search: the messages without their images. A chat that cannot be read is missing. */
+    async texts(chats: readonly string[]): Promise<Map<string, Message[]>> {
+      const records = byChat(await storage.records(chats));
+      return new Map(chats.flatMap((chat) => {
+        try {
+          return [[chat, inOrder(messagesIn(records.get(chat)).map(({ data }) => decodeMessage(data)))]];
         } catch {
           return [];
         }
       }));
-      return new Map(read.flat());
-    },
-
-    /** What is written in these chats, for a search: the messages without their images. */
-    async texts(chats: readonly string[]): Promise<Map<string, Message[]>> {
-      return new Map([...messagesByChat(await storage.records(chats))].map(([chat, found]) => [chat, inOrder(found.map(({ data }) => decodeMessage(data)))]));
     },
 
     /** One message as it is stored now. */

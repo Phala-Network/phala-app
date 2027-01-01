@@ -316,7 +316,7 @@ export function ChatPage(props: {
               )}
             </If>
           }>
-            <If when={!selected().body && !store.opening()} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
+            <If when={!selected().body && !store.opening()} else={<Unread body={selected().body} onRetry={() => void store.engine.readAll([selected().id])} />}>
             <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} sought={sought()} onSought={() => sought.set(undefined)} wentAlone={store.unsent.wentAlone} edits={edits} onEditLast={(edit) => { editLast = edit; }} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
               busy: store.streaming,
               openAttachment: attachment.set,
@@ -400,11 +400,11 @@ export function ChatPage(props: {
 }
 
 /** In place of messages that are not read yet, or cannot be. */
-function Unread(props: { failed: boolean; onRetry: () => void }) {
+function Unread(props: { body: Conversation["body"]; onRetry: () => void }) {
   return (
     <View class="min-h-0 flex-1 items-center justify-center gap-3 px-4">
-      <If when={props.failed}>
-        <Text role="alert" class="max-w-sm text-center text-sm leading-5 text-muted-foreground">{t("page.unread")}</Text>
+      <If when={props.body !== "absent" && props.body}>
+        <Text role="alert" class="max-w-sm text-center text-sm leading-5 text-muted-foreground">{t(props.body === "newer" ? "page.newer" : "page.unread")}</Text>
         <Button label={t("common.tryAgain")} icon={icons.rotateCw} onPress={props.onRetry} />
       </If>
     </View>

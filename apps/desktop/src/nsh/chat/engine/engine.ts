@@ -4,7 +4,7 @@ import { type AskingOptions, createAsking } from "./asking";
 import { isUsable } from "./compaction";
 import { createProof } from "./proof";
 import { passagesOf } from "./quote";
-import { createRecords } from "./records";
+import { createRecords, whyUnread } from "./records";
 import { cutTitle } from "./reply";
 import { createRuns, type RunsOptions } from "./runs";
 import { createState, type NewChat } from "./state";
@@ -198,24 +198,26 @@ export function createChatEngine(options: EngineOptions) {
   type Found = Awaited<ReturnType<typeof records.messages>> | undefined;
   /** The chat with what was read of it, if it could be read. */
   const withFound = (conversation: Conversation, found: Found): Conversation => {
-    const { messages, compactions } = found?.get(conversation.id) ?? {};
-    return messages ? { ...conversation, body: undefined, compactions, messages: messages.map((message) =>
-      message.role === "assistant" && cancelling.has(message.run.id) && message.run.state === "open" ? stopping(message) : message) } : { ...conversation, body: "failed" };
+    const read = found?.get(conversation.id) ?? "failed";
+    if (typeof read === "string") return { ...conversation, body: read };
+    return { ...conversation, body: undefined, compactions: read.compactions, messages: read.messages.map((message) =>
+      message.role === "assistant" && cancelling.has(message.run.id) && message.run.state === "open" ? stopping(message) : message) };
   };
   /** Reads a chat that is opened. What this device has of it shows at once, and what is newer comes into its place. */
   const readShown = (id: string) => {
     if (!storage.changes || find(id)?.body !== "absent" || reading.has(id)) return void read(id);
     const task = (async () => {
       const found = await records.messages([id], true).catch(() => undefined);
-      if (!found?.get(id)?.messages.length) {
+      const here = found?.get(id);
+      if (typeof here !== "object" || !here.messages.length) {
         reading.delete(id);
         return read(id);
       }
       change(id, (conversation) => ({ ...withFound(conversation, found), behind: true }));
       // Without a connection these have to do. What fails is what cannot be read.
-      const whole = await records.catchUp(id).then(() => true, () => false);
+      const unread = await records.catchUp(id).then(() => undefined, whyUnread);
       reading.delete(id);
-      change(id, ({ behind: _, ...conversation }) => whole ? conversation : { ...conversation, messages: [], compactions: undefined, body: "failed" });
+      change(id, ({ behind: _, ...conversation }) => unread ? { ...conversation, messages: [], compactions: undefined, body: unread } : conversation);
       goOnWith(id);
     })();
     reading.set(id, task);
@@ -311,14 +313,18 @@ export function createChatEngine(options: EngineOptions) {
       return readTo;
     },
 
-    /** Reads what is written in the chats that were not opened yet, the newest first and a part at a time, and tells how many chats are left. Nothing of it stays here. */
-    async readTexts(signal: AbortSignal, onRead: (texts: Map<string, Message[]>, left: number) => void) {
+    /** Reads what is written in the chats that were not opened yet, the newest first and a part at a time, and tells how many chats are left. Nothing of it stays here. Returns how many could not be read. */
+    async readTexts(signal: AbortSignal, onRead: (texts: Map<string, Message[]>, left: number) => void): Promise<number> {
       const ids = state().conversations.filter(({ body, binnedUntil }) => body && !binnedUntil).sort((a, b) => b.updatedAt - a.updatedAt).map(({ id }) => id);
+      let missing = 0;
       onRead(new Map(), ids.length);
       while (ids.length && !signal.aborted) {
-        const texts = await records.texts(ids.splice(0, AT_ONCE));
+        const part = ids.splice(0, AT_ONCE);
+        const texts = await records.texts(part);
+        missing += part.length - texts.size;
         if (!signal.aborted) onRead(texts, ids.length);
       }
+      return missing;
     },
 
     /** The connection is back: goes on with what waited for it. */

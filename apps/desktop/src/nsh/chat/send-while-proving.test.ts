@@ -1,3 +1,4 @@
+import { mount } from "nsh";
 import { expect, test } from "nsh/test";
 import { fakeService } from "./engine/fake-service";
 import { type ChatStorage, memoryStorage, memoryValues } from "./engine/storage";
@@ -11,7 +12,7 @@ const MODELS = chatModels({ data: [{ id: "first" }, { id: "second" }] }).map((mo
 const image: Attachment = { type: "image", id: "picture", name: "a.png", dataUrl: "data:image/png;base64,AA==" };
 
 /** The app on one device. The test ends each proof, and the reading of the models. */
-async function setup({ kept = memoryStorage(), chats = memoryStorage(), answers = true }: { kept?: ChatStorage; chats?: ChatStorage; /** Else the test ends each reply. */ answers?: boolean } = {}) {
+async function setup({ kept = memoryStorage(), chats = memoryStorage(), answers = true, computer = false }: { kept?: ChatStorage; chats?: ChatStorage; /** Else the test ends each reply. */ answers?: boolean; computer?: boolean } = {}) {
   /** All that was asked of the service, but the proof. */
   const asked: string[] = [];
   const turns: Turn[] = [];
@@ -32,7 +33,7 @@ async function setup({ kept = memoryStorage(), chats = memoryStorage(), answers 
         await transport.verify(...given);
       },
       listModels: noted("models", async () => { await new Promise<void>((resolve) => { lists.push(resolve); }); return MODELS; }),
-      features: noted("features", async () => ({ search: { provider: "Search", perDay: 9 } })),
+      features: noted("features", async () => ({ search: { provider: "Search", perDay: 9 }, ...(computer && { workspace: { maxFiles: 2, maxFileBytes: 1000 } }) })),
     },
   });
   await settle();
@@ -260,6 +261,39 @@ test("closing between the note and the request keeps the message separate until 
   expect([store.unsent.draft().text, message.text, message.missing]).toEqual(["", "On its way", true]);
   await store.unsent.takeBack(message.id);
   expect([store.unsent.draft().text, store.unsent.draft().attachments.length, waiting(), later.length, turns.length]).toEqual(["On its way", 1, [], 0, 0]);
+});
+
+test("closing while the first question waits for the computer keeps it, the queue and the draft", async () => {
+  const chats = memoryStorage();
+  const slow: ChatStorage = {
+    ...chats,
+    async write(record) {
+      if (record.data.includes('"kind":"computer"')) await new Promise<void>(() => {});
+      return chats.write(record);
+    },
+  };
+  let opening: ReturnType<typeof setup> | undefined;
+  const close = mount(() => {
+    opening = setup({ computer: true, chats: slow });
+    return null;
+  });
+  if (!opening) throw new Error("The page did not open.");
+  const before = await opening;
+  await before.pass();
+  expect(before.send("First")).toBe("sent");
+  await settle();
+  expect([before.shown(), before.asked.includes("start")]).toEqual([["First"], false]);
+  expect(before.send("Second")).toBe("queued");
+  before.write("Third");
+  close();
+  await before.store.unsent.flush();
+
+  const next = await setup({ kept: before.kept, chats });
+  await next.pass();
+  const { unsent } = next.store;
+  expect(unsent.pending().map(({ text, missing }) => [text, missing])).toEqual([["First", true]]);
+  expect([next.waiting(), unsent.hold(), unsent.draft().text]).toEqual([["Second"], "closed", "Third"]);
+  expect([before.turns.length, next.turns.length]).toEqual([0, 0]);
 });
 
 test("a message goes nowhere when it is taken back, changed or its new chat is left while it is noted, and is kept as it then is", async () => {

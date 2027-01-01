@@ -19,7 +19,7 @@ async function choose(app: Awaited<ReturnType<typeof open>>) {
   await app.press("label:/^Account: /");
   await app.waitFor("text:Settings");
   await app.press("text:Settings");
-  await app.press("role:tab[Data]");
+  await app.press("role:tab[Chat]");
   await app.press("label:Import chats");
   await app.press("label:Choose file");
 }
@@ -50,7 +50,7 @@ test("old chats: what will be missing is said before, and what came of it after,
   await app.press("label:Close");
   await app.press("label:/^Account: /");
   await app.press("text:Settings");
-  await app.press("role:tab[Data]");
+  await app.press("role:tab[Chat]");
   await app.press("label:Import chats");
   await app.waitFor("text:1 tag stays behind.");
   await app.press("label:Another file");
@@ -263,7 +263,7 @@ test("a changed deleted project is off until chosen, with separate permission fo
   app.onPick(() => [{ name: "redpill-chats.zip", data: changed }]);
   await app.press("label:/^Account: /");
   await app.press("text:Settings");
-  await app.press("role:tab[Data]");
+  await app.press("role:tab[Chat]");
   await app.press("label:Import chats");
   for (const accept of [false, true]) {
     await app.press("label:Another file");

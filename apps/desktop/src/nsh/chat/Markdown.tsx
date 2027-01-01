@@ -1,6 +1,6 @@
-import { cleanup, Clipboard, computed, effect, linkedSignal, reduceMotion, signal, Text, token, untracked, View, type JSX } from "nsh";
+import { cleanup, Clipboard, computed, effect, reduceMotion, signal, Text, token, untracked, View, type JSX } from "nsh";
 import { TextView, type TextViewCodeBlock, type TextViewDocument, type TextViewProps, type TextViewRef, type TextViewTable } from "nsh/base";
-import { ActionMenu, Button, Icon, IconButton, icons, LIT_QUIET, Unfold, WorkingMark } from "../ui";
+import { ActionMenu, Button, Icon, IconButton, icons, LIT_QUIET } from "../ui";
 import { notify } from "../ui/Notifications";
 import { copyItem } from "./clipboard";
 import { colorCode, warmColors } from "./code-colors";
@@ -76,8 +76,6 @@ const SLOW_FRAME = 90;
 const SLOW_FRAMES = 4;
 /** So many of the last pieces can have words that still come in, short ones such as titles among them. */
 const COMING = 5;
-/** After this long without a new word the end of the text shows that more is to come. Models often rest for half a second, and a mark for a moment only flickers. */
-const PAUSE = 1000;
 
 type Stretches = ReturnType<typeof createStretches>;
 
@@ -114,19 +112,6 @@ function createFading(letters: () => number | undefined, soft: () => boolean, st
   return young;
 }
 
-/** Whether what shows of a text that is still written has not grown for a while: no word came, or a formula or a cell waits for its end. */
-function pauses(shown: () => unknown, live: () => boolean) {
-  const waiting = linkedSignal(() => { shown(); return false; });
-  effect(() => {
-    shown();
-    if (!live()) return;
-    const timer = setTimeout(() => waiting.set(true), PAUSE);
-    cleanup(() => clearTimeout(timer));
-  });
-  // Remembered, so that what arrives and does not show yet does not make the mark anew.
-  return computed(() => live() && waiting());
-}
-
 /**
  * A reply's Markdown. Remote images are never loaded: the request alone would
  * tell their host who reads the reply, and a prompt could smuggle text out in
@@ -150,7 +135,7 @@ export function Markdown(props: MarkdownProps): JSX.Element {
   return (
     <If when={!heavy()} else={<FoundText selectable found={props.found} document={asDocument(props.text)} class={READING} />}>
       <View class="gap-4" onLayout={({ bounds }) => width.set(bounds.size.width)}>
-        <If when={!open() || written()?.shown.trim()}><Written {...props} live={written()} last={!open()} ending={ending} width={width()} /></If>
+        <If when={!open() || written()?.shown.trim()}><Written {...props} live={written()} ending={ending} width={width()} /></If>
         <If when={open()}>{(code) => <OpenCode language={code().language} code={code().code} soft={props.soft !== false} ending={ending} />}</If>
       </View>
     </If>
@@ -172,7 +157,7 @@ interface MarkdownProps {
   instead?: (code: string) => (() => JSX.Element) | undefined;
 }
 
-function Written(props: MarkdownProps & { /** What of it shows while it is written. */ live?: LiveText; /** Nothing follows it, such as code. */ last: boolean; ending: Ending; width: number }) {
+function Written(props: MarkdownProps & { /** What of it shows while it is written. */ live?: LiveText; ending: Ending; width: number }) {
   const inWords = computed(() => !props.live && (props.text.match(MATH_MARKS)?.length ?? 0) <= MOST_MATH_MARKS);
   // A reply seen while it is written keeps its views after that.
   const read = growingDocument();
@@ -182,18 +167,16 @@ function Written(props: MarkdownProps & { /** What of it shows while it is writt
   const places = computed(() => Array.from({ length: count() }, (_, index) => index));
   const inPieces = computed(() => count() > 0);
   const young = createFading(() => grown()?.letters, () => props.soft !== false);
-  const waiting = pauses(() => `${count()} ${grown()?.letters ?? props.text.length}`, () => Boolean(props.live) && props.last);
   /** Only the last ones have something to do when the text grows: their words still come in. */
   const pieceAt = (index: () => number) => {
-    const last = computed(() => index() === count() - 1);
     const piece = computed(() => {
       const shown = grown()?.pieces[index()];
       if (!shown) return { blocks: [] };
       return index() < count() - COMING ? shown.document : fadedIn(shown, young(), performance.now(), { text: token("foreground"), link: token("success"), muted: token("muted-foreground") });
     });
-    return view(() => ({ document: piece() }), last);
+    return view(() => ({ document: piece() }));
   };
-  const view = (shown: () => Pick<TextViewProps, "document" | "markdown">, last: () => boolean) => (
+  const view = (shown: () => Pick<TextViewProps, "document" | "markdown">) => (
     <FoundText
       found={props.found}
       document={shown().document}
@@ -204,7 +187,6 @@ function Written(props: MarkdownProps & { /** What of it shows while it is writt
       onLinkPress={({ url }) => openLink(url)}
       markdown={shown().markdown}
       options={{ streaming: Boolean(props.live) }}
-      streamingCaret={waiting() && last() ? <Caret /> : undefined}
       renderMath={(formula) => <Formula formula={formula} inWords={inWords()} width={props.width} />}
       renderImage={(image) => <ImageLink source={image.src} alt={image.alt} />}
       class={`gap-4 ${READING}`}
@@ -235,7 +217,7 @@ function Written(props: MarkdownProps & { /** What of it shows while it is writt
   const whole = computed(() => inPieces() ? {} : props.live && !props.found ? { markdown: props.live.shown }
     : { document: readReply(props.live?.shown ?? props.text, props.sources, { streaming: Boolean(props.live) }) });
   return (
-    <If when={inPieces()} else={view(whole, () => true)}><Each of={places()}>{pieceAt}</Each></If>
+    <If when={inPieces()} else={view(whole)}><Each of={places()}>{pieceAt}</Each></If>
   );
 }
 
@@ -267,13 +249,12 @@ function OpenCode(props: { language: string; code: string; soft: boolean; ending
   const young = createFading(() => props.code.length, () => props.soft, stretches);
   props.ending.stretches = stretches;
   effect(() => { props.ending.code = props.code; });
-  const waiting = pauses(() => props.code, () => true);
   // By its end the colors are quickly there.
   let warm = false;
   effect(() => { warm ||= warmColors(props.language, props.code); });
   return (
     <CodeFrame language={props.language} code={props.code} writing>
-      <TextView selectable codeBlockLanguageLabel={false} document={comingCode(props.code, young())} streamingCaret={waiting() ? <Caret inCode /> : undefined} classes={CODE_CLASSES} />
+      <TextView selectable codeBlockLanguageLabel={false} document={comingCode(props.code, young())} classes={CODE_CLASSES} />
     </CodeFrame>
   );
 }
@@ -356,11 +337,6 @@ function TableMenu(props: { table: TextViewTable; saveFile?: SaveFile }) {
       </ActionMenu>
     </View>
   );
-}
-
-/** At the end of a text that pauses. */
-function Caret(props: { /** Within a line of code, which a higher one would stretch. */ inCode?: boolean }) {
-  return <Unfold class="ml-1.5"><WorkingMark working size={props.inCode ? 11 : 14} /></Unfold>;
 }
 
 function ImageLink(props: { source: string; alt?: string }) {

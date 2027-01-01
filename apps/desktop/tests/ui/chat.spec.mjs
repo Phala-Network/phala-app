@@ -252,6 +252,46 @@ for (const reducedMotion of ["no-preference", "reduce"]) {
   });
 }
 
+/** Let the demo send three pieces, then hold the rest while the page's timers keep running. */
+async function pausedReply(page, text) {
+  await open(page);
+  const now = await page.evaluate(() => Date.now());
+  await page.clock.setFixedTime(now);
+  await ask(page);
+  const key = await page.waitForFunction(() => Object.keys(localStorage).find((key) => key.includes("demo.run.")));
+  const pace = await page.evaluate(({ key, text }) => {
+    const run = JSON.parse(localStorage[key]);
+    const newValue = JSON.stringify({ ...run, reasoning: "", text });
+    localStorage[key] = newValue;
+    window.dispatchEvent(new StorageEvent("storage", { key, newValue, storageArea: localStorage }));
+    return run.pace;
+  }, { key, text });
+  // The sample waits ten beats before the first piece.
+  await page.clock.setFixedTime(now + 13 * pace);
+  return () => page.clock.setFixedTime(now + 60_000);
+}
+
+test("a pause adds nothing to the last line of a reply", async ({ page }) => {
+  const finish = await pausedReply(page, "我是千问（ AI 助手）。");
+  const line = page.getByTestId("transcript").getByLabel("我是千问（", { exact: true });
+  await expect(line).toBeVisible();
+  const before = await line.screenshot();
+  await page.waitForTimeout(3000);
+  await expect(line.locator("[aria-hidden=true]")).toHaveCount(0);
+  expect((await line.screenshot()).equals(before)).toBe(true);
+  await finish();
+  await expect(page.getByTestId("transcript")).toContainText("我是千问（ AI 助手）。");
+});
+
+test("a reply that ends inside a possible formula shows the held text", async ({ page }) => {
+  const finish = await pausedReply(page, "It is $1234 ");
+  const list = page.getByTestId("transcript");
+  await expect(list).toContainText("It is");
+  await expect(list).not.toContainText("$1234");
+  await finish();
+  await expect(list).toContainText("It is $1234");
+});
+
 test("while a model thinks the mark is one, and what arrives does not stop its light", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.setViewportSize({ width: 1280, height: 800 });

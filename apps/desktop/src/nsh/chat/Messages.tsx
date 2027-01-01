@@ -1,5 +1,5 @@
-import { type ClipboardItem, computed, effect, type InputRef, linkedSignal, signal, Text, untracked, View, type ViewRef, type JSX } from "nsh";
-import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isMobileApp, isPhone, LIT_QUIET, PressTarget, toneColor, type IconSource, WRITING } from "../ui";
+import { type ClipboardItem, computed, effect, type InputRef, linkedSignal, platform, signal, Text, untracked, View, type ViewRef, type JSX } from "nsh";
+import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
@@ -119,8 +119,8 @@ function More(props: { message: Message; actions: MessageActions; /** Begins to 
     const disabled = busy();
     const further = [
       ...onAloud ? [{ label: t("aloud.start"), icon: icons.volume, symbol: "speaker.wave.2", onSelect: onAloud }] : [],
-      // Elsewhere what is marked can be quoted. In these apps the menu of a selection is the system's.
-      ...isMobileApp && text && quote ? [{ label: t("message.quote"), icon: icons.textQuote, symbol: "text.quote", onSelect: () => quote(text) }] : [],
+      // Elsewhere what is marked can be quoted. An entry of ours would take Android's own, such as Share, out of the menu of a selection.
+      ...platform.os === "android" && text && quote ? [{ label: t("message.quote"), icon: icons.textQuote, symbol: "text.quote", onSelect: () => quote(text) }] : [],
       ...message.role === "assistant" && text && branch ? [{ label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", disabled, onSelect: () => branch(message) }] : [],
     ];
     return [

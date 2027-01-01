@@ -288,7 +288,7 @@ export function Transcript(props: {
           onStep={(step) => { const { length } = matches(); if (length) goTo((at() + step + length) % length); }}
           onField={(field) => { findField = field; }} onClose={() => { finding.set(false); query.set(""); props.onFindEnd(); }} />
       </If>
-      <View selectable class="min-h-0 flex-1" contextMenu={isMobileApp ? undefined : [{ role: "copy" }, { role: "selectAll" }, ...props.actions.quote ? [{ label: t("message.quote"), onSelect: quote }] : []]} onSelectionChange={(event) => {
+      <View selectable class="min-h-0 flex-1" contextMenu={platform.os === "android" ? undefined : [{ role: "copy" }, { role: "selectAll" }, ...props.actions.quote ? [{ label: t("message.quote"), onSelect: quote }] : []]} onSelectionChange={(event) => {
         const text = event.text.trim();
         selection.set(text);
         if (text) marked.set(!event.dragging && event.pageBounds ? { text, bounds: event.pageBounds } : undefined);

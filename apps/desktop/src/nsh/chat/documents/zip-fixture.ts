@@ -4,13 +4,16 @@ import { deflateRawSync } from "zlib";
 const encode = (text: string) => new TextEncoder().encode(text);
 
 /** A zip file with these parts, or with `claimed` entries as its directory says. */
-export function zip(parts: Record<string, string>, claimed?: number): Uint8Array {
+export const zip = (parts: Record<string, string>, claimed?: number): Uint8Array =>
+  zipOf(Object.fromEntries(Object.entries(parts).map(([path, text]) => [path, encode(text)])), claimed);
+
+export function zipOf(parts: Record<string, Uint8Array>, claimed?: number): Uint8Array {
   const chunks: Uint8Array[] = [];
   const directory: Uint8Array[] = [];
   let at = 0;
-  for (const [path, text] of Object.entries(parts)) {
+  for (const [path, content] of Object.entries(parts)) {
     const name = encode(path);
-    const packed = deflateRawSync(encode(text));
+    const packed = deflateRawSync(content);
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true);
     local.setUint16(26, name.length, true);

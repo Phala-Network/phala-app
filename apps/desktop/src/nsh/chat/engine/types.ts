@@ -295,8 +295,8 @@ export interface AssistantMessage extends MessageBase {
 
 export type Message = UserMessage | AssistantMessage;
 
-/** `Phala`: the file that "Export all chats" saves. */
-export type ImportSource = "ChatGPT" | "Claude" | "Phala";
+/** `Phala`: the file that "Export all chats" saves. `RedPill`: the package of the old RedPill Chat. */
+export type ImportSource = "ChatGPT" | "Claude" | "Phala" | "RedPill";
 
 export interface Conversation {
   id: string;

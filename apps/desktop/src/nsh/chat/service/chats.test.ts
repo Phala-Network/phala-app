@@ -1483,7 +1483,7 @@ test("what was deleted, erased or replaced is listed and comes back, on any devi
 test("a research that was stopped before its report can be brought back, and goes on", async () => {
   const found: MessagePart[] = [{ type: "step", index: 0, title: "When is high tide?", notes: "At noon" }, { type: "step", index: 1, title: "And low tide?" }];
   const chat = saying(10, "One", "Two");
-  const { open } = await withEngine([{ ...chat, messages: [...chat.messages, { role: "assistant", id: id(13), parentId: id(12), createdAt: 9, model: "m", status: "stopped", run: { id: id(90), cursor: 0, state: "over" }, responses: [], parts: found }] }]);
+  const { open } = await withEngine([{ ...chat, messages: [...chat.messages, { role: "assistant", id: id(13), parentId: id(12), createdAt: 9, model: "m", status: "stopped", run: { id: id(90), cursor: 0, at: 9, state: "over" }, responses: [], parts: found }] }]);
   const { engine, chat: now } = await open();
   engine.select(id(10));
   await pause();

@@ -49,8 +49,8 @@ async function devices(count: number, held: () => Promise<void> | undefined = ()
     return { engine, now: (id = "chat") => engine.state().conversations.find((each) => each.id === id), id: () => engine.state().selectedId };
   }));
 }
-const until = async (what: () => boolean) => {
-  for (let tries = 0; !what(); tries++) {
+const until = async (what: () => boolean | Promise<boolean>) => {
+  for (let tries = 0; !await what(); tries++) {
     if (tries > 200) throw new Error(`Never happened: ${what}`);
     await new Promise((resolve) => setTimeout(resolve, 5));
   }

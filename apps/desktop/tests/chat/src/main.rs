@@ -100,7 +100,7 @@ async fn main() {
             }),
             computer: None,
             limited_runs: true,
-            documents: false,
+            documents: true,
             push: Some(PushConfig {
                 key: "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
                     .to_owned()

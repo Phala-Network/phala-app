@@ -332,6 +332,10 @@ async fn completions(State(gateway): State<Gateway>, headers: HeaderMap, body: B
         } else if let Some(query) = &query {
             let call = json!({ "index": 0, "id": "call", "type": "function", "function": { "name": "web_search", "arguments": query } });
             yield event(delta(json!({ "tool_calls": [call] })));
+        } else if let Some((_, passage)) = asked.split_once("<passage>\n") {
+            // A passage of a document, to be written anew.
+            let passage = passage.trim_end_matches("\n</passage>");
+            yield event(delta(json!({ "content": format!("Better: {passage}") })));
         } else {
             yield event(delta(json!({ "content": format!("You said: {asked}{begins}") })));
         }

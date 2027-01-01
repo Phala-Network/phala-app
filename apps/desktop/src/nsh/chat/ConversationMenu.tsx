@@ -15,6 +15,8 @@ interface Extra {
   /** Asks for the project to put it in. */
   onMove?: (conversation: Conversation) => void;
   onShare?: (conversation: Conversation) => void;
+  /** Shows its documents. */
+  onDocuments?: () => void;
   /** Starts choosing several chats, where there is a list. */
   onSelect?: () => void;
   /** Called before the chat leaves its place in the list. */
@@ -22,7 +24,7 @@ interface Extra {
 }
 
 /** What can be done with one chat. */
-export function conversationActions(store: ChatStore, conversation: Conversation, onRename: (conversation: Conversation) => void, { onFind, onMove, onShare, onSelect, onLeave }: Extra = {}): readonly ActionSection[] {
+export function conversationActions(store: ChatStore, conversation: Conversation, onRename: (conversation: Conversation) => void, { onFind, onMove, onShare, onDocuments, onSelect, onLeave }: Extra = {}): readonly ActionSection[] {
   const pinned = Boolean(conversation.pinned);
   const archived = Boolean(conversation.archived);
   return [
@@ -33,6 +35,7 @@ export function conversationActions(store: ChatStore, conversation: Conversation
       ...(archived ? [] : [{ label: pinned ? t("list.unpin") : t("list.pin"), icon: pinned ? icons.pinOff : icons.pin, symbol: pinned ? "pin.slash" : "pin", onSelect: () => { onLeave?.(); store.engine.pin(conversation.id, !pinned); } }]),
       ...(onMove && store.projects().length ? [{ label: t("project.move"), icon: icons.folder, symbol: "folder", onSelect: () => onMove(conversation) }] : []),
       ...(onShare && canShare(store, conversation) ? [{ label: t("share.action"), icon: icons.link, symbol: "link", onSelect: () => onShare(conversation) }] : []),
+      ...(onDocuments ? [{ label: t("document.list"), icon: icons.fileText, symbol: "doc.text", onSelect: onDocuments }] : []),
       ...(onFind && store.saveFile ? [{ label: t("common.export"), icon: icons.download, symbol: "square.and.arrow.up", onSelect: () => void exportConversation(store, conversation) }] : []),
       ...(onSelect ? [{ label: t("select.start"), icon: icons.listChecks, symbol: "checklist", onSelect }] : []),
     ] },

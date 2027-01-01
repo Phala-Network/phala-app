@@ -63,6 +63,8 @@ export interface MessageActions {
   openMemory: () => void;
   /** Opens something the reply made beside the chat. */
   preview: (item: PreviewItem) => void;
+  /** Opens a copy of a reply beside the chat, to write in. Absent where that cannot be done. */
+  write?: (message: AssistantMessage) => void;
   /** Opens a file that the model gave beside the chat. */
   openGiven: (message: Message, file: GivenFile) => void;
   /** Saves a file that the model gave. */
@@ -143,6 +145,7 @@ function More(props: { message: Message; actions: MessageActions; /** Begins to 
       ...onAloud ? [{ label: t("aloud.start"), icon: icons.volume, symbol: "speaker.wave.2", onSelect: onAloud }] : [],
       // Elsewhere what is marked can be quoted. An entry of ours would take Android's own, such as Share, out of the menu of a selection.
       ...platform.os === "android" && text && quote ? [{ label: t("message.quote"), icon: icons.textQuote, symbol: "text.quote", onSelect: () => quote(text) }] : [],
+      ...message.role === "assistant" && text && message.status !== "streaming" && props.actions.write ? [{ label: t("document.write"), icon: icons.pencil, symbol: "square.and.pencil", onSelect: () => props.actions.write!(message) }] : [],
       ...message.role === "assistant" && text && branch ? [{ label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", disabled, onSelect: () => branch(message) }] : [],
     ];
     return [

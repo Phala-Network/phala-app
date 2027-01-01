@@ -1,6 +1,7 @@
 // The conversation model and the seam between the engine and a network channel.
 // Messages, events and error kinds are those of services/chat/openapi.yaml.
 import type { ChatRecord } from "./storage";
+import type { StoredDocument } from "./stored";
 
 interface TextPart {
   type: "text";
@@ -412,6 +413,8 @@ export interface Conversation {
    * is being read; or `stopped`, as that failed too often; or something of it is `damaged`, or from a `newer` version.
    */
   behind?: true | "stopped" | "damaged" | "newer";
+  /** Those beside the chat, on their way from or to a backup alone. */
+  documents?: readonly StoredDocument[];
   /** The version shown under each parent, by parent id (`""` for the first message). The newest when unset. */
   chosen: Readonly<Record<string, string>>;
 }
@@ -644,6 +647,8 @@ export interface Features {
   shares?: { page: string; maxBytes: number; maxDays: number };
   /** A run may say how long the model thinks. */
   reasoning?: object;
+  /** Documents may be written beside a chat. */
+  documents?: object;
   /** A run on the side may have a limit of its own, up to this. */
   limit?: { maxSeconds: number; maxBytes: number };
   /** It tells closed devices that a reply is ready. `web`: by the push services of browsers, which need its key. */

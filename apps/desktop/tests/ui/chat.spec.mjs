@@ -1,5 +1,6 @@
 import { resolve, sep } from "node:path";
 import { readdir, readFile } from "node:fs/promises";
+import { inflateRawSync } from "node:zlib";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { fakeVoices, LOCAL, REMOTE } from "./voices.mjs";
@@ -2771,4 +2772,102 @@ test("a message says when it was written: under the pointer, and by touch in its
   await expect(phone.getByRole("menu").getByRole("group", { name: time })).toBeVisible();
   await expect(phone.getByTestId("transcript").getByText(time).first()).toBeHidden();
   await phone.context().close();
+});
+
+/** The files in a zip, as text. */
+function unzip(bytes) {
+  const files = {};
+  for (let at = 0; bytes.readUInt32LE(at) === 0x04034b50;) {
+    const [size, name] = [bytes.readUInt32LE(at + 18), bytes.readUInt16LE(at + 26)], from = at + 30 + name;
+    files[bytes.toString("utf8", at + 30, from)] = inflateRawSync(bytes.subarray(from, from + size)).toString();
+    at = from + size;
+  }
+  return files;
+}
+
+for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]]) {
+  test(`a letter is written further in a document, by its author and a model, at a width of ${width}`, async ({ page }) => {
+    const elsewhere = [];
+    page.on("request", (request) => { if (!/^(https:\/\/chat\.test\/|blob:|data:)/.test(request.url())) elsewhere.push(request.url()); });
+    await page.setViewportSize({ width, height });
+    await open(page);
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill("Write a letter that asks my landlord to repair the water heater");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Regenerate" })).toBeVisible({ timeout: 20_000 });
+    await page.getByRole("button", { name: "More actions" }).last().click();
+    await page.getByRole("menuitem", { name: "Edit as document" }).click();
+    const panel = page.getByRole(phone ? "dialog" : "region", { name: "Document: Letter to the landlord" });
+    const text = panel.getByTestId("document");
+    await text.getByText("Dear Mr. Wang,").click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" hello");
+    await expectAccessible(page, "a document");
+    await text.getByText("Please send somebody").click({ clickCount: 3 });
+    const menu = page.getByRole("toolbar", { name: "Change the selected text" });
+    await expect(menu.getByRole("button")).toHaveText(["Shorter", "More polite", "Reword", "Own wish…"]);
+    await expectAccessible(page, "a document with a selection");
+    await menu.getByRole("button", { name: "More polite" }).click();
+    await expect(text.getByText("Could you please send somebody to repair it this week?")).toBeVisible();
+    await panel.getByRole("button", { name: "Save the file" }).click();
+    const word = page.waitForEvent("download");
+    await page.getByRole("menuitem", { name: "Save as Word (.docx)" }).click();
+    expect((await word).suggestedFilename()).toBe("Letter to the landlord.docx");
+    const body = unzip(await readFile(await (await word).path()))["word/document.xml"];
+    expect(body.replace(/<\/w:(?:p|tc)>/g, "\n").replace(/<[^>]*>/g, "").split("\n").filter((line) => line.trim())).toEqual(["Letter to the landlord", "Dear Mr. Wang, hello",
+      "The water heater in the kitchen has had no hot water since Monday. I switched it off and on again, which did not help.", "Could you please send somebody to repair it this week?",
+      "Day", "I am at home", "Wednesday", "from 2 pm", "Thursday", "from 4 pm", "Thank you,", "Alex Chen"]);
+    if (phone) await panel.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(page.getByText("Goes with your question")).toBeVisible();
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill("Is it polite?");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Open Letter to the landlord.md" })).toHaveCount(1);
+    await expect(page.getByText("Goes with your question")).toHaveCount(phone ? 0 : 1);
+    if (phone) {
+      await page.getByRole("button", { name: /^Options for/ }).click();
+      await page.getByRole("menuitem", { name: "Documents" }).click();
+    } else await page.getByRole("button", { name: "Documents", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Documents" }).getByText("Saved", { exact: true })).toBeVisible();
+    await expectAccessible(page, "the list of documents");
+    expect(elsewhere).toEqual([]);
+  });
+}
+
+test("a document with formulas is written in as Markdown, with Undo", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  await page.getByRole("button", { name: "The quadratic formula" }).first().press("Enter");
+  await page.getByRole("button", { name: "More actions" }).last().click();
+  await page.getByRole("menuitem", { name: "Edit as document" }).click();
+  const field = page.getByRole("textbox", { name: "Text of the document" }), undo = page.getByRole("button", { name: "Undo", exact: true });
+  const before = await field.inputValue();
+  await expect(undo).toBeDisabled();
+  await field.press("ControlOrMeta+End");
+  await field.pressSequentially(" More");
+  await expect(field).toHaveValue(`${before} More`);
+  await expectAccessible(page, "a document as Markdown");
+  await undo.click();
+  await expect(field).toHaveValue(before);
+  // What does not fit is refused whole.
+  await field.fill("x".repeat(100_001));
+  await expect(page.getByText(/This was not added/).first()).toBeVisible();
+  await expect(field).toHaveValue(before);
+});
+
+test("the last words in a long document are kept when it is closed at once", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  await page.getByRole("button", { name: "Flat sourdough" }).first().press("Enter");
+  await page.getByRole("button", { name: "More actions" }).last().click();
+  await page.getByRole("menuitem", { name: "Edit as document" }).click();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText(Array.from({ length: 300 }, (_, at) => `Line ${at} ${"some words ".repeat(25)}`).join("\n\n")));
+  await page.getByTestId("document").click();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("ControlOrMeta+V");
+  await expect(page.getByTestId("document").getByText(/^Line 299/)).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Home");
+  await page.keyboard.type("Last words ");
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
+  await expect(page.getByRole("button", { name: /^Open Last words Line 0/ })).toBeVisible();
 });

@@ -26,8 +26,10 @@ import { askAboutLinks, asksAboutLinks } from "./LinkedPage";
 import { type FileItem, fileOf, givenItem } from "./preview/file";
 import { offerAt, PlanCard } from "./Research";
 import { plannedFor } from "./engine/research";
-import type { PreviewItem } from "./preview/find";
-import { WithPreview } from "./preview/Preview";
+import { DocumentsSheet } from "./DocumentsSheet";
+import type { WrittenItem } from "./preview/DocumentEditor";
+import { editedOf, type PreviewItem } from "./preview/find";
+import { isBeside, WithPreview } from "./preview/Preview";
 import { MoveSheet, ProjectSheet } from "./Projects";
 import { followNotices } from "./reply-notice";
 import { createCodeOffer } from "./RecoveryCode";
@@ -189,13 +191,23 @@ export function ChatPage(props: {
   /** A picture or file that is shown as a whole. */
   const attachment = signal<Attachment | undefined>(undefined);
   const opened = signal<PreviewItem | FileItem | undefined>(undefined);
+  const { beside } = store;
+  /** The sheet with the documents of the open chat. */
+  const documents = signal(false);
+  const writing = computed((): WrittenItem | undefined => {
+    const pen = beside.shown();
+    return pen && { kind: "written", pen, behind: beside.behind, discard: beside.discard, asks: store.ready, rewrite: (passage, wish, stop) => store.engine.rewrite(passage, wish, store.model(), stop) };
+  });
+  // One of them has the place beside the chat.
+  effect(() => { if (opened()) untracked(() => beside.close()); });
+  effect(() => { if (beside.shown()) untracked(() => opened.set(undefined)); });
   /** A picture or file of a message. */
   const openSent = (attachment: Attachment) => {
     const message = store.messages().find((message) => attachmentsOf(message).some(({ id }) => id === attachment.id));
     if (message) opened.set(fileOf(message.id, attachment));
   };
   /** What is shown beside the chat, as long as its reply is: another page closes it for that time, and so stops one that runs. */
-  const preview = () => { const item = opened(); return item && shown(item.messageId) ? item : undefined; };
+  const preview = () => { const item = opened(); return around?.page() ? undefined : writing() ?? (item && shown(item.messageId) ? item : undefined); };
 
   const savingCode = signal(false);
   const paying = signal(false);
@@ -231,7 +243,7 @@ export function ChatPage(props: {
   const openChosen = () => { forgetPlace(); endEditing(); navigation.openChat(); };
   const closePart = () => { part.set(undefined); if (place.list) settings.set(true); };
   const leaving = signal<Leaving | undefined>(undefined);
-  const askLeaving = (onSaveCode: () => void) => askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any() || store.engine.waits(), links: store.links, onSaveCode });
+  const askLeaving = async (onSaveCode: () => void) => askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any() || store.engine.waits() || await beside.waits(), links: store.links, onSaveCode });
   const signOut = () => void askLeaving(() => savingCode.set(true)).then(leaving.set);
   const askAgain = () => {
     props.show?.();
@@ -304,13 +316,14 @@ export function ChatPage(props: {
   /** On a phone they are at the end of the bar, where its apps have them. */
   const optionsLast = () => (isMobileApp || isPhone) && !wide();
   const options = () => (
-    <If when={written() && !selected().temporary && !selected().binnedUntil}>
-      <ConversationMenu store={store} conversation={selected()} onRename={rename} onMove={moving.set} onShare={sharing.set} onFind={() => find?.()} />
+    <If when={(written() || beside.entries().length) && !selected().temporary && !selected().binnedUntil}>
+      <ConversationMenu store={store} conversation={selected()} onRename={rename} onMove={moving.set} onShare={sharing.set} onFind={() => find?.()} onDocuments={beside.able() ? () => documents.set(true) : undefined} />
     </If>
   );
   const trailing = () => <>
     {props.corner}
     {/* A narrow bar has room for the title instead: there it is in the menu alone. */}
+    <If when={wide() && beside.entries().length}><Button variant="ghost" label={t("document.list")} icon={icons.fileText} onPress={() => documents.set(true)} /></If>
     <If when={wide() && canShare(store, selected())}><Button variant="ghost" label={t("share.action")} icon={icons.link} onPress={() => sharing.set(selected())} /></If>
     <ChannelLock compact={!wide()} store={store} sample={props.sample} />
     <If when={!wide() && (written() || store.opening())}><IconButton ghost label={t("page.newChat")} icon={icons.squarePen} onPress={create} /></If>
@@ -379,6 +392,7 @@ export function ChatPage(props: {
               },
               openMemory: () => part.set("memory"),
               preview: opened.set,
+              write: beside.able() ? (message) => beside.begin(message.id, editedOf(message)) : undefined,
               openGiven: (message, file) => opened.set(givenItem(message.id, file, () => store.engine.givenFile(file.blob!))),
               saveGiven: (file) => saveGiven(store, file),
               branch: selected().temporary ? undefined : (reply) => {
@@ -408,7 +422,9 @@ export function ChatPage(props: {
 
   return (
     <View class="flex-1">
-      <WithPreview item={preview()} messages={store.messages()} readers={{ drawPdf: store.drawPdf, readPdf: store.readPdf }} saveFile={store.saveFile} onItem={opened.set} onClose={() => { opened.set(undefined); backToMessage(); }}>
+      <WithPreview item={preview()} messages={store.messages()} readers={{ drawPdf: store.drawPdf, readPdf: store.readPdf }} saveFile={store.saveFile} onItem={opened.set} onWrite={beside.able() ? (item) => beside.begin(item.messageId, item.source) : undefined}
+        // Where it covers the chat, the next question can only be written once it is closed.
+        onClose={() => { opened.set(undefined); beside.close(!isBeside()); backToMessage(); }}>
         <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} trouble={store.history().unsaved ? t("list.unsaved") : undefined} onCreate={create} onSkip={focusMessage} list={list} settings={() => settingsPage()} onSettingsClose={() => settings.set(false)} chat={chat} heading={heading} trailing={trailing} />
       </WithPreview>
       <If when={signingIn()}>
@@ -416,6 +432,7 @@ export function ChatPage(props: {
       </If>
       <SettingsPartSheet part={paying() ? "payer" : undefined} store={store} accounts={props.accounts} account={props.account} onChosen={openChosen} onClose={() => paying.set(false)} />
       <If when={searching()}><SearchDialog store={store} onChosen={navigation.openChat} onFound={sought.set} onClose={() => { endEditing(); searching.set(false); }} /></If>
+      <If when={documents() && beside.able()}><DocumentsSheet store={store} onClose={() => documents.set(false)} /></If>
       <If when={renaming()}>{(conversation) => <RenameSheet store={store} conversation={conversation()} onClose={() => renaming.set(undefined)} />}</If>
       <If when={moving()}>{(conversation) => <MoveSheet store={store} conversation={conversation()} onClose={() => moving.set(undefined)} />}</If>
       <If when={sharing()}>{(conversation) => <ShareSheet store={store} conversation={conversation()} onLinks={() => { sharing.set(undefined); part.set("links"); }} onClose={() => sharing.set(undefined)} />}</If>

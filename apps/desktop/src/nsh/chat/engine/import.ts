@@ -6,6 +6,7 @@ import { fromBase64, toBase64, utf8 } from "../service/bytes";
 import { MAX_MEMORY } from "./memory";
 import { cleanName } from "./names";
 import { cleanTitle } from "./reply";
+import { type StoredDocument, validDocument } from "./stored";
 import { filesGivenIn, reveal, textOf, withoutFile } from "./tree";
 import { type AssistantMessage, type Conversation, type Extent, type ImagePart, type ImportSource, MAX_INSTRUCTIONS, type Memory, type Message, type MessagePart, type SearchPart, type WholeProject } from "./types";
 
@@ -162,8 +163,13 @@ function ownChat(chat: Row, { newId, now, missing }: ImportOptions): Conversatio
   const { title, renamed, pinned, archived, project } = chat as Partial<Conversation>;
   const createdAt = Number(chat.createdAt) || now;
   const origin = row(chat.imported);
+  // As long as the message it began from is unknown, a document is still one of the chat.
+  const documents = rows(chat.documents).flatMap(({ from, text, copy }): StoredDocument[] => {
+    const one: StoredDocument = { role: "document", id: newId(), from: ids.get(from) ?? "", session: newId(), text: text as string, ...copy === true && { copy } };
+    return validDocument(one) ? [one] : [];
+  });
   return {
-    id: newId(), title: words(title) ?? "", renamed, pinned, archived, project, createdAt, updatedAt: Number(chat.updatedAt) || createdAt, messages,
+    id: newId(), title: words(title) ?? "", renamed, pinned, archived, project, createdAt, updatedAt: Number(chat.updatedAt) || createdAt, messages, ...documents.length && { documents },
     imported: { ...(words(origin.from) && words(origin.id) ? { from: origin.from as ImportSource, id: origin.id as string } : { from: "Phala", id }), at: now },
     chosen: Object.fromEntries(Object.entries(row(chat.chosen)).flatMap(([parent, child]) => ids.has(child) && (!parent || ids.has(parent)) ? [[ids.get(parent) ?? "", ids.get(child)!]] : [])),
   };
@@ -344,7 +350,7 @@ function chatOf({ nodes, current, id, title, ...about }: Exported, source: Impor
   if (!messages.length) return undefined;
   messages.sort((a, b) => a.createdAt - b.createdAt);
   const chat: Conversation = {
-    ...about, id: newId(), title: title || cleanTitle(textOf(messages[0]!)) || source, imported: { from: source, id, at: now }, messages, chosen: {},
+    ...about, documents: undefined, id: newId(), title: title || cleanTitle(textOf(messages[0]!)) || source, imported: { from: source, id, at: now }, messages, chosen: {},
   };
   const shown = current && places.get(current);
   return shown ? reveal(chat, shown) : chat;

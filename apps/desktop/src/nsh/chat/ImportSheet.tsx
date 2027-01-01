@@ -108,7 +108,7 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
             <If when={trouble()}>{(text) => <Text role="alert" class="text-sm leading-5 text-destructive">{text()}</Text>}</If>
           </View>
         }>
-          {(chats) => <Preview found={chats()} days={store.settings().autoDeleteDays} >
+          {(chats) => <Preview found={chats()} leaves={store.leavesDocuments(chats().fresh)} days={store.settings().autoDeleteDays} >
             <If when={newInstructions() || unknown().length || chats().instructed.length}>
               <Section title={t("import.settings")}>
                 <If when={newInstructions()}>
@@ -150,13 +150,14 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
 
 const paragraphs = (...texts: readonly (string | undefined)[]) => texts.filter(Boolean).join("\n\n");
 
-function Preview(props: { found: Found; days?: number; children?: JSX.Element }) {
+function Preview(props: { found: Found; leaves: boolean; days?: number; children?: JSX.Element }) {
   const { found } = props;
   const { fresh } = found;
   const lines = () => [
     found.chats.length > fresh.length ? countText("import.here", found.chats.length - fresh.length) : undefined,
     found.files ? countText("import.files", found.files) : undefined,
     found.documents ? countText("import.documents", found.documents) : undefined,
+    props.leaves ? t("import.documentsOff") : undefined,
     found.unreadable ? countText("import.unreadable", found.unreadable) : undefined,
     fresh.length && props.days ? t("import.deleted", { count: props.days }) : undefined,
   ].filter((line) => line !== undefined);

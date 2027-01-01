@@ -2,8 +2,8 @@ import { expect, open, test } from "nsh/test";
 import { memoryValues, plainStorage } from "./engine/storage";
 import { recordsOf } from "./engine/stored";
 
-/** Links, as they weigh much: with plain cells it takes so many that reading them takes most of the time that the tests give a step. */
-const TABLE = ["Name", "---", ...Array<string>(60).fill("[1](b)")].map((cell) => `|${`${cell}|`.repeat(60)}`).join("\n");
+/** Only its cells make it heavy. Links weigh more, so that there are fewer to read: the tests give a step 2 seconds. With more links their brackets alone would do. */
+const TABLE = ["Name", "---", ...Array<string>(27).fill("12.50"), ...Array<string>(15).fill("[1](b)")].map((cell) => `|${`${cell}|`.repeat(60)}`).join("\n");
 
 /** What the demo keeps of a chat whose reply is being written. */
 async function writing(text: string): Promise<Record<string, string>> {

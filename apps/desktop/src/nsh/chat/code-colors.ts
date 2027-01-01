@@ -5,7 +5,7 @@ import { coloredAs, languageOf } from "./code-language";
 
 /** In the order of `Kind` in chat-colors/src/lib.rs, light and dark: the colors of NSH's own code blocks. */
 const KINDS: readonly (readonly [light: string, dark: string] | "strong" | "emphasis")[] = [
-  ["#6e7781", "#7d7a72"], // Comment
+  ["#656d76", "#8f8c84"], // Comment
   ["#8250df", "#c4a7ff"], // Keyword
   ["#116329", "#9fd68a"], // String
   ["#953800", "#f5b27a"], // Number

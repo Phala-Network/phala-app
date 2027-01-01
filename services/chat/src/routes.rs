@@ -18,7 +18,7 @@ use axum::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use futures_util::Stream;
-use serde::{Deserialize, Deserializer, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
@@ -44,8 +44,8 @@ use crate::runs::{self, Started};
 use crate::search::PROVIDER;
 use crate::shares::{self, SHARE_LIMIT};
 use crate::store::{
-    self, BLOB_LIMIT, Changes, ChangesFilter, Chat, DeleteDate, Erasure, KeyWrap, NewShare,
-    NewVault, PushAddress, RECORD_LIMIT, RUN_FILES, Run, Vault, Writer,
+    self, BLOB_LIMIT, Changes, ChangesFilter, Chat, Erasure, KeyWrap, NewDeleteDate, NewShare,
+    NewVault, PushAddress, RECORD_LIMIT, RUN_FILES, Removed, Run, Vault, Writer,
 };
 use crate::transcription::{self, Form, RECORDING_LIMIT, RECORDING_SECONDS, Transcript};
 use crate::workspace::FILE_LIMIT;
@@ -69,6 +69,8 @@ const IN_FRONT: HeaderName = HeaderName::from_static("in-front");
 const DELETE_DATES: usize = 1000;
 const ERASED_MESSAGES: usize = 1000;
 const ERASED_COMPACTIONS: usize = 1000;
+/// What a page of `/v1/removed` takes, in base64.
+const REMOVED_ROOM: usize = 8 * 1024 * 1024;
 const ERASED_BLOBS: usize = 10_000;
 
 pub fn router(app: App) -> Router {
@@ -89,6 +91,8 @@ pub fn router(app: App) -> Router {
             put(add_wrap).delete(remove_wrap),
         )
         .route("/v1/changes", get(changes))
+        .route("/v1/inventory", get(inventory))
+        .route("/v1/removed", get(removed).post(bring_back))
         .route("/v1/chats/{chat}", put(create_chat).delete(delete_chat))
         .route("/v1/chats/delete-at", post(set_delete_dates))
         .route("/v1/chats/{chat}/bin", put(bin_chat).delete(restore_chat))
@@ -683,6 +687,53 @@ async fn changes(
     }
 }
 
+async fn inventory(State(app): State<App>, member: Member) -> Result<Json<Value>> {
+    // For as many chats as there can be.
+    member.asker.make_room(&app, store::CHATS as usize * 192)?;
+    let chats = store::inventory(&app.database.requests, member.vault.id).await?;
+    Ok(Json(json!({ "chats": chats })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemovedQuery {
+    before: Option<i64>,
+}
+
+async fn removed(
+    State(app): State<App>,
+    member: Member,
+    Asked(query): Asked<RemovedQuery>,
+) -> Result<Json<Removed>> {
+    member.asker.make_room(&app, REMOVED_ROOM)?;
+    let requests = &app.database.requests;
+    let removed = store::removed(requests, member.vault.id, query.before).await?;
+    Ok(Json(removed))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BringBack {
+    chat: Uuid,
+    /// Only these images and files of a chat that is there.
+    blobs: Option<Vec<Uuid>>,
+}
+
+async fn bring_back(
+    State(app): State<App>,
+    member: Member,
+    Body(back): Body<BringBack>,
+) -> Result<StatusCode> {
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    match back.blobs {
+        Some(blobs) if blobs.len() > ERASED_BLOBS => return Err(ErrorKind::TooLarge.into()),
+        Some(blobs) => writer.bring_back_blobs(back.chat, &blobs).await?,
+        None => writer.bring_back(back.chat).await?,
+    }
+    writer.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn create_chat(
     State(app): State<App>,
     member: Member,
@@ -697,46 +748,65 @@ async fn create_chat(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// What the user was shown before they confirmed.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Shown {
+    state: i64,
+}
+
 async fn delete_chat(
     State(app): State<App>,
     member: Member,
     Params(chat): Params<Uuid>,
+    Asked(shown): Asked<Shown>,
 ) -> Result<StatusCode> {
     let requests = &app.database.requests;
     let mut writer = Writer::begin(requests, member.vault.id).await?;
-    writer.delete_chat(chat).await?;
+    writer.delete_shown(chat, shown.state).await?;
     writer.commit().await?;
     clear_deleted(&app, member.vault.id).await
+}
+
+/// A chat that a device put into the bin, or took out of it.
+#[derive(Serialize)]
+struct Moved {
+    /// Its state before. So the device knows that nothing else came in between.
+    before: i64,
+    #[serde(flatten)]
+    chat: Chat,
 }
 
 async fn bin_chat(
     State(app): State<App>,
     member: Member,
     Params(chat): Params<Uuid>,
-) -> Result<Json<Chat>> {
+) -> Result<Json<Moved>> {
     let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    let before = writer.chat(chat).await?.seq;
     let chat = writer.bin_chat(chat).await?;
     writer.commit().await?;
     // Its links are over.
     store::remove_deleted(&app.database.requests, member.vault.id).await?;
-    Ok(Json(chat))
+    Ok(Json(Moved { before, chat }))
 }
 
 async fn restore_chat(
     State(app): State<App>,
     member: Member,
     Params(chat): Params<Uuid>,
-) -> Result<Json<Chat>> {
+) -> Result<Json<Moved>> {
     let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    let before = writer.chat(chat).await?.seq;
     let chat = writer.restore_chat(chat).await?;
     writer.commit().await?;
-    Ok(Json(chat))
+    Ok(Json(Moved { before, chat }))
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DeleteDates {
-    chats: Vec<DeleteDate>,
+    chats: Vec<NewDeleteDate>,
 }
 
 async fn set_delete_dates(
@@ -748,7 +818,8 @@ async fn set_delete_dates(
         return Err(ErrorKind::TooLarge.into());
     }
     let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
-    let chats = writer.set_delete_dates(&body.chats).await?;
+    let dates = writer.dates_that_fit(body.chats).await?;
+    let chats = writer.set_delete_dates(&dates).await?;
     writer.commit().await?;
     Ok(Json(json!({ "chats": chats })))
 }
@@ -788,13 +859,13 @@ async fn write_record(
     member: Member,
     Params((chat, record)): Params<(Uuid, Uuid)>,
     Body(body): Body<RecordWrite>,
-) -> Result<StatusCode> {
+) -> Result<Json<store::Written>> {
     let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
-    writer
+    let step = writer
         .write_record(chat, record, body.revision, &body.ciphertext)
         .await?;
     writer.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(step))
 }
 
 async fn write_blob(

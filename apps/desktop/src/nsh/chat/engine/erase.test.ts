@@ -6,6 +6,10 @@ import { decode, encode, encodeMessage, recordsOf } from "./stored";
 import { activePath, textOf, versionsOf } from "./tree";
 import { ChatError, type Conversation, type Message, type MessagePart } from "./types";
 import { contextOf } from "./wire";
+import { offered } from "./trial";
+
+// Each of them still works for when it is offered again.
+for (const way of Object.keys(offered) as (keyof typeof offered)[]) offered[way] = true;
 
 const transport = idleService();
 const user = (id: string, parentId: string | null, createdAt: number, ...parts: MessagePart[]): Message =>
@@ -72,10 +76,11 @@ test("deleting all that follows, and what the versions of a message share", asyn
   expect([Boolean(await storage.readBlob("chat", "picture")), now().title.includes("Question")]).toEqual([false, false]);
   await engine.erase("a1", false);
   await engine.saved();
-  expect([now(), await storage.records(["chat"])]).toEqual([undefined, []]);
+  // With nothing left it is in the bin, and no more: nobody said that it is to go for good.
+  expect([Boolean(now().binnedUntil), now().messages.filter(({ erased }) => !erased), (await storage.heads()).map(({ binnedUntil }) => Boolean(binnedUntil))]).toEqual([true, [], [true]]);
 });
 
-test("a message that another device added meanwhile goes too, and one that cannot be deleted stays", async () => {
+test("a message that another device added meanwhile is not deleted with those the user was asked about, and one that cannot be deleted stays", async () => {
   let before = async () => {};
   const { storage, open, everything } = await saved((storage) => ({ ...storage, erase: async (id, erased) => { await before(); return storage.erase(id, erased); } }));
   const { engine, now } = await open();
@@ -83,10 +88,14 @@ test("a message that another device added meanwhile goes too, and one that canno
   await expect(engine.erase("q2", true)).rejects.toThrow();
   expect(shown(now())).toEqual(["q1b", "a1b", "q2", "a2"]);
   before = async () => {
-    before = async () => {};
-    await storage.write({ chat: "chat", id: "a2", revision: 2, data: encode(reply("a2", "q2", 6)) });
     await storage.write({ chat: "chat", id: "q3", revision: 1, data: encode(user("q3", "a2", 7)) });
+    before = async () => {};
+    throw new ChatError("conflict", "The chat was changed.");
   };
+  await expect(engine.erase("q2", true)).rejects.toMatchObject({ kind: "conflict" });
+  await engine.saved();
+  // It shows by now, so the next question is about it too.
+  expect(shown(now())).toEqual(["q1b", "a1b", "q2", "a2", "q3"]);
   await engine.erase("q2", true);
   await engine.saved();
   expect([shown(now()), now().messages.map(textOf).includes("Question q2")]).toEqual([["q1b", "a1b"], false]);

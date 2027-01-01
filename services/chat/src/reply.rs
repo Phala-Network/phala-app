@@ -732,16 +732,20 @@ impl ReplyLog {
         }
     }
 
-    /// A research that goes on writes its report anew. Takes what there is of it away.
-    pub fn drop_report(&mut self) {
+    /// A research that goes on writes its report anew. Takes what there is of it away, and
+    /// tells whether any of it was written.
+    pub fn drop_report(&mut self) -> bool {
+        let mut written = false;
         while self.parts.last().is_some_and(|part| {
             ["text", "reasoning", "outcome"].contains(&part["type"].as_str().unwrap_or_default())
         }) {
             if let Some(mut part) = self.parts.pop() {
+                written |= part["type"] == "text";
                 self.weight -= weigh(&part);
                 wipe_value(&mut part);
             }
         }
+        written
     }
 
     pub fn parts(&self) -> &[Value] {

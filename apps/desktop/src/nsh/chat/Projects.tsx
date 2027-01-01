@@ -10,6 +10,7 @@ import { type Conversation, MAX_INSTRUCTIONS, type Project } from "./engine/type
 import { t } from "./i18n";
 import type { ChatStore } from "./store";
 import type { Reading } from "./unsent";
+import { wayBack } from "./way-back";
 
 const MAX_NAME = 80;
 const MAX_FILES = 20;
@@ -29,7 +30,8 @@ export const projectActions = (store: ChatStore, project: Project, { onCreate, o
 ];
 
 async function removeProject(store: ChatStore, { id, name }: Project) {
-  if (await confirmed({ title: t("project.deleteTitle", { name }), description: t("project.deleteAbout"), note: t("delete.how"), confirm: t("project.delete"), cancel: t("common.cancel") })) store.engine.removeProject(id);
+  const asked = await store.engine.asked([id]);
+  if (await confirmed({ title: t("project.deleteTitle", { name }), description: t("project.deleteAbout"), note: wayBack("project"), confirm: t("project.delete"), cancel: t("common.cancel") })) store.engine.removeProject(id, asked);
 }
 
 /** Makes a project, or changes one. Nothing is stored before the user saves. */
@@ -72,6 +74,8 @@ export function ProjectSheet(props: { store: ChatStore; project?: Project; onSav
   };
   const save = async () => {
     if (!name().trim() || saving() || reading()) return;
+    const out = project?.files.filter((file) => !files().some(({ id }) => id === file.id)) ?? [];
+    if (out.length && !await confirmed({ title: t("project.fileTitle"), description: out.map((file) => file.name).join(", "), note: wayBack("projectFile"), confirm: t("project.fileConfirm"), cancel: t("common.cancel") })) return;
     saving.set(true);
     failed.set(false);
     try {

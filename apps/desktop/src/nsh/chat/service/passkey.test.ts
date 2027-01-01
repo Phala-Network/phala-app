@@ -1,27 +1,14 @@
 import { expect, test } from "nsh/test";
-import { fromBase64Url, toBase64, toBase64Url } from "./bytes";
+import { toBase64, toBase64Url } from "./bytes";
 import { newAccountKey, wrapAccountKey } from "./keys";
 import { PasskeyRefused, passkeysOf } from "./passkey";
+import { passkeyOnDevice } from "./passkey-fixture";
 import type { Vault } from "./vaults";
 
 const SITE = "chat.test";
 const OWN = toBase64Url(new Uint8Array(16).fill(7));
-type Question = { publicKey: { allowCredentials: { id: ArrayBuffer }[]; extensions: { prf: { evalByCredential: Record<string, { first: Uint8Array; second?: Uint8Array }> } } } };
-
-/** A passkey like the user's own: one secret for each salt. Gives up after so many questions. */
-function device({ patience = Infinity, two = true } = {}) {
-  const secret = async (salt: Uint8Array) => crypto.subtle.digest("SHA-256", Uint8Array.from([1, 2, 3, ...salt]));
-  const questions: number[] = [];
-  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { credentials: { async get({ publicKey }: Question) {
-    if (publicKey.allowCredentials.length > 64) throw new RangeError("Too many.");
-    const { first, second } = publicKey.extensions.prf.evalByCredential[OWN]!;
-    if (questions.push(second ? 2 : 1) > patience) throw new Error("Closed.");
-    const results = { first: await secret(first), second: two && second && await secret(second) };
-    return { rawId: fromBase64Url(OWN).buffer, getClientExtensionResults: () => ({ prf: { results } }) };
-  } } } });
-  return { questions, secret };
-}
-
+const secret = async (salt: Uint8Array) => crypto.subtle.digest("SHA-256", Uint8Array.from([1, 2, 3, ...salt]));
+const device = (limits: Parameters<typeof passkeyOnDevice>[2] = {}) => passkeyOnDevice(OWN, secret, limits);
 const day = (at: number) => `2026-12-${String(at).padStart(2, "0")}`;
 const vaultOf = (at: number, ...records: object[]): Vault => ({
   id: `v${at}`, createdOn: day(at), usedOn: day(at), keyVersion: 1, wraps: records.map((record, index) => ({ id: `w${index}`, kind: "passkey" as const, wrapped: JSON.stringify(record), removal_verifier: "" })),
@@ -38,7 +25,7 @@ test("vaults that somebody else made with the user's passkey and other salts do 
     ...Array.from({ length: 70 }, (_, at) => recordOf(salt, {}, toBase64Url(new Uint8Array(16).fill(at + 100)))),
   ];
   for (const two of [true, false]) {
-    const { questions, secret } = device({ two });
+    const { questions } = device({ two });
     const wrapped = await wrapAccountKey({ secret: new Uint8Array(await secret(salt)), info: new Uint8Array(32), removalInfo: "" }, raw);
     const own = (at: number) => vaultOf(at, recordOf(salt, wrapped));
     const open = async (vaults: Vault[]) => {

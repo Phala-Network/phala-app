@@ -1,7 +1,7 @@
 import { open, test } from "nsh/test";
 
 test("trying again asks again, as the offer stays and there may be new chats by then", async () => {
-  for (const [button, answer] of [["All chats", "Move to the bin"], ["All chats", "Delete for good now"], ["The bin", "Empty the bin"]]) {
+  for (const [button, answer] of [["All chats", "Move to the bin"], ["All chats", "Delete now"], ["The bin", "Empty the bin"]]) {
     const app = await open("./demo/AllChats.tsx", { platform: "windows", width: 800, height: 600 });
     const press = (label: string) => app.press(`role:button[${label}]`);
     await app.waitFor("text:Chats: Old");

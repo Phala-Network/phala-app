@@ -20,23 +20,65 @@ export interface ChatHead extends ChatRecord {
   binnedUntil?: number;
   /** The chat is deleted for good at this time, in the bin or not. */
   deleteAt?: number;
+  /** Which state of the whole chat this is: it changes with anything in the chat. A deletion names the one that the person saw. */
+  state?: number;
+  /** Counts up when everything was read anew: the database may have gone back to an older state, and what was known of revisions before says nothing any more. */
+  epoch?: number;
+  /** It was deleted on this device, and the service has not confirmed it. Nobody is shown it, and what is kept for it here stays. */
+  waits?: true;
 }
 
 /** A chat, the settings or a project as stored now. Without a head it is gone. */
 export interface HeadChange {
   chat: string;
   head?: ChatHead;
+  /** It was deleted on this device, and is back: it had changed since the user was asked. */
+  back?: true;
+  /** Nothing describes it any more. That is no word that it was deleted. */
+  lost?: true;
 }
 
 export interface DeleteDate {
   chat: string;
   /** `null` for never. */
   deleteAt: number | null;
+  /** `ChatHead.state` of the chat that the date was worked out from: one that has another by now keeps its date. */
+  state?: number;
+}
+
+/** A chat that is to go, as the person saw it. Only one that still is so is deleted: what came since they did not mean. */
+export interface Shown {
+  chat: string;
+  /** `ChatHead.state`. Absent for one that was made here and of which the list did not tell yet: then nobody else may have written in it. */
+  state?: number;
+  /** Whatever it holds by then: nothing of it was shown. */
+  any?: true;
+}
+
+/** What was deleted, erased or replaced in the last days and can be brought back. */
+export interface Removed {
+  /** `head`: the record that describes it, empty if that does not open. Without one it never was in a list. */
+  chats: readonly { chat: string; at: number; head?: string }[];
+  /** Earlier revisions of messages, the last one first. */
+  messages: readonly (ChatRecord & { at: number })[];
+  /** Some of it had to go early, for want of room. */
+  evicted: boolean;
+}
+
+/** The list. `partial`: this is not all of it, or nobody knows. */
+export interface ReadHeads extends Array<ChatHead> { partial?: true }
+
+/** Records of chats. */
+export interface ReadRecords extends Array<ChatRecord> {
+  /** Those of the chats of which these are not all. */
+  partial?: ReadonlySet<string>;
+  /** Why the service could not be asked, if it could not. */
+  failure?: unknown;
 }
 
 interface Erased {
-  /** `ChatStorage.readTo` from before the chat was read. */
-  readTo: number;
+  /** `ChatHead.state` of the chat as the person saw it. */
+  state?: number;
   messages: readonly ChatRecord[];
   images: readonly string[];
   /** Every compaction that covers one of the messages, as it still holds what they said. */
@@ -66,21 +108,23 @@ export interface HeadNews {
  */
 export interface ChatStorage {
   /** The record that describes each chat, and the settings. `here`: as this device knows them, without asking anybody. */
-  heads(here?: boolean): Promise<ChatHead[]>;
+  heads(here?: boolean): Promise<ReadHeads>;
   /**
    * Waits for a change of any head, whoever made it, and tells how each is now.
    * Returns none when nothing changed for a while, and the first time as soon as
    * the service was heard. Storage that only this app writes does not have it.
    */
   changes?(): Promise<HeadNews>;
-  /** Brings the list here to what the service has. Rejects when that cannot be asked, where `heads` would do with what is here. */
-  sync?(): Promise<void>;
+  /** Brings the list here to what the service has, or one chat with its messages, or `all` of them. Rejects when that cannot be asked, where `heads` and `records` would do with what is here. */
+  sync?(chat?: string): Promise<void>;
   /** Sends what was deleted or restored without a connection. `changes` does too, but one that waits already would do it late. */
   deliver?(): Promise<void>;
-  /** The same, and waits for it. Rejects unless the service has done all of it. */
-  delivered?(): Promise<void>;
-  /** Every record of these chats. Those with no newer revision than the known one may be left out. `here`: as with `heads`, and none if they were not read here yet. */
-  records(chats: readonly string[], known?: (id: string) => number, here?: boolean): Promise<ChatRecord[]>;
+  /** The same, and waits for it. Rejects unless the service has answered all of it. Tells which chats were not deleted, as they had changed since the user was asked. */
+  delivered?(): Promise<ReadonlySet<string>>;
+  /** Which of these chats are gone for good. Rejects when that cannot be asked: one that this device does not find may still be there. */
+  gone?(chats: readonly string[]): Promise<readonly string[]>;
+  /** Every record of these chats, and which of them are not whole. Those with no newer revision than the known one may be left out. `here`: as with `heads`. One that does not open has no data. */
+  records(chats: readonly string[], known?: (id: string) => number, here?: boolean): Promise<ReadRecords>;
   /**
    * How far this device has read the changes of a chat, by the service's count.
    * Asked before `records`, it says that whatever was deleted up to there is not among them.
@@ -102,6 +146,8 @@ export interface ChatStorage {
   note?(chat: string, join: (noted: string | undefined) => string | undefined): Promise<boolean>;
   /** What is noted, by chat: of all, or of this one. */
   noted?(chat?: string): Promise<ReadonlyMap<string, string>>;
+  /** How many notes do not open. They are kept. Those that open by now are among the others again. */
+  asideNotes?(): Promise<number>;
   /** An image or the text of a project's file, kept apart from what names it and never replaced. */
   readBlob(chat: string, id: string): Promise<string | undefined>;
   writeBlob(chat: string, id: string, data: string): Promise<void>;
@@ -112,9 +158,9 @@ export interface ChatStorage {
   /** Sends a file for the computer with this place to the run with this id, which has not started. The service removes it with the run, or after an hour. */
   sendRunFile?(run: string, computer: string, file: { id: string; data: Bytes }, signal: AbortSignal): Promise<void>;
   /**
-   * Deletes messages for good, all in one step: writes these shells over them, and
+   * Deletes messages, all in one step: writes these shells over them, and
    * removes the images and the summaries named. Throws `RevisionConflict`, or
-   * `ChatError` with `conflict`, when anything changed meanwhile: read the chat again then.
+   * `ChatError` with `conflict`, when the chat is no more in the state that was shown.
    */
   erase(chat: string, erased: Erased): Promise<void>;
   /**
@@ -131,11 +177,18 @@ export interface ChatStorage {
   /**
    * Sets when chats are deleted for good by themselves, for any number of them, and
    * returns the dates that hold now: one less than a day ahead is moved to that. A
-   * chat that is gone is missing. The later call wins.
+   * chat that is gone is missing, and so is one that changed meanwhile.
    */
   setDeleteDates(dates: readonly DeleteDate[]): Promise<readonly DeleteDate[]>;
-  /** Deletes a chat with all its records and images, for good. */
-  remove(chat: string, after?: Promise<unknown>, kind?: string): Promise<void>;
+  /**
+   * Deletes a chat with all its records and images, if it is still as it was shown. Otherwise it is back:
+   * `HeadChange.back`.
+   */
+  remove(shown: Shown, after?: Promise<unknown>, kind?: string): Promise<void>;
+  /** What can be brought back. Rejects when the service cannot be asked. */
+  removed?(): Promise<Removed>;
+  /** Brings back a deleted chat, or these images of one that is there. */
+  bringBack?(chat: string, images?: readonly string[]): Promise<void>;
   /** How something of this `kind` waits that was removed here and that the service has not confirmed. `tried`: once it was asked. Storage that does it at once does not have it. */
   removing?(kind: string, tried?: boolean): Promise<RemovalWaits | undefined>;
 }
@@ -342,6 +395,7 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
       last = written.catch(() => {});
       return written;
     },
+    gone: async (chats) => (await Promise.all(chats.map(async (chat) => await values.getItem(place(chat, chat)) === null ? chat : []))).flat(),
     readBlob: async (chat, id) => await values.getItem(image(chat, id)) ?? undefined,
     async writeBlob(chat, id, data) {
       await takesNew(chat);
@@ -384,14 +438,14 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
     async setDeleteDates(dates) {
       const set: DeleteDate[] = [];
       for (const { chat, deleteAt } of dates) {
-        if (await values.getItem(place(chat, chat)) === null) continue;
+        if (!await read(chat, chat)) continue;
         const at = deleteAt && Math.max(deleteAt, now() + LEAST);
         await (at ? values.setItem(deletion(chat), String(at)) : values.removeItem(deletion(chat)));
         set.push({ chat, deleteAt: at });
       }
       return set;
     },
-    async remove(chat, after) {
+    async remove({ chat }, after) {
       await after;
       await remove(chat);
     },

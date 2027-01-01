@@ -1,6 +1,6 @@
 import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked } from "nsh";
 import { createDictations, type Speech } from "./dictation";
-import { createChatEngine, type ChatEngine } from "./engine/engine";
+import { type AllDone, type Asked, createChatEngine, type ChatEngine } from "./engine/engine";
 import { isRefused, type Link, linksIn, mayHoldSecret } from "./engine/links";
 import { LEAST_CONTEXT } from "./engine/research";
 import type { ChatStorage, KeyValues } from "./engine/storage";
@@ -17,7 +17,7 @@ import { downloadFile, type SaveFile } from "./save-file";
 import type { Shares } from "./service/shares";
 import { createSharedLinks } from "./share/links";
 import { createReadAloud, type Voices } from "./read-aloud";
-import { createUnsent, type ErasedNews } from "./unsent";
+import { createUnsent, type ErasedNews, NEW } from "./unsent";
 import { type Attachment, ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type WholeProject } from "./engine/types";
 import { t } from "./i18n";
 import { defaultModel } from "./models";
@@ -140,12 +140,10 @@ export function createChatStore(options: ChatStoreOptions) {
     thinking: (model, chat) => untracked(() => thinking.wanted(chat, model)),
     limit: () => untracked(() => { const most = features()?.limit; return most && { seconds: most.maxSeconds, bytes: most.maxBytes }; }),
     onStored: (messageId) => unsent.noteStored(messageId),
-    // What was written for them and not sent goes with them.
-    onGone: (chats) => unsent.forget(chats),
-    onErase: async (messages, chat) => {
-      await unsent.erase(messages);
-      if (chat) await unsent.clear([chat]);
-    },
+    // What was written for them and not sent waits as long as they can come back.
+    onGone: (chats) => void unsent.leave(chats),
+    onBack: () => notify(t("delete.changed"), "neutral"),
+    onErase: (messages) => unsent.erase(messages),
     // Where the service may tell of it, nothing here does.
     onReply: (id, whole) => void push.mayTell().then((may) => untracked(() => { if (!may) noticeReply(id, whole); })),
     onAnswered: (id, replyId) => untracked(() => next.answered(id, replyId)),
@@ -344,7 +342,7 @@ export function createChatStore(options: ChatStoreOptions) {
   /** The connection is being proven, or the models are being read. What is sent now waits on this device for that. */
   const proving = () => online() && !selected().binnedUntil && (state().channel.state === "verifying" || (open() && !models().length && listings() > 0));
   /** The rest of a chat is still being read. What is sent to it now waits on this device for that. */
-  const readingIn = (chat: Conversation) => open() && !chat.binnedUntil && chat.body !== "failed" && Boolean(chat.body || chat.behind);
+  const readingIn = (chat: Conversation) => open() && !chat.binnedUntil && (chat.body === "absent" || Boolean(!chat.body && chat.behind));
   const unreadableIn = (chat: Conversation, attachments: readonly Attachment[]) => attachments.some(({ type }) => type === "image") && modelIn(chat)?.acceptsImages === false;
 
   const sendDraft = (id = selected().id): "sent" | "queued" | "proving" | "waits" | undefined => {
@@ -370,9 +368,9 @@ export function createChatStore(options: ChatStoreOptions) {
     });
   });
 
-  /** Does it to all chats, once the service told which those are. `unasked`: it could not, so nothing was done. `left`: not all of it is done. */
-  const toAll = async (task: () => Promise<boolean>): Promise<"done" | "left" | "unasked"> =>
-    !await engine.sync() ? "unasked" : await task() ? "done" : "left";
+  /** Does it to all chats, once the service told which those are. `unasked`: it could not, so nothing was done. The others are those of the engine. */
+  const toAll = async (task: () => Promise<AllDone>): Promise<AllDone | "unasked"> =>
+    await engine.sync() ? task() : "unasked";
 
   return {
     saveFile: options.host?.saveFile ?? downloadFile,
@@ -458,16 +456,21 @@ export function createChatStore(options: ChatStoreOptions) {
       const id = chat?.id ?? engine.add();
       return unsent.sendTo(id, question, asked) ? id : undefined;
     },
-    /** Puts all chats into the bin. What was written and not sent goes for good. */
-    binAll: () => toAll(() => unsent.clear().catch(() => {}).then(engine.binAll)),
-    // What was written goes first: where it cannot, no chat is deleted, and it can be tried again.
-    removeAll: () => toAll(() => unsent.clear().then(engine.removeAll, () => false)),
-    emptyBin: () => toAll(() => unsent.clear(state().conversations.flatMap(({ id, binnedUntil }) => binnedUntil ? id : [])).then(engine.emptyBin, () => false)),
-    /** Deletes a chat for good. Rejects when what was written for it could not be deleted, and all of it stays. */
-    async remove(id: string) {
-      await unsent.clear([id]);
-      engine.remove(id);
+    /** Puts all chats into the bin. What was written and not sent goes for good, once they are there. */
+    binAll: () => toAll(async () => {
+      const result = await engine.binAll();
+      if (result !== "left") await unsent.clear().catch(() => {});
+      return result;
+    }),
+    /** What a question about `all` chats or the `bin` is about, as the service has it now. Nothing when it cannot be asked. */
+    asked: async (which: "all" | "bin"): Promise<Asked | undefined> => await engine.refreshList() ? engine.asked(which) : undefined,
+    /** Deletes the chats for good that the user was asked about. What was written for each goes once the service has done it, and for all of them at the end. */
+    async removeAll(asked: Asked): Promise<AllDone> {
+      const result = await engine.removeAll(asked);
+      if (result === "left") return result;
+      return unsent.clear([NEW, ...asked.chats.map(({ chat }) => chat)]).then(() => result, () => "left");
     },
+    emptyBin: (asked: Asked) => engine.emptyBin(asked),
     reconnecting: () => state().reconnecting,
     /** Whether a reply ended in a chat that is not open. */
     unread: computed(() => state().conversations.some(({ unread, archived, binnedUntil }) => unread && !archived && !binnedUntil)),

@@ -411,7 +411,8 @@ impl Workspace {
         let sealed = self.key.seal(place, content.as_bytes());
         writer
             .write_record(self.chat, self.chat, revision + 1, &sealed)
-            .await
+            .await?;
+        Ok(())
     }
 }
 

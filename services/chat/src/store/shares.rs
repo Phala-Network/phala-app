@@ -64,7 +64,7 @@ pub async fn read_share<T>(
          join vaults on vaults.id = shares.vault_id
          where shares.id = $1 and ended_at is null and removed_at is null and expires_at > now()
            and chats.deleted_at is null and binned_until is null
-           and (delete_at is null or delete_at > now()) and vaults.deleted_at is null";
+           and vaults.deleted_at is null";
     let size: Option<i32> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "select octet_length(ciphertext) {from}"
     )))
@@ -156,7 +156,7 @@ impl Writer {
         if counted.rows_affected() == 0 {
             return Err(Error::from(ErrorKind::RateLimit).retry_after(60 * 60));
         }
-        self.store_bytes(cost(new.ciphertext.len()))?;
+        self.store_bytes(cost(new.ciphertext.len())).await?;
         sqlx::query(
             "insert into shares (id, vault_id, chat_id, sealed_link, expires_at, ciphertext)
              values ($1, $2, $3, $4, $5, $6)",

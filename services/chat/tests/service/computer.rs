@@ -122,7 +122,7 @@ async fn known(pool: &PgPool) -> (i64, i64) {
 
 /// The blobs of this chat, as they are stored.
 async fn blobs(pool: &PgPool, chat: &ChatOnDevice) -> Vec<Uuid> {
-    sqlx::query_scalar("select id from blobs where chat_id = $1 order by id")
+    sqlx::query_scalar("select id from blobs where chat_id = $1 and not erased order by id")
         .bind(chat.id)
         .fetch_all(pool)
         .await
@@ -785,6 +785,33 @@ async fn files_of_a_run_that_never_starts_go(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn what_a_message_brought_goes_with_a_deleted_chat_and_does_not_come_back(pool: PgPool) {
+    let (_upstream, home, device, files) = setup(&pool).await;
+    add(&pool, Fault::None).await;
+    let (chat, run, _, mut start) = files.run(&device, &json!([command("hang")]));
+    files.attach(&device, run, &mut start, "an", b"mine").await;
+    assert_eq!(device.put_run(run, &start).await.status, 201);
+    while device.delete_chat(chat.id).await.status != 204 {}
+    assert_eq!(device.ended(run).await["state"], "stopped");
+    // An instance looks as it starts, and then each minute.
+    drop(home);
+    let upstream = common::upstream().await;
+    let home = Instance::start_with(&upstream, &pool, with_computers).await;
+    let gone = async {
+        while run_files(&pool).await > 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(PATIENCE, gone).await.unwrap();
+    let device = device.at(home.address).await;
+    let back = json!({ "chat": chat.id });
+    assert_eq!(device.post_json("/v1/removed", &back).await.status, 204);
+    let question = start["store"]["records"][0]["id"].as_str().unwrap();
+    chat.read(&device, question.parse().unwrap()).await;
+    assert_eq!(run_files(&pool).await, 0);
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_fault_of_ours_wastes_no_computers(pool: PgPool) {
     let (upstream, home, device, files) = setup(&pool).await;
     let own = add(&pool, Fault::None).await;
@@ -827,7 +854,7 @@ async fn a_fault_of_ours_wastes_no_computers(pool: PgPool) {
 async fn nothing_of_a_deleted_computer_comes_back(pool: PgPool) {
     let (_upstream, _home, device, files) = setup(&pool).await;
     let delete = async |files: &Files| {
-        assert_eq!(device.delete(&files.0.path()).await.status, 204);
+        assert_eq!(device.delete_chat(files.0.id).await.status, 204);
     };
     // While a command runs, and while the files are being saved.
     for in_save in [false, true] {

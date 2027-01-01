@@ -6,7 +6,7 @@ import { fromBase64, toBase64, utf8 } from "../service/bytes";
 import { MAX_MEMORY } from "./memory";
 import { cleanName } from "./names";
 import { cleanTitle } from "./reply";
-import { reveal, textOf, withoutFile } from "./tree";
+import { filesGivenIn, reveal, textOf, withoutFile } from "./tree";
 import { type AssistantMessage, type Conversation, type Extent, type ImagePart, type ImportSource, MAX_INSTRUCTIONS, type Memory, type Message, type MessagePart, type SearchPart, type WholeProject } from "./types";
 
 type Row = Record<string, unknown>;
@@ -117,8 +117,14 @@ function ownExport({ version, conversations, projects, settings }: Row, options:
   };
   for (const item of conversations) {
     const chat = ownChat(row(item), options);
-    if (chat) result.chats.push(chat);
-    else result.unreadable += 1;
+    if (!chat) {
+      result.unreadable += 1;
+      continue;
+    }
+    result.chats.push(chat);
+    const pictures = (messages: readonly Row[]) => messages.flatMap(({ parts }) => rows(parts)).filter(({ type }) => type === "image").length;
+    // Damaged pictures, and the files that a model gave, whose bytes the file does not have.
+    result.files += pictures(rows(row(item).messages)) - pictures(chat.messages as unknown as Row[]) + chat.messages.flatMap(filesGivenIn).length;
   }
   return result;
 }

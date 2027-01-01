@@ -156,13 +156,33 @@ What the service does, stores and sees, and which claims hold, is in its
   `ext/chat-host/src/sealed_values.rs`). Without such a store they stay in memory and
   the app says so; nothing is written unsealed. The copy of the chats is the service's
   ciphertext. It may fail or be deleted, and is then read again.
+- **The service decides, the copy is compared.** With each read the service says what there
+  is (`sum`), and the device compares that with what it really holds whenever it matters
+  (`service/chats.ts`), online or not. Nothing remembers that a copy was whole once. A chat
+  that is not whole is read again, and if that does not help it shows what is there, says
+  so (`Conversation.behind`), takes no new message and is marked in an export.
+- **Nothing goes that the person was not shown.** Every change in a chat raises its number at the
+  service (`Conversation.state`). It changes here only once all that came with it is on the screen. A
+  question about a deletion takes it when it is put (`engine.asked`, `askedMessage`), and the
+  deletion names it, also when it waited for a connection, and never a later one but for
+  what this device wrote itself. If the chat is in another state by then, it is back in the
+  list and the app says so. Deleting messages never deletes a chat: one with nothing left
+  goes into the bin.
+- **A mistake can be repaired.** What is deleted, erased or replaced stays at the service for 7
+  days (SPEC, section 4), and Settings > Data > "Recently deleted" brings it back (`RemovedSheet.tsx`).
+  Texts say "deleted", how long it can be brought back, and how long backups have it, and
+  never that something is gone at once.
+- **Few ways to delete.** `engine/trial.ts` has those that are not offered yet: by date, all chats,
+  the whole bin, a message with all that follow. Each comes back after a review of its own.
+  Whoever changes any of this runs more seeds of `service/no-loss.test.ts` than the tests do by
+  themselves: it lets three devices do what people do while everything goes wrong that can.
 - **Queue** (`unsent.ts`). A message written during a reply goes once that reply is whole,
   or once it was stopped before the message was written. Otherwise it waits for the user. One sent while the connection is being proven goes
   by itself after the proof. That permission belongs to the one message, is never
   stored, and ends with a failed proof, a stopped reply or a reload. The device
   notes that a message is on its way before it goes, so that it does not go twice.
-  Before a chat is deleted for good, what was not sent goes first; where the device
-  cannot remove it, nothing is deleted and the app says so.
+  What was not sent for a chat stays on the device, sealed, as long as the chat can be
+  brought back, and waits for the user then. It goes once the service has the chat no more.
 - **What to ask next** (`next-questions.ts`). Under a reply that ended in front of the
   user, up to three questions. Only the device that sent the message asks for them, once
   the reply is proven, and only where a message could be sent. It asks the reply's model in
@@ -186,7 +206,7 @@ What the service does, stores and sees, and which claims hold, is in its
 - **Changes to the list and to memory** are noted on the device, sealed, until the
   service has them (`HeadNote`, `SettingsNote` in `engine/stored.ts`). Only the fields
   that changed are sent, and of two changes the one that reaches the service last
-  counts. The id of a deleted memory stays for a year (`forgotten`), so that no other
+  counts. A note that does not open is set aside, never replaced, and the settings say so. The id of a deleted memory stays for a year (`forgotten`), so that no other
   device brings it back.
 - **Ways to pay** ("Paid by", `account-store.ts`, `Payers.tsx`). Each has a key of its
   own; a switch counts from the next request, and the app never pays from the balance

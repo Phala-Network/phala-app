@@ -3,6 +3,7 @@ import { signal } from "nsh";
 import type { Account, AccountStore } from "./account-store";
 import { ImportSheet } from "./ImportSheet";
 import { MemorySheet } from "./MemorySheet";
+import { RemovedSheet } from "./RemovedSheet";
 import { PayerSheet } from "./Payers";
 import { RecoveryCodeSheet } from "./RecoveryCode";
 import { ChatSettings, type ChatSettingsProps, type SettingsPart } from "./SettingsSheet";
@@ -17,6 +18,7 @@ export function SettingsPartSheet(props: { part: SettingsPart | undefined; store
   const { store } = props;
   return <>
     <If when={props.part === "memory"}><MemorySheet store={store} onClose={props.onClose} /></If>
+    <If when={props.part === "removed"}><RemovedSheet store={store} onClose={props.onClose} /></If>
     <If when={props.part === "links"}><LinksSheet store={store} onClose={props.onClose} /></If>
     <If when={props.part === "archive"}><ArchiveSheet store={store} onChosen={props.onChosen} onClose={props.onClose} /></If>
     <If when={props.part === "bin"}><BinSheet store={store} onChosen={props.onChosen} onClose={props.onClose} /></If>

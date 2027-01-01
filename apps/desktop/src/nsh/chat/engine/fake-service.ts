@@ -98,6 +98,8 @@ export function fakeService({ verify, chats = memoryStorage(), answer }: FakeSer
         over = true;
         events.push({ cursor: events.length + 1, at: 1000 + events.length, event: { type: "end", state, usage } });
         stored = store().finally(changed);
+        // The chat may be another by now.
+        stored.catch(() => {});
       },
       fail(error: { kind: ChatErrorKind; message: string }) {
         over = true;

@@ -1199,6 +1199,30 @@ impl Device {
         self.send("POST", path, body.to_string().as_bytes()).await
     }
 
+    /// How the service has a chat, if at all.
+    pub async fn inventory_of(&self, chat: Uuid) -> Value {
+        let inventory = self.get("/v1/inventory").await.json().await;
+        let mut chats = inventory["chats"].as_array().unwrap().iter();
+        let id = json!(chat);
+        chats
+            .find(|chat| chat["id"] == id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub async fn state_of(&self, chat: Uuid) -> i64 {
+        self.inventory_of(chat).await["state"]
+            .as_i64()
+            .unwrap_or_default()
+    }
+
+    /// Deletes a chat for good, as it is now.
+    pub async fn delete_chat(&self, chat: Uuid) -> Answer {
+        let state = self.state_of(chat).await;
+        self.delete(&format!("/v1/chats/{chat}?state={state}"))
+            .await
+    }
+
     pub async fn delete(&self, path: &str) -> Answer {
         self.send("DELETE", path, b"").await
     }
@@ -1483,6 +1507,39 @@ pub fn text_of(reply: &Value) -> String {
         .filter(|part| part["type"] == "text")
         .map(|part| part["text"].as_str().unwrap())
         .collect()
+}
+
+/// So many days after everything that is hidden was hidden, and after the upkeep.
+pub async fn days_later(pool: &PgPool, days: i32) {
+    for change in [
+        "chats set deleted_at = deleted_at",
+        "blobs set erased_at = erased_at",
+        "old_records set removed_at = removed_at",
+    ] {
+        let change = format!("update {change} - make_interval(days => $1)");
+        sqlx::query(sqlx::AssertSqlSafe(change))
+            .bind(days)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    assert!(chat_service::purge(pool).await.is_ok());
+}
+
+/// `Inventory.sum` in openapi.yaml.
+pub fn sum_of<'a>(records: impl IntoIterator<Item = &'a Value>) -> String {
+    let mut lines: Vec<String> = records
+        .into_iter()
+        .map(|record| {
+            format!(
+                "{} {}\n",
+                record["id"].as_str().unwrap(),
+                record["revision"]
+            )
+        })
+        .collect();
+    lines.sort();
+    hex::encode(Sha256::digest(lines.concat()))
 }
 
 /// In Unix seconds.

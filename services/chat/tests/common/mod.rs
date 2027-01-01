@@ -188,6 +188,7 @@ pub struct Upstream {
 
 /// Starts a gateway whose models are scripts: `quick`, `slow` (100 words, 20 ms
 /// apart), `finish:<reason>`, `endless`, `flood` (one event that never ends),
+/// `stuck` (says nothing after its first thought),
 /// `curious` (searches as often as it may, for the last message),
 /// `worker` (asks for the steps that stand in the last message, one after another),
 /// `noisy` (text that grows sixfold as JSON), `broken` (fails after some text),
@@ -276,8 +277,8 @@ async fn attestation(
 /// not enforce anything for it, and says nothing of `unlisted`.
 async fn accepted_releases(State(upstream): State<Upstream>) -> Json<Value> {
     let scripts = [
-        "QUICK", "slow", "endless", "flood", "curious", "worker", "noisy", "broken", "poor",
-        "untitled", "strayed",
+        "QUICK", "slow", "endless", "flood", "stuck", "curious", "worker", "noisy", "broken",
+        "poor", "untitled", "strayed",
     ];
     let reasons = ["stop", "length", "content_filter", "a_new_reason", "error"];
     let finishing = reasons.map(|reason| format!("finish:{reason}"));
@@ -517,6 +518,9 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
         };
         let delta = |delta: Value| json!({ "choices": [{ "delta": delta, "finish_reason": null }] });
         yield event(delta(json!({ "reasoning_content": "Thinking." })));
+        if model == "stuck" {
+            std::future::pending::<()>().await;
+        }
         if model == "flood" {
             loop {
                 tokio::time::sleep(Duration::from_millis(1)).await;
@@ -636,6 +640,7 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
             per_day: 50,
         }),
         computer: None,
+        limited_runs: true,
         origins: Vec::new(),
         share_page: Some(HeaderValue::from_static(SHARE_PAGE)),
         timing,

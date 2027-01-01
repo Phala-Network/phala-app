@@ -37,6 +37,9 @@ struct Settings {
     search: Option<SearchSettings>,
     /// Without it no run may use a computer.
     computer: Option<ComputerSettings>,
+    /// Set once every instance knows runs with a limit of their own (deploy/README.md).
+    #[serde(default)]
+    limited_runs: bool,
     /// Web origins that may call the service.
     origins: Vec<String>,
     /// The web origin of the page that reads shared chats. Without it nobody shares.
@@ -156,6 +159,7 @@ async fn serve() -> Result<(), Failure> {
         transcription_model: settings.transcription_model,
         search,
         computer,
+        limited_runs: settings.limited_runs,
         origins: origins
             .map(|origin| HeaderValue::from_str(origin))
             .collect::<Result<_, _>>()?,

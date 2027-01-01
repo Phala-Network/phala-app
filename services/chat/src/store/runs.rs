@@ -81,6 +81,8 @@ pub struct NewRun<'a> {
     pub instance: &'a str,
     pub state: RunState,
     pub lease_seconds: f64,
+    /// Whether it has a small limit of its own, and is counted apart.
+    pub limited: bool,
 }
 
 /// A run whose instance stopped renewing its lease is over, also before the next
@@ -237,12 +239,14 @@ impl Writer {
         .await?)
     }
 
-    /// How many runs were started in this vault in the last minute.
-    pub async fn recent_starts(&mut self) -> Result<i64> {
+    /// How many runs were started in this vault in the last minute, those with a limit of
+    /// their own or the others.
+    pub async fn recent_starts(&mut self, limited: bool) -> Result<i64> {
         Ok(sqlx::query_scalar(
-            "select count(*) from runs where vault_id = $1 and created_at > now() - interval '1 minute'",
+            "select count(*) from runs where vault_id = $1 and created_at > now() - interval '1 minute' and limited = $2",
         )
         .bind(self.vault)
+        .bind(limited)
         .fetch_one(&mut *self.tx)
         .await?)
     }
@@ -263,8 +267,8 @@ impl Writer {
     pub async fn insert_run(&mut self, run: NewRun<'_>) -> Result<Run> {
         let (chat, record) = run.reply.unzip();
         Ok(sqlx::query_as(
-            "insert into runs (vault_id, id, chat_id, record_id, instance, state, lease_until, ended_at, kind)
-             values ($1, $2, $3, $4, $5, $6, clock_timestamp() + make_interval(secs => $7), case when $6 = 'running' then null else now() end, $8)
+            "insert into runs (vault_id, id, chat_id, record_id, instance, state, lease_until, ended_at, kind, limited)
+             values ($1, $2, $3, $4, $5, $6, clock_timestamp() + make_interval(secs => $7), case when $6 = 'running' then null else now() end, $8, $9)
              returning id, kind, instance, state, created_at as started_at, error, chat_id, record_id",
         )
         .bind(self.vault)
@@ -275,6 +279,7 @@ impl Writer {
         .bind(run.state)
         .bind(run.lease_seconds)
         .bind(run.kind)
+        .bind(run.limited)
         .fetch_one(&mut *self.tx)
         .await?)
     }
@@ -336,6 +341,7 @@ mod tests {
             instance: "here",
             state: RunState::Running,
             lease_seconds: 60.0,
+            limited: false,
         };
         writer.insert_run(run).await.unwrap();
         let set = writer.set_run_state(id, RunState::Running, None).await;
@@ -363,6 +369,7 @@ mod tests {
             instance: "here",
             state: RunState::Running,
             lease_seconds: 60.0,
+            limited: false,
         };
         writer.insert_run(run).await.unwrap();
         writer.commit().await.unwrap();

@@ -87,6 +87,9 @@ pub struct Config {
     pub search: Option<SearchConfig>,
     /// Without it no run may use a computer.
     pub computer: Option<ComputerConfig>,
+    /// Whether clients are told that a run may have a limit of its own. It is kept in any
+    /// case, but an instance from before it would count such runs as messages.
+    pub limited_runs: bool,
     /// Web origins that may call the service.
     pub origins: Vec<HeaderValue>,
     /// The web origin of the page that reads shared chats. Without one there are none.
@@ -166,6 +169,7 @@ struct State {
     transcription_model: Option<String>,
     search: Option<search::Search>,
     computers: Option<computer::Computers>,
+    limited_runs: bool,
     allowances: allowances::Allowances,
     registry: registry::Registry,
     /// What answers on their way may hold.
@@ -224,6 +228,7 @@ impl App {
             transcription_model: None,
             search: None,
             computers: None,
+            limited_runs: false,
             allowances: allowances::Allowances::default(),
             registry: registry::Registry::default(),
             answers: allowances::Budget::new(answer::ANSWER_BYTES),
@@ -289,6 +294,7 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
             .search
             .map(|search| search::Search::new(search, http)),
         computers,
+        limited_runs: config.limited_runs,
         allowances: allowances::Allowances::default(),
         registry: registry::Registry::default(),
         answers: allowances::Budget::new(answer::ANSWER_BYTES),

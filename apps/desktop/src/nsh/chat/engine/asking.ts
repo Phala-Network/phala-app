@@ -1,13 +1,14 @@
 // Asks for replies: what a model reads, what is kept of it, and room for more.
 import { isUsable, nextToCover, shortened } from "./compaction";
 import { uuidv7 } from "./ids";
+import { cleanName } from "./names";
 import { askMemory, memoryText, ownWords, withAnswer } from "./memory";
 import type { Records } from "./records";
 import { beginRun } from "./reply";
 import type { Start } from "./runs";
 import { allowsComputer, type Chats } from "./state";
 import { mergeItems } from "./stored";
-import { activePath, append, attachmentsOf, textOf, versionsOf } from "./tree";
+import { activePath, append, attachmentsOf, isWholeFile, textOf, versionsOf } from "./tree";
 import { type Bytes, utf8 } from "../service/bytes";
 import type { AssistantMessage, ChatSettings, ChatTransport, Conversation, Features, FilePart, Memory, Turn } from "./types";
 
@@ -23,6 +24,8 @@ export interface AskingOptions {
   originalOf?: (attachment: string) => Bytes | undefined;
   /** How long the user wants this model to think in this chat, empty for as usual. Without it, or without an answer, that cannot be chosen. */
   thinking?: (model: string, conversation: Conversation) => string | undefined;
+  /** For a run that nobody waits for, so that it ends though this device is gone. Nothing where the service keeps to none. */
+  limit?: () => Turn["limit"];
   /** What a model is called, while the catalog has it. */
   nameOf?: (model: string) => string | undefined;
   chats: Chats;
@@ -38,7 +41,7 @@ export interface AskingOptions {
 export function uploadNames(names: readonly string[]): string[] {
   const taken = new Set<string>();
   return names.map((name) => {
-    const clean = name.replace(/[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069/\\]/gu, "_").trim().replace(/^\.+$/, "") || "file";
+    const clean = cleanName(name);
     const [, stem, ending] = /^(.+?)(\.[^.]{1,16})?$/s.exec(clean)!;
     for (let number = 1; ; number++) {
       const end = `${number > 1 ? ` (${number})` : ""}${ending ?? ""}`;
@@ -93,7 +96,7 @@ export function createAsking(options: AskingOptions) {
       if (part.type !== "file") return [];
       const original = options.originalOf?.(part.id);
       const data = original ?? utf8(part.text);
-      return [{ id: part.id, name: original || data.length === part.size ? part.name : `${part.name}.txt`, data }];
+      return [{ id: part.id, name: original || isWholeFile(part) ? part.name : `${part.name}.txt`, data }];
     }).filter(({ data }) => data.length <= offered.maxFileBytes).slice(0, offered.maxFiles);
     const names = uploadNames(files.map(({ name }) => name));
     const late = new AbortController();
@@ -136,7 +139,7 @@ export function createAsking(options: AskingOptions) {
     const text = ownWords(textOf(question));
     if (!text) return;
     const { memories: asked = [] } = state().settings;
-    const turn: Turn = { id: uuidv7(now()), model: reply.model, instructions: askMemory(asked), messages: [{ ...question, parts: [{ type: "text", text }] }] };
+    const turn: Turn = { id: uuidv7(now()), model: reply.model, instructions: askMemory(asked), messages: [{ ...question, parts: [{ type: "text", text }] }], limit: options.limit?.() };
     let answer = "";
     try {
       await answered(transport.start(turn, lifetime.signal));
@@ -145,6 +148,8 @@ export function createAsking(options: AskingOptions) {
         const { event } = item;
         if (event.type === "snapshot") answer = textOf(event);
         else if (event.type === "text") answer += event.text;
+        // The last fact may be half of one.
+        else if (event.type === "finish" && event.truncated) return;
         else if (event.type === "end" && event.state !== "done") return;
       }
     } catch {

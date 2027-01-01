@@ -2,13 +2,14 @@
 // with the page open or not. It opens no connection and proves nothing.
 import { storeStart } from "../engine/fake-service";
 import { isMemoryAsk } from "../engine/memory";
+import { isNextAsk } from "../next-questions";
 import { applyEvent } from "../engine/reply";
-import { utf8 } from "../service/bytes";
 import { type ChatStorage, type KeyValues, memoryValues, RevisionConflict } from "../engine/storage";
 import { decode, decodeMessage, encode, encodeMessage, type StoredComputer } from "../engine/stored";
 import { attachmentsOf, textOf } from "../engine/tree";
 import { type AssistantMessage, type ChannelCheckId, ChatError, type ChatModel, type ChatTransport, type MessagePart, type ReplyEvent, type RunEvent, type Source, type Turn, type Usage } from "../engine/types";
 import type { DemoState } from "./mock";
+import { demoFiles } from "./files";
 import { computerSample, sampleFor, searchSample } from "./samples";
 import { t } from "../i18n";
 import { EXAMPLES } from "../examples";
@@ -89,9 +90,9 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
   const write = (record: Parameters<ChatStorage["write"]>[0]) =>
     chats.write(record).catch((error) => { if (!(error instanceof RevisionConflict)) throw error; });
 
-  /** The file that the run gives, and what is saved of the computer. A real service does it once the reply is written. */
+  /** The files that the run gives, and what is saved of the computer. A real service does it once the reply is written. */
   const saveComputer = async (computer: string, { id, store }: Turn, savedAt: number) => {
-    await chats.writeFile?.(store!.chat, given(id, "report.csv"), utf8("total\n3560.75\n"));
+    for (const [name, make] of Object.entries(demoFiles)) await chats.writeFile?.(store!.chat, given(id, name), make());
     const record = await chats.record(computer, computer);
     if (record) await write({ ...record, revision: record.revision + 1, data: encode({ ...decode<StoredComputer>(record.data), files: { size: 48_200, savedAt } }) });
   };
@@ -118,7 +119,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
     listModels: async () => [...options.models()],
 
-    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100 }, ...(options.computer !== false && { workspace: { maxFileBytes: 10 * 1024 * 1024, maxFiles: 10 } }), transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {} }),
+    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100 }, ...(options.computer !== false && { workspace: { maxFileBytes: 10 * 1024 * 1024, maxFiles: 10 } }), transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {}, limit: { maxSeconds: 60, maxBytes: 16 * 1024 } }),
 
     async transcribe({ data }, signal) {
       if (state() === "offline") throw new ChatError("network", "You are offline.");
@@ -192,6 +193,9 @@ function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
       id: turn.id, model: turn.model, before: [], startedAt, pace: PACE, truncated: false, verified: true, usage: { inputTokens: 300, outputTokens: 10 }, reasoning: "",
       text: /Lisbon|里斯本/.test(textOf(turn.messages[0]!)) ? `ADD ${t("demo.memory")}` : "NONE",
     };
+  }
+  if (!turn.store && isNextAsk(turn.instructions)) {
+    return { id: turn.id, model: turn.model, before: [], startedAt, pace: PACE, truncated: false, verified: state !== "unverified", usage: { inputTokens: 300, outputTokens: 30 }, reasoning: "", text: t("demo.next") };
   }
   const asked = turn.messages.findLast(({ role }) => role === "user")!;
   const computer = usesComputer(turn);

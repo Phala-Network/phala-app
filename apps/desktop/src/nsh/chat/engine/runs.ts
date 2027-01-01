@@ -13,6 +13,8 @@ export interface RunsOptions {
   device: KeyValues;
   /** Called when a reply ends and the user did not stop it. `whole`: nothing of it is missing. */
   onReply?: (id: string, whole: boolean) => void;
+  /** Called when the whole reply to a message that was sent from here is there. */
+  onAnswered?: (id: string, replyId: string) => void;
   /** Whether something on this device waits for the reply of a chat, though nobody looks. */
   awaited?: (id: string) => boolean;
   /**
@@ -54,7 +56,7 @@ interface Follower {
   /** Events in the order they arrived, not applied yet. */
   pending: RunEvent[];
   scheduled: boolean;
-  /** Its question may be remembered once the reply is whole. */
+  /** It answers a message that was sent from here. */
   begun: boolean;
   /** Ends the pause before the next attempt. */
   wake: () => void;
@@ -206,7 +208,9 @@ export function createRuns(options: RunsOptions) {
       const stored = await answered(recall(id, replyId));
       if (signal.aborted) return;
       settle(run, (reply) => ended(reply, stored, end));
-      if (run.begun && end.state === "done") void remember(id, replyId);
+      if (!run.begun || end.state !== "done") return;
+      void remember(id, replyId);
+      options.onAnswered?.(id, replyId);
     };
     /** Set until the service has confirmed the start. */
     let unconfirmed = begin;

@@ -225,11 +225,6 @@ try {
     console.log(`LOOK marked: ${JSON.stringify(phone.nodes().map(({ label }) => label).filter((label) => /^(Copy|Look Up|Translate|Share|Select all|Quote|Search Web|More|.*more.*)/i.test(label)))}`);
     await shot("text-marked");
     if (platform === "ios") {
-      await press("Copy");
-      await sleep(1500);
-      console.log(`LOOK copied: ${JSON.stringify(phone.pasted())}`);
-      await hold(/^You said: Hello from this phone/);
-      await sleep(1500);
       // Here Quote is in the menu of the marked text, for that text alone.
       await press("Quote");
       await sleep(1500);

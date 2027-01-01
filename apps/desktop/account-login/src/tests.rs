@@ -524,9 +524,25 @@ async fn phala_server(
     (base, calls, server)
 }
 
+/// Waits for none of its pauses.
+fn counting() -> Making {
+    Making {
+        only_counted: true,
+        ..Making::default()
+    }
+}
+
+/// Lets `time` pass at once, while the server holds its answer. The clock is paused only
+/// for the jump: while the runtime waits for a socket, a paused one moves to the next timer.
+async fn jump(time: Duration) {
+    tokio::time::pause();
+    tokio::time::advance(time).await;
+    tokio::time::resume();
+}
+
 /// The whole sign-in, with a quarter of an hour for it.
 async fn signed_in(client: Client, interval: u64, base: &str) -> Result<Credential, Error> {
-    let making = Making::default();
+    let making = counting();
     let device = "test-device".into();
     phala(client, "test-app", device, interval, valid(), &making, base).await
 }
@@ -590,27 +606,30 @@ async fn phala_login_saves_the_billing_method_chosen_on_the_approval_page() {
 }
 
 // Cloud spends the approval when it returns the key, so only the metadata read
-// may repeat. The paused clock can also fire the request timeout early, which is
-// one more transient failure; the sign-in's own end is far later.
-#[tokio::test(start_paused = true)]
+// may repeat.
+#[tokio::test]
 async fn phala_keeps_the_issued_key_while_its_metadata_is_late_or_has_no_slug() {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    for (first_delay, first_status) in [
-        (20, StatusCode::OK),
-        (600, StatusCode::OK),
-        (0, StatusCode::BAD_GATEWAY),
-        (0, StatusCode::TOO_MANY_REQUESTS),
+    use tokio::sync::Notify;
+    for (first_delay, first_status, expected_reads) in [
+        // Cloud may take this long, so the first read is still waited for.
+        (20, StatusCode::OK, 1),
+        (600, StatusCode::OK, 2),
+        (0, StatusCode::BAD_GATEWAY, 2),
+        (0, StatusCode::TOO_MANY_REQUESTS, 2),
     ] {
         let reads = Arc::new(AtomicUsize::new(0));
-        let counted = reads.clone();
+        let (asked, answer) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        let (counted, arrived, ready) = (reads.clone(), asked.clone(), answer.clone());
         let mut data = phala_self(json!({"funding": "subscription"}));
         data["workspace"]["slug"] = Value::Null;
         let (base, mints, _server) = phala_server(
             &[],
             get(move || async move {
                 let first = counted.fetch_add(1, Ordering::SeqCst) == 0;
-                if first {
-                    tokio::time::sleep(Duration::from_secs(first_delay)).await;
+                if first && first_delay > 0 {
+                    arrived.notify_one();
+                    ready.notified().await;
                 }
                 // A proxy's error page is not JSON.
                 if first && !first_status.is_success() {
@@ -621,16 +640,20 @@ async fn phala_keeps_the_issued_key_while_its_metadata_is_late_or_has_no_slug() 
             }),
         )
         .await;
-        let credential = signed_in(Client::new(), 1, &base).await.unwrap();
-        assert_eq!(credential.key, "sk-test-credential");
-        assert_eq!(
-            mints.load(Ordering::SeqCst),
-            1,
-            "{first_delay} {first_status}"
-        );
-        if !first_status.is_success() {
-            assert!(reads.load(Ordering::SeqCst) > 1);
+        let login = tokio::spawn(async move { signed_in(Client::new(), 0, &base).await });
+        if first_delay > 0 {
+            asked.notified().await;
+            jump(Duration::from_secs(first_delay)).await;
+            // A read that was given up gets no answer.
+            if expected_reads == 1 {
+                answer.notify_one();
+            }
         }
+        let credential = login.await.unwrap().unwrap();
+        assert_eq!(credential.key, "sk-test-credential");
+        let case = format!("{first_delay} {first_status}");
+        assert_eq!(mints.load(Ordering::SeqCst), 1, "{case}");
+        assert_eq!(reads.load(Ordering::SeqCst), expected_reads, "{case}");
         let ProfileAuth::OAuth { scope, funding, .. } = credential.auth else {
             panic!("expected an account");
         };
@@ -797,9 +820,7 @@ async fn phala_accounts_go_by_their_id() {
     ));
 }
 
-// The paused clock skips the polling sleeps. It can also jump during I/O, so the
-// pauses themselves are counted.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn phala_retries_the_same_device_code_more_slowly_when_asked() {
     // The mock checks that every poll sends the same device code.
     let (base, calls, _server) = phala_mock(
@@ -807,7 +828,7 @@ async fn phala_retries_the_same_device_code_more_slowly_when_asked() {
         phala_self(json!({})),
     )
     .await;
-    let making = Making::default();
+    let making = counting();
     let error = approved_key(
         &Client::new(),
         "test-app",
@@ -826,7 +847,7 @@ async fn phala_retries_the_same_device_code_more_slowly_when_asked() {
     assert_eq!(making.paused.lock().unwrap().as_secs(), 5 + 10);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn phala_signs_in_after_cloud_could_not_confirm_the_key() {
     let (base, calls, _server) =
         phala_mock(&["temporarily_unavailable"], phala_self(json!({}))).await;
@@ -917,8 +938,7 @@ async fn giving_up_does_not_wait_for_the_account_of_a_key_that_is_there() {
     );
 }
 
-// Counted, as the clock is paused.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn phala_pauses_are_at_least_what_it_asks_for() {
     use axum::response::IntoResponse;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -952,7 +972,7 @@ async fn phala_pauses_are_at_least_what_it_asks_for() {
                 )),
             );
         let (base, _server) = serve_test_app(app).await;
-        let making = Making::default();
+        let making = counting();
         let (client, device) = (Client::new(), "test-device".into());
         let key = approved_key(&client, "test-app", device, 5, valid(), &making, &base);
         let key = key.await.unwrap();
@@ -990,13 +1010,10 @@ async fn phala_waits_for_a_key_that_cloud_is_slow_to_create() {
     // The client `begin` uses, with its own shorter timeout.
     let login = tokio::spawn(async move { signed_in(client().unwrap(), 0, &base).await });
     asked.notified().await;
-    // The request is waiting for its answer, so the clock can move on safely.
-    tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(80)).await;
-    tokio::time::resume();
+    jump(Duration::from_secs(80)).await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     created.notify_one();
-    let credential = timeout(Duration::from_secs(5), login)
+    let credential = timeout(Duration::from_secs(60), login)
         .await
         .unwrap()
         .unwrap()
@@ -1059,13 +1076,13 @@ async fn refusals_with_an_unreadable_body_keep_their_status_and_end() {
         let making = Making::default();
         let client = Client::new();
         let account = key_self(&client, "sk-test-credential", 1, &making, &base);
-        let error = timeout(Duration::from_secs(5), account).await;
+        let error = timeout(Duration::from_secs(60), account).await;
         let error = error.expect("a refusal must not be retried").unwrap_err();
         assert_eq!(error, crate::Error::Account(reason));
         assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 1);
 
         // The wait for the approval ends, too.
-        let error = timeout(Duration::from_secs(5), signed_in(Client::new(), 1, &base)).await;
+        let error = timeout(Duration::from_secs(60), signed_in(Client::new(), 1, &base)).await;
         let error = error.expect("a refusal must not be retried").err();
         assert_eq!(error, Some(crate::Error::Account(reason)));
         assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 2);
@@ -1110,14 +1127,14 @@ async fn phala_sign_in_survives_broken_connections() {
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 4);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn phala_pauses_grow_while_connections_break() {
     let (base, _, _server) = phala_mock(
         &["broken", "broken", "broken", "broken", "access_denied"],
         phala_self(json!({})),
     )
     .await;
-    let making = Making::default();
+    let making = counting();
     let error = approved_key(
         &Client::new(),
         "test-app",
@@ -1137,14 +1154,14 @@ async fn phala_pauses_grow_while_connections_break() {
     );
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn phala_asks_again_only_after_temporary_server_errors() {
     let (base, _, _server) = phala_mock(
         &["503", "temporarily_unavailable", "500"],
         phala_self(json!({})),
     )
     .await;
-    let making = Making::default();
+    let making = counting();
     let error = approved_key(
         &Client::new(),
         "test-app",

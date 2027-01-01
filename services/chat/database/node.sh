@@ -165,7 +165,18 @@ fresh)
 restore)
     from=$(origin)
     archive_of "$from"
-    fetch_base "/data/chat-$GENERATION" "$(base_by "$RESTORE_TIME")"
+    base=$(base_by "$RESTORE_TIME")
+    # What a try before this one has left.
+    rm -rf "/data/chat-$GENERATION.failed"
+    # The older database stays where it is. Without room beside it both would stand still.
+    # It grows by all that was written since its base backup, so the older one is the better
+    # measure, if it is here.
+    size=$(bases 2>/dev/null | jq -er --arg base "$base" '.[] | select(.backup_name == $base).uncompressed_size')
+    older=$(du -sb "/data/chat-$from" 2>/dev/null | cut -f1)
+    needed=$(((${older:-0} > size ? older : size) * 5 / 4 + 1073741824))
+    free=$(df --output=avail -B1 /data | tail -1)
+    [ "$free" -ge "$needed" ] || fail "no room: $((needed >> 20)) MB are needed beside what is there, and $((free >> 20)) MB are free"
+    fetch_base "/data/chat-$GENERATION" "$base"
     ;;
 fetch)
     from=$(origin)

@@ -67,7 +67,7 @@ unplug() { docker network disconnect "$name-wan" "$name-router-$1"; }
 
 # machine <name>: its disk and its address, which outlive what runs on it.
 machine() {
-    docker volume create --label "stage=$name" --driver local --opt type=tmpfs --opt device=tmpfs --opt o=size=2500m,uid=999,gid=999,mode=700 "$name-disk-$1" >/dev/null
+    docker volume create --label "stage=$name" --driver local --opt type=tmpfs --opt device=tmpfs --opt o=size=${DISK:-5g},uid=999,gid=999,mode=700 "$name-disk-$1" >/dev/null
     docker volume create --label "stage=$name" --driver local --opt type=tmpfs --opt device=tmpfs --opt o=size=1m,uid=999,gid=999,mode=770 "$name-socket-$1" >/dev/null
     run -d --init --name "$name-$1" --network "$name-$1" --network-alias "machine-$1" -v "$name-disk-$1:/data" -v "$name-socket-$1:/run/postgresql" --entrypoint sleep "$image" infinity >/dev/null
 }

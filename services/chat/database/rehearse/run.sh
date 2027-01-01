@@ -163,7 +163,11 @@ machine_is_lost() {
 
 next_generation() { # <time> [from which generation]
     local m
-    for m in a b c; do take_down $m; done
+    for m in a b c; do
+        take_down $m
+        # Those before the last one go, as they would in time.
+        docker exec "$name-$m" sh -c 'cd /data && ls -d chat-* | sort -V | head -n -1 | xargs -r rm -rf'
+    done
     GENERATION=$((GENERATION + 1)); echo $GENERATION >"$WORK/generation"
     for m in a b c; do start $m -e RESTORE_TIME="$1" -e RESTORE_FROM="${2:-}"; done
     until_ok 180 "a machine that leads" leader
@@ -178,6 +182,12 @@ mistake() {
     sql "$main" --dbname chat -c 'delete from vaults' -c 'drop table blobs cascade'
     writers after a,b,c; sleep 3; end_writers after
     sql "$main" -c 'select pg_switch_wal()' >/dev/null; until_ok 90 "the archive" archived
+    for m in a b c; do docker exec "$name-$m" sh -c 'head -c $(($(df --output=avail -B1 /data | tail -1) - 900000000)) /dev/zero >/data/filler'; done
+    for m in a b c; do take_down $m; done
+    GENERATION=$((GENERATION + 1)); for m in a b c; do start $m -e RESTORE_TIME="$before"; done
+    until_ok 120 "the reason" eval 'said a database "no room" || said b database "no room" || said c database "no room"'; ok "without room for a second database it does not begin, and says so"
+    for m in a b c; do docker exec "$name-$m" rm /data/filler; done
+    GENERATION=$((GENERATION - 1))
     local began=$SECONDS
     next_generation "$before"
     ok "generation $GENERATION stands after $((SECONDS - began)) s"

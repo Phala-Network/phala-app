@@ -10,6 +10,8 @@ export interface FindField {
 /** What to find in the open chat, and which match is shown. */
 export function FindBar(props: {
   query: string;
+  /** It was asked for here, and not by a search through all chats. */
+  autoFocus: boolean;
   onChange: (query: string) => void;
   /** Counted from 1; 0 without a match. */
   index: number;
@@ -31,7 +33,7 @@ export function FindBar(props: {
     <View role="group" accessibilityLabel={t("find.title")}
       class="h-12 flex-row items-center gap-0.5 border-b border-border pl-4 pr-2">
       <Icon source={icons.search} muted />
-      <Input ref={input} autoFocus accessibilityLabel={t("find.title")} placeholder={t("find.title")} value={props.query} onChange={({ value }) => props.onChange(value)}
+      <Input ref={input} autoFocus={props.autoFocus} accessibilityLabel={t("find.title")} placeholder={t("find.title")} value={props.query} onChange={({ value }) => props.onChange(value)}
         autoCapitalize="none" autoCorrect={false} submitBehavior="submit" onSubmit={() => props.onStep(1)}
         onFocus={() => focused.set(true)} onBlur={() => focused.set(false)}
         class="ml-2 h-10 min-w-0 flex-1 text-sm pointer-coarse:text-base text-foreground placeholder:text-muted-foreground" />

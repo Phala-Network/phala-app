@@ -9,7 +9,7 @@ import { confirm, Link, List, Notice, operation, Row, Toggle } from "./controls"
 import { t } from "../i18n";
 import { language, languageOptions } from "../language";
 
-/** Launch at login, background service and protect on launch. */
+/** Language and appearance, then what starts with the system. */
 export function General(props: { bare?: boolean }): JSX.Element {
   const place = placeHere();
   const preferences = signal<LaunchPreferences | undefined>(undefined);
@@ -44,6 +44,8 @@ export function General(props: { bare?: boolean }): JSX.Element {
 
   return <View>
     <List bare={props.bare}>
+      <LanguageRow />
+      <AppearanceRow />
       <If when={capabilities.launchAtLogin}>
         <Toggle title={t("general.open")} description={t("general.openAbout")} checked={preferences()?.openAtLogin} disabled={unavailable()} onToggle={() => void change("openAtLogin", !preferences()?.openAtLogin)} />
       </If>
@@ -51,8 +53,6 @@ export function General(props: { bare?: boolean }): JSX.Element {
         <Toggle title={t("general.background")} description={t("general.backgroundAbout")} checked={preferences()?.backgroundAtLogin} disabled={unavailable() || agentsView.changing()} onToggle={() => void toggleBackground()} />
       </If>
       <Toggle title={t("general.protect")} description={t("general.protectAbout")} checked={preferences()?.connectOnLaunch} disabled={unavailable()} onToggle={() => void change("connectOnLaunch", !preferences()?.connectOnLaunch)} />
-      <LanguageRow />
-      <AppearanceRow />
       <If when={capabilities.notifications}>
         <Link title={t("common.notifications")} onPress={() => setPanel("notifications", place)} />
       </If>

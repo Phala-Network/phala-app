@@ -4,14 +4,14 @@ import { cleanup, effect, linkedSignal, platform, signal, Text, untracked, View,
 import { Sheet } from "nsh/base";
 import { Bar, BarTitle, SidebarTop } from "../chat/ChatLayout";
 import { Entry } from "../chat/ConversationList";
-import { CHAT_PANES, type ChatPane } from "../chat/SettingsSheet";
+import { CHAT_PANES } from "../chat/SettingsSheet";
 import { type AppPage, Around, type Surround } from "../chat/surround";
 import { Agents } from "../Agents";
 import { Models } from "../Models";
 import { Overview } from "../Overview";
 import { PageContent, pageInset } from "../pages/PageContent";
 import { ProtectionStatus, ProtectionSwitch, protectionTone } from "../pages/protection";
-import { lastPage, navigate, page, protectionPages, setSettingsWindow, settingsListed, settingsPane, titleOf, type Page } from "../session";
+import { chatProvider, lastPage, navigate, page, protectionPages, setSettingsWindow, settingsListed, settingsPane, titleOf, type Page } from "../session";
 import { RestartButton } from "../settings/Updates";
 import type { HomeProps } from "../shell";
 import { FoldButton, Hint, Icon, IconButton, icons, pressRow, RowControl, TONE_TEXT, toneColor } from "../ui";
@@ -31,7 +31,8 @@ const sidebar = () => windowSize().width >= 720 ? SIDEBAR : 0;
 
 export function Home(props: HomeProps & { /** In previews, in each header, or below it where that is narrow, and under Protection beside Chat. */ corner?: () => JSX.Element }) {
   /** The chat page, once somebody is signed in and the chats are open. It brings the sidebar. */
-  const chat = signal<{ settings: (pane: ChatPane) => JSX.Element } | undefined>(undefined);
+  const chat = signal<Parameters<Surround["opened"]>[0] | undefined>(undefined);
+  effect(() => chatProvider.set(chat()?.provider));
   /** Who comes from the app without Chat finds Protection first, not a sign-in page. It holds until they choose a page. */
   const signIn = signal(false);
   effect(() => { if (signIn() && !lastPage.value() && page() === "chat" && usesProxy()) untracked(() => navigate("overview")); });
@@ -52,7 +53,7 @@ export function Home(props: HomeProps & { /** In previews, in each header, or be
       </PageSheets.Provider>
     ),
   });
-  const protection = appPage("overview", () => <PageContent status inset={inset()}><Overview /></PageContent>);
+  const protection = appPage("overview", () => <PageContent status inset={inset()}><Overview besideChat /></PageContent>);
   const agents = appPage("agents", () => <PageContent inset={inset()}><Agents /></PageContent>);
   const models = appPage("models", () => <PageContent inset={inset()}><Models /></PageContent>);
   const usage = appPage("usage", () => <PageContent inset={inset()}><Usage cache={props.usageCache} /></PageContent>);

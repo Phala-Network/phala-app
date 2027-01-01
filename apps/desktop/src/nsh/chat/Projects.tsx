@@ -88,7 +88,7 @@ export function ProjectSheet(props: { store: ChatStore; project?: Project; onSav
       <Button variant="primary" label={t(project ? "common.save" : "project.create")} loading={saving()} disabled={!name().trim() || Boolean(reading())} onPress={() => void save()} />
     </>}>
       <View class="gap-5">
-        <Field autoFocus={!project} label={t("project.name")} placeholder={t("project.nameExample")} maxLength={MAX_NAME} value={name()} onChange={name.set} />
+        <Field autoFocus={!project} label={t("project.name")} placeholder={t("project.nameExample")} maxLength={MAX_NAME} value={name()} onChange={name.set} onSubmit={() => void save()} />
         <View class="gap-2">
           <Label text={t("project.instructions")} />
           <TextArea label={t("project.instructions")} placeholder={t("project.instructionsExample")} value={instructions()} maxLength={MAX_INSTRUCTIONS} onChange={instructions.set} />

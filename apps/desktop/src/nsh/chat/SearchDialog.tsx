@@ -3,6 +3,7 @@ import { Command, type CommandRef } from "nsh/base";
 import { Dialog, heightLeft, Icon, IconButton, icons, isLow } from "../ui";
 import { searchConversations, type SearchResult } from "./engine/history";
 import type { Message } from "./engine/types";
+import type { Sought } from "./find";
 import { t } from "./i18n";
 import type { ChatStore } from "./store";
 
@@ -12,7 +13,7 @@ const RECENT = 20;
 const rowId = ({ conversation, snippet }: SearchResult) => `${conversation.id} ${snippet ?? ""}`;
 
 /** Finds a chat by its title or by what was said in it. */
-export function SearchDialog(props: { store: ChatStore; onChosen: () => void; onClose: () => void }) {
+export function SearchDialog(props: { store: ChatStore; onChosen: () => void; /** The message that matched, in the chat that was chosen. */ onFound: (sought: Sought) => void; onClose: () => void }) {
   const query = signal("");
   /** Those of the chats not opened yet. Results fill in as they are read. */
   const texts = signal<ReadonlyMap<string, readonly Message[]>>(new Map());
@@ -94,7 +95,10 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; on
           const result = results().find((current) => rowId(current) === id);
           if (!result) return;
           props.store.engine.select(result.conversation.id);
-          if (result.messageId) void props.store.engine.reveal(result.conversation.id, result.messageId);
+          if (result.messageId) {
+            void props.store.engine.reveal(result.conversation.id, result.messageId);
+            props.onFound({ conversation: result.conversation.id, messageId: result.messageId, query: query() });
+          }
           props.onChosen();
           props.onClose();
         }}

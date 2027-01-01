@@ -18,7 +18,7 @@ export interface SearchResult {
 
 const LEAD = 30;
 
-/** Every word of the query must appear, in the title or in one message. Newest first; in a chat, a match on the path shown goes before other versions. */
+/** Every word of the query must appear, in the title or in one message. Chats with it in the title come first, and among each the newest; in a chat, a match on the path shown goes before other versions. */
 export function searchConversations(conversations: readonly Conversation[], query: string): SearchResult[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
@@ -26,12 +26,13 @@ export function searchConversations(conversations: readonly Conversation[], quer
     const lower = text.toLowerCase();
     return words.every((word) => lower.includes(word));
   };
-  return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt).flatMap((conversation): SearchResult[] => {
+  const titled = new Set(conversations.filter(({ title }) => matches(title)));
+  return [...conversations].sort((a, b) => Number(titled.has(b)) - Number(titled.has(a)) || b.updatedAt - a.updatedAt).flatMap((conversation): SearchResult[] => {
     for (const message of [...activePath(conversation), ...conversation.messages]) {
       const text = textOf(message);
       if (matches(text)) return [{ conversation, snippet: snippet(message, words[0]!), messageId: message.id }];
     }
-    return matches(conversation.title) ? [{ conversation }] : [];
+    return titled.has(conversation) ? [{ conversation }] : [];
   });
 }
 

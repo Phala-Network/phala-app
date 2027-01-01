@@ -264,6 +264,7 @@
   "overview.check.id-6": "Attested connection",
   "overview.waitService": "Requests appear here once the background service is running.",
   "overview.noRequests": "No requests in this session yet.",
+  "overview.besideChat": "This is for coding agents and other apps that use the Local API, and does not change how your chats are protected.",
   "overview.startFirst": "Start protection to begin a new session.",
   "overview.available": "Available",
   "overview.allAgents": "View all agents",

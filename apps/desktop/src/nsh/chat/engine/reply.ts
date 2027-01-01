@@ -114,8 +114,15 @@ export function weakest(responses: readonly ReplyResponse[], found: readonly Ver
 
 const replaceLast = (parts: readonly MessagePart[], part: MessagePart) => [...parts.slice(0, -1), part];
 
-/** By code points, so a cut never splits an emoji. */
-export const cutTitle = (text: string) => [...text].slice(0, 60).join("");
+const TITLE = 60;
+
+/** By code points, so a cut never splits an emoji, and after a whole word where there are spaces. */
+export function cutTitle(text: string): string {
+  const points = [...text];
+  if (points.length <= TITLE) return text;
+  const words = points.slice(0, TITLE).join("").replace(/\s+\S*$/, "");
+  return `${words.length > TITLE / 2 && words.length < TITLE ? words : points.slice(0, TITLE - 1).join("")}…`;
+}
 
 /** Models like to quote a title, end it with a period or mark it as a heading. */
 export function cleanTitle(text: string): string {

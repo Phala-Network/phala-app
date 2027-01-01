@@ -264,6 +264,7 @@
   "overview.check.id-6": "经证明的连接",
   "overview.waitService": "后台服务运行后，请求会显示在这里。",
   "overview.noRequests": "本次会话还没有请求。",
+  "overview.besideChat": "这里针对的是通过本地 API 使用模型的编程 Agent 和其他应用，不会改变聊天的保护方式。",
   "overview.startFirst": "开启保护以开始新的会话。",
   "overview.available": "可用",
   "overview.allAgents": "查看全部 Agent",

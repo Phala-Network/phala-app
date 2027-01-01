@@ -20,13 +20,15 @@ test("signs in with the browser flow, sends, switches what pays, the account and
   await app.waitFor("label:/^(Encrypted|Not verified|Not proven)\\. About this reply/", long);
   // Another way to pay, and back to the first without the browser.
   await app.press("label:/^Account: /");
-  await app.press("text:Paid by");
+  await app.press("text:Plan and usage");
+  await app.press("label:Change");
   await app.waitFor("label:Test · Balance", long);
   await app.press("role:button[Add another…]");
   // The list closes with it, and the menu's foot tells what pays.
   await app.waitFor("text:· Studio", long);
   await app.press("label:/^Account: /");
-  await app.press("text:Paid by");
+  await app.press("text:Plan and usage");
+  await app.press("label:Change");
   await app.waitFor("label:Studio · Balance", long);
   await app.press("label:Test · Balance");
   await app.press("label:Close");

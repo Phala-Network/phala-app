@@ -134,6 +134,7 @@ function factsOf(funding: Funding | undefined, balance: unknown, data: Record<st
       usedPercent: numberOf(data.used_percent),
       resetsAt: resets && !Number.isNaN(resets.getTime()) ? resets : undefined,
       overflows: data.overflow_to_credits === true || undefined,
+      inactive: data.subscription_inactive === true || undefined,
     },
   };
 }
@@ -376,7 +377,11 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
           try {
             const data = await answer(provider === "phala" ? config.phala.account : config.redpill.balance, { headers: bearer(key) });
             // Phala says only its own part there, and not the Balance that its website shows.
-            facts.set(id, factsOf(funding, provider === "phala" ? undefined : data.balance_usd, data));
+            facts.set(id, {
+              ...factsOf(funding, provider === "phala" ? undefined : data.balance_usd, data),
+              // Phala does not say it of a plan that does not pay with this key.
+              withoutPlan: provider === "redpill" && data.used_percent === null && data.subscription_inactive !== true || undefined,
+            });
           } catch {
             // Old numbers are worse than none.
             facts.delete(id);

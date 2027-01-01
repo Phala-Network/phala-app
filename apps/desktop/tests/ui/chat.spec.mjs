@@ -405,7 +405,7 @@ for (const [action, sheet, notice, back] of [["Move to the bin", "Bin", /is in t
     await page.getByRole("menuitem", { name: action }).click();
     await expect(page.getByRole("status", { name: notice })).toBeVisible();
     await page.keyboard.press("Control+,");
-    await page.getByRole("tab", { name: "Data", exact: true }).click();
+    await page.getByRole("tab", { name: "Chat", exact: true }).click();
     await page.getByRole("button", { name: `Open: ${sheet}` }).click();
     const shelf = page.getByRole("dialog", { name: sheet });
     await expect(shelf.getByRole("button", { name: back })).toBeVisible();
@@ -556,16 +556,19 @@ test("the menu of a table shows with the pointer at the table or the keyboard at
 });
 
 test("a list opened from the settings goes back to the same place in them", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 1280, height: 844 });
   await open(page);
+  await page.getByRole("button", { name: "Options for Flat sourdough" }).click();
+  await page.getByRole("menuitem", { name: "Archive" }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.keyboard.press("Control+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Chat", exact: true }).click();
-  const opener = settings.getByRole("button", { name: "Open: What is remembered" });
+  const opener = settings.getByRole("button", { name: "Open: Archived chats" });
   await opener.scrollIntoViewIfNeeded();
   const { y } = await opener.boundingBox();
   await opener.press("Enter");
-  await expect(page.getByRole("dialog", { name: "What is remembered" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Archived chats" })).toBeVisible();
   await expect(settings).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(opener).toBeFocused();
@@ -896,12 +899,11 @@ test("the parts of the settings are beside the open one, and on a phone a list t
   await page.keyboard.press("Control+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   const tabs = settings.getByRole("tab");
-  await expect(tabs).toHaveText(["General", "Account", "Chat", "Data"]);
+  await expect(tabs).toHaveText(["General", "Account", "Plan and usage", "Chat", "Memory", "Privacy and security"]);
   await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
   await tabs.first().focus();
   await page.keyboard.press("ArrowDown");
   await expect(settings.getByRole("button", { name: "Sign out" })).toBeVisible();
-  await expect(settings.getByText("Recovery code")).toBeVisible();
   await expect(settings.getByRole("radio", { name: "Dark" })).toHaveCount(0);
 
   // The open part stays when the window gets narrow. Back leads to the list, with the keyboard.
@@ -910,12 +912,40 @@ test("the parts of the settings are beside the open one, and on a phone a list t
   await expect(settings.getByRole("button", { name: "Sign out" })).toBeVisible();
   await settings.getByRole("button", { name: "Back to Settings" }).press("Enter");
   await expect(settings.getByRole("button", { name: "Account", exact: true })).toBeFocused();
-  await settings.getByRole("button", { name: "Data", exact: true }).press("Enter");
+  await settings.getByRole("button", { name: "Privacy and security", exact: true }).press("Enter");
   await expect(settings.getByRole("button", { name: "Back to Settings" })).toBeFocused();
+  await expect(settings.getByText("Recovery code", { exact: true })).toBeVisible();
   await expect(settings.getByText("Export all chats")).toBeAttached();
   // The part stands in the head in place of "Settings".
-  await expect(settings.getByRole("heading").first()).toHaveText("Data");
+  await expect(settings.getByRole("heading").first()).toHaveText("Privacy and security");
   await expect(settings.getByText("Settings", { exact: true })).toHaveCount(0);
+});
+
+test("the plan is only read, says nothing that is not known, and its website is one press away", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const openPlan = async () => {
+    await page.getByRole("button", { name: /^Account: / }).click();
+    await page.getByRole("menuitem", { name: /^Plan and usage/ }).click();
+    await expect(settings.getByRole("heading", { name: "Plan", exact: true })).toBeVisible();
+  };
+  await openPlan();
+  for (const text of ["Pro", "38% used", "$12.40"]) await expect(settings.getByText(text, { exact: true })).toBeVisible();
+  await expectAccessible(page, "the plan");
+  const choose = async (name) => {
+    await settings.getByRole("button", { name: "Change", exact: true }).click();
+    await page.getByRole("radio", { name }).click();
+    await page.keyboard.press("Escape");
+    await openPlan();
+  };
+  await choose(/^Example studio · Pro plan/);
+  await expect(settings.getByText("Used up", { exact: true })).toBeVisible();
+  await choose(/^Personal · Balance/);
+  await expect(settings.getByText("Your messages are paid from your Balance.")).toBeVisible();
+  // Neither a week nor a free plan where no plan pays.
+  await expect(settings.getByText(/This week|% used|Free/)).toHaveCount(0);
+  await expect(settings.getByRole("button", { name: "Open: Billing" })).toBeVisible();
 });
 
 test("a theme chosen in the settings colours the page at once", async ({ page }) => {
@@ -1283,7 +1313,7 @@ test("in a window without room for the bar, a check that failed is named before 
   await page.getByRole("button", { name: "Options for Flat sourdough" }).click();
   await page.getByRole("menuitem", { name: "Move to the bin" }).click();
   await page.keyboard.press("Control+,");
-  await page.getByRole("tab", { name: "Data", exact: true }).click();
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
   await page.getByRole("button", { name: "Open: Bin" }).click();
   await page.getByRole("dialog", { name: "Bin" }).getByText("Flat sourdough", { exact: true }).click();
   const [failed, binned] = [page.getByText(/^Verification failed/), page.getByText(/^This chat is in the bin/)];
@@ -1416,7 +1446,7 @@ test("the last chat on a phone can be reached while a notice shows", async ({ pa
 test("shared links offer to end them all only while there are some", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
-  const data = async () => { await page.keyboard.press("Control+,"); await page.getByRole("tab", { name: "Data", exact: true }).click(); };
+  const data = async () => { await page.keyboard.press("Control+,"); await page.getByRole("tab", { name: "Privacy and security", exact: true }).click(); };
   await data();
   await expect(page.getByText("No links are active.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Open: Shared links" })).toHaveCount(0);
@@ -1495,9 +1525,12 @@ test("chats that cannot be read are not said to be none", async ({ page }) => {
   await page.keyboard.press("Escape");
   await page.keyboard.press("Control+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Data", exact: true }).click();
+  await settings.getByRole("button", { name: "Chat", exact: true }).click();
   await expect(settings.getByText("Your saved chats could not be read.")).toHaveCount(2);
-  for (const none of ["No links are active.", "No chats are archived.", "The bin is empty."]) await expect(settings.getByText(none)).toHaveCount(0);
+  for (const none of ["No chats are archived.", "The bin is empty."]) await expect(settings.getByText(none)).toHaveCount(0);
+  await settings.getByRole("button", { name: "Back to Settings" }).click();
+  await settings.getByRole("button", { name: "Privacy and security", exact: true }).click();
+  await expect(settings.getByText("No links are active.")).toHaveCount(0);
   // Real ones may be hidden, so the way to them stays.
   await settings.getByRole("button", { name: "Open: Shared links" }).click();
   await expect(page.getByRole("dialog", { name: "Shared links" }).getByText("Your links could not be read.")).toBeVisible();
@@ -2012,11 +2045,11 @@ test("the settings keep the keyboard's place when their names go from a column t
   await expect(tabs).toHaveCount(0);
   await expect(close).toBeFocused();
   await size(825);
-  await expect(tabs).toHaveCount(4);
+  await expect(tabs).toHaveCount(6);
   await expect(close).toBeFocused();
   // A name that goes away hands it on to what stands for it.
   await tabs.first().focus();
-  for (const at of [1, 2]) {
+  for (const at of [1, 2, 3]) {
     await page.keyboard.press("ArrowDown");
     await expect(tabs.nth(at)).toBeFocused();
   }
@@ -2038,7 +2071,7 @@ test("what is written in the settings goes on in the same place while the window
   const settings = page.getByRole("dialog", { name: "Settings" });
   const tabs = settings.getByRole("tab");
   await settings.getByRole("tab", { name: "General" }).focus();
-  for (const at of [1, 2]) {
+  for (const at of [1, 2, 3]) {
     await page.keyboard.press("ArrowDown");
     await expect(tabs.nth(at)).toBeFocused();
   }
@@ -2051,7 +2084,7 @@ test("what is written in the settings goes on in the same place while the window
   for (let press = 0; press < 5; press++) await page.keyboard.press("ArrowLeft");
   /** Longer than a focus that comes late would take. */
   const settled = async (width, count) => { await size(width); await expect(tabs).toHaveCount(count); await page.waitForTimeout(200); };
-  await settled(825, 4);
+  await settled(825, 6);
   await page.keyboard.type("two ");
   await settled(590, 0);
   await page.keyboard.type("and ");
@@ -2062,8 +2095,8 @@ test("what is written in the settings goes on in the same place while the window
     await page.keyboard.press("Shift+Tab");
     await expect(back).toBeFocused({ timeout: 300 });
   }).toPass();
-  await settled(825, 4);
-  await expect(tabs.nth(2)).toBeFocused();
+  await settled(825, 6);
+  await expect(tabs.nth(3)).toBeFocused();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Control+,");
   await settings.getByRole("combobox", { name: "Language" }).or(settings.getByRole("button", { name: /^Language/ })).first().focus();
@@ -2262,9 +2295,9 @@ test("what is remembered is a list: entries are added, changed, deleted and brou
   const openSettings = async () => {
     await page.getByRole("button", { name: /^Account: / }).click();
     await page.getByRole("menuitem", { name: "Settings" }).click();
-    await page.getByRole("tab", { name: "Chat", exact: true }).click();
+    await page.getByRole("tab", { name: "Memory", exact: true }).click();
   };
-  const sheet = page.getByRole("dialog", { name: "What is remembered" });
+  const sheet = page.getByRole("dialog", { name: "Settings" });
   const entries = () => sheet.getByRole("button", { name: /^Edit: / }).evaluateAll((all) => all.map((button) => button.getAttribute("aria-label").slice(6)));
   await openSettings();
   await page.getByRole("switch", { name: "Remember things across chats" }).click();
@@ -2273,7 +2306,6 @@ test("what is remembered is a list: entries are added, changed, deleted and brou
   await page.getByRole("textbox", { name: "Message" }).fill("I live in Lisbon. Where can I swim?");
   await page.keyboard.press("Enter");
   await openSettings();
-  await page.getByRole("button", { name: "Open: What is remembered" }).click();
   const field = sheet.getByRole("textbox", { name: "Add to the list" });
   await field.fill("Has a  dog.");
   await field.press("Enter");
@@ -2299,11 +2331,14 @@ test("what is remembered is a list: entries are added, changed, deleted and brou
   await sheet.getByRole("button", { name: "Undo" }).click();
   await expect.poll(entries).toEqual(["Lives in Lisbon.", "Has two dogs."]);
 
-  // Written, but not added yet.
-  await field.fill("Likes tea.");
-  await sheet.getByRole("button", { name: "Done" }).click();
-  await expect(sheet).toHaveCount(0);
-  await page.getByRole("button", { name: "Open: What is remembered" }).click();
+  // Below a reply the list opens alone. Done keeps what is written but not added yet.
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /^Remembered: / }).click();
+  const list = page.getByRole("dialog", { name: "What is remembered" });
+  await list.getByRole("textbox", { name: "Add to the list" }).fill("Likes tea.");
+  await list.getByRole("button", { name: "Done" }).click();
+  await expect(list).toHaveCount(0);
+  await openSettings();
   await expect.poll(entries).toEqual(["Likes tea.", "Lives in Lisbon.", "Has two dogs."]);
 });
 
@@ -2393,7 +2428,7 @@ test.describe("west of UTC", () => {
     await page.clock.setFixedTime("2027-02-10T03:00:00Z");
     await open(page);
     await page.keyboard.press("Control+,");
-    await page.getByRole("tab", { name: "Account", exact: true }).click({ force: true });
+    await page.getByRole("tab", { name: "Privacy and security", exact: true }).click({ force: true });
     await expect(page.getByText("Saved · made on Dec 31, 2026", { exact: true })).toBeVisible();
   });
 });
@@ -2555,7 +2590,7 @@ test("a question for the computer shows each step, what is used and how to stop 
   await expect(page.getByTestId("transcript").getByText("You stopped this reply.", { exact: true })).toBeVisible();
 
   await page.keyboard.press("Control+,");
-  await page.getByRole("tab", { name: "Data", exact: true }).click();
+  await page.getByRole("tab", { name: "Privacy and security", exact: true }).click();
   const allow = page.getByRole("switch", { name: "Let Chat use the computer" });
   await expect(allow).toBeChecked();
   await allow.click();

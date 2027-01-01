@@ -21,8 +21,8 @@ export interface Surround {
   page: () => AppPage | undefined;
   /** A chat was chosen. */
   onChat: () => void;
-  onSettings: () => void;
-  onUsage: () => void;
+  /** With one of Chat's parts of them, or as they were left. */
+  onSettings: (pane?: ChatPane) => void;
   /** One of the places needs the user. It shows where the sidebar is away, too. */
   attention: () => boolean;
   /** Chat shows its sign-in page. Returns how to say that it is gone. */

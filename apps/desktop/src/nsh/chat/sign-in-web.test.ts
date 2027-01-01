@@ -118,6 +118,19 @@ test("what the provider does not say is left out", async () => {
   const account = await service.payers!.refresh();
   expect(account?.payers[0]).toMatchObject({ balance: { amount: 3, currency: "USD" } });
   expect(account?.payers[0]?.plan).toBeUndefined();
+  expect(account?.payers[0]?.withoutPlan).toBeUndefined();
+});
+
+test("that there is no plan is known only where RedPill says so", async () => {
+  const said = async (by: "phala" | "redpill", data: object) => {
+    saved = JSON.stringify({ kept: { person: { ...person, provider: by }, held: [held("1")], paying: "1" }, dropped: [] });
+    provider = async () => Response.json(data);
+    const service = start();
+    await service.restore();
+    return (await service.payers!.refresh())?.payers[0]?.withoutPlan;
+  };
+  expect([await said("redpill", { used_percent: null }), await said("redpill", { used_percent: 4 }), await said("redpill", { used_percent: null, subscription_inactive: true }), await said("phala", { used_percent: null })])
+    .toEqual([true, undefined, undefined, undefined]);
 });
 
 test("the Balance of a Phala account has no amount, as Phala says only a part of it", async () => {

@@ -30,12 +30,14 @@ const pause = () => new Promise<void>((resolve) => setTimeout(resolve, POLL_MS))
 
 function factsOf(provider: AccountProvider, balance: AccountBalance | null, funding: Funding | undefined): PayerFacts {
   if (!balance) return {};
-  const { balanceUsd, planName, usedPercent, resetsAt, overflowToCredits } = balance;
+  const { balanceUsd, planName, usedPercent, resetsAt, overflowToCredits, subscriptionInactive } = balance;
   return {
     // Phala says only its own part there, and not the Balance that its website shows.
     balance: provider === "phala" || balanceUsd === null ? undefined : { amount: Number(balanceUsd), currency: "USD" },
+    // Phala does not say it of a plan that does not pay with this key.
+    withoutPlan: provider === "redpill" && usedPercent === null && !subscriptionInactive || undefined,
     plan: funding !== "subscription" ? undefined : {
-      name: planName ?? undefined, usedPercent: usedPercent ?? undefined, resetsAt: resetsAt ? new Date(resetsAt) : undefined, overflows: overflowToCredits || undefined,
+      name: planName ?? undefined, usedPercent: usedPercent ?? undefined, resetsAt: resetsAt ? new Date(resetsAt) : undefined, overflows: overflowToCredits || undefined, inactive: subscriptionInactive || undefined,
     },
   };
 }

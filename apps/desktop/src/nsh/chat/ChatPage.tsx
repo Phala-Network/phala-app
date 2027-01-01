@@ -86,7 +86,7 @@ export function ChatPage(props: {
   const searching = signal(false);
   const settings = signal(false);
   /** One of the parts of the settings, in their place or from elsewhere. */
-  const part = signal<SettingsPart | undefined>(undefined);
+  const part = signal<SettingsPart | "memory" | undefined>(undefined);
   const shortcuts = signal(false);
   const dropping = signal(false);
   const selected = () => store.selected();
@@ -216,6 +216,11 @@ export function ChatPage(props: {
   /** Where the settings were left for a list, to come back there. */
   const place: SettingsPlace = { offset: 0 };
   const forgetPlace = () => { place.pane = undefined; place.offset = 0; place.list = undefined; };
+  const showSettings = (pane?: ChatPane) => {
+    if (around) return around.onSettings(pane);
+    if (pane) place.pane = pane;
+    settings.set(true);
+  };
   const closeSettings = () => { forgetPlace(); settings.set(false); };
   const openPart = (chosen: SettingsPart) => {
     settings.set(false);
@@ -282,7 +287,7 @@ export function ChatPage(props: {
       <If when={top}><Notifications inSheet over /></If>
     </View>
     {around?.foot()}
-    <AccountMenu store={props.accounts} account={props.account} onSettings={instead(around?.onSettings ?? (() => settings.set(true)))} onSignOut={instead(signOut)}
+    <AccountMenu store={props.accounts} account={props.account} onSettings={instead(() => showSettings())} onPlan={instead(() => showSettings("plan"))} onSignOut={instead(signOut)}
       onShortcuts={hasKeyboard() ? instead(() => shortcuts.set(true)) : undefined} />
   </>;
 
@@ -405,7 +410,7 @@ export function ChatPage(props: {
   return (
     <View class="flex-1">
       <WithPreview item={preview()} messages={store.messages()} readers={{ drawPdf: store.drawPdf, readPdf: store.readPdf }} saveFile={store.saveFile} onItem={opened.set} onClose={() => { opened.set(undefined); backToMessage(); }}>
-        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} trouble={store.history().unsaved ? t("list.unsaved") : undefined} onCreate={create} onSkip={focusMessage} list={list} settings={() => settingsPage()} onSettingsClose={() => settings.set(false)} chat={chat} heading={heading} trailing={trailing} />
+        <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} trouble={store.history().unsaved ? t("list.unsaved") : undefined} onCreate={create} onSkip={focusMessage} list={list} settings={() => settingsPage(place.pane)} onSettingsClose={closeSettings} chat={chat} heading={heading} trailing={trailing} />
       </WithPreview>
       <If when={signingIn()}>
         <SignInSheet account={props.accounts} title={t("account.again")} description={t("account.againAbout")} onClose={() => { signingIn.set(false); void store.connect(); }} />

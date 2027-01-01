@@ -169,7 +169,7 @@ What the service does, stores and sees, and which claims hold, is in its
   list and the app says so. Deleting messages never deletes a chat: one with nothing left
   goes into the bin.
 - **A mistake can be repaired.** What is deleted, erased or replaced stays at the service for 7
-  days (SPEC, section 4), and Settings > Data > "Recently deleted" brings it back (`RemovedSheet.tsx`).
+  days (SPEC, section 4), and Settings > Privacy and security > "Recently deleted" brings it back (`RemovedSheet.tsx`).
   Texts say "deleted", how long it can be brought back, and how long backups have it, and
   never that something is gone at once.
 - **Few ways to delete.** `engine/trial.ts` has those that are not offered yet: by date, all chats,

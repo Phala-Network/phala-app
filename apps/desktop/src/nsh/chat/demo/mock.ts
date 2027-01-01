@@ -32,9 +32,9 @@ export function mockAccounts(onBilling: () => void, signedIn = true): AccountSer
     redpill: {
       id: "redpill-demo", provider: "redpill", name: "Alex Chen", email: "alex@example.com", paying: "personal/subscription",
       payers: [
-        { id: "personal/subscription", workspace: "Personal", funding: "subscription", plan: { name: "Pro", usedPercent: 38, resetsAt: new Date(Date.now() + 3 * DAY) } },
+        { id: "personal/subscription", workspace: "Personal", funding: "subscription", balance: { amount: 12.4, currency: "USD" }, plan: { name: "Pro", usedPercent: 38, resetsAt: new Date(Date.now() + 3 * DAY) } },
         { id: "personal/credits", workspace: "Personal", funding: "credits", balance: { amount: 12.4, currency: "USD" } },
-        { id: "studio/subscription", workspace: "Example studio", funding: "subscription", plan: { name: "Pro", usedPercent: 100, resetsAt: new Date(Date.now() + 3 * DAY) } },
+        { id: "studio/subscription", workspace: "Example studio", funding: "subscription", balance: { amount: 86, currency: "USD" }, plan: { name: "Pro", usedPercent: 100, resetsAt: new Date(Date.now() + 3 * DAY) } },
         { id: "studio/credits", workspace: "Example studio", funding: "credits", balance: { amount: 86, currency: "USD" } },
       ],
     },

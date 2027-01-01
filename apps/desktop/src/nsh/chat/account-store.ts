@@ -33,7 +33,9 @@ export interface PayerPlace {
 
 /** What the provider says of it now. What it does not say is absent. */
 export interface PayerFacts {
-  plan?: { name?: string; usedPercent?: number; resetsAt?: Date; /** Goes on with the balance by itself, as the user chose at the provider. */ overflows?: boolean };
+  plan?: { name?: string; usedPercent?: number; resetsAt?: Date; /** Goes on with the balance by itself, as the user chose at the provider. */ overflows?: boolean; /** It covers no more requests. */ inactive?: boolean };
+  /** The provider says that the workspace has none. */
+  withoutPlan?: boolean;
   balance?: { amount: number; currency: string };
 }
 

@@ -148,7 +148,7 @@ export function ComputerSwitch(props: { store: ChatStore }) {
 }
 
 /** Its files, in the settings. */
-export function ComputerSetting(props: { store: ChatStore }) {
+export function ComputerSetting(props: { store: ChatStore; last?: boolean }) {
   const { store } = props;
   const deleting = signal(false);
   const about = () => {
@@ -174,7 +174,7 @@ export function ComputerSetting(props: { store: ChatStore }) {
     deleting.set(false);
   };
   return (
-    <SettingRow title={t("computer.files.title")} description={about()}>
+    <SettingRow title={t("computer.files.title")} description={about()} last={props.last}>
       <Button variant="danger" label={t("common.delete")} accessibilityLabel={t("computer.delete")} disabled={!store.computer() || deleting()} onPress={() => void remove()} />
     </SettingRow>
   );

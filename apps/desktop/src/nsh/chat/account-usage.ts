@@ -33,13 +33,6 @@ export function payerState(payer: Payer): string {
   ].join(" · ");
 }
 
-/** What pays and what is left of it. What is not known is left out. */
-export function aboutPayer(payer: Payer): string {
-  const amount = money(payer);
-  if (payer.funding !== "subscription") return payer.funding && amount ? t("payer.balanceOf", { amount }) : fundingLabel(payer);
-  return [planOrBalance(payer), payerState(payer)].filter(Boolean).join(" · ");
-}
-
 /** The plan pays, and nothing is left of it. */
 export const isUsedUp = ({ funding, plan }: Payer) => funding === "subscription" && (plan?.usedPercent ?? 0) >= 100 && !plan?.overflows;
 

@@ -85,13 +85,12 @@ test("the question before signing out shows in the window that asked, once, and 
 
 /** The sheets of Chat's settings: the part, the button, and the sheet's own title. */
 const SHEETS = [
-  ["Account", "role:button[Change]", "Paid by"],
-  ["Account", "role:button[Replace]", "Save your recovery code"],
-  ["Chat", "label:Open: What is remembered", "What is remembered"],
-  ["Data", "label:Import chats", "Import chats"],
-  ["Data", "label:Open: Shared links", "Shared links"],
-  ["Data", "label:Open: Archived chats", "Archived chats"],
-  ["Data", "label:Open: Bin", "Bin"],
+  ["Plan and usage", "role:button[Change]", "Paid by"],
+  ["Privacy and security", "role:button[Replace]", "Save your recovery code"],
+  ["Chat", "label:Import chats", "Import chats"],
+  ["Chat", "label:Open: Archived chats", "Archived chats"],
+  ["Chat", "label:Open: Bin", "Bin"],
+  ["Privacy and security", "label:Open: Shared links", "Shared links"],
   ["Account", "role:button[Sign out]", "Sign out?"],
 ] as const;
 
@@ -131,6 +130,7 @@ test("the settings stay with the open chats when these are opened anew", async (
   const signedIn = async (app: App) => { await app.press("role:button[Continue with Phala]"); await app.waitFor("text:· Alex's workspace", { timeout: 10_000 }); };
   const WAYS: Record<string, (app: App, choose: (item: string) => Promise<unknown>) => Promise<unknown>> = {
     "a new recovery code": async (app) => {
+      await app.press("role:tab[Privacy and security]");
       await app.press("role:button[Replace]");
       if (!app.dialogs().length) await app.press("role:button[Make a new code]");
       await app.press("role:button[I wrote it down]");
@@ -164,8 +164,10 @@ test("the settings stay with the open chats when these are opened anew", async (
     await app.waitUntil(() => app.count("role:dialog") === 0);
     if (!app.shows("role:tab[Account]")) await app.keyboard.press("mod+,");
     await app.waitFor("role:tab[Account]");
+    await app.press("role:tab[Account]");
     const account = way === "a new recovery code" ? "RedPill" : "Phala";
     expect([platform, way, app.shows("text:Open your chats to change their settings."), app.shows(`text:${account} · alex@example.com`)]).toEqual([platform, way, false, true]);
+    await app.press("role:tab[Plan and usage]");
     await app.press("role:button[Change]");
     await app.waitFor("role:dialog[Paid by]");
   }
@@ -174,7 +176,7 @@ test("the settings stay with the open chats when these are opened anew", async (
 test("a notice that is closed gives the focus to the message field, also after the chats were opened anew", async () => {
   const app = await start("windows");
   await app.keyboard.press("mod+,");
-  await app.press("role:tab[Account]");
+  await app.press("role:tab[Privacy and security]");
   await app.press("role:button[Replace]");
   await app.press("role:button[Make a new code]");
   await app.press("role:button[I wrote it down]");
@@ -188,7 +190,7 @@ test("a notice that is closed gives the focus to the message field, also after t
 }, 90_000);
 
 test("links that could not be turned off are told of also after the question or the list was closed, with a way to try again", async () => {
-  for (const platform of ["macos", "windows"] as const) for (const [part, button, confirm] of [["Account", "role:button[Sign out]"], ["Data", "label:Open: Shared links", "Turn off all links"]] as const) {
+  for (const platform of ["macos", "windows"] as const) for (const [part, button, confirm] of [["Account", "role:button[Sign out]"], ["Privacy and security", "label:Open: Shared links", "Turn off all links"]] as const) {
     const app = await start(platform);
     const system = platform === "macos";
     app.onDialog(({ buttons }) => buttons.at(-1)!);
@@ -322,8 +324,8 @@ test("a notice shows once, in the window in use, and stays when that one closes"
   await app.press("label:/^Account: /");
   await app.chooseMenuItem("Settings");
   await inSettings(app);
-  await app.press("text:Account");
-  await app.press("role:button[Billing]");
+  await app.press("text:Plan and usage");
+  await app.press("label:Open: Billing");
   await app.waitFor("role:button[Dismiss]");
   expect(app.count("role:button[Dismiss]")).toBe(1);
   await app.window("settings").pressClose();

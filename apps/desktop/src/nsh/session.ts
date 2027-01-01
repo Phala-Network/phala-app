@@ -20,7 +20,7 @@ export const pages: readonly Page[] = appPages;
 /** The page to open with beside Chat, empty until one was chosen. Who uses only the proxy is not sent to a new chat each time. */
 export const lastPage = deviceChoice("page", ["", "chat", "overview", "agents", "usage", "models", "settings"]);
 /** The part of the settings to open them with, where they have parts. */
-const settingsPanes = ["general", "account", "chat", "data", "connections", "advanced"] as const;
+const settingsPanes = ["general", "account", "plan", "chat", "memory", "privacy", "connections", "advanced"] as const;
 export type SettingsPane = typeof settingsPanes[number];
 export const settingsPane = deviceChoice("settings-pane", settingsPanes);
 /** In a narrow window, whether the list of the parts is there in place of the open one. */

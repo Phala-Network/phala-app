@@ -44,8 +44,10 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
   let cancelling: Promise<void> | undefined;
   /** By the id of the payer. Read from the provider, and never stored. */
   const facts = new Map<string, PayerFacts>();
-  const shown = (): Account | undefined => kept && {
-    ...kept.account, payers: kept.account.payers.map((payer) => ({ ...payer, ...facts.get(payer.id) })),
+  const shown = (): Account | undefined => {
+    if (!kept) return undefined;
+    const { account, billing } = kept;
+    return { ...account, payers: account.payers.map((payer) => ({ ...payer, ...facts.get(payer.id), ...!billing[payer.id] && { withoutBilling: true } })) };
   };
   const signedIn = (): Account => {
     const account = shown();
@@ -111,14 +113,19 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
         workspaceId = Number(chosen.place);
       } else {
         const funding = auth.funding ?? undefined;
-        payer = { id: payerId(auth.scope?.workspaceSlug ?? auth.scope?.workspace ?? "", funding), workspace: auth.scope?.workspace ?? "", funding };
+        // Phala tells no ID of a workspace, and one without a slug only has a name, which others can have too. So its
+        // key goes by the sign-in that made it. No slug has a colon.
+        payer = { id: payerId(auth.scope?.workspaceSlug ?? `sign-in:${id}`, funding), workspace: auth.scope?.workspace ?? "", funding };
       }
       const used = await api.finish({ id, account: person.id, name: auth.accountName ?? undefined, payer: payer.id, profile, workspaceId, funding: provider === "redpill" ? payer.funding : undefined });
       if (!used) return undefined;
       const slug = provider === "phala" ? auth.scope?.workspaceSlug : auth.scope?.organizationSlug;
       const others = same?.account.payers.filter((other) => other.id !== payer.id) ?? [];
       if (!same) facts.clear();
-      await save({ account: { ...person, payers: [...others, payer], paying: payer.id }, billing: { ...same?.billing, ...slug && { [payer.id]: slug } } });
+      const billing = { ...same?.billing };
+      if (slug) billing[payer.id] = slug;
+      else delete billing[payer.id];
+      await save({ account: { ...person, payers: [...others, payer], paying: payer.id }, billing });
     } catch (error) {
       await cancel();
       if (answerLost || api.answerLost(error)) throw new AnswerLost("Phala made a key that never came here.");
@@ -183,7 +190,8 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       if (failed) throw failed.reason;
     },
     async openBilling() {
-      if (kept) await api.openTopUp(kept.account.provider, kept.billing[kept.account.paying]);
+      const place = kept?.billing[kept.account.paying];
+      if (kept && place) await api.openTopUp(kept.account.provider, place);
     },
     openKeys: (provider) => api.openApiKeyPage(provider),
   };

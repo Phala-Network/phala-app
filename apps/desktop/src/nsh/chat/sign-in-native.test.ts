@@ -73,6 +73,29 @@ test("ways to pay are added, switched and removed, and a new start has them as t
   expect(ways(await start().restore())).toEqual(["1/credits"]);
 });
 
+test("workspaces of Phala without a slug keep their own keys, and have no billing page", async () => {
+  const workspaces = [{ workspace: "Research", workspaceSlug: "research" }, { workspace: "research" }, { workspace: "research" }];
+  let begun = 0;
+  const opened: unknown[] = [];
+  const { state, start } = device({
+    beginAccountLogin: async () => ({ id: `login-${++begun}`, url: "", userCode: null }),
+    pollAccountLogin: async () => ({ auth: { kind: "oauth", accountId: "1", scope: { organization: null, workspaceId: null, ...workspaces[begun - 1]! }, funding: "credits" }, workspaces: [] }),
+    finish: async ({ payer }) => { state.held = [payer, ...state.held.filter((id) => id !== payer)]; return true; },
+    openTopUp: async (_, place) => void opened.push(place),
+  });
+  const service = start();
+  let account: Account | undefined;
+  for (const _ of workspaces) account = await service.signIn("phala", signal, async () => undefined, {});
+  expect(new Set(state.held).size).toBe(3);
+  expect(ways(account)?.length).toBe(3);
+  const billed = (of?: Account) => of?.payers.map(({ withoutBilling }) => !withoutBilling);
+  expect([billed(account), billed(await start().restore())]).toEqual([[true, false, false], [true, false, false]]);
+  await service.openBilling();
+  await service.payers!.use("research/credits");
+  await service.openBilling();
+  expect(opened).toEqual(["research"]);
+});
+
 test("another person who signs in while adding gets nothing of the one before", async () => {
   const { state, start } = device();
   const service = start();

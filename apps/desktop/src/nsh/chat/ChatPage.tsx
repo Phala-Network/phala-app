@@ -343,7 +343,7 @@ export function ChatPage(props: {
                 focusMessage();
               },
               remove: (message) => void deleteMessage(store, message).then((deleted) => { if (deleted) { endEditing(); backToMessage(); } }),
-              openBilling: () => void props.accounts.openBilling(),
+              openBilling: payerOf(props.account).withoutBilling ? undefined : () => void props.accounts.openBilling(),
               signIn: () => signingIn.set(true),
             }} />
             </If>

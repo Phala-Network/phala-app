@@ -21,7 +21,7 @@ export type Funding = "subscription" | "credits";
 
 /** What an approval lets the chat pay with: one workspace, and its plan or its balance. */
 export interface PayerPlace {
-  /** The same after another sign-in for the same. */
+  /** The same after another sign-in for the same, but for a workspace that the provider tells only the name of. */
   id: string;
   /** The workspace's name. */
   workspace: string;
@@ -35,7 +35,10 @@ export interface PayerFacts {
   balance?: { amount: number; currency: string };
 }
 
-export interface Payer extends PayerPlace, PayerFacts {}
+export interface Payer extends PayerPlace, PayerFacts {
+  /** The provider has no billing page for it. */
+  withoutBilling?: boolean;
+}
 
 export interface Account {
   /** Unique over both providers. Chats are kept per account. */

@@ -54,7 +54,8 @@ export interface MessageActions {
   preview: (item: PreviewItem) => void;
   /** Saves a file that the model gave. */
   saveGiven: (file: GivenFile) => Promise<void>;
-  openBilling: () => void;
+  /** Absent where the provider has no page for it. */
+  openBilling?: () => void;
   signIn: () => void;
 }
 
@@ -385,7 +386,7 @@ export function Reply(props: {
               <If when={error().kind === "verification" ? undefined : props.actions}>
                 {(actions) => (
                   <View class="flex-row gap-2">
-                    <If when={error().kind === "quota"}><Button size="xs" label={t("common.billing")} icon={icons.creditCard} onPress={actions().openBilling} /></If>
+                    <If when={error().kind === "quota" ? actions().openBilling : undefined}>{(open) => <Button size="xs" label={t("common.billing")} icon={icons.creditCard} onPress={() => open()()} />}</If>
                     <If when={error().kind === "unauthorized"}><Button size="xs" label={t("account.again")} onPress={actions().signIn} /></If>
                     <If when={props.asked}><Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} disabled={actions().busy() || !actions().ready()} onPress={() => actions().retry(props.message)} /></If>
                     {more(actions())}

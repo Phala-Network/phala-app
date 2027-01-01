@@ -1,8 +1,8 @@
 import { announce, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { type ActionSection, ActionMenu, Button, Icon, icons, LIT_QUIET } from "../ui";
-import type { Queued } from "./engine/drafts";
 import { countText, t } from "./i18n";
 import type { ChatStore } from "./store";
+import type { Waiting } from "./unsent";
 
 /** The proof is often there sooner, in milliseconds. Then the queue would only flash. */
 const SOON = 500;
@@ -30,7 +30,7 @@ export function Queue(props: { store: ChatStore }) {
           <Each of={unsent.pending()} key={({ id }) => id}>
             {(message) => <View class="flex-row items-center gap-2 rounded-(--radius-composer) bg-muted py-2 pl-4 pr-2">
               <Text role="status" class="text-xs text-warning">{t(message().missing ? "queue.missing" : "queue.checking")}</Text>
-              <If when={!Object.values(unsent.returned()).includes(message())}>
+              <If when={!message().offered}>
                 <If when={message().attachments.length}><Icon source={icons.paperclip} size={14} muted /></If>
                 <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{message().text || message().attachments.map(({ name }) => name).join(", ")}</Text>
               </If>
@@ -56,7 +56,7 @@ export function Queue(props: { store: ChatStore }) {
   );
 }
 
-function Row(props: { store: ChatStore; item: Queued; index: number; count: number }) {
+function Row(props: { store: ChatStore; item: Waiting; index: number; count: number }) {
   const { unsent } = props.store;
   const text = () => props.item.text.trim() || props.item.attachments.map(({ name }) => name).join(", ");
   const move = (step: number) => {

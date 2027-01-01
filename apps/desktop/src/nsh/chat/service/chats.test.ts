@@ -1,7 +1,7 @@
 // The device's copy of the chats: what is asked of the service, and when.
 import { mount, signal } from "nsh";
 import { expect, test } from "nsh/test";
-import { type ChatStorage, type ManyValues, memoryStorage, memoryValues, roomy, type SharedValues, staged, unshared } from "../engine/storage";
+import { type ChatStorage, inTurns, type ManyValues, memoryStorage, memoryValues, roomy, type SharedValues, staged, unshared } from "../engine/storage";
 import { createChatEngine } from "../engine/engine";
 import { fakeService, idleService } from "../engine/fake-service";
 import { deleteDate } from "../engine/auto-delete";
@@ -1943,10 +1943,13 @@ test("a question that arrives from another window reports its receipt", async ()
 
 const both = ["Earlier", "Same words", "Reply", "Same words", "Reply"];
 for (const [name, way, whole] of [
-  ["one draft sent through the queue in two tabs is two questions, each with its reply", "draft", both],
-  ["one draft sent in two tabs while the connection is proven is two questions, each with its reply", "proof", both],
+  ["the same words written in two tabs and sent through the queue are two questions, each with its reply", "draft", both],
+  ["the same words sent in two tabs while the connection is proven are two questions, each with its reply", "proof", both],
   ["one queued message that two tabs show is one question, whichever sends it", "queued", both.slice(0, 3)],
+  ["one queued message that two tabs send in the same moment is one question", "at once", both.slice(0, 3)],
+  ["one queued message that two tabs send in the same moment is one question, also when one device write is slow", "slow", both.slice(0, 3)],
 ] as const) test(name, async () => {
+  const isQueued = way !== "draft" && way !== "proof";
   const made = await devices([]);
   /** Where each of the questions was stored. */
   const parents = new Map<string, Set<unknown>>();
@@ -1959,8 +1962,8 @@ for (const [name, way, whole] of [
   const elsewhere = made.tab();
   for (const record of recordsOf(saying(10, "Earlier"))) await elsewhere.write(record);
   const copy = sharedCopy(memoryValues(), async () => {});
-  const device = memoryStorage();
-  const open = async () => {
+  const device = { ...memoryStorage(), alone: inTurns() };
+  const open = async (slow = 0) => {
     const lifetime = new AbortController();
     const storage = made.tab(copy);
     const { transport } = fakeService({ chats: storage, answer: () => ({ text: "Reply" }) });
@@ -1975,7 +1978,7 @@ for (const [name, way, whole] of [
     await pause();
     const leave = mount(() => {
       page = createUnsent({
-        engine, state, storage, device: Promise.resolve(device), loaded: Promise.resolve(), signal: lifetime.signal,
+        engine, state, storage, device: Promise.resolve({ ...device, write: async (record) => { await new Promise((resolve) => setTimeout(resolve, slow)); await device.write(record); } }), loaded: Promise.resolve(), signal: lifetime.signal,
         open: () => true, modelFor: () => "m", takes: () => true, onLeft: () => {}, onHeld: () => {},
       });
       return null;
@@ -1989,12 +1992,20 @@ for (const [name, way, whole] of [
   };
   const before = await open();
   before.unsent.writeDraft((draft) => ({ ...draft, text: "Same words" }));
-  if (way === "queued") before.unsent.enqueueDraft("m");
+  if (isQueued) before.unsent.enqueueDraft("m");
+  else before.unsent.writeDraft((draft) => ({ ...draft, text: "" }));
   await before.unsent.flush();
   before.close();
-  const tabs = [await open(), await open()];
+  const tabs = [await open(), await open(way === "slow" ? 120 : 0)];
+  if (way === "at once" || way === "slow") {
+    tabs.forEach(({ unsent }) => unsent.sendQueued());
+    for (let tries = 0; tries < 80 && tabs.some(({ unsent }) => unsent.queue().length || unsent.pending().length); tries++) await pause();
+    await pause();
+    await pause();
+  } else
   for (const [at, { unsent, texts }] of tabs.entries()) {
-    expect([unsent.draft().text, ...unsent.queue().map(({ text }) => text)].filter(Boolean)).toEqual(["Same words"]);
+    if (!isQueued) unsent.writeDraft((draft) => ({ ...draft, text: "Same words" }));
+    else if (!at) expect(tabs.map((tab) => tab.unsent.queue().map(({ text }) => text))).toEqual([["Same words"], ["Same words"]]);
     if (way === "draft") unsent.enqueueDraft("m");
     if (way === "proof") unsent.sendWhenProven();
     else unsent.sendQueued();
@@ -2006,6 +2017,6 @@ for (const [name, way, whole] of [
   await pause();
   const later = await open();
   expect([later.texts(), later.unsent.queue(), later.unsent.pending()]).toEqual([whole, [], []]);
-  expect([...parents.values()].map(({ size }) => size)).toEqual(way === "queued" ? [1] : [1, 1]);
+  expect([...parents.values()].map(({ size }) => size)).toEqual(isQueued ? [1] : [1, 1]);
   later.close();
 });

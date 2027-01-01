@@ -1,51 +1,36 @@
-// Messages not sent yet. They stay on this device, and one that was sent stays
-// until its chat has stored it, so closing the app at any moment loses nothing.
+// Messages not sent yet. Each is one record of this device, from the first letter until
+// its chat has stored it: a draft, one that waits, or one on its way. No step writes
+// more than one record, so closing the app at any moment loses nothing.
 import type { Draft as OwnDraft } from "./engine";
-import { type ChatRecord, type ChatStorage, RevisionConflict } from "./storage";
+import { type ChatRecord, type ChatStorage, inTurns, RevisionConflict } from "./storage";
 import { decode, encode } from "./stored";
 import type { Attachment } from "./types";
 
 type Draft = Required<Omit<OwnDraft, "research" | "suggested">> & Pick<OwnDraft, "research">;
 
-/** A message on its way: in its chat here or about to be, and not known to be stored. */
-export interface Sending extends Draft {
-  chat: string;
+export interface Unsent extends Draft {
+  /** The id that the message has in its chat too. */
+  state: "draft" | "waiting" | "sending";
+  /** Where it was written: a chat, or the page of a new one. */
+  place: string;
+  /** The chat it goes to, as far as that is known. */
+  chat?: string;
+  order: number;
+  /** The window whose field a draft is in. Only that one writes it. */
+  window?: string;
+  /** Empty when the models were not known yet. */
+  model?: string;
+  /** Another window wrote it. Only the user can send it. */
+  held?: true;
   /** The message that this is another wording of. */
   edits?: string;
+  /** What this one took in. They count no more, and go before this one goes. */
+  replaces?: readonly Taken[];
 }
+/** Enough of a message to ask whether it had arrived, and to take its words out again if so. */
+export interface Taken { id: string; chat?: string; text: string; files: readonly string[] }
 
-/** A message that waits for the reply before it, or for the proof of the connection. */
-export interface Queued extends Draft {
-  /** Empty when the models were not known yet. */
-  model: string;
-  /** A draft written in another window. Only the user can send it. */
-  held?: true;
-  /** The draft it was. Another window may have put a copy of that aside, under this id. */
-  draftId?: string;
-}
-
-/** What one place holds: a chat, or the page of a new one. */
-export interface Kept {
-  /** A draft put aside by another window has this id in the queue. */
-  draftId?: string;
-  text: string;
-  attachments: readonly Attachment[];
-  research?: true;
-  sending: readonly Sending[];
-  queue: readonly Queued[];
-}
-
-interface DraftsOptions {
-  /** Of this device only, and encrypted. Each place is a chat of its own in it. */
-  storage: ChatStorage;
-  /** The pause between two writes of one place, in milliseconds. */
-  pause?: number;
-  onFailure?: () => void;
-  onRecovered?: (place: string, previous: string, id: string) => void;
-}
-
-const isEmpty = ({ text, attachments, sending, queue }: Kept) => !text.trim() && !attachments.length && !sending.length && !queue.length;
-const attachmentsIn = ({ attachments, sending, queue }: Kept) => [attachments, ...[...sending, ...queue].map((message) => message.attachments)].flat();
+export const takenOf = ({ id, chat, text, attachments }: Unsent): Taken => ({ id, chat, text, files: attachments.map((part) => part.id) });
 
 const GAP = "\n\n";
 /** One after the other, as when a message that was not sent comes back into a field already written in. */
@@ -54,286 +39,191 @@ export const joinDrafts = (first: OwnDraft, second: OwnDraft) => ({
   attachments: [...first.attachments ?? [], ...second.attachments ?? []],
   ...(first.research || second.research) && { research: true as const },
 });
+/** Takes out again what `joinDrafts` put first, unless the user changed it since. */
+export const withoutTaken = <T extends Pick<Draft, "text" | "attachments">>(from: T, { text, files }: Taken): T => ({
+  ...from,
+  text: from.text === text ? "" : text.trim() && from.text.startsWith(text + GAP) ? from.text.slice(text.length + GAP.length) : from.text,
+  attachments: from.attachments.filter(({ id }) => !files.includes(id)),
+});
 
-const empty: Kept = { text: "", attachments: [], sending: [], queue: [] };
-// Beside a place that cannot be read: damaged, from a newer app, or for a moment.
-const RECOVERY = "recovery-";
-/** What ties a place and the one beside it together, so that both can be joined once the place can be read. */
-interface Ties {
-  /** Beside: what the window had read of the place, to tell later what was changed. An earlier version did not note it. */
-  base?: Kept;
-  /** Beside: what other windows had read of the place and sent or removed since, by id. */
-  gone?: readonly string[];
-  /** Beside: a new one with each write. */
-  version?: string;
-  /** In the place: the version it has taken in. It counts no more, also if the app closed before it was removed. */
-  joined?: string;
-}
-interface Opened {
-  place: string;
-  head?: ChatRecord;
-  current: Kept;
-  ties: Ties;
-}
-const placeOf = (key: string) => key.startsWith(RECOVERY) ? key.slice(RECOVERY.length) : key;
-function readDraft(data: string) {
-  const { base, gone, version, joined, ...draft } = decode<Kept & Ties>(data);
-  if (typeof draft.text !== "string" || !Array.isArray(draft.queue) || !Array.isArray(draft.sending)
-    || !Array.isArray(draft.attachments) || [...draft.sending, ...draft.queue].some((item) => !Array.isArray(item.attachments))) {
-    throw new Error("Unreadable draft");
-  }
-  return { current: draft as Kept, ties: { base, gone, version, joined } };
-}
-const idsIn = ({ draftId, sending, queue }: Kept) => [draftId, ...[...sending, ...queue].map(({ id }) => id)].filter((id) => id !== undefined);
-const images = (draft: Kept) => attachmentsIn(draft).filter((part) => part.type === "image");
-/** Without the data of its pictures, which are kept apart. */
-function bare(kept: Kept): Kept {
-  const strip = <T extends Pick<Kept, "attachments">>(one: T): T => ({ ...one, attachments: one.attachments.map((part) => part.type === "image" ? { ...part, dataUrl: "" } : part) });
-  return { ...strip(kept), sending: kept.sending.map(strip), queue: kept.queue.map(strip) };
-}
-
-/** Only apply additions, removals, edits and moves made here. Never reinsert a message another tab removed. */
-function messages<T extends Draft>(base: readonly T[], next: readonly T[], current: readonly T[]): readonly T[] {
-  const before = new Map(base.map((item) => [item.id, item]));
-  const after = new Map(next.map((item) => [item.id, item]));
-  const result = current.flatMap((item) => {
-    const change = after.get(item.id);
-    if (!change) return before.has(item.id) ? [] : [item];
-    return [change === before.get(item.id) ? item : change];
-  });
-  // Removing an item or appending to the end must preserve moves made elsewhere.
-  const retained = base.filter(({ id }) => after.has(id));
-  const latest = new Map(result.map((item) => [item.id, item]));
-  if (retained.every((item, index) => next[index]?.id === item.id)) {
-    return [...result, ...next.slice(retained.length).filter(({ id }) => !latest.has(id))];
-  }
-  const ordered = next.flatMap((item) => latest.get(item.id) ?? (before.has(item.id) ? [] : [item]));
-  return [...ordered, ...result.filter(({ id }) => !after.has(id))];
-}
-
-const same = (a: Kept, b: Pick<Kept, "text" | "research" | "attachments">) => a.text === b.text && a.research === b.research && a.attachments.length === b.attachments.length
+export const sameWords = (a: Draft, b: Draft) => a.text === b.text && a.research === b.research && a.attachments.length === b.attachments.length
   && a.attachments.every(({ id }, index) => b.attachments[index]?.id === id);
+const images = (item?: Draft) => item?.attachments.filter((part) => part.type === "image") ?? [];
 
-function merge(base: Kept, next: Kept, current: Kept): Kept {
-  const sending = messages(base.sending, next.sending, current.sending);
-  const merged = messages(base.queue, next.queue, current.queue);
-  if (same(base, next)) return { ...current, sending, queue: merged };
-  // Our last draft may itself have been put aside while we were still typing.
-  const queue = merged.filter((item) => !item.held || !same(base, item) || next.queue.some(({ id }) => item.id === id));
-  const { text, attachments, research } = current;
-  if (!same(base, current) && !same(next, current) && (text.trim() || attachments.length)) {
-    // Clearing the field after sending our draft must leave the other window's draft in place.
-    if (!next.text.trim() && !next.attachments.length) return { ...current, sending, queue };
-    return { ...next, sending, queue: [...queue, { id: current.draftId ?? crypto.randomUUID(), text, attachments, research, model: "", held: true }] };
-  }
-  return { ...next, sending, queue };
+const ITEM = "item-";
+const keyOf = (id: string) => ITEM + id;
+const lockOf = (id: string) => `send/${id}`;
+
+/** What the versions before kept of one place, in one record. */
+interface Before extends Draft { sending: readonly Unsent[]; queue: readonly Unsent[] }
+function messagesIn({ chat: place, revision, data }: ChatRecord): readonly Unsent[] {
+  const { sending, queue, text, attachments, research } = decode<Before>(data);
+  const chat = place === "new" ? undefined : place;
+  const all: Unsent[] = [...sending.map((message) => ({ ...message, state: "sending" as const })), ...queue.map((message) => ({ chat, ...message, state: "waiting" as const }))]
+    .map((message, order) => ({ ...message, place, order }));
+  // Its id is the same each time, until the record is gone.
+  return text.trim() || attachments.length ? [...all, { id: `old-${revision}-${place}`, place, order: 0, state: "draft", text, attachments, research }] : all;
 }
 
-export function createDrafts({ storage, pause = 300, onFailure, onRecovered }: DraftsOptions) {
-  /** What this window has seen, to tell what it changed. */
-  const seen = new Map<string, Kept>();
-  const waiting = new Map<string, Kept>();
-  const timers = new Map<string, ReturnType<typeof setTimeout>>();
-  const missing = new Set<string>();
-  let writes = Promise.resolve();
+/** `window`: the id of this one. */
+export function createRecords(storage: ChatStorage, window: string) {
+  const alone = storage.alone ?? inTurns();
+  /** What this window knows of each record, to tell what another one changed. */
+  const known = new Map<string, Unsent>();
+  const revisions = new Map<string, number>();
+  /** Where a picture is whose data is not at hand. */
+  const pictures = new Map<string, string>();
+  /** Pictures that are gone. */
+  const lost = new Set<string>();
 
-  const open = async (place: string): Promise<Opened> => {
-    const head = await storage.record(place, place);
-    return { place, head, ...head ? readDraft(head.data) : { current: empty, ties: {} } };
+  const parse = ({ data, chat, revision }: ChatRecord): Unsent => {
+    const item = decode<Unsent>(data);
+    if (typeof item.text !== "string" || !Array.isArray(item.attachments)) throw new Error("Unreadable draft");
+    revisions.set(item.id, revision);
+    for (const { id } of images(item)) pictures.set(id, chat);
+    return { ...item, attachments: item.attachments.filter(({ id }) => !lost.has(id)) };
   };
-  /** Pictures first, then the record, and only then what it needs no more. Pictures without data are `from` another place. */
-  const commit = async ({ place, head, current }: Opened, kept: Kept, ties: Ties, from = place) => {
-    const used = images(kept);
-    const before = head ? images(current) : [];
-    const revision = head?.revision ?? 0;
-    if (isEmpty(kept) && !ties.base && !ties.gone?.length && !ties.joined) {
-      if (!head) return;
-      await storage.remove({ chat: place, draftRevision: revision });
-    } else {
-      const data = encode({ ...bare(kept), ...ties });
-      if (data === head?.data) return;
-      for (const { id, dataUrl } of used) {
-        if (before.some((part) => part.id === id)) continue;
-        const picture = dataUrl || await storage.readBlob(from, id).catch(() => undefined);
-        if (picture) await storage.writeBlob(place, id, picture);
+  /** All that is there, but for what another one took in. */
+  const readAll = async () => {
+    const found = (await storage.heads()).flatMap((head) => {
+      if (!head.chat.startsWith(ITEM)) return [];
+      // Damaged, or from a newer version: left as it is.
+      try { return [parse(head)]; } catch { return []; }
+    });
+    const replaced = new Set(found.flatMap(({ replaces = [] }) => replaces.map(({ id }) => id)));
+    return found.filter(({ id }) => !replaced.has(id));
+  };
+  const read = async (id: string) => (await readAll()).find((item) => item.id === id);
+  const pictureOf = async ({ id, dataUrl }: { id: string; dataUrl: string }) => {
+    if (dataUrl) return dataUrl;
+    const data = await storage.readBlob(pictures.get(id) ?? "", id);
+    if (!data) lost.add(id);
+    return data;
+  };
+  /** With its pictures. One that is gone is left out. Rejects when one cannot be read now. */
+  const fill = async (item: Unsent): Promise<Unsent> => ({ ...item, attachments: (await Promise.all(item.attachments.map(async (part) => {
+    const dataUrl = part.type === "image" && await pictureOf(part);
+    return part.type !== "image" ? [part] : dataUrl ? [{ ...part, dataUrl }] : [];
+  }))).flat() });
+
+  const remove = async (id: string) => {
+    await storage.remove({ chat: keyOf(id), any: true });
+    known.delete(id);
+    revisions.delete(id);
+  };
+  const put = async (item: Unsent) => {
+    const { id } = item;
+    const key = keyOf(id);
+    const before = images(known.get(id));
+    for (const part of images(item)) {
+      const data = !before.some((other) => other.id === part.id) && await pictureOf(part);
+      if (data) await storage.writeBlob(key, part.id, data);
+    }
+    const bare = item.attachments.map((part): Attachment => part.type === "image" ? { ...part, dataUrl: "" } : part);
+    for (;;) {
+      const revision = (revisions.get(id) ?? 0) + 1;
+      try {
+        await storage.write({ chat: key, id: key, revision, data: encode({ ...item, attachments: bare }) });
+        revisions.set(id, revision);
+        break;
+      } catch (error) {
+        if (!(error instanceof RevisionConflict)) throw error;
+        revisions.set(id, error.current.revision);
       }
-      await storage.write({ chat: place, id: place, revision: revision + 1, data });
     }
-    for (const { id } of before) if (!used.some((part) => part.id === id)) await storage.removeBlob(place, id);
+    known.set(id, item);
+    for (const taken of item.replaces ?? []) await remove(taken.id);
+    // One that stays behind goes with the record.
+    for (const part of before) if (!item.attachments.some((other) => other.id === part.id)) await storage.removeBlob(key, part.id).catch(() => {});
   };
-  /** Takes into the place what was written beside it while it could not be read. */
-  const join = async (key: string, main: Opened): Promise<Opened> => {
-    const beside = await open(RECOVERY + key).catch(() => undefined);
-    // Without an answer, what was joined stays noted.
-    if (!beside) return main;
-    if (!beside.head) return { ...main, ties: {} };
-    const { base = empty, gone = [], version = String(beside.head.revision) } = beside.ties;
-    if (main.ties.joined !== version) {
-      // What was left as it was is not a change: another window may have changed it since.
-      const as = <T>(before: readonly T[], now: readonly T[]) => now.map((item) => before.find((other) => encode(other) === encode(item)) ?? item);
-      const next = { ...beside.current, sending: as(base.sending, beside.current.sending), queue: as(base.queue, beside.current.queue) };
-      const left = <T extends Draft>(all: readonly T[]) => all.filter(({ id }) => !gone.includes(id));
-      const { draftId, sending, queue: waits } = main.current;
-      const rest = { ...draftId && gone.includes(draftId) ? empty : main.current, sending: left(sending), queue: left(waits) };
-      const whole = merge(base, next, rest);
-      // Without the base one that has gone is still in the queue of the place.
-      const queue = whole.queue.filter(({ id }) => !whole.sending.some((message) => message.id === id));
-      await commit(main, { ...whole, queue }, { joined: version }, beside.place);
-    }
-    await commit(beside, empty, {});
-    return { ...await open(key), ties: {} };
-  };
-  /** The place, or the one beside it while the place cannot be read. */
-  const openAny = async (key: string): Promise<Opened> => {
-    const main = await open(key).catch(() => undefined);
-    if (main) return join(key, main);
-    const beside = await open(RECOVERY + key);
-    const base = beside.head ? beside.ties.base : seen.get(key);
-    return {
-      ...beside, current: beside.head ? beside.current : base ?? empty,
-      ties: { base: base && !isEmpty(base) ? bare(base) : undefined, gone: beside.ties.gone, version: crypto.randomUUID() },
-    };
-  };
-  /** `dropped`: the ids that this window no longer has. */
-  const change = async (key: string, update: (current: Kept) => Kept, dropped: () => readonly string[] = () => []) => {
-    const save = async () => {
-      for (;;) {
+
+  /** Turns what the versions before kept into records of their own. Returns the ids of those whose old record is still there. */
+  const convert = async () => {
+    const unfinished = new Set<string>();
+    await alone("old", async () => {
+      const heads = await storage.heads();
+      for (const head of heads) {
+        if (head.chat.startsWith(ITEM)) continue;
+        let messages: readonly Unsent[];
+        try { messages = messagesIn(head); } catch { continue; }
         try {
-          const opened = await openAny(key);
-          const kept = update(opened.current);
-          const { current, ties } = opened;
-          // The place itself and what is beside it already tell the others.
-          const gone = ties.version ? [...ties.gone ?? [], ...dropped().filter((id) => !idsIn(current).includes(id))] : undefined;
-          if (kept !== current) await commit(opened, kept, { ...ties, gone });
-          return;
-        } catch (error) {
-          if (!(error instanceof RevisionConflict)) throw error;
+          for (const message of messages) {
+            for (const { id } of images(message)) pictures.set(id, head.chat);
+            if (!heads.some(({ chat }) => chat === keyOf(message.id))) await put(message);
+          }
+          await storage.remove({ chat: head.chat, any: true });
+        } catch {
+          for (const { id } of messages) unfinished.add(id);
         }
       }
-    };
-    if (storage.alone) await storage.alone(key, save);
-    else await save();
-  };
-  const write = async (place: string, next: Kept) => {
-    const base = seen.get(place) ?? empty;
-    // The other window may already have sent the old wording under its id.
-    const recovered = new Map<string, string>();
-    let local = next;
-    await change(place, (current) => {
-      recovered.clear();
-      // The writer of a draft that was put aside may have moved it to the queue since.
-      const movedTo = (copy: string) => current.queue.find(({ draftId }) => draftId === copy)?.id;
-      const queue = next.queue.map((item) => {
-        const before = base.queue.find(({ id }) => id === item.id);
-        if (!before || before.text === item.text || current.queue.some(({ id }) => id === item.id)) return item;
-        const id = movedTo(item.id) ?? crypto.randomUUID();
-        recovered.set(item.id, id);
-        return { ...item, id, held: true as const };
-      });
-      local = { ...next, queue };
-      const attachments = current.attachments.filter((part) => !missing.has(part.id));
-      const removed = base.queue.flatMap((item) => {
-        const id = !next.queue.some((other) => other.id === item.id) && movedTo(item.id);
-        return id ? [{ ...item, id }] : [];
-      });
-      return merge({ ...base, queue: [...base.queue, ...removed] }, local, { ...current, attachments });
-    }, () => idsIn(base).filter((id) => !idsIn(local).includes(id)));
-    seen.set(place, local);
-    recovered.forEach((id, previous) => onRecovered?.(place, previous, id));
-  };
-
-  const inTurn = (task: () => Promise<void>) => {
-    const written = writes.then(task);
-    // Without room or a working storage, a draft lasts as long as the app is open.
-    writes = written.catch(() => onFailure?.());
-    return written;
-  };
-  const replace = (place: string, kept: Kept) => {
-    waiting.delete(place);
-    return inTurn(() => write(place, kept));
-  };
-  const enqueue = (place: string) => {
-    const kept = waiting.get(place);
-    if (kept) void replace(place, kept).catch(() => {});
-  };
-
-  /** With its pictures. One that is gone is left out. */
-  const fill = async (place: string, attachments: readonly Attachment[]) => (await Promise.all(attachments.map(async (part) => {
-    if (part.type !== "image") return [part];
-    const dataUrl = await storage.readBlob(place, part.id).catch(() => undefined);
-    if (!dataUrl) {
-      missing.add(part.id);
-      return [];
-    }
-    return [{ ...part, dataUrl }];
-  }))).flat();
-
-  const read = async () => {
-    const found = new Map<string, Kept>();
-    const isBeside = ({ chat }: ChatRecord) => chat !== placeOf(chat);
-    let heads = await storage.heads();
-    const beside = heads.filter(isBeside);
-    // What cannot be joined now waits for the next write.
-    for (const { chat } of beside) await change(placeOf(chat), (current) => current).catch(() => {});
-    if (beside.length) heads = await storage.heads();
-    // The place itself goes last, and so before the one beside it.
-    for (const { chat: place, data } of [...heads.filter(isBeside), ...heads.filter((head) => !isBeside(head))]) {
-      try {
-        const { current: kept } = readDraft(data);
-        const all = <T extends Draft>(messages: readonly T[]) => Promise.all(messages.map(async (message) => ({ ...message, attachments: await fill(place, message.attachments) })));
-        found.set(placeOf(place), { ...kept, attachments: await fill(place, kept.attachments), sending: await all(kept.sending), queue: await all(kept.queue) });
-      } catch {
-        // Written by another version: left as it is.
-      }
-    }
-    found.forEach((value, place) => seen.set(place, value));
-    return found;
+    });
+    return unfinished;
   };
 
   return {
-    /** What this device kept when the app closed, by place. Nothing is written before it is read. */
-    load(): Promise<ReadonlyMap<string, Kept>> {
-      const reading = writes.then(read);
-      writes = reading.then(() => {}, () => {});
-      return reading;
+    alone, read, fill,
+    /** Whether no other window can have this message. */
+    owns(id: string) {
+      const item = known.get(id);
+      return !item || (item.state === "draft" && item.window === window);
     },
 
-    /** Writes soon, and not at each letter. */
-    keep(place: string, kept: Kept) {
-      waiting.set(place, kept);
-      if (timers.has(place)) return;
-      timers.set(place, setTimeout(() => {
-        timers.delete(place);
-        enqueue(place);
-      }, pause));
+    /** Whether the device still has it, as far as this window knows. */
+    has: (id: string) => known.has(id),
+
+    /** This window shows it from now on. `mine`: it holds the lock of the one that wrote this draft, and goes on with it. */
+    take(item: Unsent, mine?: true) { known.set(item.id, mine ? { ...item, window } : item); },
+
+    /** All that waits on this device. `whole`: nothing is left that could be read later. */
+    async load() {
+      const unfinished = await convert();
+      // One may be without its picture for now. It does not go before that can be read.
+      const messages = await Promise.all((await readAll()).filter(({ id }) => !unfinished.has(id)).map((item) => fill(item).catch(() => item)));
+      return { messages: messages.sort((a, b) => a.order - b.order), whole: !unfinished.size };
     },
 
-    /** Even a tab that never saw another tab's pending edit can delete its original. */
-    async remove(isGone: (message: Sending) => boolean, emptied: readonly string[]) {
-      await this.flush();
-      return inTurn(async () => {
-        const places = new Set<string>();
-        for (const { chat, data } of await storage.heads()) {
-          try { readDraft(data); } catch { continue; }
-          places.add(placeOf(chat));
-        }
-        for (const chat of places) await change(chat, (current) => {
-          if (emptied.includes(chat)) return empty;
-          if (!current.sending.some(isGone)) return current;
-          return { ...current, sending: current.sending.filter((item) => !isGone(item)) };
-        });
-      });
+    /**
+     * Writes a message as this window has it, or removes it. `mine`: this window holds its lock.
+     * If another window changed, sent or removed it meanwhile, that one's stays, and new words
+     * become a message of their own. Then it returns both, as far as they are there.
+     */
+    async save(id: string, next: Unsent | undefined, mine: boolean): Promise<{ now?: Unsent; fork?: Unsent } | undefined> {
+      const base = known.get(id);
+      const write = async () => {
+        if (next && (next.state !== "draft" || next.text.trim() || next.attachments.length)) return put(next);
+        for (const taken of (next ?? base)?.replaces ?? []) await remove(taken.id);
+        await remove(id);
+      };
+      // One on its way is only ever removed, by whoever learns that it arrived.
+      if (!base || mine || this.owns(id) || (!next && base.state === "sending")) {
+        await write();
+        return undefined;
+      }
+      let done = false;
+      let now: Unsent | undefined;
+      await alone(lockOf(id), async () => {
+        now = await read(id);
+        if (now?.state !== base.state || !sameWords(now, base)) return;
+        await write();
+        done = true;
+      }, true);
+      if (done) return undefined;
+      now ??= await read(id);
+      if (now) now = await fill(now).catch(() => now!);
+      const fork: Unsent | undefined = !next || sameWords(next, base) || (now && sameWords(next, now)) ? undefined : { ...next, id: crypto.randomUUID(), state: "waiting", held: true };
+      if (fork) await put(fork);
+      if (!now) known.delete(id);
+      return { now, fork };
     },
 
-    /** Writes this now. Rejects when it could not be written. */
-    replace,
-
-    /** Writes now all that waits, and resolves when that is done. */
-    flush(): Promise<void> {
-      for (const timer of timers.values()) clearTimeout(timer);
-      timers.clear();
-      for (const place of waiting.keys()) enqueue(place);
-      return writes;
+    /** Removes all that `isGone` names, also what this window never saw. */
+    async removeAll(isGone: (item: Unsent) => boolean) {
+      for (const head of await storage.heads()) {
+        if (!head.chat.startsWith(ITEM)) continue;
+        let item: Unsent;
+        try { item = parse(head); } catch { continue; }
+        if (isGone(item)) await remove(item.id);
+      }
     },
   };
 }

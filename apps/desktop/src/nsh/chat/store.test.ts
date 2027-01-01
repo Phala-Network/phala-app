@@ -301,7 +301,7 @@ test("a message is not called deleted while this device still has it", async () 
 test("what else was written stays on the device when a message with a picture could not be deleted", async () => {
   const [kept, chats] = [memoryStorage(), memoryStorage()];
   let full = false;
-  const disk: ChatStorage = { ...kept, write: async (record) => { if (full) throw new Error("No room."); return kept.write(record); } };
+  const disk: ChatStorage = { ...kept, write: async (record) => { if (full) throw new Error("No room."); return kept.write(record); }, remove: async (chat) => { if (full) throw new Error("No room."); return kept.remove(chat); } };
   const { store, send, editInVain, question } = await cuttable({ kept: disk, chats });
   store.unsent.writeDraft((draft) => ({ ...draft, attachments: [{ type: "image", id: "one", name: "one.png", dataUrl: "data:image/png;base64,AAAA" }] }));
   await send("Bread");

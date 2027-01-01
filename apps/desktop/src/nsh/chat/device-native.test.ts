@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
 import { nativeVaultDevice, openNativeDevice, type SealedValues } from "./device-native";
 import { KeyLost } from "./engine/sealed";
-import { createDrafts } from "./engine/drafts";
+import { createRecords, type Unsent } from "./engine/drafts";
 import { holdKey, newAccountKey } from "./service/keys";
 import type { ChatHostModule } from "./service/platform-native";
 
@@ -18,19 +18,15 @@ function host(state = "ready") {
   return { files, saved, cleared };
 }
 
-const kept = (text: string) => ({ text, attachments: [{ type: "image" as const, id: "one", name: "one.png", dataUrl: "data:image/png;base64,AA" }], sending: [], queue: [] });
-
 test("drafts go to the sealed files of their account and come back after a restart", async () => {
   const { files, saved } = host();
-  const start = async (account: string) => createDrafts({ storage: await openNativeDevice(files)(account) });
+  const start = async (account: string) => createRecords(await openNativeDevice(files)(account), "window");
+  const draft: Unsent = { id: "one", state: "draft", place: "chat", window: "window", order: 1, text: "a plan", attachments: [{ type: "image", id: "pic", name: "one.png", dataUrl: "data:image/png;base64,AA" }] };
   const drafts = await start("alice");
-  drafts.keep("chat", kept("a plan"));
-  await drafts.flush();
-  const found = await (await start("alice")).load();
-  expect(found.get("chat")).toEqual(kept("a plan"));
-  expect((await (await start("bob")).load()).size).toBe(0);
-  drafts.keep("chat", { text: "", attachments: [], sending: [], queue: [] });
-  await drafts.flush();
+  await drafts.save("one", draft, false);
+  expect((await (await start("alice")).load()).messages).toEqual([draft]);
+  expect((await (await start("bob")).load()).messages).toEqual([]);
+  await drafts.save("one", { ...draft, text: "", attachments: [] }, false);
   expect(saved.get("drafts.alice")!.size).toBe(0);
 });
 

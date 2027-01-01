@@ -48,8 +48,6 @@ export interface DeleteDate {
 
 /** A chat that is to go, as the person saw it. Only one that still is so is deleted: what came since they did not mean. */
 export interface Shown {
-  /** Device draft only. Remove the record only at this revision. */
-  draftRevision?: number;
   chat: string;
   /** `ChatHead.state`. Absent for one that was made here and of which the list did not tell yet: then nobody else may have written in it. */
   state?: number;
@@ -109,7 +107,7 @@ export interface HeadNews {
  * memory must encrypt it on this device, bound to its chat, id and revision.
  */
 export interface ChatStorage {
-  /** On a device shared by tabs, also protects the images of a draft. */
+  /** On a device shared by tabs. */
   alone?: SharedValues["alone"];
   /** The record that describes each chat, and the settings. `here`: as this device knows them, without asking anybody. */
   heads(here?: boolean): Promise<ReadHeads>;
@@ -223,8 +221,8 @@ export interface SharedValues extends ManyValues {
    * is kept, or nothing if it fails. It may wait for nothing but these values.
    */
   together<T>(work: (values: ManyValues) => Promise<T>): Promise<T>;
-  /** Does `work`, which may take long, while no other tab does the like with the same chat. */
-  alone(chat: string, work: () => Promise<void>): Promise<void>;
+  /** Does `work`, which may take long, while no other tab does the like with the same chat. `ifFree`: and does not do it at all when one does. */
+  alone(chat: string, work: () => Promise<void>, ifFree?: true): Promise<void>;
   /** Whether what was written there is lost when the page closes, for want of room. */
   unkept?(key: string): boolean;
 }
@@ -324,6 +322,19 @@ export class NotKept extends Error {
   }
 }
 
+/** `SharedValues.alone` within one window. */
+export function inTurns(): SharedValues["alone"] {
+  const last = new Map<string, Promise<void>>();
+  return (name, work, ifFree) => {
+    const before = last.get(name);
+    if (before && ifFree) return Promise.resolve();
+    const done = before ? before.then(work) : work();
+    const over = done.catch(() => {}).then(() => { if (last.get(name) === over) last.delete(name); });
+    last.set(name, over);
+    return done;
+  };
+}
+
 /** Of an app, whose windows are one program: nobody else writes, but its own steps still take turns, as in a browser. */
 export function unshared(values: ManyValues): SharedValues {
   let last: Promise<unknown> = Promise.resolve();
@@ -360,6 +371,8 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
     if (await binnedUntil(chat)) throw new ChatError("binned", "The chat is in the bin.");
   };
   const remove = async (chat: string) => {
+    // First what makes it a chat: if the app closes now, the rest is nothing.
+    await values.removeItem(place(chat, chat));
     for (const key of await values.keys()) if (key.startsWith(place(chat, ""))) await values.removeItem(key);
   };
   const read = async (chat: string, id: string): Promise<ChatRecord | undefined> => {
@@ -449,17 +462,9 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
       }
       return set;
     },
-    async remove({ chat, draftRevision }, after) {
+    async remove({ chat }, after) {
       await after;
-      if (draftRevision === undefined) return remove(chat);
-      const removed = last.then(async () => {
-        const current = await read(chat, chat);
-        if (!current) return;
-        if (current.revision !== draftRevision) throw new RevisionConflict(current);
-        await values.removeItem(place(chat, chat));
-      });
-      last = removed.catch(() => {});
-      await removed;
+      await remove(chat);
     },
   };
 }

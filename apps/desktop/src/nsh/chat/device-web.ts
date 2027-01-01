@@ -79,7 +79,7 @@ function valuesOf(name: string, prefix: string): SharedValues {
   return {
     ...valuesIn(values, prefix), together,
     setItem: (key, value) => together((now) => now.setItem(key, value)),
-    alone: (chat, work) => navigator.locks.request(`${name}/${prefix}${chat}`, work),
+    alone: (chat, work, ifFree) => navigator.locks.request(`${name}/${prefix}${chat}`, { ifAvailable: Boolean(ifFree) }, async (lock) => { if (lock) await work(); }),
   };
 }
 

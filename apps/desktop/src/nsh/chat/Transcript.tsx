@@ -100,7 +100,7 @@ export function Transcript(props: {
    */
   const estimate = props.messages.length > SHORT ? 600 : 160;
   /** The first question of a chat takes the place of the start page, which would be a hard cut. */
-  const begins = createMotion(untracked(() => props.messages.length === 2 && writing()) ? { enter: SWAP } : {});
+  const begins = createMotion(untracked(() => props.messages.length === 1 || (props.messages.length === 2 && writing())) ? { enter: SWAP } : {});
   // Read now, as opening at the end already counts as scrolling.
   const place = places.get(conversationId);
   const offset = signal(0);

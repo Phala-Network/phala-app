@@ -38,11 +38,12 @@ async function setup({ kept = memoryStorage(), chats = memoryStorage(), answers 
   await settle();
   const write = (text: string, attachments: readonly Attachment[] = []) => store.unsent.writeDraft((draft) => ({ ...draft, text, attachments }));
   const waiting = () => store.unsent.queue().map(({ text }) => text);
+  const going = () => store.unsent.departing(store.selected().id).map((message) => textOf(message));
   const shown = () => activePath(store.selected()).filter(({ role }) => role === "user").map((message) => textOf(message));
   const pass = async () => { proofs.at(-1)!.pass(); await settle(); lists.at(-1)?.(); await settle(); };
   const fail = async (error = new ChatError("verification", "Not genuine.")) => { proofs.at(-1)!.fail(error); await settle(); };
   const send = (text: string, attachments?: readonly Attachment[]) => { write(text, attachments); return store.sendDraft(); };
-  return { store, service, asked, turns, proofs, lists, kept, chats, write, waiting, shown, pass, fail, send };
+  return { store, service, asked, turns, proofs, lists, kept, chats, write, waiting, going, shown, pass, fail, send };
 }
 
 test("a message sent during the proof waits here with its picture, and goes once the proof has passed and the models are known", async () => {
@@ -245,7 +246,8 @@ async function noted() {
   await app.store.unsent.flush();
   device.hold();
   await app.pass();
-  expect([app.turns.length, app.asked.includes("write"), app.waiting()]).toEqual([0, false, ["On its way"]]);
+  // It is shown as sent at once.
+  expect([app.turns.length, app.asked.includes("write"), app.waiting(), app.going()]).toEqual([0, false, [], ["On its way"]]);
   return { ...app, ...device };
 }
 
@@ -262,8 +264,8 @@ test("closing between the note and the request keeps the message separate until 
 
 test("a message goes nowhere when it is taken back, changed or its new chat is left while it is noted, and is kept as it then is", async () => {
   const cases: [(app: Awaited<ReturnType<typeof noted>>) => void, string[]][] = [
-    [({ store }) => store.unsent.removeQueued(store.unsent.queue()[0]!.id), []],
-    [({ store }) => store.unsent.editing.set(store.unsent.queue()[0]!.id), ["On its way"]],
+    [({ store }) => store.unsent.removeQueued(store.unsent.departing(store.selected().id)[0]!.id), []],
+    [({ store }) => store.unsent.editing.set(store.unsent.departing(store.selected().id)[0]!.id), ["On its way"]],
     [({ store }) => { store.engine.create({ temporary: true }); }, ["On its way"]],
   ];
   for (const [change, left] of cases) {
@@ -292,9 +294,9 @@ test("a message goes nowhere when the proof is lost while it is noted, and waits
 });
 
 test("a message sent while the first of a new chat is noted goes after it, in the same chat", async () => {
-  const { store, turns, waiting, shown, send, release } = await noted();
+  const { store, turns, waiting, going, shown, send, release } = await noted();
   expect(send("Second")).toBe("proving");
-  expect([turns.length, waiting()]).toEqual([0, ["On its way", "Second"]]);
+  expect([turns.length, going(), waiting()]).toEqual([0, ["On its way"], ["Second"]]);
   await release();
   expect([shown(), turns.length, waiting()]).toEqual([["On its way", "Second"], 2, []]);
   expect(store.unsent.any()).toBe(false);

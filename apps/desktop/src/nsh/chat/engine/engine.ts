@@ -978,7 +978,7 @@ const LISTED = 50;
 /** Chats of a file that are stored at the same time: the service works on so many requests of a person. What the person does meanwhile takes its turn. */
 const LANES = 3;
 
-function draftParts({ text, attachments = [] }: Draft): MessagePart[] {
+export function draftParts({ text, attachments = [] }: Draft): MessagePart[] {
   const trimmed = text.trim();
   return trimmed ? [...attachments, { type: "text", text: trimmed }] : [...attachments];
 }

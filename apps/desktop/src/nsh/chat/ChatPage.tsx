@@ -208,7 +208,7 @@ export function ChatPage(props: {
   cleanup(() => { if (askingAgain.ask === askAgain) askingAgain.ask = undefined; });
   /** The settings where they are not in a dialog: a page on phones, and a part of the settings of an app around the chat. */
   const settingsPage = (pane?: ChatPane) => (
-    <SettingsPage store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} inApp={Boolean(around)} pane={pane} askLeaving={askLeaving}
+    <SettingsPage store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} inApp={Boolean(around)} pane={pane} askLeaving={askLeaving} onLater={codeOffer?.later}
       onChosen={() => { settings.set(false); openChosen(); props.show?.(); }} />
   );
   if (around) cleanup(around.opened({ settings: settingsPage }));
@@ -217,9 +217,7 @@ export function ChatPage(props: {
   /** The sign-in has expired: everything here stays for the next one. */
   const signingIn = signal(false);
   if (props.vault) tellDeletionStopped(props.vault);
-  const codeOffer = props.vault && createCodeOffer(props.vault, store);
-  /** The code is asked for at once. The window says what it is for, and is there when the passkey does not work. */
-  const showCode = () => { codeOffer?.done(); savingCode.set(true); void props.vault?.offerCode(); };
+  const codeOffer = props.vault && createCodeOffer(props.vault, store, () => savingCode.set(true));
 
   /** Whether a reply is in front of the user, and no other page of the app in its place. */
   const shown = (id: string) => !around?.page() && store.messages().some((message) => message.id === id && !message.erased);
@@ -292,7 +290,7 @@ export function ChatPage(props: {
   /** A draft belongs to its conversation, or to the message being edited. */
   const composer = () => (
     <Each of={[editing()?.id ?? wishing()?.id ?? queued()?.id ?? selected().id]}>
-      {() => <Composer store={store} onSignIn={() => signingIn.set(true)} onOpen={attachment.set} onUnlock={reading() ? props.vault!.retry : undefined} usedUp={usedUp()} unread={unread()} codeOffer={codeOffer?.due() ? { show: showCode, later: codeOffer.done } : undefined} editing={change()} onEditEnd={endEditing} onEditLast={() => { if (written()) editLast?.(focusMessage); }} onRegenerate={regenerate} onField={(shown) => { field = shown; }} />}
+      {() => <Composer store={store} onSignIn={() => signingIn.set(true)} onOpen={attachment.set} onUnlock={reading() ? props.vault!.retry : undefined} usedUp={usedUp()} unread={unread()} codeOffer={codeOffer?.due() ? codeOffer : undefined} editing={change()} onEditEnd={endEditing} onEditLast={() => { if (written()) editLast?.(focusMessage); }} onRegenerate={regenerate} onField={(shown) => { field = shown; }} />}
     </Each>
   );
   /** On a phone the message box of a new chat is where it stays: the first message does not move it. */
@@ -387,7 +385,7 @@ export function ChatPage(props: {
       </If>
       <If when={attachment()}>{(shown) => <AttachmentSheet attachment={shown()} onClose={() => attachment.set(undefined)} />}</If>
       <If when={shortcuts()}><ShortcutsSheet onClose={() => shortcuts.set(false)} /></If>
-      <SettingsPartSheet part={savingCode() ? "code" : undefined} store={store} accounts={props.accounts} account={props.account} vault={props.vault} onChosen={openChosen} onClose={() => savingCode.set(false)} />
+      <SettingsPartSheet part={savingCode() ? "code" : undefined} store={store} accounts={props.accounts} account={props.account} vault={props.vault} onChosen={openChosen} onLater={codeOffer?.later} onClose={() => savingCode.set(false)} />
       <If when={settings() && !settingsPaged()}>
         <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} onSignOut={signOut} onOpen={openPart} place={place} onClose={closeSettings} />
       </If>

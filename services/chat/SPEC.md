@@ -234,7 +234,7 @@ Titles, models, receipts and settings are ciphertext. openapi.yaml defines the c
 - **The files of a computer** are stored in the same way, and everything said of a chat holds for them too. The database cannot tell them by their form, but by their use: `runs` names the chat of a reply, while blobs of up to 8 MiB change in this one at the end of a run. A save notes the ids of its blobs in the head record, stores them one by one, and then names them there and removes the old ones in one transaction. If it breaks off, the old files stand, and the next save removes what is left.
 - **Limits** are in §1. Wrapped keys count as part of a vault. Documents store extracted text only.
 
-The database is a managed Postgres, version 17 or later, near the instances, with 7-day recovery ([how to restore](deploy/README.md#restoring-the-database)) and 32 connections for each instance. The service connects only with verified TLS, whatever the address asks for, unless its measured settings say `test_machine`.
+The database is a managed Postgres, version 17 or later, near the instances, with 7-day recovery ([how to restore](deploy/README.md#restoring-the-database)) and 32 connections for each instance. Every hour a copy of all of it goes to another supplier, encrypted to keys that neither the service nor the machine that makes it has ([backup](backup/README.md)). It is gone after 7 days too. The service connects only with verified TLS, whatever the address asks for, unless its measured settings say `test_machine`.
 
 ## 5. Behaviour
 
@@ -260,7 +260,7 @@ The database is a managed Postgres, version 17 or later, near the instances, wit
 
 ## 6. Deployment and release list
 
-- One static Rust binary in a digest-pinned image, built in CI with provenance and independently rebuilt to the same digest.
+- One static Rust binary in a digest-pinned image, built in CI with provenance and independently rebuilt to the same digest. [build-image.sh](deploy/build-image.sh) gives that digest everywhere, and CI publishes only what two machines built alike.
 - Two dstack instances with at least 8 GiB of memory each, updated one at a time after draining.
 - **Nothing is inherited.** The compose sets dstack's `requirements.ephemeral_data_disk`, so the machine formats its disk at every start, before it runs anything of ours. What an earlier release left there, settings, containers or images, is gone, and the measured compose is all that runs. The service writes nothing to the disk but the last release list that it accepted and that list's version.
 - Trust settings are literals in the measured compose. Environment and `user_config` are treated as hostile; the only secrets are the credentials for the database, the metrics and the search provider.

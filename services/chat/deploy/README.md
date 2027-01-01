@@ -23,6 +23,21 @@ Measured on dstack 0.6.7 with 4 CPUs and 8 GB, as a guide for planning. The mach
 | Start after a shutdown until the service answers | about 55 s |
 | 507 replies at once with a reader each, the most that one instance took | 275 MiB of memory, 2 CPUs |
 
+## Making a release
+
+1. Tag the commit `chat-service-v<number>`. The workflow [Chat image](../../../.github/workflows/chat-image.yml) builds the image on two machines, compares, and publishes it. Whoever signs the release builds it once more with [build-image.sh](build-image.sh) and compares the digest.
+2. Write the compose of each instance with [make-compose.sh](make-compose.sh). The address of an instance is known only after its machine exists, so a new machine first runs any small image, made with the same options as below.
+3. Put it on the machine. `phala deploy --help` explains the options; three of them undo a default of the platform, and without them [check-compose.sh](../release-list/check-compose.sh) refuses the release:
+
+   ```sh
+   phala deploy --cvm-id <machine> --compose compose.json --env DATABASE_URL=… --env SEARCH_KEY=… \
+     --no-pre-launch-script --clear-init-scripts --secure-time --ephemeral-data-disk \
+     --no-public-logs --no-public-sysinfo --no-public-tcbinfo --no-listed --prepare-only
+   ```
+
+   With `--prepare-only` nothing changes yet. It says which compose hash the machine will have, for the entry in the [release list](../release-list/README.md). The release is listed first, and deployed after that.
+4. Take the machine's `app-compose.json` afterwards and run `check-compose.sh` on it and the entry. The platform may have added something new.
+
 ## Restoring the database
 
 A restore takes every vault back to an earlier moment: also its dates, and the numbers by which clients know what they have read. [after-restore.sql](after-restore.sql) puts that right.
@@ -30,7 +45,7 @@ A restore takes every vault back to an earlier moment: also its dates, and the n
 **Before the first restore** the clients in use must know `vaultDeleted` and `whole` ([openapi.yaml](../openapi.yaml)). Release them first.
 
 1. Stop all instances. Nothing may write to the old database, or read the new one yet: the upkeep of an instance begins as soon as it starts, and deletes what is due.
-2. Restore, then run the script once on the restored database. Take it from the release that ran at that moment, as it fits that database:
+2. Restore, from the supplier of the database or from the [second copy](../backup/README.md), then run the script once on the restored database. Take it from the release that ran at that moment, as it fits that database:
 
    ```sh
    psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f after-restore.sql

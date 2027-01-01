@@ -1,0 +1,20 @@
+# The machine that makes the second copy: a small one of its own, with nothing of the service
+# on it. DIGEST, COPIES and RECIPIENTS are replaced by hand, so that they are measured.
+services:
+  backup:
+    image: ghcr.io/phala-network/phala-chat-backup@sha256:DIGEST
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      HEARTBEAT_URL: ${HEARTBEAT_URL}
+      COPIES: copies:BUCKET/hourly
+      RECIPIENTS: |
+        RECIPIENT
+      RCLONE_CONFIG: /dev/null
+      RCLONE_CONFIG_COPIES_TYPE: s3
+      RCLONE_CONFIG_COPIES_PROVIDER: Cloudflare
+      RCLONE_CONFIG_COPIES_ENDPOINT: ${COPIES_ENDPOINT}
+      RCLONE_CONFIG_COPIES_ACCESS_KEY_ID: ${COPIES_KEY_ID}
+      RCLONE_CONFIG_COPIES_SECRET_ACCESS_KEY: ${COPIES_KEY}
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped

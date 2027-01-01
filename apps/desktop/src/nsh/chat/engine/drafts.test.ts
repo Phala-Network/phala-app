@@ -90,6 +90,41 @@ test("the turning over of old records, cut after each single write, goes on when
   expect(cuts).toBe(7);
 });
 
+test("what a tab of the version before writes later is turned over too, and replaces nothing", async () => {
+  const disk = memoryStorage();
+  await before(disk);
+  await createRecords(disk, "a").load();
+  // It still has the queue, and its revisions begin anew.
+  await disk.write({ chat: "chat", id: "chat", revision: 4, data: encode({ text: "draft 2", attachments: [], sending: [], queue: [{ id: "next", text: "queued 2", attachments: [], model: "m" }, { id: "last", text: "after it", attachments: [], model: "" }] }) });
+  const { messages } = await createRecords(disk, "a").load();
+  expect(textsOf(messages).sort()).toEqual(["draft draft 2", converted[0], converted[1], converted[2], "waiting queued 2", converted[3]].sort());
+  expect(messages.find(({ text }) => text === "queued 2")?.held).toBe(true);
+});
+
+test("a picture that two messages have stays with the one that is left", async () => {
+  const disk = memoryStorage();
+  const other = createRecords(disk, "a");
+  for (const id of ["x", "y"]) await other.save(id, waiting(id, id, { attachments: [image("pic")] }), false);
+  // The other window sends one while this one is opening.
+  const storage: ChatStorage = { ...disk, readBlob: async (chat, id) => { await other.save("y", undefined, true); return disk.readBlob(chat, id); } };
+  const { messages } = await createRecords(storage, "b").load();
+  expect(textsOf(messages.filter(({ id }) => id === "x"))).toEqual(["waiting x data:image/png;base64,pic"]);
+});
+
+test("a message that another window sent is not offered again because its picture went with it", async () => {
+  const disk = memoryStorage();
+  const other = createRecords(disk, "a");
+  await other.save("x", waiting("x", "x", { attachments: [image("pic")] }), false);
+  let fails = true;
+  const here = createRecords({ ...disk, readBlob: async (chat, id) => { if (fails) throw new Error("Busy"); return disk.readBlob(chat, id); } }, "b");
+  const [message] = (await here.load()).messages;
+  here.take(message!);
+  fails = false;
+  await other.save("x", undefined, true);
+  const sending = { ...await here.fill(message!), state: "sending" as const };
+  expect([await here.save("x", sending, true), (await disk.heads()).length]).toEqual([{ now: undefined, fork: undefined }, 0]);
+});
+
 test("one failed read of a picture loses neither it nor the words", async () => {
   const disk = memoryStorage();
   await before(disk);

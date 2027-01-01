@@ -179,23 +179,30 @@ What the service does, stores and sees, and which claims hold, is in its
 - **Queue** (`unsent.ts`). A message written during a reply goes once that reply is whole,
   or once it was stopped before the message was written. Otherwise it waits for the user. One sent while the connection is being proven goes
   by itself after the proof. That permission belongs to the one message, is never
-  stored, and ends with a failed proof, a stopped reply or a reload. The device
-  notes that a message is on its way before it goes, so that it does not go twice.
-  On opening, the device reads the draft and queue before saving local changes. Each
-  earlier send waits separately for confirmation. A missing answer is checked again
-  on reconnect. An undelivered message stays beside the draft until the user adds it,
-  and an edit appears at the original. A competing draft from another tab waits in
-  the queue for the user, as does an edit whose queue entry another tab sent or
-  removed. A separate browser lock on each outgoing message makes another tab wait
-  until the sender finishes or closes. Adding it back to a draft checks delivery
-  again. Each write changes the latest revision under a browser lock and removes
-  unused pictures only after committing the record. An unreadable place keeps its
-  original data. New words and pictures use a separate recovery key on the device,
-  with what the window had read of the place. Once the place can be read again, at a
-  start or before a write, the two are merged into it. The place notes which version
-  it took in, and only then is the other removed.
-  What was not sent for a chat stays on the device, sealed, as long as the chat can be
-  brought back, and waits for the user then. It goes once the service has the chat no more.
+  stored, and ends with a failed proof, a stopped reply or a reload.
+- **One record for each unsent message** (`engine/drafts.ts`, written by `unsent.ts`). From the
+  first letter until the chat has it, a message is one sealed record on the device, in one of
+  three states: `draft`, `waiting`, `sending`. Its id is the id of the message in the chat. Every
+  step writes one record, so closing the app between two steps loses and doubles nothing.
+  - *On its way.* The record says `sending` before the request leaves. A direct Send shows at
+    once; only the request waits for that note, and no longer than 2 seconds if nobody else
+    can have the message. After a restart the chat is asked for the id of every message, also of
+    drafts. What it has is removed here; what it does not have is shown as not sent, and
+    never goes by itself.
+  - *Several windows.* Three browser locks: `send/<id>` from the note until the chat has the
+    message, `window/<id>` as long as a window lives, `old` for the change of old records. Each
+    window has a draft of its own. When it closes, its draft goes to another one: into the
+    field if that is empty, otherwise into the queue for the user.
+  - *One comparison.* A window writes a shared message only if the device still has what it
+    last saw. If not, the other window's stays, and new words become a message of their own
+    that waits for the user.
+  - *Words taken into another message* ("Add to draft", a new wording). The new record names
+    those that it `replaces`. From then on they do not count, and only afterwards are they removed.
+  - Records that cannot be read stay as they are. What versions before kept in one record for
+    each place is turned into these at the start, each message by itself and the old record
+    last, so it goes on after a cut. Those versions do not show the new records, but leave them alone.
+  - What was not sent for a chat stays on the device, sealed, as long as the chat can be
+    brought back, and waits for the user then. It goes once the service has the chat no more.
 - **What to ask next** (`next-questions.ts`). Under a reply that ended in front of the
   user, up to three questions. Only the device that sent the message asks for them, once
   the reply is proven, and only where a message could be sent. It asks the reply's model in

@@ -3,6 +3,7 @@
 // more than one record, so closing the app at any moment loses nothing.
 import type { Draft as OwnDraft } from "./engine";
 import { type ChatRecord, type ChatStorage, inTurns, RevisionConflict } from "./storage";
+import { utf8 } from "../service/bytes";
 import { decode, encode } from "./stored";
 import type { Attachment } from "./types";
 
@@ -52,17 +53,21 @@ const images = (item?: Draft) => item?.attachments.filter((part) => part.type ==
 
 const ITEM = "item-";
 const keyOf = (id: string) => ITEM + id;
-const lockOf = (id: string) => `send/${id}`;
+export const lockOf = (id: string) => `send/${id}`;
 
 /** What the versions before kept of one place, in one record. */
 interface Before extends Draft { sending: readonly Unsent[]; queue: readonly Unsent[] }
-function messagesIn({ chat: place, revision, data }: ChatRecord): readonly Unsent[] {
+/** An id for what had none: the same each time it is made of the same. */
+async function idOf(text: string) {
+  const hex = [...new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(text)))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+async function messagesIn({ chat: place, revision, data }: ChatRecord): Promise<readonly Unsent[]> {
   const { sending, queue, text, attachments, research } = decode<Before>(data);
   const chat = place === "new" ? undefined : place;
   const all: Unsent[] = [...sending.map((message) => ({ ...message, state: "sending" as const })), ...queue.map((message) => ({ chat, ...message, state: "waiting" as const }))]
     .map((message, order) => ({ ...message, place, order }));
-  // Its id is the same each time, until the record is gone.
-  return text.trim() || attachments.length ? [...all, { id: `old-${revision}-${place}`, place, order: 0, state: "draft", text, attachments, research }] : all;
+  return text.trim() || attachments.length ? [...all, { id: await idOf(`${place} ${revision} ${data}`), place, chat, order: 0, state: "draft", text, attachments, research }] : all;
 }
 
 /** `window`: the id of this one. */
@@ -71,34 +76,41 @@ export function createRecords(storage: ChatStorage, window: string) {
   /** What this window knows of each record, to tell what another one changed. */
   const known = new Map<string, Unsent>();
   const revisions = new Map<string, number>();
-  /** Where a picture is whose data is not at hand. */
-  const pictures = new Map<string, string>();
+  /** Where a picture is whose data is not at hand. Two messages can have the same one. */
+  const pictures = new Map<string, Set<string>>();
+  const isIn = (chat: string, item: Unsent) => { for (const { id } of images(item)) pictures.set(id, (pictures.get(id) ?? new Set()).add(chat)); };
   /** Pictures that are gone. */
   const lost = new Set<string>();
+  const found = <T extends Draft>(item: T): T => ({ ...item, attachments: item.attachments.filter(({ id }) => !lost.has(id)) });
+  /** A picture that is gone is no change of the user: another window may have sent the message. */
+  const same = (a: Draft, b: Draft) => sameWords(found(a), found(b));
 
   const parse = ({ data, chat, revision }: ChatRecord): Unsent => {
     const item = decode<Unsent>(data);
     if (typeof item.text !== "string" || !Array.isArray(item.attachments)) throw new Error("Unreadable draft");
     revisions.set(item.id, revision);
-    for (const { id } of images(item)) pictures.set(id, chat);
-    return { ...item, attachments: item.attachments.filter(({ id }) => !lost.has(id)) };
+    isIn(chat, item);
+    return found(item);
   };
   /** All that is there, but for what another one took in. */
   const readAll = async () => {
-    const found = (await storage.heads()).flatMap((head) => {
+    const items = (await storage.heads()).flatMap((head) => {
       if (!head.chat.startsWith(ITEM)) return [];
       // Damaged, or from a newer version: left as it is.
       try { return [parse(head)]; } catch { return []; }
     });
-    const replaced = new Set(found.flatMap(({ replaces = [] }) => replaces.map(({ id }) => id)));
-    return found.filter(({ id }) => !replaced.has(id));
+    const replaced = new Set(items.flatMap(({ replaces = [] }) => replaces.map(({ id }) => id)));
+    return items.filter(({ id }) => !replaced.has(id));
   };
   const read = async (id: string) => (await readAll()).find((item) => item.id === id);
   const pictureOf = async ({ id, dataUrl }: { id: string; dataUrl: string }) => {
     if (dataUrl) return dataUrl;
-    const data = await storage.readBlob(pictures.get(id) ?? "", id);
-    if (!data) lost.add(id);
-    return data;
+    for (const chat of pictures.get(id) ?? []) {
+      const data = await storage.readBlob(chat, id);
+      if (data) return data;
+    }
+    lost.add(id);
+    return undefined;
   };
   /** With its pictures. One that is gone is left out. Rejects when one cannot be read now. */
   const fill = async (item: Unsent): Promise<Unsent> => ({ ...item, attachments: (await Promise.all(item.attachments.map(async (part) => {
@@ -145,11 +157,14 @@ export function createRecords(storage: ChatStorage, window: string) {
       for (const head of heads) {
         if (head.chat.startsWith(ITEM)) continue;
         let messages: readonly Unsent[];
-        try { messages = messagesIn(head); } catch { continue; }
+        try { messages = await messagesIn(head); } catch { continue; }
         try {
           for (const message of messages) {
-            for (const { id } of images(message)) pictures.set(id, head.chat);
-            if (!heads.some(({ chat }) => chat === keyOf(message.id))) await put(message);
+            isIn(head.chat, message);
+            const there = heads.find(({ chat }) => chat === keyOf(message.id));
+            if (!there) await put(message);
+            // A tab of that version was still open, and changed it there.
+            else if (!sameWords(parse(there), message)) await put({ ...message, id: await idOf(message.id + head.data), state: "waiting", held: true });
           }
           await storage.remove({ chat: head.chat, any: true });
         } catch {
@@ -161,7 +176,7 @@ export function createRecords(storage: ChatStorage, window: string) {
   };
 
   return {
-    alone, read, fill,
+    alone, read, fill, same,
     /** Whether no other window can have this message. */
     owns(id: string) {
       const item = known.get(id);
@@ -194,23 +209,25 @@ export function createRecords(storage: ChatStorage, window: string) {
         for (const taken of (next ?? base)?.replaces ?? []) await remove(taken.id);
         await remove(id);
       };
+      let done = false;
+      let now: Unsent | undefined;
+      const attempt = async () => {
+        now = await read(id);
+        if (!base || now?.state !== base.state || !same(now, base)) return;
+        await write();
+        done = true;
+      };
       // One on its way is only ever removed, by whoever learns that it arrived.
-      if (!base || mine || this.owns(id) || (!next && base.state === "sending")) {
+      if (!base || this.owns(id) || base.state === "sending") {
         await write();
         return undefined;
       }
-      let done = false;
-      let now: Unsent | undefined;
-      await alone(lockOf(id), async () => {
-        now = await read(id);
-        if (now?.state !== base.state || !sameWords(now, base)) return;
-        await write();
-        done = true;
-      }, true);
+      if (mine) await attempt();
+      else await alone(lockOf(id), attempt, true);
       if (done) return undefined;
       now ??= await read(id);
       if (now) now = await fill(now).catch(() => now!);
-      const fork: Unsent | undefined = !next || sameWords(next, base) || (now && sameWords(next, now)) ? undefined : { ...next, id: crypto.randomUUID(), state: "waiting", held: true };
+      const fork: Unsent | undefined = !next || same(next, base) || (now && same(next, now)) ? undefined : { ...next, id: crypto.randomUUID(), state: "waiting", held: true };
       if (fork) await put(fork);
       if (!now) known.delete(id);
       return { now, fork };

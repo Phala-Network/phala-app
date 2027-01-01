@@ -2658,6 +2658,80 @@ test("another tab waits for a delayed request instead of offering to send it twi
   await expect(composer(other)).toHaveValue("");
 });
 
+test("two tabs keep a draft each, and one that is closed leaves its words to the other", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, "First");
+  await answered(page, "First");
+  await replyEnded(page);
+  await composer(page).fill("Written here");
+  await page.waitForTimeout(1000);
+  const other = await page.context().newPage();
+  await other.goto("/");
+  await chatRow(other, "(A title from the model|First)").click({ force: true });
+  await expect(other.getByText("You said: First")).toBeVisible();
+  await expect(encrypted(other)).toBeVisible();
+  await expect(composer(other)).toHaveValue("");
+  await page.close();
+  await expect(composer(other)).toHaveValue("Written here");
+  await other.waitForTimeout(1000);
+  await other.reload();
+  await expect(composer(other)).toHaveValue("Written here");
+});
+
+test("a waiting message that two tabs send in the same moment goes once", async ({ page }) => {
+  await setUp(page, newUser());
+  await useModel(page, "Slow");
+  await send(page, "Count");
+  await expect(page.getByText(/\bn3\b/).first()).toBeVisible();
+  await composer(page).fill("Once only");
+  await page.getByRole("button", { name: "Add to the queue", exact: true }).click();
+  await page.getByRole("button", { name: "Stop the reply" }).click();
+  await expect(page.getByTestId("transcript").getByText("You stopped this reply.")).toBeVisible();
+  await page.waitForTimeout(1000);
+  const other = await page.context().newPage();
+  await other.goto("/");
+  await chatRow(other, "(A title from the model|Count)").click({ force: true });
+  const go = (at) => at.getByRole("button", { name: "Send next", exact: true });
+  for (const at of [page, other]) await expect(at.getByRole("group", { name: "Queued messages" }).getByText("Once only")).toBeVisible();
+  await expect(go(other)).toBeEnabled();
+  await Promise.all([page, other].map((at) => go(at).click()));
+  for (const at of [page, other]) {
+    await expect(at.getByRole("heading", { name: "You: Once only" })).toHaveCount(1);
+    await expect(at.getByRole("group", { name: "Queued messages" })).toHaveCount(0);
+  }
+  await page.waitForTimeout(1000);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "You: Once only" })).toHaveCount(1);
+  await expect(page.getByText(/^\d\/\d$/)).toHaveCount(0);
+});
+
+test("a message that was sent just before the page is closed is not in the field again", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, "First");
+  await answered(page, "First");
+  await replyEnded(page);
+  for (const [at, pause] of [0, 20, 60].entries()) {
+    const text = `Gone ${at}`;
+    await composer(page).fill(text);
+    await page.waitForTimeout(600);
+    await composer(page).press("Enter");
+    await expect(composer(page)).toHaveValue("");
+    await page.waitForTimeout(pause);
+    await page.reload();
+    await expect(encrypted(page)).toBeVisible();
+    // Either the chat has it, or it is said that it was not sent.
+    await expect(page.getByText(`You said: ${text}`).or(page.getByText("Not sent", { exact: true }))).toBeVisible();
+    await expect(composer(page)).toHaveValue("");
+    if (await page.getByText("Not sent", { exact: true }).count()) {
+      await page.getByRole("button", { name: "Add to draft" }).click();
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(page.getByText(`You said: ${text}`)).toBeVisible();
+    }
+    await expect(page.getByText(`You said: ${text}`)).toHaveCount(1);
+    await expect(reply(page, "Encrypted")).toHaveCount(at + 2);
+  }
+});
+
 test("an edit that is still on its way in one tab is not offered in another", async ({ page }) => {
   await setUp(page, newUser());
   await send(page, "Bread");

@@ -247,7 +247,7 @@ async function noted() {
   device.hold();
   await app.pass();
   // It is shown as sent at once.
-  expect([app.turns.length, app.asked.includes("write"), app.waiting(), app.going()]).toEqual([0, false, [], ["On its way"]]);
+  expect([app.turns.length, app.asked.includes("write"), app.waiting(), app.going(), app.store.messages().map((message) => textOf(message))]).toEqual([0, false, [], ["On its way"], ["On its way"]]);
   return { ...app, ...device };
 }
 

@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.18.0-beta.1](https://github.com/Phala-Network/phala-app/compare/desktop-v0.17.0...desktop-v0.18.0-beta.1) (2026-12-30)
+
+Private AI Proxy is now called Phala. This is the first release built from [Phala-Network/phala-app](https://github.com/Phala-Network/phala-app).
+
+### Upgrade notes
+
+* Your sign-in, settings, connected agents and API keys stay as they are. The app updates in place and is then named Phala.
+* The command is now `phala-ai`. The old commands `pap`, `private-ai-proxy` and `aci` keep working.
+* If you saved an older copy of `install.sh` or `install.ps1`, download it again. Older copies reject this version and change nothing.
+* Package names in npm, Homebrew, WinGet and the Linux repositories do not change in this release.
+
+### Features
+
+* **desktop:** rename the app to Phala, with the Phala icon ([b1154f3](https://github.com/Phala-Network/phala-app/commit/b1154f3230e0c930d9e5a32cfc3b4099e658b671), [8966c4a](https://github.com/Phala-Network/phala-app/commit/8966c4aa32971e5dca1b90d20a7154a6a4d2fe96))
+* **desktop:** add the `phala-ai` command ([7f1e3c3](https://github.com/Phala-Network/phala-app/commit/7f1e3c3c4b9b779ad9773bbe952c03ec1ad57cf2))
+* **desktop:** install updates from the web UI ([b1d996f](https://github.com/Phala-Network/phala-app/commit/b1d996f88d0d945cfb9bcf15da083ff17f2786cf))
+
+
+### Bug Fixes
+
+* **desktop:** keep the loaded API key when protection is started twice ([ca468c6](https://github.com/Phala-Network/phala-app/commit/ca468c61214c9494ca92496e4d3dfaff7f01f7a4))
+* **desktop:** keep web UI sign-in across service restarts and upgrades ([3421c36](https://github.com/Phala-Network/phala-app/commit/3421c36e0ca32dcf6f132d6dc007959e049ac9dc))
+
 ## [0.17.0](https://github.com/Dstack-TEE/private-ai-gateway/compare/desktop-v0.16.0...desktop-v0.17.0) (2026-12-28)
 
 This release covers every change since 0.16.0.

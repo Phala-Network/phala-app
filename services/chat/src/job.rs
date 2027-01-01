@@ -15,6 +15,7 @@ use crate::error::{ErrorKind, Result};
 use crate::gateway::{Exchange, ReplyRequest};
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{EndState, Event, Found, ReplyError, SearchError};
+use crate::request::Limit;
 use crate::search::{self, Page};
 use crate::store::{self, RunKind, RunState, Writer};
 use crate::title;
@@ -52,6 +53,8 @@ pub struct Job {
     pub tools: Option<Tools>,
     /// Only with `Tools::Computer`.
     pub workspace: Option<Workspace>,
+    /// Ends the run earlier than the service would.
+    pub limit: Option<Limit>,
     pub store: Option<ReplyStore>,
     pub active: Arc<ActiveRun>,
     /// Counts it among the runs of its vault.
@@ -146,7 +149,10 @@ pub enum Outcome {
 impl Job {
     /// `held` is what the run holds once its request is sent.
     pub async fn run(mut self, held: usize) {
-        let deadline = Instant::now() + RUN_TIME;
+        let time = self
+            .limit
+            .map_or(RUN_TIME, |limit| Duration::from_secs(limit.seconds));
+        let deadline = Instant::now() + time;
         let mut workspace = self.workspace.take();
         let outcome = self.generate(&mut workspace, deadline, held).await;
         let (state, error) = match outcome {
@@ -280,6 +286,7 @@ impl Job {
         let mut finished = false;
         let mut said = Wish::default();
         let mut wishes = false;
+        let mut left = self.limit.map_or(usize::MAX, |limit| limit.bytes);
         loop {
             let chunk = tokio::select! {
                 biased;
@@ -323,6 +330,12 @@ impl Job {
                     said.add(tools, &call);
                 }
             }
+            let length =
+                [&chunk.reasoning, &chunk.text].map(|text| text.as_ref().map_or(0, String::len));
+            let Some(rest) = left.checked_sub(length.iter().sum()) else {
+                return Err(self.cut_off());
+            };
+            left = rest;
             let fits = chunk
                 .reasoning
                 .is_none_or(|text| self.write(text, |text| Event::Reasoning { text }))
@@ -593,6 +606,7 @@ mod tests {
             instance: "here",
             state: RunState::Running,
             lease_seconds: 60.0,
+            limited: false,
         };
         writer.insert_run(run).await.unwrap();
         writer.commit().await.unwrap();

@@ -2070,6 +2070,11 @@ test("under a new reply up to three questions can be asked next, until one is pr
   await box.fill("");
   await ask(page);
   await expect(next).toBeVisible({ timeout: 30_000 });
+  // Nothing can be sent while an earlier message is being changed.
+  await page.getByRole("button", { name: "Edit message" }).last().click({ force: true });
+  for (const question of await next.getByRole("button").all()) await expect(question).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(next.getByRole("button").first()).toBeEnabled();
   const chat = page.url();
   await page.getByRole("button", { name: "Flat sourdough", exact: true }).click({ force: true });
   await expect(next).toHaveCount(0);

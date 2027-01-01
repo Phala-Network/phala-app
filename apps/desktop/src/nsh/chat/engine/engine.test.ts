@@ -13,11 +13,11 @@ import { ChatError, type AssistantMessage, type ChannelProof, type ChatTransport
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
-async function ready(options: { device?: KeyValues; client?: (storage: ChatStorage) => ChatStorage; silence?: number; verify?: () => Promise<void>; storage?: ChatStorage; service?: ReturnType<typeof fakeService>; onReply?: (id: string, whole: boolean) => void } = {}) {
+async function ready(options: { device?: KeyValues; client?: (storage: ChatStorage) => ChatStorage; silence?: number; verify?: () => Promise<void>; storage?: ChatStorage; service?: ReturnType<typeof fakeService>; onReply?: (id: string, whole: boolean) => void; onAnswered?: (id: string, replyId: string) => void } = {}) {
   const service = options.service ?? fakeService({ verify: options.verify, chats: options.storage });
   const { transport, requests, cancelled, failures } = service;
   const storage = options.client?.(service.storage) ?? service.storage;
-  const engine = createChatEngine({ transport, storage, account: "account", device: options.device ?? memoryValues(), onChange: () => {}, onReply: options.onReply, retryDelay: () => 1, silence: options.silence });
+  const engine = createChatEngine({ transport, storage, account: "account", device: options.device ?? memoryValues(), onChange: () => {}, onReply: options.onReply, onAnswered: options.onAnswered, retryDelay: () => 1, silence: options.silence });
   await Promise.all([engine.verify(), engine.load()]);
   const conversation = () => engine.state().conversations.find(({ id }) => id === engine.state().selectedId)!;
   const messages = () => activePath(conversation());
@@ -212,6 +212,25 @@ test("the end of a reply is told once, but not of one that the user stopped", as
   chat.engine.send({ text: "two" }, "m");
   await settle();
   chat.engine.stop();
+  await settle();
+  expect(told.length).toBe(1);
+});
+
+test("only where a message was sent from is its whole reply told of", async () => {
+  const told: unknown[] = [];
+  const first = await ready({ onAnswered: (...reply) => told.push(["first", ...reply]) });
+  first.engine.send({ text: "one" }, "m");
+  await settle();
+  await first.engine.saved();
+  const second = await ready({ service: first.service, onAnswered: (...reply) => told.push(["second", ...reply]) });
+  second.engine.select(first.conversation().id);
+  await settle();
+  await first.answer("Done.");
+  expect(second.texts()).toEqual(["one", "Done."]);
+  expect(told).toEqual([["first", first.conversation().id, first.last().id]]);
+  first.engine.send({ text: "two" }, "m");
+  await settle();
+  first.engine.stop();
   await settle();
   expect(told.length).toBe(1);
 });

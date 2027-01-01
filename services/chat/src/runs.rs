@@ -24,6 +24,8 @@ use crate::workspace::Workspace;
 use crate::{App, Stage, now};
 
 const STARTS_PER_MINUTE: i64 = 20;
+/// Of runs with a limit of their own.
+const LIMITED_STARTS_PER_MINUTE: i64 = 10;
 /// Ids older than this are refused. Runs are kept twice as long, so an id is
 /// always known for as long as it could start.
 const ID_AGE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -58,7 +60,6 @@ pub async fn start(
         return Err(Error::from(ErrorKind::Service).retry_after(1));
     }
     check_id(id)?;
-    let place = allowance.run()?;
     // Before anything is built from what the client sent.
     let mut room = app
         .registry
@@ -75,8 +76,10 @@ pub async fn start(
         tools,
         computer,
         parts,
+        limit,
         store: input,
     } = prepared?;
+    let place = allowance.run(limit.is_some())?;
     let offered = match tools {
         None => true,
         Some(Tools::Search) => app.search.is_some(),
@@ -101,7 +104,7 @@ pub async fn start(
     let target = input
         .as_ref()
         .map(|store| (store.chat_id, store.reply.record_id));
-    check_starts(&mut writer).await?;
+    check_starts(&mut writer, limit.is_some()).await?;
     if let Some((chat, _)) = target
         && writer.is_busy(chat, kind).await?
     {
@@ -133,6 +136,7 @@ pub async fn start(
             instance: &app.instance,
             state: RunState::Running,
             lease_seconds: app.timing.lease.as_secs_f64(),
+            limited: limit.is_some(),
         })
         .await?;
     let mut log = ReplyLog::new(
@@ -175,6 +179,7 @@ pub async fn start(
         title_prompt,
         tools,
         workspace,
+        limit,
         store,
         active: active.clone(),
         place,
@@ -217,7 +222,7 @@ pub async fn cancel(app: &App, owner: &Owner, vault: Uuid, id: Uuid) -> Result<R
         };
     }
     check_id(id).map_err(|_| ErrorKind::NotFound)?;
-    check_starts(&mut writer).await?;
+    check_starts(&mut writer, false).await?;
     let run = writer
         .insert_run(NewRun {
             id,
@@ -226,6 +231,7 @@ pub async fn cancel(app: &App, owner: &Owner, vault: Uuid, id: Uuid) -> Result<R
             instance: &app.instance,
             state: RunState::Stopped,
             lease_seconds: 0.0,
+            limited: false,
         })
         .await?;
     writer.commit().await?;
@@ -276,8 +282,13 @@ fn check_id(id: Uuid) -> Result<()> {
     Ok(())
 }
 
-async fn check_starts(writer: &mut Writer) -> Result<()> {
-    if writer.recent_starts().await? >= STARTS_PER_MINUTE {
+async fn check_starts(writer: &mut Writer, limited: bool) -> Result<()> {
+    let most = if limited {
+        LIMITED_STARTS_PER_MINUTE
+    } else {
+        STARTS_PER_MINUTE
+    };
+    if writer.recent_starts(limited).await? >= most {
         return Err(Error::from(ErrorKind::RateLimit).retry_after(60));
     }
     Ok(())

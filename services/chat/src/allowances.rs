@@ -24,6 +24,8 @@ const TURNS: usize = 3;
 const TURN_WAIT: Duration = Duration::from_secs(10);
 /// Those active now.
 const RUNS: usize = 4;
+/// The same of runs with a limit of their own, which take no place from the others.
+const LIMITED_RUNS: usize = 2;
 /// For runs and those who follow them, and for answers on their way.
 const RUN_BYTES: usize = 512 * MIB;
 const ANSWER_BYTES: usize = 128 * MIB;
@@ -145,6 +147,7 @@ impl Rooms {
 pub struct Allowance {
     turns: Arc<Semaphore>,
     runs: Arc<Semaphore>,
+    limited_runs: Arc<Semaphore>,
     pub run_bytes: Budget,
     pub answer_bytes: Budget,
 }
@@ -154,6 +157,7 @@ impl Default for Allowance {
         Self {
             turns: Arc::new(Semaphore::new(TURNS)),
             runs: Arc::new(Semaphore::new(RUNS)),
+            limited_runs: Arc::new(Semaphore::new(LIMITED_RUNS)),
             run_bytes: Budget::new(RUN_BYTES),
             answer_bytes: Budget::new(ANSWER_BYTES),
         }
@@ -178,9 +182,14 @@ impl Allowance {
         }
     }
 
-    /// A place for one more run.
-    pub fn run(&self) -> Result<OwnedSemaphorePermit> {
-        let place = self.runs.clone().try_acquire_owned();
+    /// A place for one more run, among those with a limit of their own or the others.
+    pub fn run(&self, limited: bool) -> Result<OwnedSemaphorePermit> {
+        let runs = if limited {
+            &self.limited_runs
+        } else {
+            &self.runs
+        };
+        let place = runs.clone().try_acquire_owned();
         place.map_err(|_| ErrorKind::Busy.into())
     }
 }
@@ -221,25 +230,25 @@ mod tests {
         for _ in 0..TURNS {
             turns.push(thief.turn().await.unwrap());
         }
-        let runs: Vec<_> = (0..RUNS).map(|_| thief.run().unwrap()).collect();
+        let runs: Vec<_> = (0..RUNS).map(|_| thief.run(false).unwrap()).collect();
         let room = thief.run_bytes.take(RUN_BYTES).unwrap();
         // Another request with the same secret finds the same limits.
         let again = of("redpill", "alice", 1);
         assert_eq!(again.turn().await.err().unwrap().kind, ErrorKind::RateLimit);
-        assert_eq!(again.run().unwrap_err().kind, ErrorKind::Busy);
+        assert_eq!(again.run(false).unwrap_err().kind, ErrorKind::Busy);
         assert!(again.run_bytes.take(1).is_none());
         for other in [
             of("redpill", "alice", 2),
             of("redpill", "bob", 1),
             of("phala", "alice", 1),
         ] {
-            assert!(other.turn().await.is_ok() && other.run().is_ok());
+            assert!(other.turn().await.is_ok() && other.run(false).is_ok());
             assert!(other.run_bytes.take(RUN_BYTES).is_some());
         }
         turns.pop();
         assert!(again.turn().await.is_ok());
         drop((runs, room));
-        assert!(again.run().is_ok() && again.run_bytes.take(RUN_BYTES).is_some());
+        assert!(again.run(false).is_ok() && again.run_bytes.take(RUN_BYTES).is_some());
     }
 
     #[test]

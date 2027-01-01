@@ -119,6 +119,7 @@ export function createChatStore(options: ChatStoreOptions) {
       if (chat) await unsent.clear([chat]);
     },
     onReply: (id, whole) => untracked(() => noticeReply(id, whole)),
+    onAnswered: (id, replyId) => untracked(() => next.answered(id, replyId)),
     awaited: (id) => untracked(() => noticesOn() || unsent.waiting(id)),
     // Text that arrives within one frame renders once.
     schedule: (apply) => void requestAnimationFrame(apply),
@@ -261,18 +262,6 @@ export function createChatStore(options: ChatStoreOptions) {
     check: options.transport.check,
   });
 
-  const next = createNextQuestions({
-    transport: options.transport, chat: selected, on: nextQuestionsOn, open: () => open() && seen() > 0,
-    goesOn: () => {
-      const { text, attachments, reading } = unsent.draft();
-      return Boolean(text || attachments.length || reading.length || unsent.queue().length || dictations.of((field) => field === selected().id));
-    },
-    least: (id) => {
-      const model = features()?.reasoning && models().find((listed) => listed.id === id);
-      return model ? thinkingLevels(model).find(({ value }) => value)?.value : undefined;
-    },
-  });
-
   const aloud = createReadAloud(options.host?.voices, () => notify(t("aloud.failed"), "passing"));
 
   // What was written for a temporary chat goes with it.
@@ -287,6 +276,18 @@ export function createChatStore(options: ChatStoreOptions) {
   const importing = signal<{ count: number; all: number; stop: () => void } | undefined>(undefined);
   const readyIn = (chat: Conversation) => open() && !chat.body && !chat.behind && !chat.binnedUntil && Boolean(modelIn(chat));
   const ready = computed(() => readyIn(selected()));
+  const next = createNextQuestions({
+    transport: options.transport, chat: selected, readsFiles: () => Boolean(project()?.files.length), on: nextQuestionsOn, limit: () => features()?.limit,
+    open: () => ready() && !expired() && seen() > 0,
+    goesOn: () => {
+      const { text, attachments, reading } = unsent.draft();
+      return Boolean(text || attachments.length || reading.length || unsent.queue().length || dictations.of((field) => field === selected().id));
+    },
+    least: (id) => {
+      const model = features()?.reasoning && models().find((listed) => listed.id === id);
+      return model ? thinkingLevels(model).find(({ value }) => value)?.value : undefined;
+    },
+  });
   /** The connection is being proven, or the models are being read. What is sent now waits on this device for that. */
   const proving = () => online() && !selected().binnedUntil && (state().channel.state === "verifying" || (open() && !models().length && listings() > 0));
   /** The rest of a chat is still being read. What is sent to it now waits on this device for that. */
@@ -382,7 +383,7 @@ export function createChatStore(options: ChatStoreOptions) {
       return result;
     },
     /** What the user may want to ask next. `ask` sends one of them, and the draft stays. */
-    next: { ...next, ask: (question: string) => ready() && !unsent.writing() && unsent.sendTo(selected().id, question, model(), selected().id) },
+    next: { ...next, ask: (question: string) => next.usable() && !unsent.writing() && unsent.sendTo(selected().id, question, model(), selected().id) },
     unsent, dictations, aloud, features: () => features() ?? {}, searches, usesComputer, computer: () => state().computer, computerWaits: () => state().computerWaits, links,
     /** Sends the draft of a chat, or puts it in the queue while a reply is written there, the connection is being proven or the chat is being read. While its files are being read it waits for them. Returns which, or nothing when it cannot go now. */
     sendDraft, proving,

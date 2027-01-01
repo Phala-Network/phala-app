@@ -6,7 +6,7 @@ import { clientKeyView } from "./client-key";
 import { maskClientKey } from "../shared/lib/format";
 import { formatCount } from "../shared/lib/intl";
 import { useCopy } from "./pages/use-copy";
-import { confirmedBilling, followBalance, showsPlan, usedUpPlan, weeklyUsage } from "./pages/account-balance";
+import { balanceText, confirmedBilling, followBalance, moneyLeft, showsPlan, usedUpPlan, weeklyUsage } from "./pages/account-balance";
 import { agentsView } from "./pages/agents";
 import { AccessNotice, AgentRow } from "./pages/agent-row";
 import { LocalApiExamples } from "./pages/local-api-examples";
@@ -215,6 +215,10 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
   followBalance(() => props.enabled, balances);
   const scopeSlug = (value: AccountBalance) => props.profile.provider === "phala" ? value.scope.workspaceSlug : value.scope.organizationSlug;
   const billingLink = (value: AccountBalance) => capabilities.accountPortalLinks && value.canTopUp && Boolean(scopeSlug(value));
+  const amount = (value: AccountBalance) => {
+    const left = moneyLeft(props.profile, value);
+    return left === undefined ? undefined : formatMoney(left);
+  };
   const openBilling = async (value: AccountBalance) => {
     const slug = scopeSlug(value);
     if (!slug || !value.canTopUp) return;
@@ -228,11 +232,11 @@ function AccountBalanceValue(props: { profile: ConfidentialProfile; enabled: boo
     <If when={balance()}>
       {(value) => (
         <If when={showsPlan(props.profile, value())} else={
-          <View tooltip={value().grantedUsd != null && Number(value().grantedUsd) > 0 ? <Hint label={t("overview.promo", { amount: formatMoney(Number(value().grantedUsd)) })} /> : undefined}>
+          <View tooltip={amount(value()) && value().grantedUsd != null && Number(value().grantedUsd) > 0 ? <Hint label={t("overview.promo", { amount: formatMoney(Number(value().grantedUsd)) })} /> : undefined}>
             <If when={billingLink(value())} else={
-              <Text class="text-sm text-muted-foreground">{t("overview.balance", { amount: formatMoney(Number(value().balanceUsd)) })}</Text>
+              <Text class="text-sm text-muted-foreground">{balanceText(props.profile, value())}</Text>
             }>
-              <Button label={formatMoney(Number(value().balanceUsd))} onPress={() => void openBilling(value())} />
+              <Button label={amount(value()) ?? balanceText(props.profile, value())} onPress={() => void openBilling(value())} />
             </If>
           </View>
         }>

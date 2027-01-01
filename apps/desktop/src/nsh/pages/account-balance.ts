@@ -37,15 +37,22 @@ export function confirmedBilling(credential: () => unknown, balance: () => Accou
 }
 
 /**
+ * The money left, where it is known. What Phala reports is its own part alone, and
+ * not the Balance that its website shows, so nothing is said or concluded from it.
+ */
+export const moneyLeft = ({ provider }: Pick<ConfidentialProfile, "provider">, { balanceUsd }: AccountBalance): number | undefined =>
+  provider === "phala" || balanceUsd == null ? undefined : Number(balanceUsd);
+
+/**
  * What a plan with nothing left means. The service then takes the balance only
  * where the key may use it, and refuses the requests otherwise; where it is not
  * known which of them holds, only the end of the plan is said.
  */
-export function usedUpPlan({ auth }: ConfidentialProfile, balance: AccountBalance): { text: string; paysOn: boolean; empty: boolean } | undefined {
-  const account = auth.kind === "oauth" ? auth : undefined;
+export function usedUpPlan(profile: ConfidentialProfile, balance: AccountBalance): { text: string; paysOn: boolean; empty: boolean } | undefined {
+  const account = profile.auth.kind === "oauth" ? profile.auth : undefined;
   if (balance.subscriptionInactive || (balance.funding ?? account?.funding) === "credits" || (balance.usedPercent ?? 0) < 100) return undefined;
   const beyond = balance.overflowToCredits ?? account?.overflowToCredits;
-  const left = balance.balanceUsd == null ? undefined : Number(balance.balanceUsd);
+  const left = moneyLeft(profile, balance);
   const paysOn = beyond === true && left !== undefined && left > 0;
   const empty = beyond === true && left !== undefined && left <= 0;
   const reset = balance.resetsAt ? Date.parse(balance.resetsAt) : NaN;
@@ -60,9 +67,15 @@ export function showsPlan({ auth }: ConfidentialProfile, balance: AccountBalance
   return balance.subscriptionInactive || funding === "subscription" || balance.balanceUsd == null;
 }
 
+/** The Balance, with its amount where that is known. */
+export function balanceText(profile: Pick<ConfidentialProfile, "provider">, balance: AccountBalance): string {
+  const left = moneyLeft(profile, balance);
+  return left === undefined ? t("profile.balance") : t("overview.balance", { amount: formatMoney(left) });
+}
+
 /** What is left to pay with. */
 export const whatIsLeft = (profile: ConfidentialProfile, balance: AccountBalance): string | undefined =>
-  showsPlan(profile, balance) ? weeklyUsage(balance, profile.provider)?.replace("\n", " · ") : t("overview.balance", { amount: formatMoney(Number(balance.balanceUsd)) });
+  showsPlan(profile, balance) ? weeklyUsage(balance, profile.provider)?.replace("\n", " · ") : balanceText(profile, balance);
 
 /** Refresh after returning from billing and once a minute while the account is visible. */
 export function followBalance<T>(enabled: () => boolean, balances: ResourceControls<T>) {

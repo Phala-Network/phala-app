@@ -120,6 +120,15 @@ test("what the provider does not say is left out", async () => {
   expect(account?.payers[0]?.plan).toBeUndefined();
 });
 
+test("the Balance of a Phala account has no amount, as Phala says only a part of it", async () => {
+  saved = JSON.stringify({ kept: { person: { ...person, provider: "phala" }, held: [held("1"), { ...held("2"), funding: "subscription" }], paying: "1" }, dropped: [] });
+  provider = async () => Response.json({ credits: { balance: "0" }, plan_name: "Pro", used_percent: 62 });
+  const service = start();
+  await service.restore();
+  const account = await service.payers!.refresh();
+  expect(account?.payers.map(({ balance, plan }) => [balance, plan?.usedPercent])).toEqual([[undefined, undefined], [undefined, 62]]);
+});
+
 test("another tab has every change at once, also while the provider does not answer", async () => {
   const [here, there] = [start(), start()];
   const seen: (string | undefined)[] = [];

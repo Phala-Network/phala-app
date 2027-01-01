@@ -320,7 +320,33 @@ export function createChatEngine(options: EngineOptions) {
       for (let from = 0; from < ids.length; from += AT_ONCE) await read(...ids.slice(from, from + AT_ONCE));
     },
 
-    /** Reads a chat as it is stored now, with what other devices changed. Returns how far, as `ChatStorage.readTo`. */
+    /**
+     * All chats with their messages, as they are stored now, for a copy of everything. `unread`: those that
+     * cannot be read. `unknown`: how many entries this version cannot tell what they are. `heard`: the service
+     * could be asked for all of it. Otherwise it is what this device has.
+     */
+    async readWhole(): Promise<{ chats: Conversation[]; unread: Conversation[]; unknown: number; heard: boolean }> {
+      const heard = await records.sync("all");
+      if (heard) await take(await records.all());
+      const listed = state().conversations.filter(({ temporary, binnedUntil, body, messages }) => !temporary && !binnedUntil && (body || messages.length));
+      const chats: Conversation[] = [];
+      const unread: Conversation[] = [];
+      for (let from = 0; from < listed.length; from += AT_ONCE) {
+        const part = listed.slice(from, from + AT_ONCE);
+        const found = await records.messages(part.map(({ id }) => id), false, true).catch(() => undefined);
+        for (const chat of part) {
+          // What is being written here is further than what is stored.
+          const isAhead = !chat.body && !chat.behind && (!records.isStored(chat.id) || streaming(chat.id) || records.unsaved(chat.id));
+          const read = found?.get(chat.id);
+          if (isAhead) chats.push(find(chat.id) ?? chat);
+          else if (typeof read === "object") chats.push({ ...chat, body: undefined, behind: undefined, ...read });
+          else unread.push(chat);
+        }
+      }
+      return { chats, unread, unknown: records.others() + state().history.unreadable, heard };
+    },
+
+    /** Reads a chat as it is stored now, with what other devices changed. Returns how far, as `ChatStorage.readTo`. Rejects when not all of it could be read: a message that another device deleted may still show then. */
     async refresh(id: string): Promise<number> {
       const head = (await storage.heads()).find(({ chat }) => chat === id);
       if (storage.sync) await storage.sync(id);

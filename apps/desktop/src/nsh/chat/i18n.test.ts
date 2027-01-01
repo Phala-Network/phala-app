@@ -23,7 +23,7 @@ test("counts and sentences follow the language", () => {
   const texts = () => [countText("list.unreadable", 1), countText("list.unreadable", 2048), countText("webSearch.done", 2048, { query: "tides" }), sentences(t("bin.emptyAbout"), undefined, t("erase.temporary"))];
   setLocale("en");
   expect(texts()).toEqual([
-    "1 chat was saved by another version of this app and cannot be shown.", "2,048 chats were saved by another version of this app and cannot be shown.", "Searched for “tides” · 2,048 sources",
+    "1 saved entry cannot be read here. It is kept as it is.", "2,048 saved entries cannot be read here. They are kept as they are.", "Searched for “tides” · 2,048 sources",
     "Every chat in the bin is deleted for good. It is deleted at once. This cannot be undone.",
   ]);
   setLocale("zh-CN");

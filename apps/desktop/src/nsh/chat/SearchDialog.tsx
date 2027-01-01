@@ -40,9 +40,10 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; /*
   });
   /** Why there may be more than what shows. */
   const unfinished = computed(() => {
-    const { state } = props.store.history();
+    const { state, unheard } = props.store.history();
     if (state !== "ready") return t(state === "loading" ? "list.loading" : "list.failed");
-    if (!query().trim() || !left()) return undefined;
+    if (!query().trim()) return undefined;
+    if (!left()) return unheard ? t("search.unheard") : undefined;
     const all = conversations().length;
     return t(failed() ? "search.part" : "search.reading", { count: all - left(), all });
   });

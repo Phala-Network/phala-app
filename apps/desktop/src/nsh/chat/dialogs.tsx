@@ -7,7 +7,7 @@ import { savedChat } from "./address";
 import { deleteDate, overdue } from "./engine/auto-delete";
 import { fileName, toJson, toMarkdown } from "./engine/history";
 import { BIN } from "./engine/storage";
-import { attachmentsOf, withFollowing } from "./engine/tree";
+import { attachmentsOf, filesGivenIn, withFollowing } from "./engine/tree";
 import type { Conversation, Message } from "./engine/types";
 import { countText, sentences, t } from "./i18n";
 import { modelName } from "./models";
@@ -206,25 +206,34 @@ const NAMED = 5;
 const named = (names: readonly string[]) =>
   formatList(names.length > NAMED + 1 ? [...names.slice(0, NAMED), t("export.more", { count: names.length - NAMED })] : names);
 
-/** A backup that silently misses a chat is worse than none: what cannot be read is named first. */
-export async function exportAll(store: ChatStore) {
-  await store.engine.readAll();
+/** Everything as one file, and in words what is not in it. Nothing when no chat could be read. */
+export async function prepareExport(store: ChatStore): Promise<{ gaps: string[]; content: string; at: number } | undefined> {
+  const { chats, unread, unknown, heard } = await store.engine.readWhole();
   const { projects, missing } = await store.engine.wholeProjects();
-  const unread = store.conversations().filter(({ body }) => body);
-  const read = store.conversations().filter(({ body }) => !body);
-  if (!read.length) return notify(t("export.noneRead"), "danger");
-  const { unreadable, settingsUnreadable } = store.history();
+  if (!chats.length) return undefined;
+  const { settingsUnreadable } = store.history();
+  const given = chats.flatMap(({ messages }) => messages.flatMap(filesGivenIn));
   const gaps = [
+    !heard && t("export.unheard"),
     unread.length && t("export.chatsMissing", { chats: named(unread.map(({ title }) => title)) }),
-    unreadable && countText("list.unreadable", unreadable),
+    unknown && countText("list.unreadable", unknown),
     missing.length && t("export.filesMissing", { files: named(missing) }),
+    given.length && t("export.givenMissing", { files: named(given.map(({ name }) => name)) }),
     settingsUnreadable && t("export.settingsMissing"),
-  ].filter(Boolean);
+  ].filter((gap) => typeof gap === "string");
+  const at = Date.now();
+  return { gaps, at, content: toJson(chats, projects, settingsUnreadable ? { instructions: "" } : store.settings(), at) };
+}
+
+/** A backup that silently misses a chat is worse than none: what is not in it is named first. */
+export async function exportAll(store: ChatStore) {
+  const whole = await prepareExport(store);
+  if (!whole) return notify(t("export.noneRead"), "danger");
+  const { gaps, content, at } = whole;
   if (gaps.length && !await choose({
     title: t("export.missingTitle"), description: gaps.join("\n\n"), cancel: t("common.cancel"), answers: [{ id: "export", label: t("export.anyway") }],
   })) return;
-  const now = Date.now();
-  await save(store, `chats-${new Date(now).toISOString().slice(0, 10)}.json`, toJson(read, projects, store.settings(), now));
+  await save(store, `chats-${new Date(at).toISOString().slice(0, 10)}.json`, content);
 }
 
 /** Asks for the new name in the system's alert. Where that has no field, `sheet` opens ours. */

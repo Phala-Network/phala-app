@@ -1,9 +1,11 @@
 import { expect, open, test } from "nsh/test";
-import { memoryStorage, memoryValues, plainStorage } from "./engine/storage";
+import { type ChatStorage, memoryStorage, memoryValues, plainStorage } from "./engine/storage";
 import { createChatEngine } from "./engine/engine";
 import { idleService } from "./engine/fake-service";
+import { prepareExport } from "./dialogs";
 import { encode, recordsOf } from "./engine/stored";
-import type { Conversation } from "./engine/types";
+import { ChatError, type Conversation, type Message, type WholeProject } from "./engine/types";
+import { createChatStore } from "./store";
 
 const ACCOUNT = "redpill-demo";
 const newer = JSON.stringify({ version: 99, value: { other: 1 } });
@@ -29,7 +31,7 @@ test("what cannot be exported is named before anything is", async () => {
   await app.waitFor("text:Not everything can be exported");
   const told = app.texts().find((text) => text.includes("not be read: Half"))!;
   expect(told.split("\n\n")).toEqual([
-    "These chats could not be read: Half.", "1 chat was saved by another version of this app and cannot be shown.",
+    "These chats could not be read: Half.", "1 saved entry cannot be read here. It is kept as it is.",
     "These files of projects could not be read: tides.txt.", "Your instructions and what is remembered could not be read.",
   ]);
   await app.press("label:Export the rest");
@@ -51,4 +53,48 @@ test("a chat that a newer version stores meanwhile counts as unreadable, until i
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(counts).toEqual([0, 2, 1, 0]);
   engine.dispose();
+});
+
+interface Saved { settings: { instructions: string }; conversations: Conversation[]; projects: WholeProject[] }
+async function exported(storage: ChatStorage, before: (store: ReturnType<typeof createChatStore>) => Promise<void> = async () => {}) {
+  const store = createChatStore({ account: "account", storage, device: memoryValues(), transport: idleService(), online: () => true });
+  await store.loaded;
+  await before(store);
+  const whole = (await prepareExport(store))!;
+  store.engine.dispose();
+  const saved: Saved = JSON.parse(whole.content);
+  return { gaps: whole.gaps, saved, chats: saved.conversations.map(({ title, messages }) => [title, messages.length]).sort() };
+}
+
+test("the file has what is stored now, also what another device wrote since, and nothing that is out of date", async () => {
+  const storage = memoryStorage();
+  for (const id of ["a", "b"]) for (const record of recordsOf(chat(id, id.toUpperCase()))) await storage.write(record);
+  await storage.write({ chat: "account", id: "account", revision: 1, data: encode({ instructions: "Old ones." }) });
+  const since = async (store: ReturnType<typeof createChatStore>) => {
+    await store.engine.readAll();
+    // Nothing tells this device of it.
+    await storage.write({ chat: "a", id: "a1", revision: 1, data: encode({ role: "user", id: "a1", parentId: "a0", createdAt: 2, parts: [{ type: "text", text: "More" }] }) });
+    for (const record of recordsOf(chat("c", "C"))) await storage.write(record);
+  };
+  const whole = await exported(storage, since);
+  expect([whole.gaps, whole.chats, whole.saved.settings.instructions]).toEqual([[], [["A", 2], ["B", 1], ["C", 1]], "Old ones."]);
+
+  // Settings of a newer version came while the old ones were shown, and a service that cannot be asked is said.
+  const newerSettings = await exported(storage, async () => { await storage.write({ chat: "account", id: "account", revision: 2, data: newer }); });
+  expect([newerSettings.gaps, newerSettings.saved.settings.instructions]).toEqual([["Your instructions and what is remembered could not be read."], ""]);
+  const offline = await exported({ ...storage, sync: () => Promise.reject(new ChatError("network", "None.")) });
+  expect(offline.gaps[0]).toBe("The service could not be asked. Chats and messages from other devices may be missing.");
+});
+
+test("files that a model made, entries of a later kind and a chat without its messages are named, and none is taken for all there is", async () => {
+  const storage = memoryStorage();
+  const given: Message = { role: "assistant", id: "r", parentId: "a0", createdAt: 2, model: "m", status: "done", responses: [], run: { id: "r", cursor: 0, at: 1, state: "over" }, parts: [{ type: "tool", callId: "c", name: "give_file", state: "output-available", input: {}, output: { file: { blob: "x", name: "sum.py", size: 3 } } }] };
+  const whole = chat("a", "A");
+  for (const record of recordsOf({ ...whole, messages: [...whole.messages, given] })) await storage.write(record);
+  await storage.write(recordsOf(chat("empty", "Empty")).at(-1)!);
+  await storage.write({ chat: "later", id: "later", revision: 1, data: encode({ kind: "later" }) });
+  const { gaps, chats } = await exported(storage);
+  expect([gaps, chats]).toEqual([[
+    "These chats could not be read: Empty.", "1 saved entry cannot be read here. It is kept as it is.", "These files that a model made are not in the file: sum.py. Save them from their chats.",
+  ], [["A", 2]]]);
 });

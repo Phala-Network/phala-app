@@ -99,7 +99,7 @@ function Chat(props: {
     return state.state === "open" && !state.canAddPasskey ? state.session : undefined;
   };
   const restart = async () => {
-    await store.removeAll();
+    await store.engine.removeAll();
     await store.engine.saved();
     await clearDemo(Storage);
     props.onRestart();
@@ -147,7 +147,7 @@ export function ChatDemo(props: { model: string; /** Whether somebody is signed 
   const accounts = createAccountStore(mockAccounts(() => notify(t("demo.billing"), "passing"), props.signedIn), {
     async forget(account) {
       const drafts = await props.host.openDevice?.(account);
-      for (const { chat } of await drafts?.heads() ?? []) await drafts?.remove(chat);
+      for (const { chat } of await drafts?.heads() ?? []) await drafts?.remove({ chat, any: true });
       await clearDemo(Storage);
     },
   });

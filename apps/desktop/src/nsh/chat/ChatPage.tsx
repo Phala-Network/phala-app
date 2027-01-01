@@ -302,6 +302,8 @@ export function ChatPage(props: {
   const atFoot = computed(() => written() || isPhone || windowSize().width < 720);
   // Notices stand over a message box at the foot.
   effect(() => { if (!atFoot()) noticeAbove.set(0); });
+  /** Why this is not all of the chat, once that does not pass by itself. */
+  const rest = () => { const { body, behind } = selected(); return body || behind === true ? undefined : behind; };
   const chat = () => (
     <View class="min-h-0 flex-1" style={{ paddingBottom: Math.max(keyboardFrame().height, insets().bottom) }}
       onFileDragEnter={() => dropping.set(!selected().binnedUntil && !store.opening())} onFileDragLeave={() => dropping.set(false)}
@@ -350,6 +352,7 @@ export function ChatPage(props: {
           </If>
         )}
       </Each>
+      <If when={rest()}>{(why) => <Rest why={why()} onRetry={() => void store.engine.readRest(selected().id)} />}</If>
       <If when={atFoot() && !store.opening()}><View onLayout={({ bounds }) => noticeAbove.set(bounds.size.height)}>{composer()}</View></If>
       <If when={dropping()}>
         <View class="absolute inset-2 items-center justify-center gap-2 rounded-(--radius-composer) border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>
@@ -395,6 +398,17 @@ export function ChatPage(props: {
         <SettingsSheet store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} onSignOut={signOut} onOpen={openPart} place={place} onClose={closeSettings} />
       </If>
       <If when={leaving()}>{(question) => <SignOutSheet leaving={question()} onClose={() => leaving.set(undefined)} />}</If>
+    </View>
+  );
+}
+
+/** Under messages that are not all there are. */
+function Rest(props: { why: "stopped" | "damaged" | "newer"; onRetry: () => void }) {
+  const text = () => t(props.why === "stopped" ? "page.restStopped" : props.why === "newer" ? "page.restNewer" : "page.restDamaged");
+  return (
+    <View role="status" class="mx-auto w-full max-w-3xl flex-row flex-wrap items-center gap-3 px-4 py-2">
+      <Text class="min-w-0 flex-1 text-sm leading-5 text-muted-foreground">{text()}</Text>
+      <Button size="sm" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={props.onRetry} />
     </View>
   );
 }

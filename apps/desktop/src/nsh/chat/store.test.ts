@@ -310,42 +310,26 @@ test("what else was written stays on the device when a message with a picture co
   expect(await onDevice(kept)).toContain("Butter");
 });
 
-test("a chat is not called deleted while this device still has what was written in it", async () => {
+test("what was written for a chat stays until the service has deleted the chat, and goes then", async () => {
   const [kept, chats] = [memoryStorage(), memoryStorage()];
-  let full = false;
-  const disk: ChatStorage = { ...kept, remove: async (chat) => { if (full) throw new Error("No room."); return kept.remove(chat); } };
-  const { store, send, texts, question } = await cuttable({ kept: disk, chats });
-  const tried = (task: Promise<unknown>) => task.then((result) => result ?? "done", () => "failed");
-  /** Deletes a chat with a draft: first in vain, so that all of it stays, and then with it. */
-  const deleted = async (id: string, remove: () => Promise<unknown>) => {
-    await store.unsent.flush();
-    expect(await onDevice(kept)).toContain("Mine");
-    full = true;
-    const said = await tried(remove());
-    expect([store.unsent.draft(id).text, store.engine.state().conversations.some((chat) => chat.id === id)]).toEqual(["Mine", true]);
-    full = false;
-    expect(await tried(remove())).toBe("done");
-    await store.unsent.flush();
-    expect(await onDevice(kept)).not.toContain("Mine");
-    return said;
-  };
-  const written = async (binned = true) => {
+  let broken = true;
+  const { store, send } = await cuttable({ kept, chats: { ...chats, remove: async (...asked) => { if (broken) throw new ChatError("network", "None."); await chats.remove(...asked); } } });
+  for (const which of ["bin", "all"] as const) {
     store.engine.create();
     await send("Bread");
     store.unsent.writeDraft((draft) => ({ ...draft, text: "Mine" }));
     const { id } = store.selected();
-    if (binned) await store.engine.bin(id);
-    return id;
-  };
-  const one = await written();
-  expect(await deleted(one, () => store.remove(one))).toBe("failed");
-  expect(await deleted(await written(), store.emptyBin)).toBe("left");
-  expect(await deleted(await written(), store.removeAll)).toBe("left");
-  // With its only message a chat goes too.
-  const last = await written(false);
-  const message = question("Bread");
-  expect(await deleted(last, () => store.engine.erase(message, true))).toBe("failed");
-  expect(texts()).toEqual([]);
+    if (which === "bin") await store.engine.bin(id);
+    const remove = async () => { const asked = (await store.asked(which))!; return which === "bin" ? store.emptyBin(asked) : store.removeAll(asked); };
+    broken = true;
+    expect([which, await remove()]).toEqual([which, "left"]);
+    await store.unsent.flush();
+    expect([store.unsent.draft(id).text, store.engine.state().conversations.some((chat) => chat.id === id), (await onDevice(kept)).includes("Mine")]).toEqual(["Mine", true, true]);
+    broken = false;
+    expect([which, await remove()]).toEqual([which, "done"]);
+    await store.unsent.flush();
+    expect(await onDevice(kept)).not.toContain("Mine");
+  }
 });
 
 test("what is deleted in one tab goes from the edits and drafts of another", async () => {

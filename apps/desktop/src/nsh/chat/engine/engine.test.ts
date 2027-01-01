@@ -692,7 +692,7 @@ test("chats and instructions come back after a restart; deleted ones do not", as
   after.engine.send({ text: "hi" }, "m");
   await settle();
   expect(after.requests[0]!.turn.instructions).toBe("Answer in French.");
-  after.engine.removeAll();
+  await after.engine.removeAll();
   await after.engine.saved();
   expect((await storage.heads()).map(({ id }) => id)).toEqual(["account"]);
 });
@@ -708,14 +708,14 @@ test("a chat saved by a newer version is reported and left as it is", async () =
   expect(engine.state().history).toEqual({ state: "ready", unreadable: 1 });
   engine.select("b");
   await settle();
-  expect([conversation().body, engine.send({ text: "x" }, "m")]).toEqual(["newer", false]);
+  expect([conversation().behind, conversation().messages.length, engine.send({ text: "x" }, "m")]).toEqual(["newer", 1, false]);
   engine.rename("b", "Renamed");
   await engine.saved();
   expect(await storage.records(["a"])).toEqual([newer]);
   expect((await storage.records(["b"])).find(({ id }) => id === "b1")!.data).toBe(newer.data);
 });
 
-test("a message that cannot be read keeps only its own chat from being read and searched", async () => {
+test("a message that cannot be read keeps nothing else from being read and searched, and its chat says that it is not whole", async () => {
   const storage = memoryStorage();
   for (const id of ["a", "b", "c", "d"]) for (const record of recordsOf(chat(id, id, 1, [`one ${id}`, "two"]))) await storage.write(record);
   await storage.write({ chat: "b", id: "b1", revision: 2, data: JSON.stringify({ version: 2, value: { anything: true } }) });
@@ -724,10 +724,10 @@ test("a message that cannot be read keeps only its own chat from being read and 
   const { engine } = await ready({ storage });
   const found: string[] = [];
   const missing = await engine.readTexts(new AbortController().signal, (texts) => found.push(...texts.keys()));
-  expect([found.sort(), missing]).toEqual([["a", "d"], 2]);
+  expect([found.sort(), missing]).toEqual([["a", "b", "c", "d"], 2]);
   await engine.readAll();
-  const bodies = Object.fromEntries(engine.state().conversations.map(({ id, body, messages }) => [id, body ?? messages.length]));
-  expect(bodies).toMatchObject({ a: 2, b: "newer", c: "failed", d: 2 });
+  const bodies = Object.fromEntries(engine.state().conversations.map(({ id, behind, messages }) => [id, [messages.length, behind]]));
+  expect(bodies).toMatchObject({ a: [2, undefined], b: [1, "newer"], c: [1, "damaged"], d: [2, undefined] });
 });
 
 test("a chat that could not be saved stays marked until it is", async () => {

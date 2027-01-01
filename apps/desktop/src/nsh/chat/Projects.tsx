@@ -29,7 +29,8 @@ export const projectActions = (store: ChatStore, project: Project, { onCreate, o
 ];
 
 async function removeProject(store: ChatStore, { id, name }: Project) {
-  if (await confirmed({ title: t("project.deleteTitle", { name }), description: t("project.deleteAbout"), note: t("delete.how"), confirm: t("project.delete"), cancel: t("common.cancel") })) store.engine.removeProject(id);
+  const asked = await store.engine.asked([id]);
+  if (await confirmed({ title: t("project.deleteTitle", { name }), description: t("project.deleteAbout"), note: t("delete.how"), confirm: t("project.delete"), cancel: t("common.cancel") })) store.engine.removeProject(id, asked);
 }
 
 /** Makes a project, or changes one. Nothing is stored before the user saves. */

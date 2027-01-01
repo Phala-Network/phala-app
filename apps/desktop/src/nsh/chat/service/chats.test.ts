@@ -5,6 +5,7 @@ import { createChatEngine } from "../engine/engine";
 import { idleService } from "../engine/fake-service";
 import { deleteDate } from "../engine/auto-delete";
 import { decode, encode, recordsOf } from "../engine/stored";
+import { textOf } from "../engine/tree";
 import { ChatError, type ChatSettings, type Conversation, type Memory } from "../engine/types";
 import { createChatStore } from "../store";
 import { type Bytes, fromBase64, fromUtf8, randomBytes, toBase64, utf8 } from "./bytes";
@@ -12,8 +13,10 @@ import { carryNote, deletionsWaiting, vaultChats } from "./chats";
 import { openZip } from "../documents/zip";
 import { readOldPackage } from "../engine/import-redpill";
 import { history, packageOf, plainChat, said } from "../engine/old-chats-fixture";
-import { holdKey, idFrom, newAccountKey, wrapChatKey } from "./keys";
+import { type AccountKey, holdKey, idFrom, newAccountKey, wrapChatKey } from "./keys";
+import { modelService, type Stored, wired } from "./model-service";
 import { createService, type VaultService } from "./service";
+import { sumOf } from "./sum";
 import { type ServicePlatform, Unanswered } from "./channel";
 
 const VAULT = "01941a00-0000-7000-8000-000000000001";
@@ -24,14 +27,12 @@ const same = async (_key: Uint8Array, _place: unknown, content: Uint8Array) => c
 /** A service with so many chats of one message each, which gives 5 changes a page. */
 async function vaultWith(count: number, copy = memoryValues()) {
   const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
-  const changes = (await Promise.all(Array.from({ length: count }, async (_, n) => {
+  const model = modelService(5);
+  for (let n = 0; n < count; n++) {
     const chat = id(n * 2);
-    const record = (name: string, data: string) => ({ chats: [], records: [{ id: name, chat_id: chat, revision: 1, ciphertext: toBase64(utf8(data)) }] });
-    return [
-      { chats: [{ id: chat, deleted: false, wrapped_key: await wrapChatKey(key, chat, randomBytes(32)), key_version: 1 }], records: [] },
-      record(id(n * 2 + 1), `text ${n}`), record(chat, `head ${n}`),
-    ];
-  }))).flat();
+    model.rows.set(chat, { id: chat, seq: model.next(), deleted: false, wrapped_key: await wrapChatKey(key, chat, randomBytes(32)), key_version: 1 });
+    for (const [record, data] of [[id(n * 2 + 1), `text ${n}`], [chat, `head ${n}`]] as const) model.say({ id: record, chat_id: chat, revision: 1, ciphertext: toBase64(utf8(data)) });
+  }
   const asked: string[] = [];
   let left = -1;
   const service: VaultService = {
@@ -40,13 +41,7 @@ async function vaultWith(count: number, copy = memoryValues()) {
     async ask<T>({ path }: { path: string }) {
       asked.push(path);
       if (left-- === 0) throw new Unanswered();
-      const query = new URLSearchParams(path.split("?")[1]);
-      const after = Number(query.get("after"));
-      const until = Math.min(after + 5, changes.length);
-      const page = changes.slice(after, until);
-      const records = page.flatMap((change) => change.records)
-        .filter((record) => query.has("chat") ? record.chat_id === query.get("chat") : !query.has("summaries") || record.id === record.chat_id);
-      return { cursor: until, more: until < changes.length, chats: page.flatMap((change) => change.chats), records } as T;
+      return JSON.parse(JSON.stringify((await model.act("GET", path))[1])) as T;
     },
   };
   const chats = vaultChats({ service, key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy });
@@ -57,16 +52,17 @@ async function vaultWith(count: number, copy = memoryValues()) {
 test("many chats are read with the pages of all changes, not with a request for each", async () => {
   const { chats, asked } = await vaultWith(10);
   const ids = (await chats.heads()).map(({ chat }) => chat);
-  expect([ids.length, asked.length]).toEqual([10, 6]);
+  expect([ids.length, asked.length]).toEqual([10, 4]);
   const records = await chats.records(ids);
   expect(records.filter(({ data }) => data.startsWith("text")).length).toBe(10);
-  expect(asked.slice(6).every((path) => !path.includes("chat=") && !path.includes("summaries"))).toBe(true);
-  expect(asked.length).toBe(12);
+  expect(asked.slice(4).every((path) => !path.includes("chat=") && !path.includes("summaries"))).toBe(true);
+  // And once what each of them is to have.
+  expect([asked.length, asked.at(-1)]).toEqual([11, "/v1/inventory"]);
   // From here on only what is new is asked for, also for one chat.
   expect((await chats.records([ids[3]!])).length).toBe(2);
-  expect([asked.length, asked.at(-1)]).toEqual([13, `/v1/changes?after=30&chat=${ids[3]}`]);
+  expect([asked.length, asked.at(-1)]).toEqual([12, `/v1/changes?after=30&chat=${ids[3]}`]);
   expect((await chats.records(ids)).length).toBe(20);
-  expect(asked.length).toBe(14);
+  expect(asked.length).toBe(13);
 });
 
 test("what is damaged in the copy is read from the service again, and nothing else is", async () => {
@@ -92,7 +88,7 @@ test("a record that does not open, here or at the service, keeps no other chat f
   const { chats } = await vaultWith(3, copy);
   await chats.sync!();
   // Newer than what the service answers here, so reading it again does not help.
-  await copy.setItem(`chat/${id(2)}`, JSON.stringify({ seq: 1, key_version: 1, wrapped_key: toBase64(Uint8Array.of(2)) }));
+  await copy.setItem(`chat/${id(2)}`, JSON.stringify({ seq: 99, key_version: 1, wrapped_key: toBase64(Uint8Array.of(2)) }));
   const read = await chats.records([id(0), id(2), id(4)]);
   expect(read.map(({ data }) => data).sort()).toEqual(["", "", "head 0", "head 2", "text 0", "text 2"]);
 });
@@ -115,16 +111,19 @@ test("a damaged revision or cursor hides no message and no chat: they are read f
   }
 });
 
-test("a first read that broke off is not taken for all there is", async () => {
+test("a read that broke off is not taken for all there is, and goes on from there", async () => {
   const copy = memoryValues();
-  const { chats, lose } = await vaultWith(3, copy);
-  // 9 changes in pages of 5. The second page is lost.
+  const { chats, asked, lose } = await vaultWith(3, copy);
+  // The second page of the list is lost, and then that of all chats.
   lose(1);
-  await expect(chats.heads()).rejects.toThrow();
+  expect((await chats.heads()).length).toBe(2);
   lose(1);
-  await expect(chats.records([id(0), id(4)])).rejects.toThrow();
-  expect((await chats.records([id(0), id(4)])).length).toBe(4);
+  const some = await chats.records([id(0), id(4)]);
+  expect([some.length, [...some.partial!], some.failure instanceof Unanswered]).toEqual([2, [id(0), id(4)], true]);
+  const all = await chats.records([id(0), id(4)]);
+  expect([all.length, all.partial!.size, all.failure]).toEqual([4, 0, undefined]);
   expect((await chats.heads()).length).toBe(3);
+  expect(asked.length < 12).toBe(true);
 });
 
 test("without room on the device all goes on in memory, and what was there stays as it was", async () => {
@@ -148,17 +147,17 @@ test("without room on the device all goes on in memory, and what was there stays
 test("a copy that is too old is read again whole, and the service is told so on every further page", async () => {
   const asked: string[] = [];
   const answers: ([number, object] | undefined)[] = [
-    [200, { cursor: 5, more: false, chats: [], records: [] }],
+    [200, { cursor: 5, more: false, chats: [], records: [], sum: sumOf([]) }],
     [410, { error: { kind: "resync", message: "Too old." } }],
     [200, { cursor: 3, more: true, chats: [], records: [] }],
     [200, { cursor: 6, more: true, chats: [], records: [] }],
-    [200, { cursor: 8, more: false, chats: [], records: [] }],
+    [200, { cursor: 8, more: false, chats: [], records: [], sum: sumOf([]) }],
     [200, { cursor: 9, more: true, chats: [], records: [] }],
-    [200, { cursor: 10, more: false, chats: [], records: [] }],
+    [200, { cursor: 10, more: false, chats: [], records: [], sum: sumOf([]) }],
     [410, { error: { kind: "resync", message: "Too old." } }],
     [200, { cursor: 4, more: true, chats: [], records: [] }],
     undefined,
-    [200, { cursor: 11, more: false, chats: [], records: [] }],
+    [200, { cursor: 11, more: false, chats: [], records: [], sum: sumOf([]) }],
   ];
   const platform = {
     openChannel: () => ({
@@ -267,7 +266,7 @@ test("a chat that another tab learns is deleted does not come back with an answe
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect((await other.heads()).length).toBe(0);
     arrive();
-    expect(await opening).toEqual([]);
+    expect([...await opening]).toEqual([]);
     expect((await values.keys()).filter((name) => !name.startsWith("cursor/"))).toEqual([]);
   }
 });
@@ -276,7 +275,7 @@ test("a late answer to one tab does not undo what another tab did since", async 
   let arrive = () => {};
   const late = new Promise<void>((resolve) => { arrive = resolve; });
   const { one, other, values, wrapped } = await twoTabs({ "cursor/": "1" }, async (request) => {
-    if (request.startsWith("GET")) return { cursor: 1, more: false, chats: [], records: [] };
+    if (request.startsWith("GET")) return { cursor: 1, more: false, chats: [], records: [], sum: sumOf([[id(0), 1]]) };
     if (request.startsWith("DELETE")) return { id: id(0), seq: 7, deleted: false, ...wrapped };
     if (!request.endsWith("/bin")) return undefined;
     await late;
@@ -297,82 +296,35 @@ test("a late answer to one tab does not undo what another tab did since", async 
 /** A service with chats that other devices change too, and devices of the same account whose connection can go. */
 async function devices(chats: number[]) {
   const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
-  let seq = 0;
-  const rows = new Map<string, { id: string; seq: number; deleted: boolean; binned_until?: string; delete_at?: string | null; wrapped_key?: string; key_version: number }>();
-  const records = new Map<string, { id: string; chat_id: string; revision: number; ciphertext: string; seq: number }>();
-  const say = (chat: number, n: number, revision: number, data: string) => void records.set(id(n), { id: id(n), chat_id: id(chat), revision, ciphertext: toBase64(utf8(data)), seq: ++seq });
+  const model = modelService();
+  const { rows, blobs } = model;
+  const records = model.records as Map<string, Required<Stored>>;
+  const say = (chat: number, n: number, data: string) => model.say({ id: id(n), chat_id: id(chat), revision: 1, ciphertext: toBase64(utf8(data)) });
   for (const chat of chats) {
-    rows.set(id(chat), { id: id(chat), seq: ++seq, deleted: false, wrapped_key: await wrapChatKey(key, id(chat), randomBytes(32)), key_version: 1 });
-    say(chat, chat, 1, "head");
-    say(chat, chat + 1, 1, "text");
+    rows.set(id(chat), { id: id(chat), seq: model.next(), deleted: false, wrapped_key: await wrapChatKey(key, id(chat), randomBytes(32)), key_version: 1 });
+    say(chat, chat, "head");
+    say(chat, chat + 1, "text");
   }
-  const blobs = new Map<string, Uint8Array>();
+  /** What is not only read, but for dates and blobs. */
   const asked: string[] = [];
-  const act = async (method: string, path: string, body?: Uint8Array): Promise<[number, object]> => {
-    const [, , , chat, part, record] = path.split("?")[0]!.split("/");
-    if (chat === "delete-at") {
-      const { chats: dates } = JSON.parse(new TextDecoder().decode(body)) as { chats: { id: string; delete_at: string | null }[] };
-      for (const date of dates) rows.set(date.id, { ...rows.get(date.id)!, ...date, seq: ++seq });
-      return [200, { chats: dates }];
-    }
-    const row = rows.get(chat ?? "");
-    if (part === "blobs" && method === "GET") return blobs.has(record!) ? [200, blobs.get(record!)!] : [404, { error: { kind: "notFound", message: "None." } }];
-    if (method !== "GET") asked.push(`${method} ${path}`);
-    if (method === "GET") {
-      const query = new URLSearchParams(path.split("?")[1]);
-      if (query.has("wait")) await new Promise((resolve) => setTimeout(resolve, 5));
-      const after = Number(query.get("after"));
-      const only = query.get("chat");
-      return [200, {
-        cursor: seq, more: false, chats: [...rows.values()].filter((one) => one.seq > after && (!only || one.id === only)),
-        records: [...records.values()].filter((one) => one.seq > after && !rows.get(one.chat_id)!.deleted && (!only || one.chat_id === only) && (!query.has("summaries") || one.id === one.chat_id)),
-      }];
-    }
-    if (!row && method === "PUT" && !part) {
-      rows.set(chat!, { ...JSON.parse(new TextDecoder().decode(body)), id: chat!, seq: ++seq, deleted: false });
-      return [200, {}];
-    }
-    if (row?.deleted && method === "PUT" && !part) return [409, { error: { kind: "conflict", message: "It was deleted." } }];
-    if (!row || row.deleted) return method === "DELETE" && !part ? [200, {}] : [404, { error: { kind: "notFound", message: "Gone." } }];
-    if (part === "records") {
-      const { revision, ciphertext } = JSON.parse(new TextDecoder().decode(body)) as { revision: number; ciphertext: string };
-      const current = records.get(record!);
-      if (revision !== (current?.revision ?? 0) + 1) return [409, { error: { kind: "conflict", message: "Not the next." }, current }];
-      records.set(record!, { id: record!, chat_id: chat!, revision, ciphertext, seq: ++seq });
-      return [200, {}];
-    }
-    if (part === "blobs") {
-      if (blobs.has(record!)) return [409, { error: { kind: "conflict", message: "It is there." } }];
-      blobs.set(record!, body!);
-      return [200, {}];
-    }
-    if (!part && method === "PUT") return [409, { error: { kind: "conflict", message: "It is there." } }];
-    if (!part) rows.set(row.id, { id: row.id, seq: ++seq, deleted: true, key_version: 1 });
-    else if (Boolean(row.binned_until) !== (method === "PUT")) rows.set(row.id, { ...row, seq: ++seq, binned_until: method === "PUT" ? "2027-01-30T00:00:00Z" : undefined });
-    return [200, rows.get(row.id)!];
-  };
   const connection: { up: boolean; /** Nothing arrives, and nobody is told so. */ hangs?: boolean; answer?: (method: string, path: string) => Promise<void> | void } = { up: true };
   /** With no copy given, a device of its own, which is always online. */
   const tab = (copy?: SharedValues) => {
-    const platform = {
-      openChannel: () => ({
-        confirm: async () => {},
-        async send({ method, path, body }) {
-          if (copy && !connection.up) throw new Unanswered();
-          if (copy && connection.hangs) return new Promise(() => {});
-          const [status, value] = await act(method, path, body);
-          if (copy) await connection.answer?.(method, path);
-          return { status, body: new Response(value instanceof Uint8Array ? value as Bytes : JSON.stringify(value)).body! };
-        },
-      }),
-    } as Pick<ServicePlatform, "openChannel"> as ServicePlatform;
-    const instance = "https://chat.example";
-    const own = createService(platform, [instance], "one");
-    const service: VaultService = { open: (ask) => own.open({ ...ask, instance }), send: (ask) => own.send({ ...ask, instance }), ask: (ask) => own.ask({ ...ask, instance }) };
+    const service = wired(async (method, path, body) => {
+      if (copy && !connection.up) throw new Unanswered();
+      if (copy && connection.hangs) return new Promise(() => {});
+      if (method !== "GET" && !path.endsWith("/delete-at")) asked.push(`${method} ${path.split("?")[0]}`);
+      if (path.includes("&wait=")) await new Promise((resolve) => setTimeout(resolve, 5));
+      const answer = await model.act(method, path, body);
+      if (copy) await connection.answer?.(method, path);
+      return answer;
+    });
     return vaultChats({ service, key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy: copy ?? memoryValues() });
   };
-  return { tab, rows, records, blobs, asked, connection };
+  return { tab, rows, records, blobs, asked, connection, model };
 }
+/** As if the user were asked right now. */
+const remove = async (chats: ChatStorage, chat: string, after?: Promise<unknown>) => chats.remove((await chats.shown([chat]))[0] ?? { chat }, after);
 const shown = async (chats: ReturnType<typeof vaultChats>) => (await chats.heads()).map(({ chat, binnedUntil }) => `${Number(chat.slice(-12))}${binnedUntil ? " in the bin" : ""}`).sort();
 const pause = () => new Promise((resolve) => setTimeout(resolve, 30));
 const aChat = (chat: number, about: Partial<Conversation> = {}): Conversation => ({
@@ -389,13 +341,12 @@ test("what is deleted without a connection is gone here at once and after a rest
   await Promise.all([first.heads(), other.heads()]);
   await first.records([id(10), id(20), id(30)]);
   connection.up = false;
-  await first.remove(id(10));
+  await remove(first, id(10));
   await first.bin(id(20));
   expect([await shown(first), await deletionsWaiting(copy)]).toEqual([["20 in the bin", "30"], 2]);
-  expect((await other.changes!()).changes.map(({ chat, head }) => [chat, Boolean(head?.binnedUntil)])).toEqual([[id(20), true], [id(10), false]]);
-  // Nothing of it stays, but that it is to be deleted.
-  expect((await values.keys()).filter((name) => name.includes(id(10)))).toEqual([`waiting/${id(10)}`]);
-  expect(Object.keys(JSON.parse((await values.getItem(`waiting/${id(10)}`))!)).sort()).toEqual(["at", "to"]);
+  expect((await other.changes!()).changes.map(({ chat, head }) => [chat, Boolean(head?.binnedUntil)])).toEqual([[id(10), false], [id(20), true]]);
+  // It stays until the service has done it: the chat may have changed there.
+  expect((await values.keysOf(`record/${id(10)}`)).length).toBe(2);
 
   // The app was closed. Two tabs open, and one of them does it.
   const again = [tab(copy), tab(copy)] as const;
@@ -404,7 +355,7 @@ test("what is deleted without a connection is gone here at once and after a rest
   connection.up = true;
   await Promise.all(again.map(async (one) => { await one.heads(); await one.changes!(); }));
   await pause();
-  expect([asked, rows.get(id(10))!.deleted, Boolean(rows.get(id(20))!.binned_until)]).toEqual([[`DELETE /v1/chats/${id(10)}`, `PUT /v1/chats/${id(20)}/bin`], true, true]);
+  expect([asked.sort(), rows.get(id(10))!.deleted, Boolean(rows.get(id(20))!.binned_until)]).toEqual([[`DELETE /v1/chats/${id(10)}`, `PUT /v1/chats/${id(20)}/bin`], true, true]);
   expect([await shown(again[1]), await deletionsWaiting(copy), (await values.keys()).filter((name) => name.startsWith("waiting/"))]).toEqual([["20 in the bin", "30"], 0, []]);
 });
 
@@ -412,11 +363,11 @@ test("what was deleted without a connection is sent while a question for changes
   const { tab, asked, connection } = await devices([10]);
   const here = tab(sharedCopy(memoryValues(), async () => {}));
   await here.heads();
-  connection.answer = (method) => method === "GET" ? new Promise(() => {}) : undefined;
+  connection.answer = (_, path) => path.startsWith("/v1/changes") ? new Promise(() => {}) : undefined;
   void here.changes!();
   await pause();
   connection.up = false;
-  await here.remove(id(10));
+  await remove(here, id(10));
   await pause();
   asked.length = 0;
   connection.up = true;
@@ -474,7 +425,7 @@ test("without room to note a deletion it only counts once the service has it", a
   expect(Boolean(rows.get(id(30))!.binned_until)).toBe(true);
   connection.up = false;
   await expect(here.bin(id(10))).rejects.toThrow();
-  await expect(here.remove(id(20))).rejects.toThrow();
+  await expect(remove(here, id(20))).rejects.toThrow();
   connection.up = true;
   await here.changes!();
   await pause();
@@ -485,7 +436,7 @@ test("without room to note a deletion it only counts once the service has it", a
 test("the last thing a person did to a chat here is done, whether the answer to the one before came, is late or is lost", async () => {
   const presses = ["bin", "restore", "remove"] as const;
   const wrong: unknown[] = [];
-  const press = (one: ChatStorage, what: (typeof presses)[number], chat: string) => one[what](chat).catch(() => {});
+  const press = (one: ChatStorage, what: (typeof presses)[number], chat: string) => (what === "remove" ? remove(one, chat) : one[what](chat)).catch(() => {});
   await Promise.all([false, true].flatMap((binned) => presses.flatMap((first) => presses.flatMap((second) => (["there", "late", "lost"] as const).map(async (answer) => {
     const { tab, rows, asked, connection } = await devices([10, 20]);
     if (binned) await tab().bin(id(10));
@@ -520,7 +471,7 @@ test("the last thing a person did to a chat here is done, whether the answer to 
   expect(wrong).toEqual([]);
 });
 
-test("what a person deleted for good goes, also when another device wrote in it, or took it out of the bin, since", async () => {
+test("what a person deleted without a connection is back when another device wrote in it, or took it out of the bin, since, and goes otherwise", async () => {
   const { tab, rows, connection } = await devices([10, 20, 30]);
   const elsewhere = tab();
   await elsewhere.heads();
@@ -529,13 +480,13 @@ test("what a person deleted for good goes, also when another device wrote in it,
   const here = tab(sharedCopy(memoryValues(), async () => {}));
   await here.heads();
   connection.up = false;
-  for (const chat of [10, 20]) await here.remove(id(chat));
+  for (const chat of [10, 20, 30]) await remove(here, id(chat));
   await elsewhere.write({ chat: id(10), id: id(10), revision: 2, data: "newer" });
   await elsewhere.restore(id(20));
   connection.up = true;
   await here.changes!();
   await pause();
-  expect([[10, 20, 30].map((chat) => rows.get(id(chat))!.deleted), await shown(here)]).toEqual([[true, true, false], ["30"]]);
+  expect([[10, 20, 30].map((chat) => rows.get(id(chat))!.deleted), await shown(here)]).toEqual([[false, false, true], ["10", "20"]]);
 });
 
 test("a deletion waits for what is being written to the chat, and one that the service refuses keeps no other from going", async () => {
@@ -543,12 +494,12 @@ test("a deletion waits for what is being written to the chat, and one that the s
   const here = tab(sharedCopy(memoryValues(), async () => {}));
   await here.heads();
   const writing = here.write({ chat: id(10), id: id(10), revision: 2, data: "renamed" });
-  await here.remove(id(10), writing);
+  await remove(here, id(10), writing);
   await pause();
   expect([asked.map((one) => one.split(" ")[0]), await shown(here)]).toEqual([["PUT", "DELETE"], ["20", "30"]]);
   connection.answer = (method, path) => { if (path.endsWith(id(20))) throw new ChatError("forbidden", "Broken."); };
-  await here.remove(id(20));
-  await here.remove(id(30));
+  await remove(here, id(20));
+  await remove(here, id(30));
   await pause();
   expect(rows.get(id(30))!.deleted).toBe(true);
 });
@@ -579,7 +530,7 @@ test("a chat is taken out of the bin, and while its answer is late or lost all e
     press(engine);
     // Neither what is saved nor another tab waits for the answer.
     engine.setInstructions("Be brief.");
-    if (name !== "delete all") await tab(copy).remove(id(40));
+    if (name !== "delete all") await remove(tab(copy), id(40));
     await pause();
     const meanwhile = [records.has(VAULT), rows.get(id(40))!.deleted];
     go();
@@ -633,9 +584,9 @@ test("a deletion that this device could not note at first is noted when it is tr
   const here = tab({ ...copy, together: (work) => full ? Promise.reject(new Error("The disk is full.")) : copy.together(work) });
   await here.heads();
   full = true;
-  await expect(here.remove(id(10), Promise.resolve())).rejects.toThrow("The disk is full.");
+  await expect(remove(here, id(10), Promise.resolve())).rejects.toThrow("The disk is full.");
   full = false;
-  await here.remove(id(10));
+  await remove(here, id(10));
   await pause();
   expect([rows.get(id(10))!.deleted, await deletionsWaiting(copy), await shown(here)]).toEqual([true, 0, ["20"]]);
 });
@@ -669,8 +620,9 @@ test("the list shows as this device has it while the service is slow, and what i
   connection.answer = (_, path) => { paths.push(path); return slow; };
   const chats = tab(copy);
   expect((await chats.heads(true)).map(({ chat }) => chat)).toEqual([id(100), id(102)]);
-  // A chat that was not opened here yet has nothing to show, and one that was does.
-  expect(await chats.records([id(100)], undefined, true)).toEqual([]);
+  // A chat that was not opened here yet has nothing to show but its place in the list, and is not taken for an empty one.
+  const unopened = await chats.records([id(100)], undefined, true);
+  expect([unopened.map((record) => record.id), unopened.partial?.has(id(100))]).toEqual([[id(100)], true]);
   const news = chats.changes!();
   answer();
   expect((await news).changes.map(({ chat }) => chat)).toEqual([id(104)]);
@@ -777,11 +729,15 @@ test("in an app, what is deleted while a search still keeps what it read does no
     const search = here.records(chats.map(id)).catch(() => []);
     await new Promise((resolve) => setTimeout(resolve, 2 * moment));
     connection.up = false;
-    await here.remove(id(100));
+    await remove(here, id(100));
     await search;
+    connection.up = true;
+    await here.deliver!();
+    await here.delivered!();
+    await here.sync!();
     return (await copy.keys()).filter((key) => key.includes(id(100)));
   }));
-  expect(left).toEqual(left.map(() => [`waiting/${id(100)}`]));
+  expect(left).toEqual(left.map(() => []));
 });
 
 test("in an app, a chat deleted for good right after it went into the bin is deleted, whenever the answer to the bin comes", async () => {
@@ -791,7 +747,7 @@ test("in an app, a chat deleted for good right after it went into the bin is del
     await here.heads();
     await here.bin(id(10));
     await new Promise((resolve) => setTimeout(resolve, moment));
-    await here.remove(id(10));
+    await remove(here, id(10));
     await pause();
     await pause();
     return rows.get(id(10))!.deleted;
@@ -937,7 +893,7 @@ test("a note of a chat that was deleted for good goes with it", async () => {
   await here.heads();
   connection.up = false;
   expect(await here.note!(id(10), () => "note")).toBe(true);
-  await elsewhere.remove(id(10));
+  await remove(elsewhere, id(10));
   await pause();
   connection.up = true;
   await here.heads();
@@ -1082,21 +1038,32 @@ test("the computer turned on without a connection is kept, also when another dev
   again.engine.dispose();
 });
 
-test("settings that wait with a key of their own outlast a change of the account key, and a note that does not open is not replaced", async () => {
-  const [old, next] = await Promise.all([1, 2].map((version) => holdKey(newAccountKey(), { vault: VAULT, version })));
+test("settings that wait with a key of their own outlast any number of changes of the account key, and one that does not open is set aside and told", async () => {
+  const [old, next, last] = await Promise.all([1, 2, 3].map((version) => holdKey(newAccountKey(), { vault: VAULT, version }))) as [AccountKey, AccountKey, AccountKey];
   const copy = unshared(memoryValues());
   const service = { send: () => Promise.reject(new Unanswered()), open: () => Promise.reject(new Unanswered()), ask: () => Promise.reject(new Unanswered()) } as VaultService;
-  const on = (key: typeof old) => vaultChats({ service, key: key!, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy });
-  const note = (key: typeof old, data: string) => on(key).note!(VAULT, () => data);
-  const noted = async (key: typeof old) => (await on(key).noted!(VAULT)).get(VAULT);
+  const on = (key: AccountKey) => vaultChats({ service, key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy });
+  const note = (key: AccountKey, data: string) => on(key).note!(VAULT, () => data);
+  const noted = async (key: AccountKey) => (await on(key).noted!(VAULT)).get(VAULT);
   expect(await note(old, "first")).toBe(true);
-  // With the new key alone it does not open, and nothing is written over it.
-  const before = await copy.getItem(`noted/${VAULT}`);
-  expect([await note(next, "second"), await copy.getItem(`noted/${VAULT}`)]).toEqual([false, before]);
-  await carryNote(copy, old!, next!);
+  await carryNote(copy, old, next);
   // The app may end before the new key is kept.
   expect([await noted(old), await noted(next)]).toEqual(["first", "first"]);
-  expect([await note(next, "second"), await noted(next)]).toEqual([true, "second"]);
+  // A wrap that is damaged is no reason to fail.
+  const at = `noted/${VAULT}`;
+  await copy.setItem(at, `damaged ${await copy.getItem(at)}`);
+  await carryNote(copy, next, last);
+  expect([await noted(next), await noted(last)]).toEqual(["first", "first"]);
+
+  // One that was noted with the old key after all, as by another tab: nothing takes its place, and the next one is not lost.
+  await copy.removeItem(at);
+  await note(old, "late");
+  expect([await note(last, "second"), await noted(last), await on(last).asideNotes!()]).toEqual([true, "second", 1]);
+  await carryNote(copy, old, last);
+  expect(await on(last).asideNotes!()).toBe(1);
+  // Once there is room for it, it is among the others again.
+  await copy.removeItem(at);
+  expect([await on(last).asideNotes!(), await noted(last)]).toEqual([0, "late"]);
 });
 
 test("the note of a newer version is left as it is", async () => {
@@ -1287,16 +1254,22 @@ test("what is done to all chats is done to those that only the service has, or n
     connection.up = false;
     await add(70);
     const before = listed();
-    expect([task, before.length, await store[task](), listed(), undone(), await deletionsWaiting(copy), store.unsent.draft().text])
+    /** With the question before it. */
+    const run = async () => {
+      if (task === "binAll") return store.binAll();
+      const asked = await store.asked(task === "emptyBin" ? "bin" : "all");
+      return asked ? store[task](asked) : "unasked";
+    };
+    expect([task, before.length, await run(), listed(), undone(), await deletionsWaiting(copy), store.unsent.draft().text])
       .toEqual([task, 6, "unasked", before, 7, 0, "Not sent"]);
 
     // It breaks once the service has done some of it.
     connection.up = true;
     connection.answer = (method) => { if (method !== "GET") connection.up = false; };
-    expect([await store[task](), undone() > 0]).toEqual(["left", true]);
+    expect([await run(), undone() > 0]).toEqual(["left", true]);
     connection.answer = undefined;
     connection.up = true;
-    expect([await store[task](), undone()]).toEqual(["done", 0]);
+    expect([await run(), undone()]).toEqual(["done", 0]);
     expect(store.unsent.draft().text).toBe(task === "emptyBin" ? "Not sent" : "");
     store.engine.dispose();
   }
@@ -1330,4 +1303,156 @@ test("old chats come into a vault under ids that only its devices can make, once
   const last = await open();
   expect(await last.move()).toEqual({ added: 0, grown: 0, same: 1, messages: 0, leftOut: [{ title: "A", why: "deleted" }], whole: true });
   for (const { engine } of [one, other, last]) engine.dispose();
+});
+
+// --- What was lost once. `no-loss.test.ts` looks for the rest. ---
+
+/** A device with an engine, over a service that has these chats. */
+async function withEngine(chats: Conversation[]) {
+  const made = await devices([]);
+  const elsewhere = made.tab();
+  for (const one of chats) for (const record of recordsOf(one)) await elsewhere.write(record);
+  const values = memoryValues();
+  const copy = sharedCopy(values, async () => {});
+  const open = async () => {
+    const engine = createChatEngine({ transport: idleService(), storage: made.tab(copy), account: VAULT, device: memoryValues(), retryDelay: () => 5, onChange: () => {} });
+    await Promise.all([engine.load(), engine.verify()]);
+    await pause();
+    return { engine, chat: (n: number) => engine.state().conversations.find((one) => one.id === id(n)) };
+  };
+  return { ...made, elsewhere, values, copy, open };
+}
+const saying = (chat: number, ...texts: string[]): Conversation => ({
+  ...aChat(chat), messages: texts.map((text, at) => ({ role: "user", id: id(chat + 1 + at), parentId: at ? id(chat + at) : null, createdAt: at + 1, parts: [{ type: "text", text }] })),
+});
+const textsOf = (chat?: Conversation) => chat?.messages.map((message) => message.erased ? "erased" : textOf(message));
+
+test("a file of the copy that is gone takes nothing with it: deleting the message beside it deletes that one, and an export has both", async () => {
+  const { open, values, rows, records } = await withEngine([saying(10, "One", "Two"), saying(20, "Other")]);
+  const { engine, chat } = await open();
+  engine.select(id(10));
+  await engine.readAll();
+  await values.removeItem(`record/${id(10)}/${id(12)}`);
+  await engine.erase(id(11), false);
+  await engine.saved();
+  await pause();
+  expect([rows.get(id(10))!.deleted, textsOf(chat(10)), decode<{ parts: unknown[] }>(fromUtf8(fromBase64(records.get(id(12))!.ciphertext))).parts.length]).toEqual([false, ["erased", "Two"], 1]);
+  // The same for what describes a chat.
+  await values.removeItem(`record/${id(20)}/${id(20)}`);
+  const whole = await engine.readWhole();
+  expect([whole.chats.map(({ title }) => title).sort(), whole.partial.size, whole.unread, whole.heard]).toEqual([["About 20", "Two"], 0, [], true]);
+  engine.dispose();
+});
+
+test("a chat that another device took out of the bin since the question is not deleted with the bin, and is back in the list", async () => {
+  const { open, elsewhere, rows } = await withEngine([aChat(10), aChat(20)]);
+  for (const chat of [10, 20]) await elsewhere.bin(id(chat));
+  await pause();
+  const { engine, chat } = await open();
+  const asked = await engine.asked("bin");
+  await elsewhere.restore(id(20));
+  await pause();
+  expect(asked.chats.length).toBe(2);
+  expect(await engine.emptyBin(asked)).toBe("left");
+  await pause();
+  expect([10, 20].map((chat) => rows.get(id(chat))!.deleted)).toEqual([true, false]);
+  expect([chat(10), chat(20)?.title, chat(20)?.binnedUntil]).toEqual([undefined, "About 20", undefined]);
+  engine.dispose();
+});
+
+test("two reads that were cut off make no whole chat, and a newer entry in the list without its messages lets nothing be sent", async () => {
+  const model = modelService(2);
+  const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
+  let left = Infinity;
+  const tab = (copy: SharedValues, cut: boolean) => vaultChats({
+    service: wired(async (...asked) => { if (cut && left-- <= 0) throw new Unanswered(); return model.act(...asked); }),
+    key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy,
+  });
+  const elsewhere = tab(memoryValues(), false);
+  for (const record of recordsOf(saying(10, "One", "Two", "Three", "Four"))) await elsewhere.write(record);
+  const here = tab(memoryValues(), true);
+  await here.heads();
+  for (const what of ["all", id(10)]) {
+    left = 1;
+    await here.sync!(what).catch(() => {});
+  }
+  left = 0;
+  const some = await here.records([id(10)]);
+  expect([some.length, some.partial!.has(id(10)), some.failure instanceof Unanswered]).toEqual([4, true, true]);
+  left = Infinity;
+  expect([(await here.records([id(10)])).length, (await here.records([id(10)])).partial!.size]).toEqual([5, 0]);
+
+  // Another device writes on. This one hears of the chat, and not of the message.
+  await elsewhere.write(recordsOf(saying(10, "One", "Two", "Three", "Four", "Five"))[4]!);
+  await elsewhere.write({ ...recordsOf({ ...aChat(10), updatedAt: 9 }).at(-1)!, revision: 2 });
+  await here.sync!();
+  left = 0;
+  const engine = createChatEngine({ transport: idleService(), storage: here, account: VAULT, device: memoryValues(), retryDelay: () => 5, onChange: () => {} });
+  await Promise.all([engine.load(), engine.verify()]);
+  engine.select(id(10));
+  await pause();
+  const now = () => engine.state().conversations.find((one) => one.id === id(10))!;
+  expect([textsOf(now()), Boolean(now().behind), engine.send({ text: "On top" }, "m")]).toEqual([["One", "Two", "Three", "Four"], true, false]);
+  left = Infinity;
+  await engine.readRest(id(10));
+  expect([textsOf(now()), now().behind]).toEqual([["One", "Two", "Three", "Four", "Five"], undefined]);
+  engine.dispose();
+});
+
+test("a question that is not saved stays and is exported though a newer app wrote beside it, and nobody asks for that again and again", async () => {
+  const { open, elsewhere, connection, model } = await withEngine([saying(10, "One")]);
+  const { engine, chat } = await open();
+  engine.select(id(10));
+  await pause();
+  model.fill(true);
+  // No room, so the question is only here.
+  engine.send({ text: "Mine" }, "m");
+  await pause();
+  model.fill(false);
+  await elsewhere.write({ chat: id(10), id: id(15), revision: 1, data: JSON.stringify({ version: 99, value: {} }) });
+  await elsewhere.write({ ...recordsOf({ ...aChat(10), updatedAt: 9 }).at(-1)!, revision: 2 });
+  for (let tries = 0; tries < 100 && !chat(10)!.behind; tries++) await pause();
+  let reads = 0;
+  connection.answer = (_, path) => { if (path.includes("chat=")) reads += 1; };
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  expect([chat(10)!.behind, textsOf(chat(10))!.slice(0, 2), reads]).toEqual(["newer", ["One", "Mine"], 0]);
+  const whole = await engine.readWhole();
+  expect([textsOf(whole.chats[0])!.slice(0, 2), whole.partial.has(id(10)), whole.unread]).toEqual([["One", "Mine"], true, []]);
+  engine.dispose();
+});
+
+test("chats that were opened one by one are exported whole without a connection, and the one that was not is named", async () => {
+  const { open, connection } = await withEngine([saying(10, "One", "Two"), saying(20, "Other"), saying(30, "Unread")]);
+  const { engine } = await open();
+  for (const chat of [10, 20]) {
+    engine.select(id(chat));
+    await pause();
+  }
+  connection.up = false;
+  const whole = await engine.readWhole();
+  expect([whole.chats.map(textsOf).sort(), whole.partial.size, whole.unread.map(({ title }) => title), whole.heard]).toEqual([[["One", "Two"], ["Other"]], 0, ["About 30"], false]);
+  engine.dispose();
+});
+
+test("a deletion that waited while the database went back to an older state deletes nothing that was written since under the same revision", async () => {
+  const { open, elsewhere, tab, connection, model, rows } = await withEngine([aChat(10)]);
+  const back = model.backup();
+  const head = (title: string) => ({ ...recordsOf({ ...aChat(10), title }).at(-1)!, revision: 2 });
+  await elsewhere.write(head("As it was shown"));
+  const before = await model.inventory(rows.get(id(10))!);
+  const { engine, chat } = await open();
+  const asked = await engine.asked([id(10)]);
+  connection.up = false;
+  engine.remove(id(10), asked);
+  await pause();
+  expect(chat(10)).toBe(undefined);
+
+  back();
+  await tab().write(head("Something else"));
+  // The number that the service gave out before is refused, whoever still has it.
+  expect((await model.act("DELETE", `/v1/chats/${id(10)}?state=${before.state}`))[0]).toBe(409);
+  connection.up = true;
+  for (let tries = 0; tries < 100 && !chat(10); tries++) await pause();
+  expect([rows.get(id(10))!.deleted, chat(10)?.title]).toEqual([false, "Something else"]);
+  engine.dispose();
 });

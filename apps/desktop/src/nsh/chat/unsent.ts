@@ -34,7 +34,7 @@ type Hold = "stopped" | "failed" | "closed" | "unverified" | "images";
 
 const NO_DRAFT: ComposerDraft = { text: "", attachments: [], reading: [] };
 /** The place of the draft for a chat that does not exist yet. */
-const NEW = "new";
+export const NEW = "new";
 
 type ByPlace<T> = Readonly<Record<string, T>>;
 
@@ -310,9 +310,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     const { conversations, history } = engine.state();
     const missing = [...found.keys()].filter((key) => key !== NEW && !conversations.some(({ id }) => id === key));
     if (!missing.length || history.state !== "ready" || history.unreadable) return;
-    // The list may be the one from before.
-    const there = new Set((await storage.heads()).map(({ chat }) => chat));
-    forget(missing.filter((key) => !there.has(key)));
+    // The list may be the one from before, or miss one whose deletion is not confirmed.
+    forget(storage.gone ? [...await storage.gone(missing)] : missing);
   }).catch(() => {});
 
   tabs?.hear((ids) => void found.then(() => erase(ids)).catch(() => {}), lifetime);

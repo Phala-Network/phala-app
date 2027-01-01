@@ -101,7 +101,7 @@ test("a chat that is opened shows what this device has of it, takes in what is n
     const whole = engine.readAll(["chat"]);
     answer();
     await whole;
-    expect([texts(now()), now()!.body, now()!.behind]).toEqual(reached ? [["Question", "From the other"], undefined, undefined] : [[], "failed", undefined]);
+    expect([texts(now()), now()!.body, now()!.behind]).toEqual(reached ? [["Question", "From the other"], undefined, undefined] : [["Question"], undefined, "damaged"]);
     expect(engine.send({ text: "Now" }, "m")).toBe(reached);
     engine.dispose();
   }

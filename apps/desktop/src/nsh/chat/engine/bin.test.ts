@@ -65,8 +65,8 @@ test("who puts a chat into the bin learns whether it is there", async () => {
 test("emptying the bin deletes only what is in it", async () => {
   const { values, start } = await saved();
   const { engine, find } = await start();
-  engine.bin("one");
-  engine.emptyBin();
+  await engine.bin("one");
+  await engine.emptyBin();
   await engine.saved();
   expect([find("one"), await keysOf(values, "one"), Boolean(find("two")), (await keysOf(values, "two")).length]).toEqual([undefined, [], true, 2]);
   expect(await engine.restore("one")).toBe("gone");
@@ -75,11 +75,11 @@ test("emptying the bin deletes only what is in it", async () => {
 test("chats that could not all go are back, and go when it is tried again", async () => {
   const { storage, start } = await saved();
   let broken = true;
-  const refuse = (task: (chat: string) => Promise<unknown>) => async (chat: string) => {
-    if (broken && chat === "two") throw new ChatError("network", "No connection.");
+  const refuse = <Of, Done>(task: (chat: Of) => Promise<Done>) => async (chat: Of) => {
+    if (broken && JSON.stringify(chat).includes("two")) throw new ChatError("network", "No connection.");
     return task(chat);
   };
-  const { engine } = await start({ ...storage, bin: refuse(storage.bin) as ChatStorage["bin"], remove: refuse(storage.remove) as ChatStorage["remove"] });
+  const { engine } = await start({ ...storage, bin: refuse(storage.bin), remove: refuse(storage.remove) });
   const shown = () => engine.state().conversations.filter(({ title }) => title).map(({ id, binnedUntil }) => [id, Boolean(binnedUntil)]);
   await engine.readAll();
   expect([await engine.binAll(), shown()]).toEqual(["left", [["one", true], ["two", false]]]);

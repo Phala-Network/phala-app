@@ -337,8 +337,11 @@ export interface Conversation {
   compactions?: readonly AssistantMessage[];
   /** Why `messages` is empty: they are read once the chat is opened, could not be, or a newer version of the app saved some of them. */
   body?: "absent" | "failed" | "newer";
-  /** The messages are those that this device had, while the newer ones are being read. Nothing is sent meanwhile. */
-  behind?: boolean;
+  /**
+   * The messages are not all there are, or not as they are now, and nothing is sent on top of them: the rest
+   * is being read; or `stopped`, as that failed too often; or something of it is `damaged`, or from a `newer` version.
+   */
+  behind?: true | "stopped" | "damaged" | "newer";
   /** The version shown under each parent, by parent id (`""` for the first message). The newest when unset. */
   chosen: Readonly<Record<string, string>>;
 }
@@ -417,6 +420,8 @@ export interface ChatState {
     unreadable: number;
     /** So are the settings, and what is shown of them is not what is stored. */
     settingsUnreadable?: boolean;
+    /** So many changes that were made here could not be read again, and are not in what is shown. */
+    notesAside?: number;
     /** The list is the one this device had, and the service was not heard yet: a chat that is not in it may be there. */
     behind?: boolean;
     /** The service could not be asked the last time: a chat of another device may be missing. */

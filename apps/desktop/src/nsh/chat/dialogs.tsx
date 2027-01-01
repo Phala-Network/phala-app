@@ -5,10 +5,11 @@ import { ask, canAsk, choose, confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
 import { savedChat } from "./address";
 import { deleteDate, overdue } from "./engine/auto-delete";
+import type { Asked } from "./engine/engine";
 import { fileName, toJson, toMarkdown } from "./engine/history";
 import { BIN } from "./engine/storage";
 import { attachmentsOf, filesGivenIn, withFollowing } from "./engine/tree";
-import type { Conversation, Message } from "./engine/types";
+import { ChatError, type Conversation, type Message } from "./engine/types";
 import { countText, sentences, t } from "./i18n";
 import { modelName } from "./models";
 import { savedName } from "./save-file";
@@ -96,21 +97,27 @@ export const computerKeeps = (store: ChatStore, chats: readonly Conversation[], 
 
 export async function deleteForGood(store: ChatStore, chat: Conversation, onLeave: () => void) {
   const { id, title } = chat;
+  const asked = await store.engine.asked([id]);
   if (!await confirmed({ title: t("delete.oneTitle"), description: sentences(t("delete.one", { title }), computerKeeps(store, [chat])), note: t("delete.how"), confirm: t("bin.deleteNow"), cancel: t("common.cancel") })) return;
   onLeave();
-  await store.remove(id).catch(() => notify(t("delete.allLeft"), "danger"));
+  store.engine.remove(id, asked);
 }
 
-/** Asks whether the messages after it go too, if there are any. Tells whether it was deleted. */
-export async function deleteMessage(store: ChatStore, message: Message) {
+/** Asks whether the messages after it go too, if there are any. Tells whether it was deleted. `again`: what was to go had changed since the question before. */
+export async function deleteMessage(store: ChatStore, { id: messageId }: Message, again = false): Promise<boolean> {
+  const open = store.selected().id;
+  if (!store.selected().temporary) await store.links.fresh();
   const conversation = store.selected();
+  const message = conversation.messages.find(({ id }) => id === messageId);
+  if (conversation.id !== open || !message || message.erased) return false;
+  // What comes from here on the user was not asked about.
+  const asked = store.engine.askedMessage(messageId);
   const { id: chat, messages, temporary } = conversation;
   const leaving = withFollowing(messages, message.id).filter(({ erased }) => !erased);
   const { length: count } = leaving;
   const following = count > 1;
   const only = messages.every(({ id, erased }) => erased || id === message.id);
-  if (!temporary) await store.links.fresh();
-  const about = temporary ? t("erase.temporary") : sentences(t("erase.about"), store.links.warning([chat]), computerKeeps(store, [conversation], leaving));
+  const about = temporary ? t("erase.temporary") : sentences(again && t("erase.changed"), t("erase.about"), store.links.warning([chat]), computerKeeps(store, [conversation], leaving));
   const answer = await choose({
     title: t("erase.title"), description: sentences(about, only ? t("erase.chat") : following && t("erase.mention")), note: temporary ? undefined : t("delete.how"), cancel: t("common.cancel"),
     answers: [
@@ -120,11 +127,12 @@ export async function deleteMessage(store: ChatStore, message: Message) {
   });
   if (!answer) return false;
   try {
-    await store.engine.erase(message.id, answer === "following");
+    await store.engine.erase(asked, answer === "following");
     store.links.forget(new Set([chat]));
     announce(t("erase.done"));
     return true;
-  } catch {
+  } catch (error) {
+    if (error instanceof ChatError && error.kind === "conflict" && !again) return deleteMessage(store, message, true);
     notify(t("erase.failed"), "danger");
     return false;
   }
@@ -140,12 +148,12 @@ export async function keepDraftsAgain(store: ChatStore) {
   }
 }
 
-/** Never says that it is done unless it is for every chat of the account. `question` is what the user was asked before it: the offer to try again can stay for hours, and there may be new chats by then. */
-async function toAll(store: ChatStore, task: "binAll" | "removeAll" | "emptyBin", question: (store: ChatStore) => Promise<void>) {
+/** Never says that it is done unless it is for every chat that the user was asked about. `question` is what the user was asked before it: the offer to try again can stay for hours, and there may be new chats by then. */
+async function toAll(store: ChatStore, task: "binAll" | "removeAll" | "emptyBin", asked: Asked, question: (store: ChatStore) => Promise<void>) {
   const bins = task === "binAll";
   // The service is asked first, and may take a moment.
   const end = notify(t(bins ? "bin.moving" : "delete.deleting"), "neutral");
-  const result = await store[task]();
+  const result = await store[task](asked);
   end();
   if (result === "done") return;
   // Trying again would change nothing.
@@ -154,19 +162,30 @@ async function toAll(store: ChatStore, task: "binAll" | "removeAll" | "emptyBin"
   notify(message, "danger", { label: t("common.tryAgain"), onPress: () => void question(store) });
 }
 
+/** What the question is about, or why it cannot be put. */
+async function askedOf(store: ChatStore, which: "all" | "bin", question: (store: ChatStore) => Promise<void>) {
+  const asked = await store.asked(which);
+  if (!asked) notify(t("delete.allUnasked"), "danger", { label: t("common.tryAgain"), onPress: () => void question(store) });
+  return asked;
+}
+
 export async function emptyBin(store: ChatStore) {
+  const asked = await askedOf(store, "bin", emptyBin);
+  if (!asked) return;
   if (!await confirmed({ title: t("bin.emptyTitle"), description: sentences(t("bin.emptyAbout"), computerKeeps(store, store.bin())), note: t("delete.how"), confirm: t("bin.empty"), cancel: t("common.cancel") })) return;
-  await toAll(store, "emptyBin", emptyBin);
+  await toAll(store, "emptyBin", asked, emptyBin);
 }
 
 /** Asks which of the two: who deletes for privacy must not take the bin for the end of it. */
 export async function binAll(store: ChatStore) {
+  const asked = await askedOf(store, "all", binAll);
+  if (!asked) return;
   const ends = await store.links.ending() ?? store.links.maybe();
   const answer = await choose({
     title: t("delete.allTitle"), description: sentences(t("delete.all", { date: dayOf(Date.now() + BIN) }), ends, computerKeeps(store, [...store.conversations(), ...store.bin()])), note: t("delete.how"), cancel: t("common.cancel"),
     answers: [{ id: "bin", label: t("bin.move") }, { id: "now", label: t("delete.allNow"), destructive: true }],
   });
-  if (answer) await toAll(store, answer === "bin" ? "binAll" : "removeAll", binAll);
+  if (answer) await toAll(store, answer === "bin" ? "binAll" : "removeAll", asked, binAll);
 }
 
 /** Asks first when that deletes chats soon. */
@@ -198,6 +217,9 @@ export async function exportConversation(store: ChatStore, { id }: Conversation)
   const conversation = store.conversations().find((current) => current.id === id);
   if (!conversation) return;
   if (conversation.body) return notify(t("export.unread"), "danger");
+  if (conversation.behind && !await choose({
+    title: t("export.missingTitle"), description: t("export.partial", { chats: conversation.title }), cancel: t("common.cancel"), answers: [{ id: "export", label: t("export.anyway") }],
+  })) return;
   await save(store, savedName(fileName(conversation.title, "md")), toMarkdown(conversation, { modelName: (model) => modelName(store.models(), model, conversation.names), you: t("export.you"), attached: (name) => t("export.attached", { name }) }));
 }
 
@@ -208,13 +230,14 @@ const named = (names: readonly string[]) =>
 
 /** Everything as one file, and in words what is not in it. Nothing when no chat could be read. */
 export async function prepareExport(store: ChatStore): Promise<{ gaps: string[]; content: string; at: number } | undefined> {
-  const { chats, unread, unknown, heard } = await store.engine.readWhole();
+  const { chats, partial, unread, unknown, heard } = await store.engine.readWhole();
   const { projects, missing } = await store.engine.wholeProjects();
   if (!chats.length) return undefined;
   const { settingsUnreadable } = store.history();
   const given = chats.flatMap(({ messages }) => messages.flatMap(filesGivenIn));
   const gaps = [
     !heard && t("export.unheard"),
+    partial.size && t("export.partial", { chats: named(chats.filter(({ id }) => partial.has(id)).map(({ title }) => title)) }),
     unread.length && t("export.chatsMissing", { chats: named(unread.map(({ title }) => title)) }),
     unknown && countText("list.unreadable", unknown),
     missing.length && t("export.filesMissing", { files: named(missing) }),
@@ -222,7 +245,7 @@ export async function prepareExport(store: ChatStore): Promise<{ gaps: string[];
     settingsUnreadable && t("export.settingsMissing"),
   ].filter((gap) => typeof gap === "string");
   const at = Date.now();
-  return { gaps, at, content: toJson(chats, projects, settingsUnreadable ? { instructions: "" } : store.settings(), at) };
+  return { gaps, at, content: toJson(chats, projects, settingsUnreadable ? { instructions: "" } : store.settings(), at, partial) };
 }
 
 /** A backup that silently misses a chat is worse than none: what is not in it is named first. */

@@ -15,6 +15,7 @@ const all = async () => {
 };
 const store = {
   features: () => ({}), conversations: () => [], bin: () => [],
+  asked: async () => ({ chats: [], unknown: false }),
   links: { ending: async () => undefined, maybe: () => undefined }, binAll: all, removeAll: all, emptyBin: all,
 } as Partial<Record<keyof ChatStore, unknown>> as ChatStore;
 

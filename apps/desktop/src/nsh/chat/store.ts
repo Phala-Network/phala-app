@@ -1,6 +1,6 @@
 import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked } from "nsh";
 import { createDictations, type Speech } from "./dictation";
-import { type AllDone, createChatEngine, type ChatEngine } from "./engine/engine";
+import { type AllDone, type Asked, createChatEngine, type ChatEngine } from "./engine/engine";
 import type { OldChats } from "./engine/import-redpill";
 import type { Moved } from "./engine/move";
 import type { ChatStorage, KeyValues } from "./engine/storage";
@@ -14,7 +14,7 @@ import { downloadFile, type SaveFile } from "./save-file";
 import type { Shares } from "./service/shares";
 import { createSharedLinks } from "./share/links";
 import { createReadAloud, type Voices } from "./read-aloud";
-import { createUnsent, type ErasedNews } from "./unsent";
+import { createUnsent, type ErasedNews, NEW } from "./unsent";
 import { type Attachment, ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type WholeProject } from "./engine/types";
 import { t } from "./i18n";
 import { defaultModel } from "./models";
@@ -114,10 +114,8 @@ export function createChatStore(options: ChatStoreOptions) {
     onStored: (messageId) => unsent.noteStored(messageId),
     // What was written for them and not sent goes with them.
     onGone: (chats) => unsent.forget(chats),
-    onErase: async (messages, chat) => {
-      await unsent.erase(messages);
-      if (chat) await unsent.clear([chat]);
-    },
+    onBack: () => notify(t("delete.changed"), "neutral"),
+    onErase: (messages) => unsent.erase(messages),
     onReply: (id, whole) => untracked(() => noticeReply(id, whole)),
     awaited: (id) => untracked(() => noticesOn() || unsent.waiting(id)),
     // Text that arrives within one frame renders once.
@@ -395,16 +393,21 @@ export function createChatStore(options: ChatStoreOptions) {
       const id = chat?.id ?? engine.add();
       return unsent.sendTo(id, question, asked) ? id : undefined;
     },
-    /** Puts all chats into the bin. What was written and not sent goes for good. */
-    binAll: () => toAll(() => unsent.clear().catch(() => {}).then(engine.binAll)),
-    // What was written goes first: where it cannot, no chat is deleted, and it can be tried again.
-    removeAll: () => toAll(() => unsent.clear().then(engine.removeAll, () => "left")),
-    emptyBin: () => toAll(() => unsent.clear(state().conversations.flatMap(({ id, binnedUntil }) => binnedUntil ? id : [])).then(engine.emptyBin, () => "left")),
-    /** Deletes a chat for good. Rejects when what was written for it could not be deleted, and all of it stays. */
-    async remove(id: string) {
-      await unsent.clear([id]);
-      engine.remove(id);
+    /** Puts all chats into the bin. What was written and not sent goes for good, once they are there. */
+    binAll: () => toAll(async () => {
+      const result = await engine.binAll();
+      if (result !== "left") await unsent.clear().catch(() => {});
+      return result;
+    }),
+    /** What a question about `all` chats or the `bin` is about, as the service has it now. Nothing when it cannot be asked. */
+    asked: async (which: "all" | "bin"): Promise<Asked | undefined> => await engine.refreshList() ? engine.asked(which) : undefined,
+    /** Deletes the chats for good that the user was asked about. What was written for each goes once the service has done it, and for all of them at the end. */
+    async removeAll(asked: Asked): Promise<AllDone> {
+      const result = await engine.removeAll(asked);
+      if (result === "left") return result;
+      return unsent.clear([NEW, ...asked.chats.map(({ chat }) => chat)]).then(() => result, () => "left");
     },
+    emptyBin: (asked: Asked) => engine.emptyBin(asked),
     reconnecting: () => state().reconnecting,
     /** Whether a reply ended in a chat that is not open. */
     unread: computed(() => state().conversations.some(({ unread, archived, binnedUntil }) => unread && !archived && !binnedUntil)),

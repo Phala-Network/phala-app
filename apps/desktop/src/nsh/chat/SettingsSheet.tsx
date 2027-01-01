@@ -96,13 +96,14 @@ function Group(props: { title: string; bare?: boolean; children?: JSX.Element })
 /** Why the settings cannot be changed yet. */
 export function SettingsState(props: { store: ChatStore }) {
   const state = () => props.store.settingsState();
-  return (
+  return <>
+    <If when={props.store.history().notesAside}><View role="status"><Muted text={t("settings.notesAside")} /></View></If>
     <If when={state() !== "ready"}>
       <If when={state() === "failed"} else={<View role="status"><Muted text={t(state() === "loading" ? "settings.loading" : "settings.unreadable")} /></View>}>
         <Trouble text={t("settings.failed")} onAgain={() => void props.store.engine.load()} />
       </If>
     </If>
-  );
+  </>;
 }
 
 export function ChatSettings(props: ChatSettingsProps) {

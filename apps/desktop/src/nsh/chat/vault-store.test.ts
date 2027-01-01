@@ -407,6 +407,22 @@ test("the first settings, which the service does not have yet, are still there a
   end();
 });
 
+test("a note that does not open keeps nobody out of the chats when a new code is made, and stays as it is", async () => {
+  const copy = memoryValues();
+  const { store, next, list, until, key, end } = await byHand({ copy });
+  (await next("/v1/vaults"))(200, list(FIRST));
+  (await next("/v1/vault"))(200, { id: FIRST });
+  await until(() => store.state().state === "open");
+  await copy.setItem(`noted/${FIRST}`, "damaged AAAA");
+  store.replaceCode();
+  const saved = store.codeSaved();
+  (await next(CHANGES))(200, NO_CHANGES);
+  (await next("/v1/keys/2"))(200, {});
+  await saved;
+  expect([key().version, store.state().state, await copy.getItem(`noted/${FIRST}`)]).toEqual([2, "open", "damaged AAAA"]);
+  end();
+});
+
 test("a new code whose answer was lost is asked for after another try, as one that was made", async () => {
   const { store, next, list, until, end } = await byHand();
   (await next("/v1/vaults"))(200, list(FIRST));

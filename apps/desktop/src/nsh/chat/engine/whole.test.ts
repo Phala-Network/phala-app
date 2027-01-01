@@ -62,7 +62,7 @@ test("an erasure that could not be taken over whole is not noted as known, so a 
   await engine.readAll(["a"]);
   // Another device erases a message, and adds one whose picture cannot be read yet.
   await storage.writeBlob("a", "late", "data:image/png;base64,AA==");
-  await storage.erase("a", { readTo: 0, images: [], compactions: [], messages: [{ chat: "a", id: "m2", revision: 2, data: encode({ role: "user", id: "m2", parentId: "m1", createdAt: 2, erased: true }) }] });
+  await storage.erase("a", { state: 0, images: [], compactions: [], messages: [{ chat: "a", id: "m2", revision: 2, data: encode({ role: "user", id: "m2", parentId: "m1", createdAt: 2, erased: true }) }] });
   for (const record of recordsOf(chat("a", [user("m3", "m2", { type: "image", id: "late", name: "a.png", dataUrl: "" })])).slice(0, 1)) await storage.write(record);
   await tell("a");
   engine.rename("a", "Renamed");
@@ -70,7 +70,7 @@ test("an erasure that could not be taken over whole is not noted as known, so a 
   const erased = (await storage.record("a", "m2"))!;
   expect([erased.revision, decodeMessage(erased.data).erased]).toEqual([2, true]);
   missing = false;
-  await engine.readAll(["a"]);
+  await engine.readRest("a");
   await pause();
   expect(now("a").messages.map((message) => message.erased ? "erased" : textOf(message))).toEqual(["Text m1", "erased", "Text m3"]);
   engine.dispose();
@@ -100,14 +100,15 @@ test("an open chat of which something newer cannot be read does not go on as if 
     await engine.readAll();
     await storage.write(part === "head" ? { chat: "a", id: "a", revision: 2, data: newer } : { chat: "a", id: "m2", revision: 1, data: newer });
     await tell("a");
-    expect([part, now("a").body, now("a").messages.length, engine.send({ text: "x" }, "m"), now("b").messages.length]).toEqual([part, "newer", 0, false, 1]);
+    // What is there stays in view.
+    expect([part, now("a").behind, now("a").messages.length, engine.send({ text: "x" }, "m"), now("b").messages.length]).toEqual([part, "newer", 1, false, 1]);
     // Trying again reads the head too, and a form that can be read ends it.
-    await engine.readAll(["a"]);
-    expect(now("a").body).toBe("newer");
+    await engine.readRest("a");
+    expect(now("a").behind).toBe("newer");
     const [message, head] = recordsOf(chat("a", [user("m2", "m1")]));
     await storage.write(part === "head" ? { ...head!, revision: 3 } : { ...message!, revision: 2 });
-    await engine.readAll(["a"]);
-    expect([part, now("a").body, now("a").messages.map(textOf)]).toEqual([part, undefined, part === "head" ? ["Text m1"] : ["Text m1", "Text m2"]]);
+    await engine.readRest("a");
+    expect([part, now("a").behind, now("a").messages.map(textOf)]).toEqual([part, undefined, part === "head" ? ["Text m1"] : ["Text m1", "Text m2"]]);
     engine.dispose();
   }
 });
@@ -135,15 +136,15 @@ test("a chat is neither shared nor copied from text that is behind what is store
   const { engine, now, tell } = await open({ ...storage, readBlob: async (chat, id) => { if (!up) throw new ChatError("network", "None."); return storage.readBlob(chat, id); } }, [chat("a", [user("m1", null), user("m2", "m1")])]);
   engine.select("a");
   await engine.readAll();
-  // Its picture cannot be fetched now, and so nothing of what is newer shows.
+  // Its picture cannot be fetched now.
   await storage.writeBlob("a", "late", "data:image/png;base64,AA==");
   await storage.write(recordsOf(chat("a", [user("m3", "m1", { type: "image", id: "late", name: "a.png", dataUrl: "" })]))[0]!);
-  await storage.erase("a", { readTo: 0, images: [], compactions: [], messages: [{ chat: "a", id: "m2", revision: 2, data: encode({ role: "user", id: "m2", parentId: "m1", createdAt: 2, erased: true }) }] });
+  await storage.erase("a", { state: 0, images: [], compactions: [], messages: [{ chat: "a", id: "m2", revision: 2, data: encode({ role: "user", id: "m2", parentId: "m1", createdAt: 2, erased: true }) }] });
   up = false;
   await expect(engine.refresh("a")).rejects.toThrow();
   await tell("a");
-  expect([now("a").behind, now("a").messages.map(textOf)]).toEqual([true, ["Text m1", "Text m2"]]);
-  engine.branch("m2", "Copy");
+  expect([now("a").behind, now("a").messages.map(textOf)]).toEqual([true, ["Text m1", ""]]);
+  engine.branch("m1", "Copy");
   expect(engine.state().conversations.some(({ title }) => title === "Copy")).toBe(false);
   up = true;
   await engine.refresh("a");

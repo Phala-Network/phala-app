@@ -6,11 +6,12 @@ import { createProof } from "./proof";
 import { passagesOf } from "./quote";
 import type { OldChat } from "./import-redpill";
 import { createMove, type Moved } from "./move";
-import { createRecords, whyUnread } from "./records";
+import { createRecords, readsAs, whyUnread } from "./records";
 import { cutTitle } from "./reply";
 import { createRuns, type RunsOptions } from "./runs";
 import { createState, type NewChat } from "./state";
-import { BIN, type ChatStorage, type HeadChange } from "./storage";
+import { BIN, type ChatStorage, type HeadChange, type Shown } from "./storage";
+import { NewerVersion } from "./stored";
 import { activePath, append, attachmentsOf, choose, eraseFrom, reveal, textOf, versionsOf, withFollowing, withoutFile } from "./tree";
 import {
   ChatError, type Attachment, type ChatErrorKind, type ChatState, type ChatTransport, type Conversation,
@@ -26,10 +27,12 @@ interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "awaite
   onChange: (state: ChatState) => void;
   /** Called once a message the user sent is stored in its chat. */
   onStored?: (messageId: string) => void;
-  /** Called once chats were deleted for good, here or on another device. */
+  /** Called once chats are deleted for good, here or on another device: not before the service has done it. */
   onGone?: (chats: readonly string[]) => void;
-  /** Called when the user deletes messages for good, and with the last of them their chat. They stay when it rejects. */
-  onErase?: (messages: readonly string[], chat?: string) => Promise<void>;
+  /** Called when chats that were deleted here are back, as they had changed since the user was asked. */
+  onBack?: (chats: readonly string[]) => void;
+  /** Called once messages are deleted for good. */
+  onErase?: (messages: readonly string[]) => Promise<void>;
   /** The pause before a lost stream is opened again, after this many attempts in a row. */
   retryDelay?: (attempts: number) => number;
   /** How long the service may say nothing at all before its stream counts as lost. */
@@ -50,6 +53,8 @@ export const STOPS = "chat.stop.";
 
 /** The service writes every 100 ms while a run is followed, and an older one at least every 15 seconds: this is three times in a row that nothing came. */
 const SILENCE = 45_000;
+/** How often the rest of a chat is asked for by itself, after 1, 2, 4 … 60 seconds. Then the user may. */
+const REST_TRIES = 10;
 
 /** The text of a file is there only when it is new. */
 /** With an `id` only for one that is made under it. */
@@ -59,6 +64,15 @@ export type ChatEngine = ReturnType<typeof createChatEngine>;
 
 /** What came of something that was to be done to all chats. `left`: not all is done, here or at the service. `unknown`: it is, but something was left alone that this version cannot tell from a project or a computer. */
 export type AllDone = "done" | "left" | "unknown";
+
+/** What a question is about whether chats are to go for good: as they were shown when it was asked. What changes until the answer stays. */
+export interface Asked {
+  chats: readonly Shown[];
+  /** There is something that this version cannot tell from a project or a computer. It is left alone. */
+  unknown: boolean;
+}
+/** The same for a message. `messages`: each that may go, and how it read. */
+export interface AskedMessage { chat: string; id: string; messages: ReadonlyMap<string, string> }
 
 export function createChatEngine(options: EngineOptions) {
   const { transport, storage } = options;
@@ -80,6 +94,7 @@ export function createChatEngine(options: EngineOptions) {
   const records = createRecords({
     storage, account: options.account, find, update: change, onStored: options.onStored, shown: () => state().selectedId, newId, retryDelay, signal: lifetime.signal,
     onSettings: (settings) => publish({ ...state(), settings }),
+    onBack: (ids) => void cameBack(ids),
     onUnsaved: (unsaved) => {
       if (Boolean(state().history.unsaved) !== unsaved) publish({ ...state(), history: { ...state().history, unsaved: unsaved || undefined } });
     },
@@ -117,11 +132,11 @@ export function createChatEngine(options: EngineOptions) {
     const stops = await options.device.keys().catch(() => []);
     for (const key of stops) if (key.startsWith(stopKey)) void cancel(key.slice(stopKey.length));
     try {
-      const { conversations, projects, unfinished, settings, settingsUnreadable, unreadable } = await records.load();
+      const { conversations, projects, unfinished, settings, settingsUnreadable, notesAside, unreadable } = await records.load();
       // A chat started meanwhile stays.
       const known = new Set(state().conversations.map(({ id }) => id));
       publish({
-        ...state(), settings, projects, computer: records.computer(), history: { ...state().history, state: "ready", unreadable, settingsUnreadable, behind: Boolean(storage.changes) || undefined },
+        ...state(), settings, projects, computer: records.computer(), history: { ...state().history, state: "ready", unreadable, settingsUnreadable, notesAside, behind: Boolean(storage.changes) || undefined },
         conversations: [...state().conversations, ...conversations.filter(({ id }) => !known.has(id))],
       });
       await lookAtComputer();
@@ -173,19 +188,33 @@ export function createChatEngine(options: EngineOptions) {
     }
   };
   const take = async (changes: readonly HeadChange[]) => {
-    const { added, projects, gone, settings, settingsUnreadable, unreadable, late } = await records.take(changes);
+    const { added, projects, gone: deleted, hidden, back, settings, settingsUnreadable, unreadable, late } = await records.take(changes);
     const isListed = ({ id }: { id: string }) => Boolean(find(id));
+    const gone = [...deleted, ...hidden];
     const goneHere = state().conversations.filter(({ id }) => gone.includes(id)).map(({ id }) => id);
-    if (goneHere.length) drop(goneHere);
+    if (goneHere.length) hide(goneHere);
+    if (deleted.length) options.onGone?.(deleted);
     publish({
       ...state(), settings: settings ?? state().settings, computer: records.computer(), history: { ...state().history, unreadable, ...(settings || settingsUnreadable) && { settingsUnreadable } },
       conversations: [...state().conversations, ...added.filter((conversation) => !isListed(conversation))],
       projects: [...state().projects.filter(({ id }) => !gone.includes(id) && !projects.some((project) => project.id === id)), ...projects],
     });
-    for (const id of late) void settle(id);
+    if (back.length) options.onBack?.(back);
+    for (const { chat } of changes) if (late.includes(chat) || find(chat)?.behind) void settle(chat);
     const { selectedId } = state();
     if (find(selectedId)?.body) void read(selectedId);
     else if (changes.some(({ chat }) => chat === selectedId)) goOnWith(selectedId);
+  };
+
+  /** Takes over the list as the service has it. False when it could not be asked for all of it, or what was told before came in between. */
+  const takeAll = async (): Promise<boolean> => {
+    for (let tries = 0; tries < 3; tries++) {
+      const now = await records.all().catch(() => undefined);
+      if (!now) return false;
+      await take(now);
+      if (records.chatsIn(now).every(find)) return !now.partial;
+    }
+    return false;
   };
 
   /** Another device may have changed the setting, or written while it did not know of the change. What fails is done at the next start. */
@@ -202,28 +231,36 @@ export function createChatEngine(options: EngineOptions) {
     if (reply?.role === "assistant" && reply.run.state === "over") noteEnd(id, reply.id);
   };
 
+  /** What is `missing` for now is asked for again. */
+  const behindFor = (missing: unknown): Conversation["behind"] => missing instanceof ChatError ? true : missing instanceof NewerVersion ? "newer" : "damaged";
   type Found = Awaited<ReturnType<typeof records.messages>> | undefined;
   /** The chat with what was read of it, if it could be read. */
   const withFound = (conversation: Conversation, found: Found): Conversation => {
     const read = found?.get(conversation.id) ?? "failed";
     if (typeof read === "string") return { ...conversation, body: read };
-    return { ...conversation, body: undefined, compactions: read.compactions, messages: read.messages.map((message) =>
+    return { ...conversation, body: undefined, behind: read.missing ? behindFor(read.missing) : undefined, compactions: read.compactions, messages: read.messages.map((message) =>
       message.role === "assistant" && cancelling.has(message.run.id) && message.run.state === "open" ? stopping(message) : message) };
   };
+  /** The next tries for the rest of chats. */
+  const tries = new Map<string, ReturnType<typeof setTimeout>>();
+  const restDelay = options.retryDelay ?? ((attempts: number) => Math.min(60_000, 1000 * 2 ** attempts));
   /**
-   * Takes over the rest of a chat of which something newer could not be read at once. Until then nothing goes
-   * on top of what is here: it waits while the service cannot be asked, or something of it is not stored
-   * yet, and else the chat shows that it cannot be read.
+   * Takes over the rest of a chat of which not all could be read at once. Until then nothing goes on top of
+   * what is here. What may pass, as without a connection, is tried again, and after a while only when the
+   * user asks. What does not pass is not: the chat says what it is.
    */
   const settle = async (id: string, attempts = 0): Promise<void> => {
+    clearTimeout(tries.get(id));
+    tries.delete(id);
     const failure = await records.catchUp(id).then(() => undefined, (error: unknown) => ({ error }));
     if (lifetime.signal.aborted || !find(id)) return;
     if (!failure) return change(id, ({ behind: _, ...conversation }) => conversation);
-    if (!(failure.error instanceof ChatError) && !records.unsaved(id)) {
-      return change(id, ({ behind: _, ...conversation }) => ({ ...conversation, messages: [], compactions: undefined, body: whyUnread(failure.error) }));
-    }
-    change(id, (conversation) => conversation.body ? conversation : { ...conversation, behind: true });
-    setTimeout(() => { if (!lifetime.signal.aborted && find(id)?.behind) void settle(id, attempts + 1); }, retryDelay(attempts));
+    const behind = behindFor(failure.error);
+    const isOver = behind === true && attempts + 1 >= REST_TRIES;
+    change(id, (conversation) => conversation.body === "absent" ? conversation
+      : conversation.body || !conversation.messages.length ? { ...conversation, body: whyUnread(failure.error) } : { ...conversation, behind: isOver ? "stopped" : behind });
+    if (behind !== true || isOver || tries.has(id)) return;
+    tries.set(id, setTimeout(() => { if (!lifetime.signal.aborted && find(id)?.behind) void settle(id, attempts + 1); }, restDelay(attempts)));
   };
   /** Reads a chat that is opened. What this device has of it shows at once, and what is newer comes into its place. */
   const readShown = (id: string) => {
@@ -250,6 +287,7 @@ export function createChatEngine(options: EngineOptions) {
       const task = records.messages([...unread]).catch(() => undefined).then((found) => {
         for (const id of unread) reading.delete(id);
         publish({ ...state(), conversations: state().conversations.map((conversation) => unread.has(conversation.id) ? withFound(conversation, found) : conversation) });
+        for (const id of unread) if (find(id)?.behind === true) void settle(id);
         found?.forEach((_, id) => goOnWith(id));
       });
       for (const id of unread) reading.set(id, task);
@@ -292,20 +330,33 @@ export function createChatEngine(options: EngineOptions) {
     const next = empty();
     show([next, ...state().conversations], next.id);
   };
-  /** Forgets chats here, and ends what goes on in them. */
-  const drop = (ids: readonly string[]) => {
+  /** Takes chats out of the list, and ends what goes on in them. What else is kept for them stays until they are gone. */
+  const hide = (ids: readonly string[]) => {
     ids.forEach(discard);
     const rest = state().conversations.filter(({ id }) => !ids.includes(id));
     const next = ids.includes(state().selectedId) ? empty() : undefined;
     publish({ ...state(), conversations: next ? [next, ...rest] : rest, selectedId: next?.id ?? state().selectedId });
+  };
+  /** The same for chats that are gone for good. */
+  const drop = (ids: readonly string[]) => {
+    hide(ids);
     options.onGone?.(ids);
+  };
+  /** Lists again what was not deleted, as it is now. */
+  const cameBack = async (ids: readonly string[]) => {
+    const now = (await records.all()).filter(({ chat, head }) => head && ids.includes(chat));
+    await take(now);
+    options.onBack?.(ids);
   };
   /** Those of the chats that are stored, or about to be. */
   const kept = (chats: readonly Conversation[]) => chats.filter(({ temporary, body, messages }) => !temporary && (body || messages.length)).map(({ id }) => id);
-  /** Lists again those of the chats that could not be deleted. They are read when they are opened. */
-  const putBack = (chats: readonly Conversation[], { left, unknown }: Awaited<ReturnType<typeof records.emptyBin>>): AllDone => {
-    const back = chats.filter(({ id }) => left?.has(id) && !find(id));
-    publish({ ...state(), conversations: [...state().conversations, ...back.map((chat): Conversation => ({ ...chat, messages: [], compactions: undefined, body: "absent" }))] });
+  /** Deletes these chats for good. Lists again those that could not be, which are read when they are opened. */
+  const removeEach = async ({ chats: all, unknown }: Asked, before: readonly Conversation[]): Promise<AllDone> => {
+    const left = await records.removeEach(all);
+    const back = before.filter(({ id }) => left?.has(id) && !find(id));
+    publish({ ...state(), conversations: [...state().conversations, ...back.map((chat): Conversation => ({ ...chat, messages: [], compactions: undefined, body: "absent", behind: undefined }))] });
+    // Others tell of it themselves, once it is done.
+    if (!storage.changes) options.onGone?.(all.flatMap(({ chat }) => left?.has(chat) ? [] : chat));
     return left ? "left" : unknown ? "unknown" : "done";
   };
 
@@ -329,29 +380,34 @@ export function createChatEngine(options: EngineOptions) {
     },
 
     /**
-     * All chats with their messages, as they are stored now, for a copy of everything. `unread`: those that
-     * cannot be read. `unknown`: how many entries this version cannot tell what they are. `heard`: the service
+     * All chats with their messages, as they are stored now, for a copy of everything. `partial`: the ids of
+     * those that are not whole. `unread`: those of which nothing can be read. `unknown`: how many entries this version cannot tell what they are. `heard`: the service
      * could be asked for all of it. Otherwise it is what this device has.
      */
-    async readWhole(): Promise<{ chats: Conversation[]; unread: Conversation[]; unknown: number; heard: boolean }> {
-      const heard = await records.sync("all");
-      if (heard) await take(await records.all());
+    async readWhole(): Promise<{ chats: Conversation[]; partial: ReadonlySet<string>; unread: Conversation[]; unknown: number; heard: boolean }> {
+      const heard = await records.sync("all") && await takeAll();
       const listed = state().conversations.filter(({ temporary, binnedUntil, body, messages }) => !temporary && !binnedUntil && (body || messages.length));
       const chats: Conversation[] = [];
       const unread: Conversation[] = [];
+      const partial = new Set<string>();
       for (let from = 0; from < listed.length; from += AT_ONCE) {
         const part = listed.slice(from, from + AT_ONCE);
         const found = await records.messages(part.map(({ id }) => id), false, true).catch(() => undefined);
         for (const chat of part) {
           // What is being written here is further than what is stored.
-          const isAhead = !chat.body && !chat.behind && (!records.isStored(chat.id) || streaming(chat.id) || records.unsaved(chat.id));
+          const isAhead = !chat.body && (!records.isStored(chat.id) || streaming(chat.id) || records.unsaved(chat.id));
+          const now = find(chat.id) ?? chat;
           const read = found?.get(chat.id);
-          if (isAhead) chats.push(find(chat.id) ?? chat);
-          else if (typeof read === "object") chats.push({ ...chat, body: undefined, behind: undefined, ...read });
-          else unread.push(chat);
+          if (isAhead && !chat.behind) chats.push(now);
+          else if (typeof read === "object" || isAhead) {
+            const { messages, compactions, missing = undefined } = typeof read === "object" ? read : { messages: [], missing: true };
+            const own = isAhead ? now.messages.filter(({ id }) => !messages.some((message) => message.id === id)) : [];
+            chats.push({ ...now, body: undefined, behind: undefined, compactions, messages: [...messages, ...own].sort((a, b) => a.createdAt - b.createdAt) });
+            if (missing) partial.add(chat.id);
+          } else unread.push(chat);
         }
       }
-      return { chats, unread, unknown: records.others() + state().history.unreadable, heard };
+      return { chats, partial, unread, unknown: records.others() + state().history.unreadable, heard };
     },
 
     /** Reads a chat as it is stored now, with what other devices changed. Returns how far, as `ChatStorage.readTo`. Rejects when not all of it could be read: a message that another device deleted may still show then. */
@@ -367,18 +423,24 @@ export function createChatEngine(options: EngineOptions) {
       return readTo;
     },
 
-    /** Reads what is written in the chats that were not opened yet, the newest first and a part at a time, and tells how many chats are left. Nothing of it stays here. Returns how many could not be read. */
+    /** Reads what is written in the chats that were not opened yet, the newest first and a part at a time, and tells how many chats are left. Nothing of it stays here. Returns of how many not all could be read. */
     async readTexts(signal: AbortSignal, onRead: (texts: Map<string, Message[]>, left: number) => void): Promise<number> {
       const ids = state().conversations.filter(({ body, binnedUntil }) => body && !binnedUntil).sort((a, b) => b.updatedAt - a.updatedAt).map(({ id }) => id);
       let missing = 0;
       onRead(new Map(), ids.length);
       while (ids.length && !signal.aborted) {
         const part = ids.splice(0, AT_ONCE);
-        const texts = await records.texts(part);
-        missing += part.length - texts.size;
+        const { texts, missing: some } = await records.texts(part).catch(() => ({ texts: new Map<string, Message[]>(), missing: part.length }));
+        missing += some;
         if (!signal.aborted) onRead(texts, ids.length);
       }
       return missing;
+    },
+
+    /** Asks again for the rest of a chat that is `behind`. */
+    readRest: (id: string) => {
+      change(id, (conversation) => ({ ...conversation, behind: true }));
+      return settle(id);
     },
 
     /** The connection is back: goes on with what waited for it. */
@@ -448,9 +510,9 @@ export function createChatEngine(options: EngineOptions) {
     },
 
     /** Deletes a project for good, with its instructions and files. Its chats stay. */
-    removeProject(id: string) {
+    removeProject(id: string, asked?: Asked) {
       publish({ ...state(), projects: state().projects.filter((project) => project.id !== id) });
-      records.remove(id);
+      void records.remove(id, asked?.chats[0]);
     },
 
     /** Lets the models of the open chat search the web, or no longer. Together with the computer, a page could reach its files. */
@@ -628,27 +690,47 @@ export function createChatEngine(options: EngineOptions) {
       return result;
     },
 
-    /** Deletes the chats in the bin for good. Those that could not be deleted are back in it. */
-    async emptyBin(): Promise<AllDone> {
-      const chats = state().conversations.filter(({ binnedUntil }) => binnedUntil);
-      drop(chats.map(({ id }) => id));
-      return putBack(chats, await records.emptyBin(kept(chats)));
+    /**
+     * What a question is about whether these are to go for good, `all` chats, those in the `bin`, or some by
+     * their ids: as they are shown now. Ask for it when the question is put, and hand it over with the answer.
+     */
+    async asked(which: "all" | "bin" | readonly string[]): Promise<Asked> {
+      const ids = typeof which !== "string" ? which : kept(state().conversations.filter(({ binnedUntil }) => which === "all" || binnedUntil));
+      return { chats: await records.asked(ids), unknown: typeof which === "string" && await records.hasUnknown(which === "bin") };
     },
 
-    /** Deletes a chat for good, from the bin or not. */
-    remove(id: string) {
+    /** Brings the list here to what the service has now, before such a question. Tells whether it could be asked. */
+    refreshList: async (): Promise<boolean> => await records.sync() && takeAll(),
+
+    /** Deletes the chats in the bin for good that the user was asked about. Those that could not be deleted, or are no more as they were shown, are back. */
+    async emptyBin(asked?: Asked): Promise<AllDone> {
+      const these = asked ?? await this.asked("bin");
+      const before = state().conversations;
+      hide(these.chats.map(({ chat }) => chat));
+      return removeEach(these, before);
+    },
+
+    /** Deletes a chat for good, from the bin or not, if it is still as the user was asked about it. Otherwise it is back. */
+    remove(id: string, asked?: Asked) {
       if (!find(id)) return;
-      drop([id]);
-      records.remove(id);
+      const isStored = kept([find(id)!]).length > 0;
+      hide([id]);
+      if (!isStored) return void options.onGone?.([id]);
+      void records.remove(id, asked?.chats[0]).then((isDone) => { if (isDone && !storage.changes) options.onGone?.([id]); });
     },
 
-    /** Deletes every conversation. Settings stay. Those that could not be deleted are back. */
-    async removeAll(): Promise<AllDone> {
-      const { conversations: chats } = state();
-      for (const { id } of chats) discard(id);
+    /** Deletes every conversation that the user was asked about. Settings stay. Those that could not be deleted, or are no more as they were shown, are back. */
+    async removeAll(asked?: Asked): Promise<AllDone> {
+      const these = asked ?? await this.asked("all");
+      const { conversations: before } = state();
+      const gone = new Set(these.chats.map(({ chat }) => chat));
+      // And what is not stored at all.
+      const unstored = new Set(before.map(({ id }) => id));
+      for (const id of kept(before)) unstored.delete(id);
+      for (const { id } of before) if (gone.has(id) || unstored.has(id)) discard(id);
       const next = empty();
-      publish({ ...state(), conversations: [next], selectedId: next.id });
-      return putBack(chats, await records.removeAll(kept(chats)));
+      publish({ ...state(), conversations: [next, ...before.filter(({ id }) => !gone.has(id) && !unstored.has(id))], selectedId: next.id });
+      return removeEach(these, before);
     },
 
     setInstructions(instructions: string) {
@@ -722,27 +804,34 @@ export function createChatEngine(options: EngineOptions) {
       return true;
     },
 
+    /** What a question is about whether a message of the open chat is to go: that one and all that follow it, in every version, as they are shown now. */
+    askedMessage(messageId: string): AskedMessage {
+      const { id, messages } = find(state().selectedId)!;
+      return { chat: id, id: messageId, messages: new Map(withFollowing(messages, messageId).map((message) => [message.id, readsAs(message)])) };
+    },
+
     /**
-     * Deletes a message for good, with all that follow it if asked, in every
-     * version. With nothing left the chat goes too. Rejects when it could not be done.
+     * Deletes the message for good that the user was asked about, with all that follow it if they said so, in
+     * every version. With nothing left the chat goes into the bin. Rejects when it could not be done, and with
+     * `conflict` when that would not be what they were asked about: then the chat shows what there is now.
      */
-    async erase(messageId: string, following: boolean) {
-      const id = state().selectedId;
+    async erase(message: string | AskedMessage, following: boolean) {
+      const { chat: id, id: messageId, messages: asked } = typeof message === "string" ? this.askedMessage(message) : message;
       const conversation = find(id);
       if (!conversation || !messageOf(id, messageId)) return;
       if (streaming(id)) throw new ChatError("busy", "A reply is being written.");
-      const local = following ? withFollowing(conversation.messages, messageId).map((message) => message.id) : [messageId];
-      const stored = conversation.temporary ? { ids: [], others: false } : await records.erase(id, messageId, following);
+      const local = following ? [...asked.keys()] : [messageId];
+      const stored = conversation.temporary ? { ids: [], others: false } : await records.erase(id, messageId, following, asked).catch(async (error) => {
+        // Whoever asks again shows what there is now.
+        if (error instanceof ChatError && error.kind === "conflict") await settle(id);
+        throw error;
+      });
       const gone = new Set([...local, ...stored.ids]);
-      const last = !stored.others && find(id)?.messages.every((message) => message.erased || gone.has(message.id));
-      if (!conversation.temporary) await options.onErase?.([...gone], last ? id : undefined);
+      if (!conversation.temporary) await options.onErase?.([...gone]);
       // They hold what earlier messages said.
       for (const [replyId, { messages }] of wishes) if (messages.some((message) => gone.has(message.id))) wishes.delete(replyId);
-      if (!stored.others && find(id)?.messages.every((message) => message.erased || gone.has(message.id))) {
-        drop([id]);
-        if (!conversation.temporary) records.remove(id);
-        return;
-      }
+      const isEmpty = !stored.others && find(id)?.messages.every((message) => message.erased || gone.has(message.id));
+      if (isEmpty && conversation.temporary) return drop([id]);
       for (const { id: compactionId, status, run } of find(id)?.compactions ?? []) {
         if (status !== "streaming") continue;
         const follower = followers.get(compactionId);
@@ -759,6 +848,7 @@ export function createChatEngine(options: EngineOptions) {
         return { ...next, title: question?.role === "user" ? firstLine(question) : NO_TITLE };
       });
       save(id);
+      if (isEmpty) await this.bin(id);
     },
 
     /** Opens a new chat that starts with a copy of this one, as it is shown, up to a reply. */

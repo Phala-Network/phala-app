@@ -70,7 +70,7 @@ export function createDrafts({ storage, isStored, isThere, pause = 300 }: Drafts
   let writes = Promise.resolve();
 
   const clear = async (place: string) => {
-    await storage.remove(place);
+    await storage.remove({ chat: place, any: true });
     revisions.delete(place);
     images.delete(place);
   };

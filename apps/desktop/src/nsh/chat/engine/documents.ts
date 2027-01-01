@@ -1,12 +1,12 @@
 // createDocuments(engine.documents, sealed device, lifetime) owns one window.
-// open(record) reuses a waiting pen. open({ chat, from, text }) starts from a reply.
+// open(record or { chat, from, text }, letters?) takes the initial rich-editor count.
 // Show current().value.text. Feed receive(record) newer revisions of a clean pen.
 // change(before, markdown, letters?) rejects stale or oversized edits with false.
 // On false show current text again and keep the refused passage for the user.
 // save on Done, leaving and before AI. Lock input and retain the text sent to AI.
 // A conflict or keep() can change current().value.id. Offer keep or discard if deleted().
 // status() is saved, device or unsafe. Ask before closing if unsafe. flush before abort.
-// pending() lists this window's pens. Await waits() before sign-out for the whole device.
+// Await waits() before sign-out. It cannot see words only in another window's memory.
 // Await resume() on startup, return and reconnect. It can reject if recovery fails.
 import { signal } from "nsh";
 import { draftWindow, lockOf, SESSION } from "./drafts";
@@ -64,14 +64,13 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
     return owner;
   };
 
-  function writer(source: DocumentRecord, left?: ChatRecord) {
+  function writer(source: DocumentRecord, left?: ChatRecord, visible?: number) {
     const current = signal(source);
     const deleted = signal(false);
     const full = signal(false);
     const dirty = signal(Boolean(left));
     const kept = signal<DocumentRecord | undefined>(left ? source : undefined);
     const status = (): "saved" | "device" | "unsafe" => !dirty() ? "saved" : kept() === current() ? "device" : "unsafe";
-    let visible = source.value.text.length;
     let recovered = Boolean(left);
     let disk = left;
     let previous: ChatRecord | undefined;
@@ -179,16 +178,16 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
           if (!(error instanceof RevisionConflict)) throw error;
           const there = documentIn(error.current);
           if (there?.erased) return deleted.set(true);
-          if (!there || there.session !== value.session || (recovered && there.text !== value.text)) {
+          if (!there || (there.text !== value.text && (recovered || there.session !== value.session))) {
             copy();
             continue;
           }
           revision = error.current.revision;
           if (there.text !== value.text) {
             // Only the original writer knows that its current words came later.
-            if (!await timely(claim()).catch(() => undefined)) { copy(); continue; }
-            if (owned !== owner || current().value.session !== value.session) continue;
-            replace({ ...current(), revision });
+            if (!await timely(claim()).catch(() => undefined) || owned !== owner || current().value.session !== value.session) copy();
+            else if (revision > sent.revision) replace({ ...current(), revision });
+            else return;
             continue;
           }
         }
@@ -213,13 +212,15 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
       holds: (key: string) => disk?.chat === key || previous?.chat === key || SESSION + current().value.session === key,
       receive(next: DocumentRecord) {
         if (!dirty() && next.value.id === current().value.id && next.revision > current().revision) {
-          visible = next.value.text.length;
+          visible = undefined;
           replace({ ...next, value: { ...next.value, session: id() } });
         }
       },
-      change(before: string, text: string, letters = text.length): boolean {
-        if (lifetime.aborted || before !== current().value.text || !Number.isSafeInteger(letters) || letters < 0) return false;
-        if ((letters > MAX_DOCUMENT && letters >= visible) || text.length > MAX_STORED) return false;
+      change(before: string, text: string, letters?: number): boolean {
+        const count = letters ?? text.length;
+        if (lifetime.aborted || before !== current().value.text || !Number.isSafeInteger(count) || count < 0) return false;
+        const prior = letters === undefined ? before.length : visible ?? 0;
+        if ((count > MAX_DOCUMENT && count >= prior) || text.length > MAX_STORED) return false;
         visible = letters;
         if (text === current().value.text) return true;
         replace({ ...current(), value: { ...current().value, text } });
@@ -252,10 +253,10 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
     return pen;
   }
 
-  const open = (source: Reply | DocumentRecord) => {
-    if (!("value" in source)) return writer({ chat: source.chat, revision: 0, value: { role: "document", id: id(), from: source.from, session: id(), text: source.text } });
-    return pending().find((pen) => pen.current().chat === source.chat && pen.current().value.id === source.value.id)
-      ?? writer({ ...source, value: { ...source.value, session: id() } });
+  const open = (source: Reply | DocumentRecord, letters?: number) => {
+    if (!("value" in source)) return writer({ chat: source.chat, revision: 0, value: { role: "document", id: id(), from: source.from, session: id(), text: source.text } }, undefined, letters);
+    return pending().find((pen) => !pen.deleted() && pen.current().chat === source.chat && pen.current().value.id === source.value.id)
+      ?? writer({ ...source, value: { ...source.value, session: id() } }, undefined, letters);
   };
   const waits = async () => pending().length > 0 || Boolean(device && await timely(device.heads())
     .then((heads) => heads.some((record) => record.chat.startsWith(SESSION)), () => true));
@@ -270,12 +271,19 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
       }
       // Hold the old lock too. Even a completely full disk can be read and sent.
       for (const other of windows) {
-        if (other === window || !await draftWindow(device, other).hold(until, true)) continue;
-        for (const record of await timely(device.heads())) {
-          const item = sessionIn(record);
-          if (!item || item.window !== other || lifetime.aborted || pending().some((pen) => pen.holds(record.chat))) continue;
-          writer({ chat: item.chat, revision: item.revision, value: item.value }, record);
-        }
+        if (other === window) continue;
+        // Only a successful read keeps the lock. A failure releases it before rejecting.
+        await new Promise<void>((resolve, reject) => {
+          locks.take(other, async () => {
+            for (const record of await timely(device.heads())) {
+              const item = sessionIn(record);
+              if (!item || item.window !== other || lifetime.aborted || pending().some((pen) => pen.holds(record.chat))) continue;
+              writer({ chat: item.chat, revision: item.revision, value: item.value }, record);
+            }
+            resolve();
+            await until;
+          }, true).then(resolve, reject);
+        });
       }
     }
     if (!pending().length) return;

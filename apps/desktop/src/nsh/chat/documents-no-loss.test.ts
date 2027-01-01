@@ -563,6 +563,39 @@ async function overlap(seed: number) {
   }
 }
 
+// Losing a lock can leave two windows with the same text. Losing another
+// while the disk is full must leave the one durable record recoverable.
+async function handoff(seed: number) {
+  const world = await model();
+  const disk = device();
+  if (seed % 3 === 0) {
+    disk.disk.heads = async () => { throw new Error("Unreadable"); };
+    const page = world.open(disk);
+    check(await page.docs.waits(), "Sign-out trusted an unreadable device");
+    page.close();
+    return;
+  }
+  const a = world.open(disk);
+  const one = await initial(world);
+  const pen = a.docs.open(one);
+  a.line.online = false;
+  pen.change(one.value.text, "Letter first kept");
+  await a.docs.flush();
+  disk.full = true;
+  for (let n = 0; n < seed % 3; n++) {
+    a.lose();
+    await tick();
+    await a.docs.resume();
+    check(a.docs.pending().length === 1, "Recovered the pen's own previous record");
+  }
+  a.close();
+  disk.full = false;
+  const b = world.open(disk);
+  await b.docs.resume();
+  check(first(await texts(world)) === "Letter first kept", "Removed the only durable record before replacement");
+  b.close();
+}
+
 async function play(seed: number, log: string[]) {
   let state = seed * 7919;
   const below = (max: number) => {
@@ -703,6 +736,7 @@ test("every typed word survives in the chat or a listed session unless its reade
     if (seed > FIRST && (seed - FIRST) % 30 === 0) await new Promise<void>((resolve) => setTimeout(resolve, 0));
     const log: string[] = [];
     try {
+      await handoff(seed);
       await overlap(seed);
       await opening(seed);
       await play(seed, log);
@@ -847,5 +881,129 @@ test("a device that stalls for two seconds cannot block the service or leave a l
     expect(await disk.disk.heads()).toEqual([]);
     expect(await texts(world)).toEqual(["first more"]);
   });
+  page.close();
+});
+
+for (const losses of [1, 6]) test(`equal texts converge after losing a lock ${losses} time(s) across two windows`, async () => {
+  const world = await model();
+  const disk = device();
+  const a = world.open(disk), b = world.open(disk);
+  const one = await initial(world);
+  const pen = a.docs.open(one);
+  a.line.online = false;
+  b.line.online = losses === 1;
+  pen.change(one.value.text, "Letter first offline");
+  await a.docs.flush();
+  for (let n = 0; n < losses; n++) {
+    const [lost, other] = n % 2 ? [b, a] : [a, b];
+    lost.lose();
+    await tick();
+    await other.docs.resume();
+    if (losses === 1) a.line.online = true;
+    await lost.docs.resume();
+  }
+  a.line.online = b.line.online = true;
+  await a.docs.flush();
+  await b.docs.flush();
+  expect(await texts(world)).toEqual(["Letter first offline"]);
+  a.close();
+  b.close();
+});
+
+test("a stalled device and a lost lock cannot repeat a refused write forever", async () => {
+  const world = await model();
+  const disk = device();
+  const page = world.open(disk);
+  const pen = page.docs.open(await initial(world));
+  pen.change("Letter first", "Letter first a");
+  page.line.loseAnswer = true;
+  await pen.save();
+  const started = latch();
+  disk.disk.write = () => { started.release(); return new Promise<void>(() => {}); };
+  await withClock(async (advance) => {
+    pen.change("Letter first a", "Letter first a b");
+    const waiting = pen.note();
+    await started.wait;
+    await advance(2000);
+    await waiting;
+  });
+  page.lose();
+  await tick();
+  let writes = 0;
+  const write = page.remote.write;
+  page.remote.write = (record) => {
+    // Bound a broken implementation too.
+    if (++writes > 2) throw new Error("Repeated conflict");
+    return write(record);
+  };
+  await pen.save();
+  expect(writes <= 2).toBe(true);
+  expect((await texts(world)).includes("Letter first a b")).toBe(true);
+  page.close();
+});
+
+for (const slow of [false, true]) test(`a ${slow ? "slow" : "failed"} second read releases the closed window's lock`, async () => {
+  const world = await model();
+  const disk = device();
+  const a = world.open(disk);
+  a.line.online = false;
+  const pen = a.docs.open(await initial(world));
+  pen.change("Letter first", "Letter first left");
+  await a.docs.flush();
+  a.close();
+  await tick();
+  const heads = disk.disk.heads;
+  const reading = latch();
+  let reads = 0;
+  disk.disk.heads = async () => {
+    if (++reads === 2) {
+      reading.release();
+      if (slow) return new Promise<never>(() => {});
+      throw new Error("Read failed");
+    }
+    return heads();
+  };
+  const b = world.open(disk), c = world.open(disk);
+  await withClock(async (advance) => {
+    const result = b.docs.resume().then(() => true, () => false);
+    await reading.wait;
+    if (slow) await advance(2000);
+    expect(await result).toBe(false);
+  });
+  await (slow ? c : b).docs.resume();
+  expect(await texts(world)).toEqual(["Letter first left"]);
+  b.close();
+  c.close();
+});
+
+test("the first paste counts letters without Markdown, also after receive", async () => {
+  const world = await model();
+  const page = world.open(device());
+  const text = "**a** ".repeat(30_000);
+  const longer = text + "b".repeat(50_000);
+  const pen = page.docs.open({ ...source, text }, 60_000);
+  expect(pen.change(text, longer, 110_000)).toBe(false);
+  const other = page.docs.open({ ...source, text });
+  expect(other.change(text, longer, 110_000)).toBe(false);
+  const initialText = await initial(world);
+  const next = page.docs.open(initialText);
+  next.receive({ ...initialText, revision: 2, value: { ...initialText.value, text } });
+  expect(next.change(text, longer, 110_000)).toBe(false);
+  page.close();
+});
+
+test("a restored document opens separately from the deleted pen's waiting words", async () => {
+  const world = await model();
+  const page = world.open(device());
+  const one = await initial(world);
+  const pen = page.docs.open(one);
+  pen.change(one.value.text, "Letter first waiting");
+  await world.erase(one);
+  await pen.save();
+  await world.restore(first(await world.records.deleted(chat)));
+  const restored = page.docs.open(first(await world.live()));
+  expect(restored.current().value.text).toBe(one.value.text);
+  expect(restored.deleted()).toBe(false);
+  expect(page.docs.pending().map((item) => item.current().value.text)).toEqual(["Letter first waiting"]);
   page.close();
 });

@@ -425,6 +425,28 @@ const itemsOn = async (disk: ChatStorage) => {
   return { drafts: textsOf("draft"), waiting: textsOf("waiting"), sending: textsOf("sending"), items };
 };
 
+test("editing the first of two restored messages with the same order keeps it first when sending", async () => {
+  for (const offline of [false, true]) {
+    const disk = locked();
+    for (const text of ["one", "two"]) {
+      const item = { id: text, window: "closed", state: "waiting", place: "new", chat: "previous", held: true, order: 0, model: "m", text, attachments: [] };
+      await disk.write({ chat: `item-${text}`, id: `item-${text}`, revision: 1, data: encode(item) });
+    }
+    const app = await device();
+    const storage = memoryStorage();
+    const page = await app.start(Promise.resolve(disk), offline ? { ...storage, record: unanswered } : storage);
+    const [first, second] = page.queue();
+    if (!first || !second) throw new Error("Both messages should be waiting.");
+    page.changeQueued(first.id, "changed");
+    expect(page.waiting()).toEqual(["changed", second.text]);
+    if (!offline) {
+      page.sendQueued();
+      await settle();
+      expect(app.sent).toEqual(["changed (m)"]);
+    }
+  }
+});
+
 test("opening what was saved and closing again writes nothing but the window that has the draft", async () => {
   const { disk, read, opened } = await saved({ text: "read", sending: [] });
   await (await (await device()).start(opened)).close();

@@ -197,7 +197,13 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     });
   };
 
-  const add = (message: Waiting) => messages.update((all) => [...all.filter(({ id }) => id !== message.id), message].sort((a, b) => a.order - b.order));
+  // Drafts from different windows can have the same order. Editing one must not move it behind the others.
+  const add = (message: Waiting, replaces = message.id) => messages.update((all) => {
+    const next = [...all];
+    const at = next.findIndex(({ id }) => id === replaces);
+    next[at < 0 ? next.length : at] = message;
+    return next.sort((a, b) => a.order - b.order);
+  });
   const change = (id: string, update: (message: Waiting) => Waiting) => { const message = find(id); if (message) { add(update(message)); touch(id); } };
   const drop = (concerns: (message: Waiting) => boolean) => {
     const gone = messages().filter(concerns);
@@ -211,9 +217,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   /** Goes on with a message under another id. The words under an id never change once it may have been sent. */
   const anew = (message: Waiting, more: Partial<Waiting>) => {
     const next = { ...message, ...more, id: crypto.randomUUID(), replaces: [takenOf({ ...message, text: cameAs.get(message.id) ?? message.text }), ...message.replaces ?? []] };
-    messages.update((all) => all.filter((one) => one !== message));
     dirty.delete(message.id);
-    add(next);
+    add(next, message.id);
     touch(next.id);
     return next;
   };

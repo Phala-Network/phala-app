@@ -375,7 +375,8 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
         await Promise.all(held.map(async ({ id, key, funding }) => {
           try {
             const data = await answer(provider === "phala" ? config.phala.account : config.redpill.balance, { headers: bearer(key) });
-            facts.set(id, factsOf(funding, provider === "phala" ? data.credits?.balance : data.balance_usd, data));
+            // Phala says only its own part there, and not the Balance that its website shows.
+            facts.set(id, factsOf(funding, provider === "phala" ? undefined : data.balance_usd, data));
           } catch {
             // Old numbers are worse than none.
             facts.delete(id);

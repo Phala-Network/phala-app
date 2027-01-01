@@ -2219,7 +2219,7 @@ for (const provider of ["RedPill", "Phala"]) {
     await expect(page.getByText(/^You said: \w+ subscription$/)).toBeVisible();
     // Leaving while a proof is read would make the verifier try another address.
     await expect(reply(page, "Encrypted")).toBeVisible();
-    await page.getByRole("button", { name: "Use your balance ($12.40)" }).click();
+    await page.getByRole("button", { name: provider === "Phala" ? "Use your balance" : "Use your balance ($12.40)", exact: true }).click();
     // The balance of the same workspace is filled in.
     await agree(page, user);
     await expect(encrypted(page)).toBeVisible();

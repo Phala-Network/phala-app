@@ -40,7 +40,7 @@ export function mockAccounts(onBilling: () => void, signedIn = true): AccountSer
     },
     phala: {
       id: "phala-demo", provider: "phala", name: "Alex Chen", email: "alex@example.com", paying: "alex/credits",
-      payers: [{ id: "alex/credits", workspace: "Alex's workspace", funding: "credits", balance: { amount: 25, currency: "USD" } }],
+      payers: [{ id: "alex/credits", workspace: "Alex's workspace", funding: "credits" }],
     },
   };
   let current: AccountProvider | undefined = signedIn ? "redpill" : undefined;

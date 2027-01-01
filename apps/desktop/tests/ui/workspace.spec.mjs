@@ -1007,9 +1007,9 @@ for (const { name, saved = {}, reported, overview, billing, details = [], hidden
     reported: { funding: "subscription", planName: "Pro", resetsAt: "2027-01-04T12:00:00Z" },
     overview: /Pro.*Resets/s, billing: "Subscription", details: [/Pro.*Resets/s], hidden: ["Weekly usage", "$12.50"],
   },
-  { name: "a Balance key", reported: { funding: "credits" }, overview: "$12.50", billing: "Balance", details: ["$12.50"] },
+  { name: "a Balance key", reported: { funding: "credits" }, overview: "Balance", billing: "Balance", details: ["Balance"], hidden: ["$"] },
   { name: "the saved billing when Cloud reports none", saved: { funding: "subscription" }, reported: {}, billing: "Subscription", hidden: ["$12.50", "Balance use"] },
-  { name: "no billing method when it is unknown", reported: {}, overview: "$12.50", details: ["$12.50"], hidden: ["Billing method", "Chosen in Phala Cloud"] },
+  { name: "no billing method when it is unknown", reported: {}, overview: "Balance", details: ["Balance"], hidden: ["Billing method", "Chosen in Phala Cloud", "$"] },
 ]) {
   test(`Phala shows ${name}`, async ({ page }) => {
     const scope = { workspace: "Research", workspaceSlug: "research" };
@@ -1020,6 +1020,7 @@ for (const { name, saved = {}, reported, overview, billing, details = [], hidden
     await page.goto("https://pap.test/");
     const status = page.getByRole("region", { name: "Protection status" });
     if (overview) await expect(status).toContainText(overview);
+    await expect(status).not.toContainText("$");
     await page.goto("https://pap.test/settings?section=profiles");
     const sheet = page.getByRole("dialog");
     await sheet.getByRole("button", { name: "Edit Work", exact: true }).click();
@@ -1055,7 +1056,7 @@ for (const refresh of ["fails", "omits the billing"]) {
     await page.clock.install();
     await page.goto("https://pap.test/settings?section=profiles");
     const sheet = page.getByRole("dialog");
-    await expect(sheet).toContainText("$12.50");
+    await expect(sheet.getByText("Balance", { exact: true })).toBeVisible();
     editing = true;
     await sheet.getByRole("button", { name: "Edit Work", exact: true }).click();
     const confirmed = sheet.getByText("Subscription · Balance use on", { exact: true });
@@ -1072,8 +1073,8 @@ for (const refresh of ["fails", "omits the billing"]) {
     await expect(sheet.getByText("Balance", { exact: true }).first()).toBeVisible();
     await expect(confirmed).toHaveCount(0);
     // Without a workspace slug there is no billing page to open.
-    if (refresh !== "fails") await expect(sheet.getByText("$12.50")).toBeVisible();
     await expect(sheet.getByRole("button", { name: "Billing", exact: true })).toHaveCount(0);
+    await expect(sheet).not.toContainText("$");
   });
 }
 
@@ -1108,7 +1109,7 @@ for (const reported of [false, true]) {
     await page.clock.install();
     await page.goto("https://pap.test/settings?section=profiles");
     const sheet = page.getByRole("dialog");
-    await expect(sheet).toContainText("$12.50");
+    await expect(sheet.getByText("Balance", { exact: true })).toBeVisible();
     editing = true;
     await sheet.getByRole("button", { name: "Edit Work", exact: true }).click();
     await expect(sheet.getByText("Subscription · Balance use on", { exact: true })).toBeVisible();

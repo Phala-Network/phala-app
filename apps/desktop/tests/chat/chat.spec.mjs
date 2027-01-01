@@ -1833,8 +1833,8 @@ test("a device whose chats were deleted on another one keeps nothing of them", a
   await page.getByRole("button", { name: `Account: ${user}` }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
   await page.getByRole("tab", { name: "Data", exact: true }).click();
-  await page.getByRole("button", { name: /^Delete: Chats since/ }).click();
-  await page.getByRole("button", { name: "Delete everything" }).click();
+  await page.getByRole("button", { name: /^Delete everything: Chats since/ }).click();
+  await page.getByRole("button", { name: "Delete everything", exact: true }).click();
   for (const each of [page, other]) await expect(withCode(each)).toBeVisible();
   // Both were told of the deletion: neither keeps a key to chats that it cannot find.
   await other.reload();

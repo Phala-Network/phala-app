@@ -944,6 +944,7 @@
   "vault.offline": "They are listed here when the service can be reached.",
   "vault.deleteTitle": "Delete these chats and their key?",
   "vault.deleteAbout": "Every chat, the bin, your shared links and your settings are deleted for good. Your recovery code and passkey stop working.",
+  "vault.everything": "All your chats, their key, your shared links and your settings.",
   "vault.deleteConfirm": "Delete everything",
   "vault.error.wrongCode": "This code opens none of your chats. Check it and try again.",
   "vault.error.malformedCode": "This is not a recovery code. It has 26 letters and numbers, and never the letter U.",

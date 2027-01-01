@@ -12,6 +12,13 @@ interface Match {
   range: TextViewRange;
 }
 
+/** A message that the search through all chats found, and what was looked for. */
+export interface Sought {
+  conversation: string;
+  messageId: string;
+  query: string;
+}
+
 /** The matches within one place. */
 export interface Found {
   ranges: TextViewRange[];

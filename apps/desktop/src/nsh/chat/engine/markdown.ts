@@ -67,6 +67,21 @@ export function openFormula(markdown: string): string {
   });
 }
 
+/** The cells of a table's line. A mark with a backslash is text. */
+const cellsIn = (line: string) => line.trim().replace(/^\||(?<!\\)\|$/g, "").split(/(?<!\\)\|/);
+
+/**
+ * While a reply is written, a table is one only from its second line on: until then the reader would see the first
+ * with its marks. This holds both back until the second is whole, as markdown-to-jsx does.
+ */
+export function openTable(markdown: string): string {
+  const head = /(?:^|\n)( *\|[^\n]*)(?:\n([ |:-]*))?$/.exec(markdown);
+  if (!head || (head[2] !== undefined && cellsIn(head[2]).filter((cell) => cell.includes("-")).length >= cellsIn(head[1]!).length)) return markdown;
+  const before = markdown.slice(0, head.index);
+  // A line below another one of the table, or within code.
+  return /(?:^|\n) *\|[^\n]*$/.test(before) || openCode(before) ? markdown : before;
+}
+
 /** The block of code at the end of a text that has yet to close it, and what is before it. None for one within a list or quote. */
 export function openCode(markdown: string): { before: string; fence: string; language: string; code: string } | undefined {
   let open: { fence: string; from: number; line: string } | undefined;

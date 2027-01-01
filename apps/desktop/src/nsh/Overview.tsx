@@ -29,7 +29,7 @@ function checkSubject(check: VerificationCheck): string {
 const SUMMARY_CARD = `${SURFACE} min-h-[200px]`;
 
 /** Protection, the current session, the Local API, agents and the latest requests at a glance. */
-export function Overview(): JSX.Element {
+export function Overview(props: { /** The app has Chat, too, which this page is not about. */ besideChat?: boolean }): JSX.Element {
   const receipt = receiptSheet();
   const client = clientKeyView();
   const examplesOpen = signal(false);
@@ -45,7 +45,7 @@ export function Overview(): JSX.Element {
   return (
     <View class="@container/overview gap-4">
       <View class="grid grid-cols-2 gap-4 @max-[600px]/overview:grid-cols-1">
-        <StatusCard />
+        <StatusCard besideChat={props.besideChat} />
         <If when={state().profiles.length === 0 && !backendDown()} else={<SessionSummary active={sessionShown()} />}>
           <GettingStarted />
         </If>
@@ -110,7 +110,7 @@ export function Overview(): JSX.Element {
  * Protection's state and switch, why verification failed or the service is
  * down and the way out, the active profile and its account balance.
  */
-function StatusCard(): JSX.Element {
+function StatusCard(props: { besideChat?: boolean }): JSX.Element {
   const protection = () => state().protection;
   const protectedNow = () => protection().phase === "protected";
   const profile = () => activeProfile(state());
@@ -130,6 +130,7 @@ function StatusCard(): JSX.Element {
       class={SUMMARY_CARD}
     >
       <ProtectionStatus card />
+      <If when={props.besideChat}><Text class="text-sm leading-5 text-muted-foreground">{t("overview.besideChat")}</Text></If>
       <If when={failedCheck()}>
         {(check) => (
           <View class="gap-0.5">

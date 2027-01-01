@@ -79,6 +79,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   let sending: ByPlace<readonly Sending[]> = {};
   /** The edits that did not arrive, by the message they are to change. They stay in `sending`, and wait for the user in the place of that message. */
   const returned = signal<Readonly<Record<string, Sending>>>({});
+  /** The queued messages that went out, or are about to, without a word of the user. */
+  const alone = new Set<string>();
   /** The messages that never arrived and came back into a draft at the start, by its place. */
   let joined: ByPlace<readonly Sending[]> = {};
 
@@ -243,7 +245,9 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       }
       if (reply && running.delete(key)) {
         const whole = reply.status === "done" && !reply.truncated;
-        if (hurried.delete(key) || whole) untracked(() => allow(queue[0]!, key));
+        const wanted = hurried.delete(key);
+        if (whole && !wanted) alone.add(queue[0]!.id);
+        if (wanted || whole) untracked(() => allow(queue[0]!, key));
       }
       const next = queue.find(({ id }) => due().has(id));
       if (!next) continue;
@@ -351,6 +355,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     /** Whether anything here has not reached a chat yet. */
     any: () => Object.values(sending).some(({ length }) => length) || Object.values(queues()).some(({ length }) => length)
       || Object.values(drafts()).some(({ text, attachments }) => text.trim() || attachments.length),
+    /** Whether this queued message went out at the end of a reply, and not because the user said so then. */
+    wentAlone: (id: string) => alone.has(id),
     /** Whether a message waits for the reply of a chat. */
     waiting: (chat: string) => Boolean(queues()[chat]?.length),
     /** Whether something was written since the app opened. */
@@ -463,6 +469,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       const chat = place();
       if (id) changeQueue(chat, (all) => [...all.filter((item) => item.id === id), ...all.filter((item) => item.id !== id)]);
       const [next] = queue();
+      if (next) alone.delete(next.id);
       if (!isOpen(lastReply(chat))) return next && allow(next, state().selectedId);
       hurried.add(chat);
       engine.stop();

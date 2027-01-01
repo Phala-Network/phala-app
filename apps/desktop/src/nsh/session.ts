@@ -1,5 +1,5 @@
 import { UrlScheme, batch, computed, platform, setColorScheme, signal } from "nsh";
-import { LOADING_STATE, type Appearance, type AppState, type DesktopApi, type DistributionCapabilities, type NavigationTarget } from "../shared/contracts";
+import { LOADING_STATE, type Appearance, type AppState, type DesktopApi, type DistributionCapabilities, type NavigationTarget, type ServiceProvider } from "../shared/contracts";
 import type { WebSession } from "../shared/backends/create-api";
 import { SessionEndedError } from "../shared/lib/error-message";
 import { newerState, readState } from "../shared/lib/app-state";
@@ -25,6 +25,8 @@ export type SettingsPane = typeof settingsPanes[number];
 export const settingsPane = deviceChoice("settings-pane", settingsPanes);
 /** In a narrow window, whether the list of the parts is there in place of the open one. */
 export const settingsListed = signal(false);
+/** Who the account in Chat is with, while somebody is signed in there. */
+export const chatProvider = signal<ServiceProvider | undefined>(undefined);
 export function openPane(name: SettingsPane) {
   settingsPane.set(name);
   settingsListed.set(false);

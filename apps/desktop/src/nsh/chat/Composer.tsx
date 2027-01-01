@@ -181,6 +181,8 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   const attachments = () => props.editing?.attachments ?? store.unsent.draft().attachments;
   /** After something that took the focused button away. On a phone it would bring up the keyboard. */
   const refocus = () => { if (platform.desktop) input?.focus(); };
+  /** After a menu or a question, which gives the focus back to its button as it goes. */
+  const refocusAfter = () => requestAnimationFrame(() => requestAnimationFrame(() => { if (there && !isCovered()) refocus(); }));
   const remove = (id: string) => {
     problems.set([]);
     store.unsent.writeDraft((draft) => ({ ...draft, attachments: draft.attachments.filter((item) => item.id !== id) }));
@@ -290,10 +292,10 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   const computes = () => Boolean(store.selected().computer) && canCompute();
   /** What a model may use besides what it knows, where the service has it. */
   const helpers = () => [
-    ...(store.features().search ? [{ label: t(!canSearch() ? "webSearch.otherModel" : searches() ? "webSearch.turnOff" : "webSearch.title"), icon: icons.globe, symbol: "globe" as const, disabled: !canSearch(), onSelect: () => searches() ? store.engine.setSearch(false) : void turnSearchOn(store) }] : []),
+    ...(store.features().search ? [{ label: t(!canSearch() ? "webSearch.otherModel" : searches() ? "webSearch.turnOff" : "webSearch.title"), icon: icons.globe, symbol: "globe" as const, disabled: !canSearch(), onSelect: () => void (searches() ? Promise.resolve(store.engine.setSearch(false)) : turnSearchOn(store)).then(refocusAfter) }] : []),
     ...(store.features().computer ? [{
       label: t(store.selected().temporary ? "computer.temporary" : !canCompute() ? "computer.otherModel" : computes() ? "computer.turnOff" : "computer.title"), icon: icons.monitor, symbol: "desktopcomputer" as const,
-      disabled: !canCompute(), onSelect: () => computes() ? store.engine.setComputer(false) : void turnComputerOn(store),
+      disabled: !canCompute(), onSelect: () => void (computes() ? Promise.resolve(store.engine.setComputer(false)) : turnComputerOn(store)).then(refocusAfter),
     }] : []),
   ];
   const choosing = signal(false);
@@ -385,15 +387,15 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
             <ActionMenu placement="top" label={t("composer.attach")} tooltip={<Hint label={t("composer.attach")} />} class={`size-(--height-composer) pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) ${LIT_QUIET} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-foreground/8`}
               sections={[{ actions: [
                 ...(store.takePhoto ? [{ label: t("composer.photo"), icon: icons.camera, symbol: "camera" as const, disabled: full(), onSelect: () => void addPhoto(store) }] : []),
-                { label: t("composer.images"), icon: icons.image, symbol: "photo", disabled: full(), onSelect: () => void addAttachments(store, t("attach.images"), pickImages) },
-                { label: t("composer.files"), icon: icons.paperclip, symbol: "paperclip", disabled: full(), onSelect: () => void addAttachments(store, t("attach.files"), pickFiles) },
+                { label: t("composer.images"), icon: icons.image, symbol: "photo", disabled: full(), onSelect: () => void addAttachments(store, t("attach.images"), pickImages).then(refocusAfter) },
+                { label: t("composer.files"), icon: icons.paperclip, symbol: "paperclip", disabled: full(), onSelect: () => void addAttachments(store, t("attach.files"), pickFiles).then(refocusAfter) },
               ] }, ...(helpers().length ? [{ actions: helpers() }] : [])]}>
               <Icon source={icons.plus} />
             </ActionMenu>
           </If>
           <If when={searches() && !props.editing}><TurnedOn icon={icons.globe} label={t("webSearch.on")} off={t("webSearch.turnOff")} onPress={() => { store.engine.setSearch(false); refocus(); }} /></If>
           <If when={computes() && !props.editing}><TurnedOn icon={icons.monitor} label={t("computer.on")} off={t("computer.turnOff")} onPress={() => { store.engine.setComputer(false); refocus(); }} /></If>
-          <View class={`min-w-0 flex-1 ${isPhone ? "items-start" : "items-end"}`}><ModelPicker store={store} open={choosing} box={box()} onReady={(open) => { chooseModel = open; }} /></View>
+          <View class={`min-w-0 flex-1 ${isPhone ? "items-start" : "items-end"}`}><ModelPicker store={store} open={choosing} box={box()} onReady={(open) => { chooseModel = open; }} onChosen={refocusAfter} /></View>
           <DictateButton dictations={store.dictations} onPress={dictate} />
           {sending()}
         </View>

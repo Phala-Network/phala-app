@@ -1,7 +1,7 @@
 import { cleanup, computed, linkedSignal, resource, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 import { Avatar } from "nsh/base";
-import { api, applyState, capabilities, isWeb, notify, refresh, report, section, state } from "../session";
+import { api, applyState, capabilities, chatProvider, isWeb, notify, refresh, report, section, state } from "../session";
 import { BrandMark, providerMark, Button, Icon, IconButton, icons, SheetContent, SheetFrame, Field, Label, Muted, Segmented, pressRow, toneColor, Select } from "../ui";
 import {
   DEFAULT_SERVICE_PROVIDER, SERVICE_PROVIDERS,
@@ -251,7 +251,7 @@ function ProfileLeft(props: { profile: ConfidentialProfile }): JSX.Element {
 
 function ProfileEditor(props: { profile: ConfidentialProfile | undefined; isNew: boolean; startAfterSave: boolean; onClose: () => void }): JSX.Element {
   const original = props.profile;
-  const initialProvider = SERVICE_PROVIDERS[original?.provider ?? DEFAULT_SERVICE_PROVIDER];
+  const initialProvider = SERVICE_PROVIDERS[original?.provider ?? untracked(chatProvider) ?? DEFAULT_SERVICE_PROVIDER];
   const draft = signal<ConfidentialProfileInput>({
     id: original?.id ?? newProfileId(),
     name: original?.name ?? initialProvider.label,

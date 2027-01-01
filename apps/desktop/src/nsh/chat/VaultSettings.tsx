@@ -23,13 +23,14 @@ export function ChatSets(props: { vault: VaultStore; sets: readonly ChatSet[]; /
       if (await confirmed({ title: t("vault.deleteTitle"), description: t("vault.deleteAbout"), note: t("delete.how"), confirm: t("vault.deleteConfirm"), cancel })) void vault.deleteAll(async () => props.onDelete?.());
     } else if (await confirmed({ title: t("vault.askTitle"), description: t("vault.askAbout"), confirm: t("common.delete"), cancel })) void vault.askDeletion(id);
   };
+  const removal = ({ current }: ChatSet) => t(current ? "vault.deleteConfirm" : "common.delete");
   return (
     <Section title={t("vault.saved")}>
       <Each of={props.sets} key={({ id }) => id}>
         {(set, index) => (
-          <SettingRow title={madeOn(set())} description={set().current ? `${t("vault.current")} · ${lastDay(set())}` : lastDay(set())} last={index() === props.sets.length - 1}>
+          <SettingRow title={madeOn(set())} description={set().current ? `${t("vault.current")} · ${lastDay(set())}\n${t("vault.everything")}` : lastDay(set())} last={index() === props.sets.length - 1}>
             <If when={!set().deletesOn}>
-              <Button variant="danger" label={t("common.delete")} accessibilityLabel={t("common.pair", { name: t("common.delete"), value: madeOn(set()) })} disabled={vault.busy()} onPress={() => void remove(set())} />
+              <Button variant="danger" label={removal(set())} accessibilityLabel={t("common.pair", { name: removal(set()), value: madeOn(set()) })} disabled={vault.busy()} onPress={() => void remove(set())} />
             </If>
           </SettingRow>
         )}

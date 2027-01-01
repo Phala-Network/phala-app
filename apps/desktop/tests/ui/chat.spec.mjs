@@ -534,6 +534,59 @@ test("the search in a chat goes on when it is typed without a pause, and a sent 
   await expect(question).toHaveCount(1);
 });
 
+test("a chat found by what was said in it opens at those words, and the message box keeps the focus", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("Control+k");
+  await page.getByRole("textbox", { name: "Search chats" }).fill("sourdough");
+  // The chat named after it comes before a newer one that only mentions it.
+  await expect(page.getByRole("option")).toHaveCount(2);
+  const top = async (name) => (await page.getByRole("option", { name }).boundingBox()).y;
+  expect(await top(/^Flat sourdough/)).toBeLessThan(await top(/^Questions for the week/));
+  await page.getByRole("option", { name: /^Questions for the week/ }).click({ force: true });
+  await expect(page.getByText("Why does my sourdough come out flat?", { exact: true })).toBeInViewport();
+  await expect(page.getByRole("textbox", { name: "Find in this chat" })).toHaveValue("sourdough");
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeFocused();
+});
+
+test("after a file, the web search and a model, one can go on typing", async ({ page }) => {
+  await open(page);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  const add = page.getByRole("button", { name: "Add", exact: true });
+  await add.click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Add files" }).click();
+  await (await chooser).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Notes") });
+  await expect(message).toBeFocused();
+  await add.click();
+  await page.getByRole("menuitem", { name: "Search the web" }).click();
+  await page.getByRole("button", { name: "Turn on", exact: true }).click();
+  await expect(message).toBeFocused();
+  await page.getByRole("button", { name: /^Model: / }).click();
+  await page.getByRole("option", { name: /^Kimi/ }).click();
+  await expect(message).toBeFocused();
+  await page.keyboard.type("Go on");
+  await expect(message).toHaveValue("Go on");
+});
+
+test("a queued question that goes out by itself leaves the page at the answer being read", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 560 });
+  await open(page);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  const first = "Which kind of database fits a growing online shop? Compare cost and speed.";
+  await message.fill(first);
+  await message.press("Enter");
+  await expect(page.getByText("It carries nearly every shop")).toBeVisible();
+  await message.fill("And for 100 orders a day?");
+  await message.press("Enter");
+  const queue = page.getByRole("group", { name: "Queued messages" });
+  await expect(queue).toBeVisible();
+  await expect(queue).toHaveCount(0, { timeout: 20_000 });
+  await page.waitForTimeout(1500);
+  await expect(page.getByText(first, { exact: true })).toBeInViewport();
+  await page.getByRole("button", { name: "Go to the latest message" }).click();
+  await expect(page.getByText("And for 100 orders a day?", { exact: true })).toBeInViewport();
+});
+
 test("of 2,000 chats only those near the screen are drawn, and a search reads them all", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
@@ -572,7 +625,7 @@ test("the search keeps its place while a reply is written, and typing starts at 
   await page.waitForTimeout(500);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Questions for the week", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Heat pump or gas boiler", level: 1 })).toBeVisible();
 });
 
 test("the parts of the settings are beside the open one, and on a phone a list that opens one at a time", async ({ page }) => {
@@ -927,9 +980,9 @@ test("a phone's browser that moved the page for its keyboard brings the head of 
   await expect.poll(() => page.evaluate(() => visualViewport.offsetTop)).toBe(0);
 });
 
-test("whoever has not moved in the search is on the first chat found, also when one found later comes before it", async ({ page }) => {
+test("whoever has not moved in the search is on the chat with the word in its title, also when a newer one is found later by its text", async ({ page }) => {
   await open(page);
-  // One has this in its title. The one above it has it in its text, which is read a moment after the search opens.
+  // One has this in its title. A newer one has it in its text, which is read a moment after the search opens.
   await page.evaluate(() => new MutationObserver((_, observer) => {
     const field = document.querySelector('[placeholder="Search titles and messages"]');
     if (!field) return;
@@ -941,8 +994,8 @@ test("whoever has not moved in the search is on the first chat found, also when 
   const found = page.getByRole("dialog").getByRole("option");
   await expect(found).toHaveCount(2);
   // The page has the rows in the order they came, not as they stand.
-  const newer = await found.filter({ hasText: "Questions for the week" }).getAttribute("id");
-  await expect(page.locator(":focus")).toHaveAttribute("aria-activedescendant", newer);
+  const titled = await page.getByRole("option", { name: /^Heat pump or gas boiler/ }).getAttribute("id");
+  await expect(page.locator(":focus")).toHaveAttribute("aria-activedescendant", titled);
 });
 
 test("in a window without room for the bar, a check that failed is named before what else keeps a chat from going on", async ({ page }) => {

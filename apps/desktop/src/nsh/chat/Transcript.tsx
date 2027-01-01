@@ -1,4 +1,4 @@
-import { announce, type Bounds, cleanup, computed, effect, keymap, List, Overlay, platform, reduceMotion, signal, untracked, View, type ListRef } from "nsh";
+import { announce, batch, type Bounds, cleanup, computed, effect, keymap, List, Overlay, platform, reduceMotion, signal, untracked, View, type ListRef } from "nsh";
 import { Button, IconButton, icons, isMobileApp, isPhone } from "../ui";
 import { compactionBelow } from "./engine/compaction";
 import { textOf, versionsOf } from "./engine/tree";
@@ -6,7 +6,7 @@ import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } 
 import { countText, t } from "./i18n";
 import { Remembered } from "./MemorySheet";
 import { createUnfolded, DeletedMessage, type Edits, makingRoom, type MessageActions, Reply, SentMessage, type Version } from "./Messages";
-import { type Found, findMatches, lineIn } from "./find";
+import { type Found, findMatches, lineIn, type Sought } from "./find";
 import { FindBar, type FindField } from "./FindBar";
 import { modelName } from "./models";
 import type { ReadAloud } from "./read-aloud";
@@ -16,7 +16,7 @@ import { Summary } from "./Summary";
 
 /** How close to the end still counts as reading the newest text. */
 const FOLLOW = 40;
-/** From how far away the button to the end shows, and how close to it it goes again. */
+/** While a reply is written: from how far away the button to the end shows, and how close to it it goes again. */
 const FAR = 200;
 const NEAR = 60;
 /**
@@ -62,6 +62,11 @@ export function Transcript(props: {
   places: Places;
   edits: Edits;
   actions: MessageActions;
+  /** Found by the search through all chats, and not shown yet. */
+  sought?: Sought;
+  onSought: () => void;
+  /** Whether this question was queued and went out by itself. */
+  wentAlone: (question: string) => boolean;
   /** Hands out what opens the search in this chat. */
   onFind: (find: () => void) => void;
   /** The search was closed. */
@@ -100,6 +105,8 @@ export function Transcript(props: {
   const room = computed(() => resting() && props.messages.at(-1)?.parentId === resting() ? Math.max(0, height() - shown() - PADDING) : 0);
   /** How much of that is empty: nothing to go to. */
   const unused = () => Math.max(0, room() - (heights()[props.messages.at(-1)?.id ?? ""] ?? 0));
+  /** A question that the reader has not seen yet is at the end. */
+  const below = signal(false);
   let last: string | undefined;
   effect(() => {
     const reply = props.messages.at(-1);
@@ -108,9 +115,12 @@ export function Transcript(props: {
     const asked = reply?.role === "assistant" && reply.status === "streaming" && reply.parentId;
     if (!asked) return;
     const opening = untracked(height) === 0;
+    // Nobody asked for the page to move now, and the end of the reply before is still to be read.
+    const unread = untracked(() => !atEnd() && props.wentAlone(asked));
     resting.set(asked);
     following.set(false);
-    if (opening && place) return;
+    below.set(unread);
+    if (unread || (opening && place)) return;
     // Two frames later the new rows have their room.
     requestAnimationFrame(() => requestAnimationFrame(() => rest(!opening)));
   });
@@ -180,7 +190,8 @@ export function Transcript(props: {
   const release = () => { held = false; follow(); };
   cleanup(() => cancelAnimationFrame(frame));
   let far = false;
-  const away = computed(() => far = toEnd() > (far ? NEAR : FAR));
+  const writing = () => { const reply = props.messages.at(-1); return reply?.role === "assistant" && reply.status === "streaming"; };
+  const away = computed(() => far = toEnd() > (!writing() || below() ? FOLLOW : far ? NEAR : FAR));
 
   const moving = signal(false);
   let still: ReturnType<typeof setTimeout> | undefined;
@@ -216,13 +227,16 @@ export function Transcript(props: {
 
   const query = signal<string>("");
   const finding = signal(false);
+  /** The bar takes the focus, and with it brings up a phone's keyboard, only for who wants to type in it. */
+  const typing = signal(true);
   const matches = computed(() => finding() ? findMatches(props.messages, query()) : []);
   const at = signal(0);
   const match = () => matches()[at()];
   let findField: FindField | undefined;
   props.onFind(() => {
-    if (finding()) findField?.focus();
-    else finding.set(true);
+    if (finding()) return findField?.focus();
+    typing.set(true);
+    finding.set(true);
   });
   const goTo = (place: number) => {
     at.set(place);
@@ -232,6 +246,23 @@ export function Transcript(props: {
     // The text itself brings the match into view once its row is there.
     list?.scrollToIndex({ index: props.messages.findIndex((message) => message.id === id), viewOffset: PADDING, animated: false });
   };
+  effect(() => {
+    const { sought } = props;
+    const message = sought?.conversation === conversationId && props.messages.find(({ id }) => id === sought.messageId);
+    if (!sought || !message) return;
+    untracked(() => {
+      props.onSought();
+      brought = true;
+      following.set(false);
+      // That search takes the words of a message in any order, this one only as they stand.
+      const text = [sought.query, sought.query.trim().split(/\s+/)[0]!].find((words) => findMatches([message], words).length);
+      batch(() => { typing.set(false); query.set(text ?? ""); finding.set(Boolean(text)); });
+      requestAnimationFrame(() => {
+        if (text) goTo(matches().findIndex(({ messageId }) => messageId === message.id));
+        else list?.scrollToIndex({ index: props.messages.indexOf(message), viewOffset: PADDING, animated: false });
+      });
+    });
+  });
   // Left before the row was there: it does not take the focus when this chat is opened again.
   cleanup(() => props.edits.entered.set(undefined));
   props.onEditLast((back) => {
@@ -284,7 +315,7 @@ export function Transcript(props: {
   return (
     <View class="min-h-0 flex-1">
       <If when={finding()}>
-        <FindBar query={query()} onChange={(text) => void find(text)} index={matches().length ? at() + 1 : 0} count={matches().length}
+        <FindBar autoFocus={typing()} query={query()} onChange={(text) => void find(text)} index={matches().length ? at() + 1 : 0} count={matches().length}
           onStep={(step) => { const { length } = matches(); if (length) goTo((at() + step + length) % length); }}
           onField={(field) => { findField = field; }} onClose={() => { finding.set(false); query.set(""); props.onFindEnd(); }} />
       </If>

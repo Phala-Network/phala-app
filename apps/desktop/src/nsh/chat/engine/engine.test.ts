@@ -2,7 +2,8 @@ import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
 import { fakeService, proof } from "./fake-service";
 import { groupConversations, searchConversations, toJson, toMarkdown } from "./history";
-import { displayMath, openFormula } from "./markdown";
+import { displayMath, openFormula, openTable } from "./markdown";
+import { cutTitle } from "./reply";
 import { sseData } from "./sse";
 import { type ChatStorage, type KeyValues, memoryStorage, memoryValues, plainStorage } from "./storage";
 import { decode, recordsOf } from "./stored";
@@ -779,6 +780,8 @@ test("search reads titles and messages, in any script", () => {
   expect(textOf(activePath(versions).at(-1)!)).toBe("Nine.");
   expect(textOf(activePath(reveal(versions, hidden.messageId!)).at(-1)!)).toBe("Seven minutes.");
   expect(ids("lunch")).toEqual([]);
+  const titled = [chat("old", "Sourdough", 1), chat("new", "Questions", 2, ["Why is my sourdough flat?"])];
+  expect(searchConversations(titled, "sourdough").map(({ conversation }) => conversation.id)).toEqual(["old", "new"]);
 });
 
 test("pinned chats come first, and in each group the last used", () => {
@@ -849,3 +852,25 @@ const OPEN_FORMULAS: Record<string, string> = {
 for (const [written, shown] of Object.entries(OPEN_FORMULAS)) {
   test(`while written, ${JSON.stringify(written)} shows no open formula`, () => { expect(openFormula(written)).toBe(shown); });
 }
+
+const OPEN_TABLES: Record<string, string> = {
+  "Costs:\n\n| Kind | Cost": "Costs:\n",
+  "| Kind | Cost |\n": "",
+  "Costs:\n| Kind | Cost |\n| --- |": "Costs:",
+  "| Kind | Cost |\n| --- | -": "| Kind | Cost |\n| --- | -",
+  "| a \\| b | c |\n|:-:|-": "| a \\| b | c |\n|:-:|-",
+  "| Kind | Cost |\n| --- | --- |\n| On": "| Kind | Cost |\n| --- | --- |\n| On",
+  "| Kind | Cost |\n| --- | --- |\n|": "| Kind | Cost |\n| --- | --- |\n|",
+  "|x| is the size of x.\nThen": "|x| is the size of x.\nThen",
+  "```\n| not a table": "```\n| not a table",
+  "| One line |\nof text": "| One line |\nof text",
+};
+for (const [written, shown] of Object.entries(OPEN_TABLES)) {
+  test(`while written, ${JSON.stringify(written)} shows no marks of a table`, () => { expect(openTable(written)).toBe(shown); });
+}
+
+test("a long title ends after a whole word, where there are words", () => {
+  expect(cutTitle("Which kind of database fits a growing online shop? Compare cost and speed.")).toBe("Which kind of database fits a growing online shop? Compare…");
+  expect(cutTitle("帮".repeat(70))).toBe(`${"帮".repeat(59)}…`);
+  expect(cutTitle("Short")).toBe("Short");
+});

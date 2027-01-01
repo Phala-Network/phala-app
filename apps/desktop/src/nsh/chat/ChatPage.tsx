@@ -15,6 +15,7 @@ import { deleteMessage, renameConversation, RenameSheet } from "./dialogs";
 import { ChannelLock } from "./Encryption";
 import { attachmentsOf, textOf } from "./engine/tree";
 import type { AssistantMessage, Attachment, Conversation, Project, UserMessage } from "./engine/types";
+import type { Sought } from "./find";
 import { AttachmentSheet } from "./AttachmentSheet";
 import { t } from "./i18n";
 import { ModelList } from "./ModelPicker";
@@ -115,6 +116,9 @@ export function ChatPage(props: {
   // What is being changed belongs to the open chat. It stays while another page of the app shows.
   const open = computed(() => selected().id);
   effect(() => { open(); untracked(endEditing); });
+  /** What the search through all chats found, until its chat shows it. */
+  const sought = signal<Sought | undefined>(undefined);
+  effect(() => { const id = open(); untracked(() => { if (sought()?.conversation !== id) sought.set(undefined); }); });
 
   let field: MessageField | undefined;
   const focusMessage = () => field?.focus();
@@ -211,7 +215,7 @@ export function ChatPage(props: {
     <SettingsPage store={store} accounts={props.accounts} account={props.account} appearance={props.appearance} vault={props.vault} inApp={Boolean(around)} pane={pane} askLeaving={askLeaving}
       onChosen={() => { settings.set(false); openChosen(); props.show?.(); }} />
   );
-  if (around) cleanup(around.opened({ settings: settingsPage }));
+  if (around) cleanup(around.opened({ settings: settingsPage, provider: props.account.provider }));
   const settingsPaged = () => settings() && isMobileApp && !wide();
   effect(() => navigation.showSettings(settingsPaged()));
   /** The sign-in has expired: everything here stays for the next one. */
@@ -314,7 +318,7 @@ export function ChatPage(props: {
             </If>
           }>
             <If when={!selected().body && !store.opening()} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
-            <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} edits={edits} onEditLast={(edit) => { editLast = edit; }} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
+            <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} sought={sought()} onSought={() => sought.set(undefined)} wentAlone={store.unsent.wentAlone} edits={edits} onEditLast={(edit) => { editLast = edit; }} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
               busy: store.streaming,
               openAttachment: attachment.set,
               ready: store.ready,
@@ -366,7 +370,7 @@ export function ChatPage(props: {
         <SignInSheet account={props.accounts} title={t("account.again")} description={t("account.againAbout")} onClose={() => { signingIn.set(false); void store.connect(); }} />
       </If>
       <SettingsPartSheet part={paying() ? "payer" : undefined} store={store} accounts={props.accounts} account={props.account} onChosen={openChosen} onClose={() => paying.set(false)} />
-      <If when={searching()}><SearchDialog store={store} onChosen={navigation.openChat} onClose={() => { endEditing(); searching.set(false); }} /></If>
+      <If when={searching()}><SearchDialog store={store} onChosen={navigation.openChat} onFound={sought.set} onClose={() => { endEditing(); searching.set(false); }} /></If>
       <If when={renaming()}>{(conversation) => <RenameSheet store={store} conversation={conversation()} onClose={() => renaming.set(undefined)} />}</If>
       <If when={moving()}>{(conversation) => <MoveSheet store={store} conversation={conversation()} onClose={() => moving.set(undefined)} />}</If>
       <If when={sharing()}>{(conversation) => <ShareSheet store={store} conversation={conversation()} onLinks={() => { sharing.set(undefined); part.set("links"); }} onClose={() => sharing.set(undefined)} />}</If>

@@ -12,7 +12,7 @@ const WIDE = 720;
 /** The least height the list is of use in: the search, a few models and how long they think. */
 const LEAST = 300;
 
-export function ModelPicker(props: { store: ChatStore; /** Whether the list is open. */ open: Signal<boolean>; /** The message box around it. The list opens beside it, so that the text stays in view. */ box?: ViewRef; /** Hands out what opens the list, for a button elsewhere. */ onReady?: (open: () => void) => void }) {
+export function ModelPicker(props: { store: ChatStore; /** Whether the list is open. */ open: Signal<boolean>; /** The message box around it. The list opens beside it, so that the text stays in view. */ box?: ViewRef; /** Hands out what opens the list, for a button elsewhere. */ onReady?: (open: () => void) => void; /** One was chosen, and the list goes. */ onChosen?: () => void }) {
   const { store, open } = props;
   /** The height beside the message box. */
   const room = signal<number | undefined>(undefined);
@@ -57,7 +57,7 @@ export function ModelPicker(props: { store: ChatStore; /** Whether the list is o
   );
   const list = (beside: boolean) => <ModelList store={store} beside={beside} room={inSheet() ? undefined : room()} variant={<If when={row()?.uncensored}>
     {(variant) => <Uncensored on={store.model() === variant().id} explained={inSheet()} onToggle={(on) => store.chooseModel(on ? variant().id : row()!.model.id)} />}
-  </If>} foot={<Thinking store={store} explained={inSheet()} />} onCancel={() => open.set(false)} onSelect={(id) => { store.chooseModel(id); open.set(false); }} />;
+  </If>} foot={<Thinking store={store} explained={inSheet()} />} onCancel={() => open.set(false)} onSelect={(id) => { store.chooseModel(id); open.set(false); props.onChosen?.(); }} />;
   const sheet = <If when={open() && inSheet()}><SheetFrame open title={t("models.title")} onClose={() => open.set(false)}>{list(false)}</SheetFrame></If>;
   if (isPhone) return <>{button(() => void show(true))}{sheet}</>;
   return <>

@@ -4,7 +4,7 @@ import { ActionMenu, Button, Icon, IconButton, icons, LIT_QUIET } from "../ui";
 import { notify } from "../ui/Notifications";
 import { copyItem } from "./clipboard";
 import { colorCode } from "./code-colors";
-import { openCode, openFormula } from "./engine/markdown";
+import { openCode, openFormula, openTable } from "./engine/markdown";
 import type { Source } from "./engine/types";
 import type { Found } from "./find";
 import { Formula } from "./Formula";
@@ -114,7 +114,7 @@ function Written(props: MarkdownProps & { caret: boolean }) {
       // NSH 0.12 cannot hand out a table with a match in it ("Inline::SearchMatch cannot be serialized"). Its room goes too.
       renderTableActions={props.found ? undefined : (table) => <TableMenu table={table} saveFile={props.saveFile} />}
       onLinkPress={({ url }) => openLink(url)}
-      markdown={viewMarkdown(props.streaming ? openFormula(props.text) : props.text, props.sources)}
+      markdown={viewMarkdown(props.streaming ? openTable(openFormula(props.text)) : props.text, props.sources)}
       options={{ streaming: props.streaming }}
       streamingCaret={props.caret ? <Caret /> : undefined}
       renderMath={(formula) => <Formula formula={formula} inWords={inWords()} width={width()} />}

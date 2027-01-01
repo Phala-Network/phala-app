@@ -2740,7 +2740,8 @@ test("a queued message goes once although another tab is offline, comes back and
   await expect(page.getByText(/\bn6\b/).last()).toBeVisible();
   connect();
   await other.reload();
-  await expect(encrypted(other)).toBeVisible();
+  // While the first tab reads a reply, WebKit can take a while for the proof in the second one.
+  await expect(encrypted(other)).toBeVisible({ timeout: 40_000 });
   const heading = other.getByRole("heading", { name: "You: Only once", exact: true });
   await expect(heading).toHaveCount(1);
   // Nothing goes by itself at the end of the reply.

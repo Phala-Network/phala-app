@@ -5,6 +5,7 @@ import { createChatEngine } from "./engine";
 import { fakeService } from "./fake-service";
 import { type ChatStorage, memoryStorage, memoryValues } from "./storage";
 import { decode, encode } from "./stored";
+import { activePath } from "./tree";
 import { type Attachment, ChatError, type FilePart, type Turn } from "./types";
 
 const document = (id: string, name: string, text: string, size = text.length): FilePart => ({ type: "file", id, name, mediaType: "", size, text });
@@ -84,6 +85,32 @@ test("only the documents of a question go with it, for its run alone, as they we
   expect([...sent.values()].map(({ size }) => size)).toEqual([2, 2]);
   engine.create();
   expect((await send("Large", [document("large", "l", "x".repeat(1001))])).computer!.files).toEqual([]);
+});
+
+test("a reply that used the web goes on without the computer", async () => {
+  const storage = memoryStorage();
+  const service = fakeService({ chats: storage });
+  const engine = createChatEngine({ transport: service.transport, storage, account: "account", device: memoryValues(), onChange: () => {}, retryDelay: () => 10, searches: () => true, computerFor: () => OFFER });
+  await Promise.all([engine.verify(), engine.load()]);
+  await engine.makeComputer();
+  engine.setSearch(true);
+  const hasComputer = [];
+  for (const used of [false, true]) {
+    engine.send({ text: "One" }, "m");
+    await settle();
+    const run = service.requests.at(-1)!;
+    if (used) run.push({ type: "search", query: "tides" });
+    run.push({ type: "text", text: "Half" });
+    run.end("interrupted");
+    await settle();
+    engine.resume(activePath(engine.state().conversations.find(({ id }) => id === engine.state().selectedId)!).at(-1)!.id);
+    await settle();
+    hasComputer.push(...[run, service.requests.at(-1)!].map(({ turn }) => Boolean(turn.computer)));
+    service.requests.at(-1)!.end();
+    await settle();
+  }
+  expect(hasComputer).toEqual([true, true, true, false]);
+  engine.dispose();
 });
 
 test("whether the computer may be used is unknown until the settings are read, and nobody waits for that", async () => {

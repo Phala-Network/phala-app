@@ -247,7 +247,9 @@ export function createRuns(options: RunsOptions) {
           const files = unconfirmed.turn.compaction ? undefined : filesFor(find(id));
           const turn = { ...unconfirmed.turn, files: files && await answered(files) };
           // A research has none: pages of strangers would steer it, and queries could carry its files out.
-          if (!turn.compaction && !turn.plan && !turn.research && computerNow(id, turn.model)) allowed = whileTrue(() => Boolean(computerNow(id, turn.model)));
+          // Neither has a reply that goes on after it used the web: the service would not let it, and its files need not leave.
+          const usedWeb = before.parts.some(({ type }) => type === "search" || type === "page");
+          if (!turn.compaction && !turn.plan && !turn.research && !usedWeb && computerNow(id, turn.model)) allowed = whileTrue(() => Boolean(computerNow(id, turn.model)));
           const computer = allowed && await prepareComputer(id, before, turn.id, [attempt.signal, allowed.signal]);
           if (signal.aborted) return;
           const { startedAt } = await answered(find(id)?.temporary ? transport.start(turn, attempt.signal) : turn.compaction ? records.compact(id, before, turn.messages, async (store) => {

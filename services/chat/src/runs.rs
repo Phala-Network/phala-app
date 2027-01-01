@@ -176,6 +176,7 @@ pub async fn start(
         }
         None => log.continue_parts(parts),
     }
+    let tools = tools.and_then(|tools| tools.after(log.parts()));
     let mut links = match &research {
         Some(_) => research::links(links),
         None => Links::new(links),

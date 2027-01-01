@@ -133,6 +133,23 @@ impl Tools {
         Some(Self { first, second })
     }
 
+    /// What a reply that goes on has of them: what it used before took the other away for
+    /// all of it, as what it says may come from there.
+    pub fn after(self, parts: &[Value]) -> Option<Self> {
+        let used = |kinds: &[&str]| {
+            let mut all = parts.iter().filter_map(|part| part["type"].as_str());
+            all.any(|kind| kinds.contains(&kind))
+        };
+        let (web, computer) = (used(&["search", "page"]), used(&["tool"]));
+        let mut left = self.all().filter(|tool| match tool {
+            Tool::Web(_) => !computer,
+            Tool::Computer { .. } => !web,
+        });
+        let first = left.next()?;
+        let second = left.next();
+        Some(Self { first, second })
+    }
+
     pub fn all(self) -> impl Iterator<Item = Tool> {
         [Some(self.first), self.second].into_iter().flatten()
     }
@@ -301,6 +318,15 @@ mod tests {
             about.filter(|about| about.contains(EITHER)).count()
         };
         assert_eq!((about(tools), about(computer.into())), (1, 0));
+        let after = |kinds: &[&str]| {
+            let parts: Vec<_> = kinds.iter().map(|kind| json!({ "type": kind })).collect();
+            tools.after(&parts)
+        };
+        assert_eq!(after(&["text", "reasoning"]), Some(tools));
+        assert_eq!(after(&["text", "page"]), Some(tools.first.into()));
+        assert_eq!(after(&["search", "text"]), Some(tools.first.into()));
+        assert_eq!(after(&["tool"]), Some(computer.into()));
+        assert_eq!(after(&["tool", "page"]), None);
         assert_eq!(Tools::new(None, None), None);
         let web = Web::new(false, true);
         assert_eq!(Tools::new(web, None), web.map(|web| Tool::Web(web).into()));

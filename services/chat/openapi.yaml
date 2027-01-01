@@ -1066,8 +1066,8 @@ paths:
           before `end`. If that fails, `unsaved` says why, and the last save stays.
         - One run has the computer at a time. In another the step fails with `busy`.
         - With `search` too, the model may use either: the first that it uses takes the
-          other away for this run, so that no page steers a command and no query carries a
-          file out.
+          other away for the whole reply, also where another run goes on with it, so that
+          no page steers a command and no query carries a file out.
         - `invalidRequest` for a `compaction`, without `store`, with the same chat twice,
           or when `GET /v1/features` has no `workspace`.
         - Models that take tools have `tools` in `supported_features`, as for search.

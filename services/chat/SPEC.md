@@ -341,7 +341,7 @@ We review `tuf-browser` ourselves before launch.
 
 | Party | Sees |
 | --- | --- |
-| Operator, database and its archive | §4 columns, sizes, times; can delete, withhold or roll back. Of the archive nobody can delete the last 7 days without the account it is in ([who can do what](database/README.md#what-somebody-could-do)) |
+| Operator, database and its archive | §4 columns, sizes, times; can delete, withhold or roll back. Of the archive nobody can delete the last 7 days without the account it is in ([who can do what](database/README.md#the-way-in)) |
 | Cloud host, network | Addresses, when somebody is connected, sizes, most of them in steps (§2). Between service and gateway, the size and time of each piece of a reply. Between service and computer, all of this: when each step begins and ends, how long its command is, how much it prints and when, and the size of every file and of all together. Whoever ends TLS in front of the service also sees which shared copy is opened, by its id, from which address and when |
 | Whoever has the link to a shared chat | That copy, until the link ends; whatever they saved of it for good |
 | Phala or RedPill account service | Credential, account, sign-in checks |

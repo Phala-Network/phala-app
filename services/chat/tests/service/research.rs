@@ -394,6 +394,16 @@ async fn a_report_rests_on_pages_and_says_how_far_it_came(pool: PgPool) {
     assert_eq!(outcome(&reply), json!([1, 2, "empty"]));
     assert!(of_type(&reply, "step")[0].get("notes").is_none());
 
+    // Nor is there one where a page was read and nothing noted.
+    let mute = planned(&device, &["mute"]);
+    assert_eq!(device.put_run(mute.run, &mute.start).await.status, 201);
+    assert_eq!(device.ended(mute.run).await["error"], "nothingFound");
+    let reply = mute.chat.read(&device, mute.reply).await;
+    assert_eq!(
+        (of_type(&reply, "page").len(), text_of(&reply).as_str()),
+        (1, "")
+    );
+
     let silent = planned(&device, &["silent one", "silent two"]);
     assert_eq!(device.put_run(silent.run, &silent.start).await.status, 201);
     assert_eq!(device.ended(silent.run).await["error"], "nothingFound");

@@ -512,6 +512,16 @@ fn researcher(request: &Value) -> Result<(&'static str, Value), String> {
         .map(content)
         .collect();
     let last = results.last().cloned().unwrap_or_default();
+    // Reads a page, and notes nothing of it.
+    if title.starts_with("mute")
+        && messages[asked..]
+            .iter()
+            .filter(|message| message["role"] == "tool")
+            .count()
+            == 2
+    {
+        return Err(String::new());
+    }
     if title.starts_with("silent") {
         return Err(String::new());
     }

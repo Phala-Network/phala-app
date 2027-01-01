@@ -194,6 +194,7 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
         ("GET", format!("/v1/runs/{run}/events"), &none),
         ("GET", format!("/v1/runs/{other_run}/events"), &none),
         ("POST", format!("/v1/runs/{run}/cancel"), &none),
+        ("POST", format!("/v1/runs/{run}/steer"), &none),
         ("GET", "/v1/gateway-reports/sha256:00".into(), &none),
         ("GET", "/v1/features".into(), &none),
         ("POST", "/v1/transcriptions".into(), &none),

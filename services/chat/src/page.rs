@@ -298,13 +298,16 @@ impl Links {
         };
         let length = found[0].len();
         let n: usize = found[1].parse().unwrap_or_default();
-        // `[0]` is no source, a link has an address behind it, and code is code.
+        // `[0]` is no source, a link has an address behind it, and code is code. Right
+        // behind a Latin letter or a number it may be `item[2]`.
         let named = n > 0
             && !self.in_code
             && !text[length..].starts_with(['(', ':'])
-            && self
-                .before
-                .is_some_and(|before| !before.is_whitespace() && !"([{|*_#>".contains(before));
+            && self.before.is_some_and(|before| {
+                !before.is_whitespace()
+                    && !before.is_ascii_alphanumeric()
+                    && !"([{|*_#>".contains(before)
+            });
         let read = self.pages.iter().any(|page| page.n == n);
         Some((length, read || !named))
     }

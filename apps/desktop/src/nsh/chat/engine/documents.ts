@@ -32,6 +32,15 @@ function sessionIn(record: ChatRecord) {
   } catch { return; }
 }
 
+/** Keep the device write in order even if we stop waiting for it. */
+async function timely<T>(work: Promise<T>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const slow = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("The device did not answer.")), 2000);
+  });
+  try { return await Promise.race([work, slow]); } finally { clearTimeout(timer); }
+}
+
 export function createDocuments(service: ReturnType<typeof documentRecords>, device: ChatStorage | undefined, lifetime: AbortSignal) {
   const pending = signal<readonly ReturnType<typeof writer>[]>([]);
   const until = lifetime.aborted ? Promise.resolve() : new Promise<void>((resolve) => lifetime.addEventListener("abort", () => {
@@ -65,6 +74,8 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
     let visible = source.value.text.length;
     let recovered = Boolean(left);
     let disk = left;
+    let previous: ChatRecord | undefined;
+    let stalled = false;
     let owned = owner;
     let local: ReturnType<typeof setTimeout> | undefined;
     let idle: ReturnType<typeof setTimeout> | undefined;
@@ -85,12 +96,15 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
       replace({ ...current(), value: { ...current().value, session: id() } });
     };
     // Device writes never wait for the network. A late cleanup can only remove its own revision.
-    const note = () => turns("device", async () => {
+    const persist = () => turns("device", async () => {
       if (!device || lifetime.aborted) return;
       const lock = await claim().catch(() => undefined);
       if (!lock) return;
       const { window } = lock;
-      if (owned !== owner) fresh();
+      if (owned !== owner) {
+        previous ??= disk;
+        fresh();
+      }
       if (lifetime.aborted) return;
       const next = current();
       try {
@@ -106,11 +120,35 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
           disk = record;
           kept.set(next);
         }
+        // Only retire a lost window's record once its words are safe. A window
+        // that has already taken it owns the cleanup as well.
+        if (previous) {
+          const old = previous;
+          const other = sessionIn(old)?.window;
+          const remove = () => device.remove({ chat: old.chat, revision: old.revision }).catch((error) => {
+            if (!(error instanceof RevisionConflict)) throw error;
+          });
+          if (other && lock.locks) {
+            if (lock.page && await device.holder?.(lockOf(other)) === lock.page) await remove();
+            else await lock.locks.take(other, remove, true);
+          }
+          previous = undefined;
+        }
       } catch (error) {
         if (error instanceof RevisionConflict || (error instanceof ChatError && error.kind === "notFound")) fresh();
         // A full disk leaves the previous record intact. Saving to the service still goes on.
       }
     });
+    const note = async () => {
+      if (stalled) return;
+      const writing = persist();
+      try { await timely(writing); } catch {
+        stalled = true;
+        kept.set(undefined);
+        // A late write may need to be removed or followed by newer words.
+        void writing.then(() => { stalled = false; return note(); }, () => { stalled = false; });
+      }
+    };
     const finish = async () => {
       stop();
       dirty.set(false);
@@ -148,8 +186,8 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
           revision = error.current.revision;
           if (there.text !== value.text) {
             // Only the original writer knows that its current words came later.
-            await claim();
-            if (owned !== owner) continue;
+            if (!await timely(claim()).catch(() => undefined)) { copy(); continue; }
+            if (owned !== owner || current().value.session !== value.session) continue;
             replace({ ...current(), revision });
             continue;
           }
@@ -172,6 +210,7 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
     const later = () => void save();
     const pen = {
       current, status, deleted, full, save, note, stop,
+      holds: (key: string) => disk?.chat === key || previous?.chat === key || SESSION + current().value.session === key,
       receive(next: DocumentRecord) {
         if (!dirty() && next.value.id === current().value.id && next.revision > current().revision) {
           visible = next.value.text.length;
@@ -188,8 +227,7 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
           dirty.set(true);
           pending.update((all) => [...all, pen]);
         }
-        clearTimeout(local);
-        local = setTimeout(() => void note().catch(() => {}), 300);
+        local ??= setTimeout(() => { local = undefined; void note(); }, 300);
         clearTimeout(idle);
         idle = setTimeout(later, 10_000);
         limit ??= setTimeout(later, 120_000);
@@ -202,7 +240,7 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
       },
       discard: () => turns("service", async () => {
         await finish();
-        if (disk && !dirty()) {
+        if ((disk || previous || stalled) && !dirty()) {
           // The device refused the removal. Keep it listed until the user can retry.
           dirty.set(true);
           pending.update((all) => [...all, pen]);
@@ -219,23 +257,23 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
     return pending().find((pen) => pen.current().chat === source.chat && pen.current().value.id === source.value.id)
       ?? writer({ ...source, value: { ...source.value, session: id() } });
   };
-  const waits = async () => pending().length > 0 || Boolean(device && await device.heads()
+  const waits = async () => pending().length > 0 || Boolean(device && await timely(device.heads())
     .then((heads) => heads.some((record) => record.chat.startsWith(SESSION)), () => true));
   const flush = async () => { for (const pen of pending()) await pen.save(); };
   const resume = () => alone("resume", async () => {
-    const { locks, window } = await claim();
+    const { locks, window } = await timely(claim());
     if (device && locks) {
       const windows = new Set<string>();
-      for (const record of await device.heads()) {
+      for (const record of await timely(device.heads())) {
         const item = sessionIn(record);
         if (item) windows.add(item.window);
       }
       // Hold the old lock too. Even a completely full disk can be read and sent.
       for (const other of windows) {
         if (other === window || !await draftWindow(device, other).hold(until, true)) continue;
-        for (const record of await device.heads()) {
+        for (const record of await timely(device.heads())) {
           const item = sessionIn(record);
-          if (!item || item.window !== other || lifetime.aborted) continue;
+          if (!item || item.window !== other || lifetime.aborted || pending().some((pen) => pen.holds(record.chat))) continue;
           writer({ chat: item.chat, revision: item.revision, value: item.value }, record);
         }
       }

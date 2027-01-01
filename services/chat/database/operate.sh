@@ -13,7 +13,9 @@
 #                                 the password in NEW_PASSWORD, on the main machine <name>
 #   operate.sh pool <name>        gives the program that makes the computers its rights, on the main
 #                                 machine <name>. Once, after the service has made its tables.
-#                                 It comes as the service does, with CHAT_PASSWORD
+#                                 It comes as the service does, with CHAT_PASSWORD. From then on
+#                                 the alarm rings when people get no computer
+#   operate.sh pool <name> off    takes them away again, once it has said `drained` and is stopped
 #
 # In the directory where it is called:
 #   machines.json   {"a": {"cvm": "<its id>", "address": "<app id>.<gateway's domain>"}, "b": …, "c": …}
@@ -132,7 +134,13 @@ password)
     ;;
 pool)
     named "${2:-}"
+    [[ ${3:-on} =~ ^(on|off)$ ]] || fail "\"$3\" is neither on nor off"
     OPERATOR_PASSWORD=${CHAT_PASSWORD:?} login=chat base=chat
+    if [ "${3:-on}" = off ]; then
+        sql "$2" --single-transaction -c 'revoke all on pool_machines, pool_days, pool_computers from computer_pool' -c 'revoke all on sequence pool_numbers from computer_pool'
+        echo "computer_pool has no rights"
+        exit
+    fi
     sql "$2" --single-transaction <"$(dirname "$(readlink -f "$0")")/pool-rights.sql"
     echo "computer_pool has its rights"
     ;;
@@ -193,5 +201,5 @@ switch)
         follow "$name" "$best" || fail "$name DOES NOT FOLLOW $best. So nothing is saved yet. Try \`operate.sh follow $name\`, or make it anew with \`copy\`"
     done
     ;;
-*) sed -n '2,16s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+*) sed -n '2,18s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/chat-computer-pool.yml'
+      - 'services/chat/database/pool-alarms.sql'
       - 'services/chat/database/pool-rights.sql'
       - 'services/chat/migrations/**'
       - 'services/chat/src/database.rs'

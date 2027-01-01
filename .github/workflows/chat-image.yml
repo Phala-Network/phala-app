@@ -69,7 +69,7 @@ jobs:
     name: Compare, and lose the database
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     outputs:
       service: ${{ steps.digests.outputs.service }}
       database: ${{ steps.digests.outputs.database }}
@@ -88,6 +88,7 @@ jobs:
       - run: services/chat/deploy/publish-image.test.sh localhost:5000
       - run: services/chat/database/operate.test.sh
       - run: services/chat/deploy/make-compose.test.sh
+      - run: services/computer-pool/deploy/make-compose.test.sh
       - name: The same service from both machines
         id: digests
         run: |

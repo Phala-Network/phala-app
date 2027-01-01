@@ -54,7 +54,7 @@ A restore takes every vault back to an earlier moment: also its dates, and the n
 2. Make a new database from the archive, at the moment you choose, and its two standbys: [database/README.md](../database/README.md#commands). The restore runs [after-restore.sql](after-restore.sql) once, before anybody reaches the database. There is nothing to run by hand.
 
    It makes every client read everything again and tells it to which state the database went back, counts every vault as used today, withdraws the wishes to delete one without its key, lets no chat go in the next 7 days by its date or from the bin, and ends every link to a copy of a chat. The addresses for notices go: each device says its own again when it starts.
-3. Where there are computers for agents: stop [the program that makes them](../../computer-pool/README.md), and delete all machines of their app but the template by hand. The database knows nothing of those made since that moment, and may call one blank that somebody has used. Such a one proves that it has an owner and gets nothing, but the program stops at a machine that nobody noted. What people had on them since the last save is lost. Then start the program with the settings of the new database.
+3. Where there are computers for agents: stop [the program that makes them](../../computer-pool/README.md), and delete all machines of their app but the template by hand. The database knows nothing of those made since that moment, and may call one blank that somebody has used. Such a one proves that it has an owner and gets nothing, but the program stops at a machine that nobody noted. What people had on them since the last save is lost. Then start the program with the settings of the new database. If the moment is before `operate.sh pool`, call that again first.
 4. Where sharing is on, and the old database can still be read, take over its `share_ids`, so that no address is ever used again. If it cannot, these addresses are free again. An id is made from the secret in its link, so only somebody who has that link can put another copy there, and whoever opens the link then sees that copy. Tell people that links made since that moment are void.
 5. Start the instances with the settings of the new database.
 
@@ -71,6 +71,7 @@ What people see afterwards:
 | Links to copies of chats | All ended, for good. People share again |
 | Addresses of devices that are told of replies | All gone. Each device that still has one says it again when Phala starts there |
 | Replies under way at that moment | Marked as interrupted |
+| Guests who gave the invitation code after it | They are asked for it again, and it works again |
 
 A client that was in the middle of reading everything gets no answer while the instances are down. It then starts from its last cursor, without `whole`, and is told to read everything again. One that kept `whole` would miss what the restore changed in the part it had read.
 
@@ -93,7 +94,7 @@ Without `computer` in the settings nothing of this exists. With it, `"computer":
 
 **The service and the computers change their release together**, with no computer left between the two, in both directions: an instance refuses every computer of another release than its own, and with it whatever changed there since the last save. The steps are in [services/computer-pool](../../computer-pool/README.md#another-release).
 
-The service makes no machines. [services/computer-pool](../../computer-pool/README.md) does, on another machine and with its own key: it adds each blank one, and deletes it when it is used up or no good. **A spending alert or a quota on the workspace is a condition for switching it on:** its own limit does not stop somebody who has its key.
+The service makes no machines. [services/computer-pool](../../computer-pool/README.md) does, on another machine and with its own key: it adds each blank one, and deletes it when it is used up or no good. **A quota, or a workspace of its own with little credit, is a condition for switching it on:** its own limit does not stop somebody who has its key ([why](../../computer-pool/README.md#limits)).
 
 For a test, add a machine by its address:
 

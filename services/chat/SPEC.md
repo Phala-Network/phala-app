@@ -411,7 +411,7 @@ Needed from outside:
 - The hosts of the web app and of the page for shared chats send what the build says: `_headers` and `404.html` in the served folder. No setting of the zone may change `Cache-Control` ("Browser Cache TTL" respects existing headers). To check at the real address: `/` has `no-cache`; `/app.<hash>.js` has `immutable`; `/nsh.<hash>.wasm` (10 MB) comes compressed (`content-encoding`), or else with a `content-length`, as tabs opened together in a private window of Chromium can fail to load it otherwise; `/list/metadata/timestamp.json` and the preview's frames have `no-store`; a name that does not exist answers 404 with `no-store`; three tabs opened at once all load, also in a private window of Chromium. The host of the release list, whichever it is, must answer 404 for a missing `<n>.root.json`: with a page instead, the web app cannot read the list and nobody can sign in.
 - Privacy and terms text.
 
-For computers, before `computer` is set in production: every client in use at least one that leaves entries of an unknown `kind` alone (an older one shows the computer as an empty chat); the program that makes and removes the machines ([services/computer-pool](../computer-pool/README.md)) tried under real load, with a spending alert or a quota on its workspace; addresses that only the service can reach; and terms and privacy text.
+For computers, before `computer` is set in production: every client in use at least one that leaves entries of an unknown `kind` alone (an older one shows the computer as an empty chat); the program that makes and removes the machines ([services/computer-pool](../computer-pool/README.md)) tried under real load, with a quota on its workspace, or one of its own with little credit; addresses that only the service can reach; and terms and privacy text.
 
 For sharing, before `share_page` is set in production:
 
@@ -423,7 +423,7 @@ For sharing, before `share_page` is set in production:
 Rollout and rollback:
 
 - Set `share_page` only when every instance runs a version with sharing. Instances of an older one do not have the routes.
-- A version from before migration 0002 does not start on a database that has it. So a rollback is a new release that goes forward with the fault repaired; without `share_page` it offers no sharing. The same holds for 0004, 0005, 0006, 0009, 0010 and 0012, and for 0003 and 0011, which every release with the computer's code applies, whether `computer` is set or not: an older service does not start on that database afterwards. The other way is to restore the database to a moment before the migration (§4), which loses every chat and change since then. The steps are those of every restore ([deploy/README.md](deploy/README.md#restoring-the-database)).
+- A version from before migration 0002 does not start on a database that has it. So a rollback is a new release that goes forward with the fault repaired; without `share_page` it offers no sharing. The same holds for 0004, 0005, 0006, 0009, 0010 and 0012, and for 0003 and 0011, which every release with the computer's code applies, whether `computer` is set or not: an older service does not start on that database afterwards. The other way is to restore the database to a moment before the migration (§4), which loses every chat and change since then. The steps are those of every restore ([deploy/README.md](deploy/README.md#restoring-the-database)), with the images of the release that ran at that moment.
 
 Open: whether and how one person can be kept from sharing. This version removes single copies.
 

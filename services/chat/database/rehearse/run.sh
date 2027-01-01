@@ -116,7 +116,7 @@ machine() {
         # shellcheck disable=SC2046
         run -d --name "stage-$m-$part" --network "container:stage-$m" --stop-signal "$([ $part = on ] && echo SIGINT || echo SIGTERM)" --stop-timeout 80 --shm-size 256m -v "stage-disk-$m:/data" -v "stage-socket-$m:/run/postgresql" \
             $(secrets) -e MACHINE="$m" -e CA="$(base64 -w0 <"$work/keys/ca.crt")" -e CERTIFICATE="$(base64 -w0 <"$work/keys/$m.crt")" -e KEY="$(base64 -w0 <"$work/keys/$m.key")" \
-            -e CHAT_PASSWORD -e POOL_PASSWORD=computer_pool-test -e OPERATOR_PASSWORD -e REPLICATION_PASSWORD -e SHARED_BUFFERS=128MB -e WATCH_EVERY=4 -e ARCHIVE_LATE=45 -e HEARTBEAT_URL=http://alarms.test:8000/$m "$@" "$IMAGE" "${command[@]}"
+            -e CHAT_PASSWORD -e POOL_PASSWORD=computer_pool-test -e OPERATOR_PASSWORD -e REPLICATION_PASSWORD -e SHARED_BUFFERS=128MB -e WATCH_EVERY=4 -e ARCHIVE_LATE=45 -e HEARTBEAT_URL=http://alarms.test:8000/$m -e POOL_HEARTBEAT_URL=http://alarms.test:8000/computers "$@" "$IMAGE" "${command[@]}"
     done
 }
 said() { grep -q "$2" < <(docker logs "stage-$1-on" 2>&1); }
@@ -138,8 +138,10 @@ sql() { docker exec -i "stage-$1-on" psql -U postgres -h /run/postgresql --no-ps
 operate() { (cd "$work" && PATH="$work/bin:$PATH" "$here/../operate.sh" "$@"); }
 main() { cat "$work/main"; }
 others() { local m; for m in a b c; do [ $m = "$(main)" ] || echo $m; done; }
+# alarm <machine, or `computers`> <what it says>
 alarm() { grep -qs "ALARM.*$2" "$work/alarms/$1"; }
 well() { local m; for m in a b c; do [[ $(tail -1 "$work/alarms/$m") == *" well "* ]] || return 1; done; }
+quiet() { [[ $(tail -1 "$work/alarms/computers") == *" well "* ]]; }
 settled() { until_ok 200 "no machine that complains" well; }
 # check [environment…]: what the fourth machine does.
 check() { # shellcheck disable=SC2046
@@ -388,11 +390,16 @@ computers() {
     [[ $(as computer_pool postgres 'select 1' || true) == *"no pg_hba.conf entry"* ]] || fail "it gets into another database"; ok "it sees its own notes and which computers are taken, and nothing else"
     start_pool 99; until_ok 30 "a refusal" pool_says "this is another database than the settings name"; if pool_says " works"; then fail "it works with another database"; fi; ok "with the settings from before a switch it does nothing"
     keep_logs stage-pool; docker rm -f stage-pool >/dev/null
-    # What the main machine makes of its notes.
-    : >"$work/alarms/$(main)"; sql "$(main)" -d chat -c "create table aside as select * from computers where vault_id is null; delete from computers where vault_id is null; update pool_days set counted_at = now() - interval '1 day' where day >= current_date;
-        insert into pool_machines (name, app, state, machine, asked_at, retired_at, failed_at) select 'computer-' || i, 'app', 'retiring', i, now() - interval '1 hour', now() - interval '40 minutes', now() - interval '40 minutes' from generate_series(1, 5) i"
-    for said in "has done nothing for 20 minutes" "no computer is free" "one computer after the other fails" "is still there"; do until_ok 60 "the alarm: $said" alarm "$(main)" "$said"; done
-    sql "$(main)" -d chat -c "delete from pool_machines where app = 'app'; insert into computers select * from aside; drop table aside"; settled; ok "the alarm rings if it is silent, if none is free, if they fail, and if they do not go"
+    # What the main machine makes of its notes. First all its machines are gone, as at the limit of a day.
+    [ "$(sql "$(main)" -d chat -c "select count(*) from pool_machines where state <> 'gone'")" = 0 ] || fail "there are machines"
+    : >"$work/alarms/$(main)"; : >"$work/alarms/computers"; sql "$(main)" -d chat -c "create table aside as select * from computers where vault_id is null; delete from computers where vault_id is null; update pool_days set counted_at = now() - interval '1 day' where day >= current_date"
+    for said in "has done nothing for 20 minutes" "no computer is free"; do until_ok 60 "the alarm: $said" alarm computers "$said"; done; ok "the alarm rings if it is silent and if none is free, with every machine gone"
+    sql "$(main)" -d chat -c "insert into pool_machines (name, app, state, machine, asked_at, retired_at, failed_at) select 'computer-' || i, 'app', 'retiring', i, now() - interval '1 hour', now() - interval '40 minutes', now() - interval '40 minutes' from generate_series(1, 5) i"
+    for said in "one computer after the other fails" "is still there"; do until_ok 60 "the alarm: $said" alarm computers "$said"; done; ok "it rings if they fail, and if they do not go"
+    sql "$(main)" -d chat -c "delete from pool_machines where app = 'app'; insert into computers select * from aside; drop table aside"
+    operate pool "$(main)" off | sed 's/^/     /'; [[ $(as computer_pool chat 'select from pool_machines' || true) == *"permission denied"* ]] || fail "it still has rights"
+    until_ok 60 "quiet" quiet; ok "after \`operate.sh pool … off\` it is quiet"
+    if grep -q computer "$work/alarms/$(main)"; then fail "the alarm of the database rings for them"; fi; ok "the alarm of the database says nothing of it"
 }
 archive_is_checked() {
     step "The machine that checks the archive"

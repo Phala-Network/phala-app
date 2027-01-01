@@ -5,9 +5,14 @@
 # Every minute it tells HEARTBEAT_URL that all is well. What is not well for three minutes is
 # said there too, and a machine that says nothing is an alarm by itself: whoever gets the calls
 # has to miss them after 5 minutes.
+#
+# The main one tells POOL_HEARTBEAT_URL the same of the computers for agents, to be missed after 15
+# minutes. It is another address, so that a computer that is stuck there for hours does not hide that
+# a standby is lost.
 set -Eeuo pipefail
 . "$(dirname "$(readlink -f "$0")")/lib.sh"
-[[ ${HEARTBEAT_URL:?} =~ ^https?://[^[:space:]]+$ ]] || fail "HEARTBEAT_URL is no address: nobody would learn of a fault"
+for address in "${HEARTBEAT_URL:?}" "${POOL_HEARTBEAT_URL:?}"; do [[ $address =~ ^https?://[^[:space:]]+$ ]] || fail "HEARTBEAT_URL or POOL_HEARTBEAT_URL is no address: nobody would learn of a fault"; done
+[ "$HEARTBEAT_URL" != "$POOL_HEARTBEAT_URL" ] || fail "HEARTBEAT_URL and POOL_HEARTBEAT_URL are the same: one fault would hide another"
 storage
 export WALG_S3_PREFIX=$ARCHIVE PGDATABASE=postgres
 mkdir -p /tmp/walg
@@ -53,35 +58,35 @@ problems() {
     [ "$(ask "select count(*) from pg_stat_activity where wait_event = 'SyncRep' and state_change < now() - interval '20 s'")" = 0 ] || echo "a save is not answered"
     [ $((now - $(cat /tmp/recorded))) -lt "${ARCHIVE_LATE:-300}" ] || echo "the archive is $(((now - $(cat /tmp/recorded)) / 60)) minutes behind"
     [ $((now - $(cat /tmp/walg/last-base-backup-unix-seconds 2>/dev/null || echo 0))) -lt 93600 ] || echo "no base backup on this timeline for 26 hours, or none at all"
-    # The program that makes the computers (services/computer-pool) notes here what it does.
-    [ "$(ask "select to_regclass('pool_machines') is null" -d chat)" = t ] || ask "
-        select line from (values
-            ('the program that makes the computers has done nothing for 20 minutes', exists (select from pool_machines where state <> 'gone')
-                and not exists (select from pool_days where counted_at > now() - interval '20 minutes')),
-            ('no computer is free, and none is on its way', exists (select from pool_machines where state <> 'gone') and not exists (select from pool_computers where not taken)
-                and not exists (select from pool_machines where state in ('asked', 'made') and failed_at is null and asked_at > now() - interval '10 minutes')),
-            ('one computer after the other fails', (select count(*) from pool_machines where failed_at > now() - interval '1 hour') >= 5),
-            ('a computer that was to go half an hour ago is still there', exists (select from pool_machines where state = 'retiring' and retired_at < now() - interval '30 minutes'))
-        ) said (line, wrong) where wrong" -d chat || echo "the notes on the computers cannot be read"
+}
+# The same for the computers for agents. Until the service has made their tables nothing is.
+computers() {
+    [ "$(ask "select to_regclass('pool_machines') is null" -d chat)" = t ] || ask "$(cat "$here/pool-alarms.sql")" -d chat || echo "the notes on the computers cannot be read"
+}
+# tell <address> <what is wrong, or nothing>
+declare -A bad
+tell() {
+    if [ -z "$2" ]; then
+        bad[$1]=0
+        curl -sS --fail --max-time 20 -o /dev/null "$1" || true
+    else
+        bad[$1]=$((${bad[$1]:-0} + 1))
+        echo "$2" >&2
+        [ "${bad[$1]}" -lt 3 ] || curl -sS --fail --max-time 20 -o /dev/null --data "${MACHINE:?}: $2" "$1/fail" || true
+    fi
 }
 
-bad=0
 while true; do
-    if [ "$(ask 'select pg_is_in_recovery()')" = f ]; then
+    standby=$(ask 'select pg_is_in_recovery()') || standby=
+    if [ "$standby" = f ]; then
         # Once a day, and at once where this timeline has none. Which one it is, it reads from the
         # last checkpoint, which just after a promotion is still of the one before.
         kill -0 "${backups:-}" 2>/dev/null || ! ask checkpoint >/dev/null || { walg-cron backup-push "0 9 * * *" & backups=$!; }
         kill -0 "${recording:-}" 2>/dev/null || { record & recording=$!; }
     fi
     wrong=$(problems)
-    if [ -z "$wrong" ]; then
-        bad=0
-        curl -sS --fail --max-time 20 -o /dev/null "$HEARTBEAT_URL" || true
-    else
-        bad=$((bad + 1))
-        echo "$wrong" >&2
-        [ "$bad" -lt 3 ] || curl -sS --fail --max-time 20 -o /dev/null --data "${MACHINE:?}: $wrong" "$HEARTBEAT_URL/fail" || true
-    fi
+    tell "$HEARTBEAT_URL" "$wrong"
+    [ "$standby" != f ] || { wrong=$(computers); tell "$POOL_HEARTBEAT_URL" "$wrong"; }
     sleep "${WATCH_EVERY:-60}" &
     wait $!
 done

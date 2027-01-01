@@ -107,6 +107,32 @@ async fn end_run(pool: &PgPool, address: &str, seconds: i32) {
     assert_eq!(ended.unwrap().rows_affected(), 1);
 }
 
+/// A database user with the rights of the program. It is one of the whole server, which other
+/// tests share, so it gets a name of its own.
+async fn allow(pool: &PgPool, what: &str) -> String {
+    let name = format!("pool_{what}_{}", std::process::id());
+    let rights = include_str!("../../chat/database/pool-rights.sql");
+    let rights = rights.replace("to computer_pool;", &format!("to {name};"));
+    let rights = format!("create role {name} login password 'secret'; {rights}");
+    let rights = sqlx::raw_sql(sqlx::AssertSqlSafe(rights));
+    rights.execute(pool).await.unwrap();
+    name
+}
+
+async fn forbid(pool: &PgPool, name: &str) {
+    let remove = sqlx::AssertSqlSafe(format!("drop owned by {name}; drop role {name}"));
+    sqlx::raw_sql(remove).execute(pool).await.unwrap();
+}
+
+/// What the main machine of the database says of the computers, for the program's user `name`.
+async fn alarms(pool: &PgPool, name: &str) -> Vec<String> {
+    let alarms = include_str!("../../chat/database/pool-alarms.sql");
+    assert!(alarms.contains("'computer_pool'"));
+    let alarms = alarms.replace("'computer_pool'", &format!("'{name}'"));
+    let alarms = sqlx::query_scalar(sqlx::AssertSqlSafe(alarms));
+    alarms.fetch_all(pool).await.unwrap()
+}
+
 async fn drop_computer(pool: &PgPool, address: &str) {
     sqlx::query("delete from computers where address = $1")
         .bind(address)
@@ -886,6 +912,37 @@ async fn it_stops_at_the_limit_of_a_day(pool: PgPool) {
     assert!(cloud.has_template());
 }
 
+/// At the limit of a day every machine is gone, and that is when nobody gets a computer.
+#[sqlx::test(migrations = "../chat/migrations")]
+async fn the_alarm_rings_when_every_machine_is_gone(pool: PgPool) {
+    const NONE_IS_FREE: &str = "no computer is free, and none is on its way";
+    const SILENT: &str = "the program that makes the computers has done nothing for 20 minutes";
+    let user = allow(&pool, "alarm").await;
+    let cloud = Cloud::start().await;
+    let mut keeper = start(&cloud, &pool, settings()).await.unwrap();
+    fill(&mut keeper).await;
+    assert_eq!(alarms(&pool, &user).await, [""; 0]);
+
+    sqlx::query("update pool_days set dollars = 5")
+        .execute(&pool)
+        .await
+        .unwrap();
+    fill(&mut keeper).await;
+    assert_eq!(notes(&pool).await, 0);
+    assert_eq!(alarms(&pool, &user).await, [NONE_IS_FREE]);
+
+    // And then it stops.
+    sqlx::query("update pool_days set counted_at = now() - interval '5 hours'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(alarms(&pool, &user).await, [SILENT, NONE_IS_FREE]);
+
+    // Switched off on purpose, or never on.
+    forbid(&pool, &user).await;
+    assert_eq!(alarms(&pool, &user).await, [""; 0]);
+}
+
 #[sqlx::test(migrations = "../chat/migrations")]
 async fn it_is_off_unless_it_is_set(pool: PgPool) {
     let cloud = Cloud::start().await;
@@ -996,16 +1053,7 @@ async fn one_program_works_at_a_time(pool: PgPool) {
 /// With the rights that the operator gives it, it works, and sees nothing of whose a computer is.
 #[sqlx::test(migrations = "../chat/migrations")]
 async fn its_database_user_sees_no_people(pool: PgPool) {
-    let grants = include_str!("../../chat/database/pool-rights.sql");
-    // A user is one of the whole server, which other tests share.
-    let name = format!("pool_{}", std::process::id());
-    let grants = grants.replace("to computer_pool;", &format!("to {name};"));
-    let grants = format!("create role {name} login password 'secret'; {grants}");
-    sqlx::raw_sql(sqlx::AssertSqlSafe(grants))
-        .execute(&pool)
-        .await
-        .unwrap();
-
+    let name = allow(&pool, "user").await;
     let cloud = Cloud::start().await;
     let options = (*pool.connect_options()).clone();
     let options = options.username(&name).password("secret");
@@ -1041,6 +1089,5 @@ async fn its_database_user_sees_no_people(pool: PgPool) {
 
     drop(keeper);
     limited.close().await;
-    let remove = sqlx::AssertSqlSafe(format!("drop owned by {name}; drop role {name}"));
-    sqlx::raw_sql(remove).execute(&pool).await.unwrap();
+    forbid(&pool, &name).await;
 }

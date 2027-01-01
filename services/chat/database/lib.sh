@@ -30,7 +30,8 @@ base_before() {
 }
 # of_the_service: the service has made this database, all of it and to the end. Every migration that
 # was applied is made once more beside it, and what comes of that has to be there. So the image
-# has to know them all: it is the one that was released with the service, or a later one.
+# has to know them all: it is the one that was released with the service. A later one knows
+# them too, but after-restore.sql may name what only a later migration makes.
 of_the_service() {
     local applied version good sum file expected found missing
     [ "$(sql -d chat -c "select to_regclass('_sqlx_migrations') is not null")" = t ] || fail "the service has never made its tables here"

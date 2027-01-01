@@ -39,7 +39,7 @@ One port, 5432. The platform's gateway passes TLS on unopened (`<app>-5432s.<dom
 | Who | With what | May |
 | --- | --- | --- |
 | The service | Password. It takes only the machine that our certificate names | Read and write chats |
-| The program that makes the [computers](../../computer-pool/README.md) | Password, as the service | See which computers are taken, add and remove some, and keep its own notes ([pool-rights.sql](pool-rights.sql)). Nothing of people or chats |
+| The program that makes the [computers](../../computer-pool/README.md) | Password, as the service | See which computers are taken, add and remove some, and keep its own notes ([pool-rights.sql](pool-rights.sql)). It cannot read a chat, a name or an account. But every user of a Postgres database may `listen` and `notify`, and no right can be taken away for that: so it hears the id of each vault in the moment that it changes, can guess by the times whose a computer is, and can send such notices or keep one from a device |
 | A standby | Password and certificate | Copy everything |
 | The operator | Password and certificate | See how the machines are, promote a standby, tell a standby whom to follow, change passwords. With a new one for the service they could come as the service does |
 
@@ -61,7 +61,7 @@ Each command is then an update of that machine with [compose.yaml](compose.yaml)
 | --- | --- | --- |
 | The very first start | `a` | `DO=first`, `ARCHIVE=s3://<bucket>/db/one`. Only where `db/` is empty |
 | A standby | The other two | `DO=copy`, `SYSTEM`, `PRIMARY=<address of the main machine>` |
-| A restore | `a`, with an empty disk | `DO=restore`, `SYSTEM=<as in the service's database.json, not from the archive>`, `FROM=<the archive until now>`, `ARCHIVE=<a new, empty one>`, `TARGET=minute-<seconds>` or a time. Then two standbys |
+| A restore | `a`, with an empty disk | `DO=restore`, `SYSTEM=<as in the service's database.json, not from the archive>`, `FROM=<the archive until now>`, `ARCHIVE=<a new, empty one>`, `TARGET=minute-<seconds>` or a time, **and the image of the database from the release that ran at that moment**: a later one may look for tables that were not there yet, and stops. Then two standbys |
 
 After a restore the service, the fourth machine and the other two get the new values. `operate.sh settings a` prints those of the service. It starts only when two standbys follow and `check.sh` has passed.
 
@@ -71,7 +71,7 @@ After a restore the service, the fourth machine and the other two get the new va
 
 **A new release of the service goes onto the fourth machine too**, with the image of the database from the same release, and before the service starts with it. That image knows all migrations: it makes them once more beside a restored database, and what comes of that has to be there. At one it does not know it raises the alarm, and a restore stops. So a new table needs nothing here, except a word in [after-restore.sql](../deploy/after-restore.sql), which a test asks for.
 
-**Computers for agents.** Once, after the service has made its tables: `operate.sh pool a`, with the service's password in `CHAT_PASSWORD`. Until then the role `computer_pool` may do nothing.
+**Computers for agents.** Once, after the service has made its tables: `operate.sh pool a`, with the service's password in `CHAT_PASSWORD`. Until then the role `computer_pool` may do nothing. From then on the alarm rings when people get no computer, so start the program right after it. After a restore to a moment before this it has to be done again. Once the computers are switched off for good and the program is stopped: `operate.sh pool a off`.
 
 **The main machine is dead.**
 
@@ -92,7 +92,11 @@ The old machine is never started again. If it is, it answers no save, as no stan
 
 ## Alarms
 
-[watch.sh](watch.sh) says every minute that all is well, or what is not: disk over 70%, a certificate that runs out, a standby that does not follow or is behind, a save that is not answered, an archive more than 5 minutes late, no base backup for 26 hours. Once there are computers for agents, also: the program that makes them has done nothing for 20 minutes, none is free and none on its way, five have failed within an hour, or one that was to go half an hour ago is still there. While they are emptied on purpose, "none is free" rings too. A machine that says nothing is an alarm too. Without an address for it, it does not start.
+[watch.sh](watch.sh) says every minute that all is well, or what is not: disk over 70%, a certificate that runs out, a standby that does not follow or is behind, a save that is not answered, an archive more than 5 minutes late, no base backup for 26 hours. A machine that says nothing for 5 minutes is an alarm too.
+
+The main machine says the same of the computers for agents, at an address of its own (`POOL_HEARTBEAT_URL`, the same on all three machines): the program that makes them has done nothing for 20 minutes, none is free and none on its way, five have failed within an hour, or one that was to go half an hour ago is still there ([pool-alarms.sql](pool-alarms.sql)). It rings also at the program's limit of a day and while the computers are emptied on purpose, as nobody gets one then. Without `operate.sh pool` all is well. Nothing said for 15 minutes is an alarm.
+
+They are two addresses so that a computer that is stuck for hours does not hide that a standby is lost. Without both, or with one for both, it does not start.
 
 ## Trying it
 

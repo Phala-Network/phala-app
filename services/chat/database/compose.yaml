@@ -42,6 +42,7 @@ services:
     environment:
       <<: *environment
       HEARTBEAT_URL: ${HEARTBEAT_URL}
+      POOL_HEARTBEAT_URL: ${POOL_HEARTBEAT_URL}
 volumes:
   data:
   socket:

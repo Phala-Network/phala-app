@@ -9,13 +9,21 @@
 # From the environment, beside what lib.sh reads:
 #   MACHINE, MACHINES     this machine's name, and {"a": "<app id>.<gateway's domain>", …}
 #   GENERATION            which database this is. A restore makes the next one
-#   RESTORE_TIME          for a generation that is made from the one before: an ISO time, or `latest`
+#   RESTORE_TIME          for a generation that is made from an older one: an ISO time, or `latest`
+#   RESTORE_FROM          which one. Without it, the one before
 #   CA, CERTIFICATE, KEY  in base64, from certificates.sh
 #   CHAT_PASSWORD, REPLICATION_PASSWORD
 set -euo pipefail
 here=$(dirname "$(readlink -f "$0")")
 . "$here/lib.sh"
 umask 077
+
+# The generation that this one is made from. Never this one, and never a newer one.
+origin() {
+    local from=${RESTORE_FROM:-$((GENERATION - 1))}
+    [[ $from =~ ^[1-9][0-9]*$ ]] && [ "$from" -lt "$GENERATION" ] || fail "generation $GENERATION cannot be made from \"$from\""
+    echo "$from"
+}
 
 keys() {
     mkdir -p /tmp/keys
@@ -153,14 +161,15 @@ fresh)
     [ "$(jq length <<<"${backups:-[]}")" = 0 ] || fail "generation $GENERATION has an archive already. To restore it: README.md"
     initdb --pgdata "/data/chat-$GENERATION" --username postgres --encoding UTF8 --locale C.UTF-8 --data-checksums
     ;;
-# The next generation, from the archive of the one before, which is only read.
+# A new generation, from the archive of an older one, which is only read.
 restore)
-    [ "$GENERATION" -gt 1 ] || fail "generation 1 has none before it"
-    archive_of $((GENERATION - 1))
+    from=$(origin)
+    archive_of "$from"
     fetch_base "/data/chat-$GENERATION" "$(base_by "$RESTORE_TIME")"
     ;;
 fetch)
-    archive_of $((GENERATION - 1))
+    from=$(origin)
+    archive_of "$from"
     exec walg-restore-command "$2" "$3"
     ;;
 # Once in the life of a generation, before anybody else reaches it: Patroni calls this on the
@@ -169,7 +178,7 @@ started)
     sql() { psql --no-psqlrc --quiet --set ON_ERROR_STOP=1 --username postgres "$@"; }
     if [ -n "${RESTORE_TIME:-}" ]; then
         was=$(sql --dbname watch -Atc 'select generation from beat')
-        [ "$was" = $((GENERATION - 1)) ] || fail "this is generation $was"
+        [ "$was" = "$(origin)" ] || fail "this is generation $was"
         # Only what the service has made. A database from before its first start has nothing to repair.
         [ -z "$(sql --dbname chat -Atc "select to_regclass('vaults')")" ] || sql --dbname chat --file "$here/after-restore.sql"
         sql --dbname watch --set generation="$GENERATION" <<<"update beat set generation = :generation, at = now()"

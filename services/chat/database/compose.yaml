@@ -36,6 +36,7 @@ services:
       <<: *environment
       KEY: ${KEY}
       RESTORE_TIME: ${RESTORE_TIME:-}
+      RESTORE_FROM: ${RESTORE_FROM:-}
       CHAT_PASSWORD: ${CHAT_PASSWORD}
       REPLICATION_PASSWORD: ${REPLICATION_PASSWORD}
       SHARED_BUFFERS: 2GB

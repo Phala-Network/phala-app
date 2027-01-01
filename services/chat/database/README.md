@@ -70,7 +70,7 @@ One machine after the other, those that follow first. Before each: `patronictl -
 Stop the chat service first. Choose the moment: an ISO time in UTC, or `latest`. What people see afterwards is in [deploy/README.md](../deploy/README.md#restoring-the-database).
 
 1. Use the image of the release that ran at that moment.
-2. Take all three machines down, and start them with `GENERATION` one higher and `RESTORE_TIME=<moment>`. They may be the same ones, and then need room for both databases, or new ones anywhere. The archive and its key are enough.
+2. Take all three machines down, and start them with `GENERATION` one higher and `RESTORE_TIME=<moment>`. They may be the same ones, and then need room for both databases, or new ones anywhere. The archive and its key are enough. If the moment turns out to be the wrong one, do it again with the next number and `RESTORE_FROM=<the generation that you want to go back in>`.
 3. When one leads and two follow, start the chat service. Its settings change only if the addresses did.
 4. Take `RESTORE_TIME` away with the next update. The fourth machine finds the new generation by itself. The old one on the disks can go once all is well.
 

@@ -160,11 +160,11 @@ machine_is_lost() {
 
 # --- What is brought back ---
 
-next_generation() { # <time>
+next_generation() { # <time> [from which generation]
     local m
     for m in a b c; do take_down $m; done
     GENERATION=$((GENERATION + 1)); echo $GENERATION >"$WORK/generation"
-    for m in a b c; do start $m -e RESTORE_TIME="$1"; done
+    for m in a b c; do start $m -e RESTORE_TIME="$1" -e RESTORE_FROM="${2:-}"; done
     until_ok 180 "a machine that leads" leader
     settled
 }
@@ -191,6 +191,10 @@ mistake() {
         fail "what a restored database needs was not done"
     ok "what a restored database needs was done by itself, once"
     [ -z "${SERVICE:-}" ] || service_takes_it
+    next_generation latest $((GENERATION - 1))
+    [ "$(sql "$(leader)" --dbname chat -c 'select count(*) from vaults')" = 0 ] || fail "it is not the generation that was asked for"
+    count after; ok "and once more from the older generation, to another moment"
+    next_generation "$before" $((GENERATION - 2)); count before
 }
 all_is_lost() {
     step "All machines and disks are lost: from the archive and its key alone"

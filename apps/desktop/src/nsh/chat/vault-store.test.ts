@@ -94,6 +94,8 @@ test("who is no longer invited is asked for a code also where a key is, and lose
   const { store, settled, lost, end } = await setup({ key: true, refusal: { status: 403, kind: "notInvited" } });
   expect(await settled()).toBe("uninvited");
   expect(store.state()).toEqual({ state: "uninvited", hasCopy: true });
+  // So signing out asks first.
+  expect(store.onlyHere()).toBe(true);
   await store.readCopy();
   const read = store.state();
   expect(read.state === "open" && read.reading).toBe(true);

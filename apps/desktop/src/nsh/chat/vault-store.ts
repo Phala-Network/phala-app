@@ -454,7 +454,7 @@ export function createVaultStore({ account, name, addresses, platform, device, p
     /** What only this device has of the chats is lost with its key. */
     onlyHere() {
       const current = state();
-      return current.state === "locked" ? current.hasCopy : isReading();
+      return current.state === "locked" || current.state === "uninvited" ? Boolean(current.hasCopy) : isReading();
     },
     /** How many chats were deleted here and are still at the service. */
     async deletionsWaiting() {

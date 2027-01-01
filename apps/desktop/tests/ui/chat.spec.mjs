@@ -2047,3 +2047,33 @@ test.describe("before the chats", () => {
     await expect(message).toHaveValue("And");
   });
 });
+
+test("a message says when it was written: under the pointer, and by touch in its menu", async ({ page, browser }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "The quadratic formula", exact: true }).click({ force: true });
+  const time = /^[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s[AP]M$/;
+  const shown = () => page.getByTestId("transcript").getByText(time);
+  // There for a screen reader at any time.
+  await expect(shown()).toHaveCount(2);
+  await page.getByRole("textbox", { name: "Message", exact: true }).hover();
+  /** Its own, or that of what it stands in. */
+  const opacity = (place) => shown().nth(place).evaluate((text) => {
+    let least = 1;
+    for (let part = text; part; part = part.parentElement) least = Math.min(least, Number(getComputedStyle(part).opacity));
+    return least;
+  });
+  for (const place of [0, 1]) await expect.poll(() => opacity(place)).toBe(0);
+  await shown().last().hover();
+  await expect.poll(() => opacity(1)).toBe(1);
+  await page.getByRole("button", { name: "More actions" }).last().click();
+  await expect(page.getByRole("menu").getByRole("group", { name: time })).toBeVisible();
+
+  const phone = await (await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage();
+  await route(phone);
+  await phone.goto("https://chat.test/#sample-quadratic");
+  await phone.getByRole("button", { name: "More actions" }).last().tap();
+  await expect(phone.getByRole("menu").getByRole("group", { name: time })).toBeVisible();
+  await expect(phone.getByTestId("transcript").getByText(time).first()).toBeHidden();
+  await phone.context().close();
+});

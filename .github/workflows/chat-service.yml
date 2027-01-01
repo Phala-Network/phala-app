@@ -11,6 +11,7 @@ on:
       - 'apps/desktop/chat-web/**'
       - 'apps/desktop/hardware-check/**'
       - 'apps/desktop/package-lock.json'
+      - 'apps/desktop/scripts/finish-web.mjs'
       - 'apps/desktop/scripts/stage-chat.mjs'
       - 'apps/desktop/scripts/stage-share.mjs'
       - 'apps/desktop/scripts/web-headers.mjs'
@@ -92,6 +93,12 @@ jobs:
       - name: Try to get out of a preview
         run: CHAT_IMAGE=chat-tests apps/desktop/tests/preview/run.sh
       - run: CHAT_IMAGE=chat-tests apps/desktop/tests/chat/run.sh
+      # The page that was just used, without the release list that the run put beside it.
+      - name: Serve it from the image of the page machine
+        run: |
+          rm -r apps/desktop/.nsh/run/web/Phala/list
+          docker build --build-context site=apps/desktop/.nsh/run/web/Phala --build-arg LIST=https://list.example.test/trial --tag chat-page services/chat/page
+          services/chat/page/test.sh chat-page
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

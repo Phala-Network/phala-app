@@ -234,3 +234,11 @@ test("on a device without room, or with what it kept damaged, signing out still 
   await left(start().signOut);
   expect(saved).toBeUndefined();
 });
+
+test("one can sign in only where the page is registered", async () => {
+  const page = new URL("https://chat.example/");
+  const service = webSignIn({ redpill: config.redpill }, page, Promise.resolve(storage));
+  expect(service.providers).toEqual(["redpill"]);
+  await expect(service.signIn("phala", new AbortController().signal, async () => undefined)).rejects.toThrow("no sign-in at phala");
+  expect(webSignIn(config, page, Promise.resolve(storage)).providers).toEqual(["phala", "redpill"]);
+});

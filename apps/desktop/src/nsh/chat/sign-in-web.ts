@@ -4,7 +4,7 @@
 // for each way to pay that the user approved.
 import { host } from "nsh";
 import { API_KEY_PAGES } from "../../shared/contracts";
-import { type Account, type AccountProvider, type AccountService, type Adding, type ChoosePayer, type Funding, type KeyLeft, LAST_REPLY, type PayerFacts, type PayerPlace } from "./account-store";
+import { type Account, type AccountProvider, type AccountService, type Adding, ALL_PROVIDERS, type ChoosePayer, type Funding, type KeyLeft, LAST_REPLY, type PayerFacts, type PayerPlace } from "./account-store";
 import { type ChatStorage, NotKept } from "./engine/storage";
 import { ChatError } from "./engine/types";
 import { choosePayer, payerId } from "./payer-choice";
@@ -138,8 +138,13 @@ function factsOf(funding: Funding | undefined, balance: unknown, data: Record<st
   };
 }
 
-/** `page` is the page's address. `storage` is this device's sealed one, so that no key lies there in the open. */
-export function webSignIn(config: SignInConfig, page: URL, storage: Promise<ChatStorage>): AccountService & { credential: (account: string) => Credential } {
+/** One that `registered` lacks is not offered. `page` is the page's address. `storage` is this device's sealed one, so that no key lies there in the open. */
+export function webSignIn(registered: Partial<SignInConfig>, page: URL, storage: Promise<ChatStorage>): AccountService & { credential: (account: string) => Credential } {
+  const at = <P extends AccountProvider>(provider: P): SignInConfig[P] => {
+    const registration = registered[provider];
+    if (!registration) throw new Error(`There is no sign-in at ${provider} here.`);
+    return registration;
+  };
   let kept: Kept | undefined;
   /** By the id of the payer. Read from the provider, and never stored. */
   const facts = new Map<string, PayerFacts>();
@@ -190,8 +195,8 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
     const always = { credentials: "omit", keepalive: true, signal: AbortSignal.timeout(END_TIME) } as const;
     try {
       const { ok } = await (provider === "phala"
-        ? fetch(config.phala.revoke, { ...always, method: "POST", body: new URLSearchParams({ token: key, client_id: config.phala.client }) })
-        : fetch(config.redpill.key, { ...always, method: "DELETE", headers: bearer(key) }));
+        ? fetch(at("phala").revoke, { ...always, method: "POST", body: new URLSearchParams({ token: key, client_id: at("phala").client }) })
+        : fetch(at("redpill").key, { ...always, method: "DELETE", headers: bearer(key) }));
       // Both answer so for one that is gone already too.
       return ok;
     } catch {
@@ -230,7 +235,7 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
   };
   const confirm = async (held: Held) => {
     if (!held.unconfirmed) return;
-    await ask(`${config.redpill.key}/activate`, { method: "POST", headers: bearer(held.key) });
+    await ask(`${at("redpill").key}/activate`, { method: "POST", headers: bearer(held.key) });
     await change((state) => ({
       ...state,
       kept: state.kept && { ...state.kept, held: state.kept.held.map((one) => one.key === held.key ? { ...one, unconfirmed: undefined } : one) },
@@ -240,7 +245,7 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
   // --- What a sign-in gave ---
   const phala = async (token: string): Promise<Made> => {
     try {
-      const data = await answer(config.phala.account, { headers: bearer(token) });
+      const data = await answer(at("phala").account, { headers: bearer(token) });
       const { user, workspace } = data;
       const funding = fundingOf(data.funding);
       const held: Held = { id: payerId(workspace.slug, funding), workspace: workspace.name, funding, place: workspace.slug, key: token };
@@ -251,7 +256,7 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
     }
   };
   const redpill = async (token: string, choose: ChoosePayer, adding?: Adding): Promise<Made | undefined> => {
-    const { account, balance, key } = config.redpill;
+    const { account, balance, key } = at("redpill");
     const [found, money] = await Promise.all([answer(account, { headers: bearer(token) }), answer(balance, { headers: bearer(token) }).catch(() => undefined)]);
     const person: Person = { id: `redpill-${found.user_id}`, provider: "redpill", name: found.user_name };
     const workspaces: { id: number; name: string; is_default: boolean }[] = found.workspaces;
@@ -275,6 +280,7 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
   };
 
   return {
+    providers: ALL_PROVIDERS.filter((provider) => registered[provider]),
     credential(account) {
       const held = kept?.person.id === account ? kept.held.find(({ id }) => id === kept?.paying) : undefined;
       if (!kept || !held) throw new ChatError("unauthorized", "This account is not signed in.");
@@ -296,13 +302,13 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
       await host.call("page.dropQuery");
       const { provider, state, verifier, adding }: Leaving = JSON.parse(left);
       if (!code || query.get("state") !== state) return undefined;
-      const { token, client } = config[provider];
+      const { token, client } = at(provider);
       // Once only: a code that comes twice ends the key made for it.
       const { access_token } = await answer(token, {
         method: "POST",
         body: new URLSearchParams({
           grant_type: "authorization_code", code, code_verifier: verifier, client_id: client, redirect_uri: redirect,
-          ...provider === "phala" && { resource: config.phala.resource },
+          ...provider === "phala" && { resource: at("phala").resource },
         }),
       });
       const made = await (provider === "phala" ? phala(access_token) : redpill(access_token, choose, adding));
@@ -322,7 +328,7 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
       return shown();
     },
     async signIn(provider, signal, _choose, adding) {
-      const { authorize, client, scope } = config[provider];
+      const { authorize, client, scope } = at(provider);
       const verifier = toBase64Url(randomBytes(32));
       const state = toBase64Url(randomBytes(16));
       const challenge = toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(verifier))));
@@ -335,7 +341,7 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
       const address = new URL(authorize);
       address.search = String(new URLSearchParams({
         response_type: "code", client_id: client, redirect_uri: redirect, scope, state, code_challenge: challenge, code_challenge_method: "S256",
-        ...provider === "phala" && { resource: config.phala.resource, installation_id: installation(), ...suggested },
+        ...provider === "phala" && { resource: at("phala").resource, installation_id: installation(), ...suggested },
       }));
       keepSelected();
       await host.call("page.go", address.href);
@@ -374,7 +380,7 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
         const { person: { provider }, held } = kept;
         await Promise.all(held.map(async ({ id, key, funding }) => {
           try {
-            const data = await answer(provider === "phala" ? config.phala.account : config.redpill.balance, { headers: bearer(key) });
+            const data = await answer(provider === "phala" ? at("phala").account : at("redpill").balance, { headers: bearer(key) });
             // Phala says only its own part there, and not the Balance that its website shows.
             facts.set(id, factsOf(funding, provider === "phala" ? undefined : data.balance_usd, data));
           } catch {

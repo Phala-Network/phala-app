@@ -3,8 +3,9 @@
 #   docker buildx build -f services/computer-pool/deploy/Dockerfile -t phala-computer-pool:test .
 FROM rust:1.98.1-alpine@sha256:7cc1c22d77d9432f7fe012a70e6d3e555af54c2a6832700ed7d553f1769ae89f AS build
 RUN apk add --no-cache ca-certificates-bundle cmake make musl-dev perl
-WORKDIR /src
-COPY services/computer-pool .
+COPY services/chat/src/database.rs /src/chat/src/
+COPY services/computer-pool /src/computer-pool
+WORKDIR /src/computer-pool
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/target \
     cargo build --release --locked --target-dir /target \

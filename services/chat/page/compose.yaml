@@ -1,0 +1,41 @@
+# One of the two machines that serve the web app: README.md. DIGEST is filled in here.
+#
+# Certificates, renewal and DNS are dstack-ingress, as its makers publish it. Its options:
+# https://github.com/Dstack-TEE/dstack-examples/blob/c6fa6a652861814e50d572ffb7abe708f823ded7/custom-domain/dstack-ingress/docs/configuration.md
+services:
+  ingress:
+    image: ghcr.io/dstack-tee/dstack-ingress:2.9@sha256:79c6db14c7e90e91b15f1fd2d48bb0789915945e6abb8b32b6c75a95056a221a
+    restart: unless-stopped
+    ports: ["443:443"]
+    environment:
+      DOMAIN: ${DOMAIN}
+      GATEWAY_DOMAIN: ${GATEWAY_DOMAIN}
+      TARGET_ENDPOINT: page:8080
+      ALPN: h2,http/1.1
+      # It writes into a small zone of its own, and has no key to the one of the address.
+      DNS_PROVIDER: cloudflare
+      CLOUDFLARE_API_TOKEN: ${DNS_TOKEN}
+      DELEGATION_ZONE: ${DELEGATION_ZONE}
+      # Each of the two machines has an account of its own at Let's Encrypt. A record that
+      # names one of them would lock the other out.
+      SET_CAA: "false"
+      # The gateway says who the visitor is: "pp" for port 443 in the machine's port policy.
+      ACCEPT_PROXY_PROTOCOL: "true"
+      SEND_PROXY_PROTOCOL: "true"
+      # A day, if it is not said. So nobody can hold connections open that do nothing.
+      TIMEOUT_CLIENT: 2m
+      TIMEOUT_SERVER: 2m
+    volumes:
+      - /var/run/dstack.sock:/var/run/dstack.sock
+      - certificates:/etc/letsencrypt
+    # It writes visitors' addresses there, and cannot be told not to.
+    logging: {driver: json-file, options: {max-size: 1m, max-file: "1"}}
+  page:
+    image: ghcr.io/phala-network/phala-chat-page@sha256:DIGEST
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  certificates:

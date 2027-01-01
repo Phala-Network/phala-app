@@ -10,11 +10,11 @@ import { carryNote, deletionsWaiting, hasList, type VaultChats, vaultChats } fro
 import { type AccountKey, accessSecret, newAccountKey } from "./service/keys";
 import { PasskeyRefused, PasskeyUnfit } from "./service/passkey";
 import { hasCodeForm, newRecoveryCode, openWithCode, readRecoveryCode, wrapWithCode } from "./service/recovery";
-import { copyOnly, createService, inVault, shutOut } from "./service/service";
+import { copyOnly, createService, inVault, notInvited, shutOut } from "./service/service";
 import { type Shares, vaultShares } from "./service/shares";
 import { serviceTransport } from "./service/transport";
 import type { ErasedNews } from "./unsent";
-import { addWrap, askDeletion, deleteVault, listVaults, makeVault, replaceKey, standingOf, Tampered, unlock, type Vault } from "./service/vaults";
+import { addWrap, askDeletion, deleteVault, listVaults, makeVault, replaceKey, standingOf, Tampered, unlock, useInvitation, type Vault } from "./service/vaults";
 
 /** What this device keeps for the chats of each account. */
 export interface VaultDevice {
@@ -82,6 +82,8 @@ export type VaultState =
   | { state: "expired" }
   /** The service cannot have chats for this account, whatever the sign-in. */
   | { state: "unsupported" }
+  /** Only invited people may use the service for now. `refused`: the code they gave is none, or all its places are taken. */
+  | { state: "uninvited"; /** The device has a key and its copy, which can be read. */ hasCopy?: boolean; refused?: boolean }
   /** The service could not be verified. Nothing was sent. */
   | { state: "failed"; detail: string; /** The check that failed, if it was one of them, or what kept one from passing: the time of this device, or a part of the app that did not load. */ check?: ChannelCheckId | "clock" | "unloaded" }
   /** The service answered for another set of chats than the one unlocked. There is no way on. */
@@ -291,11 +293,17 @@ export function createVaultStore({ account, name, addresses, platform, device, p
     if (closed || (await device.readKey(account))?.vault !== vault || closed) return;
     await device.removeKey(account);
   };
+  /** The key and the copy stay, and the chats go from the page: with a code they come back. */
+  const showUninvited = (refused?: boolean) => {
+    chats = undefined;
+    show({ state: "uninvited", ...hasKey && { hasCopy: true }, ...refused && { refused } });
+  };
   const explain = (failure: unknown) => {
     if (failure instanceof Tampered) show({ state: "tampered" });
     else if (failure instanceof NotVerified) show({ state: "failed", detail: failure.message, check: failure.check });
     else if (failure instanceof ChatError && (failure.kind === "clock" || failure.kind === "unloaded")) show({ state: "failed", detail: failure.message, check: failure.kind });
     else if (failure instanceof ChatError && failure.kind === "accountUnsupported") show({ state: "unsupported" });
+    else if (notInvited(failure)) showUninvited();
     else show({ state: failure instanceof ChatError && failure.kind === "unauthorized" ? "expired" : "unreachable" });
   };
 
@@ -360,8 +368,8 @@ export function createVaultStore({ account, name, addresses, platform, device, p
       if (!over()) return check();
     } catch (failure) {
       if (over()) return;
-      // The copy can be read, and the chat itself says what is wrong with the service.
-      if (key && failure instanceof ChatError) return shown ? undefined : await open(key);
+      // The copy can be read, and the chat itself says what is wrong with the service. It has no place for a code.
+      if (key && failure instanceof ChatError && !notInvited(failure)) return shown ? undefined : await open(key);
       explain(failure);
     }
   };
@@ -441,12 +449,23 @@ export function createVaultStore({ account, name, addresses, platform, device, p
     /** Whether one of the locked sets has a recovery code. */
     hasCode: () => state().state === "locked" && vaults.some(({ id }) => !lacksCode(id)),
     retry: () => void check(),
+    /** Somebody gave an invitation code. */
+    invite: (code: string) => act(async () => {
+      try {
+        await useInvitation(service, code);
+      } catch (failure) {
+        if (!notInvited(failure)) throw failure;
+        showUninvited(true);
+        return;
+      }
+      await check();
+    }),
     /** Opens the copy of the locked chats, to read. `retry` leaves it. */
     readCopy: () => act(readCopy),
     /** What only this device has of the chats is lost with its key. */
     onlyHere() {
       const current = state();
-      return current.state === "locked" ? current.hasCopy : isReading();
+      return current.state === "locked" || current.state === "uninvited" ? Boolean(current.hasCopy) : isReading();
     },
     /** How many chats were deleted here and are still at the service. */
     async deletionsWaiting() {

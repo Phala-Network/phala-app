@@ -1,4 +1,7 @@
 -- After the database was restored, before an instance starts: see README.md.
+--
+-- Of every table that nothing below changes, for the tests and the rehearsal:
+-- As they were: people, key_wraps, records, runs, share_ids, computers, guests, pool_machines, pool_days, run_files.
 begin;
 
 update vaults set

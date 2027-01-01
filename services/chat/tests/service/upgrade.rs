@@ -1,6 +1,6 @@
 //! What an update finds: a database that earlier releases filled.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sqlx::migrate::{MigrateError, Migrator};
 
@@ -138,6 +138,12 @@ async fn fill(pool: &PgPool, migration: i64) {
             .execute(pool)
             .await
             .unwrap();
+        }
+        6 => {
+            sqlx::query("insert into guests values ('redpill', 'alice')")
+                .execute(pool)
+                .await
+                .unwrap();
         }
         7 => {
             sqlx::query("update runs set limited = true")
@@ -310,22 +316,12 @@ fn assert_kept(before: &BTreeMap<String, Vec<Value>>, now: &BTreeMap<String, Vec
     }
 }
 
-/// All that a database is made of, but for the order of columns: a later migration adds its own at the end.
+/// All that a database is made of, as the restored one is looked at too (database/lib.sh).
 async fn made_of(pool: &PgPool) -> Vec<String> {
-    sqlx::query_scalar(
-        "select format('%s.%s %s %s %s %s', table_name, column_name, data_type, is_nullable, column_default, identity_generation)
-           from information_schema.columns where table_schema = 'public'
-         union all select indexdef from pg_indexes where schemaname = 'public'
-         union all select format('%s %s %s', conrelid::regclass, conname, pg_get_constraintdef(oid))
-           from pg_constraint where connamespace = 'public'::regnamespace
-         union all select format('%s %s', viewname, definition) from pg_views where schemaname = 'public'
-         union all select pg_get_triggerdef(oid) from pg_trigger where not tgisinternal
-         union all select pg_get_functiondef(oid) from pg_proc where pronamespace = 'public'::regnamespace
-         order by 1",
-    )
-    .fetch_all(pool)
-    .await
-    .unwrap()
+    sqlx::query_scalar(include_str!("../../database/made-of.sql"))
+        .fetch_all(pool)
+        .await
+        .unwrap()
 }
 
 /// The steps were written side by side, so that a database may have a later one before an earlier one.
@@ -346,6 +342,7 @@ async fn a_database_in_use_becomes_what_a_new_one_is(pool: PgPool) {
         &[1, 2, 3, 7],
         &[1, 2, 3, 7, 8, 10, 11],
         &[1, 2, 3, 4, 5, 7, 8, 10, 11, 12],
+        &[1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12],
     ] {
         fresh().await;
         for migration in MIGRATOR.iter() {
@@ -370,6 +367,27 @@ async fn a_database_in_use_becomes_what_a_new_one_is(pool: PgPool) {
             .unwrap();
         assert_eq!(done, all);
     }
+}
+
+/// Of each table it is said what a restore does to it, so nobody forgets that of a new one.
+/// The rehearsal compares by the same line.
+#[sqlx::test]
+async fn a_restore_has_an_answer_for_every_table(pool: PgPool) {
+    let repairs = include_str!("../../deploy/after-restore.sql");
+    let kept = repairs
+        .lines()
+        .find_map(|line| line.strip_prefix("-- As they were: "));
+    let kept = kept.unwrap().trim_end_matches('.').split(", ");
+    let changed = repairs.lines().filter_map(|line| {
+        let rest = line
+            .strip_prefix("update ")
+            .or(line.strip_prefix("delete from "))?;
+        rest.split([' ', ';']).next()
+    });
+    let answered: BTreeSet<&str> = kept.chain(changed).collect();
+    let tables = rows(&pool).await;
+    let tables: BTreeSet<&str> = tables.keys().map(String::as_str).collect();
+    assert_eq!(answered, tables);
 }
 
 /// An applied migration never changes: the service would not start on a database that

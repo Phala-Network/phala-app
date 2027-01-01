@@ -903,6 +903,7 @@ test("a note of a chat that was deleted for good goes with it", async () => {
   await here.heads();
   connection.up = false;
   expect(await here.note!(id(10), () => "note")).toBe(true);
+  await elsewhere.heads();
   await remove(elsewhere, id(10));
   await pause();
   connection.up = true;
@@ -1744,4 +1745,38 @@ test("a message that never arrived is deleted without a connection, and one that
     expect([arrived, stored(), textsOf(now())!.includes("Rolls"), textsOf(now())!.includes("Bread")]).toEqual([arrived, true, false, true]);
     engine.dispose();
   }
+});
+
+test("a chat that was just begun with a turn is not deleted with what another device wrote there before this one heard of it", async () => {
+  const { tab, model, rows } = await devices([]);
+  const [here, elsewhere] = [tab(unshared(memoryValues())), tab()];
+  await here.heads();
+  const [question, head] = [recordsOf(saying(10, "New"))[0]!, recordsOf(saying(10, "New"))[1]!];
+  // As the service does it at the start of a turn.
+  const turn = await here.sealTurn({ chat: id(10), records: [question, head], reply: { id: id(12), parentId: id(11), createdAt: 1, baseRevision: 0 } }, false);
+  await model.act("PUT", `/v1/chats/${id(10)}`, utf8(JSON.stringify(turn.new_chat)));
+  for (const { id: record, ...sealed } of turn.records) await model.act("PUT", `/v1/chats/${id(10)}/records/${record}`, utf8(JSON.stringify(sealed)));
+  await here.keepTurn(turn);
+  await elsewhere.write({ ...question, id: id(13), data: encode({ role: "user", id: id(13), parentId: id(11), createdAt: 2, parts: [{ type: "text", text: "From elsewhere" }] }) });
+  await here.write({ ...head, revision: head.revision + 1 }).catch(() => {});
+  await here.remove({ chat: id(10), state: undefined });
+  await pause();
+  expect(rows.get(id(10))!.deleted).toBe(false);
+});
+
+test("a message whose file was lost shows again once its chat is back from a deletion that was refused", async () => {
+  const { open, elsewhere, values } = await withEngine([saying(10, "One", "Two")]);
+  const { engine, chat } = await open();
+  engine.select(id(10));
+  await pause();
+  const asked = await engine.asked([id(10)]);
+  await elsewhere.write({ ...recordsOf(saying(10, "One", "Two", "Three")).find((record) => record.id === id(13))! });
+  await pause();
+  await values.removeItem(`record/${id(10)}/${id(12)}`);
+  engine.remove(id(10), asked);
+  for (let tries = 0; tries < 100 && !chat(10); tries++) await pause();
+  engine.select(id(10));
+  for (let tries = 0; tries < 100 && textsOf(chat(10))?.length !== 3; tries++) await pause();
+  expect([textsOf(chat(10)), chat(10)!.behind]).toEqual([["One", "Two", "Three"], undefined]);
+  engine.dispose();
 });

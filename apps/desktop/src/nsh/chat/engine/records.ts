@@ -548,7 +548,9 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
     const all = [...conversation.messages, ...conversation.compactions ?? []];
     // Whoever follows a run also takes over what is stored at its end.
     const writing = new Set(all.flatMap((message) => message.role === "assistant" && message.run.state !== "over" ? message.id : []));
-    const revisionOf = (record: string) => revisions.get(place(id, record)) ?? 0;
+    // One that is not here any more, as when a file of the copy was lost before the chat was opened again, is as good as new.
+    const here = new Set(all.map((message) => message.id));
+    const revisionOf = (record: string) => record === id || here.has(record) ? revisions.get(place(id, record)) ?? 0 : 0;
     const read = await storage.records([id], revisionOf);
     const newer = read.filter((record) => record.id !== id && (!record.data || record.revision > revisionOf(record.id)) && !writing.has(record.id));
     const { opened, missing = read.partial?.has(id) ? read.failure ?? new Error("Something of this chat is missing.") : undefined } = await openEach(newer);

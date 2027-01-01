@@ -282,13 +282,10 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   /** What this device wrote brought a chat from one state to the next, and nobody else was in between. Whoever saw the one knows the other. */
   const steps = new Map<string, number>();
   const stepOf = (chat: string, state: number) => `${chat} ${state}`;
-  /** The state that the first of these steps began from, in a chat that was made here and of which the list does not tell yet. */
-  const madeAs = new Map<string, number>();
   const nowAfter = (chat: string, state: number): number => { const next = steps.get(stepOf(chat, state)); return next === undefined ? state : nowAfter(chat, next); };
   const noteStep = async (chat: string, { before, state }: { before: number; state: number }, now: KeyValues) => {
     // Nothing changed, as when it was done before.
     if (before === state) return;
-    if (!(await keptChat(chat, now))?.seq && !madeAs.has(chat)) madeAs.set(chat, before);
     steps.set(stepOf(chat, before), state);
     const waiting = await waitingOf(now, chat);
     if (waiting && !waiting.done && waiting.state === before) await now.setItem(WAITING + chat, JSON.stringify({ ...waiting, state }));
@@ -1065,7 +1062,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       try {
         await send({
           method: "POST", path: `/v1/chats/${chat}/erase`,
-          body: { state: nowAfter(chat, state ?? madeAs.get(chat) ?? 0), messages: shells, blobs: images, compactions },
+          body: { state: nowAfter(chat, state ?? 0), messages: shells, blobs: images, compactions },
         });
       } catch (error) {
         return refused(chat, error);
@@ -1104,7 +1101,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       return set;
     },
     async remove({ chat, state, any }, after, kind) {
-      await note(chat, "remove", after, { kind, state: state ?? madeAs.get(chat) ?? (any && (await keptChat(chat))?.seq), any });
+      await note(chat, "remove", after, { kind, state: state ?? (any && (await keptChat(chat))?.seq), any });
     },
     async removed() {
       const pages: WireRemoved[] = [];

@@ -71,10 +71,10 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
     const at = agreed.findIndex((one) => {
       if (one.chat !== chat || one.who !== who || Boolean(one.message) !== Boolean(messages)) return false;
       if (messages && !messages.some(({ id }) => id === one.message)) return false;
-      // Nothing but what the same device did may have come since. One that this device made just now had no number yet.
+      // Nothing but what the same device did may have come since. Without a state nobody was asked about anything.
       let now = states.get(stateAt(chat, model.rows.get(chat)!.seq));
       for (let state = model.rows.get(chat)!.seq; state !== one.state;) {
-        if (now?.who !== who || now?.before === undefined) return one.state === undefined && now?.who === who;
+        if (now?.who !== who || now?.before === undefined) return false;
         state = now.before;
         now = states.get(stateAt(chat, state));
       }

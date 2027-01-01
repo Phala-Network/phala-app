@@ -30,9 +30,12 @@ const route = async (page) => {
 
 test.beforeEach(({ page }) => route(page));
 
+/** How long the first start may take. Every test starts anew, which takes a busy computer several seconds. */
+const START = { timeout: 15_000 };
+
 async function open(page) {
   await page.goto("https://chat.test/");
-  await expect(page.getByRole("button", { name: "Encrypted. About this conversation's encryption" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Encrypted. About this conversation's encryption" })).toBeVisible(START);
   // The chats come from the storage a moment later.
   await expect(page.locator('.nsh-empty[aria-label="Chats"]')).toHaveCount(0);
 }
@@ -77,7 +80,7 @@ test("tabs opened at the same moment on a first visit all show the sample chats"
   await Promise.all(tabs.map(route));
   await Promise.all(tabs.map((tab) => tab.goto("https://chat.test/")));
   for (const tab of tabs) {
-    await expect(tab.getByRole("button", { name: "Tip calculator", exact: true })).toBeVisible();
+    await expect(tab.getByRole("button", { name: "Tip calculator", exact: true })).toBeVisible(START);
     await expect(tab.getByText("Your saved chats could not be read.")).toHaveCount(0);
   }
 });
@@ -1813,8 +1816,8 @@ test("what is remembered is a list: entries are added, changed, deleted and brou
   await field.fill("Has a  dog.");
   await field.press("Enter");
   await expect(field).toHaveValue("");
-  // The reply adds its own meanwhile.
-  await expect.poll(entries, { timeout: 30_000 }).toEqual(["Lives in Lisbon.", "Has a dog."]);
+  // The reply adds its own meanwhile, before or after this one.
+  await expect.poll(async () => (await entries()).sort(), { timeout: 20_000 }).toEqual(["Has a dog.", "Lives in Lisbon."]);
   await field.fill("Has a dog.");
   await expect(sheet.getByRole("alert")).toHaveText("This is already in the list.");
   await expect(sheet.getByRole("button", { name: "Add", exact: true })).toBeDisabled();

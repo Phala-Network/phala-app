@@ -19,6 +19,7 @@ import { FileCards } from "./preview/FileCards";
 import { PreviewCard, PreviewCards } from "./preview/Preview";
 import type { ReadAloud } from "./read-aloud";
 import { cutShort, endedBy, shownProof } from "./reply-end";
+import { shownParts } from "./reply-parts";
 import type { SaveFile } from "./save-file";
 import { smoothText } from "./smooth-text";
 import type { ThinkingLevel } from "./thinking";
@@ -334,13 +335,13 @@ export function Reply(props: {
   const more = (actions: MessageActions) => <More message={props.message} actions={actions} onAloud={isPhone && canRead() && !reading() ? read : undefined} />;
   /** Then it is beside what can be done about the error. */
   const moreAtError = () => Boolean(props.message.error) && props.message.error?.kind !== "verification" && !waiting();
-  const parts = () => props.message.parts;
+  const parts = computed(() => shownParts(props.message.parts));
   const sources = computed(() => sourcesOf(props.message));
   let there: { id: string; parts: number } | undefined;
   /** Whether a part begins in front of the reader: any of a new reply, and of another one those that were not there from the start. */
   const fresh = (index: number) => untracked(() => {
-    const { id, createdAt } = props.message;
-    if (there?.id !== id) there = { id, parts: Date.now() - createdAt < NEW ? 0 : parts().length };
+    const { id, createdAt, parts } = props.message;
+    if (there?.id !== id) there = { id, parts: Date.now() - createdAt < NEW ? 0 : parts.length };
     return index >= there.parts;
   });
   /** The card in place of a page or document, once it can be opened. */
@@ -351,14 +352,14 @@ export function Reply(props: {
   };
   /** The model has yet to write its first words, or reads what a search or a step gave. */
   const thinking = () => {
-    const last = parts().at(-1);
+    const last = parts().at(-1)?.part;
     return !last || (last.type === "search" && Boolean(last.sources ?? last.error)) || (last.type === "tool" && last.state !== "input-available");
   };
   /** Whether the last words are still coming to the page. What stands below them waits, as it would be pushed down. */
   const flows = signal(false);
   const settled = () => !streaming() && !flows();
   /** The part being written now. */
-  const active = (index: number) => streaming() && !stopping() && index === parts().length - 1;
+  const active = (place: number) => streaming() && !stopping() && place === parts().length - 1;
   const early = () => cutShort(props.message, props.temporary);
   const proof = () => shownProof(props.message);
   /** The reply whose check has yet to end. */
@@ -376,8 +377,8 @@ export function Reply(props: {
       <View class="min-h-8 justify-center">
         <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
       </View>
-      <Each of={parts().map((_, index) => index)}>
-        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} complete={props.message.status === "done"} onFlow={index() === parts().length - 1 ? flows.set : undefined} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} found={props.found?.(index())} instead={instead} />}
+      <Each of={parts().map(({ index }) => index)}>
+        {(index, place) => <Part part={parts()[place()]?.part} sources={sources()} active={active(place())} complete={props.message.status === "done"} onFlow={place() === parts().length - 1 ? flows.set : undefined} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} found={props.found?.(index())} instead={instead} />}
       </Each>
       <If when={streaming() || settled() ? props.actions : undefined}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
       <FileCards message={props.message} onOpen={props.actions && ((file) => props.actions!.openGiven(props.message, file))} onSave={props.saveFile && props.actions?.saveGiven} />

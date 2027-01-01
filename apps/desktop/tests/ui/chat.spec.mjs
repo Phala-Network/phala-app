@@ -2030,6 +2030,18 @@ test("the settings keep the keyboard's place when their names go from a column t
   await expect(tabs.first()).toBeFocused();
 });
 
+test("who asked for less motion sees no button shrink", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page);
+  await page.getByRole("textbox", { name: "Message" }).fill("Hello");
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  const { x, y, width, height } = await send.boundingBox();
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(300);
+  expect((await send.boundingBox()).width).toBe(width);
+});
+
 test("from the empty message field, a key edits the last message and another regenerates the reply", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 640 });
   await open(page);

@@ -115,7 +115,7 @@ export function Button(props: {
       disabled={props.disabled || props.loading}
       busy={props.loading}
       onPress={() => props.onPress()}
-      class={`group min-w-0 max-w-full ${props.wide ? "w-full" : ""} shrink-0 flex-row items-center justify-center rounded-(--radius-control) border border-transparent disabled:opacity-50 transition duration-150 ease-out active:scale-[0.97] ${FOCUS} ${SIZE[size()]} ${VARIANT[variant()]}`}
+      class={`group min-w-0 max-w-full ${props.wide ? "w-full" : ""} shrink-0 flex-row items-center justify-center rounded-(--radius-control) border border-transparent disabled:opacity-50 transition duration-150 ease-out motion-safe:active:scale-[0.97] ${FOCUS} ${SIZE[size()]} ${VARIANT[variant()]}`}
     >
       <If when={props.loading} else={<>
         <If when={props.mark}>{(mark) => <BrandMark source={mark()} />}</If>
@@ -144,7 +144,7 @@ export function IconButton(props: { label: string; about?: string; icon: IconSou
       tooltip={<Hint label={props.label} about={props.about} />}
       disabled={props.disabled}
       onPress={() => props.onPress()}
-      class={`shrink-0 items-center justify-center rounded-(--radius-icon) border border-transparent transition duration-150 ease-out active:scale-[0.97] ${FOCUS} ${ICON_BUTTON_SIZE[props.size ?? "default"]} ${props.primary ? props.disabled ? "bg-accent" : VARIANT.primary : `disabled:opacity-50 ${props.ghost ? VARIANT.ghost : "border-control-border bg-control hover:bg-control-hover active:bg-accent-active shadow-[0_2px_8px_rgba(0,0,0,0.08)]"}`}`}
+      class={`shrink-0 items-center justify-center rounded-(--radius-icon) border border-transparent transition duration-150 ease-out motion-safe:active:scale-[0.97] ${FOCUS} ${ICON_BUTTON_SIZE[props.size ?? "default"]} ${props.primary ? props.disabled ? "bg-accent" : VARIANT.primary : `disabled:opacity-50 ${props.ghost ? VARIANT.ghost : "border-control-border bg-control hover:bg-control-hover active:bg-accent-active shadow-[0_2px_8px_rgba(0,0,0,0.08)]"}`}`}
     >
       <Icon source={props.icon} size={props.size === "xs" ? 14 : props.muted ? 16 : 18} color={props.primary ? token(props.disabled ? "muted-foreground" : "brand-foreground") : props.muted ? token("muted-foreground") : undefined} />
     </BaseButton>

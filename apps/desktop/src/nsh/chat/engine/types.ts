@@ -216,6 +216,8 @@ export type ChatErrorKind =
   /** A research read no page, so there is no report. */
   | "nothingFound"
   | "unauthorized"
+  | "deviceDisabled"
+  | "renewal"
   | "forbidden"
   /** The provider does not tell the service which user this is. Signing in again changes nothing. */
   | "accountUnsupported"

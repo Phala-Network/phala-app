@@ -14,6 +14,35 @@ Manual keys and ordinary profile edits use Save. Persistence does not start gate
 browser authorization, verification and `credentials.toml`; the renderer only
 receives presentation and non-secret account metadata.
 
+## Short-lived sign-in for Chat
+
+Web and desktop builds opt in independently for each issuer. Set
+`CHAT_PHALA_SHORT_TOKENS=1` or `CHAT_REDPILL_SHORT_TOKENS=1` when staging the web
+app or compiling the desktop app. Both default to off. These settings leave
+manual keys, proxy profiles and phone sign-in alone. Register the browser client
+and origin with each issuer first. The issuer enforces idle and absolute limits
+of 30 and 90 days on web, 90 and 365 days on desktop.
+
+Phala Chat adds `offline_access` to its PKCE or device request. RedPill Chat
+continues to obtain a managed key through Clerk. When a new or existing sign-in
+has only a key, Chat tries the issuer's exchange under the device lock. An
+exchange failure leaves that key usable. Chat stores the pair alongside the key
+and opens the sealed record again before proving possession. Phala takes the
+first renewal as proof, even if its answer is lost. RedPill takes activation
+with the new access token. Chat discards the old key only after a successful
+answer and a verified save.
+
+Before sending, Chat renews with less than 31 minutes left and retries once
+after a 401. Only the access token goes to the attested Chat service. The
+refresh token stays in the device's sealed sign-in store and goes only to the
+issuer for renewal or revocation. An uncertain renewal retries the stored
+refresh token. Failed revocations stay queued for reconnect or restart.
+Switching off new issuance leaves previously stored sessions renewable.
+Keep server support available until all such sessions have ended.
+
+From this directory, `node tests/chat/short-tokens.mjs` checks both issuers
+in two tabs using Playwright's Chromium, Firefox and WebKit and local stand-ins.
+
 ## Authorization
 
 Phala uses device authorization at `cloud-api.phala.com`, with

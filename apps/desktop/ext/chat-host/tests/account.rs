@@ -63,6 +63,7 @@ fn login(id: &str, account: &str, name: &str, payer: &str) -> Login {
 
 async fn made(issuer: &str, key: &str, user: &str, active: bool) -> Result<Made> {
     Ok(Made {
+        pair: None,
         credential: credential(issuer, key),
         account_id: user.to_owned(),
         active,

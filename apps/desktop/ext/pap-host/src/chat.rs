@@ -3,6 +3,7 @@
 
 use std::{future::Future, pin::Pin, sync::Arc};
 
+use account_login::{short, PendingLogin};
 use chat_host::{
     account::{self, Finished, KeyLeft, Login, Made},
     Credential, SealedValues,
@@ -15,9 +16,43 @@ use desktop_core::{
     ui_api::{self, Backend},
 };
 use keyring_core::CredentialStore;
-use serde_json::Value;
+use serde_json::{json, Value};
+use tokio::sync::Mutex;
 
 use crate::field;
+
+// The desktop app runs as a single instance. Its host owns the refresh token,
+// even between the last device poll and the user's approval of a payer.
+static PHALA: Mutex<Option<PendingLogin>> = Mutex::const_new(None);
+
+pub(crate) fn switches() -> Value {
+    json!({"phala":short::enabled("phala"),"redpill":short::enabled("redpill")})
+}
+
+pub(crate) async fn begin(params: &Value) -> Result<Value, CallError> {
+    let mut slot = PHALA.lock().await;
+    if slot.is_some() {
+        return Err("A sign-in is in progress.".to_owned().into());
+    }
+    let pending = account_login::begin_chat(field(params, "profile")?)
+        .await
+        .map_err(|_| "Could not begin sign-in.".to_owned())?;
+    let result = json!(pending.presentation);
+    *slot = Some(pending);
+    Ok(result)
+}
+
+pub(crate) async fn poll(params: &Value) -> Result<Value, CallError> {
+    let mut slot = PHALA.lock().await;
+    let pending = slot
+        .as_mut()
+        .ok_or_else(|| "Sign-in has ended.".to_owned())?;
+    let details = pending
+        .poll(&field::<String>(params, "id")?)
+        .await
+        .map_err(|_| "Could not finish sign-in.".to_owned())?;
+    Ok(json!(details))
+}
 
 /// Where the chat keeps what only this device has.
 pub(crate) fn values() -> Result<SealedValues, String> {
@@ -61,8 +96,28 @@ pub(crate) async fn finish_login(client: &impl Backend, params: &Value) -> Resul
     };
     let issuer = issuer(request.profile.provider)?;
     let making = async {
+        if issuer == "phala" && short::enabled(issuer) {
+            let mut slot = PHALA.lock().await;
+            let made = account_login::finish(
+                &mut slot,
+                &request.id,
+                &request.profile,
+                || Err("Phala uses the device flow.".into()),
+                None,
+                None,
+            )
+            .await
+            .map_err(|_| "Could not finish sign-in.".to_owned())?;
+            return Ok(Made {
+                pair: made.pair,
+                credential: credential(issuer, made.key),
+                account_id: made.account_id,
+                active: made.active,
+            });
+        }
         let made = ui_api::call(client, request).await?;
         Ok::<_, CallError>(Made {
+            pair: None,
             credential: credential(issuer, made.key),
             account_id: made.account_id,
             active: made.active,
@@ -79,6 +134,17 @@ pub(crate) async fn cancel_login(client: &impl Backend, params: &Value) -> Resul
     let id: String = field(params, "id")?;
     let request = rpc::CancelChatLogin { id: id.clone() };
     account::cancel_login(id, async {
+        let pending = PHALA
+            .lock()
+            .await
+            .take_if(|pending| pending.presentation.id == request.id);
+        if let Some(pending) = pending {
+            let key = pending
+                .unused_key()
+                .await
+                .map_err(|_| CallError::Local(Text::AccountAnswerLost.into()))?;
+            return Ok(key.map(|(_, key)| credential("phala", key)));
+        }
         // The background service ends the key itself, as this app can be gone before it comes.
         ui_api::call(client, request).await?;
         Ok::<_, CallError>(None)
@@ -90,10 +156,16 @@ pub(crate) async fn balance(
     client: &impl Backend,
     params: &Value,
 ) -> Result<Option<AccountBalance>, CallError> {
-    let Some(credential) = account::payer_credential(field(params, "payer")?).await? else {
+    let Some((credential, renewable)) = account::payer_access(field(params, "payer")?).await?
+    else {
         return Ok(None);
     };
     let provider = provider(&credential.issuer);
+    if renewable {
+        return short::balance(&provider, &credential.token)
+            .await
+            .map_err(|_| "Could not read the account balance.".to_owned().into());
+    }
     let key = credential.token.to_string();
     ui_api::call(client, rpc::GetChatBalance { provider, key }).await
 }

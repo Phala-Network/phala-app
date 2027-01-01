@@ -120,6 +120,7 @@ impl PhoneSignIn {
                 );
                 let made = made.await?;
                 Ok::<_, Error>(Made {
+                    pair: None,
                     credential: credential(profile.provider, made.key)?,
                     account_id: made.account_id,
                     active: made.active,

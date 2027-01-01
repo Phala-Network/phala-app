@@ -8,7 +8,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::{
     failure,
-    sign_in::{sign_in_of, SignIn},
+    sign_in::{access, SignIn},
 };
 
 /// Accepts these releases alone, each a `measurements.json`.
@@ -123,24 +123,45 @@ impl ChatRequest {
                 this.cancel.clone(),
             )
         });
-        let request =
+        let mut retried = false;
+        let mut request =
             request.ok_or_else(|| js_error(ChannelError::UnsupportedRequest("it was sent")))?;
-        let work = move || sign_in_of(&account);
-        let signed_in = on_network(async move { tokio::task::spawn_blocking(work).await })
-            .await
-            .map_err(js_error)?;
-        let credential = match signed_in {
-            Ok(SignIn::In(credential)) => credential,
-            Ok(SignIn::Out) => return Err(failure("signed-out", "This account is not signed in.")),
-            _ => return Err(failure("locked", "The sign-in cannot be read now.")),
-        };
-        until_cancelled(cancel, async move {
-            let reply = channel.send(&request, Some(&credential)).await?;
-            let status = reply.status.into();
-            *slot.lock().await = Some(reply);
-            Ok(status)
-        })
-        .await
+        let mut rejected = None;
+        loop {
+            let read = access(Some(account.clone()), None, rejected.take());
+            let (credential, retry) = match on_network(read).await.map_err(js_error)? {
+                SignIn::In(credential) => (credential, false),
+                SignIn::Renewable(credential) => (credential, true),
+                SignIn::Out => return Err(failure("signed-out", "This account is not signed in.")),
+                SignIn::Disabled => {
+                    return Err(failure("deviceDisabled", "This device was disabled."))
+                }
+                SignIn::Later => return Err(failure("renewal", "Could not renew the sign-in.")),
+                SignIn::Locked => return Err(failure("locked", "The sign-in cannot be read now.")),
+            };
+            let (reply, used, sent) = until_cancelled(cancel.clone(), {
+                let channel = channel.clone();
+                async move {
+                    let reply = channel.send(&request, Some(&credential)).await?;
+                    Ok((reply, credential, request))
+                }
+            })
+            .await?;
+            if reply.status != 401 || !retry {
+                let status = reply.status.into();
+                *slot.lock().await = Some(reply);
+                return Ok(status);
+            }
+            if retried {
+                return Err(failure(
+                    "renewal",
+                    "The service refused the renewed sign-in.",
+                ));
+            }
+            retried = true;
+            rejected = Some(used);
+            request = sent;
+        }
     }
 
     /// The next piece of the answer's body, or nothing after its sealed end.

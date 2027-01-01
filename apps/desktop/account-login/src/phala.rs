@@ -102,7 +102,7 @@ fn again(request: &reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder, E
 }
 
 /// `Retry-After` in seconds or as a date (RFC 9110 §10.2.3), and nothing without one.
-fn retry_after(headers: &HeaderMap) -> Duration {
+pub(super) fn retry_after(headers: &HeaderMap) -> Duration {
     let value = headers
         .get(RETRY_AFTER)
         .and_then(|value| value.to_str().ok());
@@ -145,6 +145,7 @@ pub(super) async fn approved_key(
                 .await?;
             answered(&request, interval, making, &mut lost).await
         };
+        let start = SystemTime::now();
         let mut last = false;
         let (status, data, asked) = match answer.await {
             // Given up, but the lost answer may have been the key: asks once more.
@@ -185,6 +186,17 @@ pub(super) async fn approved_key(
                 }
                 _ => return Err(phala_error(status, &data)),
             }
+        }
+        if making.short
+            && data
+                .get("refresh_token")
+                .is_some_and(|token| !token.is_null())
+        {
+            let pair = short::Pair::read(&data, start)?;
+            making.key.get_or_init(|| pair.refresh.clone());
+            let key = pair.access.clone();
+            making.pair.get_or_init(|| pair);
+            return Ok(key);
         }
         let key = api_key(&data, "access_token")?;
         making.key.get_or_init(|| key.clone());

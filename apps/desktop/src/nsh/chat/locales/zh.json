@@ -887,6 +887,8 @@
   "error.rateLimit": "请求过于频繁，请稍后重试。",
   "error.researchLimit": "你今天的深度研究次数已用完，明天可以继续使用。",
   "error.unauthorized": "登录已过期，请重新登录。",
+  "error.deviceDisabled": "此设备已停用。请在控制台重新启用后再发送消息。",
+  "error.renewal": "暂时无法续期登录，请稍后重新发送。",
   "error.accountUnsupported": "此账号暂时无法使用聊天",
   "error.forbidden": "这个账号没有相应权限。",
   "error.invalidRequest": "服务无法接受这条消息。请重试或修改内容。",

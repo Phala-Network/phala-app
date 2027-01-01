@@ -17,6 +17,17 @@ pub async fn account_balance(
     provider: &ServiceProvider,
     secret: &str,
 ) -> Result<Option<AccountBalance>, Error> {
+    let (status, data) = balance_request(provider, secret).await?;
+    if *provider == ServiceProvider::Phala && status.is_success() && data.get("credits").is_none() {
+        return Err("Missing balance response".into());
+    }
+    parse_account_balance(provider, status, &data)
+}
+
+pub(super) async fn balance_request(
+    provider: &ServiceProvider,
+    secret: &str,
+) -> Result<(StatusCode, Value), Error> {
     let url = match provider {
         ServiceProvider::Phala => endpoint(phala_at().0, &["api", "v1", "private_ai", "self"])?,
         ServiceProvider::Redpill => endpoint("https://service.redpill.ai/api/oauth/balance", &[])?,
@@ -24,8 +35,7 @@ pub async fn account_balance(
             return Err("Balance is only available for Phala and RedPill accounts".into())
         }
     };
-    let (status, data) = request_json(client()?.get(url).bearer_auth(secret)).await?;
-    parse_account_balance(provider, status, &data)
+    request_json(client()?.get(url).bearer_auth(secret)).await
 }
 
 pub(super) fn parse_account_balance(
@@ -50,14 +60,17 @@ pub(super) fn parse_account_balance(
     }
     Ok(Some(match provider {
         ServiceProvider::Phala => {
-            let credits = data.get("credits").ok_or("Missing balance response")?;
+            // Cloud omits workspace credits for a Chat access token.
+            let credits = data.get("credits");
             let workspace = data.get("workspace").ok_or("Missing workspace")?;
             let key = phala_key_billing(data);
             AccountBalance {
-                balance_usd: Some(amount(credits, "balance")?),
+                balance_usd: credits.map(|value| amount(value, "balance")).transpose()?,
                 can_top_up: true,
                 organization_id: None,
-                granted_usd: Some(amount(credits, "granted_balance")?),
+                granted_usd: credits
+                    .map(|value| amount(value, "granted_balance"))
+                    .transpose()?,
                 used_percent: key.used_percent,
                 resets_at: key.resets_at,
                 plan_name: key.plan_name,

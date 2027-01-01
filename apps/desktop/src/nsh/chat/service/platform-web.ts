@@ -1,5 +1,5 @@
 // The chat service from a browser. The verifier and the encryption are large, so
-// they load with the first use, and the check of a report runs in a worker. chat-web/build.mjs builds them.
+// they load beside the app, and the check of a report runs in a worker. chat-web/build.mjs builds them.
 import { host } from "nsh";
 import { type ChannelCheckId, type ChannelProof, ChatError } from "../engine/types";
 import type { KeyValues } from "../engine/storage";

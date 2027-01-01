@@ -1716,3 +1716,32 @@ test("a file that was taken out of a project is not offered to be brought back, 
   await engine.saveProject({ name: "Garden", instructions: "", files: [] }, made);
   expect([(await engine.removed()).entries, SAYS.projectFile]).toEqual([[], ["project.fileFinal"]]);
 });
+
+test("a message that never arrived is deleted without a connection, and one that did all the same goes once there is one", async () => {
+  for (const arrived of [false, true]) {
+    const { tab, connection, records } = await devices([]);
+    const elsewhere = tab();
+    await elsewhere.write(recordsOf(saying(10, "Bread"))[0]!);
+    await elsewhere.write(recordsOf(saying(10, "Bread"))[1]!);
+    const refused = { ...idleService(), start: () => Promise.reject(new ChatError("tooLarge", "Refused.")) };
+    const engine = createChatEngine({ transport: refused, storage: tab(unshared(memoryValues())), account: VAULT, device: memoryValues(), retryDelay: () => 5, onChange: () => {} });
+    await Promise.all([engine.load(), engine.verify()]);
+    engine.select(id(10));
+    await pause();
+    const now = () => engine.state().conversations.find((one) => one.id === id(10))!;
+    connection.up = false;
+    expect(engine.edit(id(11), { text: "Rolls" }, "m")).toBe(true);
+    await pause();
+    const rolls = now().messages.find((message) => textOf(message) === "Rolls")!;
+    if (arrived) await elsewhere.write({ chat: id(10), id: rolls.id, revision: 1, data: encode({ ...rolls }) });
+    // What is stored waits for a connection, as before.
+    expect(await engine.erase(engine.askedMessage(id(11)), false).then(() => "deleted", () => "refused")).toBe("refused");
+    await engine.erase(engine.askedMessage(rolls.id), false);
+    expect([textsOf(now())!.includes("Rolls"), textsOf(now())!.includes("Bread")]).toEqual([false, true]);
+    connection.up = true;
+    const stored = () => { const record = records.get(rolls.id); return record && decode<{ erased?: boolean }>(fromUtf8(fromBase64(record.ciphertext))).erased; };
+    for (let tries = 0; tries < 100 && !stored(); tries++) await pause();
+    expect([arrived, stored(), textsOf(now())!.includes("Rolls"), textsOf(now())!.includes("Bread")]).toEqual([arrived, true, false, true]);
+    engine.dispose();
+  }
+});

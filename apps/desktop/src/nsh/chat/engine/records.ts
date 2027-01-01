@@ -290,11 +290,14 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
     }
   };
 
+  /** One that was deleted here before this device knew of it at the service stays deleted. Any other may have been brought back. */
+  const joined = (theirs: Message, ours: Message): Message => ours.erased && !storedMessages.has(ours.id) ? ours : mergeMessage(theirs, ours);
+
   const writeMessage = async (chat: string, message: Message) => {
     await writeImages(chat, message);
     let stored: Message;
     try {
-      stored = await put(chat, message.id, message, encodeMessage, mergeMessage, decodeMessage);
+      stored = await put(chat, message.id, message, encodeMessage, joined, decodeMessage);
     } catch (error) {
       // Another device lets the reply go on, which makes this change out of date.
       if (error instanceof ChatError && error.kind === "busy") return;
@@ -575,7 +578,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       const { messages, compactions = [], ...rest } = eraseFrom(current, erased);
       const here = [...messages, ...compactions];
       const merged = inOrder([
-        ...here.map((message) => { const theirs = found.get(message.id); return theirs ? mergeMessage(theirs, message) : message; }),
+        ...here.map((message) => { const theirs = found.get(message.id); return theirs ? joined(theirs, message) : message; }),
         ...[...found.values()].filter((message) => !here.some((ours) => ours.id === message.id)),
       ]);
       return { ...rest, messages: merged.filter((message) => !isCompaction(message)), compactions: merged.filter(isCompaction) };
@@ -932,7 +935,15 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
      * and whether anything else is stored in the chat.
      */
     erase: (chat: string, messageId: string, following: boolean, state: number | undefined) => inTurn(async () => {
-      await storage.sync?.(chat);
+      try {
+        await storage.sync?.(chat);
+      } catch (error) {
+        // Without a connection only what never arrived can go. If it did, the empty place is written over it later.
+        const here = find(chat)?.messages ?? [];
+        const leaving = following ? withFollowing(here, messageId) : here.filter(({ id }) => id === messageId);
+        if (!(error instanceof ChatError && error.kind === "network") || leaving.some(({ id }) => storedMessages.has(id))) throw error;
+        return { ids: [], others: true };
+      }
       const read = await storage.records([chat]);
       // What it does not know of would stay, and nobody would be told.
       if (read.partial?.has(chat)) throw read.failure ?? new Error("Something of this chat is missing.");

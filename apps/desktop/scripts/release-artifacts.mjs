@@ -4,7 +4,8 @@ import { cliTargets } from "./distribution.mjs";
 export const desktopPackages = cliTargets.flatMap(({ platform, arch }) => {
   const cpu = arch === "arm64" ? "aarch64" : "x86_64";
   const artifacts = {
-    macos: [[".app.tar.gz", `darwin-${cpu}`]],
+    // The first is for 0.17.0 and earlier; see macos-update.mjs.
+    macos: [[".app.tar.gz", `darwin-${cpu}`], [".phala.app.tar.gz", `darwin-${cpu}-phala`]],
     windows: [[".exe", `windows-${cpu}`]],
     linux: [[".deb", `linux-${cpu}-deb`], [".rpm", `linux-${cpu}-rpm`]],
   };

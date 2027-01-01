@@ -2,6 +2,8 @@ import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked
 import { createDictations, type Speech } from "./dictation";
 import { type AllDone, type Asked, createChatEngine, type ChatEngine } from "./engine/engine";
 import { isRefused, type Link, linksIn, mayHoldSecret } from "./engine/links";
+import type { OldChats } from "./engine/import-redpill";
+import type { Moved } from "./engine/move";
 import { LEAST_CONTEXT } from "./engine/research";
 import type { ChatStorage, KeyValues } from "./engine/storage";
 import { allowsComputer } from "./engine/state";
@@ -324,7 +326,7 @@ export function createChatStore(options: ChatStoreOptions) {
     temporary = selected().temporary ? id : undefined;
   });
 
-  const importing = signal<{ count: number; all: number; stop: () => void } | undefined>(undefined);
+  const importing = signal<{ count: number; all: number; /** The chats are those of the old app. */ old?: true; stop: () => void } | undefined>(undefined);
   const readyIn = (chat: Conversation) => open() && !chat.body && !chat.behind && !chat.binnedUntil && Boolean(modelIn(chat));
   const ready = computed(() => readyIn(selected()));
   const next = createNextQuestions({
@@ -424,6 +426,7 @@ export function createChatStore(options: ChatStoreOptions) {
     takePhoto: options.host?.takePhoto,
     /** The import under way: it goes on when its sheet is closed. */
     importing,
+    lastMove: signal<{ old: OldChats; outcome: Moved; settings: string[] }>(),
     /** Saves chats from a file, and tells how many it could and which it could not. */
     async importChats(chats: readonly Conversation[], wholeProjects: readonly WholeProject[]) {
       const stopped = new AbortController();
@@ -433,6 +436,19 @@ export function createChatStore(options: ChatStoreOptions) {
       const result = await engine.importChats(chats, wholeProjects, stopped.signal, progress);
       importing.set(undefined);
       return result;
+    },
+    /** The same for the chats of the old RedPill Chat. An error when it could not begin. */
+    async moveChats(old: OldChats, allowed: ReadonlySet<string>): Promise<Moved | ChatError> {
+      const stopped = new AbortController();
+      const progress = (count: number) => importing.set({ count, all: old.chats.length, old: true, stop: () => stopped.abort() });
+      progress(0);
+      try {
+        return await engine.moveChats(old, allowed, stopped.signal, progress);
+      } catch (error) {
+        return error instanceof ChatError ? error : new ChatError("network", "Import failed.");
+      } finally {
+        importing.set(undefined);
+      }
     },
     push,
     /** What the user may want to ask next. `ask` sends one of them, and the draft stays. */

@@ -1,7 +1,6 @@
 // Finds text in the open chat. A browser's own search cannot: only the messages near the view are on the page.
 import { type TextViewRange, TextView } from "nsh/base";
 import { passagesOf } from "./engine/quote";
-import { textOf } from "./engine/tree";
 import type { Message, MessagePart } from "./engine/types";
 import { readMarkdown } from "./markdown-document";
 
@@ -41,7 +40,7 @@ export function lineIn(code: string, { place, range }: Match, message: Message):
   return at >= 0 && at < code.length ? code.slice(0, at).split("\n").length - 1 : undefined;
 }
 
-const placesOf = (message: Message) => message.role === "user" ? passagesOf(textOf(message)).map(({ text }) => text) : message.parts.map(plainOf);
+const placesOf = (message: Message) => message.role === "user" ? message.parts.flatMap((part) => part.type === "text" ? passagesOf(part.text).map(({ text }) => text) : []) : message.parts.map(plainOf);
 
 /** What to look for. Any space also finds a line break. */
 function pattern(query: string): RegExp | undefined {

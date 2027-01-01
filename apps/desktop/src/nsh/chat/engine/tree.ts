@@ -6,6 +6,9 @@ import type { Attachment, Conversation, FilePart, GivenFile, Message, MessagePar
 
 const key = (parentId: string | null) => parentId ?? "";
 
+const ordered = (siblings: Message[]) => siblings.some(({ order }) => order !== undefined)
+  ? siblings.sort((a, b) => (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER)) : siblings;
+
 /** The messages shown: from the first one down, the chosen version at each step. */
 export function activePath(conversation: Conversation): Message[] {
   const children = new Map<string, Message[]>();
@@ -22,7 +25,7 @@ export function activePath(conversation: Conversation): Message[] {
     const siblings = children.get(parent);
     if (!siblings || seen.has(parent)) return path;
     seen.add(parent);
-    const next = siblings.find(({ id }) => id === conversation.chosen[parent]) ?? siblings.at(-1)!;
+    const next = siblings.find(({ id }) => id === conversation.chosen[parent]) ?? ordered(siblings).at(-1)!;
     path.push(next);
     parent = next.id;
   }
@@ -30,7 +33,7 @@ export function activePath(conversation: Conversation): Message[] {
 
 /** All versions of a message, oldest first, itself included. */
 export function versionsOf(conversation: Conversation, message: Message): Message[] {
-  return present(conversation.messages).filter(({ parentId }) => parentId === message.parentId);
+  return ordered(present(conversation.messages).filter(({ parentId }) => parentId === message.parentId));
 }
 
 /** Without the deleted messages that nothing follows any more. */

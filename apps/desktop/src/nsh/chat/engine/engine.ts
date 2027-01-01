@@ -1,6 +1,8 @@
 // Conversations and the runs that answer in them. No UI, storage or platform code.
 import { dateFits } from "./auto-delete";
 import { type AskingOptions, createAsking } from "./asking";
+import type { OldChats } from "./import-redpill";
+import { move, preview } from "./move";
 import { isUsable } from "./compaction";
 import { createProof } from "./proof";
 import { passagesOf } from "./quote";
@@ -397,6 +399,11 @@ export function createChatEngine(options: EngineOptions) {
     return left ? "left" : unknown ? "unknown" : "done";
   };
 
+  const checkImport = async () => {
+    if (!offered.oldChats) throw new ChatError("invalidRequest", "Import is disabled.");
+    if (!await records.sync() || !await takeAll()) throw new ChatError("network", "Cannot read the full list.");
+  };
+
   return {
     state,
 
@@ -647,6 +654,21 @@ export function createChatEngine(options: EngineOptions) {
       renewDates();
       return { imported, refused, whole: !over && !waiting.length };
     },
+
+    async previewOld(old: OldChats) {
+      await checkImport();
+      return (await preview(storage, old)).plans;
+    },
+    async moveChats(old: OldChats, allowed: ReadonlySet<string>, stop: AbortSignal, progress: (done: number) => void) {
+      await checkImport();
+      const result = await move(storage, old, allowed, AbortSignal.any([stop, lifetime.signal]), progress);
+      if (!lifetime.signal.aborted) {
+        await takeAll();
+        renewDates();
+      }
+      return result;
+    },
+    importSettings: (...args: Parameters<typeof records.importSettings>) => offered.oldChats ? records.importSettings(...args).catch(() => false) : Promise.resolve(false),
 
     /** Takes a chat out of the list, or puts it back. Nothing is deleted. */
     archive(id: string, archived: boolean) {

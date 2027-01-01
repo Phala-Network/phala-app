@@ -58,7 +58,10 @@ export interface StoredComputer {
 
 export const isComputer = (stored: Entry): stored is StoredComputer => "kind" in stored && stored.kind === "computer";
 
-type Entry = Head | StoredProject | StoredComputer;
+/** Private import metadata. Neither a receipt nor an unverified summary is a visible chat. */
+export type ImportHead = { kind: "moves"; secret: string } | (Head & { kind: "checking" });
+export const isImport = (value: Entry): value is ImportHead => "kind" in value && (value.kind === "moves" || value.kind === "checking");
+type Entry = Head | StoredProject | StoredComputer | ImportHead;
 
 /** Only a chat has no `kind`. An entry of one that this version does not know is left alone: it is nothing that the user sees or deletes here. */
 export const isChat = (stored: Entry): stored is Head => !("kind" in stored);

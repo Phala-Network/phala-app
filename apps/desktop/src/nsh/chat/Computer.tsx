@@ -27,6 +27,9 @@ const known = <T extends string>(all: readonly T[], one: string | undefined) => 
 const words = (value: unknown) => typeof value === "string" ? value : "";
 const nameOf = (part: ToolPart) => words(part.input.path).split("/").filter(Boolean).at(-1) ?? "";
 
+/** Of a tool of another app, in a chat that was taken over. */
+const isOthers = ({ name, error }: ToolPart) => !error && !["run_command", "write_file", "edit_file", "give_file"].includes(name);
+
 /** One line that says what was done, or why not. */
 function labelOf(part: ToolPart, active: boolean): string {
   const { name, state, error, output } = part;
@@ -38,6 +41,7 @@ function labelOf(part: ToolPart, active: boolean): string {
   if (name === "write_file" && file) return t(`computer.write.${stage}`, { name: file });
   if (name === "edit_file" && file) return t(`computer.edit.${stage}`, { name: file });
   if (name === "give_file" && file) return t(`computer.give.${stage}`, { name: file });
+  if (isOthers(part)) return t(stage === "done" ? "computer.otherTool" : "computer.otherToolUnfinished", { name });
   return t("computer.invalid");
 }
 
@@ -56,7 +60,7 @@ function noteOf({ error, output, shortened }: ToolPart): string {
 /** One step of a reply. Models and programs wrote what is in it, so it is shown as text and nothing else. */
 export function ComputerStep(props: { part: ToolPart; active: boolean; open: boolean; onToggle: () => void }) {
   const label = () => labelOf(props.part, props.active);
-  const input = () => (words(props.part.input.command) || words(props.part.input.content)).trimEnd();
+  const input = () => (isOthers(props.part) ? Object.keys(props.part.input).length ? JSON.stringify(props.part.input, null, 2) : "" : words(props.part.input.command) || words(props.part.input.content) || (Object.keys(props.part.input).length && !nameOf(props.part) ? JSON.stringify(props.part.input, null, 2) : "")).trimEnd();
   const written = () => props.part.output?.text?.replace(/\n$/, "") ?? "";
   const note = () => noteOf(props.part);
   const edit = () => props.part.name === "edit_file" && words(props.part.input.old_string) ? { before: words(props.part.input.old_string), after: words(props.part.input.new_string) } : undefined;
@@ -110,7 +114,7 @@ export function filesNote(message: AssistantMessage): string | undefined {
   return message.status === "done" && message.run.state === "open" && saves(message) ? t("computer.saving") : undefined;
 }
 
-const hasStep = ({ parts }: AssistantMessage) => parts.some(({ type }) => type === "tool");
+const hasStep = ({ parts }: AssistantMessage) => parts.some((part) => part.type === "tool" && !isOthers(part));
 
 /** Under a reply: while a step is under way, that it is, with a way to stop it, and under the first one with a step what it is. */
 export function ComputerUse(props: { message: AssistantMessage; working: boolean; onStop?: () => void }) {

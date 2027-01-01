@@ -29,6 +29,21 @@ Numbers refer to the two reviews in order. Test names below are search terms. R 
 | New B | | Test reused memory ID and read-back after reopen |
 | New C | | Test disabled restore cleanup. Special restore writes gone by R7 |
 
-## Progress
+## Decisions and regression coverage
 
-Reviewed the package contract, prior branch and service limits. Implementation and verification pending.
+The implementation takes whole new snapshots. It reuses the package reader, test data and import screens from 9c10f135. No per-message origin, cross-file merge or pending project record is needed. The service returns the staged summary and body before publication. A sealed receipt precedes the visible summary.
+
+| Amendment | Synthetic checks |
+| --- | --- |
+| Stable source digest | `engine/old-chats-review.test.ts` fixes a versioned digest and varies title, pin, use date and original picture bytes. |
+| Whole backup and restore only | `engine/move.test.ts` covers a partial export, damaged restored image, absent service image and a missing reply beside a local message. |
+| Respect earlier deletions | The move and review tests exercise bin expiry, erased replies after restore and a changed chat both declined and explicitly accepted. |
+| Missing fields | The reader and review tests cover a text-only latest reply, a recovered question and a marked prefix under different parents. |
+| Single damaged entries | The review tests check bad sums on used and unused files, missing entries, invalid UTF-8, a malformed folder list, unlisted chats and mixed accounts. |
+| Pending versus deleted | The move and review tests break each chat and project write, retry after a clock change, count completed projects and test deletion after the receipt. |
+
+The settings tests cover append once, fresh memory IDs, intervening changes, failed read-back, stop, and a skipped project prompt. Declining a prompt leaves it available for copying. A project of that identity is never updated. The result lasts in the account session until another file is chosen. A fresh vault that restores and removes a chat while the trial is off lacks a deletion receipt for it.
+
+## Verification
+
+Focused reader, engine, service, UI, localization and ordinary backup tests use synthetic data. The service model compares each step and a reopened device against explicit expected paths. The browser flow uses the trial demo at 390, 768 and 1440 pixels in light and dark themes. The rollout switch stays off.

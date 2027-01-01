@@ -4,7 +4,7 @@ import { BIN, type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate,
 import { ChatError, type TurnStore } from "../engine/types";
 import { type Bytes, fromBase64, fromUtf8, readAll, randomBytes, toBase64, utf8 } from "./bytes";
 import { type RecordCipher, Unanswered } from "./channel";
-import { type AccountKey, unwrapChatKey, wrapChatKey } from "./keys";
+import { type AccountKey, idFrom, unwrapChatKey, wrapChatKey } from "./keys";
 import { refusedWith, shutOut, type VaultService } from "./service";
 import { sumOf } from "./sum";
 
@@ -914,6 +914,35 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       return { changes: await news(true), heard };
     },
     sync,
+    idFor: (name) => idFrom(account, name),
+    slots: () => look(chatsIn),
+    async capacity() {
+      const info = await ask<{ id: string; stored_bytes: number; limits: { vault_bytes: number } }>({ method: "GET", path: "/v1/vault" });
+      const bytes = info.limits.vault_bytes - info.stored_bytes;
+      if (info.id !== vault || !Number.isSafeInteger(bytes)) throw new ChatError("invalidRequest", "Invalid vault limits.");
+      const deleted = new Set<string>();
+      let cursor = 0;
+      for (;;) {
+        const page = await ask<Changes>({ method: "GET", path: changesAfter(cursor) + "&whole=true" });
+        for (const chat of page.chats) if (chat.deleted) deleted.add(chat.id);
+        if (!page.more) return { bytes, deleted: deleted.size };
+        cursor = page.cursor;
+      }
+    },
+    reserve: async (chat) => { await keyFor(chat); },
+    async stored(chat) {
+      const pages = await pagesOf(chat);
+      const about = pages.flatMap(({ chats }) => chats).findLast(({ id, deleted }) => id === chat && !deleted);
+      const records = pages.flatMap(({ records }) => records).filter(({ deleted }) => !deleted);
+      return Promise.all(records.map(({ id, revision, ciphertext }) => {
+        if (!revision || !ciphertext) throw new ChatError("invalidRequest", "Incomplete record.");
+        return open(chat, id, { revision, ciphertext }, about);
+      }));
+    },
+    async storedBlob(chat, id) {
+      const [key, sealed] = [await knownKey(chat), await fetchBlob(chat, id)];
+      return key && sealed && fromUtf8(await cipher.openBlob(key, { vault, chat, blob: id }, sealed));
+    },
     deliver: deliverAll,
     delivered: allDelivered,
     async gone(chats) {

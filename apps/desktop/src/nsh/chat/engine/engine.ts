@@ -170,7 +170,7 @@ export function createChatEngine(options: EngineOptions) {
     }
   };
   const take = async (changes: readonly HeadChange[]) => {
-    const { added, projects, gone, settings, settingsUnreadable, unreadable } = await records.take(changes);
+    const { added, projects, gone, settings, settingsUnreadable, unreadable, late } = await records.take(changes);
     const isListed = ({ id }: { id: string }) => Boolean(find(id));
     const goneHere = state().conversations.filter(({ id }) => gone.includes(id)).map(({ id }) => id);
     if (goneHere.length) drop(goneHere);
@@ -179,6 +179,7 @@ export function createChatEngine(options: EngineOptions) {
       conversations: [...state().conversations, ...added.filter((conversation) => !isListed(conversation))],
       projects: [...state().projects.filter(({ id }) => !gone.includes(id) && !projects.some((project) => project.id === id)), ...projects],
     });
+    for (const id of late) void settle(id);
     const { selectedId } = state();
     if (find(selectedId)?.body) void read(selectedId);
     else if (changes.some(({ chat }) => chat === selectedId)) goOnWith(selectedId);
@@ -206,6 +207,21 @@ export function createChatEngine(options: EngineOptions) {
     return { ...conversation, body: undefined, compactions: read.compactions, messages: read.messages.map((message) =>
       message.role === "assistant" && cancelling.has(message.run.id) && message.run.state === "open" ? stopping(message) : message) };
   };
+  /**
+   * Takes over the rest of a chat of which something newer could not be read at once. Until then nothing goes
+   * on top of what is here: it waits while the service cannot be asked, or something of it is not stored
+   * yet, and else the chat shows that it cannot be read.
+   */
+  const settle = async (id: string, attempts = 0): Promise<void> => {
+    const failure = await records.catchUp(id).then(() => undefined, (error: unknown) => ({ error }));
+    if (lifetime.signal.aborted || !find(id)) return;
+    if (!failure) return change(id, ({ behind: _, ...conversation }) => conversation);
+    if (!(failure.error instanceof ChatError) && !records.unsaved(id)) {
+      return change(id, ({ behind: _, ...conversation }) => ({ ...conversation, messages: [], compactions: undefined, body: whyUnread(failure.error) }));
+    }
+    change(id, (conversation) => conversation.body ? conversation : { ...conversation, behind: true });
+    setTimeout(() => { if (!lifetime.signal.aborted && find(id)?.behind) void settle(id, attempts + 1); }, retryDelay(attempts));
+  };
   /** Reads a chat that is opened. What this device has of it shows at once, and what is newer comes into its place. */
   const readShown = (id: string) => {
     if (!storage.changes || find(id)?.body !== "absent" || reading.has(id)) return void read(id);
@@ -218,9 +234,8 @@ export function createChatEngine(options: EngineOptions) {
       }
       change(id, (conversation) => ({ ...withFound(conversation, found), behind: true }));
       // Without a connection these have to do. What fails is what cannot be read.
-      const unread = await records.catchUp(id).then(() => undefined, whyUnread);
+      await settle(id);
       reading.delete(id);
-      change(id, ({ behind: _, ...conversation }) => unread ? { ...conversation, messages: [], compactions: undefined, body: unread } : conversation);
       goOnWith(id);
     })();
     reading.set(id, task);
@@ -308,11 +323,13 @@ export function createChatEngine(options: EngineOptions) {
     /** Reads a chat as it is stored now, with what other devices changed. Returns how far, as `ChatStorage.readTo`. */
     async refresh(id: string): Promise<number> {
       const head = (await storage.heads()).find(({ chat }) => chat === id);
-      await storage.records([id], () => Infinity);
+      if (storage.sync) await storage.sync(id);
+      else await storage.records([id], () => Infinity);
       // Before the messages are taken over: whatever was deleted up to there is not among them.
       const readTo = await storage.readTo(id);
       if (head) await take([{ chat: id, head }]);
       await read(id);
+      await records.catchUp(id);
       return readTo;
     },
 
@@ -518,7 +535,7 @@ export function createChatEngine(options: EngineOptions) {
      * Brings the list to what the service has, before anything is done to all chats: this device may
      * not know them all. Tells whether the service could be asked.
      */
-    sync: records.sync,
+    sync: () => records.sync(),
 
     /** Puts every chat into the bin. Those that could not go there are back in the list. Tells whether all went, at the service too, or what was left alone. */
     async binAll(): Promise<AllDone> {
@@ -691,7 +708,7 @@ export function createChatEngine(options: EngineOptions) {
       const conversation = find(id);
       const path = conversation ? activePath(conversation) : [];
       const at = path.findIndex((message) => message.id === replyId);
-      if (!conversation || conversation.temporary || at < 0 || streaming(id)) return;
+      if (!conversation || conversation.temporary || conversation.behind || at < 0 || streaming(id)) return;
       let parentId: string | null = null;
       const copies = new Map<string, string>();
       const messages = path.slice(0, at + 1).filter(({ erased }) => !erased).map((message) => {

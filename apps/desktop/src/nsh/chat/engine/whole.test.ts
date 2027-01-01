@@ -28,6 +28,54 @@ async function open(storage: ChatStorage, chats: Conversation[]) {
   };
 }
 
+test("a record of version 1 without its form is refused, so erasing beside it deletes nothing", async () => {
+  for (const broken of [{ id: "m1", parts: [] }, { role: "user", id: "other", parentId: null, createdAt: 1, parts: [] }, { role: "user", id: "m1", parentId: null, createdAt: 1 }]) {
+    const storage = memoryStorage();
+    const { engine, now } = await open(storage, [chat("a", [user("m1", null), user("m2", "m1")])]);
+    engine.select("a");
+    await engine.readAll(["a"]);
+    await storage.write({ chat: "a", id: "m1", revision: 2, data: encode(broken) });
+    await expect(engine.erase("m2", false)).rejects.toThrow();
+    await engine.saved();
+    expect([(await storage.records(["a"])).length, textOf(decodeMessage((await storage.record("a", "m2"))!.data)), Boolean(now("a"))]).toEqual([3, "Text m2", true]);
+    engine.dispose();
+  }
+});
+
+test("a message of a kind that a later version adds keeps the chat from going with the last one that shows", async () => {
+  const storage = memoryStorage();
+  const { engine } = await open(storage, [chat("a", [user("m1", null)])]);
+  await storage.write({ chat: "a", id: "m2", revision: 1, data: encode({ role: "note", id: "m2", parentId: "m1", createdAt: 2, parts: [] }) });
+  engine.select("a");
+  await engine.readAll(["a"]);
+  await engine.erase("m1", false);
+  await engine.saved();
+  expect((await storage.records(["a"])).map(({ id }) => id).sort()).toEqual(["a", "m1", "m2"]);
+  engine.dispose();
+});
+
+test("an erasure that could not be taken over whole is not noted as known, so a later change does not bring the text back", async () => {
+  const storage = memoryStorage();
+  let missing = true;
+  const { engine, now, tell } = await open({ ...storage, readBlob: async (chat, id) => id === "late" && missing ? undefined : storage.readBlob(chat, id) }, [chat("a", [user("m1", null), user("m2", "m1")])]);
+  engine.select("a");
+  await engine.readAll(["a"]);
+  // Another device erases a message, and adds one whose picture cannot be read yet.
+  await storage.writeBlob("a", "late", "data:image/png;base64,AA==");
+  await storage.erase("a", { readTo: 0, images: [], compactions: [], messages: [{ chat: "a", id: "m2", revision: 2, data: encode({ role: "user", id: "m2", parentId: "m1", createdAt: 2, erased: true }) }] });
+  for (const record of recordsOf(chat("a", [user("m3", "m2", { type: "image", id: "late", name: "a.png", dataUrl: "" })])).slice(0, 1)) await storage.write(record);
+  await tell("a");
+  engine.rename("a", "Renamed");
+  await engine.saved();
+  const erased = (await storage.record("a", "m2"))!;
+  expect([erased.revision, decodeMessage(erased.data).erased]).toEqual([2, true]);
+  missing = false;
+  await engine.readAll(["a"]);
+  await pause();
+  expect(now("a").messages.map((message) => message.erased ? "erased" : textOf(message))).toEqual(["Text m1", "erased", "Text m3"]);
+  engine.dispose();
+});
+
 test("what is done to all chats leaves alone what this version cannot tell from a project or a computer, and says that something is left", async () => {
   for (const task of ["removeAll", "binAll", "emptyBin"] as const) {
     const storage = memoryStorage();
@@ -42,4 +90,63 @@ test("what is done to all chats leaves alone what this version cannot tell from 
     engine.dispose();
     again?.engine.dispose();
   }
+});
+
+test("an open chat of which something newer cannot be read does not go on as if it were whole", async () => {
+  for (const part of ["head", "message"] as const) {
+    const storage = memoryStorage();
+    const { engine, now, tell } = await open(storage, [chat("a", [user("m1", null)]), chat("b", [user("m1", null)])]);
+    engine.select("a");
+    await engine.readAll();
+    await storage.write(part === "head" ? { chat: "a", id: "a", revision: 2, data: newer } : { chat: "a", id: "m2", revision: 1, data: newer });
+    await tell("a");
+    expect([part, now("a").body, now("a").messages.length, engine.send({ text: "x" }, "m"), now("b").messages.length]).toEqual([part, "newer", 0, false, 1]);
+    // Trying again reads the head too, and a form that can be read ends it.
+    await engine.readAll(["a"]);
+    expect(now("a").body).toBe("newer");
+    const [message, head] = recordsOf(chat("a", [user("m2", "m1")]));
+    await storage.write(part === "head" ? { ...head!, revision: 3 } : { ...message!, revision: 2 });
+    await engine.readAll(["a"]);
+    expect([part, now("a").body, now("a").messages.map(textOf)]).toEqual([part, undefined, part === "head" ? ["Text m1"] : ["Text m1", "Text m2"]]);
+    engine.dispose();
+  }
+});
+
+test("what is newer and could not be fetched is fetched later, and until then nothing is sent on top of the old", async () => {
+  const storage = memoryStorage();
+  let up = true;
+  const { engine, now, tell } = await open({ ...storage, records: async (...asked) => { if (!up) throw new ChatError("network", "None."); return storage.records(...asked); } }, [chat("a", [user("m1", null)])]);
+  engine.select("a");
+  await engine.readAll();
+  await storage.write(recordsOf(chat("a", [user("m2", "m1")]))[0]!);
+  up = false;
+  await tell("a");
+  expect([now("a").messages.length, now("a").behind, engine.send({ text: "x" }, "m")]).toEqual([1, true, false]);
+  up = true;
+  await pause();
+  await pause();
+  expect([now("a").messages.map(textOf), now("a").behind]).toEqual([["Text m1", "Text m2"], undefined]);
+  engine.dispose();
+});
+
+test("a chat is neither shared nor copied from text that is behind what is stored", async () => {
+  const storage = memoryStorage();
+  let up = true;
+  const { engine, now, tell } = await open({ ...storage, readBlob: async (chat, id) => { if (!up) throw new ChatError("network", "None."); return storage.readBlob(chat, id); } }, [chat("a", [user("m1", null), user("m2", "m1")])]);
+  engine.select("a");
+  await engine.readAll();
+  // Its picture cannot be fetched now, and so nothing of what is newer shows.
+  await storage.writeBlob("a", "late", "data:image/png;base64,AA==");
+  await storage.write(recordsOf(chat("a", [user("m3", "m1", { type: "image", id: "late", name: "a.png", dataUrl: "" })]))[0]!);
+  await storage.erase("a", { readTo: 0, images: [], compactions: [], messages: [{ chat: "a", id: "m2", revision: 2, data: encode({ role: "user", id: "m2", parentId: "m1", createdAt: 2, erased: true }) }] });
+  up = false;
+  await expect(engine.refresh("a")).rejects.toThrow();
+  await tell("a");
+  expect([now("a").behind, now("a").messages.map(textOf)]).toEqual([true, ["Text m1", "Text m2"]]);
+  engine.branch("m2", "Copy");
+  expect(engine.state().conversations.some(({ title }) => title === "Copy")).toBe(false);
+  up = true;
+  await engine.refresh("a");
+  expect(now("a").messages.map((message) => message.erased ?? false)).toEqual([false, true, false]);
+  engine.dispose();
 });

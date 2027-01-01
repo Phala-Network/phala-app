@@ -257,7 +257,7 @@ export function ModelList(props: {
             </View>
           );
         }}
-        empty={<Text class="px-4 py-6 text-center text-sm text-muted-foreground">{t(areComing(store) ? "models.loading" : store.models().length ? "models.noMatch" : "models.none")}</Text>}
+        empty={<Text role="status" class="px-4 py-6 text-center text-sm text-muted-foreground">{t(areComing(store) ? "models.loading" : store.models().length ? "models.noMatch" : "models.none")}</Text>}
       />
       <If when={!searchDecides()}>
         {props.variant}

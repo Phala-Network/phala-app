@@ -127,7 +127,23 @@ test("a question asked before the settings are read waits for them, and has the 
     await engine.load();
     await settle();
     expect(turns.map((turn) => Boolean(turn.computer))).toEqual([computer !== false]);
+    expect((await storage.heads()).some(({ data }) => data.includes('"kind":"computer"'))).toBe(computer !== false);
   }
+});
+
+test("a question does not wait for the service where this device has it that the computer is off", async () => {
+  const storage = memoryStorage();
+  await storage.write({ chat: "account", id: "account", revision: 1, data: encode({ instructions: "", computer: false }) });
+  // The service does not answer what the settings are now.
+  const silent: ChatStorage = { ...storage, record: (chat, id) => id === "account" ? new Promise(() => {}) : storage.record(chat, id) };
+  const turns: Turn[] = [];
+  const { transport } = fakeService({ chats: silent, answer: (turn) => { turns.push(turn); return {}; } });
+  const engine = createChatEngine({ transport, storage: silent, account: "account", device: memoryValues(), onChange: () => {}, computerFor: () => OFFER });
+  await Promise.all([engine.verify(), engine.load()]);
+  await settle();
+  engine.send({ text: "One" }, "m");
+  await settle();
+  expect([engine.state().history.settingsHeard, turns.map(({ computer }) => computer)]).toEqual([undefined, [undefined]]);
 });
 
 test("settings that may have changed elsewhere let no model use the computer", async () => {
@@ -293,6 +309,61 @@ test("where the place for the computer does not come, one question waits three s
   engine.send({ text: "Two" }, "m");
   await settle();
   expect(turns.map(({ computer }) => computer)).toEqual([undefined, undefined]);
+});
+
+/** An engine of a new person. `hear` is asked before the settings come, and `make` before the place for the computer is stored. */
+async function newPerson({ hear = async () => {}, make, answer }: { hear?: () => Promise<void>; make: () => Promise<void>; answer: (turn: Turn) => void }) {
+  const storage = memoryStorage();
+  const slow: ChatStorage = {
+    ...storage,
+    record: async (chat, id) => { if (id === "account") await hear(); return storage.record(chat, id); },
+    write: async (record) => { if (record.data.includes('"kind":"computer"')) await make(); return storage.write(record); },
+  };
+  const { transport } = fakeService({ chats: slow, answer: (turn) => { answer(turn); return {}; } });
+  const engine = createChatEngine({ transport, storage: slow, account: "account", device: memoryValues(), onChange: () => {}, retryDelay: () => 10, computerFor: () => OFFER });
+  await Promise.all([engine.verify(), engine.load()]);
+  return engine;
+}
+const pause = (time: number) => new Promise<void>((resolve) => setTimeout(resolve, time));
+
+test("slow settings, a place that does not come and a question in another chat have three seconds together", async () => {
+  let made = () => {};
+  const went: { after: number; computer: boolean }[] = [];
+  const engine = await newPerson({
+    hear: () => pause(2_000), make: () => new Promise((resolve) => { made = resolve; }),
+    answer: ({ computer }) => went.push({ after: Date.now() - begun, computer: Boolean(computer) }),
+  });
+  const begun = Date.now();
+  engine.send({ text: "One" }, "m");
+  await pause(1_500);
+  engine.create();
+  engine.send({ text: "Two" }, "m");
+  await pause(1_200);
+  expect(went).toEqual([]);
+  await pause(900);
+  expect(went.map(({ computer }) => computer)).toEqual([false, false]);
+  for (const { after } of went) expect(after >= 2_900 && after < 3_500).toBe(true);
+  // The place is made all the same, for the next question.
+  made();
+  await settle();
+  engine.send({ text: "Three" }, "m");
+  await settle();
+  expect(went.map(({ computer }) => computer)).toEqual([false, false, true]);
+});
+
+test("a question that is asked again after its start was lost has what is left of the three seconds", async () => {
+  let tries = 0;
+  const went: number[] = [];
+  const engine = await newPerson({
+    // It fails late, and then does not come.
+    make: async () => { if (tries++) return new Promise<void>(() => {}); await pause(800); throw new ChatError("network", "No."); },
+    answer: () => { if (went.push(Date.now() - begun) === 1) throw new ChatError("network", "Lost."); },
+  });
+  await settle();
+  const begun = Date.now();
+  engine.send({ text: "One" }, "m");
+  await pause(3_500);
+  expect([went.length, went[0]! < 1_500, went[1]! >= 2_900]).toEqual([2, true, true]);
 });
 
 test("a question that is stopped while it waits for the computer is not asked", async () => {

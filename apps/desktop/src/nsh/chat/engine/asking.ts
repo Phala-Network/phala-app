@@ -63,11 +63,8 @@ export function uploadNames(names: readonly string[]): string[] {
 
 /** After this a question goes without the computer. */
 const FILES_TIME = 60_000;
-/** The same, while it is not known whether there is one. */
+/** The same, while it is not known whether there is one: for all questions together, from the first that waits. */
 const COMPUTER_TIME = 3_000;
-
-/** Also when it has aborted before. */
-const onAbort = (signal: AbortSignal, then: () => void) => signal.aborted ? then() : signal.addEventListener("abort", then, { once: true });
 
 /** A reply to write again: the messages down to it, and what should be different. */
 type Again = Required<Pick<Turn, "messages" | "wish">>;
@@ -95,27 +92,35 @@ export function createAsking(options: AskingOptions) {
   };
   /** What this model may use of the computer in this chat now. */
   const computerNow = (id: string, model: string) => find(id)?.temporary !== true && allowsComputer(state()) ? options.computerFor?.(model) : undefined;
-  /** Whether a question waited in vain: then no other waits. */
-  let waited = false;
+  /** Aborts when no question waits for the computer any more. */
+  let patience: AbortController | undefined;
   /**
    * Waits a little for the computer where there is no place for it yet, as in the first question of a new person: until
-   * the settings are read, which may say that it is off, and the place is made. It ends with the signal.
+   * the settings are read and the place is made. It ends at once when the computer is off, and with the signal.
    */
   const awaitComputer = (id: string, model: string, signal: AbortSignal): Promise<void> | undefined => {
-    if (waited || signal.aborted || records.computerPlace() || find(id)?.temporary || !options.computerFor?.(model)) return undefined;
     const isUnknown = () => state().history.state === "loading" || (state().history.state === "ready" && !state().history.settingsHeard);
+    const isAwaited = () => !records.computerPlace() && state().settings.computer !== false && (isUnknown() || Boolean(computerNow(id, model)));
+    if (patience?.signal.aborted || signal.aborted || find(id)?.temporary || !options.computerFor?.(model) || !isAwaited()) return undefined;
+    if (!patience) {
+      const begun = patience = new AbortController();
+      setTimeout(() => begun.abort(), COMPUTER_TIME);
+    }
     const unknown = whileTrue(isUnknown);
-    const missing = whileTrue(() => !records.computerPlace() && (isUnknown() || Boolean(computerNow(id, model))));
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    return new Promise<void>((resolve) => {
-      timer = setTimeout(() => { waited = true; resolve(); }, COMPUTER_TIME);
-      for (const over of [signal, missing.signal]) onAbort(over, resolve);
-      // What fails is tried again with the next question.
-      onAbort(unknown.signal, () => { if (!missing.signal.aborted) void options.makeComputer().then(resolve); });
-    }).finally(() => {
-      clearTimeout(timer);
-      unknown.end();
-      missing.end();
+    const awaited = whileTrue(isAwaited);
+    const ends = [patience.signal, signal, awaited.signal];
+    return new Promise((resolve) => {
+      const end = () => {
+        unknown.end();
+        awaited.end();
+        for (const over of ends) over.removeEventListener("abort", end);
+        resolve();
+      };
+      for (const over of ends) over.addEventListener("abort", end);
+      // It goes on when the wait is over. What fails is tried again with the next question.
+      const make = () => { if (computerNow(id, model)) void options.makeComputer().then(end); };
+      if (unknown.signal.aborted) make();
+      else unknown.signal.addEventListener("abort", make);
     });
   };
   /**

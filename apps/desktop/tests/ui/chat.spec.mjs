@@ -1175,12 +1175,13 @@ test("a list of models that is opened while the page still loads fills, and stay
   // The sample service answers by timers: each takes longer, as from far away.
   await page.addInitScript(() => {
     const soon = window.setTimeout;
-    window.setTimeout = (work, time, ...rest) => soon(work, time > 200 ? time + 500 : time, ...rest);
+    window.setTimeout = (work, time, ...rest) => soon(work, time > 200 ? time + 1500 : time, ...rest);
   });
   const list = page.getByRole("listbox", { name: "Models" });
   const option = page.getByRole("option", { name: /^Kimi K3\.1 Pro/ });
   const openEarly = async () => {
     await page.getByRole("button", { name: "Model: Loading models…", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Loading models…" })).toBeVisible();
     await expect(option).toBeVisible(START);
     await expect(page.getByRole("button", { name: "Tip calculator", exact: true })).toBeVisible(START);
     await expect(list).toBeVisible();

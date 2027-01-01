@@ -3,6 +3,7 @@
 export const createHost = (player) => {
   const microphone = createMicrophone(player);
   const voices = createVoices(player);
+  const push = createPush();
   keepFieldInView();
   return {
     call(name, value) {
@@ -23,6 +24,9 @@ export const createHost = (player) => {
       if (name === "voices.speed") return voices.setSpeed(value);
       if (name === "voices.speak") return voices.speak(value);
       if (name === "voices.stop") return voices.stop();
+      if (name === "push.offered") return push.offered();
+      if (name === "push.address") return push.address(value);
+      if (name === "push.end") return push.end();
       throw new Error(`No host function ${name}`);
     },
     // Starts the mail program, and the page stays. The browser opens the rest in a new tab.
@@ -201,6 +205,39 @@ function createVoices(player) {
         if (turn !== mine) return;
         await say(utterance);
       }
+    },
+  };
+}
+
+/** The browser's push service, which wakes the worker `notice.js` while the page is closed. */
+function createPush() {
+  const offered = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const registered = async () => offered() ? navigator.serviceWorker.getRegistration() : undefined;
+  // Whoever has the page in front knows.
+  const clear = async () => {
+    if (document.visibilityState !== "visible") return;
+    for (const notice of await (await registered())?.getNotifications({ tag: "ready" }) ?? []) notice.close();
+  };
+  document.addEventListener("visibilitychange", () => void clear().catch(() => {}));
+  void clear().catch(() => {});
+  return {
+    offered,
+    async address({ key, words }) {
+      await navigator.serviceWorker.register(`./notice.js?${new URLSearchParams({ words })}`);
+      const { pushManager } = await navigator.serviceWorker.ready;
+      const ask = () => pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+      const { endpoint } = await ask().catch(async (error) => {
+        // The address is bound to an earlier key of the service.
+        if (error.name !== "InvalidStateError") throw error;
+        await (await pushManager.getSubscription())?.unsubscribe();
+        return ask();
+      });
+      return endpoint;
+    },
+    async end() {
+      const registration = await registered();
+      await (await registration?.pushManager.getSubscription())?.unsubscribe();
+      await registration?.unregister();
     },
   };
 }

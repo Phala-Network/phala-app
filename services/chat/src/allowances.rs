@@ -8,6 +8,7 @@
 //! instance's own total, and the more of it is in use, the less one allowance may hold.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
@@ -153,6 +154,7 @@ pub struct Allowance {
     limited_runs: Arc<Semaphore>,
     /// Those of them that yield, the oldest first.
     yielding: Mutex<Vec<Weak<ActiveRun>>>,
+    looks: AtomicU64,
     pub run_bytes: Budget,
     pub answer_bytes: Budget,
 }
@@ -164,6 +166,7 @@ impl Default for Allowance {
             runs: Arc::new(Semaphore::new(RUNS)),
             limited_runs: Arc::new(Semaphore::new(LIMITED_RUNS)),
             yielding: Mutex::default(),
+            looks: AtomicU64::new(0),
             run_bytes: Budget::new(RUN_BYTES),
             answer_bytes: Budget::new(ANSWER_BYTES),
         }
@@ -186,6 +189,16 @@ impl Allowance {
             }),
             _ => Err(Error::from(ErrorKind::RateLimit).retry_after(5)),
         }
+    }
+
+    /// Notes that somebody looks at one of its devices.
+    pub fn look(&self) {
+        self.looks.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// How many requests have come from a device that somebody looks at.
+    pub fn looks(&self) -> u64 {
+        self.looks.load(Ordering::Relaxed)
     }
 
     /// A place for one more run.

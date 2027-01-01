@@ -71,10 +71,14 @@ if (service) {
   };
   await writeFile(manifest, JSON.stringify(declared));
   await writeFile(path.join(app, "404.html"), NOT_FOUND);
+  // A worker reaches only what is beside or below it, so `finish-web.mjs` puts it beside the page.
+  await cp(path.join(root, "src/nsh/chat/app/notice.js"), path.join(app, "notice.js"));
   await writeFile(path.join(app, "_headers"), webHeaders({
     // Firefox saves a file through a frame, and `FRAMES` are files of the app.
     hosts: declared.capabilities.network.http, frames: "'self' blob:", features: { microphone: "self" },
     rules: {
+      // Browsers look for a new one by themselves, under the same name.
+      "/notice.js": { "! Cache-Control": "", "Cache-Control": "no-cache" },
       ...Object.fromEntries(await Promise.all(FRAMES.map(frameRule))),
       // An old one would hide that a release was withdrawn.
       ...(releases.url && { [`${new URL(releases.url).pathname.replace(/\/*$/, "")}/metadata/timestamp.json`]: { "Cache-Control": "no-store" } }),

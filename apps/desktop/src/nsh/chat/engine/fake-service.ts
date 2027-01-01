@@ -13,6 +13,8 @@ export const idleService = (own: Partial<ChatTransport> = {}): ChatTransport => 
   listModels: async () => [],
   features: async () => ({}),
   transcribe: async () => ({ text: "" }),
+  keepPush: async () => {},
+  forgetPush: async () => {},
   start: () => Promise.reject(new ChatError("network", "None.")),
   follow: () => { throw new ChatError("network", "None."); },
   cancel: async () => {},

@@ -1,5 +1,6 @@
 // Requests to the chat service: which instance gets them, and what its answers
 // and refusals mean. services/chat/openapi.yaml has the API.
+import { lifecycle, untracked } from "nsh";
 import { ChatError, type ChatErrorKind, type ChannelProof } from "../engine/types";
 import { fromUtf8, readAll, utf8 } from "./bytes";
 import { answerTime, type SealedChannel, type SealedReply, type SealedRequest, type ServicePlatform, Unanswered } from "./channel";
@@ -124,7 +125,7 @@ export function createService(platform: ServicePlatform, addresses: readonly str
     try {
       reply = await channelTo(origin).send({
         method, path,
-        headers: { ...(body && { "content-type": bytes ? type ?? "application/octet-stream" : "application/json" }), ...(secret && { "x-access-secret": secret }), ...(binary && { "accept-padding": "?1" }) },
+        headers: { ...(body && { "content-type": bytes ? type ?? "application/octet-stream" : "application/json" }), ...(secret && { "x-access-secret": secret }), ...(binary && { "accept-padding": "?1" }), ...(secret && untracked(lifecycle) === "active" && { "in-front": "?1" }) },
         body: content,
       }, signal ?? AbortSignal.timeout(TIME_LIMIT + answerTime(content?.length)));
     } catch (error) {

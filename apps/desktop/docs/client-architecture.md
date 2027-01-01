@@ -174,6 +174,12 @@ What the service does, stores and sees, and which claims hold, is in its
   cancelled once the user writes, sends or leaves. Without a receipt that holds nothing
   shows, and nothing is tried again. The switch is a setting of the device, on until it is
   turned off, as each run costs a little.
+- **Notices on a closed device** (`push.ts`, `push-web.ts`, `app/host.js`, `app/notice.js`).
+  Where the service offers it and the user wants notices, the page asks the browser's push
+  service for an address and gives it to the service, at every start. From then on the
+  service tells of a reply, and a hidden page does not. The worker `notice.js` shows the one
+  sentence; it answers no requests, so the page loads without it. An iPhone offers this only
+  to a page on its home screen. Signing out ends the address in the browser first.
 - **Changes to the list and to memory** are noted on the device, sealed, until the
   service has them (`HeadNote`, `SettingsNote` in `engine/stored.ts`). Only the fields
   that changed are sent, and of two changes the one that reaches the service last
@@ -209,6 +215,7 @@ What the service does, stores and sees, and which claims hold, is in its
 - **Web server.** `stage-chat.mjs --service` and `stage-share.mjs` write `_headers` and
   `404.html`. After `nsh package`, `finish-web.mjs` puts them into the served folder and lets
   the browser load NSH's start files side by side, with a few words for who waits over a second.
+  It also puts `notice.js` beside the page of the chats.
 
 ## Texts and languages
 

@@ -43,7 +43,7 @@ use crate::search::PROVIDER;
 use crate::shares::{self, SHARE_LIMIT};
 use crate::store::{
     self, BLOB_LIMIT, Changes, ChangesFilter, Chat, DeleteDate, Erasure, KeyWrap, NewShare,
-    NewVault, RECORD_LIMIT, Run, Vault, Writer,
+    NewVault, PushAddress, RECORD_LIMIT, Run, Vault, Writer,
 };
 use crate::transcription::{self, Form, RECORDING_LIMIT, RECORDING_SECONDS, Transcript};
 use crate::workspace::FILE_LIMIT;
@@ -61,6 +61,8 @@ const PIECE: usize = 64 * 1024;
 /// A client that asks for it (`?1`) gets zeros after a blob, and the blob's size.
 const ACCEPT_PADDING: HeaderName = HeaderName::from_static("accept-padding");
 const CONTENT_SIZE: HeaderName = HeaderName::from_static("content-size");
+/// A client says so (`?1`) while it is in front of its user.
+const IN_FRONT: HeaderName = HeaderName::from_static("in-front");
 /// What one request may set or erase.
 const DELETE_DATES: usize = 1000;
 const ERASED_MESSAGES: usize = 1000;
@@ -104,6 +106,7 @@ pub fn router(app: App) -> Router {
                 .layer(DefaultBodyLimit::max(SHARE_LIMIT))
                 .delete(end_share),
         )
+        .route("/v1/push/{device}", put(keep_push).delete(forget_push))
         .route("/v1/runs", get(active_runs))
         .route(
             "/v1/runs/{run}",
@@ -245,6 +248,9 @@ impl FromRequestParts<App> for Member {
         // counts for itself.
         let allowance = sign_in.allowance(parts, app, Some(&secret));
         let turn = Some(allowance.turn().await?);
+        if parts.headers.get(IN_FRONT).is_some_and(|yes| yes == "?1") {
+            allowance.look();
+        }
         let (issuer, subject) = sign_in.user();
         let requests = &app.database.requests;
         let vault = store::unlock(requests, issuer, subject, &secret).await?;
@@ -448,7 +454,49 @@ async fn features(State(app): State<App>, _member: Member) -> Json<Value> {
     if let Some(page) = &app.share_page {
         features["shares"] = shares::feature(page);
     }
+    if let Some(push) = &app.push {
+        features["push"] = json!({ "web": { "key": push.public_key() } });
+    }
     Json(features)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PushIn {
+    web: WebPushIn,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WebPushIn {
+    address: String,
+}
+
+async fn keep_push(
+    State(app): State<App>,
+    member: Member,
+    Params(id): Params<Uuid>,
+    Body(body): Body<PushIn>,
+) -> Result<StatusCode> {
+    let push = app.push.as_ref().ok_or(ErrorKind::NotFound)?;
+    let address = push.address(&body.web.address);
+    let device = PushAddress {
+        id,
+        address: address.ok_or(ErrorKind::InvalidRequest)?.into(),
+    };
+    let verifier = member.secret.verifier();
+    store::keep_push(&app.database.requests, member.vault.id, &verifier, &device).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Also where nothing is offered any more.
+async fn forget_push(
+    State(app): State<App>,
+    member: Member,
+    Params(device): Params<Uuid>,
+) -> Result<StatusCode> {
+    store::forget_push(&app.database.requests, member.vault.id, device, None).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]

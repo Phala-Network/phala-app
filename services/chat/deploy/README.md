@@ -65,11 +65,22 @@ What people see afterwards:
 | A key replaced after it | The old key, codes and passkeys open the vault again, the new ones do not. Devices with the new key are `locked` and keep it |
 | A vault deleted after it | It opens only with its passkey or recovery code: its devices were told, and dropped the key |
 | Links to copies of chats | All ended, for good. People share again |
+| Addresses of devices that are told of replies | All gone. Each device says its own again when Phala starts there |
 | Replies under way at that moment | Marked as interrupted |
 
 A client that was in the middle of reading everything gets no answer while the instances are down. It then starts from its last cursor, without `whole`, and is told to read everything again. One that kept `whole` would miss what the restore changed in the part it had read.
 
 No device drops a key because of a restore: it does so only on `vaultDeleted` (SPEC §2).
+
+## Notices on closed devices
+
+Without `push` in the settings nothing of this exists. With `"push": {"contact": "mailto:…"}` browsers are offered it. The contact is an address of ours to which a push service may write if something is wrong; it is public. No account is needed with any of them.
+
+- **`PUSH_KEY`**, a secret of the environment and the same on all instances: 32 random bytes as base64url, the private key of a P-256 pair. Make it once: `openssl rand 32 | basenc --base64url | tr -d '='`. The public half comes from it.
+- **Keep it.** Browsers bind their addresses to it. After a change no device is told of anything until Phala was opened there again.
+- The service reaches `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.push.apple.com` and `*.notify.windows.com` over HTTPS.
+- The web app needs `notice.js` beside the page, which `finish-web.mjs` puts there.
+- If it is taken back, remove `push` from the settings. The addresses go by themselves within 90 days; `delete from push_addresses` removes them at once.
 
 ## Computers for agents
 

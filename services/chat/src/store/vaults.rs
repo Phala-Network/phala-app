@@ -353,6 +353,7 @@ pub async fn delete_vault(pool: &PgPool, vault: Uuid, mark: Option<[u8; 32]>) ->
         "delete from runs where vault_id = $1",
         "delete from key_wraps where vault_id = $1",
         "delete from computers where vault_id = $1",
+        "delete from push_addresses where vault_id = $1",
         "update chats set wrapped_key = null, deleted_at = now() where vault_id = $1 and deleted_at is null",
     ] {
         sqlx::query(statement)
@@ -592,10 +593,16 @@ impl Writer {
         let keys: usize = chat_keys.values().map(Vec::len).sum();
         self.store_bytes(-replaced)?;
         self.store_bytes(keys as i64)?;
-        sqlx::query("delete from key_wraps where vault_id = $1")
-            .bind(self.vault)
-            .execute(&mut *self.tx)
-            .await?;
+        // A device that got no new key is told of nothing any more. The others say theirs again.
+        for statement in [
+            "delete from key_wraps where vault_id = $1",
+            "delete from push_addresses where vault_id = $1",
+        ] {
+            sqlx::query(statement)
+                .bind(self.vault)
+                .execute(&mut *self.tx)
+                .await?;
+        }
         for wrap in wraps {
             self.insert_wrap(wrap).await?;
         }

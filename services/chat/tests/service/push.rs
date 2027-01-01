@@ -1,0 +1,178 @@
+//! Devices that are told of a reply while Phala is open on none of them.
+
+use axum::http::HeaderMap;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chat_service::{PushConfig, PushServices};
+
+use crate::*;
+
+const LATER: Duration = Duration::from_millis(2500);
+
+async fn setup_push(pool: &PgPool) -> (Upstream, Instance, Device) {
+    let upstream = upstream().await;
+    let origin = format!("http://{}", upstream.address);
+    let push = PushConfig {
+        key: URL_SAFE_NO_PAD.encode([7; 32]).into(),
+        contact: "mailto:push@example.com".into(),
+        services: PushServices::StandIn(origin),
+    };
+    let home = Instance::start_with(&upstream, pool, move |config| config.push = Some(push)).await;
+    let device = Device::new(home.address, "redpill", "sk-alice").await;
+    device.make_vault().await;
+    (upstream, home, device)
+}
+
+/// Lets the push service reach a device of this name.
+async fn register(upstream: &Upstream, device: &Device, name: &str) -> String {
+    let path = format!("/v1/push/{}", Uuid::now_v7());
+    let address = format!("http://{}/push/{name}", upstream.address);
+    let body = json!({ "web": { "address": address } });
+    assert_eq!(device.put(&path, &body).await.status, 204, "{name}");
+    path
+}
+
+fn told(upstream: &Upstream) -> Vec<(String, HeaderMap, usize)> {
+    std::mem::take(&mut upstream.calls.lock().unwrap().pushes)
+}
+
+fn names(told: &[(String, HeaderMap, usize)]) -> Vec<&str> {
+    let mut names: Vec<_> = told.iter().map(|(name, ..)| name.as_str()).collect();
+    names.sort_unstable();
+    names
+}
+
+/// Waits for the end of a run without asking the service, as if every device were gone.
+async fn ends(pool: &PgPool, run: Uuid) {
+    let state = "select state from runs where id = $1";
+    while sqlx::query_scalar::<_, String>(state)
+        .bind(run)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+        == "running"
+    {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn closed_devices_are_told_of_a_reply_with_an_empty_message(pool: PgPool) {
+    let (upstream, _home, device) = setup_push(&pool).await;
+    let features = device.get("/v1/features").await.json().await;
+    let key = features["push"]["web"]["key"].as_str().unwrap();
+    assert_eq!(URL_SAFE_NO_PAD.decode(key).unwrap().len(), 65);
+    for name in ["phone", "laptop", "gone", "down"] {
+        register(&upstream, &device, name).await;
+    }
+    let other = Device::new(&device.instance, "redpill", "sk-bob").await;
+    other.make_vault().await;
+    register(&upstream, &other, "stranger").await;
+
+    let chat = ChatOnDevice::new(&device);
+    let (run, _, start) = chat.first_run("slow", "PLANTED words");
+    assert_eq!(device.put_run(run, &start).await.status, 201);
+    // It follows, and then its connection is gone without a word.
+    drop(device.follow(run, 0).await);
+    ends(&pool, run).await;
+    // A page that nobody looks at asks for changes too.
+    device.changes("after=0").await;
+    tokio::time::sleep(LATER).await;
+    let all = told(&upstream);
+    assert_eq!(names(&all), ["down", "gone", "laptop", "phone"]);
+    for (_, headers, length) in &all {
+        assert_eq!(*length, 0);
+        let sent = |name: &str| headers[name].to_str().unwrap();
+        assert!(sent("authorization").starts_with("vapid t="));
+        assert!(sent("authorization").ends_with(key));
+        assert_eq!(sent("ttl"), "86400");
+        assert_eq!(sent("topic"), "ready");
+        // Nothing says whose it is, or of what.
+        let all = format!("{headers:?}");
+        for id in [run, chat.id, device.vault] {
+            assert!(!all.contains(&id.to_string()), "{all}");
+        }
+        assert!(!all.contains("alice") && !all.contains("PLANTED"), "{all}");
+    }
+
+    // What the push service does not know any more is forgotten, and a fault forgets nothing.
+    let (run, _, start) = ChatOnDevice::new(&device).first_run("quick", "Hello");
+    assert_eq!(device.put_run(run, &start).await.status, 201);
+    ends(&pool, run).await;
+    tokio::time::sleep(LATER).await;
+    assert_eq!(names(&told(&upstream)), ["down", "laptop", "phone"]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn nobody_is_told_where_phala_is_open_or_no_reply_is_ready(pool: PgPool) {
+    let (upstream, _home, device) = setup_push(&pool).await;
+    let phone = register(&upstream, &device, "phone").await;
+    // A device in front hears of the end and asks again.
+    let (run, _, start) = ChatOnDevice::new(&device).first_run("quick", "Hello");
+    assert_eq!(device.put_run(run, &start).await.status, 201);
+    ends(&pool, run).await;
+    let now = SystemTime::now();
+    let mut look = device.message("GET", "/v1/changes?after=0", b"", now);
+    look.put_header("in-front", "?1");
+    let (sealed, request) = device.seal_message(&look).await;
+    assert_eq!(
+        Device::open(device.post(sealed).await, &request)
+            .await
+            .status,
+        200
+    );
+    tokio::time::sleep(LATER).await;
+    // A temporary chat, a reply that failed and one that was stopped.
+    let (temporary, status, _) = crate::start(&device, "quick").await;
+    assert_eq!(status, 201);
+    let (failed, _, start) = ChatOnDevice::new(&device).first_run("broken", "Hello");
+    assert_eq!(device.put_run(failed, &start).await.status, 201);
+    let (stopped, _, start) = ChatOnDevice::new(&device).first_run("endless", "Hello");
+    assert_eq!(device.put_run(stopped, &start).await.status, 201);
+    assert_eq!(device.cancel(stopped).await.status, 200);
+    for run in [temporary, failed, stopped] {
+        ends(&pool, run).await;
+    }
+    tokio::time::sleep(LATER).await;
+    assert_eq!(names(&told(&upstream)), [""; 0]);
+
+    // A device that was signed out.
+    assert_eq!(device.delete(&phone).await.status, 204);
+    let (run, _, start) = ChatOnDevice::new(&device).first_run("quick", "Hello");
+    assert_eq!(device.put_run(run, &start).await.status, 201);
+    ends(&pool, run).await;
+    tokio::time::sleep(LATER).await;
+    assert_eq!(names(&told(&upstream)), [""; 0]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn addresses_are_taken_only_of_push_services_and_where_it_is_offered(pool: PgPool) {
+    let (upstream, _home, device) = setup_push(&pool).await;
+    let path = format!("/v1/push/{}", Uuid::now_v7());
+    for body in [
+        json!({ "web": { "address": "http://127.0.0.1:1/push/phone" } }),
+        json!({ "web": { "address": "https://example.com/" } }),
+        json!({ "web": { "address": "no address" } }),
+        json!({ "apple": { "address": "00" } }),
+        json!({}),
+    ] {
+        let answer = device.put(&path, &body).await;
+        assert_eq!(
+            (answer.status, answer.kind().await),
+            (400, json!("invalidRequest")),
+            "{body}"
+        );
+    }
+    // Without the vault's secret nobody adds a device.
+    let address = format!("http://{}/push/thief", upstream.address);
+    let body = json!({ "web": { "address": address } });
+    assert_ne!(thief_of(&device).put(&path, &body).await.status, 204);
+
+    let without = Instance::start(&upstream, &pool).await;
+    let device = device.at(without.address).await;
+    assert_eq!(
+        device.get("/v1/features").await.json().await["push"],
+        Value::Null
+    );
+    assert_eq!(device.put(&path, &body).await.status, 404);
+    assert_eq!(device.delete(&path).await.status, 204);
+}

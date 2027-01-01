@@ -11,6 +11,7 @@
 mod chats;
 mod computers;
 mod deletion;
+mod push;
 mod runs;
 mod shares;
 mod vaults;
@@ -25,6 +26,7 @@ use uuid::Uuid;
 pub use chats::*;
 pub use computers::*;
 pub use deletion::*;
+pub use push::*;
 pub use runs::*;
 pub use shares::*;
 pub use vaults::*;
@@ -96,6 +98,7 @@ pub async fn purge(pool: &PgPool) -> Result<()> {
     purge_runs(pool).await?;
     purge_vaults(pool).await?;
     purge_chats(pool).await?;
+    purge_push(pool).await?;
     delete_due(pool).await?;
     end_expired(pool).await?;
     // Last, because it may take long.

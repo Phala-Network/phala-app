@@ -543,6 +543,8 @@ export interface Features {
   reasoning?: object;
   /** A run on the side may have a limit of its own, up to this. */
   limit?: { maxSeconds: number; maxBytes: number };
+  /** It tells closed devices that a reply is ready. `web`: by the push services of browsers, which need its key. */
+  push?: { web?: { key: string } };
 }
 
 /**
@@ -569,6 +571,10 @@ export interface ChatTransport {
   features(signal: AbortSignal): Promise<Features>;
   /** Turns a recording into text in the verified hardware. The service keeps neither. */
   transcribe(recording: Recording, signal: AbortSignal): Promise<Transcript>;
+  /** Has this device told of replies at the address of its push service. */
+  keepPush(device: string, address: string): Promise<void>;
+  /** Tells it of nothing any more. */
+  forgetPush(device: string): Promise<void>;
   /** Starts the turn's run and stores its records with it. With an id the service already knows, cancelled ones included, it does nothing. */
   start(turn: Turn, signal: AbortSignal): Promise<StartedRun>;
   /**

@@ -118,6 +118,8 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
     listModels: async () => [...options.models()],
 
+    keepPush: async () => {},
+    forgetPush: async () => {},
     features: async () => ({ search: { provider: t("demo.provider"), perDay: 100 }, ...(options.computer !== false && { computer: { maxFileBytes: 10 * 1024 * 1024 } }), transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {}, limit: { maxSeconds: 60, maxBytes: 16 * 1024 } }),
 
     async transcribe({ data }, signal) {

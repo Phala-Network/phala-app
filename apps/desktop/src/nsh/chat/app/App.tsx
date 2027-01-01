@@ -14,6 +14,7 @@ import { loadAhead, webPlatform, webReleases } from "../service/platform-web";
 import { type SignInConfig, webSignIn } from "../sign-in-web";
 import { t } from "../i18n";
 import { StartPage, Step } from "../StartPage";
+import { webPush } from "../push-web";
 import { voices } from "../read-aloud-web";
 import { shareMenu } from "../share/share-web";
 import { speech } from "../speech-web";
@@ -33,7 +34,7 @@ export async function startWeb({ addresses, releases, signIn }: ServiceConfig) {
   const accepted = webReleases(releases, releaseValues);
   loadAhead(accepted);
   const setup = {
-    addresses, accounts, platform: webPlatform(accepted, accounts.credential), device: vaultDevice, host: { readPdf, shrinkPicture, speech, voices, shareLink: await shareMenu() },
+    addresses, accounts, platform: webPlatform(accepted, accounts.credential), device: vaultDevice, host: { readPdf, shrinkPicture, speech, voices, shareLink: await shareMenu(), push: await webPush() },
     passkeys: passkeysOf(page.hostname),
   };
   setCodeColors(workerColors);

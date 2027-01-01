@@ -13,6 +13,7 @@ use zeroize::Zeroizing;
 use crate::crypto::{ChatKey, OVERHEAD, RecordPlace};
 use crate::error::{ErrorKind, Result};
 use crate::gateway::{Exchange, ReplyRequest};
+use crate::push;
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{EndState, Event, Found, ReplyError, SearchError};
 use crate::request::Limit;
@@ -487,6 +488,8 @@ impl Job {
             state,
             error.as_ref(),
         ));
+        let allowance = self.active.allowance.clone();
+        let looks = allowance.looks();
         let mut ended = Err(ErrorKind::Service.into());
         for attempt in 0..SAVE_TRIES {
             sleep(Duration::from_millis(500) * attempt * attempt).await;
@@ -498,6 +501,10 @@ impl Job {
         }
         // Whoever hears of the end may start the next.
         drop(self.place);
+        let is_reply = self.store.is_some_and(|store| store.kind == RunKind::Reply);
+        if state == EndState::Done && is_reply && matches!(ended, Ok(Ok(_))) {
+            push::notify(&self.app, self.vault, allowance, looks);
+        }
         let event = match ended {
             Ok(Ok(revision)) => Event::End {
                 state,

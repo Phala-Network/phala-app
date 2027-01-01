@@ -192,6 +192,7 @@ async fn the_program_runs_from_its_settings(pool: PgPool) {
             .arg(&file)
             .env_clear()
             .env("DATABASE_URL", &url)
+            .env("PUSH_KEY", "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc")
             .stderr(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .kill_on_drop(true)
@@ -205,7 +206,9 @@ async fn the_program_runs_from_its_settings(pool: PgPool) {
     assert!(said.contains("raise nofile"), "{said}");
     let mut unknown = settings("/nowhere.sock");
     unknown["unknown"] = true.into();
-    for wrong in [settings("/nowhere.sock"), unknown] {
+    let mut nobody = settings(&guest_agent());
+    nobody["push"] = json!({ "contact": "nobody" });
+    for wrong in [settings("/nowhere.sock"), unknown, nobody] {
         let ended = start(wrong).wait_with_output().await.unwrap();
         assert_eq!(ended.status.code(), Some(1));
         assert!(!ended.stderr.is_empty());
@@ -220,7 +223,9 @@ async fn the_program_runs_from_its_settings(pool: PgPool) {
     assert_eq!(ended.status.code(), Some(1));
     let said = String::from_utf8(ended.stderr).unwrap();
     assert!(said.contains("the database could not be reached"), "{said}");
-    let _running = start(settings(&guest_agent()));
+    let mut whole = settings(&guest_agent());
+    whole["push"] = json!({ "contact": "mailto:push@example.com" });
+    let _running = start(whole);
     let report = format!(
         "http://{address}/v1/aci/attestation?nonce={}",
         "ab".repeat(32)

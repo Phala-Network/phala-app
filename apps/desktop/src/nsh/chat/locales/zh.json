@@ -445,6 +445,7 @@
   "notice.setting": "回复完成时通知我",
   "notice.about": "仅在你使用其他应用时通知，通知中不会显示聊天内容。",
   "notice.aboutWeb": "仅在你使用其他标签页或应用、且本页面仍打开时通知，通知中不会显示聊天内容。",
+  "notice.aboutPush": "Phala 关闭后也会通知，通知中不会显示聊天内容。负责传递的是浏览器的推送服务（苹果、谷歌、Mozilla 或微软），它只知道 Phala 在何时唤醒了这台设备。",
   "notice.denied": "系统阻止了 Phala 的通知，请先在系统设置中允许。",
   "notice.deniedWeb": "浏览器阻止了本页面的通知，请先在此网站的设置中允许。",
   "notice.ready": "回复已完成",

@@ -40,11 +40,12 @@ interface DraftsOptions {
   pause?: number;
 }
 
-interface Unsent extends Omit<Kept, "sending"> {
-  /** The edits that never arrived. */
+/** The messages that never arrived, in their order. */
+interface Lost {
+  /** Those that are another wording of a message that is still there. */
   edits: readonly Sending[];
-  /** The messages that never arrived and are in the draft again. */
-  joined: readonly Sending[];
+  /** All others. */
+  others: readonly Sending[];
 }
 const isEmpty = ({ text, attachments, sending, queue }: Kept) => !text.trim() && !attachments.length && !sending.length && !queue.length;
 const attachmentsIn = ({ attachments, sending, queue }: Kept) => [attachments, ...[...sending, ...queue].map((message) => message.attachments)].flat();
@@ -129,27 +130,13 @@ export function createDrafts({ storage, isStored, isThere, pause = 300 }: Drafts
   }))).flat();
 
   const read = async () => {
-    const found = new Map<string, Unsent>();
+    const found = new Map<string, Kept>();
     for (const { chat: place, revision, data } of await storage.heads()) {
       try {
         const kept = decode<Kept>(data);
         revisions.set(place, revision);
-        let draft: Pick<Kept, "text" | "attachments" | "research"> = { text: kept.text, attachments: await fill(place, kept.attachments), ...kept.research && { research: kept.research } };
-        const edits: Sending[] = [];
-        const joined: Sending[] = [];
-        for (const message of [...kept.sending].reverse()) {
-          // Without an answer it comes back: a message seen twice is better than one lost.
-          if (await isStored(message.chat, message.id).catch(() => false)) continue;
-          const back = { ...message, attachments: await fill(place, message.attachments) };
-          if (message.edits && await isThere(message.chat, message.edits).catch(() => true)) edits.unshift(back);
-          else {
-            joined.push(back);
-            draft = joinDrafts(back, draft);
-          }
-        }
-        const queue = await Promise.all(kept.queue.map(async (message) => ({ ...message, attachments: await fill(place, message.attachments) })));
-        if (isEmpty({ ...draft, queue, sending: edits })) await clear(place);
-        else found.set(place, { ...draft, queue, edits, joined });
+        const all = <T extends Draft>(messages: readonly T[]) => Promise.all(messages.map(async (message) => ({ ...message, attachments: await fill(place, message.attachments) })));
+        found.set(place, { ...kept, attachments: await fill(place, kept.attachments), sending: await all(kept.sending), queue: await all(kept.queue) });
       } catch {
         // Written by another version: left as it is.
       }
@@ -158,11 +145,25 @@ export function createDrafts({ storage, isStored, isThere, pause = 300 }: Drafts
   };
 
   return {
-    /** What was not sent when the app closed, by place. Nothing is written before it is read. */
-    load(): Promise<ReadonlyMap<string, Unsent>> {
+    /** What this device kept when the app closed, by place. Nothing is written before it is read. */
+    load(): Promise<ReadonlyMap<string, Kept>> {
       const reading = writes.then(read);
       writes = reading.then(() => {}, () => {});
       return reading;
+    },
+
+    /** Which of these never arrived. This may have to wait for the service, and nothing else waits for it. */
+    async lost(sending: readonly Sending[]): Promise<Lost> {
+      const edits: Sending[] = [];
+      const others: Sending[] = [];
+      await Promise.all(sending.map(async (message) => {
+        // Without an answer it comes back: a message seen twice is better than one lost.
+        if (await isStored(message.chat, message.id).catch(() => false)) return;
+        const isEdit = message.edits && await isThere(message.chat, message.edits).catch(() => true);
+        (isEdit ? edits : others).push(message);
+      }));
+      const inOrder = (messages: readonly Sending[]) => sending.filter((message) => messages.includes(message));
+      return { edits: inOrder(edits), others: inOrder(others) };
     },
 
     /** Writes soon, and not at each letter. */

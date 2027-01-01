@@ -300,6 +300,35 @@ test("what waits is back, and what is written is kept, before the service can be
   expect([third.draft().text, third.waiting()]).toEqual(["typed", ["waits"]]);
 });
 
+test("what is written is kept while nobody knows whether an earlier message arrived, and so is that message", async () => {
+  for (const arrived of [true, false]) {
+    const before = await device();
+    const empty = before.state();
+    const first = await before.start();
+    first.write("on its way");
+    first.sendDraft("m");
+    await first.flush();
+    // This device has no copy of it, and the service does not answer yet.
+    let answer = () => {};
+    const open = async () => (await device({ ...before, state: () => empty })).start(undefined, { ...memoryStorage(), record: (chat, id) => new Promise((resolve) => {
+      answer = () => resolve(arrived ? { chat, id, revision: 1, data: "" } : undefined);
+    }) });
+    const closed = await open();
+    closed.write("typed");
+    await closed.flush();
+    const { draft, write, any, flush } = await open();
+    expect([draft().text, any()]).toEqual(["typed", true]);
+    write("typed more");
+    answer();
+    await settle();
+    const text = arrived ? "typed more" : "on its way\n\ntyped more";
+    expect(draft().text).toBe(text);
+    await flush();
+    // Now it is settled, so no later start asks again.
+    expect((await open()).draft().text).toBe(text);
+  }
+});
+
 test("another wording of a message that never arrived takes its place in the draft", async () => {
   const first = await device();
   const before = first.state();

@@ -102,7 +102,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   const recordsIn = (opened: ChatStorage | undefined) => {
     lasting.set(Boolean(opened));
     return opened && createDrafts({ storage: opened, isStored: async (chat, id) => {
-      // Mostly this device knows. Nothing is shown or kept before the answer, and the service may be out of reach for long.
+      // Mostly this device knows, and the service may be out of reach for long.
       const here = await storage.records([chat], undefined, true);
       return here.some((record) => record.id === id) || Boolean(await storage.record(chat, id));
     }, isThere: async (chat, id) => {
@@ -319,13 +319,28 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     if (!chats) onForget?.();
   });
 
+  /** Brings back those of these messages that never arrived. Until that is known they stay in `sending`, and so on this device. */
+  const bringBack = async (key: string, messages: readonly Sending[]) => {
+    const lost = await (await kept)?.lost(messages);
+    if (!lost || lifetime.aborted) return;
+    // Meanwhile one may have been deleted, been stored or got another wording.
+    const isStill = ({ id }: Sending) => Boolean(sending[key]?.some((message) => message.id === id));
+    const [edits, others] = [lost.edits.filter(isStill), lost.others.filter(isStill)];
+    batch(() => {
+      returned.update((all) => ({ ...all, ...Object.fromEntries(edits.map((edit) => [edit.edits!, edit])) }));
+      joined = { ...joined, [key]: others };
+      sending = { ...sending, [key]: (sending[key] ?? []).filter(({ id }) => edits.some((edit) => edit.id === id) || !messages.some((message) => message.id === id)) };
+      // They come before what was typed since.
+      if (others.length) changeDraft(key, (draft) => ({ ...draft, ...[...others].reverse().reduce<Pick<ComposerDraft, "text" | "attachments" | "research">>((after, message) => joinDrafts(message, after), draft), goesTo: undefined }));
+      else keep(key);
+    });
+  };
+
   const found = kept.then((records) => records?.load());
   void found.then(async (found) => {
     if (!found || lifetime.aborted) return;
-    batch(() => found.forEach(({ queue, edits, joined: again, ...draft }, key) => {
-      joined = { ...joined, [key]: again };
-      sending = { ...sending, [key]: [...edits, ...sending[key] ?? []] };
-      returned.update((all) => ({ ...all, ...Object.fromEntries(edits.map((edit) => [edit.edits!, edit])) }));
+    batch(() => found.forEach(({ queue, sending: away, ...draft }, key) => {
+      sending = { ...sending, [key]: [...away, ...sending[key] ?? []] };
       // Those just sent go first.
       queues.update((all) => ({ ...all, [key]: all[key]?.some(({ id }) => due().has(id)) ? [...all[key] ?? [], ...queue] : [...queue, ...all[key] ?? []] }));
       // What was typed before this was read comes after it.
@@ -333,6 +348,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     }));
     // Nobody may be looking, and then only now it is known which replies are waited for.
     engine.reconnect();
+    for (const [key, { sending: away }] of found) if (away.length) void bringBack(key, away);
     await loaded;
     const { conversations, history } = engine.state();
     const missing = [...found.keys()].filter((key) => key !== NEW && !conversations.some(({ id }) => id === key));

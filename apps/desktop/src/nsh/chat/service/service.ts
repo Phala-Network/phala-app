@@ -189,10 +189,13 @@ const unasked = () => Promise.reject(new Unanswered());
 /** For chats that are read from the device's copy alone: nothing is asked. */
 export const copyOnly: Service = { open: unasked, send: unasked, ask: unasked, leaveDraining: unasked, verify: unasked };
 
-/** Calls `onShutOut` when the service does not take the secret any more. */
+/** Not on the guest list: never, or no longer, as after the service went back to an older state. */
+export const notInvited = (error: unknown) => error instanceof ChatError && error.kind === "notInvited";
+
+/** Calls `onShutOut` when the service does not take the secret any more, or the account. */
 export function inVault(service: Service, secret: Promise<string>, onShutOut: () => void): VaultService {
   const noticed = (error: unknown): never => {
-    if (shutOut(error)) onShutOut();
+    if (shutOut(error) || notInvited(error)) onShutOut();
     throw error;
   };
   return {

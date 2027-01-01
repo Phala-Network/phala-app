@@ -54,7 +54,7 @@ export function VaultPage(props: Pick<ChatHost, "saveFile" | "copySecret"> & { v
         <Step icon={icons.lock} title={t("error.accountUnsupported")} text={t("vault.unsupportedText")}>{retry(t("common.tryAgain"))}</Step>
       </If>
       <If when={is("uninvited")}>
-        {(state) => <Step icon={icons.lock} title={t("vault.uninvited")} text={t("vault.uninvitedText")}><InvitationForm vault={vault} refused={state().refused} /></Step>}
+        {(state) => <Step icon={icons.lock} title={t("vault.uninvited")} text={t("vault.uninvitedText")}><InvitationForm vault={vault} refused={state().refused} hasCopy={state().hasCopy} /></Step>}
       </If>
       <If when={is("failed")}>
         {(state) => (
@@ -231,13 +231,16 @@ function Locked(props: { vault: VaultStore; state: Shown<"locked">; place: Signa
   </>;
 }
 
-function InvitationForm(props: { vault: VaultStore; refused?: boolean }) {
+function InvitationForm(props: { vault: VaultStore; refused?: boolean; hasCopy?: boolean }) {
   const { vault } = props;
   const code = signal("");
   const send = () => { if (code().trim()) void vault.invite(code()); };
   return <>
     <Field label={t("vault.invitation")} value={code()} mono autoFocus error={props.refused ? t("vault.invitationRefused") : undefined} onChange={code.set} onSubmit={send} />
     <Button wide size="md" variant="primary" label={t("vault.invitationUse")} loading={vault.busy()} disabled={!code().trim()} onPress={send} />
+    <If when={props.hasCopy}>
+      <Button wide size="md" variant="outline" label={t("vault.readCopy")} disabled={vault.busy()} onPress={() => void vault.readCopy()} />
+    </If>
     <VaultError vault={vault} />
   </>;
 }

@@ -207,3 +207,56 @@ test("RedPill renews a stale first token and saves its replacement before retryi
   expect(calls).toEqual(["/key/activate", "/key/refresh", "/key/activate"]);
   expect(disk.key).toBe("fresh");
 });
+
+test("a device full after the swap goes on with live access, and asks with the stored refresh token", async () => {
+  for (const config of [cloud, redpill]) for (const swapping of [undefined, true]) for (const away of [false, true]) {
+    const api = issuer(config);
+    const disk: Secret = { ...live(30 * 60_000), key: swapping ? "legacy" : "access", swapping };
+    const sent: string[] = [];
+    globalThis.fetch = async (url, init) => {
+      const body = init?.body instanceof URLSearchParams ? init.body.get("refresh_token") : init?.body && JSON.parse(String(init.body)).refresh_token;
+      sent.push(body ?? new Headers(init?.headers).get("authorization"));
+      return away ? Response.json({}, { status: 503 }) : url === "/key/activate" ? new Response(null, { status: 204 }) : granted();
+    };
+    const save = async () => { throw new Error("full"); };
+    const proof = config === redpill && swapping;
+    for (let n = 0; n < 2; n++) expect(await access(api, disk, save)).toBe(away || proof ? "access" : "fresh");
+    expect(sent).toEqual(Array(2).fill(proof ? "Bearer access" : "refresh"));
+    // A refused token is not given again, whether or not that can be noted.
+    if (away) await expect(access(api, disk, save, "access")).rejects.toThrow("renew");
+  }
+});
+
+test("a full device shows a session that the issuer ended as ended", async () => {
+  for (const config of [cloud, redpill]) {
+    globalThis.fetch = async () => config === cloud ? Response.json({ error: "invalid_grant" }, { status: 400 })
+      : Response.json({ detail: { error: "sign_in_required" } }, { status: 401 });
+    const failure = await access(issuer(config), live(30 * 60_000), async () => { throw new Error("full"); }).catch(error => error.kind);
+    expect(failure).toBe("unauthorized");
+  }
+});
+
+test("an issuer that hangs at the exchange is asked after growing pauses of up to a minute", async () => {
+  for (const config of [cloud, redpill]) {
+    const api = issuer(config);
+    let now = clock(), calls = 0;
+    Date.now = () => now;
+    globalThis.fetch = async () => { calls++; now += 15_000; throw new DOMException("", "TimeoutError"); };
+    const ask = () => access(api, { key: "legacy" }, async () => {});
+    for (const pause of [1, 2, 4, 8, 16, 32, 60, 60]) {
+      const before = calls;
+      expect(await ask()).toBe("legacy");
+      expect(calls).toBe(before + 1);
+      now += pause * 1000 - 1;
+      expect(await ask()).toBe("legacy");
+      expect(calls).toBe(before + 1);
+      now++;
+    }
+    // A clock that was set back does not prolong it.
+    const before = calls;
+    await ask();
+    now -= 8 * 3600_000;
+    await ask();
+    expect(calls).toBe(before + 2);
+  }
+});

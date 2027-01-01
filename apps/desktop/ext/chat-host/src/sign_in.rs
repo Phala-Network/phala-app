@@ -7,7 +7,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use account_login::short::{enabled, Failure, Issuer, Pair};
+use account_login::short::{enabled, lasts, pause_after, Failure, Issuer, Pair};
 use chat_channel::Credential;
 use serde::{Deserialize, Serialize};
 
@@ -186,13 +186,21 @@ pub(crate) fn can_store() -> bool {
 }
 
 fn sign_in() -> Result<Kept, SignIn> {
-    if let Some(kept) = &*HELD.lock().unwrap_or_else(PoisonError::into_inner) {
-        return Ok(kept.clone());
-    }
-    load()
+    recall(stored)
 }
 
-fn load() -> Result<Kept, SignIn> {
+/// Holds the lock while it reads, so that what it puts in memory is never older than a change.
+fn recall(read: impl FnOnce() -> Result<Kept, SignIn>) -> Result<Kept, SignIn> {
+    let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(kept) = &*held {
+        return Ok(kept.clone());
+    }
+    let kept = read()?;
+    *held = Some(kept.clone());
+    Ok(kept)
+}
+
+fn stored() -> Result<Kept, SignIn> {
     if let Some(kept) = of_test() {
         return Ok(kept);
     }
@@ -207,11 +215,8 @@ fn load() -> Result<Kept, SignIn> {
         _ => return Err(SignIn::Locked),
     };
     let kept = items.into_iter().find(|(key, _)| key == CREDENTIAL);
-    let kept: Kept = kept
-        .and_then(|(_, kept)| serde_json::from_str(&kept).ok())
-        .ok_or(SignIn::Out)?;
-    hold(Some(kept.clone()));
-    Ok(kept)
+    kept.and_then(|(_, kept)| serde_json::from_str(&kept).ok())
+        .ok_or(SignIn::Out)
 }
 
 /// Without a key store it stays until the app ends.
@@ -222,16 +227,16 @@ fn keep(mut next: Kept) -> Result<(), String> {
         .filter(|one| !next.holds(&one.key.credential))
         .collect();
     if next.held.is_empty() && next.dropped.is_empty() {
+        clear(PLACE)?;
         hold(None);
-        return clear(PLACE);
+        return Ok(());
     }
     if next.held.iter().any(|held| held.session.is_some()) {
         if !save(&next)? {
             return Err("The device cannot store the new sign-in.".into());
         }
-        // A cached copy cannot prove that a replacement on disk can be opened.
-        hold(None);
-        let saved = load().map_err(|_| "The new sign-in cannot be read.")?;
+        // The copy in memory cannot prove that a replacement on disk can be opened.
+        let saved = stored().map_err(|_| "The new sign-in cannot be read.")?;
         if serde_json::to_vec(&saved).map_err(|_| "Invalid sign-in.")?
             != serde_json::to_vec(&next).map_err(|_| "Invalid sign-in.")?
         {
@@ -239,8 +244,8 @@ fn keep(mut next: Kept) -> Result<(), String> {
         }
     } else {
         save(&next)?;
-        hold(Some(next));
     }
+    hold(Some(next));
     Ok(())
 }
 
@@ -439,12 +444,10 @@ pub fn forget_sign_in() -> Result<Vec<GivenUp>, String> {
     }
     let left = next.dropped.iter().map(|one| one.key.clone()).collect();
     let noted = !next.dropped.is_empty() && save(&next) == Ok(true);
+    // The sign-in from before must not stay on the disk, as when the key store is locked.
+    let cleared = if noted { Ok(()) } else { clear(PLACE) };
     hold((!next.dropped.is_empty()).then_some(next));
-    if !noted {
-        // The sign-in from before must not stay on the disk, as when the key store is locked.
-        clear(PLACE)?;
-    }
-    Ok(left)
+    cleared.map(|()| left)
 }
 
 /// Forgets given-up keys, whether their providers have deleted them or not.
@@ -551,10 +554,14 @@ pub(crate) async fn access(
     }
 }
 
-async fn store(one: &Held) -> Result<(), SignIn> {
+/// Whether it is stored now. Without that, live access goes on: the issuer takes the stored
+/// refresh token until a newer one is used, and only a stored one is ever used.
+/// It fails if the payer was removed meanwhile.
+async fn store(one: &Held) -> Result<bool, SignIn> {
     let next = one.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        change(|kept| {
+    tokio::task::spawn_blocking(move || {
+        let mut found = false;
+        let changed = change(|kept| {
             let before = kept
                 .of(&next.payer)
                 .ok_or("The payer was removed.")?
@@ -568,15 +575,13 @@ async fn store(one: &Held) -> Result<(), SignIn> {
                 held.credential = next.credential.clone();
                 held.session = next.session.clone();
             }
+            found = true;
             Ok(())
-        })
+        });
+        found.then_some(changed.is_ok()).ok_or(SignIn::Later)
     })
-    .await;
-    if matches!(result, Ok(Ok(()))) {
-        Ok(())
-    } else {
-        Err(SignIn::Later)
-    }
+    .await
+    .unwrap_or(Err(SignIn::Later))
 }
 
 fn during_pause(one: &Held, session: &Session, disabled: bool) -> Result<Credential, SignIn> {
@@ -612,15 +617,14 @@ async fn rotate(mut one: Held, api: &Issuer<'_>, force: bool) -> Result<Credenti
             network: false,
             rejected: false,
         });
-        if store(&one).await.is_err() {
+        if !store(&one).await? {
             // No proof was sent, so the original key still works.
             return Ok(original);
         }
     }
     let mut session = one.session.clone().ok_or(SignIn::Later)?;
     if let Some((until, delay, disabled)) = session.retry {
-        let remaining = until.saturating_sub(now());
-        if remaining > 0 && remaining <= delay {
+        if lasts((until, delay)) {
             if force && !session.rejected {
                 session.rejected = true;
                 one.session = Some(session.clone());
@@ -648,7 +652,9 @@ async fn rotate(mut one: Held, api: &Issuer<'_>, force: bool) -> Result<Credenti
                 session.pair = pair;
                 session.rejected = false;
                 one.session = Some(session.clone());
-                store(&one).await?;
+                if !store(&one).await? {
+                    return Ok(one.credential);
+                }
                 api.prove(&session.pair).await
             }
             Err(error) => Err(error),
@@ -662,13 +668,12 @@ async fn rotate(mut one: Held, api: &Issuer<'_>, force: bool) -> Result<Credenti
             session.retry = None;
             session.network = false;
             session.rejected = false;
-            if swapping {
-                one.session = Some(session.clone());
-                store(&one).await?;
+            one.session = Some(session.clone());
+            if store(&one).await? && swapping {
                 session.old = None;
+                one.session = Some(session);
+                store(&one).await?;
             }
-            one.session = Some(session);
-            store(&one).await?;
             if !ready {
                 return Err(SignIn::Later);
             }
@@ -689,16 +694,9 @@ async fn rotate(mut one: Held, api: &Issuer<'_>, force: bool) -> Result<Credenti
         Err(error) => {
             let disabled = error == Failure::Disabled;
             session.rejected |= disabled;
-            let requested = if let Failure::Later(seconds) = error {
-                seconds
-            } else {
-                0
-            };
-            let delay = session
-                .retry
-                .map_or(1, |(_, delay, _)| delay.saturating_mul(2).min(60))
-                .max(requested);
-            session.retry = Some((now().saturating_add(delay), delay, disabled));
+            let before = session.retry.map(|(until, delay, _)| (until, delay));
+            let (until, delay) = pause_after(&error, before);
+            session.retry = Some((until, delay, disabled));
             session.network = error == Failure::Network;
             let fallback = during_pause(&one, &session, disabled);
             one.session = Some(session);
@@ -850,6 +848,25 @@ mod tests {
         assert!(keys_to_end().iter().all(|one| one.name.is_some()));
         forget_keys(&left).unwrap();
         assert!(keys_to_end().is_empty());
+
+        // A reader that began before a sign-out and is slow brings nobody back.
+        add("one", "plan", "first");
+        let before = sign_in().ok().unwrap();
+        hold(None);
+        let (began, reading) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            recall(|| {
+                began.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(200));
+                Ok(before)
+            })
+            .is_ok()
+        });
+        reading.recv().unwrap();
+        let left = forget_sign_in().unwrap();
+        assert!(reader.join().unwrap());
+        assert!(payers().unwrap().is_empty());
+        forget_keys(&left).unwrap();
 
         // What could not be saved is not in use.
         add("one", "plan", "first");

@@ -1,5 +1,6 @@
 //! Chat's two token issuers. Credentials stay opaque, and errors carry no response text.
 use super::*;
+use std::sync::{Mutex, PoisonError};
 
 pub const APP: &str = "private-ai-proxy";
 
@@ -77,6 +78,32 @@ pub enum Failure {
     Later(u64),
 }
 
+/// Until when to ask nothing, and for how long that is, in milliseconds.
+pub type Pause = (u64, u64);
+
+fn millis() -> u64 {
+    let now = SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.unwrap_or_default().as_millis() as u64
+}
+
+/// Grows with each failure, up to a minute. The issuer can ask for a longer one.
+pub fn pause_after(error: &Failure, before: Option<Pause>) -> Pause {
+    let asked = if let Failure::Later(seconds) = error {
+        seconds.saturating_mul(1000)
+    } else {
+        0
+    };
+    let delay = before
+        .map_or(1000, |(_, delay)| delay.saturating_mul(2).min(60_000))
+        .max(asked);
+    (millis().saturating_add(delay), delay)
+}
+
+/// What is left is longer than the pause itself only if the clock was set back.
+pub fn lasts((until, delay): Pause) -> bool {
+    (1..=delay).contains(&until.saturating_sub(millis()))
+}
+
 pub enum Issuer<'a> {
     Phala(&'a str),
     RedPill(&'a str),
@@ -129,23 +156,17 @@ impl Issuer<'_> {
     }
 
     pub async fn exchange(&self, key: &str) -> Result<Pair, Failure> {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        // Skip a failed exchange briefly. Cloud asks us to wait until the next
-        // launch if the grant itself is disabled.
-        static PHALA: AtomicU64 = AtomicU64::new(0);
-        static REDPILL: AtomicU64 = AtomicU64::new(0);
-        let pause = match self {
-            Self::Phala(_) => &PHALA,
-            Self::RedPill(_) => &REDPILL,
+        static PHALA: Mutex<Option<Pause>> = Mutex::new(None);
+        static REDPILL: Mutex<Option<Pause>> = Mutex::new(None);
+        let pause = || {
+            let pause = match self {
+                Self::Phala(_) => &PHALA,
+                Self::RedPill(_) => &REDPILL,
+            };
+            pause.lock().unwrap_or_else(PoisonError::into_inner)
         };
-        let millis = || {
-            SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64
-        };
-        let until = pause.load(Ordering::Relaxed);
-        if until == u64::MAX || (1..=1000).contains(&until.saturating_sub(millis())) {
+        let before = *pause();
+        if before.is_some_and(lasts) {
             return Err(Failure::Legacy);
         }
         let http = client().map_err(|_| Failure::Later(0))?;
@@ -165,17 +186,17 @@ impl Issuer<'_> {
             Self::RedPill(key_url) => http.post(format!("{key_url}/exchange")).bearer_auth(key),
         };
         let start = SystemTime::now();
-        self.request(request, 200)
+        let result = self
+            .request(request, 200)
             .await
-            .and_then(|data| Pair::read(&data, start).map_err(|_| Failure::Later(0)))
-            .inspect_err(|error| {
-                let until = if matches!(self, Self::Phala(_)) && *error == Failure::Legacy {
-                    u64::MAX
-                } else {
-                    millis() + 1000
-                };
-                pause.store(until, Ordering::Relaxed);
-            })
+            .and_then(|data| Pair::read(&data, start).map_err(|_| Failure::Later(0)));
+        *pause() = match (self, &result) {
+            (_, Ok(_)) => None,
+            // Cloud asks us to wait until the next launch if the grant itself is disabled.
+            (Self::Phala(_), Err(Failure::Legacy)) => Some((u64::MAX, u64::MAX)),
+            (_, Err(error)) => Some(pause_after(error, before)),
+        };
+        result
     }
 
     pub async fn renew(&self, refresh: &str) -> Result<Pair, Failure> {

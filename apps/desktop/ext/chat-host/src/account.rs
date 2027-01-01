@@ -177,7 +177,6 @@ pub async fn use_payer(payer: String) -> Result<(), String> {
 }
 
 pub async fn remove_payer(payer: String) -> Result<(), String> {
-    let _owner = KEYS.write().await;
     blocking(move || sign_in::remove_payer(&payer)).await
 }
 

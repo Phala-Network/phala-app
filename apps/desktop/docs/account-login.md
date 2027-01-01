@@ -18,7 +18,9 @@ receives presentation and non-secret account metadata.
 
 Web and desktop builds opt in independently for each issuer. Set
 `CHAT_PHALA_SHORT_TOKENS=1` or `CHAT_REDPILL_SHORT_TOKENS=1` when staging the web
-app or compiling the desktop app. Both default to off. These settings leave
+app or compiling the desktop app. Both default to off. The web settings for
+RedPill need the scopes `openid profile user:org:read`. RedPill refuses a
+sign-in without `user:org:read` (HTTP 401). These settings leave
 manual keys, proxy profiles and phone sign-in alone. Allow the app's origin
 first. List the client as a browser client only when you enable the
 corresponding switch in the app. For a listed client, RedPill refuses to
@@ -31,9 +33,12 @@ expire after 90 idle days or 365 days total.
 Phala Chat adds `offline_access` to its PKCE or device request. RedPill Chat
 continues to obtain a managed key through Clerk. When a new or existing sign-in
 has only a key, Chat tries the issuer's exchange under the device lock. An
-exchange failure leaves that key usable during a short pause. A desktop
-without a key store skips exchange and requests Phala sign-in without
+exchange failure leaves that key usable. Chat tries again after a pause, as for
+renewals: it doubles from one second up to a minute, or lasts as long as the
+issuer asks. A desktop without a key store skips exchange and requests Phala sign-in without
 `offline_access`. If the first save fails, Chat keeps using the original key.
+If a later save fails, Chat uses the access token while it is valid and keeps
+asking with the stored refresh token.
 
 Chat stores the pair alongside the key and opens the sealed record again
 before proving possession. Phala takes the first renewal as proof, even if

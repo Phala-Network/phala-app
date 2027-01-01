@@ -23,7 +23,7 @@ async function run(browser, provider) {
   const origin = "https://chat.example";
   const client = cloud ? origin + "/client.json" : "chat";
   const resource = origin + "/api/v1/private_ai";
-  let challenge;
+  let challenge, scopes;
   const context = await browser.newContext();
   let swaps = 0, renewals = 0, activated = false, revoked = false, offline = false, lose = false, refusal;
   let dead = true, messages = 0, life = 3600, off = false;
@@ -62,6 +62,7 @@ async function run(browser, provider) {
       return json(cloud ? pair() : { access_token: "clerk" });
     }
     if (!cloud && bearer === "Bearer clerk") {
+      if (!scopes.includes("user:org:read")) return json({}, 401);
       if (path === "/self") return json({ user_id: "user", user_name: "Alex", workspaces: [{ id: 1, name: "Team", is_default: true }] });
       if (path === "/balance") return json({ used_percent: null });
       if (path === "/key" && request.method() === "POST") {
@@ -114,7 +115,7 @@ async function run(browser, provider) {
       const id = provider + "-user";
       const person = { id, provider, name: "Alex" };
       if (seed) await store.writeBlob("sign-in", "accounts", JSON.stringify({ kept: { person, held: [{ id: "a", key: "legacy", workspace: "Team" }], paying: "a" }, dropped: [] }));
-      const config = { client, shortTokens: true, authorize: location.origin + "/authorize", scope: provider === "phala" ? "private-ai:api-key" : "openid profile", token: "/oauth/token", account: "/self",
+      const config = { client, shortTokens: true, authorize: location.origin + "/authorize", scope: provider === "phala" ? "private-ai:api-key" : "openid profile user:org:read", token: "/oauth/token", account: "/self",
         ...provider === "phala" ? { revoke: "/oauth/revoke", resource } : { key: "/key", balance: "/balance" } };
       window.service = webSignIn({ [provider]: config }, new URL(location.href), Promise.resolve(store));
       await service.restore();
@@ -180,12 +181,16 @@ async function run(browser, provider) {
   await open(b);
   await b.evaluate(() => service.payers.end(() => {}));
   assert.ok(revoked);
-  const leave = async () => new URL(await b.evaluate(async provider => {
-    const abort = new AbortController();
-    try { await service.signIn(provider, abort.signal); }
-    catch (error) { if (error.message !== "navigated") throw error; }
-    return window.leaving;
-  }, provider));
+  const leave = async () => {
+    const link = new URL(await b.evaluate(async provider => {
+      const abort = new AbortController();
+      try { await service.signIn(provider, abort.signal); }
+      catch (error) { if (error.message !== "navigated") throw error; }
+      return window.leaving;
+    }, provider));
+    scopes = link.searchParams.get("scope").split(" ");
+    return link;
+  };
   if (!cloud) {
     off = true;
     const first = await leave();
@@ -196,7 +201,7 @@ async function run(browser, provider) {
     off = false;
   }
   const link = await leave();
-  assert.equal(link.searchParams.get("scope"), cloud ? "private-ai:api-key offline_access" : "openid profile");
+  assert.equal(link.searchParams.get("scope"), cloud ? "private-ai:api-key offline_access" : "openid profile user:org:read");
   assert.equal(link.searchParams.get("code_challenge_method"), "S256");
   challenge = link.searchParams.get("code_challenge");
   assert.equal(link.searchParams.get("client_id"), client);

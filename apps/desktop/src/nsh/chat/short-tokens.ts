@@ -9,12 +9,17 @@ interface Pair {
   expires: number;
 }
 
+interface Pause {
+  at: number;
+  delay: number;
+}
+
 export interface Secret {
   key: string;
   pair?: Pair;
   swapping?: boolean;
   ended?: boolean;
-  retry?: { at: number; delay: number; disabled: boolean; network?: boolean; rejected?: boolean };
+  retry?: Pause & { disabled: boolean; network?: boolean; rejected?: boolean };
 }
 
 const live = (pair: Pair, now: number) => pair.received <= now && now < pair.expires;
@@ -52,6 +57,14 @@ class Refusal {
   }
 }
 
+/** Grows with each failure, up to a minute. The issuer can ask for a longer one. */
+function pauseAfter(error: unknown, before?: Pause): Pause {
+  const delay = Math.max(Math.min((before?.delay ?? 500) * 2, 60_000), error instanceof Refusal ? error.wait : 0);
+  return { at: Date.now() + delay, delay };
+}
+/** What is left is longer than the pause itself only if the clock was set back. */
+const lasts = ({ at, delay }: Pause) => at > Date.now() && at - Date.now() <= delay;
+
 async function post(url: string, init: RequestInit, cloud: boolean, activate = false) {
   const started = Date.now();
   const reply = await fetch(url, {
@@ -69,13 +82,15 @@ async function post(url: string, init: RequestInit, cloud: boolean, activate = f
 }
 
 export function issuer(config: SignInConfig[keyof SignInConfig]) {
-  let legacy = false, failedAt: number | undefined;
+  let pause: Pause | undefined;
   const exchange = (swap: (key: string) => Promise<Pair | undefined>) => async (key: string) => {
-    const now = Date.now();
-    if (legacy || failedAt !== undefined && now >= failedAt && now - failedAt < 1000) return;
-    try { return await swap(key); } catch (error) {
-      if (error instanceof Legacy) legacy = true;
-      else failedAt = Date.now();
+    if (pause && lasts(pause)) return;
+    try {
+      const pair = await swap(key);
+      pause = undefined;
+      return pair;
+    } catch (error) {
+      pause = error instanceof Legacy ? { at: Infinity, delay: Infinity } : pauseAfter(error, pause);
       // A failed exchange leaves the key in use.
       return;
     }
@@ -97,12 +112,15 @@ export function issuer(config: SignInConfig[keyof SignInConfig]) {
 }
 
 /** Caller holds the device lock. Every save commits one sealed blob and reads it back.
- * During a swap key is the old secret. From the first Cloud renewal attempt only pair can be used. */
-export async function access(api: ReturnType<typeof issuer>, stored: Secret, save: (next: Secret) => Promise<void>, rejected?: string): Promise<string> {
+ * During a swap key is the old secret. From the first Cloud renewal attempt only pair can be used.
+ * If a later save fails, live access goes on: the issuer takes the stored refresh token until a newer
+ * one is used, and only a stored one is ever used. */
+export async function access(api: ReturnType<typeof issuer>, stored: Secret, write: (next: Secret) => Promise<void>, rejected?: string): Promise<string> {
+  const save = (next: Secret) => write(next).then(() => true, () => false);
   let { key, pair, swapping, retry } = stored;
   if (stored.ended) throw expired();
   const now = Date.now();
-  if (pair && retry && retry.at > now && retry.at - now <= retry.delay) {
+  if (pair && retry && lasts(retry)) {
     if (!retry.rejected && rejected === pair.access) {
       retry = { ...retry, rejected: true };
       await save({ key, pair, swapping, retry });
@@ -114,7 +132,7 @@ export async function access(api: ReturnType<typeof issuer>, stored: Secret, sav
     if (!pair) return key;
     swapping = true;
     // No proof has been sent. A full device can still use the original key.
-    try { await save({ key, pair, swapping }); } catch { return key; }
+    if (!await save({ key, pair, swapping })) return key;
   }
   if (!swapping && !retry && enough(pair, now) && rejected !== pair.access) return pair.access;
   try {
@@ -128,7 +146,7 @@ export async function access(api: ReturnType<typeof issuer>, stored: Secret, sav
         const renewed = await api.renew(pair.refresh);
         if (!renewed) throw unavailable();
         pair = renewed;
-        await save({ key, pair, swapping });
+        if (!await save({ key, pair, swapping })) return pair.access;
         await api.activate(pair.access);
       }
     } else {
@@ -147,15 +165,13 @@ export async function access(api: ReturnType<typeof issuer>, stored: Secret, sav
       await save({ key: "", ended: true });
       throw expired();
     }
-    const delay = Math.max(Math.min((retry?.delay ?? 500) * 2, 60_000), refusal?.wait ?? 0);
-    retry = { at: Date.now() + delay, delay, disabled: Boolean(refusal?.disabled),
+    retry = { ...pauseAfter(error, retry), disabled: Boolean(refusal?.disabled),
       network: error instanceof ChatError && error.kind === "network", rejected: retry?.rejected || refusal?.disabled || rejected === pair.access };
     await save({ key, pair, swapping, retry });
     return duringPause(pair, retry);
   }
   // Keep the old key until the proof and the new pair have both survived a read.
-  if (swapping) await save({ key, pair, swapping });
-  await save({ key: pair.access, pair });
+  if (!swapping || await save({ key, pair, swapping })) await save({ key: pair.access, pair });
   if (!live(pair, Date.now())) throw unavailable();
   return pair.access;
 }

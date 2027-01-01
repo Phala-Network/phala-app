@@ -5,7 +5,7 @@ use chat_host::{
 use std::sync::Mutex;
 
 #[tokio::test]
-async fn legacy_access_does_not_wait_for_another_key_to_end() {
+async fn without_short_tokens_nothing_waits_for_another_key_to_end() {
     use tokio::sync::oneshot;
     use tokio::time::{timeout, Duration};
     assert!(!account_login::short::enabled("phala") && !account_login::short::enabled("redpill"));
@@ -13,7 +13,9 @@ async fn legacy_access_does_not_wait_for_another_key_to_end() {
         issuer: "phala".into(),
         token: name.to_owned().into(),
     };
-    chat_host::keep_sign_in("phala-u".into(), None, "plan".into(), key("current")).unwrap();
+    for (payer, token) in [("balance", "other"), ("plan", "current")] {
+        chat_host::keep_sign_in("phala-u".into(), None, payer.into(), key(token)).unwrap();
+    }
     let login = account::Login {
         id: "x".into(),
         account: "phala-u".into(),
@@ -51,7 +53,14 @@ async fn legacy_access_does_not_wait_for_another_key_to_end() {
         chat_host::account::payer_access("plan".into()),
     )
     .await;
+    let removed = timeout(
+        Duration::from_secs(1),
+        account::remove_payer("balance".into()),
+    )
+    .await;
     release.send(()).unwrap();
     ending.await.unwrap().unwrap();
     assert_eq!(read.unwrap().unwrap().unwrap().0.token.as_str(), "current");
+    removed.unwrap().unwrap();
+    assert_eq!(account::payers().await.unwrap(), ["plan"]);
 }

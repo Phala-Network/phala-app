@@ -419,9 +419,11 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
     for (const { id, title } of shown) {
       if (chats.some((chat) => chat.id === id) || !listed(on).some((chat) => chat.id === id)) continue;
       // Without the file that has its key nothing of it opens.
+      const pictures = new Set((await on.values.keysOf(`blob/${id}/`)).map((key) => key.split("/")[2]!));
       const has = await on.values.getItem(`chat/${id}`) !== null && (await on.values.entriesOf(`record/${id}/`)).some(([key, value]) => {
         try {
-          return !key.endsWith(`/${id}`) && Boolean(decodeMessage(contentOf({ ciphertext: value.split(" ")[1] } as Stored)));
+          // A message whose picture is only at the service does not open without it. Then the chat is named.
+          return !key.endsWith(`/${id}`) && decodeMessage(contentOf({ ciphertext: value.split(" ")[1] } as Stored)).parts.every((part) => part.type !== "image" || pictures.has(part.id));
         } catch {
           return false;
         }

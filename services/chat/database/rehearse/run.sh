@@ -5,11 +5,11 @@
 #
 #   run.sh [scenario…]     KEEP=yes leaves the stage standing, CONTINUE=yes goes on with it
 #
-# IMAGE is that of the database. SERVICE_TESTS is the directory with the built tests of the chat
+# IMAGE is that of the database, POOL_IMAGE that of services/computer-pool. SERVICE_TESTS is the directory with the built tests of the chat
 # service: cargo test --no-run --test service.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-export IMAGE=${IMAGE:-phala-chat-database:test} NETWORK=stage-wan REPLICATION_PASSWORD=replication-test OPERATOR_PASSWORD=operator-test
+export IMAGE=${IMAGE:-phala-chat-database:test} NETWORK=stage-wan CHAT_PASSWORD=chat-test REPLICATION_PASSWORD=replication-test OPERATOR_PASSWORD=operator-test
 work=${WORK:-$(mktemp -d)}
 store=s3://archive/db
 
@@ -116,7 +116,7 @@ machine() {
         # shellcheck disable=SC2046
         run -d --name "stage-$m-$part" --network "container:stage-$m" --stop-signal "$([ $part = on ] && echo SIGINT || echo SIGTERM)" --stop-timeout 80 --shm-size 256m -v "stage-disk-$m:/data" -v "stage-socket-$m:/run/postgresql" \
             $(secrets) -e MACHINE="$m" -e CA="$(base64 -w0 <"$work/keys/ca.crt")" -e CERTIFICATE="$(base64 -w0 <"$work/keys/$m.crt")" -e KEY="$(base64 -w0 <"$work/keys/$m.key")" \
-            -e CHAT_PASSWORD=chat-test -e OPERATOR_PASSWORD -e REPLICATION_PASSWORD -e SHARED_BUFFERS=128MB -e WATCH_EVERY=4 -e ARCHIVE_LATE=45 -e HEARTBEAT_URL=http://alarms.test:8000/$m "$@" "$IMAGE" "${command[@]}"
+            -e CHAT_PASSWORD -e POOL_PASSWORD=computer_pool-test -e OPERATOR_PASSWORD -e REPLICATION_PASSWORD -e SHARED_BUFFERS=128MB -e WATCH_EVERY=4 -e ARCHIVE_LATE=45 -e HEARTBEAT_URL=http://alarms.test:8000/$m "$@" "$IMAGE" "${command[@]}"
     done
 }
 said() { grep -q "$2" < <(docker logs "stage-$1-on" 2>&1); }
@@ -165,9 +165,9 @@ more_saved() { [ "$(saved)" -gt "$1" ]; }
 saves_again() { local now; now=$(saved); until_ok "$1" "saves" more_saved $((now + 20)); }
 # saves_nothing <seconds> <why> [since]: from now on, or since so many were saved.
 saves_nothing() { [ $# -gt 2 ] || sleep 3; local now=${3:-$(saved)}; sleep "$1"; [ "$(saved)" = "$now" ] || fail "$(($(saved) - now)) saves were answered: $2"; }
-# as <role> <database> <query>: over the network, as the service, a standby and the operator come.
+# as <role> <database> <query>: over the network, as the service, the pool, a standby and the operator come.
 as() {
-    local key=''; [ "$1" = chat ] || key="sslcert=/k/operator.crt sslkey=/k/operator.key"
+    local key=''; [[ $1 =~ ^(chat|computer_pool)$ ]] || key="sslcert=/k/operator.crt sslkey=/k/operator.key"
     docker run --rm --network stage-wan -v "$work/keys:/k:ro" --user "$(id -u):$(id -g)" "$IMAGE" psql "host=$(address "$(main)" | sed 's/[.]/-5432s./') port=443 user=$1 dbname=$2 password=$1-test sslmode=verify-full sslnegotiation=direct sslrootcert=/k/ca.crt $key" -Atc "$3" 2>&1
 }
 all_well() { until_ok 60 "\`operate.sh status\` says that all is well" operate status; }
@@ -194,13 +194,20 @@ begin() {
     refused_x() { docker run --rm --network stage-b --tmpfs /data:uid=999 $(secrets) -e DO=first -e MACHINE=c -e CA=eA== -e CERTIFICATE=eA== -e KEY=eA== -e REPLICATION_PASSWORD=x "$@" 2>&1; }
     [[ $(refused_x "$IMAGE" node.sh first || true) == *"there is something in $store"* ]] || fail "a second first database"; ok "where there is any archive, no second first one"
     machine c run -e SYSTEM=7; until_ok 60 "the end" ended c; said c "not 7" || fail "another database is started"; machine c run; settled; ok "a disk with another database is not started"
-    [[ $(check || true) == *"of 13 tables"* ]] || fail "a database without tables is a good copy"; ok "a database that the service has never used is no copy"
+    [[ $(check || true) == *"never made its tables"* ]] || fail "a database without tables is a good copy"; ok "a database that the service has never used is no copy"
     unused() { docker run --rm --network stage-b --shm-size 256m --tmpfs /data:uid=999,size=3g --tmpfs /run/postgresql:uid=999 $(secrets) -e MACHINE=c -e CA=eA== -e CERTIFICATE=eA== -e KEY=eA== -e ARCHIVE=$store/unused -e FROM=$store/one -e TARGET="$(docker exec stage-store ls /store/archive/db/one/progress | grep -oE 'minute-[0-9]+' | sort -V | tail -1)" \
-        -e CHAT_PASSWORD=x -e OPERATOR_PASSWORD=x -e REPLICATION_PASSWORD=x "$IMAGE" timeout -s INT 60 node.sh restore 2>&1; }
-    said=$(unused || true); [[ $said == *"of 13 tables"* && $said != *"done: "* ]] || fail "it is restored without the repairs: $said"; ok "nor is it restored as if it had been repaired"
+        -e CHAT_PASSWORD=x -e POOL_PASSWORD=x -e OPERATOR_PASSWORD=x -e REPLICATION_PASSWORD=x "$IMAGE" timeout -s INT 60 node.sh restore 2>&1; }
+    said=$(unused || true); [[ $said == *"never made its tables"* && $said != *"done: "* ]] || fail "it is restored without the repairs: $said"; ok "nor is it restored as if it had been repaired"
     operate settings a >"$work/database.json"; point_service "$work/database.json"; service; saves_again 30; count
     as chat chat "$(cat "$here/fill.sql")" >"$work/why" || fail "$(cat "$work/why")"
     ok "the service has made the tables, and they are filled: $(sql a -d chat -c "select pg_size_pretty(pg_database_size('chat'))" </dev/null)"
+    # What a restored copy is asked, here of the database itself.
+    complete() { docker exec stage-a-on bash -c '. lib.sh; of_the_service' 2>&1; }
+    said=$(complete) || fail "the tables are not taken for those of the service: $said"
+    sql a -d chat -c 'drop index run_files_created'; [[ $(complete || true) == *"this is missing: "*run_files_created* ]] || fail "nobody misses an index"; sql a -d chat -c 'create index run_files_created on run_files (created_at)'
+    sql a -d chat -c 'alter table guests rename to others'; [[ $(complete || true) == *"this is missing: "*guests* ]] || fail "nobody misses a table"; sql a -d chat -c 'alter table others rename to guests'
+    sql a -d chat -c "insert into _sqlx_migrations (version, description, success, checksum, execution_time) values (9999, 'later', true, '', 0)"; [[ $(complete || true) == *"does not know migration 9999"* ]] || fail "a later release is taken for this one"; sql a -d chat -c 'delete from _sqlx_migrations where version = 9999'
+    said=$(complete) || fail "$said"; ok "a table or an index that is missing is noticed by itself, and so is a release that the image does not know"
 }
 # A machine that is gone is replaced by a new one, with a new address and an empty disk.
 replace() {
@@ -355,11 +362,37 @@ restore() {
     local began=$SECONDS; echo a >"$work/main"; made a restore -e FROM="$old" -e TARGET="$point"; until_ok 60 "Postgres" sql a -c 'select 1'; ok "the database is back after $((SECONDS - began)) s"
     for m in b c; do made $m copy -e PRIMARY="$(address a)" & done; wait; settled; ok "and has two standbys after $((SECONDS - began)) s"
     sql a -d chat -f - <"$here/fingerprint.sql" >"$work/after"
-    for t in people key_wraps records blobs runs; do diff <(grep "^$t|" "$work/before") <(grep "^$t|" "$work/after") >/dev/null || fail "$t is not as it was"; done
-    ok "every message, file and key is as it was ($(grep -cE '^(people|key_wraps|records|blobs|runs)\|' "$work/after") rows)"
+    local kept; kept="$(sed -n 's/^-- As they were: \(.*\)[.]$/\1/p' "$here/../../deploy/after-restore.sql" | tr -d ,) blobs"
+    for t in $kept; do [ "$t" = run_files ] || grep -q "^$t|" "$work/before" || fail "there was nothing in $t"; diff <(grep "^$t|" "$work/before") <(grep "^$t|" "$work/after") >/dev/null || fail "$t is not as it was"; done
+    ok "every message, file and key is as it was ($(grep -cE "^(${kept// /|})[|]" "$work/after") rows of $(wc -w <<<"$kept") tables)"
     [ "$(sql a -d chat -c 'select (select count(*) from vaults where purged_seq <> seq or seq < 1e12) + (select count(*) from shares where ended_at is null) + (select count(*) from draining)')" = 0 ] || fail "the repairs were not made"
     start_service; until_ok 60 "the service tries" eval 'docker logs stage-service 2>&1 | grep "the service does not start"'; saves_nothing 5 "the settings are of the database before"; operate settings a >"$work/database.json"; point_service "$work/database.json"; saves_again 60; count; ok "the service takes it with its new settings, and only then"
     check | sed 's/^/     /'
+}
+# start_pool [timeline]
+start_pool() {
+    docker rm -f stage-pool >/dev/null 2>&1 || true
+    jq --argjson timeline "${1:-null}" '{database: (. + if $timeline then {timeline: $timeline} else {} end), pool: {app: ("0" * 40), template: "00000000-0000-4000-8000-000000000000", release: ("0" * 64), name: "computer", ready: 1, max: 2, dollars_per_day: 1, dollars_per_hour: 0.1}}' "$work/settings.json" >"$work/pool.json"; chmod 644 "$work/pool.json"
+    run -d --name stage-pool --network stage-wan -v "$work/pool.json:/settings.json:ro" -e DATABASE_PASSWORD=computer_pool-test -e PHALA_CLOUD_API_KEY=platform-key-test "$POOL_IMAGE" /settings.json
+}
+pool_says() { grep -q "$1" < <(docker logs stage-pool 2>&1); }
+computers() {
+    step "The program that makes the computers for agents"
+    point_service "$work/database.json"; [[ $(as computer_pool chat 'select from pool_machines' || true) == *"permission denied"* ]] || fail "it may read before anybody allows it"
+    ok "without \`operate.sh pool\` it may do nothing"
+    operate pool "$(main)" | sed 's/^/     /'
+    start_pool; until_ok 30 "it works" pool_says " works"; pool_says "the round broke off" || until_ok 60 "a round" pool_says "the round broke off"; ok "it reaches the database as the service does, and works as far as it can without the platform"
+    local said; said=$(sql "$(main)" -d chat -c "select string_agg(relname, ' ' order by relname) from pg_class where relnamespace = 'public'::regnamespace and case relkind when 'S' then has_sequence_privilege('computer_pool', oid, 'usage, select, update') else has_any_column_privilege('computer_pool', oid, 'select, insert, update, references') or has_table_privilege('computer_pool', oid, 'delete, truncate, trigger') end")
+    [ "$said" = "pool_computers pool_days pool_machines pool_numbers" ] || fail "it has rights on $said"
+    for said in "select from vaults" "select from computers" "update pool_computers set address = address" "create table mine ()" "create temporary table mine ()" "select pg_terminate_backend(1)"; do [[ $(as computer_pool chat "$said" || true) == *"permission denied"* ]] || fail "it may $said"; done
+    [[ $(as computer_pool postgres 'select 1' || true) == *"no pg_hba.conf entry"* ]] || fail "it gets into another database"; ok "it sees its own notes and which computers are taken, and nothing else"
+    start_pool 99; until_ok 30 "a refusal" pool_says "this is another database than the settings name"; if pool_says " works"; then fail "it works with another database"; fi; ok "with the settings from before a switch it does nothing"
+    keep_logs stage-pool; docker rm -f stage-pool >/dev/null
+    # What the main machine makes of its notes.
+    : >"$work/alarms/$(main)"; sql "$(main)" -d chat -c "create table aside as select * from computers where vault_id is null; delete from computers where vault_id is null; update pool_days set counted_at = now() - interval '1 day' where day >= current_date;
+        insert into pool_machines (name, app, state, machine, asked_at, retired_at, failed_at) select 'computer-' || i, 'app', 'retiring', i, now() - interval '1 hour', now() - interval '40 minutes', now() - interval '40 minutes' from generate_series(1, 5) i"
+    for said in "has done nothing for 20 minutes" "no computer is free" "one computer after the other fails" "is still there"; do until_ok 60 "the alarm: $said" alarm "$(main)" "$said"; done
+    sql "$(main)" -d chat -c "delete from pool_machines where app = 'app'; insert into computers select * from aside; drop table aside"; settled; ok "the alarm rings if it is silent, if none is free, if they fail, and if they do not go"
 }
 archive_is_checked() {
     step "The machine that checks the archive"
@@ -374,14 +407,14 @@ no_secrets() {
     # shellcheck disable=SC2046
     keep_logs $(docker ps -a --filter label=stage --format '{{.Names}}')
     # Of a key its first two lines. In the third there is only its public half, which certificates have too.
-    { printf '%s\n' chat-test operator-test replication-test another-one short-1 store-secret-test; cat "$work/archive_key"; echo; for key in "$work"/keys/*.key; do base64 -w0 <"$key"; echo; grep -v -- ----- "$key" | head -2; done; } | grep . | sort -u >"$work/secrets"
+    { printf '%s\n' chat-test computer_pool-test platform-key-test operator-test replication-test another-one short-1 store-secret-test; cat "$work/archive_key"; echo; for key in "$work"/keys/*.key; do base64 -w0 <"$key"; echo; grep -v -- ----- "$key" | head -2; done; } | grep . | sort -u >"$work/secrets"
     [ "$(wc -l <"$work/secrets")" -gt 12 ] && grep -qs 'started streaming WAL' "$work"/logs/* || fail "there is nothing to search"
     if grep -lFf "$work/secrets" "$work"/logs/*; then fail "a secret is in these logs"; fi
     ok "no password or key is in $(cat "$work"/logs/* | wc -l) lines of $(find "$work/logs" -type f | wc -l) logs"
 }
 
 [ "${CONTINUE:-}" = yes ] || begin
-[ $# -gt 0 ] || set -- main_dies standbys_die network_is_cut two_are_lost archive_is_slow archive_hangs disk_is_full archive_is_away update archive_is_checked restore
+[ $# -gt 0 ] || set -- main_dies standbys_die network_is_cut two_are_lost computers archive_is_slow archive_hangs disk_is_full archive_is_away update archive_is_checked restore
 for one in "$@"; do "$one"; done
 no_secrets
 step "Done"

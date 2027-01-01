@@ -46,10 +46,42 @@ export function applyEvent(reply: AssistantMessage, { cursor, at, event }: RunEv
     case "sources": {
       const last = reply.parts.at(-1);
       return {
-        ...next, parts: last?.type === "search" ? replaceLast(reply.parts, { ...last, sources: event.sources, error: event.error }) : reply.parts,
+        ...next, parts: last?.type === "search" ? replaceLast(reply.parts, { ...last, sources: event.sources, error: event.error, ...(event.results && { results: event.results }) }) : reply.parts,
         // The model is called again.
         responses: [...reply.responses, { runId: run.id, model: reply.model }],
       };
+    }
+    case "page":
+      return { ...noteResponse(next, { usage: event.usage }), parts: [...reply.parts, { type: "page", address: event.address }] };
+    case "page_read": {
+      const last = reply.parts.at(-1);
+      return {
+        ...next, parts: last?.type === "page" ? replaceLast(reply.parts, { ...last, read: event.read, error: event.error }) : reply.parts,
+        // The model is called again.
+        responses: [...reply.responses, { runId: run.id, model: reply.model }],
+      };
+    }
+    case "step":
+      return { ...next, parts: [...reply.parts, { type: "step", index: event.index, title: event.title }] };
+    case "notes": {
+      const at = reply.parts.findLastIndex(({ type }) => type === "step");
+      const noted = noteResponse(next, { usage: event.usage });
+      return {
+        ...noted, parts: reply.parts.map((part, index) => index === at && part.type === "step" ? { ...part, ...(event.text && { notes: event.text }) } : part),
+        // The model is called again.
+        responses: [...noted.responses, { runId: run.id, model: reply.model }],
+      };
+    }
+    case "outcome": {
+      const { type, done, of, reason } = event;
+      return { ...next, parts: [...reply.parts, { type, done, of, ...(reason && { reason }) }] };
+    }
+    case "steer":
+      return { ...next, parts: [...reply.parts, { type: "steer", text: event.text }] };
+    case "passage": {
+      const { n, start, text } = event;
+      const at = reply.parts.findLastIndex((part) => part.type === "page" && part.read?.n === n);
+      return { ...next, parts: reply.parts.map((part, index) => index === at && part.type === "page" ? { ...part, passages: [...part.passages ?? [], { start, text }] } : part) };
     }
     case "tool": {
       const { call_id: callId, name, input, shortened, usage } = event;
@@ -99,11 +131,12 @@ export function receiptsToCheck({ run, verification, responses, imported }: Assi
   return responses.flatMap(({ receipt }) => receipt ? [receipt] : []);
 }
 
-/** What to tell about a reply. No receipt comes after the end of a run. */
-export function proofOf({ run, verification, parts, responses, imported }: AssistantMessage): Verification | undefined {
+/** What to tell about a reply. No receipt comes after the end of a run, and a stop cuts off only the last call's. */
+export function proofOf({ status, run, verification, parts, responses, imported }: AssistantMessage): Verification | undefined {
   if (imported) return { state: "imported" };
   const lacksReceipt = run.state === "over" && parts.length > 0 && responses.some(({ receipt }) => !receipt);
-  return verification ?? (lacksReceipt ? { state: "unproven" } : undefined);
+  const stopped = status === "stopped" && responses.slice(0, -1).every(({ receipt }) => receipt);
+  return verification ?? (lacksReceipt ? { state: stopped ? "stopped" : "unproven" } : undefined);
 }
 
 /** A reply is as proven as the weakest of the model's calls, and not at all when one of them has no receipt. */

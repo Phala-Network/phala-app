@@ -54,8 +54,13 @@ pub(super) fn login(
                 .into(),
         );
     }
-    if options.funding.is_some() && provider != ServiceProvider::Redpill {
-        return Err("--funding is only available for RedPill.".into());
+    if provider == ServiceProvider::Phala
+        && (options.funding.is_some() || options.balance_use().is_some())
+    {
+        return Err(
+            "For Phala, choose the billing method and balance use on the Phala Cloud approval page."
+                .into(),
+        );
     }
     let label = provider.label();
     let remote_url = provider
@@ -85,7 +90,9 @@ pub(super) fn login(
     if !options.no_browser && graphical_session() && open_browser(&login.url).is_err() {
         eprintln!("Browser did not open. Open the URL above manually.");
     }
-    let deadline = Instant::now() + Duration::from_secs(options.timeout);
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(options.timeout);
+    let mut hinted = false;
     let details: AccountLoginDetails = loop {
         if Instant::now() >= deadline {
             return Err("Account login timed out; retry profiles login.".into());
@@ -95,9 +102,16 @@ pub(super) fn login(
         })? {
             break details;
         }
+        if let Some(hint) = waiting_hint(provider, started.elapsed()).filter(|_| !hinted) {
+            eprintln!("{hint}");
+            hinted = true;
+        }
         std::thread::sleep(Duration::from_millis(500));
     };
     let workspace_id = workspace(&details, options.workspace, global)?;
+    if provider == ServiceProvider::Phala {
+        show_phala_billing(&details.auth);
+    }
     let funding = if provider == ServiceProvider::Redpill {
         choose_funding(
             client,
@@ -146,14 +160,32 @@ pub(super) fn login(
     }
 }
 
+/// A Phala sign-in still waiting after 30 seconds may already be approved, with
+/// Phala Cloud not done yet.
+fn waiting_hint(provider: ServiceProvider, waited: Duration) -> Option<&'static str> {
+    (provider == ServiceProvider::Phala && waited >= Duration::from_secs(30)).then_some(
+        "Already approved? Phala Cloud can take a few minutes to finish. Keep waiting, or press Ctrl+C and sign in again.",
+    )
+}
+
+/// The saved billing a RedPill sign-in may default to. Another provider's
+/// billing was never chosen for RedPill, so it is asked for again.
+fn redpill_auth(existing: Option<&ConfidentialProfile>) -> Option<&ProfileAuth> {
+    existing
+        .filter(|profile| profile.provider == ServiceProvider::Redpill)
+        .map(|profile| &profile.auth)
+}
+
 fn requested_funding(
     explicit: Option<FundingChoice>,
     existing: Option<&ConfidentialProfile>,
 ) -> Option<AccountFunding> {
-    explicit.map(Into::into).or_else(|| match &existing?.auth {
-        ProfileAuth::OAuth { funding, .. } => *funding,
-        ProfileAuth::ApiKey => None,
-    })
+    explicit
+        .map(Into::into)
+        .or_else(|| match redpill_auth(existing)? {
+            ProfileAuth::OAuth { funding, .. } => *funding,
+            ProfileAuth::ApiKey => None,
+        })
 }
 
 fn choose_funding(
@@ -200,6 +232,35 @@ fn choose_funding(
     }
 }
 
+/// Phala's approval page chose the key's billing; the CLI only reports it, from
+/// what the sign-in already read.
+fn show_phala_billing(auth: &ProfileAuth) {
+    if let ProfileAuth::OAuth {
+        funding: Some(funding),
+        overflow_to_credits,
+        ..
+    } = auth
+    {
+        eprintln!(
+            "{} Sign in again to change it.",
+            billing_method_line(*funding, *overflow_to_credits)
+        );
+    }
+}
+
+pub(super) fn billing_method_line(funding: AccountFunding, overflow: Option<bool>) -> String {
+    match (funding, overflow) {
+        (AccountFunding::Credits, _) => "Billing method · Balance.".into(),
+        (AccountFunding::Subscription, Some(true)) => {
+            "Billing method · Subscription · Balance use on.".into()
+        }
+        (AccountFunding::Subscription, Some(false)) => {
+            "Billing method · Subscription · Balance use off.".into()
+        }
+        (AccountFunding::Subscription, None) => "Billing method · Subscription.".into(),
+    }
+}
+
 pub(super) fn weekly_usage_line(plan_name: Option<&str>, used: u8) -> String {
     let plan = plan_name
         .map(crate::safe)
@@ -209,12 +270,12 @@ pub(super) fn weekly_usage_line(plan_name: Option<&str>, used: u8) -> String {
     format!("{plan}Weekly subscription usage · {used}% used")
 }
 
-/// The explicit flag, or the saved choice of a subscription profile.
+/// The explicit flag, or the saved choice of a RedPill subscription profile.
 fn requested_balance_use(
     explicit: Option<bool>,
     existing: Option<&ConfidentialProfile>,
 ) -> Option<bool> {
-    explicit.or_else(|| match &existing?.auth {
+    explicit.or_else(|| match redpill_auth(existing)? {
         ProfileAuth::OAuth {
             funding: Some(AccountFunding::Subscription),
             overflow_to_credits,
@@ -366,6 +427,32 @@ mod tests {
             Some(false)
         );
         assert_eq!(requested_balance_use(None, Some(&profile("credits"))), None);
+    }
+
+    #[test]
+    fn only_a_slow_phala_login_mentions_waiting_for_phala_cloud() {
+        let after = Duration::from_secs;
+        assert!(waiting_hint(ServiceProvider::Phala, after(29)).is_none());
+        assert!(waiting_hint(ServiceProvider::Phala, after(30))
+            .unwrap()
+            .contains("Phala Cloud can take a few minutes"));
+        assert!(waiting_hint(ServiceProvider::Redpill, after(600)).is_none());
+    }
+
+    #[test]
+    fn switching_a_phala_profile_to_redpill_does_not_reuse_its_billing() {
+        let phala: ConfidentialProfile = serde_json::from_value(serde_json::json!({
+            "id": "work",
+            "name": "Work",
+            "provider": "phala",
+            "remoteUrl": "https://rapid.inference.phala.com",
+            "auth": {"kind": "oauth", "accountId": "test", "funding": "subscription", "overflowToCredits": true},
+            "credentialSaved": true
+        }))
+        .unwrap();
+        assert_eq!(requested_funding(None, Some(&phala)), None);
+        assert_eq!(requested_balance_use(None, Some(&phala)), None);
+        assert_eq!(requested_balance_use(Some(true), Some(&phala)), Some(true));
     }
 
     #[test]

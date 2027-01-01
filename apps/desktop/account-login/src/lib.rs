@@ -10,6 +10,7 @@ use billing::*;
 pub use billing::{account_balance, account_details};
 pub use error::{Error, Reason};
 use http::*;
+pub use phala::GIVING_UP;
 use phala::*;
 pub use redpill::transition_credential;
 use redpill::*;
@@ -202,13 +203,36 @@ struct Making {
     stop: CancellationToken,
     /// An app that ended has asked before.
     again: bool,
+    /// All pauses together.
+    #[cfg(test)]
+    paused: Arc<std::sync::Mutex<Duration>>,
+    /// A test counts the pauses and waits for none. A paused clock would also move while a
+    /// request is on its way, and end it.
+    #[cfg(test)]
+    only_counted: bool,
 }
+
+const CANCELLED: &str = "The sign-in was cancelled.";
 
 impl Making {
     async fn pause(&self, pause: Duration) -> Result<(), Error> {
+        let wait = pause;
+        #[cfg(test)]
+        let wait = if self.only_counted {
+            Duration::ZERO
+        } else {
+            wait
+        };
         tokio::select! {
-            () = self.stop.cancelled() => Err("The sign-in was cancelled.".into()),
-            () = tokio::time::sleep(pause) => Ok(()),
+            biased;
+            () = self.stop.cancelled() => Err(CANCELLED.into()),
+            () = tokio::time::sleep(wait) => {
+                #[cfg(test)]
+                {
+                    *self.paused.lock().unwrap() += pause;
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -250,7 +274,7 @@ impl PendingLogin {
             return Err(Error::Refused(Reason::SignInEnded));
         }
         if self.deadline <= Instant::now() {
-            return Err(Error::Refused(Reason::Expired));
+            return Err(Error::Account(Reason::Expired));
         }
         Ok(())
     }
@@ -303,6 +327,12 @@ impl PendingLogin {
             .resolve()
             .await?
             .ok_or(Error::Refused(Reason::SignInUnfinished))?;
+        if profile.provider == ServiceProvider::Phala && funding.is_some() {
+            return Err(
+                "Choose the Phala billing method on the Phala Cloud approval page when signing in."
+                    .into(),
+            );
+        }
         if profile.provider != ServiceProvider::Redpill && funding.is_some() {
             return Err("Billing method selection is only available for RedPill".into());
         }
@@ -355,7 +385,7 @@ impl PendingLogin {
     }
 
     /// Gives the sign-in up, and tells the key that Phala made for it. RedPill makes one only
-    /// for `credential`. Fails when Phala made one whose answer was lost.
+    /// for `credential`. Fails when Phala can have made one that does not come.
     pub async fn unused_key(mut self) -> Result<Option<(ServiceProvider, String)>, Error> {
         let provider = self.profile.provider;
         if self.saved || provider != ServiceProvider::Phala {
@@ -405,8 +435,9 @@ pub async fn keep_key(provider: ServiceProvider, key: &str) -> Result<(), Error>
     }
 }
 
-/// Ends a key at its provider, or fails: one of the chat, or of a cancelled sign-in to a
-/// profile. One that is gone already is fine.
+/// Ends a key at its provider: one of the chat, or of a cancelled sign-in to a profile. One that
+/// is gone already is fine. `KeyNotDeleted` says that it was asked in vain; any other failure,
+/// that it could not be asked.
 pub async fn end_key(provider: ServiceProvider, key: &str, phala: &str) -> Result<(), Error> {
     let http = client()?;
     let (revoke, account) = match provider {
@@ -434,16 +465,20 @@ async fn end_at(
     revoke: reqwest::RequestBuilder,
     account: Option<reqwest::RequestBuilder>,
 ) -> Result<(), Error> {
-    let failed = || Error::Account(Reason::KeyNotDeleted);
-    let revoked = revoke.send().await.map_err(|_| failed())?.status();
+    let status = |request: reqwest::RequestBuilder| async {
+        let sent = request.send().await.ok().map(|answer| answer.status());
+        let status = sent
+            .filter(|status| !status.is_server_error() && *status != StatusCode::TOO_MANY_REQUESTS);
+        status.ok_or("The provider could not be asked to end the key.")
+    };
+    let revoked = status(revoke).await?;
     let ended = match account {
-        Some(account) => {
-            let refused = account.send().await.map_err(|_| failed())?.status();
-            refused == StatusCode::UNAUTHORIZED
-        }
+        Some(account) => status(account).await? == StatusCode::UNAUTHORIZED,
         None => revoked.is_success(),
     };
-    ended.then_some(()).ok_or_else(failed)
+    ended
+        .then_some(())
+        .ok_or(Error::Account(Reason::KeyNotDeleted))
 }
 
 /// A key that the app keeps itself, in no profile.
@@ -528,12 +563,15 @@ impl Waiting {
         let (url, user_code, expires, codes) = match profile.provider {
             ServiceProvider::Phala => {
                 let (api, page) = phala_at();
-                let data = response(
+                let (status, data) = request_json(
                     client
                         .post(endpoint(api, &["api", "v1", "auth", "device", "code"])?)
                         .json(&json!({"client_id":app, "scope":"redpill:api-key"})),
                 )
                 .await?;
+                if !status.is_success() {
+                    return Err(phala_error(status, &data));
+                }
                 let device = string(&data, "device_code")?;
                 let code = string(&data, "user_code")?;
                 let url = data
@@ -625,7 +663,7 @@ impl Waiting {
                         redpill(&client, &oauth, &device, userinfo.as_str(), ACCOUNT_URL).await
                     })
                     .await
-                    .map_err(|_| "Authorization expired; sign in again.".to_string())?
+                    .map_err(|_| Error::Account(Reason::Expired))?
                 })
             }
         };
@@ -656,8 +694,28 @@ pub mod test_support {
         SystemTime::now() + Duration::from_secs(900)
     }
 
+    /// Ends the whole sign-in, as 15 minutes would.
+    pub fn expire(pending: &mut PendingLogin) {
+        pending.deadline = Instant::now();
+    }
+
     /// A sign-in at the Phala that is at `base`.
     pub fn phala_login(base: String, expires: SystemTime) -> PendingLogin {
+        let profile = ConfidentialProfileInput {
+            id: "chat".into(),
+            name: "Chat".into(),
+            provider: ServiceProvider::Phala,
+            remote_url: String::new(),
+        };
+        phala_login_for(profile, base, expires)
+    }
+
+    /// As [`phala_login`], for this profile.
+    pub fn phala_login_for(
+        profile: ConfidentialProfileInput,
+        base: String,
+        expires: SystemTime,
+    ) -> PendingLogin {
         let api = base.clone();
         let making = Making::default();
         let seen = making.clone();
@@ -678,12 +736,6 @@ pub mod test_support {
             id: "login".into(),
             url: String::new(),
             user_code: None,
-        };
-        let profile = ConfidentialProfileInput {
-            id: "chat".into(),
-            name: "Chat".into(),
-            provider: ServiceProvider::Phala,
-            remote_url: String::new(),
         };
         PendingLogin {
             making,

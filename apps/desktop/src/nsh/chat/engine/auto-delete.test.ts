@@ -5,6 +5,10 @@ import { fakeService } from "./fake-service";
 import { type ChatStorage, memoryValues, plainStorage } from "./storage";
 import { recordsOf } from "./stored";
 import { ChatError, type Turn } from "./types";
+import { offered } from "./trial";
+
+// Each of them still works for when it is offered again.
+for (const way of Object.keys(offered) as (keyof typeof offered)[]) offered[way] = true;
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = 100 * DAY + DAY / 2;

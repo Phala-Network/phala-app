@@ -29,15 +29,73 @@ export interface SearchPart {
   /** Something was taken out of the query before it left. */
   shortened?: boolean;
   sources?: readonly Source[];
+  /** What a research found. None of it is a source until it is read. */
+  results?: readonly { url: string; title: string }[];
   /** `limit`: no searches are left today. `empty`: nothing was left of the query. In both cases nothing left. */
   error?: "limit" | "empty" | "unreachable";
+}
+
+/** A step of a research. The searches and pages after it belong to it. */
+export interface StepPart {
+  type: "step";
+  /** Its place in the plan, from 0. */
+  index: number;
+  title: string;
+  /** What the model noted for itself. Absent until the step is over. */
+  notes?: string;
+}
+
+/** How far a research came, before its report. */
+export interface OutcomePart {
+  type: "outcome";
+  /** So many steps have notes, */
+  done: number;
+  of: number;
+  /** and why not all: `room`, `time`, `limit`, `user`, `empty`, or what a later service says. */
+  reason?: string;
+}
+
+/** What the user added while a research went on. */
+export interface SteerPart {
+  type: "steer";
+  text: string;
+}
+
+/** Words of a page, and where they begin in its text. */
+export interface Passage {
+  start: number;
+  text: string;
+}
+
+/** A page that the user linked. With neither `read` nor `error` it is being read, or was when the run ended. */
+export interface PagePart {
+  type: "page";
+  /** Exactly what left for the provider, if it did. */
+  address: string;
+  read?: {
+    /** Counts on with the sources of searches. The text names the page as `[n]`. */
+    n: number;
+    /** Where the address led. */
+    url: string;
+    title: string;
+    /** All that the model got. */
+    text: string;
+    /** The page goes on. */
+    more?: boolean;
+    /** A copy that the provider had, which may be out of date. */
+    stored?: boolean;
+  };
+  /** Why there is no text: `PageError` in services/chat/openapi.yaml. */
+  error?: string;
+  /** Words of `text` that the reply rests on, by the model's own word. */
+  passages?: readonly Passage[];
 }
 
 export interface ImagePart {
   type: "image";
   id: string;
   name: string;
-  /** A `data:` URL: what the model receives and what the page shows. */
+  /** A `data:` URL: what the model receives and what the page shows. Empty for one that the service has no more, as when it had to go before its message was brought back. */
   dataUrl: string;
 }
 
@@ -50,7 +108,7 @@ export interface FilePart {
   /** Bytes of the original file. */
   size: number;
   text: string;
-  /** How much of the document `text` holds: always when it has pages, otherwise only when it was too long. */
+  /** How much of the document `text` holds: always when it has pages or was read elsewhere, otherwise only when it was too long. */
   extent?: Extent;
 }
 
@@ -82,6 +140,8 @@ export interface StepOutput {
   killed?: string;
   /** All that the command wrote, in bytes, if `text` has less. */
   length?: number;
+  /** In how many places a file was changed. */
+  places?: number;
   file?: GivenFile;
 }
 
@@ -93,7 +153,7 @@ export interface StepOutput {
 export interface ToolPart {
   type: "tool";
   callId: string;
-  /** `run_command`, `write_file`, `give_file`, or what else the model wrote. */
+  /** `run_command`, `write_file`, `edit_file`, `give_file`, or what else the model wrote. */
   name: string;
   state: "input-available" | "output-available" | "output-error";
   input: Readonly<Record<string, unknown>>;
@@ -105,7 +165,7 @@ export interface ToolPart {
 }
 
 /** One piece of a message, in the order it was written. A later version may add kinds: they are kept as they are, and whoever reads parts skips them. */
-export type MessagePart = TextPart | ReasoningPart | SearchPart | ToolPart | Attachment;
+export type MessagePart = TextPart | ReasoningPart | SearchPart | PagePart | StepPart | SteerPart | OutcomePart | ToolPart | Attachment;
 
 export interface ChatModel {
   id: string;
@@ -151,6 +211,10 @@ export type ChatErrorKind =
   /** The account's credit or plan allowance is used up: retrying cannot help. */
   | "quota"
   | "rateLimit"
+  /** The person's steps of research for today are used up. */
+  | "researchLimit"
+  /** A research read no page, so there is no report. */
+  | "nothingFound"
   | "unauthorized"
   | "forbidden"
   /** The provider does not tell the service which user this is. Signing in again changes nothing. */
@@ -205,8 +269,8 @@ export class ChatError extends Error {
  * proven. Only `verified` lets anything be sent: there is no plaintext fallback.
  */
 export interface Verification {
-  /** `unreachable`: there was no answer to check, so nothing is proven or disproven. `unproven`: a reply without a receipt, for good. `imported`: a reply from a file, for good. */
-  state: "verifying" | "verified" | "failed" | "unreachable" | "unproven" | "imported";
+  /** `unreachable`: there was no answer to check, so nothing is proven or disproven. `unproven`: a reply without a receipt, for good. `stopped`: the same, as the user stopped it before its receipt came. `imported`: a reply from a file, for good. */
+  state: "verifying" | "verified" | "failed" | "unreachable" | "unproven" | "stopped" | "imported";
   /** Why it failed, in words for the user. */
   detail?: string;
   /** Only the date and time of this device speak against it, so another check may pass. */
@@ -243,6 +307,8 @@ interface MessageBase {
   /** The message this one follows; `null` for the first. Messages with one parent are versions of each other. */
   parentId: string | null;
   createdAt: number;
+  /** It came from a file that does not say when it was written: `createdAt` only gives it a place. */
+  undated?: true;
   parts: readonly MessagePart[];
   /** It was deleted. Only its place is left, for the messages after it. */
   erased?: boolean;
@@ -250,6 +316,10 @@ interface MessageBase {
 
 export interface UserMessage extends MessageBase {
   role: "user";
+  /** The addresses in it that models may have opened, as the user decided when they sent it. */
+  links?: readonly string[];
+  /** It asks for a research: for a plan, or with these steps for the research itself. */
+  research?: { steps?: readonly string[] };
 }
 
 /** `stopped` is the user's own choice; `interrupted` means that the service lost the run. */
@@ -310,8 +380,6 @@ export interface Conversation {
   archived?: boolean;
   /** The user turned web search on for this chat. */
   search?: boolean;
-  /** The user lets its models use the computer. They do not search the web then. */
-  computer?: boolean;
   /** How long each of its models thinks: one of `ChatModel.thinking.levels`, or empty for as usual. */
   thinking?: Readonly<Record<string, string>>;
   /** What its models were called when they answered: one that is taken out of the catalog has no name there any more. */
@@ -324,6 +392,8 @@ export interface Conversation {
   temporary?: boolean;
   /** It is in the bin, and deleted for good at this time. */
   binnedUntil?: number;
+  /** Which state of the chat this is, as the service counts: what a deletion names. Absent until the service told of the chat. */
+  state?: number;
   /** The service deletes the chat for good at this time, as the user's setting asks. */
   deleteAt?: number;
   /** A reply ended here while another conversation was open. */
@@ -335,10 +405,13 @@ export interface Conversation {
   messages: readonly Message[];
   /** Summaries that models read in place of earlier messages. Written by a run, like a reply. */
   compactions?: readonly AssistantMessage[];
-  /** Why `messages` is empty: they are read once the chat is opened. */
-  body?: "absent" | "failed";
-  /** The messages are those that this device had, while the newer ones are being read. Nothing is sent meanwhile. */
-  behind?: boolean;
+  /** Why `messages` is empty: they are read once the chat is opened, could not be, or a newer version of the app saved some of them. */
+  body?: "absent" | "failed" | "newer";
+  /**
+   * The messages are not all there are, or not as they are now, and nothing is sent on top of them: the rest
+   * is being read; or `stopped`, as that failed too often; or something of it is `damaged`, or from a `newer` version.
+   */
+  behind?: true | "stopped" | "damaged" | "newer";
   /** The version shown under each parent, by parent id (`""` for the first message). The newest when unset. */
   chosen: Readonly<Record<string, string>>;
 }
@@ -379,10 +452,14 @@ export interface ChatSettings {
   /** Later chats may know what the user said in this one. Off when absent. */
   remember?: true;
   memories?: readonly Memory[];
+  /** Whether models may read the pages that the user links. Absent until they were asked. */
+  links?: boolean;
   /** The ids of deleted memories, and when: one of them in `memories` was sent late, and does not count. */
   forgotten?: Readonly<Record<string, number>>;
   /** Delete a chat for good this many days after its last message. Never when absent. */
   autoDeleteDays?: number;
+  /** `false`: no model may use the user's computer. */
+  computer?: false;
 }
 
 /** How long a deletion waits for the service: until it is done, or only as long as this page is open, for want of room to note it. */
@@ -392,15 +469,15 @@ export type RemovalWaits = "kept" | "page";
 export interface SavedComputer {
   /** Bytes of the last save, and when that was. Absent before the first. */
   files?: { size: number; savedAt: number };
-  /** There are files that the user attached and no save has yet. */
-  attached: boolean;
 }
 
 export interface ChatState {
   conversations: readonly Conversation[];
   projects: readonly Project[];
-  /** Absent until a run is to use it. */
+  /** Absent while nothing is saved of it. */
   computer?: SavedComputer;
+  /** It has its place at the service, so runs can use it. */
+  computerReady?: boolean;
   /** One was deleted here, and the service has not confirmed it. */
   computerWaits?: RemovalWaits;
   selectedId: string;
@@ -415,8 +492,12 @@ export interface ChatState {
     state: "loading" | "ready" | "failed";
     /** Saved chats that this version cannot read. They are left as they are. */
     unreadable: number;
+    /** The service has confirmed the settings since somebody looks here. Without it another device may have changed them. */
+    settingsHeard?: true;
     /** So are the settings, and what is shown of them is not what is stored. */
     settingsUnreadable?: boolean;
+    /** So many changes that were made here could not be read again, and are not in what is shown. */
+    notesAside?: number;
     /** The list is the one this device had, and the service was not heard yet: a chat that is not in it may be there. */
     behind?: boolean;
     /** The service could not be asked the last time: a chat of another device may be missing. */
@@ -463,12 +544,20 @@ export interface Turn {
   wish?: string;
   /** The model may search the web. */
   search?: boolean;
-  /** The model may use the user's computer, whose files are stored in the place of this chat. */
-  computer?: string;
+  /** The model may read the pages with these addresses, which the user wrote in `messages`. */
+  links?: readonly string[];
+  /** Write the plan of a research in place of an answer. */
+  plan?: boolean;
+  /** Work through these steps and write a report. */
+  research?: readonly string[];
+  /** The model may use the user's computer. `chat`: where its files are stored. `files`: what the message brings, which waits at the service for this run. */
+  computer?: { chat: string; files: readonly { id: string; name: string }[] };
   /** One of the model's `thinking.levels`. Absent, the model does as usual. */
   thinking?: string;
   /** Also give the conversation a short title. */
   title?: boolean;
+  /** The service ends the run when it has lasted or written so much. Only for one that is not stored and does nothing but write. */
+  limit?: { seconds: number; bytes: number; /** It ends when another such run needs its place. */ yields?: boolean };
   /** Absent for a temporary chat, of which the service stores nothing. */
   store?: TurnStore;
 }
@@ -482,7 +571,21 @@ export type ReplyEvent =
   /** The current call of the model ended with a query, which leaves for the search provider. `usage` is that call's. */
   | { type: "search"; query: string; shortened?: boolean; usage?: Usage }
   /** That search is over. The model is called again. */
-  | { type: "sources"; sources?: readonly Source[]; error?: SearchPart["error"] }
+  | { type: "sources"; sources?: readonly Source[]; results?: SearchPart["results"]; error?: SearchPart["error"] }
+  /** The current call of the model ended with a page to read, whose address leaves for the search provider. `usage` is that call's. */
+  | { type: "page"; address: string; usage?: Usage }
+  /** That page was read, or not. The model is called again. */
+  | { type: "page_read"; read?: PagePart["read"]; error?: string }
+  /** A research begins a step of its plan. */
+  | { type: "step"; index: number; title: string }
+  /** That step is over, with these notes. The model is called again. */
+  | { type: "notes"; text: string; usage?: Usage }
+  /** The research looks nothing more up, and writes its report. */
+  | { type: "outcome"; done: number; of: number; reason?: string }
+  /** The research took up what the user added. */
+  | { type: "steer"; text: string }
+  /** The text so far rests on these words of page `n`. */
+  | { type: "passage"; n: number; start: number; text: string }
   /** The current call of the model ended with a step for the computer. `usage` is that call's. */
   | { type: "tool"; call_id: string; name: string; input: ToolPart["input"]; shortened?: boolean; usage?: Usage }
   /** More of what the command writes. */
@@ -530,15 +633,21 @@ export interface Transcript {
 
 /** What the service offers besides models. What is absent is not shown. */
 export interface Features {
-  /** `provider`: who gets the queries, by the name to show. */
-  search?: { provider: string; perDay: number };
-  /** A computer that the user's models may use. `maxFileBytes`: of a file for it. */
-  computer?: { maxFileBytes: number };
+  /** `provider`: who gets the queries, by the name to show. `links`: it also reads pages that the user links. Absent in an older service, which refuses them. */
+  search?: { provider: string; perDay: number; links?: boolean };
+  /** A computer that the user's models may use. `maxFileBytes`, `maxFiles`: what a message may bring for it. */
+  workspace?: { maxFileBytes: number; maxFiles: number };
+  /** A run may work through the plan of a research. */
+  research?: { stepsPerDay: number; maxSteps: number };
   transcription?: { model: string; maxBytes: number; maxSeconds: number };
   /** Copies of chats for whoever has their link. `page`: the origin that shows them. */
   shares?: { page: string; maxBytes: number; maxDays: number };
   /** A run may say how long the model thinks. */
   reasoning?: object;
+  /** A run on the side may have a limit of its own, up to this. */
+  limit?: { maxSeconds: number; maxBytes: number };
+  /** It tells closed devices that a reply is ready. `web`: by the push services of browsers, which need its key. */
+  push?: { web?: { key: string } };
 }
 
 /**
@@ -565,8 +674,12 @@ export interface ChatTransport {
   features(signal: AbortSignal): Promise<Features>;
   /** Turns a recording into text in the verified hardware. The service keeps neither. */
   transcribe(recording: Recording, signal: AbortSignal): Promise<Transcript>;
-  /** Starts the turn's run and stores its records with it. With an id the service already knows, cancelled ones included, it does nothing. */
-  start(turn: Turn, signal: AbortSignal): Promise<StartedRun>;
+  /** Has this device told of replies at the address of its push service. Aborted, it is not tried again. */
+  keepPush(device: string, address: string, signal: AbortSignal): Promise<void>;
+  /** Tells it of nothing any more. */
+  forgetPush(device: string): Promise<void>;
+  /** Starts the turn's run and stores its records with it. With an id the service already knows, cancelled ones included, it does nothing. Once `computerOff` aborts, nothing leaves any more with `turn.computer`: the turn goes without. */
+  start(turn: Turn, signal: AbortSignal, computerOff?: AbortSignal): Promise<StartedRun>;
   /**
    * The run's events after this cursor, then new ones as they happen, up to its
    * `end`. `alive` passes on that the service wrote to say it is still there.
@@ -575,6 +688,8 @@ export interface ChatTransport {
   follow(runId: string, after: number, signal: AbortSignal): AsyncIterable<RunEvent | "alive">;
   /** Stops the run and resolves once its reply is stored. One that is over stays as it is, and one not started never starts. */
   cancel(runId: string): Promise<void>;
+  /** Tells a research something more, or to write its report now. Rejects when it takes nothing any more. */
+  steer(runId: string, said: { text?: string; finish?: boolean }): Promise<void>;
   /** Checks that a gateway on verified hardware signed the receipt, and that it says this model ran on verified hardware. Throws when there was no answer to check. */
   check(receipt: Receipt, model: string, signal: AbortSignal): Promise<Verification>;
 }

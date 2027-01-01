@@ -35,7 +35,25 @@ pub enum Reason {
     KeysPermissionRequired,
     NoSubscription,
     OrganizationRequired,
-    Rejected { status: u16 },
+    /// Phala's refusals of a key for a plan, and its others.
+    PhalaDeclined,
+    PhalaKeyRefused,
+    PhalaNoPlan,
+    PhalaPlanKeyLimit,
+    PhalaPlanKeysUnavailable,
+    PhalaPlanNotOwner,
+    PhalaPlanUnknown,
+    PhalaPlanUnpaid,
+    PhalaPrivateAiOff,
+    /// `code` is the two numbers of Phala's `ERR-NN-NNN`, for its support.
+    PhalaRejected {
+        status: u16,
+        code: Option<(u8, u16)>,
+    },
+    PhalaSignInLimit,
+    Rejected {
+        status: u16,
+    },
     ServiceChanged,
     SetupUnavailable,
     SignInEnded,

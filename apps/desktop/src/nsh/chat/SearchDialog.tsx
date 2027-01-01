@@ -30,7 +30,7 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; /*
       props.store.engine.readTexts(closed.signal, (read, remaining) => batch(() => {
         texts.update((before) => new Map<string, readonly Message[]>([...before, ...read]));
         left.set(remaining);
-      })).catch(() => failed.set(true));
+      })).then((missing) => batch(() => { left.set(missing); failed.set(missing > 0); }), () => failed.set(true));
     });
   });
   const conversations = computed(() => props.store.conversations().map((chat) => chat.body ? { ...chat, messages: texts().get(chat.id) ?? [] } : chat));
@@ -40,9 +40,10 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; /*
   });
   /** Why there may be more than what shows. */
   const unfinished = computed(() => {
-    const { state } = props.store.history();
+    const { state, unheard } = props.store.history();
     if (state !== "ready") return t(state === "loading" ? "list.loading" : "list.failed");
-    if (!query().trim() || !left()) return undefined;
+    if (!query().trim()) return undefined;
+    if (!left()) return unheard ? t("search.unheard") : undefined;
     const all = conversations().length;
     return t(failed() ? "search.part" : "search.reading", { count: all - left(), all });
   });
@@ -56,15 +57,27 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; /*
   let highlighted: string | undefined;
   /** The highlight was on the first row when it last moved. */
   let onFirst = false;
-  /** The chats whose rows are drawn, in and near the view. */
-  const drawn = new Set<string>();
+  /** The chats whose rows are drawn, in and near the view, by row: a chat's new row may come before its old one goes. */
+  const drawn = new Map<string, string>();
+  /** The words the highlight was last set for. */
+  let asked = "";
   /** Changes with the rows, and not with every word of a reply being written. */
   const found = computed(() => results().map(rowId).join("\n"));
   // `Command` shows new items only after a key or once a row is highlighted. That brings the row into view, so it is one that is there.
   effect(() => {
     found();
+    query();
     requestAnimationFrame(() => untracked(() => {
-      const there = results().filter(({ conversation }) => drawn.has(conversation.id));
+      // Other words start at the first chat found, whichever rows are drawn by now.
+      if (query() !== asked) {
+        asked = query();
+        onFirst = true;
+        const [first] = results();
+        if (first) command?.highlight(rowId(first));
+        return;
+      }
+      const chats = new Set(drawn.values());
+      const there = results().filter(({ conversation }) => chats.has(conversation.id));
       const same = there.find(({ conversation }) => conversation.id === highlighted);
       // Whoever has not left the first row is still on it when another chat gets there.
       const row = (same && onFirst ? results()[0] : same) ?? there[Math.floor(there.length / 2)] ?? results()[0];
@@ -115,8 +128,8 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; /*
           const result = results().find((current) => rowId(current) === entry.id);
           const { id } = result?.conversation ?? {};
           if (id) {
-            drawn.add(id);
-            cleanup(() => drawn.delete(id));
+            drawn.set(entry.id, id);
+            cleanup(() => drawn.delete(entry.id));
           }
           return (
             <View class="min-w-0 flex-1 gap-0.5">

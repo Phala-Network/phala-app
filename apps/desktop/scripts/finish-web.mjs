@@ -5,6 +5,7 @@
 // NSH's start files are loaded one after another, as each names the next. The links let the
 // browser load them side by side.
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { copyFile, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -12,6 +13,8 @@ const START = ["runtime", "page", "rewrite", "bootstrap", "realm", "loader"];
 
 const [app, site] = process.argv.slice(2);
 for (const name of ["_headers", "404.html"]) await copyFile(path.join(app, name), path.join(site, name));
+// The page of shared chats has none.
+if (existsSync(path.join(app, "notice.js"))) await copyFile(path.join(app, "notice.js"), path.join(site, "notice.js"));
 
 const index = path.join(site, "index.html");
 const page = await readFile(index, "utf8");

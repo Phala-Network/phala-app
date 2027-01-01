@@ -175,7 +175,10 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
         ("DELETE", format!("/v1/keys/1/wraps/{wrap}"), &removal),
         ("GET", "/v1/changes".into(), &none),
         ("PUT", format!("/v1/chats/{new}"), &none),
-        ("DELETE", format!("/v1/chats/{id}"), &none),
+        ("GET", "/v1/inventory".into(), &none),
+        ("GET", "/v1/removed".into(), &none),
+        ("POST", "/v1/removed".into(), &none),
+        ("DELETE", format!("/v1/chats/{id}?state=1"), &none),
         ("PUT", format!("/v1/chats/{id}/bin"), &none),
         ("DELETE", format!("/v1/chats/{id}/bin"), &none),
         ("POST", "/v1/chats/delete-at".into(), &none),
@@ -184,16 +187,20 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
         ("PUT", format!("/v1/chats/{id}/blobs/{new}"), &none),
         ("GET", format!("/v1/chats/{id}/blobs/{new}"), &none),
         ("DELETE", format!("/v1/chats/{id}/blobs/{new}"), &none),
+        ("PUT", format!("/v1/push/{new}"), &none),
+        ("DELETE", format!("/v1/push/{new}"), &none),
         ("GET", "/v1/shares".into(), &none),
         ("DELETE", "/v1/shares".into(), &none),
         ("PUT", shares::path(new, id, &in_a_week), &none),
         ("DELETE", format!("/v1/shares/{share}"), &none),
         ("GET", "/v1/runs".into(), &none),
         ("PUT", format!("/v1/runs/{new}"), &temporary),
+        ("PUT", format!("/v1/runs/{new}/files/{new}"), &none),
         ("GET", format!("/v1/runs/{run}"), &none),
         ("GET", format!("/v1/runs/{run}/events"), &none),
         ("GET", format!("/v1/runs/{other_run}/events"), &none),
         ("POST", format!("/v1/runs/{run}/cancel"), &none),
+        ("POST", format!("/v1/runs/{run}/steer"), &none),
         ("GET", "/v1/gateway-reports/sha256:00".into(), &none),
         ("GET", "/v1/features".into(), &none),
         ("POST", "/v1/transcriptions".into(), &none),
@@ -201,7 +208,8 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
     let stored = async || -> Vec<String> {
         let rows = "select t::text from vaults t union all select t::text from key_wraps t
              union all select t::text from chats t union all select t::text from runs t
-             union all select t::text from shares t order by 1";
+             union all select t::text from shares t union all select t::text from push_addresses t
+             union all select t::text from run_files t order by 1";
         sqlx::query_scalar(rows).fetch_all(&pool).await.unwrap()
     };
     // Leases and saved replies go on changing; what is there does not.

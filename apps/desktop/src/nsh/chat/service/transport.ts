@@ -9,6 +9,7 @@ import { lacking } from "./receipts";
 import { type Ask, refusedWith, type Service, type VaultService } from "./service";
 
 const REPORT_WAIT = 5_000;
+const PUSH_TIME = 8_000;
 
 interface WireRun {
   instance: string;
@@ -57,29 +58,44 @@ export function serviceTransport({ service, inVault, chats, platform }: {
     listModels: async (signal) => chatModels(await service.ask({ method: "GET", path: "/v1/models", signal })),
     features: (signal) => inVault.ask({ method: "GET", path: "/v1/features", signal }),
     transcribe: ({ type, data }, signal) => inVault.ask({ method: "POST", path: "/v1/transcriptions", body: data, type, once: true, signal }),
-    async start(turn, signal) {
+    keepPush: (device, address, signal) => inVault.send({ method: "PUT", path: `/v1/push/${device}`, body: { web: { address } }, signal: AbortSignal.any([signal, AbortSignal.timeout(PUSH_TIME)]) }),
+    forgetPush: (device) => inVault.send({ method: "DELETE", path: `/v1/push/${device}`, signal: AbortSignal.timeout(PUSH_TIME) }),
+    async start(turn, signal, computerOff) {
       const store = turn.store && await chats.sealTurn(turn.store, turn.resume ?? false);
-      const computer = turn.computer && await chats.keyOf(turn.computer);
-      if (turn.computer && !computer) throw new ChatError("service", "The computer was deleted meanwhile.");
-      let { thinking } = turn;
+      const key = turn.computer && await chats.keyOf(turn.computer.chat);
+      // Without a key it was deleted meanwhile.
+      let computer = key && { chat_id: turn.computer!.chat, key: toBase64(key), files: turn.computer!.files };
+      let { thinking, links } = turn;
+      // What is being sealed or sent with the computer ends when that is turned off. If it had left, the service
+      // has the run, and answers the next try with it.
+      const withComputer = new AbortController();
+      const giveUp = () => withComputer.abort();
       const start = () => askRun(turn.id, {
-        method: "PUT", signal,
+        method: "PUT", signal: computer ? withComputer.signal : signal,
         body: {
-          kind: turn.compaction ? "compaction" : undefined, model: turn.model, messages: contextOf(turn), title: turn.title, search: turn.search, store,
-          computer: computer ? { chat_id: turn.computer, key: toBase64(computer) } : undefined,
-          reasoning: thinking && reasoningOf(thinking),
+          kind: turn.compaction ? "compaction" : undefined, model: turn.model, messages: contextOf(turn), title: turn.title, search: turn.search, links, limit: turn.limit, store, research: turn.research && { steps: turn.research },
+          computer, reasoning: thinking && reasoningOf(thinking),
           parts: turn.resume && !store ? turn.messages.at(-1)!.parts : undefined,
         },
       });
-      const reply = await start().catch(async (error) => {
-        if (refusedWith(error, "service") && await service.leaveDraining()) return start();
-        // While the service is updated, an older instance may not know the setting. The message matters more.
-        if (thinking && refusedWith(error, "invalidRequest")) {
-          thinking = undefined;
-          return start();
+      let moved = false;
+      for (const one of [signal, computerOff]) one?.addEventListener("abort", giveUp);
+      const reply = await (async () => {
+        for (;;) {
+          if (computerOff?.aborted) computer = undefined;
+          signal.throwIfAborted();
+          try {
+            return await start();
+          } catch (error) {
+            if (computer && computerOff?.aborted && !signal.aborted) continue;
+            if (!moved && refusedWith(error, "service") && await service.leaveDraining()) moved = true;
+            // While the service is updated, an older instance may not know the computer as it is now, the setting, or links. The message matters more.
+            else if (computer && refusedWith(error, "invalidRequest")) computer = undefined;
+            else if ((thinking || links) && refusedWith(error, "invalidRequest")) thinking = links = undefined;
+            else throw error;
+          }
         }
-        throw error;
-      });
+      })().finally(() => { for (const one of [signal, computerOff]) one?.removeEventListener("abort", giveUp); });
       const run: WireRun = JSON.parse(fromUtf8(await readAll(reply.body)));
       instances.set(turn.id, run.instance);
       const created = reply.status === 201;
@@ -102,6 +118,7 @@ export function serviceTransport({ service, inVault, chats, platform }: {
       }
     },
     cancel: async (id) => void await readAll((await askRun(id, { method: "POST" }, "/cancel")).body),
+    steer: async (id, said) => void await readAll((await askRun(id, { method: "POST", body: said }, "/steer")).body),
     async check(receipt: Receipt, model) {
       const missing = lacking(receipt, model);
       if (missing) return { state: "failed", detail: missing };

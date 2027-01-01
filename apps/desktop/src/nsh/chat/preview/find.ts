@@ -1,12 +1,12 @@
 // What of a reply can be opened beside the chat. It is read from the messages each
 // time, so nothing about it is stored or sent.
 import type { TextViewBlock, TextViewCodeBlock } from "nsh/base";
-import { openCode } from "../engine/markdown";
+import { liveText } from "../engine/live-text";
 import { textOf } from "../engine/tree";
-import type { Message } from "../engine/types";
+import type { Message, Passage } from "../engine/types";
 import { readMarkdown } from "../markdown-document";
 
-export type PreviewKind = "page" | "drawing" | "diagram" | "document";
+export type PreviewKind = "page" | "drawing" | "diagram" | "document" | "reading";
 
 export interface PreviewItem {
   messageId: string;
@@ -16,6 +16,8 @@ export interface PreviewItem {
   /** What it calls itself, if it does. */
   title?: string;
   source: string;
+  /** For a `reading`, the text of a linked page: what of it the reply rests on. */
+  passages?: readonly Passage[];
   /** The reply itself, not a code block in it. */
   whole?: boolean;
 }
@@ -49,7 +51,7 @@ function codeIn(blocks: readonly TextViewBlock[]): TextViewCodeBlock[] {
 /** Those of a reply that are whole: one that was stopped may end within its last. */
 function wholeCode(text: string): TextViewCodeBlock[] {
   const all = codeIn(readMarkdown(text).blocks);
-  return openCode(text) ? all.slice(0, -1) : all;
+  return liveText(text).code ? all.slice(0, -1) : all;
 }
 
 /** Where a page or a drawing begins, after the comments and declarations before it. */
@@ -153,8 +155,8 @@ export function versionsOfItem(messages: readonly Message[], item: PreviewItem):
 }
 
 /** More characters are shown as source only: a device may take too long to draw them, and holds up the app meanwhile. */
-const LARGEST: Record<PreviewKind, number> = { page: 500_000, document: 500_000, drawing: 100_000, diagram: 10_000 };
-export const tooLarge = ({ kind, source }: PreviewItem) => source.length > LARGEST[kind];
+const LARGEST: Record<PreviewKind, number> = { page: 500_000, document: 500_000, reading: 500_000, drawing: 100_000, diagram: 10_000 };
+export const tooLarge = ({ kind, source }: Pick<PreviewItem, "kind" | "source">) => source.length > LARGEST[kind];
 
 /** The tags of a page, up to the `>` that is in no value. */
 function tagsOf(page: string): string[] {
@@ -190,7 +192,7 @@ const NAMES = new RegExp([
 export const needsOthers = (source: string) => NAMES.test(source)
   || tagsOf(source).some((tag) => (!/^<(?:a|area)\b/i.test(tag) && LOADS.test(tag)) || (/^<(?:link|image|use)\b/i.test(tag) && LINKS.test(tag)));
 
-const ENDINGS: Record<PreviewKind, string> = { page: "html", drawing: "svg", diagram: "mmd", document: "md" };
+const ENDINGS: Record<PreviewKind, string> = { page: "html", drawing: "svg", diagram: "mmd", document: "md", reading: "txt" };
 
 /** A name for the file, from its title without what a file system would not take. */
 export const fileName = ({ kind, title }: PreviewItem, fallback: string) =>

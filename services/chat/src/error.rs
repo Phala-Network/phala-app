@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::store::{Record, Run};
+use crate::store::{Inventory, Record, Restored, Run};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -31,6 +31,10 @@ pub enum ErrorKind {
     StorageFull,
     Quota,
     RateLimit,
+    /// The steps of research of today are used up.
+    ResearchLimit,
+    /// A research read no page, so there is nothing to report.
+    NothingFound,
     Busy,
     WrongInstance,
     Resync,
@@ -59,6 +63,8 @@ impl ErrorKind {
             Self::StorageFull => "The vault's storage is full.",
             Self::Quota => "The credit is used up.",
             Self::RateLimit => "Too many requests.",
+            Self::ResearchLimit => "The research of today is used up.",
+            Self::NothingFound => "Nothing was found that could be read.",
             Self::Busy => "Another reply is still being written.",
             Self::WrongInstance => "Another instance holds this run.",
             Self::Resync => "Read all changes again.",
@@ -81,11 +87,12 @@ impl ErrorKind {
             Self::InvalidRequest
             | Self::ContextTooLong
             | Self::ModelUnavailable
-            | Self::ReasoningUnsupported => StatusCode::BAD_REQUEST,
+            | Self::ReasoningUnsupported
+            | Self::NothingFound => StatusCode::BAD_REQUEST,
             Self::Conflict | Self::Binned | Self::Busy => StatusCode::CONFLICT,
             Self::TooLarge | Self::StorageFull => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Quota => StatusCode::PAYMENT_REQUIRED,
-            Self::RateLimit => StatusCode::TOO_MANY_REQUESTS,
+            Self::RateLimit | Self::ResearchLimit => StatusCode::TOO_MANY_REQUESTS,
             Self::WrongInstance => StatusCode::MISDIRECTED_REQUEST,
             Self::Resync | Self::VaultDeleted => StatusCode::GONE,
             Self::Verification => StatusCode::BAD_GATEWAY,
@@ -119,6 +126,10 @@ pub struct Error {
     pub current: Option<Box<Record>>,
     /// The vault that was deleted.
     pub vault: Option<Uuid>,
+    /// How the chat is now, if it is not as the request says.
+    pub chat: Option<Box<Inventory>>,
+    /// The older state of the vault that was restored since the device read it.
+    pub restored: Option<Box<Restored>>,
 }
 
 impl From<ErrorKind> for Error {
@@ -129,6 +140,8 @@ impl From<ErrorKind> for Error {
             run: None,
             current: None,
             vault: None,
+            chat: None,
+            restored: None,
         }
     }
 }
@@ -170,6 +183,12 @@ impl IntoResponse for Error {
         }
         if let Some(vault) = self.vault {
             body["vault"] = json!(vault);
+        }
+        if let Some(chat) = self.chat {
+            body["chat"] = json!(chat);
+        }
+        if let Some(restored) = self.restored {
+            body["restored"] = json!(restored);
         }
         (self.kind.status(), Json(body)).into_response()
     }

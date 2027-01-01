@@ -4,12 +4,12 @@ import type { Tone } from "../../shared/contracts";
 import { ActionMenu, Button, Hint, Icon, IconButton, icons, isCovered, isPhone, isTiny, LIT_QUIET, PressTarget, SWAP, TONE_TEXT, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri, takeOne } from "./attachments";
-import { turnComputerOn } from "./Computer";
 import { type Dictated, type DictationField, withSpoken } from "./dictation";
 import { DictateButton, DictationBar } from "./DictationBar";
 import { withQuote } from "./engine/quote";
 import type { Attachment, Conversation } from "./engine/types";
 import { t } from "./i18n";
+import { askAboutLinks, asksAboutLinks } from "./LinkedPage";
 import { MessageInput } from "./MessageInput";
 import { ModelPicker } from "./ModelPicker";
 import { notify } from "../ui/Notifications";
@@ -116,7 +116,7 @@ async function addAttachments(store: ChatStore, name: string, choose: (limit: nu
     queue = queue.then(async () => {
       if (abort.signal.aborted) return;
       const result = await readSource(source, {
-        signal: abort.signal, original: store.features().computer?.maxFileBytes, room: roomFor(store.unsent.draft(chat).attachments, store.modelIn(conversation()), projectSize(store, conversation())), readPdf: store.readPdf, shrinkPicture: store.shrinkPicture,
+        signal: abort.signal, original: store.features().workspace?.maxFileBytes, room: roomFor(store.unsent.draft(chat).attachments, store.modelIn(conversation()), projectSize(store, conversation())), readPdf: store.readPdf, shrinkPicture: store.shrinkPicture,
         onPage: (read, of) => store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.map((item) => item.id === id ? { ...item, pages: { read, of } } : item) })),
       });
       if (typeof result === "string") return end(id)(result);
@@ -229,10 +229,22 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   // It is stopped from anywhere in the chat, as its button may be out of view.
   effect(() => { if (heard() && !isCovered()) keymap.bind("escape", () => ends()?.(), { when: "always" }); });
 
+  /** The user is being asked about the links in it. */
+  let asking = false;
   const send = () => {
     const spoken = dictation();
     if (spoken && spoken.state().step !== "failed") return spoken.finish(!props.editing);
-    if (!canSend() || (props.editing && !props.editing.queued && store.streaming())) return;
+    if (!canSend() || asking || (props.editing && !props.editing.queued && store.streaming())) return;
+    if (asksAboutLinks(store, text())) {
+      asking = true;
+      void askAboutLinks(store, text()).catch(() => false).then((goes) => {
+        asking = false;
+        refocusAfter();
+        // Where the answers could not be kept, the message stays as it is.
+        if (there && goes && !asksAboutLinks(store, text())) send();
+      });
+      return;
+    }
     if (props.editing) props.editing.save(text());
     else {
       // What an input method is still composing would change the message while it waits.
@@ -287,16 +299,13 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     else if (wanted) notify(t("composer.unsent"), "neutral");
   };
   const canSearch = () => store.searches(store.model());
+  const canResearch = () => store.researches(store.model()) && !store.selected().temporary;
+  const researches = () => store.researching() && canResearch();
   const searches = () => Boolean(store.selected().search) && canSearch();
-  const canCompute = () => store.usesComputer(store.model()) && !store.selected().temporary;
-  const computes = () => Boolean(store.selected().computer) && canCompute();
   /** What a model may use besides what it knows, where the service has it. */
   const helpers = () => [
+    ...(store.features().research ? [{ label: t(store.selected().temporary ? "research.temporary" : !canResearch() ? "research.otherModel" : researches() ? "research.turnOff" : "research.title"), icon: icons.listChecks, symbol: "checklist" as const, disabled: !canResearch(), onSelect: () => { store.setResearching(!researches()); refocusAfter(); } }] : []),
     ...(store.features().search ? [{ label: t(!canSearch() ? "webSearch.otherModel" : searches() ? "webSearch.turnOff" : "webSearch.title"), icon: icons.globe, symbol: "globe" as const, disabled: !canSearch(), onSelect: () => void (searches() ? Promise.resolve(store.engine.setSearch(false)) : turnSearchOn(store)).then(refocusAfter) }] : []),
-    ...(store.features().computer ? [{
-      label: t(store.selected().temporary ? "computer.temporary" : !canCompute() ? "computer.otherModel" : computes() ? "computer.turnOff" : "computer.title"), icon: icons.monitor, symbol: "desktopcomputer" as const,
-      disabled: !canCompute(), onSelect: () => void (computes() ? Promise.resolve(store.engine.setComputer(false)) : turnComputerOn(store)).then(refocusAfter),
-    }] : []),
   ];
   const choosing = signal(false);
   /** A phone on its side with the keyboard up has room for one row: a line of the field, and sending. The rest is back when the keyboard goes, and stays while the list of models is open: that is part of it, and the keyboard is for its search. */
@@ -393,8 +402,8 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               <Icon source={icons.plus} />
             </ActionMenu>
           </If>
+          <If when={researches() && !props.editing}><TurnedOn icon={icons.listChecks} label={t("research.on")} off={t("research.turnOff")} onPress={() => { store.setResearching(false); refocus(); }} /></If>
           <If when={searches() && !props.editing}><TurnedOn icon={icons.globe} label={t("webSearch.on")} off={t("webSearch.turnOff")} onPress={() => { store.engine.setSearch(false); refocus(); }} /></If>
-          <If when={computes() && !props.editing}><TurnedOn icon={icons.monitor} label={t("computer.on")} off={t("computer.turnOff")} onPress={() => { store.engine.setComputer(false); refocus(); }} /></If>
           <View class={`min-w-0 flex-1 ${isPhone ? "items-start" : "items-end"}`}><ModelPicker store={store} open={choosing} box={box()} onReady={(open) => { chooseModel = open; }} onChosen={refocusAfter} /></View>
           <DictateButton dictations={store.dictations} onPress={dictate} />
           {sending()}

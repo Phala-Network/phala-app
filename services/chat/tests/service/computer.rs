@@ -7,8 +7,12 @@ use common::computer::{Computer, Fault};
 use crate::*;
 
 fn with_computers(config: &mut Config) {
+    with_release(config, "computer");
+}
+
+pub fn with_release(config: &mut Config, program: &str) {
     config.computer = Some(ComputerConfig {
-        release: GatewayRelease::parse(&Computer::measurements()).unwrap(),
+        release: GatewayRelease::parse(&Computer::measurements_of(program)).unwrap(),
         quotes: QuoteCheck::Unsigned,
     });
     config.timing.computer_within = Duration::from_secs(1);
@@ -34,10 +38,10 @@ async fn add(pool: &PgPool, fault: Fault) -> Computer {
 }
 
 /// The entry of the user's computer in their storage.
-struct Files(ChatOnDevice);
+pub struct Files(ChatOnDevice);
 
 impl Files {
-    async fn new(device: &Device) -> Self {
+    pub async fn new(device: &Device) -> Self {
         Self(ChatOnDevice::made(device).await)
     }
 
@@ -46,19 +50,20 @@ impl Files {
         let chat = ChatOnDevice::new(device);
         let (run, reply, mut start) = chat.first_run("worker", &steps.to_string());
         start["title"] = false.into();
-        start["computer"] = json!({ "chat_id": self.0.id, "key": BASE64.encode(self.0.key) });
+        start["computer"] =
+            json!({ "chat_id": self.0.id, "key": BASE64.encode(self.0.key), "files": [] });
         (chat, run, reply, start)
     }
 
     /// The same, started.
-    async fn start(&self, device: &Device, steps: &Value) -> (ChatOnDevice, Uuid, Uuid) {
+    pub async fn start(&self, device: &Device, steps: &Value) -> (ChatOnDevice, Uuid, Uuid) {
         let (chat, run, reply, start) = self.run(device, steps);
         assert_eq!(device.put_run(run, &start).await.status, 201);
         (chat, run, reply)
     }
 
     /// The same until its end. Returns the reply.
-    async fn work(&self, device: &Device, steps: &Value) -> Value {
+    pub async fn work(&self, device: &Device, steps: &Value) -> Value {
         let (chat, run, reply) = self.start(device, steps).await;
         assert_eq!(device.ended(run).await["state"], "done");
         chat.read(device, reply).await
@@ -68,28 +73,28 @@ impl Files {
         self.0.read(device, self.0.id).await
     }
 
-    /// Stores what the user attached, and names it in the head record.
-    async fn attach(&self, device: &Device, revision: i64, name: &str, content: &[u8]) -> Uuid {
-        let Self(chat) = self;
-        let blob = Uuid::new_v4();
-        let path = format!("{}/blobs/{blob}", chat.path());
-        let sealed = chat.seal_blob(blob, content);
+    /// Stores what the message of this run brings, and names it in its start.
+    async fn attach(
+        &self,
+        device: &Device,
+        run: Uuid,
+        start: &mut Value,
+        name: &str,
+        content: &[u8],
+    ) {
+        let id = Uuid::new_v4();
+        let sealed = self.0.seal_blob(id, content);
+        let path = format!("/v1/runs/{run}/files/{id}");
         assert_eq!(device.send("PUT", &path, &sealed).await.status, 204);
-        let head = match revision {
-            1 => json!({ "kind": "computer" }),
-            _ => self.head(device).await,
-        };
-        let mut head = json!({ "version": 1, "value": head });
-        head["value"]["uploads"] = json!([{ "blob": blob, "name": name }]);
-        let sealed = chat.seal(chat.id, revision, &head);
-        let path = format!("{}/records/{}", chat.path(), chat.id);
-        let record = json!({ "revision": revision, "ciphertext": sealed });
-        assert_eq!(device.put(&path, &record).await.status, 204);
-        blob
+        let files = &mut start["computer"]["files"];
+        match files.as_array_mut() {
+            Some(files) => files.push(json!({ "id": id, "name": name })),
+            None => *files = json!([{ "id": id, "name": name }]),
+        }
     }
 }
 
-fn command(command: &str) -> Value {
+pub fn command(command: &str) -> Value {
     json!(["run_command", { "command": command }])
 }
 
@@ -102,24 +107,13 @@ fn tools(reply: &Value) -> Vec<Value> {
 }
 
 /// How each step ended: its error, or the text it wrote.
-fn outcomes(reply: &Value) -> Vec<String> {
+pub fn outcomes(reply: &Value) -> Vec<String> {
     let outcome = |part: Value| match (&part["error"], &part["output"]["text"]) {
         (Value::String(error), _) => error.clone(),
         (_, Value::String(text)) => text.clone(),
         _ => part["state"].as_str().unwrap().to_owned(),
     };
     tools(reply).into_iter().map(outcome).collect()
-}
-
-/// The last step told the model that the attached file has another name.
-fn assert_told_of_the_other_name(upstream: &Upstream) {
-    let calls = upstream.calls.lock().unwrap();
-    let told = &calls.replies.last().unwrap()["messages"][2]["content"];
-    let told = told.as_str().unwrap();
-    assert!(
-        told.ends_with("an is in /workspace/uploads/an (2)"),
-        "{told}"
-    );
 }
 
 /// How many computers are known, and how many of them somebody has.
@@ -132,7 +126,7 @@ async fn known(pool: &PgPool) -> (i64, i64) {
 
 /// The blobs of this chat, as they are stored.
 async fn blobs(pool: &PgPool, chat: &ChatOnDevice) -> Vec<Uuid> {
-    sqlx::query_scalar("select id from blobs where chat_id = $1 order by id")
+    sqlx::query_scalar("select id from blobs where chat_id = $1 and not erased order by id")
         .bind(chat.id)
         .fetch_all(pool)
         .await
@@ -150,9 +144,8 @@ async fn a_model_works_while_nobody_listens(pool: PgPool) {
     let logged = logged();
     let (upstream, _home, device, files) = setup(&pool).await;
     let features = device.get("/v1/features").await.json().await;
-    assert_eq!(features["computer"]["maxFileBytes"], 10 << 20);
+    assert_eq!(features["workspace"]["maxFileBytes"], 10 << 20);
     let first = add(&pool, Fault::None).await;
-    files.attach(&device, 1, "an", b"planted upload").await;
 
     let steps = json!([
         ["write_file", { "path": "report", "content": "planted report" }],
@@ -161,7 +154,11 @@ async fn a_model_works_while_nobody_listens(pool: PgPool) {
         ["give_file", { "path": "report" }],
         command("missing"),
     ]);
-    let (chat, run, reply) = files.start(&device, &steps).await;
+    let (chat, run, reply, mut start) = files.run(&device, &steps);
+    files
+        .attach(&device, run, &mut start, "an", b"planted upload")
+        .await;
+    assert_eq!(device.put_run(run, &start).await.status, 201);
     // The page is closed after the first step.
     let mut events = device.follow(run, 0).await;
     while events.event().await.unwrap()["event"]["type"] != "tool" {}
@@ -210,10 +207,11 @@ async fn a_model_works_while_nobody_listens(pool: PgPool) {
             messages[3]["tool_calls"][0]["function"]["name"],
             "run_command"
         );
-        assert_eq!(last["tools"].as_array().unwrap().len(), 3);
+        assert_eq!(last["tools"].as_array().unwrap().len(), 4);
     }
 
-    // What was attached is saved with the files, and is stored once.
+    // What was attached is saved with the files, and nowhere else.
+    assert_eq!(run_files(&pool).await, 0);
     assert_eq!(first.file("uploads/an").unwrap(), b"planted upload");
     let head = files.head(&device).await;
     assert_eq!(head["kind"], "computer");
@@ -230,7 +228,14 @@ async fn a_model_works_while_nobody_listens(pool: PgPool) {
 
     // Nothing of all this is anywhere to read.
     let mut stored = String::new();
-    for table in ["chats", "records", "blobs", "runs", "computers"] {
+    for table in [
+        "chats",
+        "records",
+        "blobs",
+        "runs",
+        "run_files",
+        "computers",
+    ] {
         let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "select t::text from {table} t"
         )))
@@ -369,6 +374,194 @@ async fn what_goes_wrong_in_a_step_is_told_and_the_run_goes_on(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_part_of_a_file_is_changed_and_the_rest_stays(pool: PgPool) {
+    let (upstream, _home, device, files) = setup(&pool).await;
+    let computer = add(&pool, Fault::None).await;
+    let edit = |path: &str, old: &str, new: &str| json!(["edit_file", { "path": path, "old_string": old, "new_string": new }]);
+    let mut everywhere = edit("a", "one", "1");
+    everywhere[1]["replace_all"] = true.into();
+    let steps = json!([
+        command("put a one two one"),
+        edit("a", "two", "zwei é"),
+        edit("a", "one", "1"),
+        edit("a", "three", "3"),
+        edit("a", "zwei", "zwei"),
+        edit("missing", "a", "b"),
+        everywhere,
+        command("fill large 1048577"),
+        edit("large", "x", "y"),
+        command("fill wide 1048576"),
+        ["edit_file", { "path": "wide", "old_string": "x", "new_string": "y".repeat(50_000), "replace_all": true }],
+    ]);
+    let (chat, run, reply, start) = files.run(&device, &steps);
+    assert_eq!(device.put_run(run, &start).await.status, 201);
+    assert_eq!(device.ended(run).await["state"], "done");
+    let reply = chat.read(&device, reply).await;
+    let went = outcomes(&reply);
+    let (done, refused) = ("output-available", "refused");
+    assert_eq!(tools(&reply)[6]["output"]["places"], 2);
+    assert_eq!(went[1..7], [done, refused, refused, refused, refused, done]);
+    assert_eq!((&*went[8], &*went[10]), (refused, refused));
+    assert_eq!(computer.file("a").unwrap(), "1 zwei é 1".as_bytes());
+    let parts = tools(&reply);
+    assert_eq!(
+        parts[1]["input"],
+        json!({ "path": "a", "old_string": "two", "new_string": "zwei é", "replace_all": false })
+    );
+    let why = parts[2]["output"]["text"].as_str().unwrap();
+    assert!(why.starts_with("old_string is in a 2 times."), "{why}");
+    let calls = upstream.calls.lock().unwrap();
+    assert_eq!(calls.replies[0]["tools"].as_array().unwrap().len(), 4);
+    let last = calls.replies.last().unwrap();
+    assert_eq!(last["messages"][14]["content"], "Changed in 2 place(s).");
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_older_client_gets_no_step_that_it_does_not_know(pool: PgPool) {
+    let (upstream, _home, device, files) = setup(&pool).await;
+    let computer = add(&pool, Fault::None).await;
+    let edit = json!(["edit_file", { "path": "a", "old_string": "old", "new_string": "new" }]);
+    let (chat, run, reply, mut start) = files.run(&device, &json!([command("put a old"), edit]));
+    start["computer"].as_object_mut().unwrap().remove("files");
+    assert_eq!(device.put_run(run, &start).await.status, 201);
+    device.ended(run).await;
+    assert_eq!(outcomes(&chat.read(&device, reply).await)[1], "invalid");
+    assert_eq!(computer.file("a").unwrap(), b"old");
+    let calls = upstream.calls.lock().unwrap();
+    assert_eq!(calls.replies[0]["tools"].as_array().unwrap().len(), 3);
+}
+
+#[sqlx::test(migrations = false)]
+async fn of_search_and_computer_the_first_used_takes_the_other_away(pool: PgPool) {
+    let (upstream, _home, device, files) = setup(&pool).await;
+    add(&pool, Fault::None).await;
+    let search = json!(["web_search", { "query": "tides" }]);
+    let say = command("say hello");
+    for (steps, kinds, tools, searches) in [
+        (json!([say, search, say]), ["tool"; 3], 4, 0),
+        (json!([search, say, search]), ["search"; 3], 1, 1),
+    ] {
+        let (chat, run, reply, mut start) = files.run(&device, &steps);
+        start["search"] = true.into();
+        assert_eq!(device.put_run(run, &start).await.status, 201);
+        assert_eq!(device.ended(run).await["state"], "done");
+        let reply = chat.read(&device, reply).await;
+        let parts = reply["parts"].as_array().unwrap().iter();
+        let parts = parts.filter(|part| part["type"] == "tool" || part["type"] == "search");
+        let used: Vec<_> = parts.map(|part| part["type"].as_str().unwrap()).collect();
+        assert_eq!(used, kinds);
+        let mut calls = upstream.calls.lock().unwrap();
+        let offered = |call: &Value| call["tools"].as_array().map_or(0, Vec::len);
+        let replies = std::mem::take(&mut calls.replies);
+        assert_eq!((offered(&replies[0]), offered(&replies[1])), (5, tools));
+        // A query that is not the model's leaves nothing.
+        let asked = std::mem::take(&mut calls.searches);
+        assert!(asked.iter().all(|asked| asked["query"] == "tides"));
+        assert_eq!(asked.len().min(1), searches);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn of_links_and_computer_the_first_used_takes_the_other_away(pool: PgPool) {
+    let (upstream, _home, device, files) = setup(&pool).await;
+    add(&pool, Fault::None).await;
+    let link = "https://example.com/tides";
+    let read = json!(["read_page", { "page": 1 }]);
+    let say = command("say hello");
+    for (steps, kinds, tools, opened) in [
+        (json!([say, read, say]), &["tool"; 3][..], 4, 0),
+        (json!([read, say]), &["page"; 2][..], 1, 1),
+    ] {
+        let (chat, run, reply, mut start) = files.run(&device, &steps);
+        let earlier = json!({ "role": "user", "content": format!("See {link}") });
+        start["messages"].as_array_mut().unwrap().insert(0, earlier);
+        start["links"] = json!([link]);
+        assert_eq!(device.put_run(run, &start).await.status, 201);
+        assert_eq!(device.ended(run).await["state"], "done");
+        let reply = chat.read(&device, reply).await;
+        let parts = reply["parts"].as_array().unwrap().iter();
+        let parts = parts.filter(|part| part["type"] == "tool" || part["type"] == "page");
+        let used: Vec<_> = parts.map(|part| part["type"].as_str().unwrap()).collect();
+        assert_eq!(used, kinds);
+        let mut calls = upstream.calls.lock().unwrap();
+        let offered = |call: &Value| call["tools"].as_array().map_or(0, Vec::len);
+        let replies = std::mem::take(&mut calls.replies);
+        assert_eq!((offered(&replies[0]), offered(&replies[1])), (5, tools));
+        assert_eq!(std::mem::take(&mut calls.pages).len(), opened);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_reply_that_goes_on_has_only_what_it_used_before(pool: PgPool) {
+    let (upstream, _home, device, files) = setup(&pool).await;
+    add(&pool, Fault::None).await;
+    let link = "https://example.com/tides";
+    let search = json!(["web_search", { "query": "tides" }]);
+    let read = json!(["read_page", { "page": 1 }]);
+    let say = command("say hello");
+    let (web, computer) = (["web_search", "read_page"], ["run_command", "edit_file"]);
+    for (before, then, kinds, has, has_not) in [
+        (&search, &say, ["search", "page"], web, computer),
+        (&read, &say, ["search", "page"], web, computer),
+        (&say, &search, ["tool", "tool"], computer, web),
+    ] {
+        let begin = |steps: Value| {
+            let (chat, run, reply, mut start) = files.run(&device, &steps);
+            let earlier = json!({ "role": "user", "content": format!("See {link}") });
+            start["messages"].as_array_mut().unwrap().insert(0, earlier);
+            start["links"] = json!([link]);
+            start["search"] = true.into();
+            (chat, run, reply, start)
+        };
+        let (chat, run, reply, mut start) = begin(json!([before]));
+        assert_eq!(device.put_run(run, &start).await.status, 201);
+        assert_eq!(device.ended(run).await["state"], "done");
+        upstream.calls.lock().unwrap().replies.clear();
+
+        // The model of this run carries out what the other message says.
+        start["messages"] = begin(json!([then])).3["messages"].take();
+        start["store"]["new_chat"] = Value::Null;
+        start["store"]["records"] = json!([]);
+        start["store"]["reply"]["append"] = true.into();
+        start["store"]["reply"]["base_revision"] =
+            chat.stored(&device, reply).await["revision"].take();
+        let second = Uuid::now_v7();
+        assert_eq!(device.put_run(second, &start).await.status, 201);
+        assert_eq!(device.ended(second).await["state"], "done");
+
+        let reply = chat.read(&device, reply).await;
+        let parts = reply["parts"].as_array().unwrap().iter();
+        let used: Vec<_> = parts.filter_map(|part| part["type"].as_str()).collect();
+        let used: Vec<_> = used
+            .into_iter()
+            .filter(|kind| ["search", "page", "tool"].contains(kind))
+            .collect();
+        assert!(used.len() > 1, "{used:?}");
+        assert!(used.iter().all(|kind| kinds.contains(kind)), "{used:?}");
+        let calls = upstream.calls.lock().unwrap();
+        for call in &calls.replies {
+            let offered = call["tools"].to_string();
+            assert!(
+                has_not.iter().all(|name| !offered.contains(name)),
+                "{offered}"
+            );
+        }
+        let offered = calls.replies[0]["tools"].to_string();
+        assert!(has.iter().all(|name| offered.contains(name)), "{offered}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_research_never_has_the_computer(pool: PgPool) {
+    let (_upstream, _home, device, files) = setup(&pool).await;
+    let (_, run, _, mut start) = files.run(&device, &json!([]));
+    start["research"] = json!({ "steps": ["a"] });
+    assert_eq!(device.put_run(run, &start).await.status, 400);
+    start.as_object_mut().unwrap().remove("computer");
+    assert_eq!(device.put_run(run, &start).await.status, 201);
+}
+
+#[sqlx::test(migrations = false)]
 async fn output_never_shows_beside_silence(pool: PgPool) {
     let (_upstream, _home, device, files) = setup(&pool).await;
     add(&pool, Fault::None).await;
@@ -480,73 +673,146 @@ async fn one_run_has_the_computer_and_the_next_finds_it(pool: PgPool) {
     assert_eq!(outcomes(&reply), ["unsaved"]);
 }
 
-#[sqlx::test(migrations = false)]
-async fn what_was_attached_stays_until_a_save_has_it(pool: PgPool) {
-    let (upstream, _home, device, files) = setup(&pool).await;
-    let first = add(&pool, Fault::None).await;
-    let upload = files.attach(&device, 1, "an", b"attached").await;
-    // A run without a step leaves it, and so does one that cannot save.
-    files.work(&device, &json!([])).await;
-    let reply = files
-        .work(&device, &json!([command("fill c 67200000")]))
-        .await;
-    assert_eq!(reply["unsavedFiles"], "tooLarge");
-    assert_eq!(first.file("uploads/an").unwrap(), b"attached");
-    // The next runs find it there. What the model made of it stays, and it is told.
-    for _ in 0..2 {
-        let steps = json!([command("put uploads/an worked on"), command("say on")]);
-        files.work(&device, &steps).await;
-        assert_eq!(first.file("uploads/an").unwrap(), b"worked on");
-    }
-    assert_eq!(first.file("uploads/an (2)").unwrap(), b"attached");
-    assert_eq!(first.inside.lock().unwrap().files.len(), 3);
-    assert_told_of_the_other_name(&upstream);
-    first.destroy();
-    assert_eq!(
-        files.head(&device).await["uploads"][0]["blob"],
-        json!(upload)
-    );
-
-    let second = add(&pool, Fault::None).await;
-    let reply = files
-        .work(&device, &json!([command("cat uploads/an")]))
-        .await;
-    assert_eq!(outcomes(&reply), ["attached"]);
-    let head = files.head(&device).await;
-    assert_eq!(head["uploads"], json!([]));
-    assert_eq!(blobs(&pool, &files.0).await, ids(&head["files"]["pieces"]));
-
-    // A name that leads elsewhere is not used. The model is told.
-    let revision = files.0.stored(&device, files.0.id).await["revision"].as_i64();
-    files
-        .attach(&device, revision.unwrap() + 1, "../x", b"no")
-        .await;
-    files.work(&device, &json!([command("say on")])).await;
-    assert_eq!(second.inside.lock().unwrap().files.len(), 1);
-    assert_eq!(files.head(&device).await["uploads"], json!([]));
+/// How many files wait for a run.
+async fn run_files(pool: &PgPool) -> i64 {
+    let count = sqlx::query_scalar("select count(*) from run_files");
+    count.fetch_one(pool).await.unwrap()
 }
 
-/// A run may end before its first step has told the model anything.
 #[sqlx::test(migrations = false)]
-async fn another_name_is_told_even_if_the_run_stops(pool: PgPool) {
+async fn what_a_message_brings_is_for_its_own_run_alone(pool: PgPool) {
     let (upstream, _home, device, files) = setup(&pool).await;
     let computer = add(&pool, Fault::None).await;
-    files.attach(&device, 1, "an", b"first").await;
-    files.work(&device, &json!([command("say on")])).await;
-    let next = files.0.stored(&device, files.0.id).await["revision"].as_i64();
-    let upload = files
-        .attach(&device, next.unwrap() + 1, "an", b"second")
-        .await;
-    let (_, run, _) = files.start(&device, &json!([command("hang")])).await;
-    until("the command runs", || computer.heard("hang") == 1).await;
-    assert_eq!(device.cancel(run).await.json().await["state"], "stopped");
-    let head = files.head(&device).await;
-    assert_eq!(head["uploads"][0]["blob"], json!(upload));
+    // One run uses no computer. Nothing of it is there for the next, in another chat.
+    for (steps, name) in [(json!([]), "other"), (json!([command("say on")]), "an")] {
+        let (_, run, _, mut start) = files.run(&device, &steps);
+        files
+            .attach(&device, run, &mut start, name, name.as_bytes())
+            .await;
+        assert_eq!(run_files(&pool).await, 1);
+        assert_eq!(device.put_run(run, &start).await.status, 201);
+        assert_eq!(device.ended(run).await["state"], "done");
+        assert_eq!(run_files(&pool).await, 0);
+    }
+    let names = || Vec::from_iter(computer.inside.lock().unwrap().files.keys().cloned());
+    assert_eq!(names(), ["uploads/an"]);
 
-    files.work(&device, &json!([command("say on")])).await;
-    assert_told_of_the_other_name(&upstream);
-    assert_eq!(computer.inside.lock().unwrap().files.len(), 2);
-    assert_eq!(files.head(&device).await["uploads"], json!([]));
+    // What another file of this name was made into stays, and the model is told. So it
+    // is of one that never came, and of one of another run.
+    let (_, other, _, mut theirs) = files.run(&device, &json!([]));
+    files
+        .attach(&device, other, &mut theirs, "theirs", b"no")
+        .await;
+    let (_, run, _, mut start) = files.run(&device, &json!([command("say on")]));
+    files
+        .attach(&device, run, &mut start, "an", b"second")
+        .await;
+    let list = start["computer"]["files"].as_array_mut().unwrap();
+    list.push(theirs["computer"]["files"][0].clone());
+    assert_eq!(device.put_run(run, &start).await.status, 201);
+    device.ended(run).await;
+    assert_eq!(names(), ["uploads/an", "uploads/an (2)"]);
+    let calls = upstream.calls.lock().unwrap().replies.clone();
+    let told = calls.last().unwrap()["messages"][2]["content"]
+        .as_str()
+        .unwrap();
+    assert!(
+        told.contains("an is in /workspace/uploads/an (2)"),
+        "{told}"
+    );
+    assert!(
+        told.ends_with("theirs could not be put on the computer."),
+        "{told}"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn files_of_a_run_that_never_starts_go(pool: PgPool) {
+    let (_upstream, home, device, files) = setup(&pool).await;
+    let put = async |run: Uuid, id: Uuid, size: usize| {
+        let path = format!("/v1/runs/{run}/files/{id}");
+        device.send("PUT", &path, &vec![1; size]).await.status
+    };
+    // Stopped while they are on their way: also what comes later is refused.
+    let run = Uuid::now_v7();
+    assert_eq!(put(run, Uuid::new_v4(), 10).await, 204);
+    assert_eq!(device.cancel(run).await.json().await["state"], "stopped");
+    assert_eq!(run_files(&pool).await, 0);
+    assert_eq!(put(run, Uuid::new_v4(), 10).await, 409);
+
+    // So many for a run, so much for a vault. Sent again, one takes its own place.
+    let run = Uuid::now_v7();
+    let ids: Vec<_> = (0..10).map(|_| Uuid::new_v4()).collect();
+    for id in &ids {
+        assert_eq!(put(run, *id, 10).await, 204);
+    }
+    assert_eq!(put(run, ids[0], 20).await, 204);
+    assert_eq!(put(run, Uuid::new_v4(), 10).await, 413);
+    for (at, status) in [204, 204, 204, 204, 204, 204, 413].into_iter().enumerate() {
+        assert_eq!(put(Uuid::now_v7(), ids[0], 10 << 20).await, status, "{at}");
+    }
+
+    // After an hour a run does not get them, and the next look removes them.
+    let (chat, run, reply, mut start) = files.run(&device, &json!([command("cat uploads/an")]));
+    sqlx::query("truncate run_files")
+        .execute(&pool)
+        .await
+        .unwrap();
+    files.attach(&device, run, &mut start, "an", b"old").await;
+    sqlx::query("update run_files set created_at = now() - interval '61 minutes'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    add(&pool, Fault::None).await;
+    let (_, running, _) = files.start(&device, &json!([command("hang")])).await;
+    assert_eq!(device.put_run(run, &start).await.status, 201);
+    device.cancel(running).await;
+    device.ended(run).await;
+    assert_ne!(outcomes(&chat.read(&device, reply).await), ["old"]);
+    files
+        .attach(&device, Uuid::now_v7(), &mut start, "an", b"old")
+        .await;
+    sqlx::query("update run_files set created_at = now() - interval '61 minutes'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    drop(home);
+    // An instance looks as it starts, and then each minute.
+    let upstream = common::upstream().await;
+    let _home = Instance::start_with(&upstream, &pool, with_computers).await;
+    let gone = async {
+        while run_files(&pool).await > 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(PATIENCE, gone).await.unwrap();
+}
+
+#[sqlx::test(migrations = false)]
+async fn what_a_message_brought_goes_with_a_deleted_chat_and_does_not_come_back(pool: PgPool) {
+    let (_upstream, home, device, files) = setup(&pool).await;
+    add(&pool, Fault::None).await;
+    let (chat, run, _, mut start) = files.run(&device, &json!([command("hang")]));
+    files.attach(&device, run, &mut start, "an", b"mine").await;
+    assert_eq!(device.put_run(run, &start).await.status, 201);
+    while device.delete_chat(chat.id).await.status != 204 {}
+    assert_eq!(device.ended(run).await["state"], "stopped");
+    // An instance looks as it starts, and then each minute.
+    drop(home);
+    let upstream = common::upstream().await;
+    let home = Instance::start_with(&upstream, &pool, with_computers).await;
+    let gone = async {
+        while run_files(&pool).await > 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(PATIENCE, gone).await.unwrap();
+    let device = device.at(home.address).await;
+    let back = json!({ "chat": chat.id });
+    assert_eq!(device.post_json("/v1/removed", &back).await.status, 204);
+    let question = start["store"]["records"][0]["id"].as_str().unwrap();
+    chat.read(&device, question.parse().unwrap()).await;
+    assert_eq!(run_files(&pool).await, 0);
 }
 
 #[sqlx::test(migrations = false)]
@@ -592,7 +858,7 @@ async fn a_fault_of_ours_wastes_no_computers(pool: PgPool) {
 async fn nothing_of_a_deleted_computer_comes_back(pool: PgPool) {
     let (_upstream, _home, device, files) = setup(&pool).await;
     let delete = async |files: &Files| {
-        assert_eq!(device.delete(&files.0.path()).await.status, 204);
+        assert_eq!(device.delete_chat(files.0.id).await.status, 204);
     };
     // While a command runs, and while the files are being saved.
     for in_save in [false, true] {
@@ -651,14 +917,18 @@ async fn a_run_with_a_computer_has_its_conditions(pool: PgPool) {
         device.put_run(run, &start).await.kind().await
     };
     for change in [
-        &|start: &mut Value| start["search"] = true.into(),
         &|start: &mut Value| start["kind"] = "compaction".into(),
         &|start: &mut Value| {
             start.as_object_mut().unwrap().remove("store");
         },
         &|start: &mut Value| start["computer"]["chat_id"] = start["store"]["chat_id"].clone(),
         &|start: &mut Value| start["computer"]["key"] = "AAAA".into(),
-    ] as [&dyn Fn(&mut Value); 5]
+        &|start: &mut Value| {
+            start["computer"]["files"] = json!([{ "id": Uuid::nil(), "name": "../x" }]);
+        },
+        // Pages of strangers never stand beside its files.
+        &|start: &mut Value| start["research"] = json!({ "steps": ["One"] }),
+    ] as [&dyn Fn(&mut Value); 6]
     {
         assert_eq!(refused(&device, change).await, "invalidRequest");
     }
@@ -667,7 +937,7 @@ async fn a_run_with_a_computer_has_its_conditions(pool: PgPool) {
     let without = Instance::start(&upstream, &pool).await;
     let elsewhere = device.at(without.address).await;
     let features = elsewhere.get("/v1/features").await.json().await;
-    assert!(features.get("computer").is_none());
+    assert!(features.get("workspace").is_none());
     assert_eq!(refused(&elsewhere, &|_| {}).await, "invalidRequest");
 
     // So many steps, and then the model has to answer.
@@ -722,10 +992,20 @@ async fn real_computers_do_what_the_stand_ins_do(pool: PgPool) {
         command("python3 -c 'a = bytearray(4 << 30)'"),
         command("head -c 9000000 /dev/urandom > large; sha256sum large"),
         command("exit 3"),
+        ["edit_file", { "path": "link", "old_string": "sum 2", "new_string": "sum ü" }],
+        command("cat result.txt uploads/an; readlink link"),
     ]);
-    let reply = files.work(&device, &steps).await;
+    let (chat, run, reply, mut start_of) = files.run(&device, &steps);
+    files
+        .attach(&device, run, &mut start_of, "an", b"attached\n")
+        .await;
+    assert_eq!(device.put_run(run, &start_of).await.status, 201);
+    assert_eq!(device.ended(run).await["state"], "done");
+    let reply = chat.read(&device, reply).await;
     let parts = tools(&reply);
-    assert_eq!(parts.len(), 9, "{parts:?}");
+    assert_eq!(parts.len(), 11, "{parts:?}");
+    assert_eq!(parts[9]["output"]["places"], 1);
+    assert_eq!(parts[10]["output"]["text"], "sum ü\nattached\nresult.txt\n");
     assert_eq!(parts[1]["output"]["text"], "sum 2\n");
     assert_eq!(parts[2]["output"]["file"]["size"], 6);
     assert_eq!(parts[3]["state"], "output-error");

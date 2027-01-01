@@ -225,6 +225,7 @@ compose_is no "a pre-launch script" "" '.pre_launch_script = "true"'
 
 step "What it can tell of the chat service's"
 chat_compose_is yes "one that keeps the rules"
+chat_compose_is yes "one with the key for notices" '.allowed_envs += ["PUSH_KEY"]' '.services.chat.environment.PUSH_KEY = "${PUSH_KEY}"'
 chat_compose_is no "one that keeps the disk" 'del(.requirements)'
 chat_compose_is no "one that says so" '.requirements.ephemeral_data_disk = false'
 chat_compose_is no "an older manifest version" '.manifest_version = 2'

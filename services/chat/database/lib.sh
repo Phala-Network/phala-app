@@ -4,6 +4,7 @@
 
 fail() { echo "$*" >&2; exit 1; }
 trap 'echo "$0: line $LINENO failed" >&2' ERR
+here=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 db=/data/postgres
 bin=/usr/lib/postgresql/18/bin
 export PGHOST=/run/postgresql PGUSER=postgres PGDATA=$db
@@ -27,13 +28,26 @@ base_before() {
     jq -er --argjson by "$2" --arg on "${3:+base_$(printf %08X "${3:-0}")}" 'map(.finish = (.finish_time | sub("[.][0-9]+"; "") | fromdateiso8601) | select(.finish < $by and (.backup_name | startswith($on))))
         | if length == 0 then error("no base backup had ended by then") else max_by(.finish).backup_name end' <<<"$list"
 }
-# of_the_service: the service has made these tables, all of them and to the end.
+# of_the_service: the service has made this database, all of it and to the end. Every migration that
+# was applied is made once more beside it, and what comes of that has to be there. So the image
+# has to know them all: it is the one that was released with the service, or a later one.
 of_the_service() {
-    local said
-    said=$(sql -d chat -c "select (select count(*) from unnest(array['vaults', 'people', 'key_wraps', 'chats', 'records', 'blobs', 'runs', 'draining', 'share_ids', 'shares', 'computers', 'guests', '_sqlx_migrations']) name where to_regclass(name) is not null)") || fail "the tables cannot be read"
-    [ "$said" = 13 ] || fail "only $said of 13 tables are there"
-    said=$(sql -d chat -c 'select count(*) > 0 and bool_and(success) from _sqlx_migrations') || fail "the version of the tables cannot be read"
-    [ "$said" = t ] || fail "the tables were not finished"
+    local applied version good sum file expected found missing
+    [ "$(sql -d chat -c "select to_regclass('_sqlx_migrations') is not null")" = t ] || fail "the service has never made its tables here"
+    applied=$(sql -d chat -F ' ' -c "select version, success, encode(checksum, 'hex') from _sqlx_migrations order by version") && [ -n "$applied" ] || fail "the version of the tables cannot be read"
+    sql -d postgres -c 'drop database if exists made_anew' -c 'create database made_anew' 2>/dev/null
+    while read -r version good sum; do
+        [ "$good" = t ] || fail "migration $version was not finished"
+        file=$(find "$here/migrations" -name "$(printf %04d "$version")_*.sql")
+        [ -n "$file" ] || fail "this image does not know migration $version: take the one that was released with the service"
+        [ "$(sha384sum <"$file" | cut -d' ' -f1)" = "$sum" ] || fail "migration $version was another one"
+        sql -d made_anew -f "$file" >/dev/null
+    done <<<"$applied"
+    expected=$(sql -d made_anew -f "$here/made-of.sql") && found=$(sql -d chat -f "$here/made-of.sql") || fail "the tables cannot be read"
+    [ -n "$expected" ] || fail "the tables cannot be read"
+    missing=$(LC_ALL=C comm -23 <(echo "$expected") <(echo "$found"))
+    [ -z "$missing" ] || fail "this is missing: $(head -3 <<<"$missing")"
+    sql -d postgres -c 'drop database made_anew'
 }
 
 # recover <to> <from archive> <target>: the state at that target, and nothing else. The target is a

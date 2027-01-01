@@ -3,11 +3,16 @@ import { addPhoto, receive } from "./Composer";
 import { expect, test } from "nsh/test";
 import { fakeService, idleService } from "./engine/fake-service";
 import { type ChatStorage, type HeadChange, type HeadNews, memoryStorage, memoryValues } from "./engine/storage";
+import { encode } from "./engine/stored";
 import { activePath, textOf } from "./engine/tree";
 import { ChatError, type Features, type Turn } from "./engine/types";
 import { chatModels } from "./engine/wire";
 import { createChatStore } from "./store";
 import type { ErasedNews } from "./unsent";
+import { offered } from "./engine/trial";
+
+// Each of them still works for when it is offered again.
+for (const way of Object.keys(offered) as (keyof typeof offered)[]) offered[way] = true;
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 const models = chatModels({ data: [{ id: "m", reasoning: { mandatory: false, supported_efforts: ["high", "none"], default_effort: "high" } }] });
@@ -310,42 +315,26 @@ test("what else was written stays on the device when a message with a picture co
   expect(await onDevice(kept)).toContain("Butter");
 });
 
-test("a chat is not called deleted while this device still has what was written in it", async () => {
+test("what was written for a chat stays until the service has deleted the chat, and goes then", async () => {
   const [kept, chats] = [memoryStorage(), memoryStorage()];
-  let full = false;
-  const disk: ChatStorage = { ...kept, remove: async (chat) => { if (full) throw new Error("No room."); return kept.remove(chat); } };
-  const { store, send, texts, question } = await cuttable({ kept: disk, chats });
-  const tried = (task: Promise<unknown>) => task.then((result) => result ?? "done", () => "failed");
-  /** Deletes a chat with a draft: first in vain, so that all of it stays, and then with it. */
-  const deleted = async (id: string, remove: () => Promise<unknown>) => {
-    await store.unsent.flush();
-    expect(await onDevice(kept)).toContain("Mine");
-    full = true;
-    const said = await tried(remove());
-    expect([store.unsent.draft(id).text, store.engine.state().conversations.some((chat) => chat.id === id)]).toEqual(["Mine", true]);
-    full = false;
-    expect(await tried(remove())).toBe("done");
-    await store.unsent.flush();
-    expect(await onDevice(kept)).not.toContain("Mine");
-    return said;
-  };
-  const written = async (binned = true) => {
+  let broken = true;
+  const { store, send } = await cuttable({ kept, chats: { ...chats, remove: async (...asked) => { if (broken) throw new ChatError("network", "None."); await chats.remove(...asked); } } });
+  for (const which of ["bin", "all"] as const) {
     store.engine.create();
     await send("Bread");
     store.unsent.writeDraft((draft) => ({ ...draft, text: "Mine" }));
     const { id } = store.selected();
-    if (binned) await store.engine.bin(id);
-    return id;
-  };
-  const one = await written();
-  expect(await deleted(one, () => store.remove(one))).toBe("failed");
-  expect(await deleted(await written(), store.emptyBin)).toBe("left");
-  expect(await deleted(await written(), store.removeAll)).toBe("left");
-  // With its only message a chat goes too.
-  const last = await written(false);
-  const message = question("Bread");
-  expect(await deleted(last, () => store.engine.erase(message, true))).toBe("failed");
-  expect(texts()).toEqual([]);
+    if (which === "bin") await store.engine.bin(id);
+    const remove = async () => { const asked = (await store.asked(which))!; return which === "bin" ? store.emptyBin(asked) : store.removeAll(asked); };
+    broken = true;
+    expect([which, await remove()]).toEqual([which, "left"]);
+    await store.unsent.flush();
+    expect([store.unsent.draft(id).text, store.engine.state().conversations.some((chat) => chat.id === id), (await onDevice(kept)).includes("Mine")]).toEqual(["Mine", true, true]);
+    broken = false;
+    expect([which, await remove()]).toEqual([which, "done"]);
+    await store.unsent.flush();
+    expect(await onDevice(kept)).not.toContain("Mine");
+  }
 });
 
 test("what is deleted in one tab goes from the edits and drafts of another", async () => {
@@ -374,3 +363,32 @@ test("what is deleted in one tab goes from the edits and drafts of another", asy
   expect(await onDevice(kept)).not.toContain("Rolls");
   expect(await onDevice(kept)).not.toContain("Butter");
 });
+
+test("after the connection was lost the computer waits for what another device saved", async () => {
+  const storage = memoryStorage();
+  const online = signal(true);
+  const turns: Turn[] = [];
+  let hear = () => {};
+  let slow = false;
+  const service = fakeService({ chats: storage, answer: (turn) => { turns.push(turn); return {}; } });
+  const model = { id: "m", name: "M", fullName: "M", uncensored: false, acceptsImages: false, takesTools: true };
+  const store = createChatStore({
+    account: "account", device: memoryValues(), online, model: "m",
+    // The list waits for changes, and does not notice that the connection is gone.
+    storage: { ...storage, changes: () => new Promise(() => {}), record: async (chat, id) => { if (slow && id === "account") await new Promise<void>((resolve) => { hear = resolve; }); return storage.record(chat, id); } },
+    transport: { ...service.transport, listModels: async () => [model], features: async () => ({ workspace: { maxFileBytes: 1, maxFiles: 1 } }) },
+  });
+  const until = async (ready: () => boolean) => { for (let tries = 0; tries < 200 && !ready(); tries++) await new Promise((resolve) => setTimeout(resolve, 5)); };
+  const ask = async (text: string) => { const before = turns.length; store.engine.send({ text }, "m"); await until(() => turns.length > before); return Boolean(turns.at(-1)!.computer); };
+  await until(store.canCompute);
+  expect(await ask("One")).toBe(true);
+  online.set(false);
+  await storage.write({ chat: "account", id: "account", revision: 1, data: encode({ instructions: "", computer: false }) });
+  slow = true;
+  online.set(true);
+  expect(await ask("Two")).toBe(false);
+  hear();
+  await until(() => store.settings().computer === false);
+  expect([store.settings().computer, await ask("Three")]).toEqual([false, false]);
+});
+

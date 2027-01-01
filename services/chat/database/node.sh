@@ -14,7 +14,7 @@
 #   SYSTEM              Postgres' system identifier of the database, which `first` prints. For restore
 #                       that of the archive FROM, from database.json and not from the archive
 #   CA, CERTIFICATE, KEY   in base64, from certificates.sh
-#   CHAT_PASSWORD, OPERATOR_PASSWORD   for first and restore
+#   CHAT_PASSWORD, POOL_PASSWORD, OPERATOR_PASSWORD   for first and restore
 #   REPLICATION_PASSWORD               always
 #   PRIMARY             for copy: <app id>.<gateway's domain> of the main machine
 set -Eeuo pipefail
@@ -33,10 +33,11 @@ empty_disk() { [ ! -e "$db" ] || fail "there is a database on this disk: system 
 # nothing_in <folder of the store>. An answer that does not come is no empty folder.
 nothing_in() { local there; there=$(store "$1" st ls) || fail "$1 cannot be read"; [[ $there =~ ^type[^$'\n']*$ ]] || fail "there is something in $1"; }
 passwords() {
-    sql -d postgres --set chat="${CHAT_PASSWORD:?}" --set replication="${REPLICATION_PASSWORD:?}" --set operator="${OPERATOR_PASSWORD:?}" <<'END'
+    sql -d postgres --set chat="${CHAT_PASSWORD:?}" --set pool="${POOL_PASSWORD:?}" --set replication="${REPLICATION_PASSWORD:?}" --set operator="${OPERATOR_PASSWORD:?}" <<'END'
 set synchronous_commit = local;
 set password_encryption = 'scram-sha-256';
 alter role chat password :'chat';
+alter role computer_pool password :'pool';
 alter role replicator password :'replication';
 alter role operator password :'operator';
 END
@@ -56,6 +57,7 @@ run)
     cat >/tmp/access <<'END'
 local   all         all                 trust
 hostssl chat        chat        all     scram-sha-256
+hostssl chat        computer_pool all   scram-sha-256
 hostssl replication replicator  all     scram-sha-256 clientcert=verify-ca
 hostssl postgres    operator    all     scram-sha-256 clientcert=verify-ca
 END
@@ -84,6 +86,8 @@ revoke execute on function pg_cancel_backend, pg_terminate_backend from public;
 revoke execute on function pg_cancel_backend, pg_terminate_backend from public;
 \connect postgres
 create role chat login connection limit 80;
+-- For services/computer-pool. It may do nothing until `operate.sh pool` gives it its rights.
+create role computer_pool login connection limit 5;
 create role replicator login replication;
 -- For operate.sh: to look, to change which machine is the main one, and to change passwords.
 create role operator login in role pg_monitor, pg_checkpoint;
@@ -91,7 +95,7 @@ create role operator login in role pg_monitor, pg_checkpoint;
 alter role operator set log_min_error_statement = 'panic';
 create function set_password(role text, password text) returns void language plpgsql security definer set search_path = pg_catalog as $$
 begin
-    if role is null or password is null or role not in ('chat', 'replicator', 'operator') or length(password) < 8 then raise 'not this role, or no password'; end if;
+    if role is null or password is null or role not in ('chat', 'computer_pool', 'replicator', 'operator') or length(password) < 8 then raise 'not this role, or no password'; end if;
     execute format('alter role %I password %L', role, password);
 exception when others then
     -- What Postgres says of it names the whole statement.
@@ -102,6 +106,7 @@ grant execute on function set_password to operator;
 grant execute on function pg_promote, pg_reload_conf to operator;
 grant alter system on parameter primary_conninfo to operator;
 create database chat owner chat;
+revoke temporary on database chat from public;
 END
     passwords
     "$bin/pg_ctl" --pgdata "$db" --wait stop >/dev/null
@@ -127,8 +132,11 @@ restore)
     recover "$db.part" "$FROM" "${TARGET:?}"
     of_the_service
     # Once, and here, where nobody has reached it yet.
-    sql -d chat -f "$(dirname "$(readlink -f "$0")")/after-restore.sql"
-    [ "$(sql -d chat -c 'select (select count(*) from vaults where seq <> purged_seq or deletion_asked_on is not null) + (select count(*) from shares where ended_at is null) + (select count(*) from draining)')" = 0 ] || fail "the repairs after a restore were not made"
+    sql -d chat -f "$here/after-restore.sql"
+    [ "$(sql -d chat -c 'select (select count(*) from vaults where seq <> purged_seq or deletion_asked_on is not null) + (select count(*) from shares where ended_at is null)')" = 0 ] || fail "the repairs after a restore were not made"
+    for emptied in $(sed -n 's/^delete from \([a-z_]*\);$/\1/p' "$here/after-restore.sql"); do
+        [ "$(sql -d chat -c "select count(*) from $emptied")" = 0 ] || fail "the repairs after a restore were not made: $emptied"
+    done
     passwords
     "$bin/pg_ctl" --pgdata "$db.part" --wait stop >/dev/null
     rm -f "$db.part/postgresql.auto.conf"; touch "$db.part/postgresql.auto.conf"

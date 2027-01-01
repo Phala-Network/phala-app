@@ -30,7 +30,7 @@ async fn a_model_searches_three_times_and_answers(pool: PgPool) {
     let features = device.get("/v1/features").await.json().await;
     assert_eq!(
         features["search"],
-        json!({ "provider": "Exa", "perDay": 50 })
+        json!({ "provider": "Exa", "perDay": 50, "links": true })
     );
     let (run, reply) = ask(&device, QUERY).await;
 

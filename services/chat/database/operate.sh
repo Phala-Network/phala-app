@@ -9,8 +9,11 @@
 #                                 alone had of the last seconds is lost with it
 #   operate.sh follow <name>      the standby <name> follows the main machine of database.json: what
 #                                 is left of a switch that stopped after the promotion
-#   operate.sh password <name> <role>   gives `chat`, `replicator` or `operator` the password in
-#                                 NEW_PASSWORD, on the main machine <name>
+#   operate.sh password <name> <role>   gives `chat`, `computer_pool`, `replicator` or `operator`
+#                                 the password in NEW_PASSWORD, on the main machine <name>
+#   operate.sh pool <name>        gives the program that makes the computers its rights, on the main
+#                                 machine <name>. Once, after the service has made its tables.
+#                                 It comes as the service does, with CHAT_PASSWORD
 #
 # In the directory where it is called:
 #   machines.json   {"a": {"cvm": "<its id>", "address": "<app id>.<gateway's domain>"}, "b": …, "c": …}
@@ -24,10 +27,11 @@ fail() { echo "STOPPED: $*" >&2; exit 1; }
 : "${OPERATOR_PASSWORD:?}" "${IMAGE:?}"
 of() { jq -er --arg name "$1" ".[\$name].$2" machines.json; }
 host() { local address; address=$(of "$1" address); echo "${address%%.*}-5432s.${address#*.}"; }
+login=operator base=postgres
 # sql <machine> <options of psql…>
 sql() {
     docker run --rm -i --network "${NETWORK:-bridge}" --user "$(id -u):$(id -g)" -v "$PWD/keys:/keys:ro" -e PGPASSWORD="$OPERATOR_PASSWORD" "$IMAGE" timeout "${PATIENCE:-90}" psql \
-        "host=$(host "$1") port=443 dbname=postgres user=operator connect_timeout=10 sslmode=verify-full sslnegotiation=direct sslrootcert=/keys/ca.crt sslcert=/keys/operator.crt sslkey=/keys/operator.key" \
+        "host=$(host "$1") port=443 dbname=$base user=$login connect_timeout=10 sslmode=verify-full sslnegotiation=direct sslrootcert=/keys/ca.crt sslcert=/keys/operator.crt sslkey=/keys/operator.key" \
         -XAtq --set ON_ERROR_STOP=1 "${@:2}"
 }
 jq -e '(keys == ["a", "b", "c"]) and all(.[]; (keys == ["address", "cvm"]) and (.cvm | test("^[A-Za-z0-9_-]+$")) and (.address | test("^[a-z0-9]+([.][a-z0-9-]+)+$")))
@@ -122,9 +126,15 @@ status)
 settings) named "${2:-}"; settings "$2" ;;
 password)
     named "${2:-}"
-    [[ ${3:-} =~ ^(chat|replicator|operator)$ ]] || fail "there is no role ${3:-}"
+    [[ ${3:-} =~ ^(chat|computer_pool|replicator|operator)$ ]] || fail "there is no role ${3:-}"
     sql "$2" --set role="$3" --set password="${NEW_PASSWORD:?}" <<<"select set_password(:'role', :'password');" >/dev/null
     echo "$3 has a new password"
+    ;;
+pool)
+    named "${2:-}"
+    OPERATOR_PASSWORD=${CHAT_PASSWORD:?} login=chat base=chat
+    sql "$2" --single-transaction <"$(dirname "$(readlink -f "$0")")/pool-rights.sql"
+    echo "computer_pool has its rights"
     ;;
 follow)
     named "${2:-}"; known
@@ -183,5 +193,5 @@ switch)
         follow "$name" "$best" || fail "$name DOES NOT FOLLOW $best. So nothing is saved yet. Try \`operate.sh follow $name\`, or make it anew with \`copy\`"
     done
     ;;
-*) sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+*) sed -n '2,16s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

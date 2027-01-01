@@ -36,8 +36,8 @@ export function sealedStorage(storage: ChatStorage, key: CryptoKey): ChatStorage
     return new TextDecoder().decode(await crypto.subtle.decrypt(algorithm(whole.slice(0, NONCE), place), key, whole.slice(NONCE)));
   };
   return {
-    heads: async () => openAll(await storage.heads()),
-    records: async (chats) => openAll(await storage.records(chats)),
+    heads: async () => openAll([...await storage.heads()]),
+    records: async (chats) => openAll([...await storage.records(chats)]),
     readTo: storage.readTo,
     async record(chat, id) {
       const record = await storage.record(chat, id);

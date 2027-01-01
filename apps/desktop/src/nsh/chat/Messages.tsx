@@ -1,26 +1,33 @@
 import { type ClipboardItem, computed, effect, type InputRef, linkedSignal, platform, signal, Text, untracked, View, type ViewRef, type JSX } from "nsh";
-import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, toneColor, type IconSource, WRITING } from "../ui";
+import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, toneColor, type IconSource, Unfold, WorkingMark, WRITING } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
 import { attachmentsOf, sourcesOf, textOf, textWithSources } from "./engine/tree";
-import type { AssistantMessage, Attachment, Conversation, GivenFile, Message, MessagePart, ReasoningPart, Source, UserMessage } from "./engine/types";
+import type { AssistantMessage, Attachment, Conversation, GivenFile, Message, MessagePart, PagePart, ReasoningPart, Source, UserMessage } from "./engine/types";
 import { passagesOf } from "./engine/quote";
 import { WISHES } from "./engine/wire";
 import { toHtml } from "./formats";
 import { errorText, t } from "./i18n";
 import type { Found } from "./find";
 import { asDocument, readMarkdown } from "./markdown-document";
-import { Caret, type CodeFolds, FoundText, Markdown } from "./Markdown";
+import { type CodeFolds, FoundText, Markdown } from "./Markdown";
 import { MessageInput } from "./MessageInput";
+import { MessageTime, messageTime } from "./MessageTime";
 import { itemInPlaceOf, type PreviewItem } from "./preview/find";
+import { FileCards } from "./preview/FileCards";
 import { PreviewCard, PreviewCards } from "./preview/Preview";
 import type { ReadAloud } from "./read-aloud";
 import { cutShort, endedBy, shownProof } from "./reply-end";
+import { shownParts } from "./reply-parts";
 import type { SaveFile } from "./save-file";
 import { smoothText } from "./smooth-text";
 import type { ThinkingLevel } from "./thinking";
-import { ComputerStep, filesNote } from "./Computer";
+import { ComputerStep, ComputerUse, filesNote } from "./Computer";
+import { LinkedPage, readingOf, UnreadLinks } from "./LinkedPage";
+import { unreadLinks } from "./engine/links";
+import { costOf, isPlan, linksFor, openPlan, plannedFor, workIn } from "./engine/research";
+import { PlanCard, ReadSources, type ResearchOffer, ResearchStep, SteerBar, WorkLine } from "./Research";
 import { WebSearch } from "./WebSearch";
 
 export interface MessageActions {
@@ -31,6 +38,8 @@ export interface MessageActions {
   edit: (message: UserMessage) => void;
   /** Sends a message again with another text. */
   sendEdited: (message: UserMessage, text: string) => void;
+  /** What the user is asked about such a text before it goes, if anything. False when it is not to go. */
+  askFirst: (text: string) => Promise<boolean> | undefined;
   /** Whether the chosen model cannot read what is attached. */
   unreadable: (message: UserMessage) => boolean;
   /** Asks for another version, with what should be different if anything. */
@@ -41,6 +50,7 @@ export interface MessageActions {
   chooseModel: (message: AssistantMessage) => void;
   sayWish: (message: AssistantMessage) => void;
   resume: (message: AssistantMessage) => void;
+  stop: () => void;
   switchVersion: (message: Message, step: number) => void;
   /** Starts a new chat with everything up to a reply. A temporary chat has no such copy. */
   branch?: (message: AssistantMessage) => void;
@@ -52,10 +62,21 @@ export interface MessageActions {
   openMemory: () => void;
   /** Opens something the reply made beside the chat. */
   preview: (item: PreviewItem) => void;
+  /** Opens a file that the model gave beside the chat. */
+  openGiven: (message: Message, file: GivenFile) => void;
   /** Saves a file that the model gave. */
   saveGiven: (file: GivenFile) => Promise<void>;
-  openBilling: () => void;
+  /** Absent where the provider has no page for it. */
+  openBilling?: () => void;
   signIn: () => void;
+  /** Absent where the service does no research. */
+  research?: {
+    /** For the card of a plan: this one, or that of a research. */
+    offer: (planId: string, model: string) => ResearchOffer;
+    /** Opens the card of a research again, to change or repeat it. */
+    again: (start: UserMessage) => void;
+    steer: (reply: AssistantMessage, said: { text?: string; finish?: boolean }) => Promise<void>;
+  };
 }
 
 /** Which version of a message is shown, counted from 1. */
@@ -124,8 +145,8 @@ function More(props: { message: Message; actions: MessageActions; /** Begins to 
       ...message.role === "assistant" && text && branch ? [{ label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", disabled, onSelect: () => branch(message) }] : [],
     ];
     return [
-      ...further.length ? [{ actions: further }] : [],
-      { actions: [{ label: t("message.delete"), icon: icons.trash, symbol: "trash", destructive: true, disabled, onSelect: () => remove(message) }] },
+      ...further.length ? [{ title: messageTime(message), actions: further }] : [],
+      { title: further.length ? undefined : messageTime(message), actions: [{ label: t("message.delete"), icon: icons.trash, symbol: "trash", destructive: true, disabled, onSelect: () => remove(message) }] },
     ];
   };
   return <ActionsButton label={t("message.more")} icon={icons.ellipsis} sections={sections()} />;
@@ -180,6 +201,8 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
   const editing = () => props.edits.text(props.message.id) !== undefined;
   let pencil: ViewRef | undefined;
   const edit = () => {
+    // The steps are changed on their card, which says what they cost.
+    if (props.message.research?.steps && props.actions.research) return props.actions.research.again(props.message);
     if (isPhone) return props.actions.edit(props.message);
     props.edits.begin(props.message.id, text());
   };
@@ -216,6 +239,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
         </View>
       </If>
       <View class={`-mr-2 flex-row items-center ${REVEALED}`}>
+        <MessageTime message={props.message} />
         <Versions message={props.message} version={props.version} actions={props.actions} />
         <If when={text()}>
           <Action label={copied() === props.message.id ? t("common.copied") : t("message.copy")} icon={copied() === props.message.id ? icons.check : icons.copy}
@@ -240,9 +264,16 @@ function EditedMessage(props: { message: UserMessage; edits: Edits; actions: Mes
   });
   const unreadable = () => props.actions.unreadable(props.message);
   const canSend = () => !props.actions.busy() && props.actions.ready() && !unreadable() && Boolean(text().trim() || attachmentsOf(props.message).length);
-  const send = () => {
-    if (!canSend()) return;
+  let asking = false;
+  const send = (asked = false) => {
+    if (!canSend() || asking) return;
     const edited = text();
+    const answer = asked ? undefined : props.actions.askFirst(edited);
+    if (answer) {
+      asking = true;
+      void answer.then((goes) => { asking = false; if (goes) send(true); });
+      return;
+    }
     props.edits.end(props.message.id);
     props.actions.sendEdited(props.message, edited);
   };
@@ -273,6 +304,19 @@ export function createUnfolded() {
 /** Whether its earlier messages are being summarised. */
 export const makingRoom = (chat?: Conversation) => Boolean(chat?.compactions?.some(({ status }) => status === "streaming"));
 
+/** Whether what this names goes on for more than half a second. */
+function takesLong(what: () => string | undefined) {
+  const long = linkedSignal(() => { what(); return false; });
+  effect(() => {
+    if (!what()) return;
+    const timer = setTimeout(() => long.set(true), 500);
+    return () => clearTimeout(timer);
+  });
+  return long;
+}
+
+/** The place of a research's work among what is unfolded: behind every part. */
+const WORK = -1;
 /** A reply shown so soon after it was asked for was asked for here. */
 const NEW = 2000;
 
@@ -302,6 +346,8 @@ export function Reply(props: {
   shown: (id: string) => boolean;
   /** What can be done with it besides copying and hearing it. Absent beside the page. */
   actions?: MessageActions;
+  /** For a plan or a research: the chat it is in, and what can be done there. */
+  research?: { chat: Conversation; offer?: () => ResearchOffer; steer?: (said: { text?: string; finish?: boolean }) => Promise<void> };
   /** In place of showing its proof here. */
   onProof?: () => void;
 }) {
@@ -317,13 +363,31 @@ export function Reply(props: {
   const more = (actions: MessageActions) => <More message={props.message} actions={actions} onAloud={isPhone && canRead() && !reading() ? read : undefined} />;
   /** Then it is beside what can be done about the error. */
   const moreAtError = () => Boolean(props.message.error) && props.message.error?.kind !== "verification" && !waiting();
+  /** As they are stored. What one shows may be less: `shown`. */
   const parts = () => props.message.parts;
+  const planned = () => props.research?.offer && openPlan(props.research.chat, props.message, text());
+  const work = computed(() => workIn(parts()));
+  /** Open while it goes on, and folded behind its line once the report is there, unless the user says otherwise. */
+  const workOpen = () => props.unfolded.has(props.message.id, WORK) !== (streaming() || !text());
+  /** Where the model wrote more than the plan, that shows above the card. */
+  const onlyPlan = () => Boolean(planned()) && text().split("\n").filter((line) => line.trim()).length === planned()!.length;
+  /** Each part that shows, with its place among all. */
+  const shown = computed(() => onlyPlan() ? [] : shownParts(parts()).filter(({ index }) => index >= work() || workOpen()));
+  const brokenStep = (index: number) => {
+    const step = parts()[index];
+    return step?.type === "step" && step.notes === undefined && (!streaming() || parts().slice(index + 1).some(({ type }) => type === "step"));
+  };
+  /** The linked pages that the finished reply was written without. */
+  const unread = () => { const chat = props.research?.chat; return chat && props.message.status === "done" && !isPlan(chat, props.message) ? unreadLinks(linksFor(chat, props.message), parts()) : []; };
+  const price = () => props.research?.offer?.().price;
+  /** A research that broke off goes on behind its last notes. */
+  const goesOn = () => props.last && work() > 0 && !streaming() && props.message.status !== "done";
   const sources = computed(() => sourcesOf(props.message));
   let there: { id: string; parts: number } | undefined;
   /** Whether a part begins in front of the reader: any of a new reply, and of another one those that were not there from the start. */
   const fresh = (index: number) => untracked(() => {
-    const { id, createdAt } = props.message;
-    if (there?.id !== id) there = { id, parts: Date.now() - createdAt < NEW ? 0 : parts().length };
+    const { id, createdAt, parts } = props.message;
+    if (there?.id !== id) there = { id, parts: Date.now() - createdAt < NEW ? 0 : parts.length };
     return index >= there.parts;
   });
   /** The card in place of a page or document, once it can be opened. */
@@ -334,22 +398,24 @@ export function Reply(props: {
   };
   /** The model has yet to write its first words, or reads what a search or a step gave. */
   const thinking = () => {
-    const last = parts().at(-1);
-    return !last || (last.type === "search" && Boolean(last.sources ?? last.error)) || (last.type === "tool" && last.state !== "input-available");
+    const last = shownParts(parts()).at(-1)?.part;
+    return !last || (last.type === "search" && Boolean(last.sources ?? last.error)) || (last.type === "page" && Boolean(last.read ?? last.error)) || last.type === "step" || last.type === "steer" || (last.type === "tool" && last.state !== "input-available");
   };
+  /** Whether the last words are still coming to the page. What stands below them waits, as it would be pushed down. */
+  const flows = signal(false);
+  const settled = () => !streaming() && !flows();
   /** The part being written now. */
-  const active = (index: number) => streaming() && !stopping() && index === parts().length - 1;
+  const active = (place: number) => streaming() && !stopping() && place === shown().length - 1;
   const early = () => cutShort(props.message, props.temporary);
   const proof = () => shownProof(props.message);
   /** The reply whose check has yet to end. */
   const unchecked = computed(() => proof()?.state === "verifying" ? props.message.id : undefined);
-  /** The check takes long enough to say so. Until then its place stays empty, as a word that shows for a moment only flickers. */
-  const slow = linkedSignal(() => { unchecked(); return false; });
-  effect(() => {
-    if (!unchecked()) return;
-    const timer = setTimeout(() => slow.set(true), 500);
-    return () => clearTimeout(timer);
-  });
+  /** These take long enough to say so. Until then their place stays empty, as words that show for a moment only flicker. */
+  const slow = takesLong(unchecked);
+  const stopsSlowly = takesLong(() => stopping() ? props.message.id : undefined);
+  /** Whether the reader saw it being written, and so sees its foot come. */
+  let seen = false;
+  effect(() => { if (streaming()) seen = true; });
   /** The last reply shows what can be done with it, one that is read aloud how to stop that, and one without a proof that it lacks it. */
   const revealed = () => props.last || reading() || (proof() && proof()?.state !== "verified") ? "" : REVEALED;
   return (
@@ -357,24 +423,36 @@ export function Reply(props: {
       <View class="min-h-8 justify-center">
         <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
       </View>
-      <Each of={parts().map((_, index) => index)}>
-        {(index) => <Part part={parts()[index()]} sources={sources()} active={active(index())} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} onSave={props.saveFile && props.actions?.saveGiven} found={props.found?.(index())} instead={instead} />}
+      <If when={work()}><WorkLine message={props.message} of={props.research && plannedFor(props.research.chat, props.message)?.length} cost={streaming() || !price() ? undefined : costOf(props.message, price()!)} open={workOpen()} onToggle={() => props.unfolded.toggle(props.message.id, WORK)} /></If>
+      <Each of={shown().map(({ index }) => index)}>
+        {(index, place) => <Part part={shown()[place()]?.part} broken={brokenStep(index())} sources={sources()} active={active(place())} complete={props.message.status === "done"} onFlow={place() === shown().length - 1 ? flows.set : undefined} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} onText={props.actions && ((page) => props.actions!.preview(readingOf(props.message.id, page)))} found={props.found?.(index())} instead={instead} />}
       </Each>
-      <If when={props.actions}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
-      <If when={streaming() && !stopping() && thinking()}><View class="h-6 justify-center"><Caret /></View></If>
+      <If when={planned()}>{(steps) => <PlanCard id={props.message.id} steps={steps()} offer={props.research!.offer!()} />}</If>
+      <If when={settled() && props.last && !planned() && props.research && isPlan(props.research.chat, props.message) && props.message.status === "done"}><Note text={t("research.noPlan")} /></If>
+      <If when={streaming() && !stopping() && work() === parts().length && work() ? props.research?.steer : undefined}>{(steer) => <SteerBar steer={steer()} />}</If>
+      <If when={settled() && unread().length}><UnreadLinks links={unread()} /></If>
+      <If when={settled() && work() && text()}><ReadSources message={props.message} /></If>
+      <If when={(streaming() || settled()) && !planned() ? props.actions : undefined}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
+      <FileCards message={props.message} onOpen={props.actions && ((file) => props.actions!.openGiven(props.message, file))} onSave={props.saveFile && props.actions?.saveGiven} />
+      {/* As high as the lines that may take its place, with the mark where theirs is. */}
+      <If when={streaming() && !stopping() && thinking()}><View class="min-h-8 pointer-coarse:min-h-(--touch) justify-center"><WorkingMark working /></View></If>
       <If when={streaming() && !stopping() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
-      <If when={stopping()}><Note text={t(props.reconnecting ? "message.stopsLater" : "message.stopping")} /></If>
-      <If when={filesNote(props.message)}>{(note) => <View role="status"><Note text={note()} /></View>}</If>
-      <If when={early()}>
+      <If when={stopping() && (props.reconnecting || stopsSlowly())}><Note text={t(props.reconnecting ? "message.stopsLater" : "message.stopping")} /></If>
+      <ComputerUse message={props.message} working={streaming() && !stopping()} onStop={props.actions?.stop} />
+      <If when={settled() ? filesNote(props.message) : undefined}>{(note) => <View role="status"><Note text={note()} /></View>}</If>
+      <If when={settled() && early()}>
         <View class="flex-row flex-wrap items-center gap-2">
           <Note text={early()!} />
-          <If when={props.last && (text() || props.asked) ? props.actions : undefined}>
+          <If when={props.last && !goesOn() && (text() || props.asked) ? props.actions : undefined}>
             {(actions) => <Button size="xs" label={text() ? t("message.continue") : t("common.tryAgain")} disabled={actions().busy() || !actions().ready()}
               onPress={() => (text() ? actions().resume : actions().retry)(props.message)} />}
           </If>
         </View>
       </If>
-      <If when={endedBy(props.message)}>{(end) => <Note text={end()} />}</If>
+      <If when={settled() && goesOn() ? props.actions : undefined}>
+        {(actions) => <View class="flex-row flex-wrap items-center gap-2"><Note text={t("research.stays")} /><Button size="xs" label={t("research.goOn")} disabled={actions().busy() || !actions().ready()} onPress={() => actions().resume(props.message)} /></View>}
+      </If>
+      <If when={settled() ? endedBy(props.message) : undefined}>{(end) => <Note text={end()} />}</If>
       <If when={waiting()}><View role="status"><Note text={t("compact.waiting")} /></View></If>
       <If when={waiting() ? undefined : props.message.error}>
         {(error) => (
@@ -385,7 +463,7 @@ export function Reply(props: {
               <If when={error().kind === "verification" ? undefined : props.actions}>
                 {(actions) => (
                   <View class="flex-row gap-2">
-                    <If when={error().kind === "quota"}><Button size="xs" label={t("common.billing")} icon={icons.creditCard} onPress={actions().openBilling} /></If>
+                    <If when={error().kind === "quota" ? actions().openBilling : undefined}>{(open) => <Button size="xs" label={t("common.billing")} icon={icons.creditCard} onPress={() => open()()} />}</If>
                     <If when={error().kind === "unauthorized"}><Button size="xs" label={t("account.again")} onPress={actions().signIn} /></If>
                     <If when={props.asked}><Button size="xs" label={t("common.tryAgain")} icon={icons.rotateCw} disabled={actions().busy() || !actions().ready()} onPress={() => actions().retry(props.message)} /></If>
                     {more(actions())}
@@ -396,8 +474,8 @@ export function Reply(props: {
           </View>
         )}
       </If>
-      <If when={!streaming() || proof()}>
-        <View class={`-ml-2 flex-row flex-wrap items-center ${revealed()}`}>
+      <If when={settled() || (streaming() && proof())}>
+        <Unfold still={!seen}><View class={`-ml-2 flex-row flex-wrap items-center ${revealed()}`}>
           <If when={!streaming()}>
             <If when={props.actions}>{(actions) => <Versions message={props.message} version={props.version} actions={actions()} />}</If>
             <If when={text()}>
@@ -418,7 +496,8 @@ export function Reply(props: {
               </View>
             )}
           </If>
-        </View>
+          <If when={!streaming()}><MessageTime message={props.message} /></If>
+        </View></Unfold>
       </If>
     </View>
   );
@@ -454,18 +533,24 @@ function Again(props: { message: AssistantMessage; actions: MessageActions }) {
 }
 
 /** One piece of a reply, at its place. Kinds without a look of their own are left out. */
-function Part(props: { part?: MessagePart; sources: readonly Source[]; active: boolean; /** Whether it begins in front of the reader. */ fresh: boolean; /** Whether its stream is lost for now. */ lost: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; onSave?: (file: GivenFile) => Promise<void>; found?: Found; instead?: (code: string) => (() => JSX.Element) | undefined }) {
+function Part(props: { part?: MessagePart; /** A step of a research that broke off. */ broken: boolean; sources: readonly Source[]; active: boolean; /** Whether the reply ended by itself. */ complete: boolean; /** Is told whether its words are still coming to the page. */ onFlow?: (flows: boolean) => void; /** Whether it begins in front of the reader. */ fresh: boolean; /** Whether its stream is lost for now. */ lost: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; /** Opens the text of a linked page. */ onText?: (page: PagePart) => void; found?: Found; instead?: (code: string) => (() => JSX.Element) | undefined }) {
   const reasoning = () => props.part?.type === "reasoning" ? props.part : undefined;
   const text = () => props.part?.type === "text" ? props.part.text : undefined;
   const search = () => props.part?.type === "search" ? props.part : undefined;
-  const smooth = smoothText({ text: () => text() ?? reasoning()?.text ?? "", live: () => props.active, fresh: untracked(() => props.fresh), lost: () => props.lost });
+  const plan = () => props.part?.type === "step" ? props.part : undefined;
+  const page = () => props.part?.type === "page" ? props.part : undefined;
+  const smooth = smoothText({ text: () => text() ?? reasoning()?.text ?? "", live: () => props.active, fresh: untracked(() => props.fresh), lost: () => props.lost, complete: () => props.complete && Boolean(props.onFlow) });
+  effect(() => props.onFlow?.(smooth.flowing()));
   const step = () => props.part?.type === "tool" ? props.part : undefined;
   const line = () => <>
     <If when={search()}>{(part) => <WebSearch part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>
-    <If when={step()}>{(part) => <ComputerStep part={part()} active={props.active} open={props.open} onToggle={props.onToggle} onSave={props.onSave} />}</If>
+    <If when={page()}>{(part) => <LinkedPage part={part()} active={props.active} open={props.open} onToggle={props.onToggle} onText={props.onText && (() => props.onText!(part()))} />}</If>
+    <If when={plan()}>{(part) => <ResearchStep part={part()} broken={props.broken} open={props.open} onToggle={props.onToggle} />}</If>
+    <If when={props.part?.type === "steer" ? props.part : undefined}>{(part) => <Text class="text-sm leading-5 text-muted-foreground">{t("research.added", { text: part().text })}</Text>}</If>
+    <If when={step()}>{(part) => <ComputerStep part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>
   </>;
   return (
-    <If when={reasoning()} else={<If when={text()} else={line()}>{(value) => <Markdown text={props.found ? value() : smooth.text()} sources={props.sources} streaming={smooth.flowing()} folds={props.folds} saveFile={props.saveFile} found={props.found} instead={props.instead} />}</If>}>
+    <If when={reasoning()} else={<If when={text()} else={line()}>{(value) => <Markdown text={props.found ? value() : smooth.text()} sources={props.sources} streaming={smooth.flowing()} soft={smooth.soft()} folds={props.folds} saveFile={props.saveFile} found={props.found} instead={props.instead} />}</If>}>
       {(part) => <Reasoning part={part()} text={smooth.text()} active={props.active} open={props.open} onToggle={props.onToggle} />}
     </If>
   );
@@ -475,22 +560,41 @@ function Note(props: { text: string }) {
   return <Text class="text-xs text-muted-foreground">{props.text}</Text>;
 }
 
+/** From so many seconds on it says how long it has been thinking. */
+const LONG_THOUGHT = 10;
+
 function Reasoning(props: { part: ReasoningPart; /** As much of it as shows now. */ text: string; active: boolean; open: boolean; onToggle: () => void }) {
   const label = () => {
     const { ms } = props.part;
     return props.active ? t("message.thinking") : ms ? t("message.thought", { seconds: Math.max(1, Math.round(ms / 1000)) }) : t("message.thoughts");
   };
+  /** How long it has been thinking, once that is long. */
+  const seconds = signal(0);
+  /** Stays the same while new thoughts come. */
+  const active = computed(() => props.active);
+  effect(() => {
+    if (!active()) return seconds.set(0);
+    const began = performance.now() - untracked(() => props.part.ms);
+    const timer = setInterval(() => {
+      const passed = Math.round((performance.now() - began) / 1000);
+      if (passed >= LONG_THOUGHT) seconds.set(passed);
+    }, 1000);
+    return () => clearInterval(timer);
+  });
   return (
     <View class="gap-2">
       <PressTarget accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-        class={`-ml-2 min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-1 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
+        class={`-ml-2 min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
+        <WorkingMark working={props.active} />
         <Text class="text-sm text-muted-foreground">{label()}</Text>
         <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted />
+        {/* For the eye alone: read out, it would interrupt each second. Last, so that it moves nothing. */}
+        <If when={seconds()}>{(passed) => <Unfold><Text accessibilityElementsHidden class="text-xs text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{t("message.seconds", { seconds: passed() })}</Text></Unfold>}</If>
       </PressTarget>
       <If when={props.open}>
-        <View class="border-l-2 border-border pl-3">
+        <Unfold class="border-l-2 border-border pl-3">
           <Text class="select-text text-sm leading-6 text-muted-foreground">{props.text}</Text>
-        </View>
+        </Unfold>
       </If>
     </View>
   );

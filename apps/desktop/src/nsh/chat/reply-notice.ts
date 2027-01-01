@@ -1,5 +1,5 @@
 // Tells who asked that a reply is ready while they look at something else. It never says what about: others may see the screen.
-import { cleanup, computed, effect, lifecycle, type NotificationPermission, Notifications, signal } from "nsh";
+import { batch, cleanup, computed, effect, lifecycle, type NotificationPermission, Notifications, signal } from "nsh";
 import { isMobileApp } from "../ui";
 import { deviceChoice } from "../device-choice";
 import { t } from "./i18n";
@@ -9,9 +9,13 @@ const PREFIX = "reply:";
 
 export const replyNotices = deviceChoice("chat.replyNotices", ["off", "on"]);
 const permission = signal<NotificationPermission>("unavailable");
+/** Whether the system has said so. */
+const known = signal(false);
 /** Undefined where there are none. A phone stops the app soon after it leaves the screen, so there only the service could tell. */
 export const noticePermission = () => isMobileApp || permission() === "unavailable" ? undefined : permission();
 export const noticesOn = () => replyNotices.value() === "on" && noticePermission() === "granted";
+/** Undefined until it is known what the system allows. */
+export const noticesWanted = () => known() ? noticesOn() : undefined;
 
 /** Call it when the user presses something: browsers let nothing else ask. */
 export async function setReplyNotices(on: boolean) {
@@ -29,7 +33,7 @@ export function followNotices(store: ChatStore, show: () => void) {
   if (isMobileApp) return;
   effect(() => {
     // The user may have been in the system's settings.
-    if (lifecycle() === "active") void Notifications.permission().then(permission.set, () => {});
+    if (lifecycle() === "active") void Notifications.permission().then((now) => batch(() => { permission.set(now); known.set(true); }), () => {});
   });
   // The chat itself changes with every piece of a reply.
   const chosen = computed(() => store.selected().id);

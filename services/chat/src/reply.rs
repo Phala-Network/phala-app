@@ -21,6 +21,10 @@ const LEAST_ROOM: usize = 64 * 1024;
 /// What a step needs before the next call can write: what the model asked for, what
 /// came of it, and the receipt of the call that asked.
 const STEP_ROOM: usize = 128 * 1024;
+/// The same for a research, whose pages are shorter but whose report is long.
+const RESEARCH_ROOM: usize = 160 * 1024;
+/// What a research may add to a reply: a full plan with long pages, and a report.
+const RESEARCH_LIMIT: usize = 864 * 1024;
 /// Kept free in the record for the last receipts, the title and how the run ended.
 const END_ROOM: usize = 160 * 1024;
 /// More than any part's members besides its text.
@@ -89,6 +93,83 @@ pub enum SearchError {
     Unreachable,
 }
 
+/// Why a research ends before its plan does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[serde(rename_all = "camelCase")]
+pub enum Shortfall {
+    /// The reply has no room for more.
+    Room,
+    Time,
+    /// The person's steps of today are used up.
+    Limit,
+    /// The user wanted the report.
+    User,
+    /// The model noted nothing in a step.
+    Empty,
+}
+
+/// A page that a research found, and may not have read.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+pub struct Hit {
+    pub url: String,
+    pub title: String,
+}
+
+/// What came of a page that the user linked.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[serde(rename_all = "snake_case")]
+pub enum PageRead {
+    Read(PageText),
+    Error(PageError),
+}
+
+/// All that the model got to read of a page.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+pub struct PageText {
+    /// Counts on with the sources of searches.
+    pub n: usize,
+    pub url: String,
+    pub title: String,
+    pub text: String,
+    /// The page goes on.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub more: bool,
+    /// A copy that the provider had, and not the page as it is now.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stored: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[serde(rename_all = "camelCase")]
+pub enum PageError {
+    /// The model named no page that it was offered.
+    NotLinked,
+    /// The model named one that it had opened before.
+    Again,
+    /// The model has no room left for a page.
+    NoRoom,
+    /// The address is not one of the public web.
+    Private,
+    /// The person's searches of today are used up, and a page counts as one.
+    Limit,
+    /// Nobody could count it, so nothing left.
+    Unavailable,
+    SignIn,
+    /// The site or the provider does not give it.
+    Refused,
+    NotFound,
+    /// It has no text.
+    Empty,
+    TooLarge,
+    /// No usable answer from the provider, or none from the site.
+    Unreachable,
+}
+
 /// Why the service ended a command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -148,6 +229,9 @@ pub struct ToolResult {
     /// All that a command wrote, in bytes, if the reply has less of it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub length: Option<usize>,
+    /// In how many places a file was changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub places: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<GivenFile>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -180,6 +264,51 @@ pub enum Event {
     Sources {
         #[serde(flatten)]
         found: Found,
+        /// What a search of a research found. None of it is a source until it is read.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        results: Vec<Hit>,
+    },
+    /// A research begins this step of its plan.
+    Step {
+        index: usize,
+        title: String,
+    },
+    /// The step is over, and the next call begins. The notes have the model's own marks.
+    Notes {
+        text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        usage: Option<Usage>,
+    },
+    /// No more is looked up, and the report comes next: how many steps of the plan have
+    /// notes, and why not all.
+    Outcome {
+        done: usize,
+        of: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<Shortfall>,
+    },
+    /// What the user added while the research went on, now that it is taken up.
+    Steer {
+        text: String,
+    },
+    /// The model asked for this page, and its call is over.
+    Page {
+        /// Exactly what leaves, if it does.
+        address: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        usage: Option<Usage>,
+    },
+    /// The page was read or not, and the next call begins.
+    PageRead {
+        #[serde(flatten)]
+        result: PageRead,
+    },
+    /// The text so far rests on these words of page `n`.
+    Passage {
+        n: usize,
+        /// Where they begin in the text, in UTF-16 units as clients count.
+        start: usize,
+        text: String,
     },
     /// The model asked for this step on the computer, and its call is over.
     Tool {
@@ -284,6 +413,8 @@ pub struct ReplyLog {
     written: usize,
     /// How many more bytes of JSON the record may take.
     room: usize,
+    /// How many of them a run may add.
+    most: usize,
     /// About what `value`, all responses and the parts hold in memory.
     weight: usize,
     gone: bool,
@@ -319,6 +450,7 @@ impl ReplyLog {
             forgotten: 0,
             written: 0,
             room: TEXT_LIMIT,
+            most: TEXT_LIMIT,
             gone: false,
         };
         log.begin_call();
@@ -387,8 +519,19 @@ impl ReplyLog {
             .checked_sub(content.len())
             .filter(|room| *room >= LEAST_ROOM)
             .ok_or(FullError)?;
-        self.room = room.min(TEXT_LIMIT);
+        self.room = room.min(self.most);
         Ok(content)
+    }
+
+    /// Gives a research the room that it needs. To be told before `limit`.
+    pub fn allow_research(&mut self) {
+        self.most = RESEARCH_LIMIT;
+    }
+
+    /// Whether a research may look something more up, and still write its notes and a
+    /// report.
+    pub fn has_research_room(&self) -> bool {
+        self.room >= RESEARCH_ROOM
     }
 
     pub fn has_step_room(&self) -> bool {
@@ -397,8 +540,11 @@ impl ReplyLog {
 
     /// How many sources the reply has so far. Their numbers count on.
     pub fn sources(&self) -> usize {
-        let found = self.parts.iter().filter_map(|part| part.get("sources"));
-        found.filter_map(Value::as_array).map(Vec::len).sum()
+        let of = |part: &Value| match part["sources"].as_array() {
+            Some(found) => found.len(),
+            None => usize::from(part["read"].is_object()),
+        };
+        self.parts.iter().map(of).sum()
     }
 
     /// The beginning of a text that has room, and whether that is all of it.
@@ -435,9 +581,49 @@ impl ReplyLog {
                 self.parts.push(part);
                 true
             }
-            Event::Sources { found } => {
-                self.complete_search(found);
+            Event::Sources { found, results } => {
+                self.complete(json!(found));
+                if !results.is_empty() {
+                    self.complete(json!({ "results": results }));
+                }
                 self.begin_call();
+                true
+            }
+            Event::Step { index, title } => {
+                self.add_part(json!({ "type": "step", "index": index, "title": title }));
+                true
+            }
+            Event::Notes { text, .. } => {
+                self.add_notes(text);
+                self.begin_call();
+                true
+            }
+            Event::Outcome { done, of, reason } => {
+                let mut part = json!({ "type": "outcome", "done": done, "of": of });
+                if let Some(reason) = reason {
+                    part["reason"] = json!(reason);
+                }
+                self.add_part(part);
+                true
+            }
+            Event::Steer { text } => {
+                self.add_part(json!({ "type": "steer", "text": text }));
+                true
+            }
+            Event::Page { address, .. } => {
+                let part = json!({ "type": "page", "address": address });
+                self.take_room(&part);
+                self.weight += weigh(&part);
+                self.parts.push(part);
+                true
+            }
+            Event::PageRead { result } => {
+                self.complete(json!(result));
+                self.begin_call();
+                true
+            }
+            Event::Passage { n, start, text } => {
+                self.add_passage(*n, *start, text);
                 true
             }
             Event::Tool {
@@ -513,8 +699,9 @@ impl ReplyLog {
         self.parts.push(part);
     }
 
-    fn complete_search(&mut self, found: &Found) {
-        let Value::Object(found) = json!(found) else {
+    /// Completes the last part, a search or a page.
+    fn complete(&mut self, found: Value) {
+        let Value::Object(found) = found else {
             unreachable!("a variant with a value is an object");
         };
         for (member, value) in found {
@@ -523,6 +710,59 @@ impl ReplyLog {
                 self.weight += ENTRY + member.len() + weigh(&value);
                 part.insert(member, value);
             }
+        }
+    }
+
+    fn add_part(&mut self, part: Value) {
+        self.take_room(&part);
+        self.weight += weigh(&part);
+        self.parts.push(part);
+    }
+
+    /// Completes the last step. One without notes stays unfinished.
+    fn add_notes(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(part) = self.parts.iter_mut().rfind(|part| part["type"] == "step") {
+            let before = weigh(part);
+            part["notes"] = text.into();
+            self.weight = self.weight + weigh(part) - before;
+            self.room = self.room.saturating_sub(escaped_length(text) + PART_COST);
+        }
+    }
+
+    /// A research that goes on writes its report anew. Takes what there is of it away, and
+    /// tells whether any of it was written.
+    pub fn drop_report(&mut self) -> bool {
+        let mut written = false;
+        while self.parts.last().is_some_and(|part| {
+            ["text", "reasoning", "outcome"].contains(&part["type"].as_str().unwrap_or_default())
+        }) {
+            if let Some(mut part) = self.parts.pop() {
+                written |= part["type"] == "text";
+                self.weight -= weigh(&part);
+                wipe_value(&mut part);
+            }
+        }
+        written
+    }
+
+    pub fn parts(&self) -> &[Value] {
+        &self.parts
+    }
+
+    fn add_passage(&mut self, n: usize, start: usize, text: &str) {
+        let passage = json!({ "start": start, "text": text });
+        let page = |part: &&mut Value| part["read"]["n"] == n;
+        if let Some(part) = self.parts.iter_mut().rfind(page) {
+            let before = weigh(part);
+            match part["passages"].as_array_mut() {
+                Some(passages) => passages.push(passage),
+                None => part["passages"] = json!([passage]),
+            }
+            self.weight = self.weight + weigh(part) - before;
+            self.room = self.room.saturating_sub(escaped_length(text) + PART_COST);
         }
     }
 
@@ -588,7 +828,15 @@ impl ReplyLog {
                         Event::Title { title } => title.len(),
                         Event::Finish { reason, .. } => reason.as_ref().map_or(0, String::len),
                         Event::Search { query, .. } => query.len(),
-                        Event::Sources { found } => weigh(&json!(found)),
+                        Event::Sources { found, results } => {
+                            weigh(&json!(found)) + weigh(&json!(results))
+                        }
+                        Event::Step { title: text, .. }
+                        | Event::Notes { text, .. }
+                        | Event::Steer { text } => text.len(),
+                        Event::Page { address, .. } => address.len(),
+                        Event::PageRead { result } => weigh(&json!(result)),
+                        Event::Passage { text, .. } => text.len(),
                         Event::Tool {
                             call_id,
                             name,
@@ -599,7 +847,7 @@ impl ReplyLog {
                         Event::ToolResult { result } => {
                             result.file.as_ref().map_or(0, |file| file.name.len())
                         }
-                        Event::Unsaved { .. } => 0,
+                        Event::Unsaved { .. } | Event::Outcome { .. } => 0,
                         // Never kept.
                         Event::Snapshot { .. } | Event::End { .. } => 0,
                     }
@@ -780,6 +1028,14 @@ fn wipe_event(event: &mut Event) {
         Event::Text { text }
         | Event::Reasoning { text }
         | Event::Search { query: text, .. }
+        | Event::Page { address: text, .. }
+        | Event::PageRead {
+            result: PageRead::Read(PageText { text, .. }),
+        }
+        | Event::Passage { text, .. }
+        | Event::Step { title: text, .. }
+        | Event::Notes { text, .. }
+        | Event::Steer { text }
         | Event::ToolOutput { text } => text.zeroize(),
         Event::Tool { input, .. } => wipe_value(input),
         Event::ToolResult {
@@ -886,6 +1142,8 @@ mod tests {
         let runs = [
             include_str!("../fixtures/runs.json"),
             include_str!("../fixtures/computer-runs.json"),
+            include_str!("../fixtures/page-runs.json"),
+            include_str!("../fixtures/research-runs.json"),
         ];
         let runs = runs.map(|runs| serde_json::from_str::<Vec<Value>>(runs).unwrap());
         for run in runs.concat() {
@@ -911,6 +1169,12 @@ mod tests {
             for item in run["events"].as_array().unwrap() {
                 let RunEvent { at, event, .. } = serde_json::from_value(item.clone()).unwrap();
                 if let Event::Search {
+                    usage: Some(usage), ..
+                }
+                | Event::Page {
+                    usage: Some(usage), ..
+                }
+                | Event::Notes {
                     usage: Some(usage), ..
                 }
                 | Event::Tool {

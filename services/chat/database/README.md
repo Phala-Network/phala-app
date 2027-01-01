@@ -39,6 +39,7 @@ One port, 5432. The platform's gateway passes TLS on unopened (`<app>-5432s.<dom
 | Who | With what | May |
 | --- | --- | --- |
 | The service | Password. It takes only the machine that our certificate names | Read and write chats |
+| The program that makes the [computers](../../computer-pool/README.md) | Password, as the service | See which computers are taken, add and remove some, and keep its own notes ([pool-rights.sql](pool-rights.sql)). Nothing of people or chats |
 | A standby | Password and certificate | Copy everything |
 | The operator | Password and certificate | See how the machines are, promote a standby, tell a standby whom to follow, change passwords. With a new one for the service they could come as the service does |
 
@@ -68,10 +69,14 @@ After a restore the service, the fourth machine and the other two get the new va
 
 **Update.** The standbys first, one after the other, with the same values and the new image, and `operate.sh status` after each. Then the main one in its place. The chat pauses while it starts anew, for a minute or two.
 
+**A new release of the service goes onto the fourth machine too**, with the image of the database from the same release, and before the service starts with it. That image knows all migrations: it makes them once more beside a restored database, and what comes of that has to be there. At one it does not know it raises the alarm, and a restore stops. So a new table needs nothing here, except a word in [after-restore.sql](../deploy/after-restore.sql), which a test asks for.
+
+**Computers for agents.** Once, after the service has made its tables: `operate.sh pool a`, with the service's password in `CHAT_PASSWORD`. Until then the role `computer_pool` may do nothing.
+
 **The main machine is dead.**
 
 1. `operate.sh switch a`. It makes sure that the id in `machines.json` is that of the address, has the platform cut the power of `a`, waits until the platform says so, promotes the standby that has everything, and lets the other one follow. It goes by `database.json`, the settings that the service runs with. If a standby does not answer, or says anything else than it should, it stops before it promotes one.
-2. It writes the new `database.json`. The service gets these settings. Releases for each possible next main machine are on the list beforehand ([make-compose.sh](../deploy/make-compose.sh)), so nobody waits for signatures.
+2. It writes the new `database.json`. The service gets these settings, and so does the program that makes the computers. Releases for each possible next main machine are on the list beforehand ([make-compose.sh](../deploy/make-compose.sh)), so nobody waits for signatures.
 3. Delete the old machine, and make a new one of that name as a standby. Its id and its address are others: **change both in `machines.json`**. It needs a new certificate: delete the old files first, the tool overwrites none.
 4. **List the releases for the next switch**: one for each standby as it is now, with its address and a timeline one higher. Also after every machine with a new address, and after a restore. Without them the next switch waits for signatures.
 
@@ -87,7 +92,7 @@ The old machine is never started again. If it is, it answers no save, as no stan
 
 ## Alarms
 
-[watch.sh](watch.sh) says every minute that all is well, or what is not: disk over 70%, a certificate that runs out, a standby that does not follow or is behind, a save that is not answered, an archive more than 5 minutes late, no base backup for 26 hours. A machine that says nothing is an alarm too. Without an address for it, it does not start.
+[watch.sh](watch.sh) says every minute that all is well, or what is not: disk over 70%, a certificate that runs out, a standby that does not follow or is behind, a save that is not answered, an archive more than 5 minutes late, no base backup for 26 hours. Once there are computers for agents, also: the program that makes them has done nothing for 20 minutes, none is free and none on its way, five have failed within an hour, or one that was to go half an hour ago is still there. While they are emptied on purpose, "none is free" rings too. A machine that says nothing is an alarm too. Without an address for it, it does not start.
 
 ## Trying it
 

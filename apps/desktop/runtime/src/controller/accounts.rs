@@ -6,7 +6,8 @@ use tokio::sync::{MappedMutexGuard, MutexGuard as AsyncMutexGuard};
 
 use super::*;
 use crate::account_texts::{installation_id, CHAT_INSTALLATION, PHALA_NAME};
-use account_login::PendingLogin;
+use crate::local_state::UnusedKey;
+use account_login::{PendingLogin, Reason};
 
 fn save_outcome(result: &watch::Receiver<AccountSaveResult>) -> AccountSaveResult {
     // Hold the read guard through the closure check so a final send cannot
@@ -28,6 +29,11 @@ fn as_kept(mut profile: ConfidentialProfileInput) -> Result<ConfidentialProfileI
     Ok(profile)
 }
 
+// Else the chat hears nothing of a key that comes at the end.
+const _: () = assert!(
+    account_login::GIVING_UP.as_secs() + 10 < desktop_core::client::CANCEL_TIMEOUT.as_secs()
+);
+
 impl DesktopRuntime {
     /// The sign-in in progress.
     async fn pending_login(&self) -> Result<MappedMutexGuard<'_, PendingLogin>, Error> {
@@ -47,21 +53,77 @@ impl DesktopRuntime {
         pending.protect_saved_key(key.as_deref()).await;
         pending.cancel().await?;
         if let Some(pending) = slot.take() {
-            let runtime = self.clone();
             // The key may still be on its way. Nobody waits for that.
-            tokio::spawn(async move {
-                let phala = pending.phala.clone();
-                let ended = match pending.unused_key().await {
-                    Ok(Some((provider, key))) => runtime.end_key(provider, &key, &phala).await,
-                    Ok(None) => Ok(()),
-                    Err(error) => Err(error.into()),
-                };
-                if ended.is_err() {
-                    tracing::warn!("The key of a cancelled sign-in could not be ended");
-                }
-            });
+            drop(self.give_up(pending));
         }
         Ok(())
+    }
+
+    /// Ends the key of a sign-in that was given up, once it is there, also when whoever gave it
+    /// up is gone. Fails where there can be a key that only the user can delete.
+    fn give_up(self: &Arc<Self>, pending: PendingLogin) -> JoinHandle<Result<(), Error>> {
+        let runtime = self.clone();
+        tokio::spawn(async move {
+            let phala = pending.phala.clone();
+            let ended = match pending.unused_key().await {
+                Ok(Some((provider, key))) => {
+                    let unused = UnusedKey {
+                        provider,
+                        key,
+                        tries: 0,
+                        after: 0,
+                    };
+                    // Kept before Phala is asked: nobody gets this key again.
+                    let kept = runtime.local_state.update(|state| {
+                        state.unused_keys.push(unused.clone());
+                        Ok::<_, Error>(())
+                    });
+                    if let Err(error) = kept {
+                        tracing::warn!("The key of a cancelled sign-in is not kept: {error}");
+                    }
+                    runtime.end_unused(unused, &phala).await
+                }
+                Ok(None) => Ok(()),
+                Err(error) => Err(error.into()),
+            };
+            if let Err(error) = &ended {
+                runtime.report_error(error.clone());
+            }
+            ended
+        })
+    }
+
+    /// Where the provider cannot be asked now, the key stays for another time, after a pause
+    /// that grows up to an hour.
+    async fn end_unused(&self, mut unused: UnusedKey, phala: &str) -> Result<(), Error> {
+        let ended = self.end_key(unused.provider, &unused.key, phala).await;
+        let in_vain = account_login::Error::Account(Reason::KeyNotDeleted).into();
+        self.local_state.update(|state| {
+            state.unused_keys.retain(|other| other.key != unused.key);
+            if ended.as_ref().is_err_and(|error| *error != in_vain) {
+                unused.after = desktop_core::now_secs() + (60 << unused.tries.min(6)).min(3600);
+                unused.tries += 1;
+                state.unused_keys.push(unused);
+            }
+            Ok::<_, Error>(())
+        })?;
+        match ended {
+            Err(error) if error == in_vain => Err(Error::account(Text::AccountAnswerLost)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Those whose pause is over.
+    pub(super) async fn end_unused_keys(&self) {
+        let state = self.local_state.read().unwrap_or_default();
+        for unused in state.unused_keys {
+            if unused.after <= desktop_core::now_secs() {
+                let (phala, _) = account_login::phala_at();
+                if let Err(error) = self.end_unused(unused, phala).await {
+                    self.report_error(error);
+                }
+            }
+        }
     }
 
     pub async fn begin_account_login(
@@ -213,16 +275,17 @@ impl DesktopRuntime {
         })
     }
 
-    pub async fn cancel_chat_login(
-        &self,
-        id: &str,
-    ) -> Result<Option<(ServiceProvider, String)>, Error> {
+    /// Waits until it is known what became of its key, for the page to tell it.
+    pub async fn cancel_chat_login(self: &Arc<Self>, id: &str) -> Result<(), Error> {
         let mut slot = self.account_login.lock().await;
         let pending = slot.take_if(|pending| pending.presentation.id == id);
         drop(slot);
         match pending {
-            Some(pending) => Ok(pending.unused_key().await?),
-            None => Ok(None),
+            Some(pending) => self
+                .give_up(pending)
+                .await
+                .map_err(|_| "The sign-in could not be given up.")?,
+            None => Ok(()),
         }
     }
 

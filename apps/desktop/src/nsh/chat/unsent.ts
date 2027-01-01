@@ -25,6 +25,8 @@ export interface ComposerDraft {
   text: string;
   attachments: readonly Attachment[];
   reading: readonly Reading[];
+  /** It asks for the plan of a research. */
+  research?: true;
   /** The chat it was sent to while files were still being read. It goes there by itself once they are, unless the user changes it before. */
   goesTo?: string;
 }
@@ -33,8 +35,10 @@ export interface ComposerDraft {
 type Hold = "stopped" | "failed" | "closed" | "unverified" | "images";
 
 const NO_DRAFT: ComposerDraft = { text: "", attachments: [], reading: [] };
+/** What of a draft becomes the message. */
+const contentOf = ({ text, attachments, research }: Pick<ComposerDraft, "text" | "attachments" | "research">) => ({ text, attachments, ...research && { research } });
 /** The place of the draft for a chat that does not exist yet. */
-const NEW = "new";
+export const NEW = "new";
 
 type ByPlace<T> = Readonly<Record<string, T>>;
 
@@ -107,9 +111,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     return recordsIn(undefined);
   });
   const keptAt = (key: string): Kept => {
-    const { text, attachments } = drafts()[key] ?? NO_DRAFT;
     const away = sending[key] ?? [];
-    return { text, attachments, sending: away, queue: (queues()[key] ?? []).filter(({ id }) => !away.some((message) => message.id === id)) };
+    return { ...contentOf(drafts()[key] ?? NO_DRAFT), sending: away, queue: (queues()[key] ?? []).filter(({ id }) => !away.some((message) => message.id === id)) };
   };
   const keep = (key: string) => untracked(() => {
     if (conversationOf(key)?.temporary) return;
@@ -159,9 +162,9 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   });
 
   /** Sends to a chat, and remembers the message at `key` until that chat has stored it. */
-  const send = (key: string, chat: string, { text, attachments }: Pick<ComposerDraft, "text" | "attachments">, model: string) => {
-    const message = { id: crypto.randomUUID(), text, attachments };
-    if (!engine.send(message, model, chat)) return false;
+  const send = (key: string, chat: string, draft: Pick<ComposerDraft, "text" | "attachments" | "research">, model: string, suggested?: true) => {
+    const message = { id: crypto.randomUUID(), ...contentOf(draft) };
+    if (!engine.send({ ...message, suggested }, model, chat)) return false;
     if (!conversationOf(chat)?.temporary) sending = { ...sending, [key]: [...sending[key] ?? [], { ...message, chat }] };
     return true;
   };
@@ -206,9 +209,9 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   };
   /** Notes on this device that the message is on its way, and only then sends it: so one that has gone is not in the queue again after a reload. */
   const leave = async (key: string, chat: string, message: Queued) => {
-    const { id, text, attachments } = message;
+    const { id } = message;
     leaving.update((all) => new Set(all).add(id));
-    if (!conversationOf(chat)?.temporary) sending = { ...sending, [key]: [...sending[key] ?? [], { id, text, attachments, chat }] };
+    if (!conversationOf(chat)?.temporary) sending = { ...sending, [key]: [...sending[key] ?? [], { id, ...contentOf(message), chat }] };
     keep(key);
     await kept.then((records) => records?.flush());
     // The app was closed: next time it is back in the message field, as its chat does not have it.
@@ -217,7 +220,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       leaving.update((all) => new Set([...all].filter((other) => other !== id)));
       // Meanwhile the user may have taken it back, or the proof may be lost.
       const model = mayGo(key, chat, message);
-      if (!model || !engine.send({ id, text, attachments }, model, chat)) {
+      if (!model || !engine.send({ id, ...contentOf(message) }, model, chat)) {
         if (model) disallow([message]);
         sending = { ...sending, [key]: (sending[key] ?? []).filter((other) => other.id !== id) };
         return keep(key);
@@ -284,6 +287,26 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     onForget?.(keys);
   });
 
+  /** Chats that are gone from the list. */
+  const away = signal<ReadonlySet<string>>(new Set());
+  const isAway = (key: string) => away().has(key) && !conversationOf(key);
+  /** These chats are gone. What was written for them stays on this device as long as they can be brought back, and nothing of it goes by itself. */
+  let asking: Promise<unknown> = Promise.resolve();
+  const leaveWaiting = (keys: readonly string[]) => untracked(async () => {
+    if (!storage.gone) return forget(keys);
+    away.update((all) => new Set([...all, ...keys]));
+    for (const key of keys) {
+      running.delete(key);
+      hurried.delete(key);
+      disallow(queues()[key] ?? []);
+      drafts.update((all) => all[key]?.goesTo ? { ...all, [key]: { ...all[key]!, goesTo: undefined } } : all);
+    }
+    // Without an answer the next start asks again.
+    const asked = storage.gone(keys).then((gone) => { if (gone.length && !lifetime.aborted) forget(gone); }, () => {});
+    asking = Promise.all([asking, asked]);
+    await asked;
+  });
+
   /** Takes what was written for these chats, or for all, off this device for good. */
   const clear = (chats?: readonly string[]) => untracked(async () => {
     const gone = chats ?? [...Object.keys({ ...drafts(), ...queues(), ...sending }), ...Object.values(sending).flat().map(({ chat }) => chat)];
@@ -310,9 +333,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     const { conversations, history } = engine.state();
     const missing = [...found.keys()].filter((key) => key !== NEW && !conversations.some(({ id }) => id === key));
     if (!missing.length || history.state !== "ready" || history.unreadable) return;
-    // The list may be the one from before.
-    const there = new Set((await storage.heads()).map(({ chat }) => chat));
-    forget(missing.filter((key) => !there.has(key)));
+    // The list may be the one from before, or miss one whose deletion is not confirmed.
+    await leaveWaiting(missing);
   }).catch(() => {});
 
   tabs?.hear((ids) => void found.then(() => erase(ids)).catch(() => {}), lifetime);
@@ -352,9 +374,9 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     waitsFor: (id: string) => Object.values(drafts()).some(({ goesTo, reading }) => goesTo && reading.some((item) => item.id === id)),
     /** The chats whose draft waits no longer: its files are read, or the user left the new chat that it was written in, which ends that chat. */
     whole: () => Object.entries(drafts()).flatMap(([key, { goesTo, reading }]) => goesTo && (!reading.length || (key === NEW && !conversationOf(goesTo))) ? [goesTo] : []),
-    /** Whether anything here has not reached a chat yet. */
-    any: () => Object.values(sending).some(({ length }) => length) || Object.values(queues()).some(({ length }) => length)
-      || Object.values(drafts()).some(({ text, attachments }) => text.trim() || attachments.length),
+    /** Whether anything here has not reached a chat yet, but for what waits for a chat that is gone. */
+    any: () => Object.entries({ ...sending, ...queues(), ...drafts() }).some(([key]) => !isAway(key)
+      && (sending[key]?.length || queues()[key]?.length || drafts()[key]?.text.trim() || drafts()[key]?.attachments.length)),
     /** Whether this queued message went out at the end of a reply, and not because the user said so then. */
     wentAlone: (id: string) => alone.has(id),
     /** Whether a message waits for the reply of a chat. */
@@ -375,10 +397,10 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       keep(from);
       return true;
     }),
-    /** Sends a message to a chat that is not open. The draft for a new chat stays, and gets the text back if it is lost. */
-    sendTo(chat: string, text: string, model: string) {
-      const sent = send(NEW, chat, { text, attachments: [] }, model);
-      if (sent) keep(NEW);
+    /** Sends a message beside the draft, which stays. The draft at `key` gets the text back if it is lost: that for a new chat, unless the chat is open. `suggested`: a model proposed it. */
+    sendTo(chat: string, text: string, model: string, key = NEW, suggested?: true) {
+      const sent = send(key, chat, { text, attachments: [] }, model, suggested);
+      if (sent) keep(key);
       return sent;
     },
     returned,
@@ -408,8 +430,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       tabs?.tell(ids);
     },
     noteStored: (messageId: string) => drop(({ id }) => id === messageId),
-    forget, clear,
-    flush: () => kept.then((records) => records?.flush()),
+    leave: leaveWaiting, forget, clear,
+    flush: () => asking.then(() => kept).then((records) => records?.flush()),
 
     /** Whether the chat takes no message yet, so the next one waits. */
     writing: (chat?: string) => isOpen(lastReply(place(chat))),
@@ -436,7 +458,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       if (!text.trim() && !attachments.length) return false;
       // Written after Stop, it does not wait for the user again.
       if (!queues()[to]?.length) lastReply(to)?.run.state === "cancelling" ? hurried.add(to) : hurried.delete(to);
-      changeQueue(to, (all) => [...all, { id: crypto.randomUUID(), text, attachments, model }]);
+      changeQueue(to, (all) => [...all, { id: crypto.randomUUID(), ...contentOf(drafts()[to]!), model }]);
       changeDraft(to, () => NO_DRAFT);
       return true;
     }),
@@ -445,7 +467,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       const key = place(chat);
       const { text, attachments } = drafts()[key] ?? NO_DRAFT;
       if (!text.trim() && !attachments.length) return false;
-      const message = { id: crypto.randomUUID(), text, attachments, model: "" };
+      const message = { id: crypto.randomUUID(), ...contentOf(drafts()[key]!), model: "" };
       changeQueue(key, (all) => {
         const at = all.findLastIndex(({ id }) => due().has(id)) + 1;
         return [...all.slice(0, at), message, ...all.slice(at)];

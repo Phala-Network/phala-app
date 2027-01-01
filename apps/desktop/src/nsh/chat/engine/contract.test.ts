@@ -3,6 +3,8 @@ import { expect, test } from "nsh/test";
 import access from "../../../../../../services/chat/fixtures/access.json" with { type: "json" };
 import computerRuns from "../../../../../../services/chat/fixtures/computer-runs.json" with { type: "json" };
 import records from "../../../../../../services/chat/fixtures/records.json" with { type: "json" };
+import pageRuns from "../../../../../../services/chat/fixtures/page-runs.json" with { type: "json" };
+import researchRuns from "../../../../../../services/chat/fixtures/research-runs.json" with { type: "json" };
 import runs from "../../../../../../services/chat/fixtures/runs.json" with { type: "json" };
 import summaries from "../../../../../../services/chat/fixtures/summaries.json" with { type: "json" };
 import { fromBase64 } from "../service/bytes";
@@ -13,13 +15,14 @@ import { applyEvent, beginRun } from "./reply";
 import { memoryStorage, memoryValues } from "./storage";
 import { decode, decodeMessage, encode } from "./stored";
 import type { AssistantMessage, Message, RunEvent } from "./types";
+import { textOf } from "./tree";
 import { contextOf } from "./wire";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 /** What JSON keeps: members that are not set are not there. */
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 
-for (const run of [...runs, ...computerRuns]) {
+for (const run of [...runs, ...computerRuns, ...pageRuns, ...researchRuns]) {
   const record = run.record.value as unknown as AssistantMessage;
   const blank = { role: "assistant", id: record.id, parentId: record.parentId, createdAt: record.createdAt, model: run.model, status: "streaming", parts: [], responses: [], run: record.run } as AssistantMessage;
   const begun = beginRun(run.base ? run.base.value as unknown as AssistantMessage : blank, { id: run.run, startedAt: run.startedAt });
@@ -105,3 +108,10 @@ for (const { name, instructions, summary, after, messages } of summaries) {
     expect(plain(contextOf({ messages: after as unknown as Message[], summary, instructions: instructions ?? undefined }))).toEqual(messages);
   });
 }
+
+test("contract: an event of a later kind is passed over, and the rest counts", () => {
+  const reply = { role: "assistant", id: "a", parentId: "q", createdAt: 1, model: "m", status: "streaming", parts: [], responses: [], run: { id: "r", cursor: 0, at: 1, state: "open" } } as AssistantMessage;
+  const events = [{ type: "text", text: "One" }, { type: "proposal", task: { title: "x" } }, { type: "text", text: " two" }, { type: "finish", truncated: false }, { type: "end", state: "done" }];
+  const ended = (events.map((event, at) => ({ cursor: at + 1, at: at + 1, event })) as unknown as RunEvent[]).reduce(applyEvent, beginRun(reply, { id: "r", startedAt: 1 }));
+  expect([textOf(ended), ended.status, ended.run.cursor, ended.parts.length]).toEqual(["One two", "done", 5, 1]);
+});

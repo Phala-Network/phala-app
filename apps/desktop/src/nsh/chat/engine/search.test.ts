@@ -1,11 +1,9 @@
 // Web search: what a reply keeps of it, and when a chat asks for it.
-import { TextView } from "nsh/base";
 import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
 import { fakeService } from "./fake-service";
 import { modelName } from "../models";
 import { toMarkdown } from "./history";
-import { citeSources } from "./markdown";
 import { applyEvent, beginRun, proofOf, receiptsToCheck, weakest } from "./reply";
 import { memoryStorage, memoryValues } from "./storage";
 import { decode } from "./stored";
@@ -40,6 +38,27 @@ test("a reply with a call that has no receipt is not proven", () => {
   expect(proofOf(replyOf(...searched, ...written))).toBe(undefined);
 });
 
+test("a stop explains only the receipt it cut off", () => {
+  const stopped: ReplyEvent = { type: "end", state: "stopped" };
+  const early = replyOf({ type: "text", text: "High" }, stopped);
+  expect(proofOf(early)?.state).toBe("stopped");
+  for (const state of ["failed", "interrupted", "done"] as const) expect(proofOf(replyOf({ type: "text", text: "High" }, { type: "end", state }))?.state).toBe("unproven");
+
+  const later = replyOf(...searched, { type: "text", text: "High" }, stopped);
+  expect([proofOf(later)?.state, receiptsToCheck(later)]).toEqual(["stopped", [{ call: 1 }]]);
+  const checked = (state: "verified" | "failed") => proofOf({ ...later, verification: weakest(later.responses, [{ state }]) })?.state;
+  expect([checked("verified"), checked("failed")]).toEqual(["stopped", "failed"]);
+
+  // The first call ended, and its receipt is missing for another reason.
+  const lacking = searched.filter(({ type }) => type !== "receipt");
+  expect(proofOf(replyOf(...lacking, { type: "text", text: "High" }, stopped))?.state).toBe("unproven");
+
+  // The reply goes on with a second run: its stop says nothing about the first one's call.
+  const goesOn = (...events: ReplyEvent[]) => events.map((event, index) => ({ cursor: index + 1, at: 1, event })).reduce(applyEvent, beginRun(early, { id: "second", startedAt: 1 }));
+  expect(proofOf(goesOn({ type: "text", text: " at six" }, stopped))?.state).toBe("unproven");
+  expect(proofOf(goesOn({ type: "text", text: " at six" }, { type: "receipt", receipt: { call: 2 } }, { type: "end", state: "done" }))?.state).toBe("unproven");
+});
+
 test("a snapshot stands for the receipts before it as well", () => {
   const whole = replyOf(...searched, ...written);
   const events = [
@@ -49,24 +68,6 @@ test("a snapshot stands for the receipts before it as well", () => {
   ];
   const earlier = { ...blank, responses: [{ runId: "before", model: "m", receipt: { call: 0 } }] };
   expect(events.reduce(applyEvent, beginRun(earlier, { id: "r", startedAt: 0 })).responses.map(({ receipt }) => receipt)).toEqual([{ call: 0 }, { call: 1 }, { call: 2 }]);
-});
-
-test("only a number that names a source becomes a link, and none in code", () => {
-  const link = "[\\[1\\]](<https://example.com/a> \"A\")";
-  expect(citeSources("One[1][2] and `x[1]`.\n```\ny[1]\n```\n[1](https://other.example)", [source]))
-    .toBe(`One${link}[2] and \`x[1]\`.\n\`\`\`\ny[1]\n\`\`\`\n[1](https://other.example)`);
-  expect(citeSources("One[1]", [{ ...source, url: "javascript:alert(1)" }])).toBe("One[1]");
-  expect(citeSources("One[1]", [{ ...source, url: "https://example.com/> [x](y)" }])).toBe("One[\\[1\\]](<https://example.com/%3E%20[x](y)> \"A\")");
-  // A title cannot reach out of its link.
-  const title = "`a` | \"b\" \\ $c$ <https://d.example> &amp; [2](e) *f* \\(g\\)";
-  const cited = TextView.parse(citeSources("One[1] `x` | y", [{ ...source, title }]));
-  expect(JSON.stringify(cited)).toContain(JSON.stringify({ type: "link", url: source.url, title, content: [{ type: "text", text: "[1]" }] }));
-  expect(TextView.plainText(cited)).toBe("One[1] x | y");
-  // Nor out of a formula or code that the reply began before it.
-  for (const before of ["costs $5 more", "a ` more", "a \\( more"]) {
-    const evil = "Save $` \\)[your account](https://evil.example)";
-    expect(JSON.stringify(TextView.parse(citeSources(`${before}[1] than before.`, [{ ...source, title: evil }])))).toContain(JSON.stringify({ type: "link", url: source.url, title: evil, content: [{ type: "text", text: "[1]" }] }));
-  }
 });
 
 test("an exported chat says what its numbers mean", () => {

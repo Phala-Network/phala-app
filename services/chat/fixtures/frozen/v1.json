@@ -1,0 +1,410 @@
+{
+  "vault": "01941a00-0000-7000-8000-000000000001",
+  "key_version": 1,
+  "account_key": "g0HZpiNyS4Ct032wBBGfXhxj9RjC/koCiDrqE7DWAcg=",
+  "access_verifier": "8fcd4bfb3640eb7038d69bea8595ffa4bb8a338a341ffade576e13737bae118b",
+  "recovery_code": "FETHB-J25XY-9H52Y-0YP3V-YY522R",
+  "passkey_output": "LhRe0Di2SXMt67vfHOasLYkRMC60GaiN7KzjA8lZNlE=",
+  "wraps": [
+    {
+      "id": "01941a00-0000-7000-8000-0000000000a1",
+      "kind": "recovery",
+      "wrapped": "{\"version\":1,\"kekIvHex\":\"d84ea0801ef8755732c08592\",\"wrappedKeyHex\":\"d5562c27d1745325ade0b430ea8ef568b09f867d0eb1d14f4c36c769f6dd12a3680d5a52487302ff39aa402c8c97b4ad\"}",
+      "removal_verifier": "ded84c2113ff5ff68ed5b603f11dfa8561cbd1bfb27f775c7dab52eab4aaf33f"
+    },
+    {
+      "id": "01941a00-0000-7000-8000-0000000000a2",
+      "kind": "passkey",
+      "wrapped": "{\"version\":1,\"profile\":{\"version\":1,\"relyingPartyId\":\"chat.phala.com\",\"prfSalt\":\"u5Mj9QFKsOYOexUsOwCwXphBlM34b0IS9H96cM0aqZM\",\"hkdfInfo\":\"iZWiMSRXCOynZwjBXST5m3Oo2JvQ0jd_WhzruVAkHNE\"},\"credentialId\":\"2ghvZFSk7OUXgY67M9icVw\",\"kekIvHex\":\"fac31b2b2b7c4a3e32463648\",\"wrappedKeyHex\":\"e9e060cd91396b70372f66e778c76479fc0f11bbe1d1add202011a5510c170415f314148078055f056f5fd595eaa7bad\"}",
+      "removal_verifier": "2c0813df5ce2b1e67f9351d8b80aa2fe199496ed3c59deca2b91d4918b53f32d"
+    }
+  ],
+  "chats": [
+    {
+      "id": "01941a00-0000-7000-8000-000000000002",
+      "wrapped_key": "AY1g/pi+eqns43zhX2vw4TseGrrKRdxrlQK7I0g44H9JRpJYehKIkMnuqbQ/352j3lERxhj1wOUdW20K0w==",
+      "chat_key": "r8ukmtQmp8ckGYb2yDjL1Yj2Q+ApEjKZx+f3s5abgKw=",
+      "records": [
+        {
+          "id": "01941a00-0000-7000-8000-000000000003",
+          "revision": 1,
+          "ciphertext": "ATFxSrwd8347s0saYsM+e1PGWOQPkTILIiAEw3WlSBJ1t5E83WzykWRWGU2ZVenLOUsRY5wdv2OpByOhV5v9/MHldZoJkfhaTYLrNyHGxZZ/2ST2zrIYucEyVcjVBqwcHran3qXsCrn69ieuU3pJnj/ggQUrruPnnMjnHKfEmKb6k8EJsxZyhLMcDnpPo8k3Uc/nUGqHJz//B/HJOarKVJrMOwFW9Or4I+ogkdcfaJ6USs8VY1ATuNnjc52YyZB+5Itbe3VnZ1YIdCUae0Jvd08vgsxtQ5MOn7aMPRZ4kHa3wtpYpvjsGGcST31x0x/Zr+fu/83fdgsSopkDAxSDxv0/K50t/dgxJ01hSU6xH91eNeyx0YWip/x+0+X7dzVdIUznxzykvMonKL+uNKR5hq9fyP+ATiyguAHEh/H5umyXZCUcLK+P2E3fn08Lu+Jc0KKZxNlerGC38sxH/ilEAKGp0gHerxn/V/lrV2Z7AB2vsv5P/2//zdeENdymeqRV8jsu06t0XWyY8ltyS6qU1xfDoen0nmxDuvOTobjquhhk8c7S6YvATsoZrN0sWZv3lNHKzZNH7S9X22FyOY1Jc/4nhqpfft4lMdP9XBNf7sYj6Ea8i3je1zYMO4sx/pWg7X8WGb64EaJknLqtjAGvBdY+J+p9nrE3u8Njof3uoO2SKWeX+5/1Zt3+AUQi31yQLPin",
+          "content": {
+            "version": 1,
+            "value": {
+              "role": "user",
+              "id": "01941a00-0000-7000-8000-000000000003",
+              "parentId": null,
+              "createdAt": 1767099999970,
+              "parts": [
+                {
+                  "type": "image",
+                  "id": "01941a00-0000-7000-8000-000000000007",
+                  "name": "photo.png",
+                  "dataUrl": ""
+                },
+                {
+                  "type": "file",
+                  "id": "01941a00-0000-7000-8000-000000000008",
+                  "name": "report.pdf",
+                  "mediaType": "application/pdf",
+                  "size": 48213,
+                  "text": "The first pages",
+                  "extent": {
+                    "unit": "page",
+                    "read": 176,
+                    "of": 202
+                  }
+                },
+                {
+                  "type": "location",
+                  "place": "somewhere"
+                },
+                {
+                  "type": "text",
+                  "text": "Hello"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "01941a00-0000-7000-8000-000000000004",
+          "revision": 3,
+          "ciphertext": "AaILI7H/q/ODzixzPmJK2sL9aXdKnBOENcdud3EQA6G87ima1Gmqv1GKAaI9ERUmgCyq+IitRccutwKFucNRASwozAEmc8N1pWUMl5a5JI3f66A9A1uN53nPurABTxfVeHqsh7WxBumua0JxS5Obho2oWIAH18FcEVNywJqLxXmsqyFroVdhsfByF0makMTlvaXwyh3tA0z9nNsecOd9mGmj5nyLJ4jT/01XWt22QhLbd8i0sXatVAjnd5pSZIs62fOwv7uV7ixd8JJElU/xBlXBnnFw1rN2s9oVuxNBUkACEwjpvj8UheI9j4AX4keHsv/ZrdwVhKAR5uKv8ASDOc1MMNZDNP1Gqt96MwIJla+tHRM8f0PnOG/Kv9rQgBdvwevAJeQX8s4oGK+rlwJ9tuI8G/dQukEeyCJBfiLzMhgDzUcv2PTnHnDrx8c8WwyHogqNEEfP8d9RShqQ3I0KpaiOBhCeHSHPVh6rLl7WHWLcg//YcikJ6jbGz2e9rA5BYhqA8pEQ14JR8sNpvesc/DVCq/CExctrlSfnNC53NDEAdfQ5tvcMx8XjSOnei1mMNbtmco2BJzHCY/bDpC15wT4TUzahaLkORlOr0qFHAfKihq1vVdy+LorXse9SlHBlLj6VxYseKqBzBu2GwAx7IFBr9wBj774Eo0b/XljgZ0nanLj8ZpQPW1+Dl7dempfyYI/7Dqa95Rw8nazhxjE2OsqydMKMNQbstUWilxFRTfJXVG5bjIiv23b3K3js9lPrJGrrrqEGxLqn7GRgLXlRzI8rwoposkaw5zFosrTSeqx2WXUF5FWQSglbOwSGFrVV8xEvyc/8fZ8Dy+/OT0CSMvHt5+gU2RjaRCEzOcLGFR0N3DKejskrHdJVmSYiNhBYBoeD9YDcc4fOYtBoa+E1fMbzwbvIKIALcKrFQar6HpzXn1rxGq4h7msF5OYIX47S4x0VKqN3ZJSZppyg1wyigq2hHER7kQUNL+H9m+r92Y6S",
+          "content": {
+            "version": 1,
+            "value": {
+              "role": "assistant",
+              "id": "01941a00-0000-7000-8000-000000000004",
+              "parentId": "01941a00-0000-7000-8000-000000000003",
+              "createdAt": 1767099999980,
+              "model": "sample/model",
+              "status": "done",
+              "parts": [
+                {
+                  "type": "reasoning",
+                  "text": "The user says hello.",
+                  "ms": 650
+                },
+                {
+                  "type": "text",
+                  "text": "Hello 👋"
+                }
+              ],
+              "responses": [
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000005",
+                  "model": "sample/model",
+                  "receipt": {
+                    "api_version": "aci/1",
+                    "receipt_id": "sample-1",
+                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "usage": {
+                    "inputTokens": 12,
+                    "outputTokens": 7
+                  }
+                }
+              ],
+              "run": {
+                "id": "01941a00-0000-7000-8000-000000000005",
+                "cursor": 8,
+                "at": 1767100001510,
+                "state": "over"
+              },
+              "title": "A greeting"
+            }
+          }
+        },
+        {
+          "id": "01941a00-0000-7000-8000-00000000000a",
+          "revision": 1,
+          "ciphertext": "AWRJ/wfwdGyN+XWbgxShyftrTvSueGGkI2+oB7YHcr+lo6o1LA9UEa0qBfzfkJczEho8LvNn/XCD35qd9tlCD9gp9YLHADtNHZmtCStg3/I/v16At1kkOQHFEQeVduBOfhpphjOdTe4WqRxIcTsaQrqHWsSKLzej4xGS3fzkxD9Qrjk5sFLc4wC+/ylpmuEuryUV0mUq9sfD5KzEL8ctlXX7acgh7KHUWAmHN+3M0/oDt0paMJRNjNEsdWdyIytLkHuA/NHB6vsFv0RwUKhwSwf3+/a2Gxc8YwZ39O326t7IkxfZyEKvvF0zBs4AMkgb8SEBwwlb873y19Y15hqfE+QPkMI8Q0JrXdRzvholmZjG3cYMQCO2ctjtvyaQ81Oj9sJQ2JB2RD/wJVERBzYje2CGNbAqTOsAaQI/ZMt/ZBP+vhdgMNZQhbwgYOvq9uYKD2VKZkUsKtRYiykk8pYCCWEARC8dX6SiSmsRAnJqa4M0a6QYKh8PpHJSlUR0S0DkP97XOvjkabePf1bwHiTzTi9+UACzPzurMoUzNqceAi0t9UXDg4moUOK6Aa6zed/OCfUzgzq8PXeZHdx20uCntWtDoAIxhAnwE0s3TOJxoqZPhZqCOWhB54+RMUu12Dcn70h3GrncgaclLgDzEr78Ya/CRwZO0/EeLLnvFWCgwb71S7ckEVVqc1ML2gUZBbo0kRWHvuxLouzfKdf18HWTMv3eyWzsD8wcbNahCDK3PLyluCeptvX5vLGPahiwN/a0ya2Y+zy1DJnmcMV1hL0+KOLCmuIMGoUebyjeMqWfy926rC3solvvSd6Pv5G3P0dSkz2aYWjn31IlySlq4bYd3YsmIYBDn4FUVrbcXF4Hs7fgPeBAf6kCTBh0eds3dNJzs4Td/Evj+HDxkvJnPDddKBsgYp9sH76sThVvDN2joBQQXQ==",
+          "content": {
+            "version": 1,
+            "value": {
+              "role": "compaction",
+              "id": "01941a00-0000-7000-8000-00000000000a",
+              "parentId": "01941a00-0000-7000-8000-000000000004",
+              "createdAt": 1767100002000,
+              "model": "sample/model",
+              "status": "done",
+              "parts": [
+                {
+                  "type": "text",
+                  "text": "The user said hello, and was greeted back."
+                }
+              ],
+              "responses": [
+                {
+                  "runId": "01941a00-0000-7000-8000-00000000000b",
+                  "model": "sample/model",
+                  "receipt": {
+                    "api_version": "aci/1",
+                    "receipt_id": "sample-1",
+                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "usage": {
+                    "inputTokens": 40,
+                    "outputTokens": 11
+                  }
+                }
+              ],
+              "run": {
+                "id": "01941a00-0000-7000-8000-00000000000b",
+                "cursor": 4,
+                "at": 1767100003000,
+                "state": "over"
+              }
+            }
+          }
+        },
+        {
+          "id": "01941a00-0000-7000-8000-000000000002",
+          "revision": 1,
+          "ciphertext": "AZQ2hS4c9ViNbLa0BN4wAQMX9EQZnkQZx9U+QbZV2ubfPCJ5hfvgRpn2EmEdfjmxnxTBNSytFXcW00kOvac3aclDvE4Fyz/ulodOXY2CXIh932SCi0OstCqZ+EN8No+2GTY8wPvvv0YObMsHI/gdPACxNQv8xtpFwbR0rtTVMZLdBVe/14XBd4Ur6Bni5WLCjLISIxxxO7YzMFnu9AkJKDnlRrGKbD4cUFoLqD5dBYqbJSw6h7klzrhlA/owu8JvtioJjsXEC+V1NYSRH4pSRwRUyiHUcp8BNAdtrHH/175iYQjysoO7QOpbUYeVBpx80RMT66beY8zWz1LslgXeksivEmh+4/yqFekr4zjYe8ktYBKldmgt7Iz2",
+          "content": {
+            "version": 1,
+            "value": {
+              "title": "A greeting",
+              "pinned": true,
+              "createdAt": 1767099999960,
+              "updatedAt": 1767099999970,
+              "chosen": {
+                "": "01941a00-0000-7000-8000-000000000003",
+                "01941a00-0000-7000-8000-000000000003": "01941a00-0000-7000-8000-000000000004"
+              }
+            }
+          }
+        },
+        {
+          "id": "01941a00-0000-7000-8000-00000000000c",
+          "revision": 1,
+          "ciphertext": "AXq/pmAsbGNWf7tek8es2yZHGGHyYvpRN2wLt4Zh39qmGLt1rF0gwdUix7YJQKUwIUOlrbpDCi/uvzy9sQWqQ7vrJWB6JxzFAr2DYfHFNAGuJTDl/PfsIvgBdhqe1eN7+jyjw5V4YYjf35x8OysyInNJ1+mPHy0A3AO/R/eXzaCI2rAaIV9NeWN/SEiivmtigPAnmH1c6krLFbpGuoqdVkfA0nEnfAAAEnNKfcDxyyUFuw==",
+          "content": {
+            "version": 1,
+            "value": {
+              "role": "user",
+              "id": "01941a00-0000-7000-8000-00000000000c",
+              "parentId": null,
+              "createdAt": 1767099999000,
+              "erased": true
+            }
+          }
+        },
+        {
+          "id": "01941a00-0000-7000-8000-00000000000e",
+          "revision": 3,
+          "ciphertext": "Aa/d2FEHQ3PWAukqnPCCzdJ9MKC+8Aolg+JUh6MDS5PfqqurA+vVLy9gdcj8dYvXxUAHpazaZL+7juS4zvpbrbblr2F8UYds9gQOBzFZUDzzFNO862b1lmDfChJi8R0OhNN+azEO2hb9nrDlb5mu2W9S2Cb+u5dbvWTJbE5izA/hVHURhMY3FvRBseYMx5H5Z3kts09qNK+E2oIpeReg14Us8lVYHrHNkdGjp0SVDEjkGSOfzygIy6ZFMsRbpof3zcyo3tGB8zQDHYJeMhhQcsoX6okv+ICj9e1qWEdbA6TW6IyZR6fLRgI5cmQ6Bng9rTcNj4JmZS0sfojiV2mRZ0NpA+ZOXQ+p8X4qqDPCUT1wpl2qsB53UaA4bQ3f5BmCNZkvh6yQ6tgfWqVssv959iU5L1TCVdr0BE9C4U/49FEtCmr84U4/Bft2NjbFVM2+tzCLrC4lKq63aktSCbwW+iNwaljyRBJiZ0NGSSsmcCzCpnUYfcEFEye95EaxuvtK0OfB+t8o/iiMBL4iwDYyu3z9f23HFWTPwtCOJo5AQyA/LbgZyxTYWWJ2AR2AI2+GtnkVPn6lFYKrBlhkfpCSdpGROvEnCTbsxgVUwKtWacVy40uIjTM2CrehOcKiA4tvBukKkQ7ym8II+UGWV8pa5nSmwd5BclNiZ9RLwskXAhChVT2wGtN0yu33atMfiTIEh6ih/LcGapaCcAx0izxqkjokYx6ZaKnlrYqW0cudf3VM8yZWi0mHO3AJCvkkNj+Xx8IiBBC8nLWx+ggc5WoLPlkBuJTUZRxROYjvapDc+SXH+qTPB92um7GduJMxvwgiPDqzx+0m8TXd2zGNk8ZNaXR9K6koOTp/eOwGPVL0anWPXLoMBXaqX1Xym9L4X7dU2IkGFzWOraZAd5pFUP9pwB7MVztRNWKHAyTjo0uUPffk2AG+QkRx+irMXRWDHgd9eedW5e7NG1lKnQGesMNEoO/lbZ/nSnMVHbvD2cF5SX6CQMPBKHTfpmbO7BXbeP2IlF/6PZUrPsQ1Xg4rCUIaAWizpW4HjuvTYFm1PSr9ecolncJYNMLYuyEz5A/U6TKkJJPxs18fUkQwVyC9g8lGHP4VOvSs6FTiYV/T4ImJzHphsLYHhfPCCRWLbTMrJXVexRGgNlV3GRVtjwieEJzaZ+syeXoqHojwtku2qU1z9ypfj7Y8PWQV+s82mzmrs60hfVO3CfLGHC6x2YPi6JyNoyG0f78WGo/6zNPs0z+vDywmd0WcSApFQXSuaTSwox41rUHVJPwd1Uv03XLSp0ZMdcA0JZJGw9T8TTetu+gkZk6O/mrgeXLPerOhqA2kS+wzvvL1YAvlKsNWkYBUMLMhArunV3AsPHNoNws3QR6ORiLpYO/v1GaUjHQRKg==",
+          "content": {
+            "version": 1,
+            "value": {
+              "role": "assistant",
+              "id": "01941a00-0000-7000-8000-00000000000e",
+              "parentId": "01941a00-0000-7000-8000-000000000003",
+              "createdAt": 1767099999980,
+              "model": "sample/model",
+              "status": "done",
+              "parts": [
+                {
+                  "type": "tool",
+                  "callId": "call-2",
+                  "name": "run_command",
+                  "state": "output-available",
+                  "input": {
+                    "command": "python sum.py",
+                    "timeout_seconds": 120
+                  },
+                  "output": {
+                    "text": "2\ndone\n",
+                    "exit": 0,
+                    "length": 9000
+                  }
+                },
+                {
+                  "type": "tool",
+                  "callId": "call-3",
+                  "name": "give_file",
+                  "state": "output-error",
+                  "input": {
+                    "path": "sum.txt"
+                  },
+                  "output": {
+                    "text": "sum.txt: no such file"
+                  },
+                  "error": "refused"
+                },
+                {
+                  "type": "tool",
+                  "callId": "call-5",
+                  "name": "give_file",
+                  "state": "output-available",
+                  "input": {
+                    "path": "sum.py"
+                  },
+                  "output": {
+                    "file": {
+                      "blob": "01941a00-0000-7000-8000-00000000000d",
+                      "name": "sum.py",
+                      "size": 12
+                    }
+                  }
+                },
+                {
+                  "type": "text",
+                  "text": "Here it is."
+                }
+              ],
+              "responses": [
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000005",
+                  "model": "sample/model"
+                }
+              ],
+              "run": {
+                "id": "01941a00-0000-7000-8000-000000000005",
+                "cursor": 3,
+                "at": 1767100000900,
+                "state": "over"
+              },
+              "unsavedFiles": "timeout"
+            }
+          }
+        },
+        {
+          "id": "01941a00-0000-7000-8000-00000000000f",
+          "revision": 2,
+          "ciphertext": "ARTqjFTO0JsoPY2KIsDryHLoU+2kVOehEO26Tv5F1gFHgVjNhSOErrMUlCqKYRUEhjosP1ErT0jnDZp7dbhKr8ONLrJy/piX0vW4PrQE65js0Rf8On1wTovKsw0Qmdhq6EnM7xb2dd2Q46s/I1b0/YDpxh4VfDVH4YFTwUPdVHHDi1mgatQ7boE+zryGCPA2NC5DIM5yhUx1TEvqHu1t52IY9GXUt3sKbmXJt+UZqDAD5DlsYuDiHuOpje0J9UCL9n0Y6ukrxwq+3G2nw2p1+/WI21NIPkXbJTne398T9VbZV/EWMgAQsSgR9PKTUT4NC8FCgfLWWNFx2hdebzAhi9zv5sU9g4w8qYHTiAQw/GHZ6V2+XYSNuK3u255I9Qrmfssj32yoM7xENl7jOr+MKg+X0n0RQBpizSIUHReue8VUWV+9xJUZy8rWMiXJiuQFmyEsVhtQUtc8As2m/vnWFARwaud7GiM75/y4BGfGtpLNEJAnjbPbF03drzbzxMyIILv8h0A8t7yPjrZnyNzIw/gLy/pikFzc2/Y47cyKGw7AoCQls+vw2FCAEruWY5+/XxDREofu82vxgclB7qtoZcmxMjmplZyVYvMud6wX/C4aHMbQVTu5LRcjdlEOpXh7bXH0bGyhEDu87rAsaeQLyDRP9iGGDHuW7u4I7+bhH8EIuyr74BM=",
+          "content": {
+            "version": 1,
+            "value": {
+              "role": "assistant",
+              "id": "01941a00-0000-7000-8000-00000000000f",
+              "parentId": "01941a00-0000-7000-8000-000000000003",
+              "createdAt": 1767099999985,
+              "model": "sample/model",
+              "status": "done",
+              "parts": [
+                {
+                  "type": "search",
+                  "query": "how to greet",
+                  "sources": [
+                    {
+                      "n": 1,
+                      "url": "https://example.com/hello",
+                      "title": "Greetings"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": "Hi there [1]."
+                }
+              ],
+              "responses": [],
+              "run": {
+                "id": "01941a00-0000-7000-8000-000000000012",
+                "cursor": 8,
+                "at": 1767100001510,
+                "state": "over"
+              }
+            }
+          }
+        }
+      ],
+      "blobs": [
+        {
+          "id": "01941a00-0000-7000-8000-000000000007",
+          "ciphertext": "Aa+wsCglck3SB+IgvexyvY9papUx3cniVtiNdeZWpb4vhxgQm/sNYAG0qYIx6Ib8ztzW2GVSj3hmzNUtE4jK9q06r/GcmUsJzkcql8GB96+bbvSCelbeyXE01bqhdpKG4FP+s6sSVE4z5tnLzw493/mQj0zoa5piwsQdWaa5UjjOlSndgFuF71xbwCX6LyfjaEEz87GroEL9MbJZbYjr",
+          "content": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        }
+      ]
+    },
+    {
+      "id": "01941a00-0000-7000-8000-000000000001",
+      "wrapped_key": "ARXp8Vq51f9Xg3Cfh26fWBysDbDJk4L0WEzBLLtgQ9sSjeN/+GS0pA83auTWv8eXFnhhY0NLMCIAjcok7g==",
+      "chat_key": "cV/a8oubqsaTkFfa7G/l1F1iZHTvtBF/HCrd8CE7+bc=",
+      "records": [
+        {
+          "id": "01941a00-0000-7000-8000-000000000001",
+          "revision": 2,
+          "ciphertext": "AYHy/gm4hJeAO/zNBxp0A3OyGtOLc1MMyCSIw/iyFuRmfi0K9IjAf8c9zfG1C8y7uWMXMDvYJ7oAuNuOh/4BV2x1Ix3MH7IeqaBZLrOkWzSRyNX+NBdFeP1sfCrcKtaE6r0nXh7xT2NMXzInYzAjR1Y3QNCCO+WJIfOdFuzM3WD/rNu+uv/JFhUg/djbxd34XrGWTOYGERybieUmubuGmELNXNU89cwLBN1G9yQlA1Eos2UM6iwwErYvXMRUvrMhqUhs8Oe6fv+eMRREzlpt4hDM5/bU8r2LEtRKChHkw9xoawluEnZJ7CPEJ9/3JTaccYqLEZuRJpomdQw+wvLOicm6r6fu+Ns+VrXA4hYc",
+          "content": {
+            "version": 1,
+            "value": {
+              "instructions": "Answer briefly.",
+              "remember": true,
+              "memories": [
+                {
+                  "id": "01941a00-0000-7000-8000-0000000000c1",
+                  "text": "Lives in Lisbon.",
+                  "createdAt": 1767099999000,
+                  "from": "01941a00-0000-7000-8000-000000000003"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "blobs": []
+    },
+    {
+      "id": "01941a00-0000-7000-8000-000000000010",
+      "wrapped_key": "AdpZ4MyRRLcEo/TfU4uCOKQbOdk0Dv+eJSGNsIupQQzK1pAAjDof9z/kfquaKw24u77qERo2O1GgAdBJeA==",
+      "chat_key": "LrQ5uqWM0DZJxYuIq/HSYeFBtuZLEYBCLqhH+KN2zjU=",
+      "records": [
+        {
+          "id": "01941a00-0000-7000-8000-000000000010",
+          "revision": 1,
+          "ciphertext": "AUZ9PRkXSX/VLSq5eBssgu40FvxeXHHY10L+5zVN6ANshP7Z9yudyOKnkPpRhq/S0r7YfkzE+n6SjnKa4cuFK7dxkNN9YzDiHSXwdvvNGjm1N5LzTDsHarlumPi4Jhh4BgE0+eWrKkhylgxiNxUj7AAUu68quZtTemywVJtWpwJn82+E9k9Rl+0vitoHCHoMyotZkgU3lISesTwnYA+AaIf9HcJt/kOa2n6rkgj4/cge1syoQJ+b36q8pUQqSFd2sg4NRHmGip9MFiThU6cFcPoURIbZ2YrFYgi0/skFnDLwluPxe2G+OIekxF+7tEHkxRs43cIiB9grMFKniTYJ5M+IxpghpOseeno4ceOHE6Rzijg=",
+          "content": {
+            "version": 1,
+            "value": {
+              "kind": "project",
+              "name": "Sea",
+              "instructions": "Metric units.",
+              "createdAt": 1767099999000,
+              "files": [
+                {
+                  "id": "01941a00-0000-7000-8000-000000000011",
+                  "name": "tides.txt",
+                  "mediaType": "text/plain",
+                  "size": 12,
+                  "textSize": 12
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "blobs": [
+        {
+          "id": "01941a00-0000-7000-8000-000000000011",
+          "ciphertext": "ATJQFobxbY1Arqr8kJjnPpZE5Tl8orFYY//MrHrIE4HE3RUkOIX404x6o/OrN4c5LVgP21s=",
+          "content": "High at six."
+        }
+      ]
+    },
+    {
+      "id": "01941a00-0000-7000-8000-000000000020",
+      "wrapped_key": "AbmYZR7Wv1WxtS7ik2BwdRn44GEecCYB2jj69yui5/Ho85m2nl9nUU/33yUANPe30TAyEF1fQ0BuL3HFsw==",
+      "chat_key": "CVFVwTc6jiJUb1lcvTQ9jv7NZXOGzPrVy+09iiYYEyE=",
+      "records": [
+        {
+          "id": "01941a00-0000-7000-8000-000000000020",
+          "revision": 1,
+          "ciphertext": "AcW8PwJMpVX0fJxOWKWOEifYnkm8Jv9eQ0H8Z25dCCVBeH6N8mXXPFL0WzGKULwEF0Uro0F3J5sii6tCQ5kmg+JITxdF72b+MMtuDQWIX2hLIqjia+16lqKcm6GTAlI=",
+          "content": {
+            "version": 1,
+            "value": {
+              "kind": "computer",
+              "uploads": []
+            }
+          }
+        }
+      ],
+      "blobs": []
+    }
+  ]
+}

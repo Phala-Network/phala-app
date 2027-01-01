@@ -21,6 +21,8 @@ on:
       - 'apps/desktop/tests/chat/**'
       - 'apps/desktop/tests/preview/**'
       - 'services/chat/**'
+      # A test runs it with the service.
+      - 'services/computer-pool/src/**'
   push:
     branches:
       - main
@@ -36,7 +38,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     services:
       postgres:
         image: postgres:18
@@ -64,6 +66,12 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked --no-fail-fast
+      # Both run side by side while an update is under way.
+      - name: Run the release in use on the new database
+        run: |
+          before=$(cat tests/release-in-use)
+          git fetch --quiet --depth=1 origin "$before"
+          tests/previous.sh "$before"
 
   web-app:
     name: Use the web app in three browsers

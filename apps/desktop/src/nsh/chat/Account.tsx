@@ -11,7 +11,6 @@ import { SignInCode } from "./SignInCode";
 import { StartPage, Step } from "./StartPage";
 import { Around } from "./surround";
 
-const PROVIDERS: readonly AccountProvider[] = ["phala", "redpill"];
 const labelOf = (provider: AccountProvider) => SERVICE_PROVIDERS[provider].label;
 
 export function SignInPage(props: { account: AccountStore; corner?: JSX.Element }) {
@@ -21,7 +20,7 @@ export function SignInPage(props: { account: AccountStore; corner?: JSX.Element 
     <StartPage corner={props.corner}>
       <Step icon={icons.lock} title={t("signIn.title")} text={t("page.welcomeAbout")}>
         <SignInChoices account={props.account} />
-        <Text class="text-pretty pt-1 text-center text-sm leading-5 text-muted-foreground">{t("signIn.choose")}</Text>
+        <Text class="text-pretty pt-1 text-center text-sm leading-5 text-muted-foreground">{t(props.account.providers.length > 1 ? "signIn.choose" : "signIn.onlyOne")}</Text>
       </Step>
     </StartPage>
   );
@@ -33,7 +32,7 @@ function SignInChoices(props: { account: AccountStore; onDone?: () => void }) {
   return (
     <View class="gap-3">
       <If when={account.waiting()} else={
-        <Each of={PROVIDERS}>
+        <Each of={account.providers}>
           {(provider) => <Button size="md" label={t("signIn.continueWith", { provider: labelOf(provider()) })} mark={providerMark(provider())} disabled={account.loading()} onPress={() => void signIn(provider())} />}
         </Each>
       }>
@@ -83,7 +82,7 @@ export function AccountMenu(props: { store: AccountStore; account: Account; onSe
     { title: props.account.email ?? labelOf(props.account.provider), actions: [] },
     { actions: [
       ...(around ? [{ label: t("common.usage"), value: whatIsLeft(payer()), icon: icons.chartNoAxesColumn, onSelect: around.onUsage }] : []),
-      { label: t("common.billing"), value: around ? undefined : whatIsLeft(payer()), icon: icons.creditCard, symbol: "creditcard", onSelect: () => void store.openBilling() },
+      ...(payer().withoutBilling ? [] : [{ label: t("common.billing"), value: around ? undefined : whatIsLeft(payer()), icon: icons.creditCard, symbol: "creditcard", onSelect: () => void store.openBilling() }]),
       ...(store.severalPayers ? [{ label: t("payer.title"), value: payer().workspace, icon: icons.wallet, symbol: "wallet.pass", onSelect: () => paying.set(true) }] : []),
       { label: t("common.settings"), icon: icons.settings, symbol: "gearshape", onSelect: props.onSettings },
       ...(props.onShortcuts ? [{ label: t("keys.title"), icon: icons.keyboard, onSelect: props.onShortcuts }] : []),

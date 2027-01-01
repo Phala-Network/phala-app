@@ -13,7 +13,8 @@ export WALG_S3_PREFIX=$ARCHIVE PGDATABASE=postgres
 mkdir -p /tmp/walg
 date +%s >/tmp/recorded
 trap 'kill $(jobs -p) 2>/dev/null; exit' TERM INT
-ask() { timeout 20 psql -XAtq --set ON_ERROR_STOP=1 -c "$1" 2>/dev/null; }
+# ask <query> [options of psql…]
+ask() { timeout 20 psql -XAtq --set ON_ERROR_STOP=1 "${@:2}" -c "$1" 2>/dev/null; }
 
 # A point to go back to. It is recorded in the store only once everything up to it is there, and
 # a base backup of this timeline that had ended before it. Without one there is nothing that it
@@ -52,6 +53,16 @@ problems() {
     [ "$(ask "select count(*) from pg_stat_activity where wait_event = 'SyncRep' and state_change < now() - interval '20 s'")" = 0 ] || echo "a save is not answered"
     [ $((now - $(cat /tmp/recorded))) -lt "${ARCHIVE_LATE:-300}" ] || echo "the archive is $(((now - $(cat /tmp/recorded)) / 60)) minutes behind"
     [ $((now - $(cat /tmp/walg/last-base-backup-unix-seconds 2>/dev/null || echo 0))) -lt 93600 ] || echo "no base backup on this timeline for 26 hours, or none at all"
+    # The program that makes the computers (services/computer-pool) notes here what it does.
+    [ "$(ask "select to_regclass('pool_machines') is null" -d chat)" = t ] || ask "
+        select line from (values
+            ('the program that makes the computers has done nothing for 20 minutes', exists (select from pool_machines where state <> 'gone')
+                and not exists (select from pool_days where counted_at > now() - interval '20 minutes')),
+            ('no computer is free, and none is on its way', exists (select from pool_machines where state <> 'gone') and not exists (select from pool_computers where not taken)
+                and not exists (select from pool_machines where state in ('asked', 'made') and failed_at is null and asked_at > now() - interval '10 minutes')),
+            ('one computer after the other fails', (select count(*) from pool_machines where failed_at > now() - interval '1 hour') >= 5),
+            ('a computer that was to go half an hour ago is still there', exists (select from pool_machines where state = 'retiring' and retired_at < now() - interval '30 minutes'))
+        ) said (line, wrong) where wrong" -d chat || echo "the notes on the computers cannot be read"
 }
 
 bad=0

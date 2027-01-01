@@ -1,4 +1,4 @@
-import { formatMoney, formatNearDay } from "../../shared/lib/intl";
+import { formatMoment, formatMoney, formatNearDay } from "../../shared/lib/intl";
 import type { Payer, PayerPlace } from "./account-store";
 import { t } from "./i18n";
 
@@ -20,8 +20,8 @@ export const fundingLabel = ({ funding }: PayerPlace) => funding ? t(funding ===
 
 const planOrBalance = (payer: Payer) => payer.funding === "subscription" && payer.plan?.name ? t("payer.plan", { name: payer.plan.name }) : fundingLabel(payer);
 
-/** Tells it from the others: a workspace can have a plan and a balance. */
-export const payerName = (payer: Payer) => [payer.workspace, planOrBalance(payer)].filter(Boolean).join(" · ");
+/** Tells it from the others: a workspace can have a plan and a balance, and where it has only a name, another one can have that, too. */
+export const payerName = (payer: Payer) => [payer.workspace, planOrBalance(payer), payer.since && t("payer.since", { time: formatMoment(payer.since) })].filter(Boolean).join(" · ");
 
 /** What is left of it, or was used. Empty where that is not known. */
 export function payerState(payer: Payer): string {

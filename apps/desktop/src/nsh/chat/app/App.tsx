@@ -6,6 +6,7 @@ import { Chat } from "../Chat";
 import { setCodeColors } from "../code-colors";
 import { workerColors } from "../code-colors-web";
 import { deviceTrouble, openDevice, releaseValues, vaultDevice } from "../device-web";
+import { drawPdf } from "../documents/pdf-pages-web";
 import { readPdf } from "../documents/pdf-web";
 import { shrinkPicture } from "../picture-web";
 import { passkeysOf } from "../service/passkey";
@@ -14,6 +15,7 @@ import { loadAhead, webPlatform, webReleases } from "../service/platform-web";
 import { type SignInConfig, webSignIn } from "../sign-in-web";
 import { t } from "../i18n";
 import { StartPage, Step } from "../StartPage";
+import { webPush } from "../push-web";
 import { voices } from "../read-aloud-web";
 import { shareMenu } from "../share/share-web";
 import { speech } from "../speech-web";
@@ -24,7 +26,8 @@ interface ServiceConfig {
   addresses: readonly string[];
   /** The signed list, or for a test the releases themselves. */
   releases: Releases | ReleaseList;
-  signIn: SignInConfig;
+  /** Where one can sign in. What is missing has no button. */
+  signIn: Partial<SignInConfig>;
   /** `false` at an address that the page will not keep: a passkey made there opens nothing at the next one. */
   passkeys?: boolean;
 }
@@ -35,7 +38,7 @@ export async function startWeb({ addresses, releases, signIn, passkeys = true }:
   const accepted = webReleases(releases, releaseValues);
   loadAhead(accepted);
   const setup = {
-    addresses, accounts, platform: webPlatform(accepted, accounts.credential), device: vaultDevice, host: { readPdf, shrinkPicture, speech, voices, shareLink: await shareMenu() },
+    addresses, accounts, platform: webPlatform(accepted, accounts.credential), device: vaultDevice, host: { readPdf, drawPdf, shrinkPicture, speech, voices, shareLink: await shareMenu(), push: await webPush() },
     passkeys: passkeys ? passkeysOf(page.hostname) : undefined,
   };
   setCodeColors(workerColors);

@@ -1,6 +1,6 @@
 //! The program: its settings, and how it ends without breaking off a reply.
 
-use chat_service::Timing;
+use chat_service::{PushConfig, PushServices, Timing};
 
 use crate::*;
 
@@ -15,7 +15,14 @@ async fn an_instance_of_its_own() {
         stop_within: Duration::from_secs(var("STOP_WITHIN").parse().unwrap()),
         ..quick_timing()
     };
-    let config = config(listener.local_addr().unwrap(), &upstream, timing);
+    let mut config = config(listener.local_addr().unwrap(), &upstream, timing);
+    config.push = std::env::var("PUSH_SERVICE").ok().map(|origin| PushConfig {
+        key: "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+            .to_owned()
+            .into(),
+        contact: "mailto:push@example.com".into(),
+        services: PushServices::StandIn(origin),
+    });
     let database = var("DATABASE_URL").parse().unwrap();
     let instance = chat_service::start(config, database).await.unwrap();
     chat_service::serve(listener, instance).await.unwrap();
@@ -29,11 +36,21 @@ async fn free_address() -> SocketAddr {
 /// Runs an instance in a process of its own, which lets its runs go on for so many
 /// seconds when it is asked to end.
 async fn process(pool: &PgPool, address: SocketAddr, stop_within: u64) -> tokio::process::Child {
+    process_with(pool, address, stop_within, &[]).await
+}
+
+async fn process_with(
+    pool: &PgPool,
+    address: SocketAddr,
+    stop_within: u64,
+    variables: &[(&str, &str)],
+) -> tokio::process::Child {
     let child = tokio::process::Command::new(std::env::current_exe().unwrap())
         .args(["--ignored", "--exact", "program::an_instance_of_its_own"])
         .env("LISTEN", address.to_string())
         .env("STOP_WITHIN", stop_within.to_string())
         .env("DATABASE_URL", database_url(pool).await)
+        .envs(variables.iter().copied())
         .stdout(std::process::Stdio::null())
         .kill_on_drop(true)
         .spawn()
@@ -51,6 +68,27 @@ async fn process_with_vault(pool: &PgPool, stop_within: u64) -> (tokio::process:
     let device = Device::new(address, "redpill", "sk-alice").await;
     device.make_vault().await;
     (child, device)
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_instance_that_is_asked_to_end_still_tells_of_its_last_reply(pool: PgPool) {
+    // What the push service gets here, the process knows by its environment.
+    let push = upstream().await;
+    let origin = format!("http://{}", push.address);
+    let address = free_address().await;
+    let mut child = process_with(&pool, address, 20, &[("PUSH_SERVICE", &origin)]).await;
+    let device = Device::new(address, "redpill", "sk-alice").await;
+    device.make_vault().await;
+    let body = json!({ "web": { "address": format!("{origin}/push/phone") } });
+    let path = format!("/v1/push/{}", Uuid::now_v7());
+    assert_eq!(device.put(&path, &body).await.status, 204);
+    let (run, _, start) = ChatOnDevice::new(&device).first_run("quick", "Hello");
+    assert_eq!(device.put_run(run, &start).await.status, 201);
+    device.ended(run).await;
+    ask_to_end(&child).await;
+    let ended = tokio::time::timeout(PATIENCE, child.wait()).await;
+    assert!(ended.expect("it ends").unwrap().success());
+    assert_eq!(push.calls.lock().unwrap().pushes.len(), 1);
 }
 
 async fn ask_to_end(child: &tokio::process::Child) {
@@ -198,6 +236,7 @@ async fn the_program_runs_from_its_settings(pool: PgPool) {
                     .get("database")
                     .map(|_| ("PGHOSTADDR", "192.0.2.1")),
             )
+            .env("PUSH_KEY", "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc")
             .stderr(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .kill_on_drop(true)
@@ -211,7 +250,9 @@ async fn the_program_runs_from_its_settings(pool: PgPool) {
     assert!(said.contains("raise nofile"), "{said}");
     let mut unknown = settings("/nowhere.sock");
     unknown["unknown"] = true.into();
-    for wrong in [settings("/nowhere.sock"), unknown] {
+    let mut nobody = settings(&guest_agent());
+    nobody["push"] = json!({ "contact": "nobody" });
+    for wrong in [settings("/nowhere.sock"), unknown, nobody] {
         let ended = start(wrong).wait_with_output().await.unwrap();
         assert_eq!(ended.status.code(), Some(1));
         assert!(!ended.stderr.is_empty());
@@ -235,7 +276,9 @@ async fn the_program_runs_from_its_settings(pool: PgPool) {
         let said = String::from_utf8(ended.stderr).unwrap();
         assert!(said.contains(why), "{said}");
     }
-    let _running = start(settings(&guest_agent()));
+    let mut whole = settings(&guest_agent());
+    whole["push"] = json!({ "contact": "mailto:push@example.com" });
+    let _running = start(whole);
     let report = format!(
         "http://{address}/v1/aci/attestation?nonce={}",
         "ab".repeat(32)

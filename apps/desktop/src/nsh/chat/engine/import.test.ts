@@ -12,6 +12,10 @@ import { applyEvent, beginRun, proofOf, receiptsToCheck } from "./reply";
 import { type ChatStorage, memoryStorage, memoryValues } from "./storage";
 import { activePath, textOf, versionsOf } from "./tree";
 import { ChatError, type Conversation, type RunEvent, type WholeProject } from "./types";
+import { offered } from "./trial";
+
+// Each of them still works for when it is offered again.
+for (const way of Object.keys(offered) as (keyof typeof offered)[]) offered[way] = true;
 
 /** 8 x 4 pixels, and when it was made. */
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAEAQMAAACJA+yzAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAAGUExURf8AAP///0EdNBEAAAABYktHRAH/Ai3eAAAAB3RJTUUH6gweCy0rjv4TpwAAAAtJREFUCNdjYIAAAAAIAAEvIN0xAAAAAElFTkSuQmCC";
@@ -125,6 +129,22 @@ test("a chat that is too large is named, and the others are stored", async () =>
   engine.dispose();
 });
 
+test("a message whose time the file does not say is marked, here and in our own export", async () => {
+  const { messages } = readExport([{ uuid: "k", name: "", created_at: "2025-01-02T03:04:05Z", chat_messages: [
+    { uuid: "1", sender: "human", text: "One", created_at: "2025-01-02T03:04:06Z" }, { uuid: "2", sender: "assistant", text: "Two" }, { uuid: "3", sender: "human", text: "Three", created_at: "no date" },
+  ] }], options)!.chats[0]!;
+  /** By what they say, as those without a time may stand anywhere in the list. */
+  const undated = (all: Conversation["messages"]) => Object.fromEntries(all.map((message) => [textOf(message), message.undated]));
+  expect(undated(messages)).toEqual({ One: undefined, Two: true, Three: true });
+  const gpt = readExport([{ ...tides, mapping: Object.fromEntries([node("b", null, "user", text("When?"), { create_time: null }), node("g", "b", "assistant", text("At one."))]) }], options)!.chats[0]!;
+  expect(undated(gpt.messages)).toEqual({ "When?": true, "At one.": undefined });
+
+  const chat: Conversation = { ...gpt, messages: messages.map((message) => textOf(message) === "Three" ? { ...message, undated: undefined, createdAt: -5 } : message) };
+  const read = await readExportFile(new TextEncoder().encode(toJson([chat], [], { instructions: "", memories: [] }, 0)), options);
+  if (typeof read === "string") throw new Error(read);
+  expect(undated(read.chats[0]!.messages)).toEqual({ One: undefined, Two: true, Three: true });
+});
+
 test("our own export comes back in another account: versions, images, project and its files", async () => {
   const image = { type: "image", id: "i", name: "a.png", dataUrl: `data:image/png;base64,${PNG}` } as const;
   const broken = { ...image, id: "j", name: "b.png", dataUrl: "data:image/png;base64,AA==" };
@@ -154,7 +174,7 @@ test("our own export comes back in another account: versions, images, project an
   expect(versionsOf(shown, activePath(shown)[1]!).length).toBe(2);
   expect(shown.messages.flatMap(({ parts }) => parts).filter((part) => part.type === "image")).toMatchObject([{ name: "a.png", dataUrl: `data:image/png;base64,${toBase64(withoutMetadata(fromBase64(PNG))!.bytes)}` }]);
   expect(textOf(activePath(shown)[0]!)).toContain(options.missing("b.png"));
-  expect((await again.wholeProjects())[0]).toMatchObject({ name: "Sea", instructions: "Be brief.", files: [{ name: "a.txt", text: "A" }] });
+  expect((await again.wholeProjects()).projects[0]).toMatchObject({ name: "Sea", instructions: "Be brief.", files: [{ name: "a.txt", text: "A" }] });
   again.dispose();
 });
 

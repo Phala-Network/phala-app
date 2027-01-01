@@ -1,7 +1,8 @@
 //! One instance. `phala-chat-service <settings.json>`: the file is part of the
 //! measured compose, so that whoever checks the machine checks it too. From the
 //! environment, which its operator can change unseen, come only the secrets
-//! `DATABASE_PASSWORD` and `SEARCH_KEY`, the key of the search provider.
+//! `DATABASE_PASSWORD`, `SEARCH_KEY`, the key of the search provider, and `PUSH_KEY`, which
+//! says to push services who sends.
 
 use std::io::IsTerminal;
 use std::net::SocketAddr;
@@ -11,8 +12,8 @@ use std::process::ExitCode;
 use axum::http::HeaderValue;
 use chat_service::{
     ComputerConfig, Config, DatabaseSettings, GatewayRelease, GuestSettings, ISSUERS,
-    PROVIDER_ADDRESS, QuoteCheck, ReleaseList, ReleaseSource, SearchConfig, SourceProvenance,
-    Timing,
+    PROVIDER_ADDRESS, PushConfig, PushServices, QuoteCheck, ReleaseList, ReleaseSource,
+    SearchConfig, SourceProvenance, Timing,
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -38,6 +39,11 @@ struct Settings {
     search: Option<SearchSettings>,
     /// Without it no run may use a computer.
     computer: Option<ComputerSettings>,
+    /// Set once every instance knows runs with a limit of their own (deploy/README.md).
+    #[serde(default)]
+    limited_runs: bool,
+    /// Without it no device is told of a reply while it is closed.
+    push: Option<PushSettings>,
     /// Web origins that may call the service.
     origins: Vec<String>,
     /// The web origin of the page that reads shared chats. Without it nobody shares.
@@ -73,6 +79,16 @@ enum Accepted {
 struct SearchSettings {
     /// How often a person may search in a day.
     per_day: i32,
+    /// How many steps of a deep research a person may have in a day. None without it.
+    #[serde(default)]
+    research_steps: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PushSettings {
+    /// Whom a push service may write to: a `mailto:` or `https:` address.
+    contact: String,
 }
 
 #[derive(Deserialize)]
@@ -138,12 +154,16 @@ async fn serve() -> Result<(), Failure> {
         }
     };
     let search = match settings.search {
-        Some(SearchSettings { per_day }) => Some(SearchConfig {
+        Some(SearchSettings {
+            per_day,
+            research_steps,
+        }) => Some(SearchConfig {
             address: PROVIDER_ADDRESS.parse()?,
             key: std::env::var("SEARCH_KEY")
                 .map_err(|_| "SEARCH_KEY is not set")?
                 .into(),
             per_day,
+            research_steps,
         }),
         None => None,
     };
@@ -151,6 +171,16 @@ async fn serve() -> Result<(), Failure> {
         Some(ComputerSettings { release }) => Some(ComputerConfig {
             release: GatewayRelease::parse(release.get().as_bytes())?,
             quotes: QuoteCheck::Vendor,
+        }),
+        None => None,
+    };
+    let push = match settings.push {
+        Some(PushSettings { contact }) => Some(PushConfig {
+            key: std::env::var("PUSH_KEY")
+                .map_err(|_| "PUSH_KEY is not set")?
+                .into(),
+            contact,
+            services: PushServices::Known,
         }),
         None => None,
     };
@@ -172,6 +202,8 @@ async fn serve() -> Result<(), Failure> {
         transcription_model: settings.transcription_model,
         search,
         computer,
+        limited_runs: settings.limited_runs,
+        push,
         origins: origins
             .map(|origin| HeaderValue::from_str(origin))
             .collect::<Result<_, _>>()?,

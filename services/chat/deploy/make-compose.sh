@@ -14,6 +14,8 @@
 #     "transcription_model": "<model>",
 #     "searches_per_day": 50,
 #     "database": {"settings": "<database.json>", "authority": "<ca.crt>"},
+#     "push": {"contact": "mailto:<an address of ours>"},                       (only for notices: PUSH_KEY)
+#     "computer": {"release": "<measurements.json of the computers>"},          (only for computers)
 #     "guests": {"code_sha256": "<of the invitation code>", "places": 30},      (only for a trial)
 #     "list": {"url": "https://<host of the release list>", "root": "<file with its root metadata>"}
 #   }
@@ -23,7 +25,7 @@
 # the same with that address, and a timeline one higher. Paths are relative to the settings.
 #
 # It is written as JSON, which Compose reads too: release-list/check-compose.sh judges it so.
-# Sharing and computers are not here. Both need more first (SPEC §9).
+# Sharing is not here. It needs more first (SPEC §9), and so do computers, before `computer` is set.
 set -euo pipefail
 settings=$1 instance=$2
 file() {
@@ -34,15 +36,18 @@ file() {
 root=$(file .list.root)
 database=$(file .database.settings)
 authority=$(file .database.authority)
+computer=/dev/null
+[ "$(jq 'has("computer")' "$settings")" = false ] || computer=$(file .computer.release)
 
 jq -e --arg instance "$instance" '
   def https: test("^https://[a-z0-9.-]+$");
-  (keys - ["commit", "database", "gateway", "guests", "image", "instances", "list", "origins", "searches_per_day", "transcription_model"] == [])
+  (keys - ["commit", "computer", "database", "gateway", "guests", "image", "instances", "list", "origins", "push", "searches_per_day", "transcription_model"] == [])
   and (.image | test("^[a-z0-9./-]+@sha256:[0-9a-f]{64}$"))
   and (.commit | test("^[0-9a-f]{40}$"))
   and (.instances | length > 1 and all(https) and index($instance) != null)
   and (.origins | length > 0 and all(https))
   and (.gateway | test("^https://[a-z0-9.-]+/v1$"))
+  and (.push == null or ((.push | keys == ["contact"]) and (.push.contact | test("^(mailto:|https://).+"))))
   and (.list.url | test("^https://"))' "$settings" >/dev/null ||
     { echo "$settings does not hold what this needs, or not this instance" >&2; exit 1; }
 
@@ -51,8 +56,11 @@ jq -e '(keys == ["address", "system", "timeline"]) and (.address | test("^[0-9a-
 openssl x509 -in "$authority" -noout -checkend 31536000 >/dev/null ||
     { echo "$authority is no certificate that holds for another year" >&2; exit 1; }
 
+[ "$computer" = /dev/null ] || jq -e '.schema == "computer-measurements/v1"' "$computer" >/dev/null ||
+    { echo "$computer is no release of the computers" >&2; exit 1; }
+
 # The root goes in as it is, byte for byte.
-jq --arg instance "$instance" --rawfile root "$root" --rawfile authority "$authority" --slurpfile database "$database" '
+jq --arg instance "$instance" --rawfile root "$root" --rawfile authority "$authority" --slurpfile database "$database" --slurpfile computer "$computer" '
   ({
     listen: "0.0.0.0:8080",
     instance: $instance,
@@ -61,11 +69,14 @@ jq --arg instance "$instance" --rawfile root "$root" --rawfile authority "$autho
     source: {repo_url: "https://github.com/Phala-Network/phala-app", repo_commit: .commit},
     gateway,
     transcription_model,
+    # Every instance there has ever been knows them.
+    limited_runs: true,
     search: {per_day: .searches_per_day},
     origins,
     database: ($database[0] + {authority: $authority}),
     gateway_releases: {list: {url: .list.url, root: "ROOT", state: "/release-list"}}
-  } + (if .guests then {guests} else {} end)) as $settings
+  } + (if .guests then {guests} else {} end) + (if .push then {push} else {} end)
+    + (if $computer[0] then {computer: {release: $computer[0]}} else {} end)) as $settings
   | ($settings | tojson | split("\"ROOT\"") | join($root | rtrimstr("\n"))) as $content
   | ($content | fromjson | .gateway_releases.list.root.signed._type == "root") as $good
   | if $good then {
@@ -73,7 +84,8 @@ jq --arg instance "$instance" --rawfile root "$root" --rawfile authority "$autho
         image,
         command: ["/settings.json"],
         configs: [{source: "settings", target: "/settings.json"}],
-        environment: {DATABASE_PASSWORD: "${DATABASE_PASSWORD}", SEARCH_KEY: "${SEARCH_KEY}"},
+        environment: ({DATABASE_PASSWORD: "${DATABASE_PASSWORD}", SEARCH_KEY: "${SEARCH_KEY}"}
+          + (if .push then {PUSH_KEY: "${PUSH_KEY}"} else {} end)),
         ports: ["8080:8080"],
         volumes: ["/var/run/dstack.sock:/var/run/dstack.sock"],
         cap_drop: ["ALL"],

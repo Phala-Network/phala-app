@@ -156,17 +156,57 @@ What the service does, stores and sees, and which claims hold, is in its
   `ext/chat-host/src/sealed_values.rs`). Without such a store they stay in memory and
   the app says so; nothing is written unsealed. The copy of the chats is the service's
   ciphertext. It may fail or be deleted, and is then read again.
+- **The service decides, the copy is compared.** With each read the service says what there
+  is (`sum`), and the device compares that with what it really holds whenever it matters
+  (`service/chats.ts`), online or not. Nothing remembers that a copy was whole once. A chat
+  that is not whole is read again, and if that does not help it shows what is there, says
+  so (`Conversation.behind`), takes no new message and is marked in an export.
+- **Nothing goes that the person was not shown.** Every change in a chat raises its number at the
+  service (`Conversation.state`). It changes here only once all that came with it is on the screen. A
+  question about a deletion takes it when it is put (`engine.asked`, `askedMessage`), and the
+  deletion names it, also when it waited for a connection, and never a later one but for
+  what this device wrote itself. If the chat is in another state by then, it is back in the
+  list and the app says so. Deleting messages never deletes a chat: one with nothing left
+  goes into the bin.
+- **A mistake can be repaired.** What is deleted, erased or replaced stays at the service for 7
+  days (SPEC, section 4), and Settings > Data > "Recently deleted" brings it back (`RemovedSheet.tsx`).
+  Texts say "deleted", how long it can be brought back, and how long backups have it, and
+  never that something is gone at once.
+- **Few ways to delete.** `engine/trial.ts` has those that are not offered yet: by date, all chats,
+  the whole bin, a message with all that follow. Each comes back after a review of its own.
+  Whoever changes any of this runs more seeds of `service/no-loss.test.ts` than the tests do by
+  themselves: it lets three devices do what people do while everything goes wrong that can.
 - **Queue** (`unsent.ts`). A message written during a reply goes once that reply is whole,
   or once it was stopped before the message was written. Otherwise it waits for the user. One sent while the connection is being proven goes
   by itself after the proof. That permission belongs to the one message, is never
   stored, and ends with a failed proof, a stopped reply or a reload. The device
   notes that a message is on its way before it goes, so that it does not go twice.
-  Before a chat is deleted for good, what was not sent goes first; where the device
-  cannot remove it, nothing is deleted and the app says so.
+  What was not sent for a chat stays on the device, sealed, as long as the chat can be
+  brought back, and waits for the user then. It goes once the service has the chat no more.
+- **What to ask next** (`next-questions.ts`). Under a reply that ended in front of the
+  user, up to three questions. Only the device that sent the message asks for them, once
+  the reply is proven, and only where a message could be sent. It asks the reply's model in
+  a run like those of temporary chats, which the service does not store, with a limit that
+  the service keeps to (`Turn.limit`): one that offers none is not asked. The model reads
+  the beginning of the user's own words, without quotes, and the end of the answer; the
+  answer stays out if the chat has files, a search or commands in it. The run is no part of
+  the chat, so nothing waits for it. It counts for nothing that a message needs, and it is
+  cancelled once the user writes, sends or leaves. Without a receipt that holds nothing
+  shows, and nothing is tried again. The switch is a setting of the device, on until it is
+  turned off, as each run costs a little.
+- **Notices on a closed device** (`push.ts`, `push-web.ts`, `app/host.js`, `app/notice.js`).
+  Where the service offers it, a press on the switch for notices makes an address at the
+  browser's push service and gives it to the service, which hears it again at every start.
+  The note `chat.push` says whose it is, account and vault, and is there from before the
+  address until it is certain that there is none: for that long a hidden page tells of
+  nothing by itself. Whatever ends the address ends it in the browser first; `Chat.tsx` does
+  so for a page that is locked, or has another account. The worker `notice.js` shows the one
+  sentence; it answers no requests, so the page loads without it. An iPhone offers this only
+  to a page on its home screen.
 - **Changes to the list and to memory** are noted on the device, sealed, until the
   service has them (`HeadNote`, `SettingsNote` in `engine/stored.ts`). Only the fields
   that changed are sent, and of two changes the one that reaches the service last
-  counts. The id of a deleted memory stays for a year (`forgotten`), so that no other
+  counts. A note that does not open is set aside, never replaced, and the settings say so. The id of a deleted memory stays for a year (`forgotten`), so that no other
   device brings it back.
 - **Ways to pay** ("Paid by", `account-store.ts`, `Payers.tsx`). Each has a key of its
   own; a switch counts from the next request, and the app never pays from the balance
@@ -179,7 +219,8 @@ What the service does, stores and sees, and which claims hold, is in its
 - **Signing out** deletes the account's keys, drafts, queue and copy of the chats from the
   device; the installed apps delete the copies of all accounts. An expired sign-in deletes
   nothing, and a vault's key goes by itself only when the service says `vaultDeleted`.
-- **Files and pictures.** Documents are read on the device and only their text is sent.
+- **Files and pictures.** Documents are read on the device, and models get only their text. Where a model may use the user's
+  computer, the originals go to the service too, sealed, for that one reply (SPEC §5).
   PDFs are parsed apart from the chat: by pdf.js in a worker, on phones in a thread, and
   on the desktop by the program `ext/pdf-reader`, which gives up files and network on
   Linux. On macOS it asks for the same, which no test has confirmed yet, and on Windows
@@ -192,12 +233,24 @@ What the service does, stores and sees, and which claims hold, is in its
   (Chromium 152 on a computer): a policy alone stops neither WebRTC nor name lookups, so
   do not offer scripts anywhere else. After a change to the script in `frame.html` run
   `node src/nsh/chat/preview/hash.mjs --write`.
+- **Files beside the chat** (`preview/file.ts`, `FileView.tsx`). A file that a model gave, or that
+  was attached, is as hostile as its page. It is judged by its bytes, every kind has a limit, and
+  what can be framed goes into the same closed frame. In a browser pdf.js draws the pages of a PDF
+  as pictures, in the worker that also reads its text (`documents/pdf-thread.js`); it gets the file
+  and no address, runs nothing of it, and is ended when a page takes 20 seconds. The installed
+  apps show a PDF's text alone. Of Word, PowerPoint and Excel files the text or the values show,
+  and the view says so. Never show them as if that were their look. `tests/preview/pdf.spec.mjs`
+  has the hostile PDFs. Where pdf.js leaves a part of a page out it only warns in the console;
+  `pdf-warnings.js` stands before its worker and passes that on, so that the page says it. The
+  reader of Excel files (`documents/office.ts`) is the same for the model and for the eye: a cell
+  keeps its column or names it, and a formula without a saved result says so.
 - **Colors of code** come from NSH, and in a browser from a worker with the same parser
   (`chat-colors`). A new version of NSH needs `chat-colors` and `code-language.ts` to
   follow; `chat-web/build.mjs` stops until they do.
 - **Web server.** `stage-chat.mjs --service` and `stage-share.mjs` write `_headers` and
   `404.html`. After `nsh package`, `finish-web.mjs` puts them into the served folder and lets
   the browser load NSH's start files side by side, with a few words for who waits over a second.
+  It also puts `notice.js` beside the page of the chats.
 
 ## Texts and languages
 

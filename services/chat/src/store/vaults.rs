@@ -10,7 +10,7 @@ use time::OffsetDateTime;
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
-use super::{LOCK_PAUSE, LOCK_TIME, Writer, is_locked, snapshot};
+use super::{HIDDEN, LOCK_PAUSE, LOCK_TIME, Writer, is_locked, snapshot};
 use crate::access::AccessSecret;
 use crate::error::{Error, ErrorKind, Result};
 
@@ -351,9 +351,11 @@ pub async fn delete_vault(pool: &PgPool, vault: Uuid, mark: Option<[u8; 32]>) ->
     // The instances of its runs find no row and stop.
     for statement in [
         "delete from runs where vault_id = $1",
+        "delete from run_files where vault_id = $1",
         "delete from key_wraps where vault_id = $1",
         "delete from computers where vault_id = $1",
-        "update chats set wrapped_key = null, deleted_at = now() where vault_id = $1 and deleted_at is null",
+        "delete from push_addresses where vault_id = $1",
+        "update chats set wrapped_key = null, deleted_at = coalesce(deleted_at, now()) where vault_id = $1",
     ] {
         sqlx::query(statement)
             .bind(vault)
@@ -363,33 +365,43 @@ pub async fn delete_vault(pool: &PgPool, vault: Uuid, mark: Option<[u8; 32]>) ->
     writer.commit().await
 }
 
-/// Removes what deleted chats held, erased blobs and ended shares, and then all chats if the
-/// vault is deleted too. A little at a time, so that the vault can be used in between. It
+/// What was hidden for long enough: the content of a chat, a blob, an old revision. A chat
+/// without its key is one of a deleted vault, or of which something had to go early.
+fn is_over(table: &str) -> String {
+    let chat = format!(
+        "exists (select from chats where vault_id = held.vault_id and id = held.chat_id
+           and deleted_at is not null and (wrapped_key is null or deleted_at < now() - {HIDDEN}))"
+    );
+    match table {
+        "blobs" => {
+            format!("({chat} or erased and coalesce(erased_at, '-infinity') < now() - {HIDDEN})")
+        }
+        "old_records" => format!("({chat} or removed_at < now() - {HIDDEN})"),
+        // What a link shows is in the chat too.
+        "shares" => format!("({chat} or ended_at is not null)"),
+        _ => chat,
+    }
+}
+const HOLDS_CONTENT: [&str; 4] = ["blobs", "records", "old_records", "shares"];
+
+/// Removes ended shares and what was hidden for long enough, and then all chats if the
+/// vault is deleted. A little at a time, so that the vault can be used in between. It
 /// counts as stored until it is gone. What is broken off is finished by the hourly upkeep.
 pub async fn remove_deleted(pool: &PgPool, vault: Uuid) -> Result<()> {
-    for (table, over) in [
-        ("blobs", "held.erased"),
-        ("records", "false"),
-        ("shares", "held.ended_at is not null"),
-    ] {
+    for table in HOLDS_CONTENT {
+        let over = is_over(table);
         loop {
             let Some(mut writer) = Writer::begin_any(pool, vault).await? else {
                 return Ok(());
             };
             let freed: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                 "with batch as (
-                   select chat_id, id, greatest(octet_length(ciphertext), 4096) as size
-                   from {table} as held
-                   where vault_id = $1 and ({over} or exists (
-                     select from chats where vault_id = $1 and id = held.chat_id and deleted_at is not null))
-                   limit $2
+                   select ctid as at, greatest(octet_length(ciphertext), 4096) as size
+                   from {table} as held where vault_id = $1 and {over} limit $2
                  ), few as (
-                   select chat_id, id from (
-                     select *, sum(size) over (order by chat_id, id) - size as before from batch
-                   ) placed where before < $3
+                   select at from (select *, sum(size) over (order by at) - size as before from batch) placed where before < $3
                  ), gone as (
-                   delete from {table} as held using few
-                   where vault_id = $1 and held.chat_id = few.chat_id and held.id = few.id
+                   delete from {table} as held using few where held.ctid = few.at
                    returning greatest(octet_length(ciphertext), 4096) as size
                  )
                  select coalesce(sum(size), 0)::bigint from gone"
@@ -402,10 +414,30 @@ pub async fn remove_deleted(pool: &PgPool, vault: Uuid) -> Result<()> {
             if freed == 0 {
                 break;
             }
-            writer.store_bytes(-freed)?;
+            writer.store_bytes(-freed).await?;
             writer.commit().await?;
             // Long enough for whoever waits for the vault to look.
             sleep(2 * LOCK_PAUSE).await;
+        }
+    }
+    // The keys of chats whose time is over, when nothing is left that they open.
+    if let Some(mut writer) = Writer::begin_any(pool, vault).await? {
+        let keys: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "with over as (
+               select id, octet_length(wrapped_key) as size from chats
+               where vault_id = $1 and wrapped_key is not null and deleted_at < now() - {HIDDEN}
+             ), gone as (
+               update chats set wrapped_key = null from over where vault_id = $1 and chats.id = over.id
+               returning size, wrapped_key is null as is_gone
+             )
+             select coalesce(sum(size) filter (where is_gone), 0)::bigint from gone"
+        )))
+        .bind(vault)
+        .fetch_one(&mut *writer.tx)
+        .await?;
+        if keys > 0 {
+            writer.store_bytes(-keys).await?;
+            writer.commit().await?;
         }
     }
     // Its own row goes with the hourly upkeep, or stays to tell the devices that had
@@ -420,20 +452,23 @@ pub async fn remove_deleted(pool: &PgPool, vault: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// Finishes deletions that broke off, and forgets the vaults of whose deletion no device is told, or not any more.
+/// Removes what was hidden for long enough, finishes deletions that broke off, and forgets the vaults of whose
+/// deletion no device is told, or not any more.
 pub(super) async fn purge_deleted(pool: &PgPool) -> Result<()> {
-    let vaults: Vec<Uuid> = sqlx::query_scalar(
+    let over = HOLDS_CONTENT.map(|table| {
+        format!(
+            "select vault_id from {table} as held where {}",
+            is_over(table)
+        )
+    });
+    let vaults: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "select id from vaults where deleted_at is not null
            and exists (select from chats where vault_id = vaults.id)
          union
-         select vault_id from blobs where erased
-         union
-         select vault_id from shares where ended_at is not null
-         union
-         select vault_id from chats where deleted_at is not null and (
-           exists (select from records where vault_id = chats.vault_id and chat_id = chats.id)
-           or exists (select from blobs where vault_id = chats.vault_id and chat_id = chats.id))",
-    )
+         select vault_id from chats where wrapped_key is not null and deleted_at < now() - {HIDDEN}
+         union {}",
+        over.join(" union ")
+    )))
     .fetch_all(pool)
     .await?;
     for vault in vaults {
@@ -489,6 +524,7 @@ pub(super) async fn purge_vaults(pool: &PgPool) -> Result<()> {
            select issuer, subject from people
            where not exists (select from unnest(vaults_made) at where at > now() - make_interval(hours => $1))
              and (searched_on is null or searched_on < (now() at time zone 'utc')::date)
+             and (researched_on is null or researched_on < (now() at time zone 'utc')::date)
            for update skip locked)",
     )
     .bind(VAULTS_MADE_HOURS)
@@ -500,37 +536,61 @@ pub(super) async fn purge_vaults(pool: &PgPool) -> Result<()> {
 /// Counts one more search of this person today, in UTC. False if they have made
 /// as many as they may.
 pub async fn count_search(pool: &PgPool, person: (&str, &str), per_day: i32) -> Result<bool> {
+    count(pool, person, per_day, COUNT_SEARCH).await
+}
+
+/// The same for a step of a research.
+pub async fn count_research_step(
+    pool: &PgPool,
+    person: (&str, &str),
+    per_day: i32,
+) -> Result<bool> {
+    count(pool, person, per_day, COUNT_RESEARCH_STEP).await
+}
+
+const COUNT_SEARCH: &str = "insert into people (issuer, subject, searches, searched_on)
+         values ($1, $2, 1, (now() at time zone 'utc')::date)
+         on conflict (issuer, subject) do update set searched_on = excluded.searched_on,
+           searches = case when people.searched_on = excluded.searched_on then people.searches else 0 end + 1
+         where people.searched_on is distinct from excluded.searched_on or people.searches < $3";
+const COUNT_RESEARCH_STEP: &str = "insert into people (issuer, subject, research_steps, researched_on)
+         values ($1, $2, 1, (now() at time zone 'utc')::date)
+         on conflict (issuer, subject) do update set researched_on = excluded.researched_on,
+           research_steps = case when people.researched_on = excluded.researched_on then people.research_steps else 0 end + 1
+         where people.researched_on is distinct from excluded.researched_on or people.research_steps < $3";
+
+async fn count(
+    pool: &PgPool,
+    person: (&str, &str),
+    per_day: i32,
+    statement: &'static str,
+) -> Result<bool> {
     let until = Instant::now() + LOCK_TIME;
     loop {
-        let counted = try_count_search(pool, person, per_day).await;
+        let counted = try_count(pool, person, per_day, statement).await;
         if !is_locked(counted.as_ref().err(), until).await {
             return Ok(counted?);
         }
     }
 }
 
-async fn try_count_search(
+async fn try_count(
     pool: &PgPool,
     (issuer, subject): (&str, &str),
     per_day: i32,
+    statement: &'static str,
 ) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     // An insert has no `nowait`. This is the shortest time there is.
     sqlx::query("set local lock_timeout = '1ms'")
         .execute(&mut *tx)
         .await?;
-    let counted = sqlx::query(
-        "insert into people (issuer, subject, searches, searched_on)
-         values ($1, $2, 1, (now() at time zone 'utc')::date)
-         on conflict (issuer, subject) do update set searched_on = excluded.searched_on,
-           searches = case when people.searched_on = excluded.searched_on then people.searches else 0 end + 1
-         where people.searched_on is distinct from excluded.searched_on or people.searches < $3",
-    )
-    .bind(issuer)
-    .bind(subject)
-    .bind(per_day)
-    .execute(&mut *tx)
-    .await?;
+    let counted = sqlx::query(statement)
+        .bind(issuer)
+        .bind(subject)
+        .bind(per_day)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(counted.rows_affected() > 0)
 }
@@ -575,8 +635,20 @@ impl Writer {
         .bind(self.vault)
         .fetch_all(&mut *self.tx)
         .await?;
-        let complete =
-            chats.len() == chat_keys.len() && chats.iter().all(|chat| chat_keys.contains_key(chat));
+        // A deleted one that can be brought back needs the next key for that. A client that does
+        // not know of it replaces the key all the same.
+        let hidden: Vec<Uuid> = sqlx::query_scalar(
+            "select id from chats where vault_id = $1 and deleted_at is not null and wrapped_key is not null order by id",
+        )
+        .bind(self.vault)
+        .fetch_all(&mut *self.tx)
+        .await?;
+        let hidden: Vec<Uuid> = hidden
+            .into_iter()
+            .filter(|chat| chat_keys.contains_key(chat))
+            .collect();
+        let complete = chats.len() + hidden.len() == chat_keys.len()
+            && chats.iter().all(|chat| chat_keys.contains_key(chat));
         if !complete {
             return Err(ErrorKind::Conflict.into());
         }
@@ -584,21 +656,14 @@ impl Writer {
         self.access_verifier = access_verifier.into();
         let replaced: i64 = sqlx::query_scalar(
             "select (select coalesce(sum(octet_length(wrapped)), 0) from key_wraps where vault_id = $1)
-                  + (select coalesce(sum(octet_length(wrapped_key)), 0) from chats where vault_id = $1)",
+                  + (select coalesce(sum(octet_length(wrapped_key)), 0) from chats where vault_id = $1 and id = any($2))",
         )
         .bind(self.vault)
+        .bind([&chats[..], &hidden[..]].concat())
         .fetch_one(&mut *self.tx)
         .await?;
-        let keys: usize = chat_keys.values().map(Vec::len).sum();
-        self.store_bytes(-replaced)?;
-        self.store_bytes(keys as i64)?;
-        sqlx::query("delete from key_wraps where vault_id = $1")
-            .bind(self.vault)
-            .execute(&mut *self.tx)
-            .await?;
-        for wrap in wraps {
-            self.insert_wrap(wrap).await?;
-        }
+        // Before they are counted: what goes for want of room then goes with the key that it has.
+        let chats = [chats, hidden].concat();
         let keys: Vec<&[u8]> = chats.iter().map(|chat| &chat_keys[chat][..]).collect();
         let before = self.seq;
         self.seq += chats.len() as i64;
@@ -614,6 +679,16 @@ impl Writer {
         .bind(before)
         .execute(&mut *self.tx)
         .await?;
+        let keys: usize = chat_keys.values().map(Vec::len).sum();
+        self.store_bytes(-replaced).await?;
+        self.store_bytes(keys as i64).await?;
+        sqlx::query("delete from key_wraps where vault_id = $1")
+            .bind(self.vault)
+            .execute(&mut *self.tx)
+            .await?;
+        for wrap in wraps {
+            self.insert_wrap(wrap).await?;
+        }
         Ok(())
     }
 
@@ -654,7 +729,7 @@ impl Writer {
         if !replaceable {
             return Err(ErrorKind::Conflict.into());
         }
-        self.store_bytes(-(wrap.wrapped.len() as i64))?;
+        self.store_bytes(-(wrap.wrapped.len() as i64)).await?;
         sqlx::query("delete from key_wraps where vault_id = $1 and id = $2")
             .bind(self.vault)
             .bind(id)
@@ -679,7 +754,7 @@ impl Writer {
         if wraps >= WRAPS_LIMIT as i64 {
             return Err(ErrorKind::TooLarge.into());
         }
-        self.store_bytes(wrap.wrapped.len() as i64)?;
+        self.store_bytes(wrap.wrapped.len() as i64).await?;
         sqlx::query(
             "insert into key_wraps (vault_id, id, kind, wrapped, removal_verifier) values ($1, $2, $3, $4, $5)",
         )
@@ -884,6 +959,13 @@ mod tests {
             let count = sqlx::query_scalar("select count(*) from records");
             count.fetch_one(&pool).await.unwrap()
         };
+        // It stays for a while.
+        remove_deleted(&pool, vault).await.unwrap();
+        assert_eq!(left().await, 5001);
+        sqlx::query("update chats set deleted_at = deleted_at - interval '8 days'")
+            .execute(&pool)
+            .await
+            .unwrap();
         let removing = tokio::spawn({
             let pool = pool.clone();
             async move { remove_deleted(&pool, vault).await }
@@ -914,7 +996,7 @@ mod tests {
             // chat whose date has come, an old run, a person, a vault that should grow.
             for statement in [
                 "insert into chats (vault_id, id, key_version, seq, deleted_at) values ($1, $1, 1, 5, now() - interval '91 days')",
-                "insert into chats (vault_id, id, wrapped_key, key_version, seq, delete_at) values ($1, gen_random_uuid(), 'x', 1, 4, now())",
+                "insert into chats (vault_id, id, wrapped_key, key_version, seq, binned_until) values ($1, gen_random_uuid(), 'x', 1, 4, now())",
                 "insert into runs (vault_id, id, kind, instance, state, lease_until, created_at) values ($1, $1, 'reply', 'here', 'done', now(), now() - interval '3 days')",
                 "insert into people (issuer, subject) values ('redpill', $1::text)",
             ] {

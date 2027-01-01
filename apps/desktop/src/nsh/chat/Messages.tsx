@@ -164,7 +164,7 @@ export function DeletedMessage(props: { message: Message; version: Version; acti
 
 export type Edits = ReturnType<typeof createEdits>;
 
-/** The messages being edited in their place, by id, in all chats: they stay while another one is open. `onEnd` is told of each that is sent or given up. */
+/** The messages being edited in their place, by id, in all chats: they stay while another one is open. `onEnd` is told of each that is given up. */
 export function createEdits(onEnd: (id: string) => void) {
   const edits = signal<Readonly<Record<string, { before: string; text: string; back?: () => void; returned?: boolean }>>>({});
   const entered = signal<string | undefined>(undefined);
@@ -185,9 +185,9 @@ export function createEdits(onEnd: (id: string) => void) {
     /** The one whose field is to take the focus. Not by `autoFocus`: scrolled back into view, the field would take it again. */
     entered,
     write: (id: string, text: string) => edits.update((all) => all[id] ? { ...all, [id]: { ...all[id], text } } : all),
-    end: (id: string) => {
+    end: (id: string, isSent = false) => {
       edits.update(({ [id]: _, ...others }) => others);
-      onEnd(id);
+      if (!isSent) onEnd(id);
     },
     /** Whether something is written that was not sent. */
     any: () => Object.values(edits()).some(({ before, text }) => text !== before),
@@ -276,7 +276,7 @@ function EditedMessage(props: { message: UserMessage; edits: Edits; actions: Mes
       void answer.then((goes) => { asking = false; if (goes) send(true); });
       return;
     }
-    props.edits.end(props.message.id);
+    props.edits.end(props.message.id, true);
     props.actions.sendEdited(props.message, edited);
   };
   return (

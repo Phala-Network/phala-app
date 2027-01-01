@@ -101,6 +101,18 @@ test("what a tab of the version before writes later is turned over too, and repl
   expect(messages.find(({ text }) => text === "queued 2")?.held).toBe(true);
 });
 
+test("what a tab of the version before writes during the turning over is not removed with what was read", async () => {
+  const disk = memoryStorage();
+  await before(disk);
+  let writes = 0;
+  const write = async (record: Parameters<ChatStorage["write"]>[0]) => {
+    if (!writes++) await disk.write({ chat: "chat", id: "chat", revision: 5, data: encode({ text: "draft and more", attachments: [], sending: [], queue: [] }) });
+    await disk.write(record);
+  };
+  const { messages, whole } = await createRecords({ ...disk, write }, "a").load();
+  expect([whole, textsOf(messages).includes("draft draft and more"), (await disk.heads()).every(({ chat }) => chat.startsWith("item-"))]).toEqual([true, true, true]);
+});
+
 test("words that were taken in and had arrived are taken out wherever they stand, and changed ones stay", () => {
   const left = (text: string) => withoutTaken({ text, attachments: [] }, { id: "x", text: "sent", files: [] }).text;
   expect(["sent", "sent\n\nb", "a\n\nsent", "a\n\nsent\n\nb", "sent too\n\nb", "a sent"].map(left)).toEqual(["", "b", "a", "a\n\nb", "sent too\n\nb", "a sent"]);
@@ -179,7 +191,7 @@ test("words that were taken in are never beside those that took them, whichever 
     expect(textsOf(messages)).toEqual(cut ? ["draft first\n\nsecond"] : ["waiting first"]);
     // They go before it does, so they cannot come back then.
     const last = createRecords(disk, "b");
-    for (const message of messages) last.take(message, true);
+    for (const message of messages) last.take(message, message.state === "draft" || undefined);
     for (const { id } of messages) await last.save(id, undefined, true);
     expect(await disk.heads()).toEqual([]);
   }

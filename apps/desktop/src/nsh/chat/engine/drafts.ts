@@ -17,7 +17,7 @@ export interface Unsent extends Draft {
   /** The chat it goes to, as far as that is known. */
   chat?: string;
   order: number;
-  /** The window whose field a draft is in. Only that one writes it. */
+  /** The window whose field a draft is in: only that one writes it. Of an edit, the one that sent it last. */
   window?: string;
   /** Empty when the models were not known yet. */
   model?: string;
@@ -60,6 +60,9 @@ const ITEM = "item-";
 const keyOf = (id: string) => ITEM + id;
 export const lockOf = (id: string) => `send/${id}`;
 
+/** What makes words a message of their own, which waits for the user. */
+export const forked = () => ({ id: crypto.randomUUID(), state: "waiting" as const, held: true as const, window: undefined, edits: undefined });
+
 /** What the versions before kept of one place, in one record. */
 interface Before extends Draft { sending: readonly Unsent[]; queue: readonly Unsent[] }
 /** An id for what had none: the same each time it is made of the same. */
@@ -84,18 +87,13 @@ export function createRecords(storage: ChatStorage, window: string) {
   /** Where a picture is whose data is not at hand. Two messages can have the same one. */
   const pictures = new Map<string, Set<string>>();
   const isIn = (chat: string, item: Unsent) => { for (const { id } of images(item)) pictures.set(id, (pictures.get(id) ?? new Set()).add(chat)); };
-  /** Pictures that are gone. */
-  const lost = new Set<string>();
-  const found = <T extends Draft>(item: T): T => ({ ...item, attachments: item.attachments.filter(({ id }) => !lost.has(id)) });
-  /** A picture that is gone is no change of the user: another window may have sent the message. */
-  const same = (a: Draft, b: Draft) => sameWords(found(a), found(b));
 
   const parse = ({ data, chat, revision }: ChatRecord): Unsent => {
     const item = decode<Unsent>(data);
     if (typeof item.text !== "string" || !Array.isArray(item.attachments)) throw new Error("Unreadable draft");
     revisions.set(item.id, revision);
     isIn(chat, item);
-    return found(item);
+    return item;
   };
   /** All that is there, but for what another one took in. */
   const readAll = async () => {
@@ -114,14 +112,11 @@ export function createRecords(storage: ChatStorage, window: string) {
       const data = await storage.readBlob(chat, id);
       if (data) return data;
     }
-    lost.add(id);
     return undefined;
   };
-  /** With its pictures. One that is gone is left out. Rejects when one cannot be read now. */
-  const fill = async (item: Unsent): Promise<Unsent> => ({ ...item, attachments: (await Promise.all(item.attachments.map(async (part) => {
-    const dataUrl = part.type === "image" && await pictureOf(part);
-    return part.type !== "image" ? [part] : dataUrl ? [{ ...part, dataUrl }] : [];
-  }))).flat() });
+  /** With its pictures. One that is gone stays without data. Rejects when one cannot be read now. */
+  const fill = async (item: Unsent): Promise<Unsent> => ({ ...item, attachments: await Promise.all(item.attachments.map(async (part) =>
+    part.type === "image" ? { ...part, dataUrl: await pictureOf(part) ?? "" } : part)) });
 
   const remove = async (id: string) => {
     await storage.remove({ chat: keyOf(id), any: true });
@@ -157,7 +152,10 @@ export function createRecords(storage: ChatStorage, window: string) {
   /** Turns what the versions before kept into records of their own. Returns the ids of those whose old record is still there. */
   const convert = async () => {
     const unfinished = new Set<string>();
-    await alone("old", async () => {
+    /** Whether a tab of that version wrote one more meanwhile. */
+    let again = false;
+    const pass = async () => {
+      again = false;
       const heads = await storage.heads();
       for (const head of heads) {
         if (head.chat.startsWith(ITEM)) continue;
@@ -171,21 +169,29 @@ export function createRecords(storage: ChatStorage, window: string) {
             // A tab of that version was still open, and changed it there.
             else if (!sameWords(parse(there), message)) await put({ ...message, id: await idOf(message.id + head.data), state: "waiting", held: true });
           }
-          await storage.remove({ chat: head.chat, any: true });
-        } catch {
-          for (const { id } of messages) unfinished.add(id);
+          await storage.remove({ chat: head.chat, revision: head.revision });
+        } catch (error) {
+          if (error instanceof RevisionConflict) again = true;
+          else for (const { id } of messages) unfinished.add(id);
         }
       }
-    });
+    };
+    await alone("old", async () => { do await pass(); while (again); });
     return unfinished;
   };
 
   return {
-    alone, read, fill, same,
+    alone, read, fill,
     /** Whether no other window can have this message. */
     owns(id: string) {
       const item = known.get(id);
       return !item || (item.state === "draft" && item.window === window);
+    },
+
+    /** Whether its words are others than this window last read or wrote. */
+    isChanged(item: Unsent) {
+      const base = known.get(item.id);
+      return Boolean(base && !sameWords(item, base));
     },
 
     /** Whether the device still has it, as far as this window knows. */
@@ -218,7 +224,8 @@ export function createRecords(storage: ChatStorage, window: string) {
       let now: Unsent | undefined;
       const attempt = async () => {
         now = await read(id);
-        if (!base || now?.state !== base.state || !same(now, base)) return;
+        // An edit that came back has the state that it has when another window sends it.
+        if (!base || now?.state !== base.state || now.window !== base.window || !sameWords(now, base)) return;
         await write();
         done = true;
       };
@@ -232,7 +239,7 @@ export function createRecords(storage: ChatStorage, window: string) {
       if (done) return undefined;
       now ??= await read(id);
       if (now) now = await fill(now).catch(() => now!);
-      const fork: Unsent | undefined = !next || same(next, base) || (now && same(next, now)) ? undefined : { ...next, id: crypto.randomUUID(), state: "waiting", held: true };
+      const fork: Unsent | undefined = !next || sameWords(next, base) || (now && sameWords(next, now)) ? undefined : { ...next, ...forked() };
       if (fork) await put(fork);
       if (!now) known.delete(id);
       return { now, fork };

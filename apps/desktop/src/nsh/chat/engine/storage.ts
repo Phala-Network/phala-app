@@ -53,6 +53,8 @@ export interface Shown {
   state?: number;
   /** Whatever it holds by then: nothing of it was shown. */
   any?: true;
+  /** Only what this device alone keeps: throws `RevisionConflict` if its record is another by now, and removes nothing. */
+  revision?: number;
 }
 
 /** What was deleted, erased or replaced in the last days and can be brought back. */
@@ -356,7 +358,7 @@ export const BIN = 30 * 24 * 60 * 60 * 1000;
 const LEAST = 24 * 60 * 60 * 1000;
 
 /** Keeps the data as it is given: for memory, tests and sample chats only. */
-export function plainStorage(values: KeyValues, prefix = "", now = Date.now): ChatStorage {
+export function plainStorage(values: KeyValues & Partial<Pick<SharedValues, "together">>, prefix = "", now = Date.now): ChatStorage {
   const place = (chat: string, id: string) => `${prefix}${chat}/${id}`;
   const image = (chat: string, id: string) => place(chat, `image/${id}`);
   const bin = (chat: string) => place(chat, "bin/until");
@@ -370,13 +372,13 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
   const takesNew = async (chat: string) => {
     if (await binnedUntil(chat)) throw new ChatError("binned", "The chat is in the bin.");
   };
-  const remove = async (chat: string) => {
+  const remove = async (chat: string, from: KeyValues = values) => {
     // First what makes it a chat: if the app closes now, the rest is nothing.
-    await values.removeItem(place(chat, chat));
-    for (const key of await values.keys()) if (key.startsWith(place(chat, ""))) await values.removeItem(key);
+    await from.removeItem(place(chat, chat));
+    for (const key of await from.keys()) if (key.startsWith(place(chat, ""))) await from.removeItem(key);
   };
-  const read = async (chat: string, id: string): Promise<ChatRecord | undefined> => {
-    const value = await values.getItem(place(chat, id));
+  const read = async (chat: string, id: string, from: KeyValues = values): Promise<ChatRecord | undefined> => {
+    const value = await from.getItem(place(chat, id));
     if (value === null) return undefined;
     const space = value.indexOf(" ");
     return { chat, id, revision: Number(value.slice(0, space)), data: value.slice(space + 1) };
@@ -400,7 +402,7 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
     records: async (chats) => readAll((await list()).filter(([owner]) => chats.includes(owner))),
     // Here nothing is ever behind.
     readTo: async () => 0,
-    record: read,
+    record: (chat, id) => read(chat, id),
     write({ chat, id, revision, data }) {
       const written = last.then(async () => {
         const current = await read(chat, id);
@@ -462,9 +464,15 @@ export function plainStorage(values: KeyValues, prefix = "", now = Date.now): Ch
       }
       return set;
     },
-    async remove({ chat }, after) {
+    async remove({ chat, revision }, after) {
       await after;
-      await remove(chat);
+      if (revision === undefined) return remove(chat);
+      const removal = async (from: KeyValues) => {
+        const current = await read(chat, chat, from);
+        if (current && current.revision !== revision) throw new RevisionConflict(current);
+        if (current) await remove(chat, from);
+      };
+      await (values.together ? values.together(removal) : removal(values));
     },
   };
 }

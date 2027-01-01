@@ -228,6 +228,9 @@ export function ChatPage(props: {
   /** Whether a reply is in front of the user, and no other page of the app in its place. */
   const shown = (id: string) => !around?.page() && store.messages().some((message) => message.id === id && !message.erased);
   cleanup(store.aloud.stop);
+  // Not while another page or something that is being changed has the user.
+  effect(() => store.next.inView.set(!around?.page() && !change() && !edits.any()));
+  cleanup(() => store.next.inView.set(false));
   announceReply(() => selected().id, () => store.messages().at(-1), () => Boolean(selected().temporary));
 
   /** Said on the page of a new chat, and in the list only where that page or its message box is not in view. */
@@ -318,7 +321,7 @@ export function ChatPage(props: {
             </If>
           }>
             <If when={!selected().body && !store.opening()} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
-            <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} sought={sought()} onSought={() => sought.set(undefined)} wentAlone={store.unsent.wentAlone} edits={edits} onEditLast={(edit) => { editLast = edit; }} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
+            <Transcript conversation={selected()} next={{ of: store.next.of, disabled: () => !store.ready(), ask: (question) => { if (store.next.ask(question)) backToMessage(); } }} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} sought={sought()} onSought={() => sought.set(undefined)} wentAlone={store.unsent.wentAlone} edits={edits} onEditLast={(edit) => { editLast = edit; }} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
               busy: store.streaming,
               openAttachment: attachment.set,
               ready: store.ready,

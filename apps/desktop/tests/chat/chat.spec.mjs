@@ -259,6 +259,19 @@ test("an address opens its chat after signing in, and in another account none", 
   await stranger.context().close();
 });
 
+test("what to ask next comes with a proof of its own, is asked by a press, and is not there after a reload", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, "Suggest something");
+  const next = page.getByRole("group", { name: "Ask next" });
+  await expect(next.getByRole("button", { name: "And an otter?" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("You said: Suggest something")).toBeVisible();
+  await expect(next).toHaveCount(0);
+  await send(page, "Suggest something else");
+  await next.getByRole("button", { name: "And an otter?" }).click();
+  await expect(page.getByText("You said: And an otter?")).toBeVisible();
+});
+
 test("the network sees neither the message nor the sign-in key", async ({ page }) => {
   const seen = [];
   page.on("request", (request) => { if (request.url().startsWith(addresses[0].replace(/:\d+$/, ""))) seen.push(request); });

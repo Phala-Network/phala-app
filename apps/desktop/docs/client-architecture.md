@@ -163,6 +163,13 @@ What the service does, stores and sees, and which claims hold, is in its
   notes that a message is on its way before it goes, so that it does not go twice.
   Before a chat is deleted for good, what was not sent goes first; where the device
   cannot remove it, nothing is deleted and the app says so.
+- **What to ask next** (`next-questions.ts`). Under a reply that ended in front of the
+  user, up to three questions. The device asks the reply's model in a run like those of
+  temporary chats, which the service does not store: the beginning of the question, the
+  end of the answer, and as little thinking as the model allows. The run is no part of
+  the chat, so nothing waits for it, and it is cancelled once the user writes, sends or
+  leaves. Without a receipt that holds nothing shows, and nothing is tried again. The
+  switch is a setting of the device, on until it is turned off, as each run costs a little.
 - **Changes to the list and to memory** are noted on the device, sealed, until the
   service has them (`HeadNote`, `SettingsNote` in `engine/stored.ts`). Only the fields
   that changed are sent, and of two changes the one that reaches the service last

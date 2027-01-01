@@ -2048,6 +2048,57 @@ test.describe("before the chats", () => {
   });
 });
 
+test("under a new reply up to three questions can be asked next, until one is pressed or the chat is left", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const next = page.getByRole("group", { name: "Ask next" });
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  await ask(page);
+  await expect(next.getByRole("button")).toHaveCount(3, { timeout: 30_000 });
+  await expectAccessible(page, "the questions to ask next");
+  // What is written meanwhile stays, and so do they.
+  await box.fill("A draft");
+  await next.getByRole("button").nth(1).click();
+  await expect(next).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "You: What should I check first?" })).toBeVisible();
+  await expect(box).toHaveValue("A draft");
+  await expect(box).toBeFocused();
+  // Somebody who writes already is not asked, and the next reply of an emptied field has them again.
+  await expect(page.getByRole("button", { name: "Copy reply" })).toHaveCount(2, { timeout: 30_000 });
+  await page.waitForTimeout(1500);
+  await expect(next).toHaveCount(0);
+  await box.fill("");
+  await ask(page);
+  await expect(next).toBeVisible({ timeout: 30_000 });
+  const chat = page.url();
+  await page.getByRole("button", { name: "Flat sourdough", exact: true }).click({ force: true });
+  await expect(next).toHaveCount(0);
+  await page.goto(chat);
+  await expect(page.getByRole("button", { name: "Copy reply" }).last()).toBeVisible();
+  await expect(next).toHaveCount(0);
+});
+
+test("no questions come in a temporary chat, nor once the settings say so", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const replied = async () => {
+    await ask(page);
+    await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(1500);
+    await expect(page.getByRole("group", { name: "Ask next" })).toHaveCount(0);
+  };
+  await page.getByRole("button", { name: "Start a temporary chat" }).click();
+  await replied();
+  await page.getByRole("button", { name: "Leave the temporary chat" }).click();
+  await page.keyboard.press("ControlOrMeta+,");
+  await page.getByRole("tab", { name: "Chat", exact: true }).or(page.getByRole("button", { name: "Chat", exact: true })).last().click();
+  const wanted = page.getByRole("switch", { name: "Suggest what to ask next" });
+  await expect(wanted).toBeChecked();
+  await wanted.click();
+  await page.keyboard.press("Escape");
+  await replied();
+});
+
 test("a message says when it was written: under the pointer, and by touch in its menu", async ({ page, browser }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);

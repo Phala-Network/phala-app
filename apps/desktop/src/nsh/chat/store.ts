@@ -16,7 +16,9 @@ import { createUnsent, type ErasedNews } from "./unsent";
 import { type Attachment, ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type WholeProject } from "./engine/types";
 import { t } from "./i18n";
 import { defaultModel } from "./models";
-import { createThinking, startThinking } from "./thinking";
+import { createNextQuestions } from "./next-questions";
+import { nextQuestionsOn } from "./preferences";
+import { createThinking, startThinking, thinkingLevels } from "./thinking";
 import { notify } from "../ui/Notifications";
 
 /** What a platform does for the chat. What it cannot do, the app does not offer. */
@@ -259,6 +261,18 @@ export function createChatStore(options: ChatStoreOptions) {
     check: options.transport.check,
   });
 
+  const next = createNextQuestions({
+    transport: options.transport, chat: selected, on: nextQuestionsOn, open: () => open() && seen() > 0,
+    goesOn: () => {
+      const { text, attachments, reading } = unsent.draft();
+      return Boolean(text || attachments.length || reading.length || unsent.queue().length || dictations.of((field) => field === selected().id));
+    },
+    least: (id) => {
+      const model = features()?.reasoning && models().find((listed) => listed.id === id);
+      return model ? thinkingLevels(model).find(({ value }) => value)?.value : undefined;
+    },
+  });
+
   const aloud = createReadAloud(options.host?.voices, () => notify(t("aloud.failed"), "passing"));
 
   // What was written for a temporary chat goes with it.
@@ -367,6 +381,8 @@ export function createChatStore(options: ChatStoreOptions) {
       importing.set(undefined);
       return result;
     },
+    /** What the user may want to ask next. `ask` sends one of them, and the draft stays. */
+    next: { ...next, ask: (question: string) => ready() && !unsent.writing() && unsent.sendTo(selected().id, question, model(), selected().id) },
     unsent, dictations, aloud, features: () => features() ?? {}, searches, usesComputer, computer: () => state().computer, computerWaits: () => state().computerWaits, links,
     /** Sends the draft of a chat, or puts it in the queue while a reply is written there, the connection is being proven or the chat is being read. While its files are being read it waits for them. Returns which, or nothing when it cannot go now. */
     sendDraft, proving,

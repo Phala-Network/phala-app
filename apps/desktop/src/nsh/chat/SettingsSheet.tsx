@@ -10,7 +10,7 @@ import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dial
 import { aboutDictation } from "./DictationBar";
 import { language, languageOptions } from "../language";
 import { countText, sentences, t } from "./i18n";
-import { enterKey, lockAfter, readingSpeed, textSize } from "./preferences";
+import { enterKey, lockAfter, nextQuestions, nextQuestionsOn, readingSpeed, textSize } from "./preferences";
 import { noticePermission, noticesOn, setReplyNotices } from "./reply-notice";
 import { MAX_INSTRUCTIONS } from "./engine/types";
 import { CodeSettings } from "./RecoveryCode";
@@ -212,6 +212,9 @@ export function ChatSettings(props: ChatSettingsProps) {
             </SettingRow>
           </If>
           {AskSetting && <AskSetting />}
+          <SettingRow title={t("next.setting")} description={t("next.about")}>
+            <Switch label={t("next.setting")} checked={nextQuestionsOn()} onToggle={(on) => nextQuestions.set(on ? "on" : "off")} />
+          </SettingRow>
           <If when={store.aloud.offered()}>
             <SettingRow title={t("aloud.start")} description={t("aloud.about")}>
               <Select compact label={t("aloud.speed")} value={readingSpeed.value()} options={SPEEDS.map((value) => ({ value, label: `${value}×` }))} onChange={readingSpeed.set} />

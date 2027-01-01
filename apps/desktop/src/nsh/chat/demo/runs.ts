@@ -2,6 +2,7 @@
 // with the page open or not. It opens no connection and proves nothing.
 import { storeStart } from "../engine/fake-service";
 import { isMemoryAsk } from "../engine/memory";
+import { isNextAsk } from "../next-questions";
 import { applyEvent } from "../engine/reply";
 import { utf8 } from "../service/bytes";
 import { type ChatStorage, type KeyValues, memoryValues, RevisionConflict } from "../engine/storage";
@@ -185,6 +186,9 @@ function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
       id: turn.id, model: turn.model, before: [], startedAt, pace: PACE, truncated: false, verified: true, usage: { inputTokens: 300, outputTokens: 10 }, reasoning: "",
       text: /Lisbon|里斯本/.test(textOf(turn.messages[0]!)) ? `ADD ${t("demo.memory")}` : "NONE",
     };
+  }
+  if (!turn.store && isNextAsk(turn.instructions)) {
+    return { id: turn.id, model: turn.model, before: [], startedAt, pace: PACE, truncated: false, verified: state !== "unverified", usage: { inputTokens: 300, outputTokens: 30 }, reasoning: "", text: t("demo.next") };
   }
   const asked = turn.messages.findLast(({ role }) => role === "user")!;
   const sample = turn.computer && !turn.resume ? computerSample : turn.search && !turn.resume ? searchSample : sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));

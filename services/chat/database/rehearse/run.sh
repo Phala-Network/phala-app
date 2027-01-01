@@ -197,6 +197,7 @@ begin() {
     [[ $(refused_x "$IMAGE" node.sh first || true) == *"there is something in $store"* ]] || fail "a second first database"; ok "where there is any archive, no second first one"
     machine c run -e SYSTEM=7; until_ok 60 "the end" ended c; said c "not 7" || fail "another database is started"; machine c run; settled; ok "a disk with another database is not started"
     [[ $(check || true) == *"never made its tables"* ]] || fail "a database without tables is a good copy"; ok "a database that the service has never used is no copy"
+    recorded() { docker exec stage-store ls /store/archive/db/one/progress | grep -q minute-; }; until_ok 90 "a first point in the archive" recorded
     unused() { docker run --rm --network stage-b --shm-size 256m --tmpfs /data:uid=999,size=3g --tmpfs /run/postgresql:uid=999 $(secrets) -e MACHINE=c -e CA=eA== -e CERTIFICATE=eA== -e KEY=eA== -e ARCHIVE=$store/unused -e FROM=$store/one -e TARGET="$(docker exec stage-store ls /store/archive/db/one/progress | grep -oE 'minute-[0-9]+' | sort -V | tail -1)" \
         -e CHAT_PASSWORD=x -e POOL_PASSWORD=x -e OPERATOR_PASSWORD=x -e REPLICATION_PASSWORD=x "$IMAGE" timeout -s INT 60 node.sh restore 2>&1; }
     said=$(unused || true); [[ $said == *"never made its tables"* && $said != *"done: "* ]] || fail "it is restored without the repairs: $said"; ok "nor is it restored as if it had been repaired"

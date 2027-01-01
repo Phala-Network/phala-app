@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { binaries } from "./distribution.mjs";
+import { trialPrograms } from "./stage-trial.mjs";
 import { aliasLinks, buildLinuxPackages, packagedUnit } from "./package-linux.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -43,7 +44,7 @@ Exec=${desktop}`);
   await writeFile(launcher, installed);
   // The trial has one entry and one command. Nothing starts it at login.
   const commands = trial ? [desktop] : [desktop, ...binaries];
-  const programs = trial ? [...binaries, "phala-pdf-reader"] : binaries;
+  const programs = trial ? trialPrograms : binaries;
   const contents = [
     { src: path.join(directory, executable), dst: `${prefix}/${desktop}`, file_info: { mode: 0o755 } },
     { src: path.join(directory, "nsh"), dst: `${prefix}/nsh` },

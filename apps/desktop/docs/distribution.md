@@ -268,7 +268,6 @@ that reads repository secrets, so limit write access to release maintainers.
 | `linux-repos.yml` | `LINUX_SIGNING_KEY`, `PKG_REPO_R2_ACCESS_KEY_ID`, `PKG_REPO_R2_SECRET_ACCESS_KEY` | `PKG_REPO_R2_BUCKET`, `PKG_REPO_R2_ENDPOINT` |
 | `desktop-aur.yml` | optional: `AUR_SSH_PRIVATE_KEY` | |
 | `desktop-winget.yml` | optional: `WINGET_TOKEN` | optional: `WINGET_FORK_OWNER` |
-| `desktop-trial.yml` | `APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_PRIVATE_KEY`, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `TRIAL_SERVICE` | `TRIAL_RECIPIENT` |
 | `desktop-e2e.yml` | `PAP_E2E_API_KEY`, required by the [pre-tag gate](#pre-tag-live-e2e-gate); without it, other runs only skip the live requests | |
 | `private-ai-proxy-npm.yml` | none ([trusted publishing](../npm/README.md#trusted-publishing)) | |
 
@@ -566,9 +565,9 @@ update feed.
 
 ## Chat trial
 
-"Phala Chat Trial" is a separate app with Chat for an internal trial. It runs beside the released app, and removing either leaves the other as it is. Released builds are not changed by it: `npm run check:features` fails if a chat module gets into them.
+"Phala Chat Trial" is a separate app with Chat for an internal trial. It runs beside the released app, and removing either leaves the other as it is. Released builds have nothing of Chat: `npm run check:features` fails if one of its pages gets into them, and `nsh-package.mjs` if its native side is in a packed program.
 
-One build option, `--distribution trial`, selects it. Its identity is in `core/src/brand/trial.rs` and, for the installers, `src-tauri/tauri.trial.conf.json` and `src-tauri/installer/windows-trial.nsh`; the tests in `core/src/brand.rs` fail if the three differ. `packaging/trial` holds its icons and what macOS needs for dictation.
+One build option, `--distribution trial`, selects it. `packaging/trial/variant.json` holds its names and ports. `core/build.rs` makes the Rust constants from it and `scripts/stage-trial.mjs` the app's manifest, the Tauri configuration, the Windows installer's names and the Linux package. The same folder has its icons and what macOS needs for dictation.
 
 | | Released app | Trial |
 | --- | --- | --- |
@@ -580,13 +579,14 @@ One build option, `--distribution trial`, selects it. Its identity is in `core/s
 | Windows and macOS executable | `private-ai-proxy-desktop` | `phala-chat-trial` |
 | Linux package and folder | `private-ai-proxy` | `phala-chat-trial` |
 | Local API port | 4180 | 4190 |
+| Variables that move its data, for tests | `PRIVATE_AI_PROXY_*` | `PHALA_CHAT_TRIAL_*` |
 | Updates, `phala-ai` command, start of the background service at login, web UI, coding agents | Yes | None |
 
 The background service refuses to connect an agent, so the trial never edits the settings of Codex or Claude Code. The Linux packages add no package source. A new build is installed over the old one by hand.
 
 ### The chat service
 
-One file names the service and the releases it accepts, in the form that `scripts/stage-chat.mjs` reads. `packaging/trial/service.example.json` shows it. `releases` has either the `url` and `root` of the signed list or the accepted releases themselves, as `service` and `gateway`. The build stops if an address or the releases are missing or still the example's.
+One file names the service and the releases it accepts: `addresses`, and `releases` with either the `url` and `root` of the signed list or the releases themselves as `service` and `gateway`. `packaging/trial/service.example.json` shows it. The build takes this form alone, and stops at the example's values.
 
 ```sh
 npm run dist:trial -- --service <service.json>
@@ -596,32 +596,13 @@ npm run dist:trial -- --service <service.json>
 
 ### Building and handing out
 
-`Desktop Chat trial` (`desktop-trial.yml`) builds all packages, signs and notarizes the macOS app, and leaves the Windows installer unsigned. It starts by hand only. Its token can only read, and it gets no updater key, no key of a package host and no release app, so it cannot publish.
-
-This repository is public, so anybody with a GitHub account can download the files of its jobs. The job therefore encrypts each package for one person before it uploads them, and prints the SHA-256 of the original. A draft release was not chosen: it needs a token that can also publish.
-
-Set up once, in the environment `desktop-trial` (required reviewers, and only the trial branch allowed):
-
-1. Whoever hands the packages out makes a key pair on their own computer. The key never goes to GitHub:
-
-   ```sh
-   openssl req -x509 -newkey rsa:3072 -nodes -days 60 -subj "/CN=Phala Chat Trial" -keyout trial-key.pem -out trial-certificate.pem
-   ```
-
-2. The variable `TRIAL_RECIPIENT` holds the text of `trial-certificate.pem`, and the secret `TRIAL_SERVICE` the service's settings file. They are in a secret because the service has no list of guests and its address would otherwise be public.
-3. GitHub offers a manual start only for a workflow file that is on the default branch. So this file, and nothing else, has to be on `main` first; then `gh workflow run desktop-trial.yml --ref <branch>` builds the branch.
-
-For each build, the same person downloads the files within three days, opens them and compares the sums with those of the run's summary:
-
-```sh
-openssl cms -decrypt -binary -inform DER -inkey trial-key.pem -in "<file>.cms" -out "<file>"
-```
-
-They then put them in a place that only the colleagues can open, such as a shared folder of the company, not behind a link that works for everybody. An app holds the address of the service, so whoever gets a package also learns that.
+Not in this repository: anybody with a GitHub account can download the files of its jobs, and its environments do not change that. A private repository holds the workflow instead. It checks out one approved commit of this repository, builds without any secret, and signs and notarizes the macOS app in a second job that runs none of this repository's code.
 
 ### Checks
 
-`scripts/check-trial-beside-linux.sh` runs a released package and the trial side by side in a new container and removes each in turn. `cargo test -p private-ai-proxy-core --features trial --lib brand` and `scripts/stage-trial.test.mjs` check the identity. On macOS the job runs `scripts/check-trial-macos.sh` on the signed app.
+- `scripts/check-trial-beside-linux.sh` runs a released package and the trial side by side in a new container and removes each in turn.
+- `scripts/stage-trial.test.mjs` covers the settings of the service, the installers' names and the Linux packages.
+- `cargo test -p private-ai-proxy-core --features trial --lib -- brand paths::tests::the_trial` covers the identity.
 
 ## WinGet
 

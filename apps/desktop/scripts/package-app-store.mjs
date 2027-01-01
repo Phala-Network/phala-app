@@ -9,23 +9,27 @@ import { MAC_APP_STORE_SIDECARS, validateAppStoreBuildNumber } from "./distribut
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-// Gives a build with a feature of pap-host its own lockfile and generated Cargo workspace.
-export async function stageProject(scratch, manifest, feature, modules = []) {
+// Every package is built from a copy with the features of pap-host that are named here and no
+// others, and with a lockfile and a generated Cargo workspace of its own. nsh.json is for
+// development, where Chat is on; a package has it only with the feature "chat".
+export async function stageProject(scratch, manifest, features = []) {
+  const chat = features.includes("chat");
+  if (!chat) delete manifest.dependencies["chat-host"];
   const host = manifest.dependencies["pap-host"];
   const project = path.join(scratch, "store");
   // NSH requires imported assets, including the SVGs in Marks.tsx, inside the staged app.
-  for (const item of ["src", "assets/tray", "src-tauri/icons/icon.png", "node_modules/@lobehub/icons-static-svg", ...modules]) {
+  for (const item of ["src", "assets/tray", "src-tauri/icons/icon.png", "node_modules/@lobehub/icons-static-svg", ...(chat ? ["node_modules/pdfjs-dist", "node_modules/@mermaid-js"] : [])]) {
     await cp(path.join(appRoot, item), path.join(project, item), { recursive: true });
   }
   for (const dependency of Object.values(manifest.dependencies)) {
     if (dependency.path) dependency.path = path.relative(project, path.resolve(appRoot, dependency.path));
   }
-  host.features = [...(host.features ?? []), feature];
+  host.features = features;
   await writeFile(path.join(project, "nsh.json"), JSON.stringify(manifest));
   return project;
 }
 
-export const stageStoreProject = (scratch, manifest) => stageProject(scratch, manifest, "mac-app-store");
+export const stageStoreProject = (scratch, manifest) => stageProject(scratch, manifest, ["mac-app-store"]);
 
 export function appStoreRuntimeEntitlements() {
   return {

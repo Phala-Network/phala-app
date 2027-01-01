@@ -1,0 +1,8 @@
+{
+  "name": "Phala Chat Trial",
+  "slug": "phala-chat-trial",
+  "identifier": "com.phala.chat.trial",
+  "environment": "PHALA_CHAT_TRIAL",
+  "localApiPort": 4190,
+  "webUiPort": 4192
+}

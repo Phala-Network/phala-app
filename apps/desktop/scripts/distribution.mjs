@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { appVersion } from "./release-channel.mjs";
 
 const manifest = JSON.parse(readFileSync(new URL("../packaging/distribution.json", import.meta.url), "utf8"));
@@ -23,6 +24,9 @@ export function distribution(value = process.env.PAP_DISTRIBUTION) {
   }
   return channel;
 }
+
+/** Where the programs beside the app are put for a package. The trial has a place of its own, as both may be built at once. */
+export const sidecarDirectory = (channel) => fileURLToPath(new URL(channel === TRIAL_DISTRIBUTION ? "../target/nsh/trial/binaries" : "../src-tauri/binaries", import.meta.url));
 
 export function takeDistributionArgument(args) {
   let selected;

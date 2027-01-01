@@ -6,9 +6,11 @@ use crate::contracts::ServiceProvider;
 
 #[cfg(not(feature = "trial"))]
 mod identity;
+/// Written by build.rs from packaging/trial/variant.json.
 #[cfg(feature = "trial")]
-#[path = "brand/trial.rs"]
-mod identity;
+mod identity {
+    include!(concat!(env!("OUT_DIR"), "/trial.rs"));
+}
 pub use identity::*;
 
 /// The internal trial of Chat, an app of its own beside the released one. See
@@ -93,29 +95,19 @@ mod tests {
     #[test]
     fn the_trial_shares_nothing_with_the_released_app() {
         let released = include_str!("brand/identity.rs");
-        for name in [PRODUCT_NAME, APP_IDENTIFIER, CONFIG_DIR_NAME] {
+        for name in [
+            PRODUCT_NAME,
+            APP_IDENTIFIER,
+            CONFIG_DIR_NAME,
+            HOME_OVERRIDE_ENV,
+            APP_DATA_OVERRIDE_ENV,
+            CONFIG_OVERRIDE_ENV,
+            DEBUG_ENV,
+        ] {
             assert!(!released.contains(&format!("\"{name}\"")), "{name}");
         }
         for port in [LOCAL_API_PORT, WEB_UI_PORT] {
             assert!(!released.contains(&port.to_string()), "{port}");
-        }
-
-        let config: serde_json::Value =
-            serde_json::from_str(include_str!("../../src-tauri/tauri.trial.conf.json"))
-                .expect("tauri.trial.conf.json is valid JSON");
-        assert_eq!(config["productName"], PRODUCT_NAME);
-        assert_eq!(config["mainBinaryName"], CONFIG_DIR_NAME);
-        assert_eq!(config["identifier"], APP_IDENTIFIER);
-        assert_eq!(
-            config["plugins"]["deep-link"]["desktop"]["schemes"],
-            serde_json::json!([APP_IDENTIFIER])
-        );
-        let hooks = include_str!("../../src-tauri/installer/windows-trial.nsh");
-        for define in [
-            format!("!define PAP_DISPLAY_NAME \"{PRODUCT_NAME}\""),
-            format!("!define DATA_IDENTIFIER \"{DATA_IDENTIFIER}\""),
-        ] {
-            assert!(hooks.lines().any(|line| line == define), "{define}");
         }
     }
 }

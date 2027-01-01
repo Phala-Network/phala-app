@@ -8,6 +8,7 @@ import {
   MAC_APP_STORE_DISTRIBUTION,
   MAC_APP_STORE_SIDECARS,
   runtimeBuildVersion,
+  sidecarDirectory,
   TRIAL_DISTRIBUTION,
 } from "./distribution.mjs";
 import { assertWebBundle } from "./package-cli.mjs";
@@ -33,10 +34,12 @@ if (!targetTriple) {
   throw new Error("Cannot determine the Rust host target triple");
 }
 
-const { target_directory: targetDirectory } = JSON.parse(execFileSync(cargo, [
+const { target_directory: sharedTarget } = JSON.parse(execFileSync(cargo, [
   "metadata", "--no-deps", "--format-version", "1",
 ], { cwd: appRoot, env: buildEnv, encoding: "utf8" }));
-const destinationDir = path.join(appRoot, "src-tauri/binaries");
+// The programs of both have the same names, so neither may find those of the other.
+const targetDirectory = trial ? path.join(sharedTarget, "trial") : sharedTarget;
+const destinationDir = sidecarDirectory(distribution());
 await rm(destinationDir, { recursive: true, force: true });
 await mkdir(destinationDir, { recursive: true });
 
@@ -69,8 +72,11 @@ for (const [name, packageName] of sidecars) {
     // Replacing the default features drops the CLI package's web UI.
     buildArgs.push("--no-default-features", "--features", "mac-app-store");
   } else if (trial) {
-    buildArgs.push("--no-default-features", "--features", "trial");
+    buildArgs.push("--no-default-features", "--features", name === "private-ai-proxy-helper" ? "trial" : "trial,chat");
+  } else if (withChat && name !== "private-ai-proxy-helper") {
+    buildArgs.push("--features", "chat");
   }
+  if (trial && name !== "phala-pdf-reader") buildArgs.push("--target-dir", targetDirectory);
   if (explicitTarget) buildArgs.push("--target", targetTriple);
   if (!debug) buildArgs.push("--release");
   const build = spawnSync(cargo, buildArgs, { cwd: appRoot, env: buildEnv, stdio: "inherit" });

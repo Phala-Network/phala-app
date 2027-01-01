@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import semver from "semver";
 
 import { aliases } from "./distribution.mjs";
+import { trialDescription, variant } from "./stage-trial.mjs";
 import { artifactName } from "./release-artifacts.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
@@ -33,7 +34,6 @@ export function packagedUnit(src = userUnitSource) {
 // Use the same product and publisher metadata across installers.
 const tauri = JSON.parse(await readFile(path.join(appRoot, "src-tauri/tauri.conf.json"), "utf8"));
 const desktopName = tauri.productName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-const trial = JSON.parse(await readFile(path.join(appRoot, "src-tauri/tauri.trial.conf.json"), "utf8"));
 const cliName = `${desktopName}-cli`;
 export const archiveKeyring = `/usr/share/keyrings/${desktopName}-archive-keyring`;
 const repositoryUrl = (await readFile(path.join(appRoot, "packaging/linux-repository-url.txt"), "utf8")).trim();
@@ -52,8 +52,8 @@ const desktopDepends = {
 
 // Not among `linuxPackages`, which the AUR and the repositories publish.
 const trialPackage = {
-  name: trial.mainBinaryName,
-  description: `${trial.bundle.shortDescription}\n${trial.bundle.longDescription}`,
+  name: variant.slug,
+  description: `${trialDescription.shortDescription}\n${trialDescription.longDescription}`,
   depends: desktopDepends,
 };
 
@@ -136,7 +136,7 @@ function nfpmConfig(kind, packager, { version, arch, contents, mtime, signing, s
     description: definition.description,
   };
   if (alone) {
-    return { ...common, depends: definition.depends[packager], contents, scripts: { preremove: path.join(installer, "linux-trial-preremove.sh") } };
+    return { ...common, depends: definition.depends[packager], contents, scripts };
   }
   return {
     ...common,
@@ -201,6 +201,13 @@ async function repositoryScripts(packager, version, scratch) {
   return scripts;
 }
 
+async function trialScripts(scratch) {
+  const template = await readFile(path.join(installer, "linux-trial-preremove.sh"), "utf8");
+  const preremove = path.join(scratch, "trial-preremove.sh");
+  await writeFile(preremove, template.replaceAll("@NAME@", variant.slug));
+  return { preremove };
+}
+
 async function releaseSigning() {
   if (!process.env.RELEASE_CHANNEL) return undefined;
   const {
@@ -238,7 +245,7 @@ export async function buildLinuxPackages({ kind, version, arch, contents, output
     for (const [packager, suffix] of Object.entries(packagers)) {
       if (alone && packager === "archlinux") continue;
       const config = path.join(scratch, `${packager}.json`);
-      const scripts = alone ? {} : await repositoryScripts(packager, version, scratch);
+      const scripts = alone ? await trialScripts(scratch) : await repositoryScripts(packager, version, scratch);
       const repoKey = { deb: keyring, rpm: signing?.publicKey ?? publicKey, archlinux: signing?.keyring }[packager];
       await writeFile(config, JSON.stringify(nfpmConfig(kind, packager, {
         version, arch, contents, mtime, signing, scripts, repoKey,

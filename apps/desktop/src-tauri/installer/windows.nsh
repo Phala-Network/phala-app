@@ -1,4 +1,5 @@
-; windows-trial.nsh includes this file with names of its own.
+; The installer of the Chat trial includes this file with PAP_TRIAL and names of
+; its own (scripts/stage-trial.mjs).
 !ifndef PAP_TRIAL
 ; The name people see. PRODUCTNAME stays the name of the installation: it keys
 ; the uninstall entry, the install directory and the startup entry of existing
@@ -7,6 +8,9 @@
 ; As in core/src/brand.rs: the app data folder, which kept the identifier from
 ; before BUNDLEID changed.
 !define DATA_IDENTIFIER "org.dstack.private-ai-proxy"
+; The start of the environment variables that move them, and CONFIG_DIR_NAME there.
+!define PAP_ENVIRONMENT "PRIVATE_AI_PROXY"
+!define PAP_SETTINGS_NAME "private-ai-proxy"
 !endif
 
 Var PapStartupLockHandle
@@ -130,9 +134,9 @@ Var PapResumeMarker
 
 !macro PAP_ACQUIRE_LOCK KIND FILE ATTEMPTS BUSY_MESSAGE
   ${If} $Pap${KIND}LockHeld != 1
-    ReadEnvStr $PapLockPath "PRIVATE_AI_PROXY_DATA_DIR"
+    ReadEnvStr $PapLockPath "${PAP_ENVIRONMENT}_DATA_DIR"
     ${If} $PapLockPath == ""
-      ReadEnvStr $PapLockPath "PRIVATE_AI_PROXY_HOME"
+      ReadEnvStr $PapLockPath "${PAP_ENVIRONMENT}_HOME"
       ${If} $PapLockPath == ""
         ReadEnvStr $PapLockPath "APPDATA"
         ${If} $PapLockPath == ""
@@ -140,7 +144,7 @@ Var PapResumeMarker
         ${EndIf}
         StrCpy $PapLockPath "$PapLockPath\${DATA_IDENTIFIER}"
       ${Else}
-        StrCpy $PapLockPath "$PapLockPath\.private-ai-proxy"
+        StrCpy $PapLockPath "$PapLockPath\.${PAP_SETTINGS_NAME}"
       ${EndIf}
     ${EndIf}
     ClearErrors
@@ -194,6 +198,8 @@ Var PapResumeMarker
 !macroend
 
 !macro PAP_CHECK_CLI NAME
+  ; The trial installs no command, so those on PATH may be anybody's.
+  !ifndef PAP_TRIAL
   SearchPath $R0 "${NAME}"
   ${If} $R0 != ""
     ${StrCase} $R1 "$R0" "L"
@@ -202,6 +208,7 @@ Var PapResumeMarker
       !insertmacro PAP_FAIL "A different ${NAME} executable is already on PATH at $R0. Remove that installation before installing ${PAP_DISPLAY_NAME}."
     ${EndIf}
   ${EndIf}
+  !endif
   ${If} ${FileExists} "$INSTDIR\${NAME}"
     ReadRegStr $R0 SHCTX "${MANUPRODUCTKEY}" ""
     ${StrCase} $R1 "$R0" "L"
@@ -214,8 +221,11 @@ Var PapResumeMarker
 
 !macro NSIS_HOOK_PREINSTALL
   !insertmacro PAP_ACQUIRE_STARTUP_LOCK
-  !ifndef PAP_TRIAL
+  ; Before anything there is run or replaced: the folder is empty or this app's own.
   !insertmacro PAP_CHECK_CLI "private-ai-proxy.exe"
+  !insertmacro PAP_CHECK_CLI "private-ai-proxy-service.exe"
+  !insertmacro PAP_CHECK_CLI "private-ai-proxy-helper.exe"
+  !ifndef PAP_TRIAL
   SearchPath $R0 "pap.exe"
   ${If} $R0 != ""
     !insertmacro PAP_FAIL "A pap.exe executable shadows the pap shortcut at $R0. Remove the conflicting executable before installing ${PAP_DISPLAY_NAME}."

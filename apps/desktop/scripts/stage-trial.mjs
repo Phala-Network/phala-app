@@ -1,12 +1,16 @@
-// The Chat trial as an app of its own for `nsh package`: this app with Chat, and with the
-// name, icons and modules of the trial. Its identity is src-tauri/tauri.trial.conf.json.
+// The Chat trial as an app of its own: what `nsh package` and the installers get in place of
+// the released app's. Its names are in packaging/trial/variant.json alone, which
+// core/build.rs reads too.
+import { readFileSync } from "node:fs";
 import { cp, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { serviceEntry } from "./chat-entry.mjs";
+import { entryFor } from "./chat-entry.mjs";
 import { stageProject } from "./package-app-store.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const own = (file) => path.join(root, "packaging/trial", file);
+
+export const variant = Object.freeze(JSON.parse(readFileSync(own("variant.json"), "utf8")));
 
 /** The trial of this build. Its packages sort before the release that it is made from. */
 export function trialVersion(version, build = process.env.PAP_TRIAL_BUILD?.trim() || "0") {
@@ -14,25 +18,103 @@ export function trialVersion(version, build = process.env.PAP_TRIAL_BUILD?.trim(
   return `${version.split("-")[0]}-trial.${build}`;
 }
 
-/** Refuses settings with which nobody could open a chat, such as those of service.example.json. */
-export function checkService({ addresses, releases }) {
-  const real = (address) => new URL(address).protocol === "https:" && !/(^|\.)example\.com$/.test(new URL(address).hostname);
-  if (!Array.isArray(addresses) || !addresses.length || !addresses.every(real)) throw new Error("`addresses` must be the https addresses of the service");
-  const listed = releases?.url !== undefined && real(releases.url) && Object.keys(releases.root ?? {}).length > 0;
-  const fixed = ["service", "gateway"].every((kind) => releases?.[kind]?.length > 0);
-  if (!listed && !fixed) throw new Error("`releases` must hold the accepted releases, or the address and root of their signed list");
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const hasOnly = (value, keys) => isObject(value) && Object.keys(value).sort().join() === [...keys].sort().join();
+/** Names that no service has: RFC 2606 and 6761. */
+const RESERVED = /(^|\.)(example(\.(com|net|org))?|invalid|test|localhost)$/;
+
+function httpsAddress(value, what, { path: withPath }) {
+  const url = typeof value === "string" ? URL.parse(value) : null;
+  const host = url?.hostname.replace(/\.+$/, "");
+  if (!url || url.protocol !== "https:" || url.username || url.password || url.search || url.hash || !host || RESERVED.test(host) || (!withPath && url.pathname !== "/")) {
+    throw new Error(`${what} must be the https address of the real service`);
+  }
+  url.hostname = host;
+  return withPath ? url.href : url.origin;
 }
 
-export async function stageTrialProject(scratch, manifest, { productName, identifier }, service) {
-  checkService(JSON.parse(await readFile(service, "utf8")));
-  const entry = await serviceEntry(service, "./src/nsh/AppWithService");
-  Object.assign(manifest, { name: productName, id: identifier, entry: "App.tsx", schemes: [identifier] });
-  manifest.window.title = productName;
-  const project = await stageProject(scratch, manifest, "trial", ["node_modules/pdfjs-dist", "node_modules/@mermaid-js"]);
-  await writeFile(path.join(project, "App.tsx"), entry);
-  await writeFile(path.join(project, "src/nsh/product.ts"), `import mark from "./assets/app-icon-light.png";\nexport const PRODUCT = ${JSON.stringify(productName)};\nexport const MARK = mark;\n`);
+function acceptedReleases(value, schemas, what) {
+  const accepted = Array.isArray(value) && value.length > 0
+    && value.every((release) => isObject(release) && schemas.includes(release.schema) && /^[0-9a-f]{64}$/.test(release.app?.compose_hash));
+  if (!accepted) throw new Error(`${what} must list releases of ${schemas.join(" or ")}`);
+  return value;
+}
+
+/**
+ * The settings of the chat service, in the one form that a build takes. `releases` is either
+ * where the signed list is and the root metadata that makes it believable, or the releases
+ * themselves. Nothing else may be in it, so a mistyped name does not pass.
+ */
+export function parseService(text) {
+  const settings = JSON.parse(text);
+  if (!hasOnly(settings, ["addresses", "releases"])) throw new Error("The settings have `addresses` and `releases`, and nothing else");
+  const { addresses, releases } = settings;
+  if (!Array.isArray(addresses) || !addresses.length) throw new Error("`addresses` names at least one instance of the service");
+  const checked = addresses.map((address) => httpsAddress(address, "Each of `addresses`", { path: false }));
+  if (hasOnly(releases, ["url", "root"])) {
+    const { root: metadata } = releases;
+    if (metadata?.signed?._type !== "root" || !isObject(metadata.signed.keys) || !Object.keys(metadata.signed.keys).length || !Array.isArray(metadata.signatures) || !metadata.signatures.length) {
+      throw new Error("`releases.root` must be the signed root metadata of the list");
+    }
+    return { addresses: checked, releases: { url: httpsAddress(releases.url, "`releases.url`", { path: true }), root: metadata } };
+  }
+  if (!hasOnly(releases, ["service", "gateway"])) throw new Error("`releases` has `url` and `root`, or `service` and `gateway`");
+  return {
+    addresses: checked,
+    releases: {
+      service: acceptedReleases(releases.service, ["sealed-service-measurements/v1"], "`releases.service`"),
+      gateway: acceptedReleases(releases.gateway, ["gateway-measurements/v1", "gateway-measurements/v2"], "`releases.gateway`"),
+    },
+  };
+}
+
+/** The app itself, for `nsh package`. */
+export async function stageTrialProject(scratch, manifest, serviceFile) {
+  const service = parseService(await readFile(serviceFile, "utf8"));
+  Object.assign(manifest, { name: variant.name, id: variant.identifier, entry: "App.tsx", schemes: [variant.identifier] });
+  manifest.window.title = variant.name;
+  const project = await stageProject(scratch, manifest, ["chat", "trial"]);
+  await writeFile(path.join(project, "App.tsx"), entryFor(service, "./src/nsh/AppWithService"));
+  await writeFile(path.join(project, "src/nsh/product.ts"), `import mark from "./assets/app-icon-light.png";\nexport const PRODUCT = ${JSON.stringify(variant.name)};\nexport const MARK = mark;\n`);
   await cp(own("icons/icon.png"), path.join(project, "src-tauri/icons/icon.png"));
   await cp(own("tray"), path.join(project, "assets/tray"), { recursive: true });
   for (const look of ["light", "dark"]) await cp(own(`app-icon-${look}.png`), path.join(project, `src/nsh/assets/app-icon-${look}.png`));
   return project;
 }
+
+/**
+ * What `tauri bundle` gets on top of src-tauri/tauri.conf.json. Writes the installer's hooks to
+ * the folder `output`, and takes the other programs from `sidecars`.
+ */
+export async function trialBundle({ version, output, sidecars }) {
+  const hooks = path.join(output, "windows-trial.nsh");
+  const define = (name, value) => `!define ${name} "${value}"`;
+  await writeFile(hooks, [
+    "!define PAP_TRIAL",
+    define("PAP_DISPLAY_NAME", variant.name),
+    define("DATA_IDENTIFIER", variant.identifier),
+    define("PAP_ENVIRONMENT", variant.environment),
+    define("PAP_SETTINGS_NAME", variant.slug),
+    `!include "${path.join(root, "src-tauri/installer/windows.nsh")}"`,
+  ].join("\r\n") + "\r\n");
+  const icon = (name) => own(`icons/${name}`);
+  return {
+    productName: variant.name, mainBinaryName: variant.slug, identifier: variant.identifier, version,
+    plugins: { updater: null, "deep-link": { desktop: { schemes: [variant.identifier] } } },
+    bundle: {
+      createUpdaterArtifacts: false, category: "Productivity", ...trialDescription,
+      externalBin: trialPrograms.map((name) => path.join(sidecars, name)),
+      icon: ["32x32.png", "128x128.png", "128x128@2x.png", "icon.icns", "icon.ico"].map(icon),
+      macOS: { entitlements: own("app.entitlements"), infoPlist: own("Info.plist") },
+      windows: { nsis: { installerIcon: icon("icon.ico"), uninstallerIcon: icon("icon.ico"), installerHooks: hooks } },
+    },
+  };
+}
+
+export const trialDescription = Object.freeze({
+  shortDescription: "Internal trial of Phala Chat",
+  longDescription: "End-to-end encrypted chats. Runs beside the released Phala app and shares nothing with it.",
+});
+
+/** The programs beside the app. */
+export const trialPrograms = Object.freeze(["private-ai-proxy", "private-ai-proxy-service", "private-ai-proxy-helper", "phala-pdf-reader"]);

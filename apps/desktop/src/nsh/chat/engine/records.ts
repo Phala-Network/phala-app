@@ -613,7 +613,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
     }
     showState(id);
     if (!opened.length) return;
-    if (id !== shown() && !writing.size && !changed(conversation).length) {
+    if (id !== shown() && !writing.size && !changed(conversation).length && !conversation.messages.some((message) => leaving.has(message.id))) {
       // Read when it is opened.
       return update(id, (current) => ({ ...current, messages: [], compactions: undefined, body: "absent" }));
     }

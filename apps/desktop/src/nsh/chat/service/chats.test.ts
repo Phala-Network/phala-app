@@ -59,14 +59,15 @@ test("many chats are read with the pages of all changes, not with a request for 
   expect([ids.length, asked.length]).toEqual([10, 4]);
   const records = await chats.records(ids);
   expect(records.filter(({ data }) => data.startsWith("text")).length).toBe(10);
-  expect(asked.slice(4).every((path) => !path.includes("chat=") && !path.includes("summaries"))).toBe(true);
+  expect(asked[4]).toBe("/v1/changes?after=30&summaries=true");
+  expect(asked.slice(5).every((path) => !path.includes("chat=") && !path.includes("summaries"))).toBe(true);
   // And once what each of them is to have.
-  expect([asked.length, asked.at(-1)]).toEqual([11, "/v1/inventory"]);
+  expect([asked.length, asked.at(-1)]).toEqual([12, "/v1/inventory"]);
   // From here on only what is new is asked for, also for one chat.
   expect((await chats.records([ids[3]!])).length).toBe(2);
-  expect([asked.length, asked.at(-1)]).toEqual([12, `/v1/changes?after=30&chat=${ids[3]}`]);
+  expect([asked.length, asked.at(-1)]).toEqual([13, `/v1/changes?after=30&chat=${ids[3]}`]);
   expect((await chats.records(ids)).length).toBe(20);
-  expect(asked.length).toBe(13);
+  expect(asked.length).toBe(14);
 });
 
 test("what is damaged in the copy is read from the service again, and nothing else is", async () => {
@@ -121,9 +122,11 @@ test("a read that broke off is not taken for all there is, and goes on from ther
   // The second page of the list is lost, and then that of all chats.
   lose(1);
   expect((await chats.heads()).length).toBe(2);
-  lose(1);
+  lose(2); // Check the list first, then lose the second page of all chats.
   const some = await chats.records([id(0), id(4)]);
-  expect([some.length, [...some.partial!], some.failure instanceof Unanswered]).toEqual([2, [id(0), id(4)], true]);
+  // Both heads came with the list, but only the first message arrived.
+  expect(some.map(({ id }) => id).sort()).toEqual([id(0), id(1), id(4)]);
+  expect([[...some.partial!], some.failure instanceof Unanswered]).toEqual([[id(0), id(4)], true]);
   const all = await chats.records([id(0), id(4)]);
   expect([all.length, all.partial!.size, all.failure]).toEqual([4, 0, undefined]);
   expect((await chats.heads()).length).toBe(3);
@@ -1384,7 +1387,7 @@ test("two reads that were cut off make no whole chat, and a newer entry in the l
   const here = tab(memoryValues(), true);
   await here.heads();
   for (const what of ["all", id(10)]) {
-    left = 1;
+    left = what === "all" ? 2 : 1; // The first read of all checks the list first.
     await here.sync!(what).catch(() => {});
   }
   left = 0;
@@ -1555,6 +1558,20 @@ test("what a later version stores beside messages is said to be there", async ()
   await engine.readAll();
   expect([chat(10)!.behind, textsOf(chat(10)), (await engine.readWhole()).partial.has(id(10))]).toEqual(["newer", ["One"], true]);
   engine.dispose();
+});
+
+test("a first read of all chats after a database restore takes the bin from the backup", async () => {
+  const { tab, model } = await devices([10, 20]);
+  const here = tab();
+  const bin = (chat: number) => `/v1/chats/${id(chat)}/bin`;
+  await model.act("PUT", bin(10));
+  const restore = model.backup();
+  await model.act("DELETE", bin(10));
+  await model.act("PUT", bin(20));
+  expect(await shown(here)).toEqual(["10", "20 in the bin"]);
+  restore();
+  await here.sync?.("all");
+  expect(await shown(here)).toEqual(["10 in the bin", "20"]);
 });
 
 test("after a restore of the database an open window shows what there is now, with its number, also where a revision is lower than before", async () => {

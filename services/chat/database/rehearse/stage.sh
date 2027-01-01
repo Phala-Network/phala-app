@@ -103,5 +103,5 @@ end_writers() { docker exec "$name-client" sh -c 'pkill -TERM -f "notes/$1$"; wh
 writers_beside() { docker exec -d -e WRITE_TO=/tmp/beside "$name-$1-on" python3 /here/writer.py "$1" /tmp/beside; }
 end_writers_beside() { docker exec "$name-$1-on" sh -c 'pkill -TERM -f "here/writer.py"; while pgrep -f "here/writer.py" >/dev/null; do sleep 0.3; done' || true; docker cp -q "$name-$1-on:/tmp/beside" "$work/notes/beside"; }
 count() { docker exec "$name-client" python3 /here/writer.py count "${@/#//work/notes/}"; }
-check() { docker exec -e FETCH_TIME="${FETCH_TIME:-7200}" -e WALG_LIBSODIUM_KEY="${KEY_OF_ARCHIVE:-$archive_key}" "$name-client" check.sh once; }
+check() { docker exec -e MAX_AGE="${MAX_AGE:-900}" -e FETCH_TIME="${FETCH_TIME:-7200}" -e WALG_LIBSODIUM_KEY="${KEY_OF_ARCHIVE:-$archive_key}" "$name-client" check.sh once; }
 alarm() { grep -qs "$2" "$work/alarms/$1"; }

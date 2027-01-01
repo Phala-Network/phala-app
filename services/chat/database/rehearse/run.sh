@@ -48,6 +48,13 @@ service_takes_it() {
     [[ $said == *"guest agent"* ]] || fail "the service does not take the database: $said"
     ok "the chat service takes it"
 }
+# bad_archive <what> <why>: the check has to refuse it, and for this reason.
+bad_archive() {
+    local said
+    said=$(check 2>&1) && fail "$1: it is taken for a good one"
+    [[ $said == *"$2"* ]] || fail "$1: another reason: $said"
+    ok "$1"
+}
 begin() {
     step "Three machines and an empty archive"
     clear_stage; set_stage
@@ -56,6 +63,7 @@ begin() {
     settled
     until_ok 60 "a first base backup" based
     ok "$(leader) leads, two follow, the archive has a base"
+    bad_archive "a database that the service has never used is no copy" "of 10 tables"
     if [ -n "${SERVICE:-}" ]; then service_takes_it; else
         cat "$here"/../../migrations/*.sql | sql "$(leader)" --dbname chat -c 'set role chat' -f - >/dev/null
         sql "$(leader)" --dbname chat -c 'set role chat' -c 'create table _sqlx_migrations (version bigint, success boolean)' -c 'insert into _sqlx_migrations values (3, true)'
@@ -85,7 +93,8 @@ other_dies() {
     die "$one"; sleep 22
     end_writers other; count other; ok "saving went on without $one"
     die "$two"; sleep 12
-    writers alone a,b,c; sleep 15
+    # For longer than the service gives a transaction: one that is ended while it waits is no answer.
+    writers alone a,b,c; sleep 45
     docker exec "$name-client" pkill -KILL -f notes/alone
     [ ! -s "$WORK/notes/alone" ] || fail "$(wc -l <"$WORK/notes/alone") saves were answered by one machine alone"
     ok "without both nothing is answered"
@@ -211,8 +220,8 @@ archive_is_checked() {
     until_ok 60 "a base backup of this generation" based
     sleep 65
     check || fail "a good archive is refused"
-    if FETCH_TIME=20 KEY_OF_ARCHIVE=$(openssl rand -hex 32) check >/dev/null 2>&1; then fail "it is read with another key"; fi
-    ok "another key reads nothing"
+    FETCH_TIME=20 KEY_OF_ARCHIVE=$(openssl rand -hex 32) bad_archive "another key reads nothing" "cannot be read"
+    MAX_AGE=0 bad_archive "what is too old is no copy" "minutes old"
 }
 
 [ "${CONTINUE:-}" = yes ] || begin

@@ -53,7 +53,8 @@ END
     beat=$(sql --dbname watch -c "select generation || ' ' || extract(epoch from at)::bigint from beat")
     [ "${beat% *}" = "$generation" ] || fail "the archive of generation $generation holds generation ${beat% *}"
     age=$((began - ${beat#* }))
-    [ "$age" -lt 900 ] || fail "its newest state is $((age / 60)) minutes old"
+    # 15 minutes, or less where a test asks for it. Never more.
+    [ "$age" -lt $((${MAX_AGE:-900} < 900 ? ${MAX_AGE:-900} : 900)) ] || fail "its newest state is $((age / 60)) minutes old"
     tables=$(sql --dbname chat -c "select count(*) from unnest(array['vaults', 'people', 'key_wraps', 'chats', 'records', 'blobs', 'runs', 'share_ids', 'shares', '_sqlx_migrations']) name where to_regclass(name) is not null")
     [ "$tables" = 10 ] || fail "only $tables of 10 tables are there"
     version=$(sql --dbname chat -c 'select max(version) from _sqlx_migrations where success')

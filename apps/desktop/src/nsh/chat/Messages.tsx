@@ -36,8 +36,8 @@ export interface MessageActions {
   ready: () => boolean;
   /** On phones, where the message field is the place for it. */
   edit: (message: UserMessage) => void;
-  /** Sends a message again with another text. */
-  sendEdited: (message: UserMessage, text: string) => void;
+  /** Sends a message again with another text. `again`: an edit that had come back. */
+  sendEdited: (message: UserMessage, text: string, again: boolean) => void;
   /** What the user is asked about such a text before it goes, if anything. False when it is not to go. */
   askFirst: (text: string) => Promise<boolean> | undefined;
   /** Whether the chosen model cannot read what is attached. */
@@ -164,8 +164,8 @@ export function DeletedMessage(props: { message: Message; version: Version; acti
 
 export type Edits = ReturnType<typeof createEdits>;
 
-/** The messages being edited in their place, by id, in all chats: they stay while another one is open. `onEnd` is told of each that is given up. */
-export function createEdits(onEnd: (id: string) => void) {
+/** The messages being edited in their place, by id, in all chats: they stay while another one is open. `onEnd` is told of each that is given up or sent. */
+export function createEdits(onEnd: (id: string, isSent: boolean, returned: boolean) => void) {
   const edits = signal<Readonly<Record<string, { before: string; text: string; back?: () => void; returned?: boolean }>>>({});
   const entered = signal<string | undefined>(undefined);
   return {
@@ -186,8 +186,9 @@ export function createEdits(onEnd: (id: string) => void) {
     entered,
     write: (id: string, text: string) => edits.update((all) => all[id] ? { ...all, [id]: { ...all[id], text } } : all),
     end: (id: string, isSent = false) => {
+      const returned = Boolean(edits()[id]?.returned);
       edits.update(({ [id]: _, ...others }) => others);
-      if (!isSent) onEnd(id);
+      onEnd(id, isSent, returned);
     },
     /** Whether something is written that was not sent. */
     any: () => Object.values(edits()).some(({ before, text }) => text !== before),
@@ -276,8 +277,9 @@ function EditedMessage(props: { message: UserMessage; edits: Edits; actions: Mes
       void answer.then((goes) => { asking = false; if (goes) send(true); });
       return;
     }
+    const again = props.edits.returned(props.message.id);
     props.edits.end(props.message.id, true);
-    props.actions.sendEdited(props.message, edited);
+    props.actions.sendEdited(props.message, edited, again);
   };
   return (
     <View class={`w-full gap-1 rounded-(--radius-composer) ${WRITING} p-1.5`}>

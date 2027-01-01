@@ -80,6 +80,7 @@ function valuesOf(name: string, prefix: string): SharedValues {
     ...valuesIn(values, prefix), together,
     setItem: (key, value) => together((now) => now.setItem(key, value)),
     alone: (chat, work, ifFree) => navigator.locks.request(`${name}/${prefix}${chat}`, { ifAvailable: Boolean(ifFree) }, async (lock) => { if (lock) await work(); }),
+    holder: async (chat) => (await navigator.locks.query()).held?.find((lock) => lock.name === `${name}/${prefix}${chat}`)?.clientId,
   };
 }
 
@@ -165,7 +166,7 @@ export const vaultDevice: VaultDevice = {
   openCopy: (account, vault) => copyOf(databaseOf(account), `copy/${vault}/`, "cursor/"),
   openDrafts: async (account, vault) => {
     const values = valuesOf(databaseOf(account), `drafts/${vault}/`);
-    return { ...sealedStorage(plainStorage(values), await sealingKey(databaseOf(account), DRAFTS_KEY)), alone: values.alone };
+    return { ...sealedStorage(plainStorage(values), await sealingKey(databaseOf(account), DRAFTS_KEY)), alone: values.alone, holder: values.holder };
   },
   tabsOf(account, vault) {
     const name = `${databaseOf(account)}/drafts/${vault}`;

@@ -1945,7 +1945,7 @@ const both = ["Earlier", "Same words", "Reply", "Same words", "Reply"];
 for (const [name, way, whole] of [
   ["the same words written in two tabs and sent through the queue are two questions, each with its reply", "draft", both],
   ["the same words sent in two tabs while the connection is proven are two questions, each with its reply", "proof", both],
-  ["one queued message that two tabs show is one question, whichever sends it", "queued", both.slice(0, 3)],
+  ["one queued message shows in one of two tabs, and is one question", "queued", both.slice(0, 3)],
   ["one queued message that two tabs send in the same moment is one question", "at once", both.slice(0, 3)],
   ["one queued message that two tabs send in the same moment is one question, also when one device write is slow", "slow", both.slice(0, 3)],
 ] as const) test(name, async () => {
@@ -2005,7 +2005,7 @@ for (const [name, way, whole] of [
   } else
   for (const [at, { unsent, texts }] of tabs.entries()) {
     if (!isQueued) unsent.writeDraft((draft) => ({ ...draft, text: "Same words" }));
-    else if (!at) expect(tabs.map((tab) => tab.unsent.queue().map(({ text }) => text))).toEqual([["Same words"], ["Same words"]]);
+    else if (!at) expect(tabs.map((tab) => tab.unsent.queue().map(({ text }) => text))).toEqual([["Same words"], []]);
     if (way === "draft") unsent.enqueueDraft("m");
     if (way === "proof") unsent.sendWhenProven();
     else unsent.sendQueued();

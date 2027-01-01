@@ -282,7 +282,7 @@ test("an edit is noted before it goes, and comes back until it is stored, sent a
   expect([texts(again.unsent), again.unsent.draft().text, again.sent, again.unsent.any()]).toEqual([[["m1", "two"]], "", [], true]);
   // The service took none just then: the wording is back in its place.
   again.refuses.set(true);
-  await again.unsent.edit("m1", "three", "m");
+  await again.unsent.edit("m1", "three", "m", true);
   expect([texts(again.unsent), again.sent]).toEqual([[["m1", "three"]], []]);
   const last = await reopen();
   expect(texts(last.unsent)).toEqual([["m1", "three"]]);
@@ -378,7 +378,7 @@ test("the wish for a research goes with its own message, also out of the queue a
   await unsent.flush();
   const again = await device({ values, secret, state });
   const next = await again.start();
-  expect([next.draft().text, next.draft().research, next.pending().map(({ text }) => text)]).toEqual(["Later", true, ["First", "Waiting"]]);
+  expect([next.draft().text, next.draft().research, next.pending().map(({ text }) => text)]).toEqual(["Later", true, []]);
   again.reply("done", "over");
   next.sendDraft("m");
   await settle();
@@ -446,21 +446,26 @@ test("one receipt in an idle window cannot erase another window's draft, queue o
   expect([drafts, waiting, sending, await disk.readBlob("item-" + items.find(({ text }) => text === "typed")!.id, "pic")]).toEqual([["typed"], ["queued"], [], picture.dataUrl]);
 });
 
-test("a stale queue edit changes only its message", async () => {
+test("of two windows each shows, changes and removes only its own messages", async () => {
   const { opened, read } = await saved({ sending: [], queue: [{ id: "q", model: "m", text: "q", attachments: [] }] });
   const a = await (await device()).start(opened);
   const b = await (await device()).start(opened);
-  b.write("later");
   b.queueUp("second");
   b.write("new draft");
   await b.flush();
+  expect([a.waiting(), b.waiting(), a.draft().text]).toEqual([["q"], ["second"], ""]);
+  // Not even by its id.
+  b.changeQueued("q", "theirs");
+  b.removeQueued("q");
   a.changeQueued("q", "edited");
-  await a.flush();
+  await Promise.all([a.flush(), b.flush()]);
   const { drafts, waiting } = await read();
-  expect([drafts, waiting]).toEqual([["new draft"], ["edited", "second"]]);
+  expect([drafts, waiting.sort()]).toEqual([["new draft"], ["edited", "second"]]);
+  await a.close();
+  expect(b.waiting().sort()).toEqual(["edited", "second"]);
 });
 
-test("close before opening joins what the device had before the first flush", async () => {
+test("closing before the device has opened writes what was typed, and leaves the rest to the next window", async () => {
   const { disk, read } = await saved({ text: "old" });
   let open = () => {};
   const lifetime = new AbortController();
@@ -470,8 +475,9 @@ test("close before opening joins what the device had before the first flush", as
   const closing = page.flush();
   open();
   expect(await Promise.race([closing.then(() => "saved"), settle().then(() => "stalled")])).toBe("saved");
-  const { drafts, sending } = await read();
-  expect([drafts, sending]).toEqual([["old\n\ntyped"], ["earlier"]]);
+  expect((await read()).drafts).toEqual(["typed"]);
+  const next = await (await device()).start(Promise.resolve(disk), { ...memoryStorage(), record: unanswered });
+  expect([next.draft().text, next.waiting(), next.pending().map(({ text }) => text)]).toEqual(["typed", ["old"], ["earlier"]]);
 });
 
 test("a missing chat check cannot delay a local flush", async () => {
@@ -535,14 +541,17 @@ test("deleting an original ends the edit while its receipt is outstanding", asyn
   expect([(await read()).items, page.draft().text, page.returned()]).toEqual([[], "", {}]);
 });
 
-test("deleting an original in an older window also removes an edit saved since it opened", async () => {
+test("deleting an original in one window also removes the edit of it that another one has", async () => {
   const disk = locked();
-  const old = await (await device()).start(Promise.resolve(disk));
+  const tab = channel();
+  const open = async () => (await device()).start(Promise.resolve(disk), { ...memoryStorage(), record: unanswered }, undefined, undefined, tab());
+  const old = await open();
   const { read } = await saved({ text: "keep", sending: [{ ...earlier, edits: "original" }] }, "chat", disk);
-  await (await device()).start(Promise.resolve(disk), { ...memoryStorage(), record: unanswered });
-  expect((await read()).sending).toEqual(["earlier"]);
+  const other = await open();
+  expect([old.pending(), other.pending().length]).toEqual([[], 1]);
   await old.erase(["original"]);
-  expect([(await read()).drafts, (await read()).sending]).toEqual([["keep"], []]);
+  await other.flush();
+  expect([(await read()).drafts, (await read()).sending, other.pending()]).toEqual([["keep"], [], []]);
 });
 
 test("an explicit Stop and Send releases a held draft just once", async () => {
@@ -561,24 +570,23 @@ test("an explicit Stop and Send releases a held draft just once", async () => {
   expect(page.waiting()).toEqual(["three"]);
 });
 
-test("another window waits for the sender even before the request leaves", async () => {
-  const disk = locked();
-  const service = memoryStorage();
-  const first = await (await device()).start(Promise.resolve(disk), service);
-  first.write("question");
-  first.sendDraft("m");
-  await settle();
-  await first.flush();
-  const second = await (await device()).start(Promise.resolve(disk), service);
-  const [message] = second.pending();
-  if (!message) throw new Error("Missing question");
-  expect(message.missing).toBe(undefined);
-  await second.takeBack(message.id);
-  expect(second.draft().text).toBe("");
-  await service.write(receipt(message.id));
-  first.noteStored(message.id);
-  await settle();
-  expect(second.pending()).toEqual([]);
+for (const way of ["sent", "queued"]) test(`a message on its way shows only in the window that sent it, and in another one once that is closed: ${way}`, async () => {
+  for (const arrives of [true, false]) {
+    const disk = locked();
+    const service = memoryStorage();
+    const first = await (await device()).start(Promise.resolve(disk), service);
+    first.write("question");
+    if (way === "sent") first.sendDraft("m");
+    else { first.enqueueDraft("m"); first.sendQueued(); }
+    await settle();
+    const second = await (await device()).start(Promise.resolve(disk), service);
+    expect([second.pending(), second.waiting(), second.draft().text]).toEqual([[], [], ""]);
+    if (arrives) await service.write(receipt((await itemsOn(disk)).items[0]!.id));
+    await first.close();
+    expect([second.pending().map(({ text, missing }) => [text, missing]), second.waiting()]).toEqual([arrives ? [] : [["question", true]], []]);
+    await second.flush();
+    expect((await itemsOn(disk)).items.length).toBe(arrives ? 0 : 1);
+  }
 });
 
 test("a late receipt clears Not sent on reconnect or before Add to draft", async () => {
@@ -634,23 +642,6 @@ test("if recovery storage fails the user is told when the first save fails", asy
   expect([warned, page.lasting(), page.draft().text, (await disk.record("new", "new"))?.data]).toEqual([true, false, "typed", "damaged"]);
 });
 
-test("editing a queue entry another window removed preserves the new words as a held draft", async () => {
-  const { opened } = await saved({ sending: [], queue: [{ id: "q", text: "old", attachments: [], model: "m" }] });
-  const left = await (await device()).start(opened);
-  const right = await (await device()).start(opened);
-  left.removeQueued("q");
-  await left.flush();
-  right.changeQueued("q", "better");
-  await right.flush();
-  const [held] = right.queue();
-  if (!held || !held.held || held.id === "q") throw new Error("Missing recovered queue entry");
-  right.changeQueued(held.id, "best");
-  await right.flush();
-  await right.close();
-  const again = await (await device()).start(opened);
-  expect(again.queue().map(({ id, text, held }) => [id, text, held])).toEqual([[held.id, "best", true]]);
-});
-
 test("a missing picture does not turn the same draft into a competing one", async () => {
   const { opened } = await saved({ sending: [], text: "with", attachments: [{ ...picture, dataUrl: "" }] });
   const page = await (await device()).start(opened);
@@ -685,10 +676,10 @@ test("two windows keep a draft each, and a closed window's goes to the one that 
   await third.close();
   // The newest is in the field. The other one waits for the user.
   const last = await open();
-  expect([last.draft().text, last.queue().map(({ text, held }) => [text, held])]).toEqual(["second", [["third", true]]]);
+  expect([last.draft().text, last.queue().map(({ text, held }) => [text, held])]).toEqual(["third", [["second", true]]]);
   await last.close();
   const again = await open();
-  expect([again.draft().text, again.waiting()]).toEqual(["second", ["third"]]);
+  expect([again.draft().text, again.waiting()]).toEqual(["third", ["second"]]);
 });
 
 test("a held message does not go by itself when the reply ends", async () => {
@@ -702,16 +693,6 @@ test("a held message does not go by itself when the reply ends", async () => {
   app.end();
   await settle();
   expect([app.sent, page.waiting()]).toEqual([["one (m)"], ["held"]]);
-});
-
-test("another window waits for the sender of a queued message", async () => {
-  const disk = locked();
-  const first = await (await device()).start(Promise.resolve(disk));
-  first.queueUp("question");
-  first.sendQueued();
-  await settle();
-  const second = await (await device()).start(Promise.resolve(disk));
-  expect(second.pending().map(({ text, missing }) => [text, missing])).toEqual([["question", undefined]]);
 });
 
 for (const delay of [0, 120]) for (const way of ["by the user", "at the end of the reply", "from the page of a new chat"]) test(`one waiting message that two windows send in the same moment goes once: ${way}, ${delay} ms apart on the device`, async () => {
@@ -735,23 +716,15 @@ for (const delay of [0, 120]) for (const way of ["by the user", "at the end of t
   expect([pages.map((page) => [page.waiting(), page.pending()]), (await read()).items]).toEqual([[[[], []], [[], []]], []]);
 });
 
-test("an edit on its way in one window is offered in another only once its sender has closed", async () => {
+test("an edit on its way in one window is offered in another only once that is closed", async () => {
   const disk = locked();
-  const service = memoryStorage();
-  const original: Message = { role: "user", id: "m1", parentId: null, createdAt: 0, parts: [{ type: "text", text: "one" }] };
-  await service.write({ chat: "chat", id: "m1", revision: 1, data: encodeMessage(original) });
-  const lifetime = new AbortController();
-  const sender = await device();
-  sender.add(original);
-  const first = await sender.start(Promise.resolve(disk), service, lifetime);
-  await first.edit("m1", "two", "m");
-  const other = await device();
-  other.add(original);
-  const second = await other.start(Promise.resolve(disk), service);
-  expect([second.returned(), second.pending().map(({ text }) => text)]).toEqual([{}, ["two"]]);
-  lifetime.abort();
-  await settle();
-  expect(second.returned().m1?.text).toBe("two");
+  const open = await withOriginal(disk);
+  const first = await open();
+  await first.page.edit("m1", "two", "m");
+  const second = await open();
+  expect([second.page.returned(), second.page.pending()]).toEqual([{}, []]);
+  await first.page.close();
+  expect(second.page.returned().m1?.text).toBe("two");
 });
 
 test("Add to draft stays when the service fails just then", async () => {
@@ -849,49 +822,18 @@ test("a message that was sent, and then deleted or edited in its chat, is not ta
   expect([page.pending(), (await read()).items]).toEqual([[], []]);
 });
 
-test("Add to draft in two windows at the same moment gives the words to one of them", async () => {
+test("what was not sent is offered by one of two windows, and its words are in one draft", async () => {
   const { opened, read } = await saved();
-  const pages = [await (await device()).start(opened), await (await device()).start(opened)];
+  const tab = channel();
+  const open = async () => (await device()).start(opened, undefined, undefined, undefined, tab());
+  const pages = [await open(), await open()] as const;
   await Promise.all(pages.map((page) => page.takeBack(earlier.id)));
-  await settle();
-  expect([pages.map((page) => page.draft().text).sort(), pages.flatMap((page) => page.pending())]).toEqual([["", "earlier"], []]);
-  const { drafts, sending } = await read();
-  expect([drafts, sending]).toEqual([["earlier"], []]);
-});
-
-test("what another window has taken back is not taken a second time, whatever else is learned in that moment", async () => {
-  const { disk } = await saved({ sending: [earlier, { ...earlier, id: "other", text: "other" }] }, "chat");
-  const answer = gate();
-  const reading = gate();
-  const slow = { now: false };
-  const second = await (await device()).start(Promise.resolve({ ...disk, heads: async () => { const found = await disk.heads(); if (slow.now) await reading.passed; return found; } }), { ...memoryStorage(), record: async (_chat, id) => { if (id === "other") await answer.passed; return undefined; } });
-  const first = await (await device()).start(Promise.resolve(disk));
-  await first.takeBack("before");
-  await first.flush();
-  slow.now = true;
-  const taken = second.takeBack("before");
-  await settle();
-  answer.open();
-  await settle();
-  reading.open();
-  await taken;
-  expect([first.draft().text, second.draft().text, second.pending().map(({ text }) => text)]).toEqual(["earlier", "", ["other"]]);
-});
-test("the words that one window takes back are its own until they are written, also behind an older write", async () => {
-  const { disk, read } = await saved();
-  let slow = 0;
-  const device1 = { ...disk, write: async (record: Parameters<ChatStorage["write"]>[0]) => { await new Promise((resolve) => setTimeout(resolve, slow)); await disk.write(record); } };
-  const first = await (await device()).start(Promise.resolve(device1));
-  const second = await (await device()).start(Promise.resolve(disk));
-  slow = 40;
-  first.write("typed");
-  void first.flush();
-  await settle();
-  await first.takeBack(earlier.id);
-  await second.takeBack(earlier.id);
-  await first.flush();
-  await second.flush();
-  expect([first.draft().text, second.draft().text, (await read()).drafts]).toEqual(["earlier\n\ntyped", "", ["earlier\n\ntyped"]]);
+  await Promise.all(pages.map((page) => page.flush()));
+  expect([pages.map((page) => page.draft().text), pages.flatMap((page) => page.pending())]).toEqual([["earlier", ""], []]);
+  expect([(await read()).drafts, (await read()).sending]).toEqual([["earlier"], []]);
+  // Nor is it offered by the one that goes on with that draft.
+  await pages[0].close();
+  expect([pages[1].draft().text, pages[1].pending()]).toEqual(["earlier", []]);
 });
 
 test("what is still being written while a window closes is there before another window goes on with it", async () => {
@@ -975,46 +917,6 @@ test("a draft that is typed on while another one is written stays on the device 
   expect([gone, (await itemsOn(disk)).drafts.sort()]).toEqual([[], ["one more", "two more"]]);
 });
 
-test("a message that another window sent while this one waited to send it is not taken back from there", async () => {
-  const { disk, opened, read } = await saved({ sending: [], queue: [{ id: "q", model: "m", text: "question", attachments: [] }] }, "chat");
-  const [sender, other] = [await device(), await device()];
-  for (const { engine, end } of [sender, other]) { engine.send({ text: "before", id: "before" }, "m"); end(); }
-  const first = await sender.start(opened);
-  const heads = async () => { await new Promise((resolve) => setTimeout(resolve, 5)); return disk.heads(); };
-  const second = await other.start(Promise.resolve({ ...disk, heads }), { ...memoryStorage(), record: unanswered });
-  await settle();
-  first.sendQueued();
-  await settle();
-  second.sendQueued();
-  await settle();
-  first.noteStored("q");
-  await settle();
-  await settle();
-  expect([sender.sent, other.sent, second.waiting(), second.pending(), (await read()).items]).toEqual([["before (m)", "question (m)"], ["before (m)"], [], [], []]);
-});
-
-test("a message that another window sent while this one asked for it does not wait here again when the service fails", async () => {
-  const entry = (id: string) => ({ id, model: "m", text: id, attachments: [] });
-  const { opened, read } = await saved({ sending: [], queue: [entry("one"), entry("two")] }, "chat");
-  const [sender, other] = [await device(), await device()];
-  for (const { engine, end } of [sender, other]) { engine.send({ text: "before", id: "before" }, "m"); end(); }
-  const first = await sender.start(opened);
-  const fails: (() => void)[] = [];
-  const second = await other.start(opened, { ...memoryStorage(), record: () => new Promise((_, reject) => { fails.push(() => reject(new Error("No answer"))); }) });
-  second.sendQueued("two");
-  await settle();
-  first.sendQueued("two");
-  await settle();
-  await second.flush();
-  for (const fail of fails) fail();
-  await settle();
-  expect([sender.sent, second.waiting(), second.pending().map(({ text }) => text)]).toEqual([["before (m)", "two (m)"], ["one"], ["two"]]);
-  first.noteStored("two");
-  await settle();
-  await second.flush();
-  expect([other.sent, (await read()).items.map(({ text }) => text)]).toEqual([["before (m)"], ["one"]]);
-});
-
 test("what was written behind the first message of a chat that never came to be is found on the page of a new one", async () => {
   const app = await device();
   const disk = locked();
@@ -1059,22 +961,44 @@ test("what was changed or removed here stays so when the device is read again be
   await page.flush();
   expect([page.waiting(), (await itemsOn(disk)).waiting]).toEqual([["new"], ["new"]]);
 });
-test("a waiting message does not go while it cannot be noted, and can be sent again", async () => {
+test("a waiting message goes although it cannot be noted, as no other window has it, and does not go again after a restart", async () => {
   const { disk, now, opened } = troubled();
   await saved({ sending: [], queue: [{ id: "q", model: "m", text: "queued", attachments: [] }] }, "chat", disk);
   const app = await device();
-  app.engine.send({ text: "before" }, "m");
+  app.engine.send({ text: "before", id: "before" }, "m");
   app.end();
   app.sent.length = 0;
-  const page = await app.start(opened);
+  const service = memoryStorage();
+  const page = await app.start(opened, service);
+  await page.flush();
   now.trouble = "fails";
   page.sendQueued();
   await settle();
-  expect([app.sent, page.waiting(), page.lasting()]).toEqual([[], ["queued"], false]);
+  expect([app.sent, page.waiting(), page.lasting()]).toEqual([["queued (m)"], [], false]);
+  await service.write(receipt("q"));
+  await page.close();
+  expect((await itemsOn(disk)).waiting).toEqual(["queued"]);
+  const later = await device();
+  later.engine.send({ text: "before", id: "before" }, "m");
+  const again = await later.start(Promise.resolve(disk), service);
+  expect([again.waiting(), (await itemsOn(disk)).items]).toEqual([[], []]);
+});
+
+test("what took in another message does not go while that cannot be noted, as the other one would come back", async () => {
+  const { disk, now, opened } = troubled();
+  await saved({}, "chat", disk);
+  const app = await device();
+  const page = await app.start(opened);
+  await page.flush();
+  now.trouble = "fails";
+  await page.takeBack(earlier.id);
+  page.sendDraft("m");
+  await settle();
+  expect([app.sent, page.waiting()]).toEqual([[], ["earlier"]]);
   now.trouble = undefined;
   page.sendQueued();
   await settle();
-  expect([app.sent, page.waiting()]).toEqual([["queued (m)"], []]);
+  expect([app.sent, page.waiting()]).toEqual([["earlier (m)"], []]);
 });
 
 test("a message does not go without its picture while that cannot be read", async () => {
@@ -1105,66 +1029,48 @@ test("a message whose picture is gone does not go without it, and says so", asyn
   expect([app.sent, page.waiting(), page.hold(), page.queue()[0]?.attachments.map(({ id }) => id)]).toEqual([[], ["explain this"], "picture", ["pic"]]);
 });
 
-test("words written since stay when the message arrives that another window sent", async () => {
-  const disk = locked();
-  const [sender, other] = [await device(), await device()];
-  for (const { engine, end } of [sender, other]) { engine.send({ text: "before", id: "before" }, "m"); end(); }
-  const first = await sender.start(Promise.resolve(disk));
-  first.queueUp("old");
+test("a request of a closed window that arrives late takes only its own words away", async () => {
+  const { disk, now, opened } = troubled();
+  const sender = await device();
+  sender.engine.send({ text: "before", id: "before" }, "m");
+  sender.end();
+  const first = await sender.start(opened);
+  first.queueUp("old", "same");
   await first.flush();
-  const second = await other.start(Promise.resolve(disk));
-  const { id } = second.queue()[0]!;
+  now.trouble = "fails";
   first.sendQueued();
   await settle();
-  second.changeQueued(id, "rewrite");
-  for (const page of [first, second]) page.noteStored(id);
+  await first.close();
+  const other = await device();
+  other.add({ role: "user", id: "before", parentId: null, createdAt: 0, parts: [{ type: "text", text: "before" }] });
+  const second = await other.start(Promise.resolve(disk));
+  const [old, same] = second.queue();
+  expect([second.waiting(), second.pending()]).toEqual([["old", "same"], []]);
+  // The service did not have it, and then it came.
+  second.changeQueued(old!.id, "rewrite");
+  for (const { id, text } of [old!, same!]) other.add({ role: "user", id, parentId: null, createdAt: 0, parts: [{ type: "text", text }] });
   await settle();
   expect(second.queue().map(({ text, held }) => [text, held])).toEqual([["rewrite", true]]);
-  await first.close();
   await second.close();
-  expect([sender.sent, (await itemsOn(disk)).items.map(({ text }) => text)]).toEqual([["before (m)", "old (m)"], ["rewrite"]]);
+  expect((await itemsOn(disk)).items.map(({ text }) => text)).toEqual(["rewrite"]);
 });
 
 test("a message that never arrived stays on the device until its new wording is written there", async () => {
   const disk = locked();
-  const first = await device();
-  const before = await first.start(Promise.resolve(disk));
-  before.write("one");
-  before.sendDraft("m");
+  const app = await device();
+  const full = { now: false };
+  const page = await app.start(Promise.resolve({ ...disk, write: async (record) => { if (full.now) throw new Error("No room"); await disk.write(record); } }));
+  page.write("one");
+  page.sendDraft("m");
   await settle();
-  first.reply("error", "over");
-  const full = { now: true };
-  const again = await (await device({ ...first })).start(Promise.resolve({ ...disk, write: async (record) => { if (full.now) throw new Error("No room"); await disk.write(record); } }));
-  const answer = again.edit(first.state().conversations[0]!.messages[0]!.id, "two", "m");
-  await settle();
-  expect((await itemsOn(disk)).items.map(({ text }) => text)).toEqual(["one"]);
+  app.reply("error", "over");
+  full.now = true;
+  const { id } = app.state().conversations[0]!.messages[0]!;
+  await page.edit(id, "two", "m");
+  expect([(await itemsOn(disk)).items.map(({ text }) => text), app.sent]).toEqual([["one"], ["one (m)"]]);
   full.now = false;
-  await again.flush();
-  await answer;
+  await page.flush();
   expect((await itemsOn(disk)).items.map(({ text }) => text)).toEqual(["two"]);
-});
-test("words written while this window learns that another one sent the message stay", async () => {
-  const { disk } = await saved({ sending: [], queue: [{ id: "q", model: "m", text: "old", attachments: [{ ...picture, dataUrl: "" }] }] }, "chat");
-  await disk.writeBlob("chat", "pic", picture.dataUrl);
-  const [sender, other] = [await device(), await device()];
-  for (const { engine, end } of [sender, other]) { engine.send({ text: "before", id: "before" }, "m"); end(); }
-  const reading = gate();
-  const slow = { now: false, asked: false };
-  const second = await other.start(Promise.resolve({ ...disk, readBlob: async (...place) => { if (slow.now) { slow.asked = true; await reading.passed; } return disk.readBlob(...place); } }), { ...memoryStorage(), record: async () => { throw new Error("No answer"); } });
-  const first = await sender.start(Promise.resolve(disk));
-  first.sendQueued();
-  await settle();
-  slow.now = true;
-  other.online.set(false);
-  await settle();
-  other.online.set(true);
-  await settle();
-  expect(slow.asked).toBe(true);
-  second.changeQueued("q", "rewrite");
-  reading.open();
-  await settle();
-  await second.flush();
-  expect([sender.sent, second.waiting(), (await itemsOn(disk)).waiting]).toEqual([["before (m)", "old (m)"], ["rewrite"], ["rewrite"]]);
 });
 test("what was written behind a first message that could not be noted stays when its chat never came to be", async () => {
   const disk = locked();
@@ -1230,30 +1136,54 @@ test("whether a message arrived is also asked when it is read later, or comes fr
   expect([second.draft().text, second.waiting()]).toEqual(["", []]);
 });
 
-for (const [name, texts, kept] of [["one wording", ["two", "two"], []], ["another wording in each", ["two", "three"], ["three"]]] as const) test(`an edit that came back goes once when two windows send it: ${name}`, async () => {
-  const disk = locked();
+/** Opens windows of one chat with an original, whose edits are kept on this device. */
+async function withOriginal(disk: ChatStorage) {
   const service = memoryStorage();
   const original: Message = { role: "user", id: "m1", parentId: null, createdAt: 0, parts: [{ type: "text", text: "one" }] };
   await service.write({ chat: "chat", id: "m1", revision: 1, data: encodeMessage(original) });
-  const open = async () => {
+  return async () => {
     const app = await device();
     app.add(original);
-    return { app, page: await app.start(Promise.resolve(disk), service) };
+    return { app, service, page: await app.start(Promise.resolve(disk), service) };
   };
+}
+
+test("an edit that came back is offered by one of two windows, sent once, and no other window can lose its newer words", async () => {
+  const disk = locked();
+  const open = await withOriginal(disk);
   const before = await open();
-  await before.page.edit("m1", "two", "m");
+  await before.page.edit("m1", "Rolls", "m");
   await before.page.close();
-  const tabs = [await open(), await open()];
-  expect(tabs.map(({ page }) => page.returned().m1?.text)).toEqual(["two", "two"]);
-  const sending = tabs.map(({ page }, at) => page.edit("m1", texts[at]!, "m"));
-  await settle();
-  expect(tabs.flatMap(({ app }) => app.sent)).toEqual(["two for m1"]);
+  const [a, b] = [await open(), await open()];
+  expect([a, b].map(({ page }) => page.returned().m1?.text)).toEqual(["Rolls", undefined]);
+  // Given up where it does not show, and sent anew where it does, without a receipt.
+  b.page.endEdit("m1");
+  await a.page.edit("m1", "Croissants", "m", true);
+  expect([a.app.sent, b.app.sent]).toEqual([["Croissants for m1"], []]);
+  await a.page.close();
+  expect(b.page.returned().m1?.text).toBe("Croissants");
+  await b.page.close();
+  const c = await open();
+  expect([c.page.returned().m1?.text, (await itemsOn(disk)).items.map(({ text }) => text)]).toEqual(["Croissants", ["Croissants"]]);
+  // And once it arrives it is over everywhere.
   const { id } = (await itemsOn(disk)).items[0]!;
-  await service.write({ chat: "chat", id, revision: 1, data: encodeMessage({ ...original, id, parts: [{ type: "text", text: "two" }] }) });
-  tabs[0]!.page.noteStored(id);
-  await Promise.all(sending);
+  await c.service.write({ chat: "chat", id, revision: 1, data: encodeMessage({ role: "user", id, parentId: null, createdAt: 0, parts: [{ type: "text", text: "Croissants" }] }) });
+  c.app.online.set(false);
+  c.app.online.set(true);
   await settle();
-  expect([tabs.flatMap(({ app }) => app.sent), tabs[1]!.page.returned(), tabs[1]!.page.waiting(), (await itemsOn(disk)).items.map(({ text }) => text)]).toEqual([["two for m1"], {}, kept, kept]);
+  expect([c.page.returned(), (await itemsOn(disk)).items]).toEqual([{}, []]);
+});
+
+test("an edit that comes from a closed window while another one is written for the same message stays beside that", async () => {
+  const disk = locked();
+  const tab = await withOriginal(disk);
+  const a = await tab();
+  await a.page.edit("m1", "Rolls", "m");
+  const b = await tab();
+  await a.page.close();
+  await b.page.edit("m1", "Croissants", "m");
+  await settle();
+  expect([b.app.sent, b.page.returned().m1?.text, (await itemsOn(disk)).items.map(({ text }) => text)]).toEqual([["Croissants for m1"], "Rolls", ["Rolls", "Croissants"]]);
 });
 
 test("of two edits of one message that came back, sending or giving up the one that shows leaves the other", async () => {
@@ -1267,76 +1197,164 @@ test("of two edits of one message that came back, sending or giving up the one t
     app.add(original);
     const page = await app.start(opened, service);
     const { text } = page.returned().m1!;
-    if (way === "sent") void page.edit("m1", text, "m");
+    if (way === "sent") void page.edit("m1", text, "m", true);
     else page.endEdit("m1");
     await settle();
     expect([text, page.returned().m1?.text].sort()).toEqual(["three", "two"]);
   }
 });
 
-test("an edit that came back goes once, also when the window that sent it closes before it knows", async () => {
+test("a queue that is changed offline beside the window that sends it goes once", async () => {
   const disk = locked();
   const service = memoryStorage();
-  const original: Message = { role: "user", id: "m1", parentId: null, createdAt: 0, parts: [{ type: "text", text: "one" }] };
-  await service.write({ chat: "chat", id: "m1", revision: 1, data: encodeMessage(original) });
-  const open = async () => {
-    const app = await device();
-    app.add(original);
-    return { app, page: await app.start(Promise.resolve(disk), service) };
-  };
-  const before = await open();
-  await before.page.edit("m1", "two", "m");
-  await before.page.close();
-  const tabs = [await open(), await open()] as const;
-  for (const { page } of tabs) void page.edit("m1", "two", "m");
-  await settle();
-  const { id } = (await itemsOn(disk)).items[0]!;
-  await service.write({ chat: "chat", id, revision: 1, data: encodeMessage({ ...original, id, parts: [{ type: "text", text: "two" }] }) });
-  await tabs[0].page.close();
-  await settle();
-  expect([tabs.flatMap(({ app }) => app.sent), tabs[1].page.returned(), (await itemsOn(disk)).items]).toEqual([["two for m1"], {}, []]);
-});
-
-test("what a window took back into its draft is not offered any more by the one that goes on with that draft", async () => {
-  const { opened } = await saved();
-  const tab = channel();
-  const open = async () => (await device()).start(opened, undefined, undefined, undefined, tab());
-  const [first, second] = [await open(), await open()];
-  await first.takeBack(earlier.id);
-  await first.close();
-  expect([second.draft().text, second.pending()]).toEqual(["earlier", []]);
-});
-
-test("the lock of a message that was taken back lasts until the draft with it is written, not until an older write ends", async () => {
-  const { disk } = await saved();
-  const [asked, answered, firstWrite, older, secondWrite, newer] = [gate(), gate(), gate(), gate(), gate(), gate()];
-  let waits = false;
-  let writes = 0;
-  const write = async (record: Parameters<ChatStorage["write"]>[0]) => {
-    if (waits && ++writes === 1) { firstWrite.open(); await older.passed; }
-    else if (waits) { secondWrite.open(); await newer.passed; }
-    await disk.write(record);
-  };
-  const first = await (await device()).start(Promise.resolve({ ...disk, write }), { ...memoryStorage(), record: async () => { if (waits) { asked.open(); await answered.passed; } return undefined; } });
-  const second = await (await device()).start(Promise.resolve(disk));
-  waits = true;
-  const taking = first.takeBack(earlier.id);
-  await asked.passed;
-  first.write("typed");
-  const flushed = first.flush();
-  await firstWrite.passed;
-  answered.open();
-  await taking;
-  older.open();
-  await flushed;
-  await secondWrite.passed;
-  const takingToo = second.takeBack(earlier.id);
-  await settle();
-  const theirs = second.draft().text;
-  newer.open();
-  await takingToo;
+  const [sender, other] = [await device(), await device()];
+  for (const { engine, reply } of [sender, other]) { engine.send({ text: "before", id: "before" }, "m"); reply("stopped", "over"); }
+  const first = await sender.start(Promise.resolve(disk), service);
+  first.queueUp("Only once");
   await first.flush();
-  expect([first.draft().text, theirs]).toEqual(["earlier\n\ntyped", ""]);
+  const { id } = first.queue()[0]!;
+  other.online.set(false);
+  const second = await other.start(Promise.resolve(disk), service);
+  expect(second.waiting()).toEqual([]);
+  first.sendQueued();
+  await settle();
+  // Saved unchanged, where it does not show. Then it comes back online and reloads during the reply.
+  second.changeQueued(id, "Only once");
+  await second.close();
+  other.online.set(true);
+  const third = await other.start(Promise.resolve(disk), service);
+  other.engine.send({ text: "reply", id: "reply" }, "m");
+  await service.write(receipt(id));
+  first.noteStored(id);
+  await first.close();
+  other.end();
+  await settle();
+  expect([sender.sent, other.sent, third.waiting(), (await itemsOn(disk)).items]).toEqual([["before (m)", "Only once (m)"], ["before (m)", "reply (m)"], [], []]);
+});
+
+test("a window that closes while it takes over frees the lock, and another one goes on", async () => {
+  const disk = locked();
+  const tab = channel();
+  const open = async (opened: ChatStorage = disk) => (await device()).start(Promise.resolve(opened), undefined, undefined, undefined, tab());
+  const first = await open();
+  first.write("after");
+  await first.flush();
+  const { window } = (await itemsOn(disk)).items[0]!;
+  const reading = gate();
+  let slow = false;
+  const next = await open({ ...disk, heads: async () => { if (slow) await reading.passed; return disk.heads(); } });
+  slow = true;
+  await first.close();
+  await next.close();
+  let free = false;
+  await disk.alone!(`window/${window}`, async () => { free = true; }, true);
+  reading.open();
+  const last = await open();
+  expect([free, last.draft().text, (await itemsOn(disk)).drafts]).toEqual([true, "after", ["after"]]);
+});
+
+test("while one window still writes down what it took over, no other window takes it", async () => {
+  const disk = locked();
+  const tab = channel();
+  const open = async (opened: ChatStorage = disk) => (await device()).start(Promise.resolve(opened), undefined, undefined, undefined, tab());
+  const first = await open();
+  first.write("after");
+  await first.flush();
+  const writing = gate();
+  const second = await open({ ...disk, write: async (record) => { await writing.passed; return disk.write(record); } });
+  const third = await open();
+  await settle();
+  await first.close();
+  await settle();
+  await settle();
+  const during = [second.draft().text, third.draft().text];
+  writing.open();
+  await second.flush();
+  await settle();
+  expect([during, second.draft().text, third.draft().text, (await itemsOn(disk)).drafts]).toEqual([["after", ""], "after", "", ["after"]]);
+});
+
+test("a page that is shown again after another window went on with its messages shows, sends and removes none of them", async () => {
+  const disk = locked();
+  let frozen = false;
+  const thawed = gate();
+  const freed = gate();
+  const holds = new Set<string>();
+  const wait = async () => { if (frozen) await thawed.passed; };
+  // The locks of the frozen page are free for all others.
+  let isFreed = freed.passed;
+  const first = await (await device()).start(Promise.resolve({ ...disk, alone: (name, work, ifFree) => { const until = isFreed; return disk.alone!(name, () => { holds.add(name); return Promise.race([work(), until]).finally(() => holds.delete(name)); }, ifFree); }, holder: async (name) => holds.has(name) ? "first" : undefined, write: async (record) => { await wait(); await disk.write(record); } }));
+  first.queueUp("one", "two");
+  first.write("draft");
+  await first.flush();
+  const app = await device();
+  frozen = true;
+  freed.open();
+  isFreed = new Promise(() => {});
+  first.changeQueued(first.queue()[1]!.id, "two, changed");
+  const second = await app.start(Promise.resolve(disk));
+  expect([second.draft().text, second.waiting()]).toEqual(["draft", ["one", "two"]]);
+  second.removeQueued(second.queue()[0]!.id);
+  await second.flush();
+  frozen = false;
+  thawed.open();
+  await first.back();
+  await first.flush();
+  expect([first.draft().text, first.waiting()]).toEqual(["", ["two, changed"]]);
+  const all = (await itemsOn(disk)).items;
+  expect([all.map(({ text }) => text).sort(), new Set(all.map(({ window }) => window)).size]).toEqual([["draft", "two", "two, changed"], 2]);
+});
+
+test("a page whose messages went to another window does not send one before it has looked", async () => {
+  const disk = locked();
+  const app = await device();
+  const freed = gate();
+  const first = await app.start(Promise.resolve({ ...disk, alone: (name, work, ifFree) => disk.alone!(name, () => Promise.race([work(), freed.passed]), ifFree) }));
+  first.queueUp("one");
+  await first.flush();
+  freed.open();
+  const second = await (await device()).start(Promise.resolve(disk));
+  await second.flush();
+  first.sendQueued();
+  await settle();
+  expect([app.sent, first.waiting(), second.waiting()]).toEqual([[], [], ["one"]]);
+});
+
+test("the account is switched away and back: the same words are there once", async () => {
+  const disk = locked();
+  const lifetime = new AbortController();
+  let slow = 0;
+  const write = async (record: Parameters<ChatStorage["write"]>[0]) => { await new Promise((resolve) => setTimeout(resolve, slow)); await disk.write(record); };
+  const first = await (await device()).start(Promise.resolve({ ...disk, write }), undefined, lifetime);
+  first.queueUp("waits");
+  first.write("old");
+  await first.flush();
+  slow = 15;
+  first.write("old and new");
+  lifetime.abort();
+  const next = await (await device()).start(Promise.resolve(disk));
+  await settle();
+  await next.flush();
+  expect([next.draft().text, next.waiting(), (await itemsOn(disk)).items.length]).toEqual(["old and new", ["waits"], 2]);
+});
+
+test("a chat that one window deletes takes the unsent words of each window with it once it is gone", async () => {
+  const disk = locked();
+  const gone = new Set<string>();
+  const service = { ...memoryStorage(), gone: async (chats: readonly string[]) => chats.filter((chat) => gone.has(chat)) };
+  const [first, second] = [await (await device()).start(Promise.resolve(disk), service), await (await device()).start(Promise.resolve(disk), service)];
+  for (const [at, page] of [first, second].entries()) page.queueUp(`waits ${at}`);
+  const place = first.queue()[0]!.place;
+  await Promise.all([first.flush(), second.flush()]);
+  await first.clear([place]);
+  // The other one hears that it is away. As long as it can come back, the words stay.
+  await second.leave([place]);
+  await second.flush();
+  expect([first.waiting(), (await itemsOn(disk)).waiting]).toEqual([[], ["waits 1"]]);
+  gone.add(place);
+  await second.leave([place]);
+  await second.flush();
+  expect((await itemsOn(disk)).items).toEqual([]);
 });
 
 test("a draft that two windows went on with one after the other still goes once its first wording is known to have arrived", async () => {

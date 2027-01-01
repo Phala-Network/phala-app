@@ -20,13 +20,13 @@ function host(state = "ready") {
 
 test("drafts go to the sealed files of their account and come back after a restart", async () => {
   const { files, saved } = host();
-  const start = async (account: string) => createRecords(await openNativeDevice(files)(account), "window");
+  const start = async (account: string, window = "window") => createRecords(await openNativeDevice(files)(account), window);
   const draft: Unsent = { id: "one", state: "draft", place: "chat", window: "window", order: 1, text: "a plan", attachments: [{ type: "image", id: "pic", name: "one.png", dataUrl: "data:image/png;base64,AA" }] };
   const drafts = await start("alice");
-  await drafts.save("one", draft, false);
-  expect((await (await start("alice")).load()).messages).toEqual([draft]);
-  expect((await (await start("bob")).load()).messages).toEqual([]);
-  await drafts.save("one", { ...draft, text: "", attachments: [] }, false);
+  await drafts.save("one", draft);
+  expect((await (await start("alice", "next")).left("window")).messages).toEqual([draft]);
+  expect([...await (await start("bob", "next")).windows()]).toEqual([]);
+  await drafts.save("one", { ...draft, text: "", attachments: [] });
   expect(saved.get("drafts.alice")!.size).toBe(0);
 });
 

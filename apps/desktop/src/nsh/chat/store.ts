@@ -291,6 +291,7 @@ export function createChatStore(options: ChatStoreOptions) {
   });
   effect(() => {
     if (lifecycle() === "background") void unsent.flush();
+    else void unsent.back();
   });
 
   /** Whether the user wrote something or asked for a new chat since the app opened. That stays in view, and not the chat from before. */

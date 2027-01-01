@@ -1,11 +1,12 @@
 // Messages not sent yet. Each is one record of this device, from the first letter until
 // its chat has stored it: a draft, one that waits, or one on its way. No step writes
-// more than one record, so closing the app at any moment loses nothing.
+// more than one record, so closing the app at any moment loses nothing. Each belongs to
+// one window: whoever holds the lock of that window shows it, writes it and removes it.
 import type { Draft as OwnDraft } from "./engine";
 import { type ChatRecord, type ChatStorage, inTurns, RevisionConflict } from "./storage";
 import { utf8 } from "../service/bytes";
 import { decode, encode } from "./stored";
-import type { Attachment } from "./types";
+import { type Attachment, ChatError } from "./types";
 
 type Draft = Required<Omit<OwnDraft, "research" | "suggested">> & Pick<OwnDraft, "research">;
 
@@ -17,11 +18,11 @@ export interface Unsent extends Draft {
   /** The chat it goes to, as far as that is known. */
   chat?: string;
   order: number;
-  /** The window whose field a draft is in: only that one writes it. Of an edit, the one that sent it last. */
+  /** The window that it belongs to. */
   window?: string;
   /** Empty when the models were not known yet. */
   model?: string;
-  /** Another window wrote it. Only the user can send it. */
+  /** Written in a window that closed, beside the draft here. Only the user can send it. */
   held?: true;
   /** The message that this is another wording of. */
   edits?: string;
@@ -52,16 +53,16 @@ export const withoutTaken = <T extends Pick<Draft, "text" | "attachments">>(from
   attachments: from.attachments.filter(({ id }) => !files.includes(id)),
 });
 
-export const sameWords = (a: Draft, b: Draft) => a.text === b.text && a.research === b.research && a.attachments.length === b.attachments.length
+const sameWords = (a: Draft, b: Draft) => a.text === b.text && a.research === b.research && a.attachments.length === b.attachments.length
   && a.attachments.every(({ id }, index) => b.attachments[index]?.id === id);
 const images = (item?: Draft) => item?.attachments.filter((part) => part.type === "image") ?? [];
 
 const ITEM = "item-";
 const keyOf = (id: string) => ITEM + id;
-export const lockOf = (id: string) => `send/${id}`;
-
-/** What makes words a message of their own, which waits for the user. */
-export const forked = () => ({ id: crypto.randomUUID(), state: "waiting" as const, held: true as const, window: undefined, edits: undefined });
+/** Held by a window while it lives. */
+export const lockOf = (window: string) => `window/${window}`;
+/** The window of what the versions before kept. It is always closed. */
+const OLD = "old";
 
 /** What the versions before kept of one place, in one record. */
 interface Before extends Draft { sending: readonly Unsent[]; queue: readonly Unsent[] }
@@ -81,178 +82,147 @@ async function messagesIn({ chat: place, revision, data }: ChatRecord): Promise<
 /** `window`: the id of this one. */
 export function createRecords(storage: ChatStorage, window: string) {
   const alone = storage.alone ?? inTurns();
-  /** What this window knows of each record, to tell what another one changed. */
-  const known = new Map<string, Unsent>();
-  const revisions = new Map<string, number>();
-  /** Where a picture is whose data is not at hand. Two messages can have the same one. */
-  const pictures = new Map<string, Set<string>>();
-  const isIn = (chat: string, item: Unsent) => { for (const { id } of images(item)) pictures.set(id, (pictures.get(id) ?? new Set()).add(chat)); };
+  /** The messages of this window, and those that it goes on with, as they are on the device. */
+  const known = new Map<string, { revision: number; item: Unsent }>();
+  /** The record that a picture is with, if not with that of its message. */
+  const places = new Map<string, string>();
 
-  const parse = ({ data, chat, revision }: ChatRecord): Unsent => {
-    const item = decode<Unsent>(data);
-    if (typeof item.text !== "string" || !Array.isArray(item.attachments)) throw new Error("Unreadable draft");
-    revisions.set(item.id, revision);
-    isIn(chat, item);
-    return item;
-  };
-  /** All that is there, but for what another one took in. */
   const readAll = async () => {
-    const items = (await storage.heads()).flatMap((head) => {
-      if (!head.chat.startsWith(ITEM)) return [];
+    const heads = await storage.heads();
+    const items = heads.flatMap(({ chat, revision, data }) => {
+      if (!chat.startsWith(ITEM)) return [];
       // Damaged, or from a newer version: left as it is.
-      try { return [parse(head)]; } catch { return []; }
+      try {
+        const item = decode<Unsent>(data);
+        return typeof item.text === "string" && Array.isArray(item.attachments) ? [{ revision, item: { ...item, window: item.window ?? OLD } }] : [];
+      } catch { return []; }
     });
-    const replaced = new Set(items.flatMap(({ replaces = [] }) => replaces.map(({ id }) => id)));
-    return items.filter(({ id }) => !replaced.has(id));
+    const replaced = new Set(items.flatMap(({ item }) => item.replaces?.map(({ id }) => id) ?? []));
+    return { heads, items: items.sort((a, b) => b.item.order - a.item.order), replaced };
   };
-  const read = async (id: string) => (await readAll()).find((item) => item.id === id);
-  const pictureOf = async ({ id, dataUrl }: { id: string; dataUrl: string }) => {
-    if (dataUrl) return dataUrl;
-    for (const chat of pictures.get(id) ?? []) {
-      const data = await storage.readBlob(chat, id);
-      if (data) return data;
-    }
-    return undefined;
+  const pictureOf = async (message: string, { id, dataUrl }: { id: string; dataUrl: string }) => {
+    const place = places.get(id);
+    return dataUrl || (await storage.readBlob(keyOf(message), id) ?? (place && await storage.readBlob(place, id)));
   };
   /** With its pictures. One that is gone stays without data. Rejects when one cannot be read now. */
   const fill = async (item: Unsent): Promise<Unsent> => ({ ...item, attachments: await Promise.all(item.attachments.map(async (part) =>
-    part.type === "image" ? { ...part, dataUrl: await pictureOf(part) ?? "" } : part)) });
+    part.type === "image" ? { ...part, dataUrl: await pictureOf(item.id, part) || "" } : part)) });
 
-  const remove = async (id: string) => {
-    await storage.remove({ chat: keyOf(id), any: true });
-    known.delete(id);
-    revisions.delete(id);
-  };
-  const put = async (item: Unsent) => {
-    const { id } = item;
-    const key = keyOf(id);
-    const before = images(known.get(id));
+  const put = async (item: Unsent, before?: { revision: number; item: Unsent }) => {
+    const key = keyOf(item.id);
     for (const part of images(item)) {
-      const data = !before.some((other) => other.id === part.id) && await pictureOf(part);
+      const data = !images(before?.item).some(({ id }) => id === part.id) && await pictureOf(item.id, part);
       if (data) await storage.writeBlob(key, part.id, data);
     }
+    const revision = (before?.revision ?? 0) + 1;
     const bare = item.attachments.map((part): Attachment => part.type === "image" ? { ...part, dataUrl: "" } : part);
+    await storage.write({ chat: key, id: key, revision, data: encode({ ...item, attachments: bare }), follows: Boolean(before) });
+    known.set(item.id, { revision, item });
+  };
+  /** Does a write or removal that holds only for the revision this window knows. Returns false when another window has the message now, or removed it. */
+  const fenced = async (id: string, work: (before?: { revision: number; item: Unsent }) => Promise<void>) => {
     for (;;) {
-      const revision = (revisions.get(id) ?? 0) + 1;
       try {
-        await storage.write({ chat: key, id: key, revision, data: encode({ ...item, attachments: bare }) });
-        revisions.set(id, revision);
-        break;
+        await work(known.get(id));
+        return true;
       } catch (error) {
-        if (!(error instanceof RevisionConflict)) throw error;
-        revisions.set(id, error.current.revision);
+        if (!(error instanceof RevisionConflict || (error instanceof ChatError && error.kind === "notFound"))) throw error;
+        const now = (await readAll()).items.find(({ item }) => item.id === id);
+        if (now?.item.window !== window) return false;
+        known.set(id, now);
       }
     }
-    known.set(id, item);
-    for (const taken of item.replaces ?? []) await remove(taken.id);
-    // One that stays behind goes with the record.
-    for (const part of before) if (!item.attachments.some((other) => other.id === part.id)) await storage.removeBlob(key, part.id).catch(() => {});
+  };
+  const remove = async (id: string) => {
+    const isOwn = !known.has(id) || await fenced(id, (before) => storage.remove({ chat: keyOf(id), revision: before!.revision }));
+    known.delete(id);
+    return isOwn;
   };
 
-  /** Turns what the versions before kept into records of their own. Returns the ids of those whose old record is still there. */
+  /** Turns what the versions before kept into records of their own. Tells whether all of it was, or the ids of which are not. */
   const convert = async () => {
     const unfinished = new Set<string>();
     /** Whether a tab of that version wrote one more meanwhile. */
-    let again = false;
-    const pass = async () => {
+    let again = true;
+    while (again) {
       again = false;
+      unfinished.clear();
       const heads = await storage.heads();
-      for (const head of heads) {
-        if (head.chat.startsWith(ITEM)) continue;
+      for (const { chat, revision, data } of heads) {
+        if (chat.startsWith(ITEM)) continue;
         let messages: readonly Unsent[];
-        try { messages = await messagesIn(head); } catch { continue; }
+        try { messages = await messagesIn({ chat, id: chat, revision, data }); } catch { continue; }
         try {
           for (const message of messages) {
-            isIn(head.chat, message);
-            const there = heads.find(({ chat }) => chat === keyOf(message.id));
-            if (!there) await put(message);
+            for (const { id } of images(message)) places.set(id, chat);
+            const there = heads.find((head) => head.chat === keyOf(message.id));
             // A tab of that version was still open, and changed it there.
-            else if (!sameWords(parse(there), message)) await put({ ...message, id: await idOf(message.id + head.data), state: "waiting", held: true });
+            const isOther = there && !sameWords(decode<Unsent>(there.data), message);
+            if (!there || isOther) await put({ ...message, window: OLD, ...isOther && { id: await idOf(message.id + data), state: "waiting", held: true } })
+              // It was made already.
+              .catch((error) => { if (!(error instanceof RevisionConflict)) throw error; });
           }
-          await storage.remove({ chat: head.chat, revision: head.revision });
+          await storage.remove({ chat, revision, data });
         } catch (error) {
           if (error instanceof RevisionConflict) again = true;
           else for (const { id } of messages) unfinished.add(id);
         }
       }
-    };
-    await alone("old", async () => { do await pass(); while (again); });
+    }
     return unfinished;
   };
 
   return {
-    alone, read, fill,
-    /** Whether no other window can have this message. */
-    owns(id: string) {
-      const item = known.get(id);
-      return !item || (item.state === "draft" && item.window === window);
-    },
-
-    /** Whether its words are others than this window last read or wrote. */
-    isChanged(item: Unsent) {
-      const base = known.get(item.id);
-      return Boolean(base && !sameWords(item, base));
-    },
-
-    /** Whether the device still has it, as far as this window knows. */
+    alone, holder: storage.holder, fill,
     has: (id: string) => known.has(id),
-
-    /** This window shows it from now on. `mine`: it holds the lock of the one that wrote this draft, and goes on with it. */
-    take(item: Unsent, mine?: true) { known.set(item.id, mine ? { ...item, window } : item); },
-
-    /** All that waits on this device. `whole`: nothing is left that could be read later. */
-    async load() {
-      const unfinished = await convert();
-      // One may be without its picture for now. It does not go before that can be read.
-      const messages = await Promise.all((await readAll()).filter(({ id }) => !unfinished.has(id)).map((item) => fill(item).catch(() => item)));
-      return { messages: messages.sort((a, b) => a.order - b.order), whole: !unfinished.size };
+    /** The other windows that something on this device belongs to. The last one that wrote comes first. */
+    async windows() {
+      const { heads, items } = await readAll();
+      return new Set([...items.map(({ item }) => item.window), ...heads.some(({ chat }) => !chat.startsWith(ITEM)) ? [OLD] : []].filter((other) => other !== window));
     },
-
-    /**
-     * Writes a message as this window has it, or removes it. `mine`: this window holds its lock.
-     * If another window changed, sent or removed it meanwhile, that one's stays, and new words
-     * become a message of their own. Then it returns both, as far as they are there.
-     */
-    async save(id: string, next: Unsent | undefined, mine: boolean): Promise<{ now?: Unsent; fork?: Unsent } | undefined> {
-      const base = known.get(id);
-      const write = async () => {
-        if (next && (next.state !== "draft" || next.text.trim() || next.attachments.length)) return put(next);
-        for (const taken of (next ?? base)?.replaces ?? []) await remove(taken.id);
-        await remove(id);
-      };
-      let done = false;
-      let now: Unsent | undefined;
-      const attempt = async () => {
-        now = await read(id);
-        // An edit that came back has the state that it has when another window sends it.
-        if (!base || now?.state !== base.state || now.window !== base.window || !sameWords(now, base)) return;
-        await write();
-        done = true;
-      };
-      // Whoever learns that one on its way arrived removes it.
-      if (!base || this.owns(id) || (base.state === "sending" && !next)) {
-        await write();
-        return undefined;
+    /** What a closed window left, the newest first. Whoever asks holds its lock, until none of it `isLeft`. `whole`: nothing is there that could be read later. */
+    async left(other: string) {
+      const unfinished = other === OLD ? await convert() : undefined;
+      const { items, replaced } = await readAll();
+      const messages: Unsent[] = [];
+      for (const one of items) {
+        const { item, revision } = one;
+        if (item.window !== other || unfinished?.has(item.id)) continue;
+        known.set(item.id, one);
+        // It was cut off before it removed this one.
+        if (replaced.has(item.id)) await storage.remove({ chat: keyOf(item.id), revision });
+        // One may be without its picture for now. It does not go before that can be read.
+        else messages.push(await fill(item).catch(() => item));
       }
-      if (mine) await attempt();
-      else await alone(lockOf(id), attempt, true);
-      if (done) return undefined;
-      now ??= await read(id);
-      if (now) now = await fill(now).catch(() => now!);
-      const fork: Unsent | undefined = !next || sameWords(next, base) || (now && sameWords(next, now)) ? undefined : { ...next, ...forked() };
-      if (fork) await put(fork);
-      if (!now) known.delete(id);
-      return { now, fork };
+      return { messages, whole: !unfinished?.size };
     },
+    isLeft: (id: string) => known.has(id) && known.get(id)!.item.window !== window,
 
-    /** Removes all that `isGone` names, also what this window never saw. */
-    async removeAll(isGone: (item: Unsent) => boolean) {
-      for (const head of await storage.heads()) {
-        if (!head.chat.startsWith(ITEM)) continue;
-        let item: Unsent;
-        try { item = parse(head); } catch { continue; }
-        if (isGone(item)) await remove(item.id);
+    /** Whether the device has other words of it, or none. */
+    isNew(message: Unsent) {
+      const before = known.get(message.id);
+      return !before || !sameWords(before.item, message);
+    },
+    /** Whether a start after this one could offer something of a message that has gone, if that is not noted first: what it took in, or all of it as nobody would look for it in its chat. */
+    mustNote: ({ id, chat, replaces }: Unsent) => Boolean((known.has(id) && known.get(id)!.item.chat !== chat) || replaces?.some((taken) => known.has(taken.id))),
+
+    /** Writes a message, or removes it. Returns false when it, or one that it took in, belongs to another window now. That one stays as it is. */
+    async save(id: string, next: Unsent | undefined) {
+      const isKept = next && (next.state !== "draft" || next.text.trim() || next.attachments.length);
+      if (isKept) {
+        const before = images(known.get(id)?.item);
+        if (!await fenced(id, (known) => put(next, known))) return false;
+        // One that stays behind goes with the record.
+        for (const part of before) if (!next.attachments.some((other) => other.id === part.id)) await storage.removeBlob(keyOf(id), part.id).catch(() => {});
       }
+      let isOwn = true;
+      for (const one of [...next?.replaces?.map((taken) => taken.id) ?? [], ...isKept ? [] : [id]]) isOwn = await remove(one) && isOwn;
+      return isOwn;
+    },
+    /** Takes all off this device, whichever window it belongs to. */
+    async clear() {
+      for (const { chat } of await storage.heads()) await storage.remove({ chat, any: true });
+      known.clear();
     },
   };
 }

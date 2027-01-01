@@ -144,7 +144,7 @@ function Chat(props: {
 export const readChoices = async () => ({ model: await Storage.getItem(MODEL) ?? "" });
 
 export function ChatDemo(props: { model: string; /** Whether somebody is signed in when it opens. */ signedIn?: boolean; appearance: AppearanceSetting; active?: () => boolean; show?: () => void; host: ChatHost; /** False: the service has no computers. */ computer?: boolean }) {
-  const accounts = createAccountStore(mockAccounts(() => notify(t("demo.billing"), "neutral"), props.signedIn), {
+  const accounts = createAccountStore(mockAccounts(() => notify(t("demo.billing"), "passing"), props.signedIn), {
     async forget(account) {
       const drafts = await props.host.openDevice?.(account);
       for (const { chat } of await drafts?.heads() ?? []) await drafts?.remove(chat);

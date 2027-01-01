@@ -270,7 +270,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   };
   /** Another chat may be open by now. */
   const land = ({ text: spoken, proven, send: wanted, full }: Dictated) => {
-    if (!spoken) return notify(t("dictation.empty"), "neutral");
+    if (!spoken) return notify(t("dictation.empty"), "passing");
     if (typeof field === "symbol") setText(withSpoken(text(), spoken));
     else {
       store.unsent.writeDraft((draft) => ({ ...draft, text: withSpoken(draft.text, spoken) }), field);

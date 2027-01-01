@@ -197,7 +197,7 @@ What the service does, stores and sees, and which claims hold, is in its
   follow; `chat-web/build.mjs` stops until they do.
 - **Web server.** `stage-chat.mjs --service` and `stage-share.mjs` write `_headers` and
   `404.html`. After `nsh package`, `finish-web.mjs` puts them into the served folder and lets
-  the browser load NSH's start files side by side.
+  the browser load NSH's start files side by side, with a few words for who waits over a second.
 
 ## Texts and languages
 

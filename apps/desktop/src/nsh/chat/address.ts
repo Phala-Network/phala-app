@@ -31,7 +31,7 @@ export function followAddress(store: ChatStore, asked?: string) {
 
   const go = (id?: string) => {
     if (id && find(id) && id !== left) return store.engine.select(id);
-    if (id && id !== left) notify(t(store.history().unheard ? "page.notAsked" : "page.notHere"), "neutral");
+    if (id && id !== left) notify(t(store.history().unheard ? "page.notAsked" : "page.notHere"), "passing");
     UrlScheme.setUrl("/");
     store.engine.create();
   };

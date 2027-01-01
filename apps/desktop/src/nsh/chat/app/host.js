@@ -12,6 +12,9 @@ export const createHost = (player) => {
       if (name === "page.go" && typeof value === "string" && /^https?:/.test(value)) return location.assign(value);
       // Takes a sign-in's code out of the address and the history.
       if (name === "page.dropQuery") return history.replaceState(null, "", location.pathname + location.hash);
+      if (name === "page.canShare") return Boolean(navigator.share);
+      // Whoever closes the menu has changed their mind.
+      if (name === "page.share" && typeof value === "string") return navigator.share({ url: value }).catch((error) => { if (error.name !== "AbortError") throw error; });
       if (name === "preview.canRun" && typeof value === "string") return canRun(value);
       if (name === "microphone.start") return microphone.start();
       if (name === "microphone.stop") return microphone.stop();

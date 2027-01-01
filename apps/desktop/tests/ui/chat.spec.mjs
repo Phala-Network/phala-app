@@ -1019,6 +1019,58 @@ test("the chats of a phone stay where they are when one is archived and can be h
   await expect(list.getByRole("button", { name: "Options for Flat sourdough" })).toHaveCount(1);
 });
 
+test("undo brings a chat back without leaving the one being read, and opens it again only if it was open", async ({ page }) => {
+  await open(page);
+  const putAway = async (name, how) => {
+    await page.getByRole("button", { name: `Options for ${name}` }).first().click();
+    await page.getByRole("menuitem", { name: how, exact: true }).click();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByRole("button", { name: `Options for ${name}` }).first()).toBeVisible();
+  };
+  for (const how of ["Archive", "Move to the bin"]) {
+    await page.getByRole("button", { name: "Tip calculator", exact: true }).press("Enter");
+    await expect(page).toHaveURL(/#sample-page$/);
+    await putAway("Flat sourdough", how);
+    await expect(page).toHaveURL(/#sample-page$/);
+    await putAway("Tip calculator", how);
+    await expect(page).toHaveURL(/#sample-page$/);
+  }
+});
+
+test("a plain notice goes by itself, but not under the pointer", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("https://chat.test/#gone");
+  const notice = page.getByRole("button", { name: "Dismiss" });
+  await expect(async () => { await page.clock.runFor(100); await expect(notice).toBeVisible({ timeout: 100 }); }).toPass();
+  await notice.hover();
+  await page.clock.runFor(100);
+  await page.clock.runFor(30_000);
+  await expect(notice).toBeVisible();
+  await page.mouse.move(1, 1);
+  await page.clock.runFor(100);
+  await page.clock.runFor(7000);
+  await expect(notice).toHaveCount(0);
+});
+
+test("after a reload the reader is at the same lines, and the tab keeps no place of a chat that was left", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("https://chat.test/#sample-database");
+  const heading = page.getByText("What was compared");
+  await expect(page.getByText("Before the next sale")).toBeVisible();
+  const kept = () => page.evaluate(() => sessionStorage.getItem("chat.place"));
+  expect(await kept()).toBe(null);
+  await page.getByText("The query to watch").hover();
+  await page.mouse.wheel(0, -250);
+  await expect.poll(kept).toMatch(/^[\w-]+ -?\d+$/);
+  await page.waitForTimeout(300);
+  const before = (await heading.boundingBox()).y;
+  await page.reload();
+  await expect(heading).toBeVisible();
+  await expect.poll(async () => Math.abs((await heading.boundingBox()).y - before)).toBeLessThan(4);
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await expect.poll(kept).toBe(null);
+});
+
 test("the last chat on a phone can be reached while a notice shows", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 600 });
   await open(page);

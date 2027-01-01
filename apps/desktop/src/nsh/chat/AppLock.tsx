@@ -87,7 +87,7 @@ export function AppLock(props: { user: PhoneUser; children: () => JSX.Element })
 /** Turning the lock on takes what will open it. */
 export async function setLock(user: PhoneUser, after: string) {
   if (lockAfter.value() === "off") {
-    if (!await user.available()) return notify(t("lock.none"), "neutral");
+    if (!await user.available()) return notify(t("lock.none"), "passing");
     if (!await user.unlock(t("lock.reason"))) return;
   }
   lockAfter.set(after);

@@ -3,6 +3,7 @@ import { inLanguage } from "../../shared/lib/intl";
 import { Button, Field, Sheet } from "../ui";
 import { ask, canAsk, choose, confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
+import { savedChat } from "./address";
 import { deleteDate, overdue } from "./engine/auto-delete";
 import { fileName, toJson, toMarkdown } from "./engine/history";
 import { BIN } from "./engine/storage";
@@ -37,6 +38,16 @@ const said = (one: "bin.moved" | "archive.moved", many: "bin.movedMany" | "archi
   offer = { ids: chats.map(({ id }) => id), end };
 };
 
+/** Called before a chat is put away. Opens it again once it is back, if it was the open one and the user has begun nothing else since. LibreChat does the same. */
+function returning(store: ChatStore, chats: readonly Conversation[]) {
+  const [{ id } = { id: "" }, ...others] = chats;
+  const wasOpen = !others.length && store.selected().id === id;
+  return () => {
+    const { text, attachments, reading } = store.unsent.draft();
+    if (wasOpen && !savedChat(store) && !store.selected().temporary && !text && !attachments.length && !reading.length) store.engine.select(id);
+  };
+}
+
 /** Whether chats are on their way into the bin, until that is asked and begun. Meanwhile no others go. */
 export const binning = signal(false);
 
@@ -45,6 +56,7 @@ export async function binConversations(store: ChatStore, chats: readonly Convers
   if (binning()) return;
   binning.set(true);
   const ids = chats.map(({ id }) => id);
+  const open = returning(store, chats);
   try {
     // The list may take a moment.
     notify(t("bin.moving"), "neutral");
@@ -60,18 +72,19 @@ export async function binConversations(store: ChatStore, chats: readonly Convers
   store.links.forget(new Set(ids.filter((_, at) => binned[at])));
   if (!binned.every(Boolean)) return void notify(t("bin.notMoved"), "danger");
   said("bin.moved", "bin.movedMany", chats, () => {
-    void Promise.all(chats.map(({ id }) => restore(store, id))).then((back) => { if (chats.length === 1 && back[0]) store.engine.select(chats[0]!.id); });
+    void Promise.all(chats.map(({ id }) => restore(store, id))).then((back) => { if (back[0]) open(); });
   }, store.links.maybe());
 }
 
 export function archiveConversations(store: ChatStore, chats: readonly Conversation[]) {
+  const open = returning(store, chats);
   for (const { id } of chats) store.engine.archive(id, true);
   said("archive.moved", "archive.movedMany", chats, () => {
     for (const { id, pinned } of chats) {
       store.engine.archive(id, false);
       if (pinned) store.engine.pin(id, true);
     }
-    if (chats.length === 1) store.engine.select(chats[0]!.id);
+    open();
   });
 }
 

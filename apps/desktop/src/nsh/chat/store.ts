@@ -25,6 +25,8 @@ export interface ChatHost {
   saveFile?: SaveFile;
   /** Copies what no clipboard history may keep. Without it the text is copied as any other. */
   copySecret?: (text: string) => Promise<void>;
+  /** Opens the system's share menu with a link. Without it there is none. Closing the menu is no error. */
+  shareLink?: (link: string) => Promise<void>;
   readPdf?: ReadPdf;
   shrinkPicture?: ShrinkPicture;
   /** Without it there is no camera to use. An error with the code `EACCES` says that the user does not allow it. */
@@ -95,7 +97,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const engine: ChatEngine = createChatEngine({
     transport: {
       ...options.transport,
-      start: startThinking(options.transport.start, (model, level) => thinking.canHave(model, level), () => notify(t("thinking.unset"), "neutral")),
+      start: startThinking(options.transport.start, (model, level) => thinking.canHave(model, level), () => notify(t("thinking.unset"), "passing")),
     },
     storage: options.storage,
     account: options.account,
@@ -257,7 +259,7 @@ export function createChatStore(options: ChatStoreOptions) {
     check: options.transport.check,
   });
 
-  const aloud = createReadAloud(options.host?.voices, () => notify(t("aloud.failed"), "neutral"));
+  const aloud = createReadAloud(options.host?.voices, () => notify(t("aloud.failed"), "passing"));
 
   // What was written for a temporary chat goes with it.
   let temporary: string | undefined;
@@ -349,6 +351,7 @@ export function createChatStore(options: ChatStoreOptions) {
       thinking.note(model(), level);
     },
     copySecret: options.host?.copySecret,
+    shareLink: options.host?.shareLink,
     readPdf: options.host?.readPdf,
     shrinkPicture: options.host?.shrinkPicture,
     takePhoto: options.host?.takePhoto,

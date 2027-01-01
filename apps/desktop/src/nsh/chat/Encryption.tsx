@@ -23,7 +23,7 @@ function Lock(props: { verification: Verification; word: string; label: string; 
     <PressTarget accessibilityLabel={props.label} onPress={props.onPress}
       class={`min-h-8 pointer-coarse:min-h-(--touch) pointer-coarse:min-w-(--touch) shrink-0 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
       <Icon source={state().icon} size={14} color={toneColor(state().tone)} />
-      <If when={!props.compact || props.verification.state !== "verified"}>
+      <If when={!props.compact || !["verifying", "verified"].includes(props.verification.state)}>
         <Text class={`text-xs font-medium ${TONE_TEXT[state().tone]}`}>{props.word}</Text>
       </If>
     </PressTarget>
@@ -31,7 +31,7 @@ function Lock(props: { verification: Verification; word: string; label: string; 
 }
 
 /** The state of the channel every message goes through. */
-export function ChannelLock(props: { store: ChatStore; sample?: string; /** Only the icon, where room is short. */ compact?: boolean }) {
+export function ChannelLock(props: { store: ChatStore; sample?: string; /** Only the icon while all is well, where room is short. */ compact?: boolean }) {
   const open = signal(false);
   const channel = () => props.store.channel();
   const word = () => t(`lock.${channel().state}`);

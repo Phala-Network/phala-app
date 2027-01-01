@@ -679,7 +679,8 @@ export function createChatEngine(options: EngineOptions) {
      */
     async asked(which: "all" | "bin" | readonly string[]): Promise<Asked> {
       const ids = typeof which !== "string" ? which : kept(state().conversations.filter(({ binnedUntil }) => which === "all" || binnedUntil));
-      const chats = ids.map((chat) => ({ chat, state: find(chat)?.state }));
+      // A project is no chat, and shows as it was told of last.
+      const chats = ids.map((chat) => ({ chat, state: state().projects.some(({ id }) => id === chat) ? records.stateOf(chat) : find(chat)?.state }));
       return { chats, unknown: typeof which === "string" && await records.hasUnknown(which === "bin") };
     },
 

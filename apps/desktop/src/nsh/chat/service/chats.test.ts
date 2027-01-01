@@ -7,7 +7,9 @@ import { deleteDate } from "../engine/auto-delete";
 import { decode, encode, recordsOf } from "../engine/stored";
 import { textOf } from "../engine/tree";
 import { ChatError, type ChatSettings, type Conversation, type Memory } from "../engine/types";
+import en from "../locales/en.json" with { type: "json" };
 import { createChatStore } from "../store";
+import { SAYS } from "../way-back";
 import { type Bytes, fromBase64, fromUtf8, randomBytes, toBase64, utf8 } from "./bytes";
 import { carryNote, deletionsWaiting, vaultChats } from "./chats";
 import { type AccountKey, holdKey, newAccountKey, wrapChatKey } from "./keys";
@@ -1523,6 +1525,65 @@ test("after a restore of the database an open window shows what there is now, wi
   await engine.readAll();
   expect([chat(10)!.title, chat(10)!.state, textsOf(chat(10))]).toEqual(["About 10", rows.get(id(10))!.seq, ["One"]]);
   engine.dispose();
+});
+
+test("whatever a question says can be brought back is listed under what it is, and comes back as it was", async () => {
+  const { open, elsewhere, records, rows, blobs } = await withEngine([saying(10, "One", "Two"), saying(20, "Other")]);
+  const computer = (size: number) => encode({ kind: "computer", files: { size, savedAt: 9 } });
+  await elsewhere.write({ chat: id(40), id: id(40), revision: 1, data: encode({ kind: "project", name: "Garden", instructions: "Metric.", files: [], createdAt: 1 }) });
+  await elsewhere.write({ chat: id(50), id: id(50), revision: 1, data: computer(7) });
+  await elsewhere.writeBlob(id(50), id(51), "a file");
+  const { engine, chat } = await open();
+  engine.select(id(10));
+  for (let tries = 0; tries < 100 && !(engine.state().computer && engine.state().projects.length && !chat(10)?.body); tries++) await pause();
+  const removals: Record<Exclude<keyof typeof SAYS, "vault" | "chats">, [gone: () => unknown, chat: number, listed: unknown[]]> = {
+    message: [async () => engine.erase(engine.askedMessage(id(12)), false), 10, [undefined, "One", "Two"]],
+    chat: [async () => engine.remove(id(20), await engine.asked([id(20)])), 20, ["chat", "About 20", undefined]],
+    project: [async () => engine.removeProject(id(40), await engine.asked([id(40)])), 40, ["project", "Garden", undefined]],
+    computer: [() => engine.removeComputer(), 50, ["computer", undefined, undefined]],
+  };
+  // What describes a chat is written anew with each of its messages.
+  const contentOf = (n: number) => [...records.values()].filter((record) => record.chat_id === id(n) && (record.id !== id(n) || n !== 10)).map(({ id, ciphertext }) => `${id} ${ciphertext}`).sort();
+  for (const [what, [remove, n, listed]] of Object.entries(removals) as [keyof typeof removals, typeof removals["chat"]][]) {
+    expect([what, SAYS[what][0]]).toEqual([what, "delete.how"]);
+    const before = contentOf(n);
+    await remove();
+    await pause();
+    expect(contentOf(n)).not.toEqual(before);
+    const { entries } = await engine.removed();
+    expect(entries.map(({ kind, title, message }) => [kind, title, message?.text])).toEqual([listed]);
+    await engine.bringBack(entries[0]!);
+    expect([what, contentOf(n), (await engine.removed()).entries]).toEqual([what, before, []]);
+  }
+  expect([engine.state().computer?.files?.size, engine.state().projects.map(({ name }) => name), chat(20)?.title, blobs.size]).toEqual([7, ["Garden"], "About 20", 1]);
+
+  // There is one computer: the one that was there meanwhile goes where the other came from.
+  await engine.removeComputer();
+  await elsewhere.write({ chat: id(60), id: id(60), revision: 1, data: computer(8) });
+  for (let tries = 0; tries < 100 && !engine.state().computer; tries++) await pause();
+  const [old] = (await engine.removed()).entries;
+  await engine.bringBack(old!);
+  expect([engine.state().computer?.files?.size, rows.get(id(60))!.deleted, (await engine.removed()).entries.map(({ chat }) => chat)]).toEqual([7, true, [id(60)]]);
+  engine.dispose();
+});
+
+test("every text that says what is final, or can be brought back, is one of those that were held against what happens", () => {
+  const found = Object.entries(en).filter(([, text]) => /for good|bring|brought|undone|final\b|backups?\b|\b7 (more )?days|recently deleted|(come|comes|is) back\b/i.test(text)).map(([key]) => key);
+  const held = {
+    // The service keeps it for 7 days, or for a shorter time when the storage is full, and then it is in backups: the test before this one, and `removed.rs`.
+    kept: ["delete.how", "bin.about", "removed.title", "removed.short", "removed.about", "removed.none", "removed.evicted", "removed.back", "removed.backAlone", "removed.failed"],
+    // What changed since the question stays: "a deletion that waited takes nothing that was written since".
+    refused: ["delete.changed"],
+    // Nothing brings a link back: `what_was_deleted_erased_or_replaced_comes_back_for_seven_days`.
+    links: ["delete.links", "share.ends.one", "share.ends.other", "share.maybe"],
+    // `a_deleted_vault_is_final`.
+    vault: ["delete.final", "vault.deleteAbout", "vault.askAbout"],
+  };
+  // The others speak of something else. A new one belongs into one of these lists, once it is known to be true.
+  const others = ["signOut.deletions.one", "signOut.deletions.other", "archive.about", "drafts.againAbout", "share.days.7", "erase.temporary", "message.stopsLater"];
+  expect(found.filter((key) => ![...Object.values(held).flat(), ...others].includes(key))).toEqual([]);
+  expect(Object.values(held).flat().filter((key) => !(key in en))).toEqual([]);
+  expect(SAYS.vault.map((key) => en[key]).some((text) => /You can bring it back/.test(text))).toBe(false);
 });
 
 test("a question about a chat in which a newer app wrote is never about more than the chat tells", async () => {

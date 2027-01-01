@@ -63,7 +63,9 @@ export interface RemovedEntry {
   chat: string;
   /** When that was. */
   at: number;
-  /** Of the chat, if it can be read. */
+  /** What was deleted whole, if it can be read. */
+  kind?: "chat" | "project" | "computer";
+  /** Of the chat or project, if it can be read. */
   title?: string;
   /** Only this message of a chat that is there. */
   message?: { id: string; text: string; by: Message["role"]; data: string; images: readonly string[] };
@@ -110,6 +112,8 @@ function byChat(records: readonly ChatRecord[]) {
 const imagesOf = ({ parts }: Message) => parts.flatMap((part) => part.type === "image" ? part.id : part.type === "tool" ? part.output?.file?.blob ?? [] : []);
 /** What a deletion of a computer that waits is noted as. */
 const COMPUTER: StoredComputer["kind"] = "computer";
+/** Whether there is anything on it. A reply that never used it leaves an empty one. */
+const holds = ({ files, uploads, pending }: StoredComputer) => Boolean(files || uploads?.length || pending?.length);
 /** What the device needs so that an account's devices end up with one computer: the same choice, whatever the order. */
 const firstComputer = (computers: ReadonlyMap<string, StoredComputer>) =>
   [...computers].sort(([a, { files: first }], [b, { files: second }]) => Number(Boolean(second)) - Number(Boolean(first)) || (a < b ? -1 : 1)).at(0);
@@ -596,6 +600,15 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       update(chat, (current) => ({ ...(isNew ? adopt(current, mergeHead(base, stored, headOf(current))) : current), binnedUntil, deleteAt }));
     }
   };
+  const dropComputer = async (id: string) => {
+    // The question is whether the computer goes, whatever a reply puts on it meanwhile.
+    await storage.remove({ chat: id, any: true }, undefined, COMPUTER).catch(async (error) => {
+      // This page goes on trying.
+      if (!await storage.removing?.(COMPUTER)) throw error;
+    });
+    computers.delete(id);
+    uploaded.clear();
+  };
   /** Tries again with the head of a chat that could not be read before. */
   const retryHead = async (chat: string) => {
     if (!staleHeads.has(chat)) return;
@@ -667,14 +680,16 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
             continue;
           }
           const stored = decode<Head | StoredProject | StoredComputer>(head.data);
+          // What was deleted and is brought back has the revision it had.
+          const isBack = (head.state ?? 0) > (states.get(chat) ?? 0);
           states.set(chat, head.state);
           if (isComputer(stored)) {
-            if (isNew) computers.set(chat, stored);
+            if (isNew || (isBack && !computers.has(chat))) computers.set(chat, stored);
             known(head);
             continue;
           }
           if (isProject(stored)) {
-            if (isNew) projects.set(chat, stored);
+            if (isNew || (isBack && !projects.has(chat))) projects.set(chat, stored);
             known(head);
             news.projects.push(projectOf(chat, projects.get(chat)!));
             continue;
@@ -1003,6 +1018,9 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       return left.size ? left : undefined;
     },
 
+    /** The state that a project, or what else is no chat, was told of last. */
+    stateOf: (id: string) => states.get(id),
+
     /** Deletes a chat, or a project with its files, if it still is as it was shown: without that, as it was told of last. Resolves once it is done, or noted. */
     remove(id: string, as: Shown = { chat: id, state: states.get(id) }): Promise<void> {
       let first: Promise<void> | undefined = storage.remove(as, writes);
@@ -1022,7 +1040,8 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
         if (head === undefined) return [];
         try {
           const entry = decode<Head | StoredProject | StoredComputer>(head);
-          return isComputer(entry) ? [] : [{ chat, at, title: isProject(entry) ? entry.name : entry.title }];
+          if (isComputer(entry)) return holds(entry) ? [{ chat, at, kind: "computer" }] : [];
+          return [isProject(entry) ? { chat, at, kind: "project", title: entry.name } : { chat, at, kind: "chat", title: entry.title }];
         } catch {
           // It is there, whatever it is.
           return [{ chat, at, title: undefined }];
@@ -1049,9 +1068,13 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       return { entries: entries.sort((a, b) => b.at - a.at), evicted };
     },
 
-    /** Brings back one of these: a chat with all it held, or a message in its place. What took that place can be brought back then. */
-    bringBack: ({ chat, message }: RemovedEntry) => inTurn(async () => {
-      if (!message) return storage.bringBack!(chat);
+    /** Brings back one of these: a chat with all it held, or a message in its place. What took that place can be brought back then, and so can the computer that was there, as there is only one. */
+    bringBack: ({ chat, kind, message }: RemovedEntry) => inTurn(async () => {
+      if (!message) {
+        await storage.bringBack!(chat);
+        if (kind === "computer") for (const id of [...computers.keys()]) if (id !== chat) await dropComputer(id);
+        return;
+      }
       if (message.images.length) await storage.bringBack!(chat, message.images);
       await storage.sync?.(chat);
       const now = await storage.record(chat, message.id);
@@ -1088,7 +1111,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       const all = [...computers.values()];
       const files = firstComputer(computers)?.[1].files;
       const attached = all.some(({ uploads }) => uploads?.length);
-      if (!files && !attached && !all.some(({ pending }) => pending?.length)) return undefined;
+      if (!all.some(holds)) return undefined;
       return { files: files && { size: files.size, savedAt: files.savedAt }, attached };
     },
 
@@ -1126,15 +1149,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
     /** Deletes the computer with all its files. Tells how that waits, unless the service has done it. */
     async removeComputer(): Promise<RemovalWaits | undefined> {
       await inTurn(async () => {
-        for (const id of [...computers.keys()]) {
-          // The question is whether the computer goes, whatever a reply puts on it meanwhile.
-          await storage.remove({ chat: id, any: true }, undefined, COMPUTER).catch(async (error) => {
-            // This page goes on trying.
-            if (!await storage.removing?.(COMPUTER)) throw error;
-          });
-          computers.delete(id);
-          uploaded.clear();
-        }
+        for (const id of [...computers.keys()]) await dropComputer(id);
       });
       return storage.removing?.(COMPUTER, true);
     },

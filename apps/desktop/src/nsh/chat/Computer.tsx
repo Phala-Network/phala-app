@@ -11,6 +11,7 @@ import { sentences, t, type TextKey } from "./i18n";
 import { savedName } from "./save-file";
 import { SettingRow } from "./SettingRow";
 import type { ChatStore } from "./store";
+import { wayBack } from "./way-back";
 
 const TOLD = "chat.computerTold";
 const timeFormat = inLanguage((language) => new Intl.DateTimeFormat(language, { dateStyle: "long", timeStyle: "short" }));
@@ -154,7 +155,7 @@ export function ComputerSetting(props: { store: ChatStore }) {
     return files ? t("computer.saved", { size: formatBytes(files.size), time: timeFormat().format(files.savedAt) }) : t(attached ? "computer.attached" : "computer.part");
   };
   const remove = async () => {
-    if (!await confirmed({ title: t("computer.deleteTitle"), description: t("computer.deleteAbout"), note: t("delete.how"), confirm: t("common.delete"), cancel: t("common.cancel") })) return;
+    if (!await confirmed({ title: t("computer.deleteTitle"), description: t("computer.deleteAbout"), note: wayBack("computer"), confirm: t("common.delete"), cancel: t("common.cancel") })) return;
     deleting.set(true);
     // The service is asked, and may take a moment.
     notify(t("delete.deleting"), "neutral");

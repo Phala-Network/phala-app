@@ -14,7 +14,7 @@ const KEPT = 7 * DAY;
 const idOf = ({ chat, message, at }: RemovedEntry) => `${chat} ${message?.id ?? ""} ${at}`;
 const titleOf = ({ title }: RemovedEntry) => title || t("page.newChat");
 /** What it is, in one line. */
-const lineOf = (entry: RemovedEntry) => entry.message ? entry.message.text.replace(/\s+/g, " ").trim() || t("removed.picture") : titleOf(entry);
+const lineOf = (entry: RemovedEntry) => entry.kind === "computer" ? t("computer.files.title") : entry.message ? entry.message.text.replace(/\s+/g, " ").trim() || t("removed.picture") : titleOf(entry);
 
 export function RemovedSheet(props: { store: ChatStore; onClose: () => void }) {
   const { store } = props;
@@ -27,7 +27,7 @@ export function RemovedSheet(props: { store: ChatStore; onClose: () => void }) {
     busy.set(idOf(entry));
     try {
       await store.engine.bringBack(entry);
-      notify(t("removed.back", { title: titleOf(entry) }), "success");
+      notify(t(entry.kind === "project" || entry.kind === "computer" ? "removed.backAlone" : "removed.back", { title: entry.message ? titleOf(entry) : lineOf(entry) }), "success");
     } catch {
       notify(t("removed.failed"), "danger");
     }
@@ -46,7 +46,7 @@ export function RemovedSheet(props: { store: ChatStore; onClose: () => void }) {
                 <View class="min-h-(--height-row) flex-row items-center gap-3 border-b border-border py-1.5 last:border-b-0">
                   <View class="min-w-0 flex-1 gap-0.5">
                     <Text class="truncate text-sm text-foreground">{lineOf(entry())}</Text>
-                    <Muted text={t(entry().message ? "removed.message" : "removed.chat", { title: titleOf(entry()), date: dayOf(entry().at + KEPT) })} />
+                    <Muted text={t(entry().message ? "removed.message" : `removed.${entry().kind ?? "chat"}`, { title: titleOf(entry()), date: dayOf(entry().at + KEPT) })} />
                   </View>
                   <Button size="sm" label={t("bin.restore")} accessibilityLabel={t("bin.restoreChat", { title: lineOf(entry()) })} disabled={busy() !== undefined} onPress={() => void restore(entry())} />
                 </View>

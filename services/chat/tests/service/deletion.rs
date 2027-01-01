@@ -578,6 +578,10 @@ async fn what_was_deleted_erased_or_replaced_comes_back_for_seven_days(pool: PgP
         sum_of(news["records"].as_array().unwrap())
     );
     assert_eq!(removed().await["records"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        device.get(&image_path).await.bytes().await,
+        b"an image".to_vec()
+    );
 
     // And no longer.
     while device.delete_chat(chat.id).await.status != 204 {}
@@ -593,4 +597,28 @@ async fn what_was_deleted_erased_or_replaced_comes_back_for_seven_days(pool: PgP
     .await
     .unwrap();
     assert_eq!(left, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_deleted_vault_is_final(pool: PgPool) {
+    let (_, _home, device) = setup(&pool).await;
+    let chats = [ChatOnDevice::new(&device), ChatOnDevice::new(&device)];
+    for chat in &chats {
+        let (run, _, start) = chat.first_run("quick", "Hello");
+        device.run(run, &start).await;
+    }
+    while device.delete_chat(chats[0].id).await.status != 204 {}
+    assert_eq!(device.delete("/v1/vault").await.status, 204);
+    assert_eq!(device.get("/v1/removed").await.status, 410);
+    for chat in &chats {
+        let back = json!({ "chat": chat.id });
+        assert_eq!(device.post_json("/v1/removed", &back).await.status, 410);
+    }
+    let keys: i64 = sqlx::query_scalar(
+        "select (select count(*) from key_wraps) + (select count(*) from chats where wrapped_key is not null)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(keys, 0);
 }

@@ -10,6 +10,7 @@ import { type Conversation, MAX_INSTRUCTIONS, type Project } from "./engine/type
 import { t } from "./i18n";
 import type { ChatStore } from "./store";
 import type { Reading } from "./unsent";
+import { wayBack } from "./way-back";
 
 const MAX_NAME = 80;
 const MAX_FILES = 20;
@@ -30,7 +31,7 @@ export const projectActions = (store: ChatStore, project: Project, { onCreate, o
 
 async function removeProject(store: ChatStore, { id, name }: Project) {
   const asked = await store.engine.asked([id]);
-  if (await confirmed({ title: t("project.deleteTitle", { name }), description: t("project.deleteAbout"), note: t("delete.how"), confirm: t("project.delete"), cancel: t("common.cancel") })) store.engine.removeProject(id, asked);
+  if (await confirmed({ title: t("project.deleteTitle", { name }), description: t("project.deleteAbout"), note: wayBack("project"), confirm: t("project.delete"), cancel: t("common.cancel") })) store.engine.removeProject(id, asked);
 }
 
 /** Makes a project, or changes one. Nothing is stored before the user saves. */

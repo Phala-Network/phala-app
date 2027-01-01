@@ -15,6 +15,7 @@ import { countText, sentences, t } from "./i18n";
 import { modelName } from "./models";
 import { savedName } from "./save-file";
 import type { ChatStore } from "./store";
+import { wayBack } from "./way-back";
 
 const dayFormat = inLanguage((language) => new Intl.DateTimeFormat(language, { month: "long", day: "numeric" }));
 export const dayOf = (time: number) => dayFormat().format(time);
@@ -99,7 +100,7 @@ export const computerKeeps = (store: ChatStore, chats: readonly Conversation[], 
 export async function deleteForGood(store: ChatStore, chat: Conversation, onLeave: () => void) {
   const { id, title } = chat;
   const asked = await store.engine.asked([id]);
-  if (!await confirmed({ title: t("delete.oneTitle"), description: sentences(t("delete.one", { title }), computerKeeps(store, [chat])), note: t("delete.how"), confirm: t("bin.deleteNow"), cancel: t("common.cancel") })) return;
+  if (!await confirmed({ title: t("delete.oneTitle"), description: sentences(t("delete.one", { title }), computerKeeps(store, [chat])), note: wayBack("chat"), confirm: t("bin.deleteNow"), cancel: t("common.cancel") })) return;
   onLeave();
   store.engine.remove(id, asked);
 }
@@ -120,7 +121,7 @@ export async function deleteMessage(store: ChatStore, { id: messageId }: Message
   const only = messages.every(({ id, erased }) => erased || id === message.id);
   const about = temporary ? t("erase.temporary") : sentences(again && t("erase.changed"), t("erase.about"), store.links.warning([chat]), computerKeeps(store, [conversation], leaving));
   const answer = await choose({
-    title: t("erase.title"), description: sentences(about, only ? t("erase.chat") : count > 1 && t("erase.mention")), note: temporary ? undefined : t("delete.how"), cancel: t("common.cancel"),
+    title: t("erase.title"), description: sentences(about, only ? t("erase.chat") : count > 1 && t("erase.mention")), note: temporary ? undefined : wayBack("message"), cancel: t("common.cancel"),
     answers: [
       { id: "one", label: following ? t("erase.one") : t("common.delete"), destructive: true },
       ...following ? [{ id: "following" as const, label: t("erase.following", { count }), destructive: true }] : [],
@@ -173,7 +174,7 @@ async function askedOf(store: ChatStore, which: "all" | "bin", question: (store:
 export async function emptyBin(store: ChatStore) {
   const asked = await askedOf(store, "bin", emptyBin);
   if (!asked) return;
-  if (!await confirmed({ title: t("bin.emptyTitle"), description: sentences(t("bin.emptyAbout"), computerKeeps(store, store.bin())), note: t("delete.how"), confirm: t("bin.empty"), cancel: t("common.cancel") })) return;
+  if (!await confirmed({ title: t("bin.emptyTitle"), description: sentences(t("bin.emptyAbout"), computerKeeps(store, store.bin())), note: wayBack("chats"), confirm: t("bin.empty"), cancel: t("common.cancel") })) return;
   await toAll(store, "emptyBin", asked, emptyBin);
 }
 
@@ -183,7 +184,7 @@ export async function binAll(store: ChatStore) {
   if (!asked) return;
   const ends = await store.links.ending() ?? store.links.maybe();
   const answer = await choose({
-    title: t("delete.allTitle"), description: sentences(t("delete.all", { date: dayOf(Date.now() + BIN) }), ends, computerKeeps(store, [...store.conversations(), ...store.bin()])), note: t("delete.how"), cancel: t("common.cancel"),
+    title: t("delete.allTitle"), description: sentences(t("delete.all", { date: dayOf(Date.now() + BIN) }), ends, computerKeeps(store, [...store.conversations(), ...store.bin()])), note: wayBack("chats"), cancel: t("common.cancel"),
     answers: [
       ...offered.binAll ? [{ id: "bin" as const, label: t("bin.move") }] : [],
       ...offered.deleteAll ? [{ id: "now" as const, label: t("delete.allNow"), destructive: true }] : [],
@@ -198,7 +199,7 @@ export async function setAutoDelete(store: ChatStore, days: number | undefined) 
   if (days) await store.links.fresh();
   const soon = days ? store.conversations().filter((chat) => overdue(chat, days, now)) : [];
   if (soon.length && !await confirmed({
-    title: countText("auto.confirmTitle", soon.length), description: sentences(t("auto.confirmAbout", { days: days!, date: dayOf(deleteDate(soon[0]!, days, now)!) }), store.links.warning(soon.map(({ id }) => id)), computerKeeps(store, soon)), note: t("delete.how"),
+    title: countText("auto.confirmTitle", soon.length), description: sentences(t("auto.confirmAbout", { days: days!, date: dayOf(deleteDate(soon[0]!, days, now)!) }), store.links.warning(soon.map(({ id }) => id)), computerKeeps(store, soon)), note: wayBack("chats"),
     confirm: t("auto.confirm"), cancel: t("common.cancel"),
   })) return;
   try {

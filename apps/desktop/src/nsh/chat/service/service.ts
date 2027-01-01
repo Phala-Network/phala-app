@@ -1,5 +1,6 @@
 // Requests to the chat service: which instance gets them, and what its answers
 // and refusals mean. services/chat/openapi.yaml has the API.
+import { lifecycle, untracked } from "nsh";
 import { ChatError, type ChatErrorKind, type ChannelProof } from "../engine/types";
 import { fromUtf8, readAll, utf8 } from "./bytes";
 import { answerTime, type SealedChannel, type SealedReply, type SealedRequest, type ServicePlatform, Unanswered } from "./channel";
@@ -13,7 +14,7 @@ const PASSED_OVER = 60_000;
 const TIME_LIMIT = 60_000;
 
 const KINDS: ReadonlySet<string> = new Set<ChatErrorKind>([
-  "quota", "rateLimit", "unauthorized", "forbidden", "accountUnsupported", "invalidRequest", "busy", "conflict", "binned", "tooLarge", "storageFull", "timeout",
+  "quota", "rateLimit", "unauthorized", "forbidden", "accountUnsupported", "notInvited", "invalidRequest", "busy", "conflict", "binned", "tooLarge", "storageFull", "timeout",
   "modelUnavailable", "reasoningUnsupported", "contextTooLong", "verification", "notFound", "service",
 ]);
 
@@ -124,7 +125,7 @@ export function createService(platform: ServicePlatform, addresses: readonly str
     try {
       reply = await channelTo(origin).send({
         method, path,
-        headers: { ...(body && { "content-type": bytes ? type ?? "application/octet-stream" : "application/json" }), ...(secret && { "x-access-secret": secret }), ...(binary && { "accept-padding": "?1" }) },
+        headers: { ...(body && { "content-type": bytes ? type ?? "application/octet-stream" : "application/json" }), ...(secret && { "x-access-secret": secret }), ...(binary && { "accept-padding": "?1" }), ...(secret && untracked(lifecycle) === "active" && { "in-front": "?1" }) },
         body: content,
       }, signal ?? AbortSignal.timeout(TIME_LIMIT + answerTime(content?.length)));
     } catch (error) {
@@ -189,10 +190,13 @@ const unasked = () => Promise.reject(new Unanswered());
 /** For chats that are read from the device's copy alone: nothing is asked. */
 export const copyOnly: Service = { open: unasked, send: unasked, ask: unasked, leaveDraining: unasked, verify: unasked };
 
-/** Calls `onShutOut` when the service does not take the secret any more. */
+/** Not on the guest list: never, or no longer, as after the service went back to an older state. */
+export const notInvited = (error: unknown) => error instanceof ChatError && error.kind === "notInvited";
+
+/** Calls `onShutOut` when the service does not take the secret any more, or the account. */
 export function inVault(service: Service, secret: Promise<string>, onShutOut: () => void): VaultService {
   const noticed = (error: unknown): never => {
-    if (shutOut(error)) onShutOut();
+    if (shutOut(error) || notInvited(error)) onShutOut();
     throw error;
   };
   return {

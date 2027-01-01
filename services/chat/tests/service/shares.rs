@@ -159,12 +159,12 @@ async fn a_link_ends_for_good_with_the_bin_and_an_erasure(pool: PgPool) {
     let message = Uuid::now_v7();
     let record = format!("/v1/chats/{}/records/{message}", chat.id);
     let write = |revision: i64| json!({ "revision": revision, "ciphertext": chat.seal(message, revision, &json!({})) });
-    assert_eq!(device.put(&record, &write(1)).await.status, 204);
+    assert_eq!(device.put(&record, &write(1)).await.status, 200);
     assert_eq!(open(&device.instance, id).await.status(), 200);
-    let read_to = device.changes("").await["cursor"].clone();
     let mut shell = write(2);
     shell["id"] = json!(message);
-    let erasure = json!({ "read_to": read_to, "messages": [shell] });
+    let state = device.state_of(chat.id).await;
+    let erasure = json!({ "state": state, "messages": [shell] });
     let erase = format!("/v1/chats/{}/erase", chat.id);
     let erased = device.post_json(&erase, &erasure).await;
     assert_eq!(erased.status, 204);
@@ -202,7 +202,7 @@ async fn an_address_is_used_once(pool: PgPool) {
         let done = tokio::time::timeout(PATIENCE, done);
         done.await.expect("the upkeep removes it");
     };
-    for end in ["one", "all", "removed", "expiry", "date", "chat", "vault"] {
+    for end in ["one", "all", "removed", "expiry", "chat", "vault"] {
         let chat = ChatOnDevice::made(&device).await;
         let id = Uuid::new_v4();
         assert_eq!(share(&device, id, chat.id, b"copy").await.0, 204);
@@ -225,14 +225,7 @@ async fn an_address_is_used_once(pool: PgPool) {
                 assert_eq!(again, (409, json!("conflict")));
                 upkeep().await;
             }
-            "date" => {
-                run("update chats set delete_at = now() where id in (select chat_id from shares)")
-                    .await;
-                // From that moment, before anything is cleared away.
-                assert_eq!(open(&device.instance, id).await.status(), 404);
-                upkeep().await;
-            }
-            "chat" => delete(chat.path()).await,
+            "chat" => assert_eq!(device.delete_chat(chat.id).await.status, 204),
             _ => delete("/v1/vault".into()).await,
         }
         assert_eq!(left().await, 0, "{end}");

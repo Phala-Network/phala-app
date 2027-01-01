@@ -164,4 +164,29 @@ mod tests {
             );
         }
     }
+
+    /// What version 1 left in people's vaults. The file never changes.
+    #[test]
+    fn what_version_1_sealed_opens_for_good() {
+        let frozen = include_str!("../../../../services/chat/fixtures/frozen/v1.json");
+        let frozen: serde_json::Value = serde_json::from_str(frozen).unwrap();
+        let bytes = |value: &serde_json::Value| STANDARD.decode(value.as_str().unwrap()).unwrap();
+        let id = |value: &serde_json::Value| value.as_str().unwrap().parse::<Uuid>().unwrap();
+        let vault = id(&frozen["vault"]);
+        for chat in frozen["chats"].as_array().unwrap() {
+            let key = bytes(&chat["chat_key"]);
+            for record in chat["records"].as_array().unwrap() {
+                let revision = record["revision"].as_u64().unwrap() as u32;
+                let place = Place::record(vault, id(&chat["id"]), id(&record["id"]), revision);
+                let content = open(&key, place, &bytes(&record["ciphertext"])).unwrap();
+                let content: serde_json::Value = serde_json::from_slice(&content).unwrap();
+                assert_eq!(content, record["content"]);
+            }
+            for blob in chat["blobs"].as_array().unwrap() {
+                let place = Place::blob(vault, id(&chat["id"]), id(&blob["id"]));
+                let content = open(&key, place, &bytes(&blob["ciphertext"])).unwrap();
+                assert_eq!(content[..], *blob["content"].as_str().unwrap().as_bytes());
+            }
+        }
+    }
 }

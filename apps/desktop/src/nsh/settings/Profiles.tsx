@@ -12,7 +12,7 @@ import { AuthoredError } from "../../shared/lib/error-message";
 import { serviceHost } from "../../shared/lib/format";
 import { formatMoney } from "../../shared/lib/intl";
 import { activeProfile, profileIsAvailable } from "../../shared/lib/protection";
-import { confirmedBilling, followBalance, weeklyUsage, whatIsLeft } from "../pages/account-balance";
+import { confirmedBilling, followBalance, moneyLeft, weeklyUsage, whatIsLeft } from "../pages/account-balance";
 import { openAllowed } from "../web-links";
 import { confirm, failure, List, Notice, operation, Row, Toggle } from "./controls";
 import { countText, t } from "../i18n";
@@ -543,6 +543,11 @@ function ProfileEditor(props: { profile: ConfidentialProfile | undefined; isNew:
       const current = balance();
       return current ? weeklyUsage(current, draft().provider) : undefined;
     };
+    const left = () => {
+      const current = balance();
+      const amount = current && moneyLeft(draft(), current);
+      return amount === undefined || amount === null ? undefined : formatMoney(amount);
+    };
     // Phala Cloud's approval page chose the key's billing; it cannot change here.
     const phalaFunding = () => draft().provider === "phala" ? chosenFunding() : undefined;
     const fixedBilling = () => {
@@ -607,9 +612,9 @@ function ProfileEditor(props: { profile: ConfidentialProfile | undefined; isNew:
             <If when={eligible() && chosenFunding() === "subscription"}>
               <Toggle title={t("profile.overflow")} description={t("profile.overflowAbout")} checked={useOverflow()} disabled={working() || frozen()} onToggle={() => overflow.set(!useOverflow())} />
             </If>
-            <If when={chosenFunding() !== "subscription" && balance()?.balanceUsd != null}>
+            <If when={chosenFunding() !== "subscription" && balance()?.balanceUsd != null && (left() || billing())}>
               <Row title={t("profile.balance")} description={eligible() ? undefined : usage()}>
-                <Text class="text-sm tabular-nums text-card-foreground">{formatMoney(Number(balance()?.balanceUsd))}</Text>
+                <If when={left()}>{(amount) => <Text class="text-sm tabular-nums text-card-foreground">{amount()}</Text>}</If>
                 <If when={billing()}>
                   {(slug) => <Button label={t("profile.billing")} disabled={working() || frozen()} onPress={() => void ops.run(() => api.openTopUp(draft().provider, slug()))} />}
                 </If>

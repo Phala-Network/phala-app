@@ -16,16 +16,22 @@ export function Picture(props: { source: string; name: string; small?: boolean; 
   );
 }
 
-/** The whole picture. */
-export function PictureSheet(props: { source: string; name: string; onClose: () => void }) {
+/** The whole picture, as large as there is room. Two fingers make it larger. */
+export function WholePicture(props: { source: string; name: string; height?: number; onError?: () => void }) {
   const room = signal({ width: 0, height: 0 });
   return (
+    <View class="min-h-0 shrink grow" style={{ height: props.height }} onLayout={({ bounds }) => room.set({ width: bounds.size.width, height: bounds.size.height })}>
+      <Scroll maximumZoomScale={4} class="size-full">
+        <Image src={props.source} role="image" accessibilityLabel={props.name} style={{ ...room(), objectFit: "contain" }} onError={props.onError} />
+      </Scroll>
+    </View>
+  );
+}
+
+export function PictureSheet(props: { source: string; name: string; onClose: () => void }) {
+  return (
     <SheetFrame open wide title={props.name} onClose={props.onClose}>
-      <View class="min-h-0 shrink grow" style={{ height: Math.round(windowSize().height * 0.75) }} onLayout={({ bounds }) => room.set({ width: bounds.size.width, height: bounds.size.height })}>
-        <Scroll maximumZoomScale={4} class="size-full">
-          <Image src={props.source} role="image" accessibilityLabel={props.name} style={{ ...room(), objectFit: "contain" }} />
-        </Scroll>
-      </View>
+      <WholePicture source={props.source} name={props.name} height={Math.round(windowSize().height * 0.75)} />
     </SheetFrame>
   );
 }

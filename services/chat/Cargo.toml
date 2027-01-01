@@ -40,6 +40,8 @@ httpdate = "1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["server", "service", "tokio"] }
 moka = { version = "0.12", features = ["future"] }
+# Signs what says to a push service who sends.
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 regex-lite = "0.1"
 reqwest = { version = "0.13", default-features = false, features = ["http2", "json", "query", "rustls", "stream"] }
 rmp-serde = "1"
@@ -55,7 +57,8 @@ thiserror = "2"
 time = { version = "0.3", features = ["formatting", "serde"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-io-timeout = "1.2"
-tokio-util = "0.7"
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+tokio-util = { version = "0.7", features = ["rt"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["cors"] }
 tracing = "0.1"
@@ -72,7 +75,6 @@ jiff = { version = "1", default-features = false, features = ["std"] }
 sigstore-tuf = { version = "0.18", default-features = false, features = ["aws-lc-rs"] }
 test-hardware = { path = "../../apps/desktop/test-hardware" }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 bhttp = "0.8"
 # The client half of the same OHTTP library, at the revision aci-ohttp pins.
 ohttp = { git = "https://github.com/martinthomson/ohttp", rev = "a5c6e6248339be8513479dc81b36d609d65fcc94", default-features = false, features = ["client", "rust-hpke", "stream"] }

@@ -117,6 +117,8 @@ export function ModelList(props: {
   current?: string;
   /** Leaves out those that read no images. */
   images?: boolean;
+  /** Leaves out all others. */
+  only?: (id: string) => boolean;
   /** Has room for the details in a card beside the row that a pointer or the keys rest on. Without it, and for a finger, they open in the row, by a button there, or by one at the search for the keyboard. */
   beside?: boolean;
   /** The height it has, if not that of a sheet. */
@@ -133,7 +135,7 @@ export function ModelList(props: {
   const { store } = props;
   const query = signal("");
   const uncensored = signal(false);
-  const offered = computed(() => listModels(store.models().filter(({ acceptsImages }) => acceptsImages || !props.images)));
+  const offered = computed(() => listModels(store.models().filter(({ id, acceptsImages }) => (acceptsImages || !props.images) && (props.only?.(id) ?? true))));
   const listed = computed(() => uncensored() ? offered().filter((row) => row.uncensored || row.model.uncensored) : offered());
   const byId = (id?: string) => listed().find(({ model }) => model.id === id);
   /** The row with the card, and the one that is opened. */

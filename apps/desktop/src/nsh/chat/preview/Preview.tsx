@@ -1,31 +1,40 @@
 // What a reply made, beside the chat or in a sheet over it: a page, a drawing, a
 // diagram or a document, its source, and its earlier versions in the same chat.
 import { colorScheme, Scroll, signal, Text, View, windowSize, type JSX, type ViewRef } from "nsh";
-import { TextView } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import { Button, Icon, IconButton, icons, isLow, LIT, PressTarget, Segmented, SheetFrame, type IconSource } from "../../ui";
 import { notify } from "../../ui/Notifications";
+import { formatBytes } from "../attachments";
 import { copyItem } from "../clipboard";
-import { colorCode } from "../code-colors";
 import type { Message } from "../engine/types";
 import { t } from "../i18n";
 import { Markdown } from "../Markdown";
 import { type SaveFile, savedName } from "../save-file";
 import { fileName, hasScripts, itemsOf, needsOthers, type PreviewItem, type PreviewKind, replacesCode, sameItem, tooLarge, versionsOfItem } from "./find";
+import type { FileItem } from "./file";
+import { FileActions, FileBody, type FileReaders } from "./FileView";
 import { canRun, Frame } from "./Frame";
+import { Reading } from "./Reading";
+import { shortName } from "./name";
+import { Notice, Source } from "./parts";
 
 /** From this width there is room for the chats, the chat and a preview. */
 const BESIDE = 1080;
-/** Coloring takes long for more. */
-const COLORED = 30_000;
 /** Up to this width it takes the whole screen. */
 const NARROW = 768;
-const LANGUAGE: Record<PreviewKind, string> = { page: "html", drawing: "xml", diagram: "", document: "markdown" };
-const ICON: Record<PreviewKind, IconSource> = { page: icons.globe, drawing: icons.image, diagram: icons.network, document: icons.fileText };
+const LANGUAGE: Record<PreviewKind, string> = { page: "html", drawing: "xml", diagram: "", document: "markdown", reading: "" };
+const ICON: Record<PreviewKind, IconSource> = { page: icons.globe, drawing: icons.image, diagram: icons.network, document: icons.fileText, reading: icons.link };
 
 const nameOf = (item: PreviewItem) => item.title ?? t(`preview.${item.kind}`);
 /** For a screen reader: the content chooses its title, so what the app calls it comes first. */
 const headingOf = (item: PreviewItem) => t("preview.region", { title: nameOf(item) });
+
+type Opened = PreviewItem | FileItem;
+const iconOf = (item: Opened) => item.kind === "file" ? icons.fileText : ICON[item.kind];
+const titleOf = (item: Opened) => item.kind === "file" ? shortName(item.name, windowSize().width < NARROW ? 26 : 48) : nameOf(item);
+/** In full, whatever there is room for. */
+const regionOf = (item: Opened) => item.kind === "file" ? t("preview.region", { title: item.name }) : headingOf(item);
+const aboutOf = (item: Opened) => item.kind === "file" ? formatBytes(item.size) : undefined;
 
 /** Opens what a reply made. */
 export function PreviewCard(props: { item: PreviewItem; onOpen: (item: PreviewItem) => void }) {
@@ -60,29 +69,51 @@ interface PreviewProps {
   messages: readonly Message[];
   saveFile?: SaveFile;
   onItem: (item: PreviewItem) => void;
+}
+
+interface WithPreviewProps extends Omit<PreviewProps, "item"> {
+  item?: Opened;
+  readers: FileReaders;
   onClose: () => void;
+  children: JSX.Element;
 }
 
 /** The chat, with the preview beside it where there is room and in a sheet elsewhere. */
-export function WithPreview(props: Omit<PreviewProps, "item"> & { item?: PreviewItem; children: JSX.Element }) {
+export function WithPreview(props: WithPreviewProps) {
   const beside = () => windowSize().width >= BESIDE;
   const narrow = () => windowSize().width < NARROW;
   const fills = () => narrow() || isLow();
+  const made = () => props.item?.kind === "file" ? undefined : props.item;
+  const file = () => props.item?.kind === "file" ? props.item : undefined;
+  const actions = () => <>
+    <If when={made()}>{(item) => <Actions item={item()} saveFile={props.saveFile} />}</If>
+    <If when={file()}>{(item) => <FileActions item={item()} saveFile={props.saveFile} />}</If>
+  </>;
+  const body = () => <>
+    <If when={made()}>{(item) => <If when={item().kind === "reading"} else={<Body messages={props.messages} saveFile={props.saveFile} onItem={props.onItem} item={item()} />}><Reading item={item()} /></If>}</If>
+    <Each of={file() ? [file()!] : []} key={({ messageId, id }) => `${messageId} ${id}`}>
+      {(item) => (
+        <FileBody item={item()} readers={props.readers} saveFile={props.saveFile}
+          // It has no other versions in the chat.
+          made={(part) => <Body messages={[]} saveFile={props.saveFile} onItem={() => {}} item={part} />} />
+      )}
+    </Each>
+  </>;
   return (
     <View class="min-h-0 flex-1 flex-row">
       <View class="min-w-0 flex-1">{props.children}</View>
       <If when={props.item}>
         {(item) => (
           <If when={beside()} else={
-            <SheetFrame open full={narrow()} title={headingOf(item())} heading={nameOf(item())} mark={<Icon source={ICON[item().kind]} muted />} actions={<Actions item={item()} saveFile={props.saveFile} />} onClose={props.onClose}>
+            <SheetFrame open full={narrow()} title={regionOf(item())} heading={titleOf(item())} description={aboutOf(item())} mark={<Icon source={iconOf(item())} muted />} actions={actions()} onClose={props.onClose}>
               <View class="min-h-0" classList={{ "flex-1": fills(), shrink: !fills() }} style={{ height: fills() ? undefined : Math.round(windowSize().height * 0.75) }}>
-                <Body {...props} item={item()} />
+                {body()}
               </View>
             </SheetFrame>
           }>
-            <View role="region" accessibilityLabel={headingOf(item())} class="w-[42%] border-l border-border bg-background">
-              <Heading item={item()} saveFile={props.saveFile} onClose={props.onClose} />
-              <Body {...props} item={item()} />
+            <View role="region" accessibilityLabel={regionOf(item())} class="w-[42%] border-l border-border bg-background">
+              <Heading item={item()} actions={actions()} onClose={props.onClose} />
+              {body()}
             </View>
           </If>
         )}
@@ -91,15 +122,18 @@ export function WithPreview(props: Omit<PreviewProps, "item"> & { item?: Preview
   );
 }
 
-function Heading(props: { item: PreviewItem; saveFile?: SaveFile; onClose: () => void }) {
+function Heading(props: { item: Opened; actions: JSX.Element; onClose: () => void }) {
   let close: ViewRef | undefined;
   // For a keyboard and a screen reader the preview begins here.
   requestAnimationFrame(() => close?.focus());
   return (
     <View desktop={{ windowDrag: true }} class="h-12 flex-row items-center gap-1 border-b border-border pl-4" style={{ paddingRight: titleBar().right + 8 }}>
-      <Icon source={ICON[props.item.kind]} muted />
-      <Text role="header" accessibilityLevel={2} accessibilityLabel={headingOf(props.item)} class="ml-1 min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{nameOf(props.item)}</Text>
-      <Actions item={props.item} saveFile={props.saveFile} />
+      <Icon source={iconOf(props.item)} muted />
+      <View class="ml-1 min-w-0 flex-1 flex-row items-baseline gap-2">
+        <Text role="header" accessibilityLevel={2} accessibilityLabel={regionOf(props.item)} class="min-w-0 shrink truncate text-sm font-semibold text-foreground">{titleOf(props.item)}</Text>
+        <If when={aboutOf(props.item)}>{(about) => <Text class="text-xs text-muted-foreground">{about()}</Text>}</If>
+      </View>
+      {props.actions}
       <IconButton ref={(button) => { close = button; }} ghost label={t("preview.close")} icon={icons.x} onPress={props.onClose} />
     </View>
   );
@@ -111,7 +145,7 @@ function Actions(props: { item: PreviewItem; saveFile?: SaveFile }) {
     const { item } = props;
     try {
       await saveFile(savedName(fileName(item, t(`preview.${item.kind}`))), item.source);
-      if (item.kind !== "document" && hasScripts(item.source)) notify(t("preview.savedScripts"), "neutral");
+      if (item.kind !== "document" && item.kind !== "reading" && hasScripts(item.source)) notify(t("preview.savedScripts"), "neutral");
     } catch {
       notify(t("export.failed"), "danger");
     }
@@ -172,30 +206,10 @@ function Body(props: PreviewProps) {
       }>
         <Scroll focusable role="group" accessibilityLabel={nameOf(props.item)} class="min-h-0 flex-1" contentClass="px-4 py-4">
           <If when={source()} else={<Markdown text={props.item.source} streaming={false} saveFile={props.saveFile} />}>
-            <Source item={props.item} />
+            <Source text={props.item.source} language={LANGUAGE[props.item.kind]} />
           </If>
         </Scroll>
       </If>
-    </View>
-  );
-}
-
-function Source(props: { item: PreviewItem }) {
-  const block = colorCode(() => props.item.source, () => props.item.source.length > COLORED ? undefined : LANGUAGE[props.item.kind]);
-  return (
-    // As for the code of a reply: a change of a View tells NSH to draw.
-    <View testID={block.colored() ? "source-colored" : "source"}>
-      <TextView selectable document={block.document()} codeBlockActions={[]} />
-    </View>
-  );
-}
-
-function Notice(props: { text: string; children?: JSX.Element }) {
-  return (
-    <View class="flex-row items-center gap-2 border-b border-border bg-muted px-4 py-2">
-      <Icon source={icons.info} size={14} muted />
-      <Text role="status" class="min-w-0 flex-1 text-xs leading-4 text-foreground">{props.text}</Text>
-      {props.children}
     </View>
   );
 }

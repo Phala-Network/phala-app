@@ -105,16 +105,18 @@ function android(app) {
     /** The app's files that have this text. */
     readable: (text) => shell(`grep -rl '${text}' /data/data/${app} || true`).split("\n").filter(Boolean),
     nodes() {
-      const dump = () => shell("uiautomator dump /data/local/tmp/screen.xml > /dev/null && cat /data/local/tmp/screen.xml");
-      let tree;
-      try {
-        tree = dump();
-      } catch (error) {
-        // The emulator may end the tool itself, as seen when the app's first web view starts.
-        if (!/^Killed/m.test(error.message)) throw error;
-        console.log("  uiautomator was killed, and is asked once more");
-        tree = dump();
-      }
+      const dump = (tries = 15) => {
+        try {
+          return shell("uiautomator dump /data/local/tmp/screen.xml > /dev/null && cat /data/local/tmp/screen.xml");
+        } catch (error) {
+          // While the app starts, the emulator may end the tool itself, or there is no window yet.
+          if (!tries || !/^Killed|null root node/m.test(error.message)) throw error;
+          console.log("  uiautomator saw nothing, and is asked again");
+          shell("sleep 2");
+          return dump(tries - 1);
+        }
+      };
+      const tree = dump();
       const value = (node, name) => new RegExp(` ${name}="([^"]*)"`).exec(node)?.[1] ?? "";
       return [...tree.matchAll(/<node [^>]*>/g)].map(([node]) => {
         const [left, top, right, bottom] = value(node, "bounds").match(/-?\d+/g).map(Number);

@@ -41,6 +41,10 @@ export async function listVaults(service: Service): Promise<{ vaults: Vault[]; s
   }
 }
 
+/** For the trial: ties one of its places to this account. Refuses like everything else, with `notInvited`. */
+export const useInvitation = (service: Service, code: string): Promise<void> =>
+  service.send({ method: "PUT", path: "/v1/invitation", body: { code: code.trim() } });
+
 /** A key that this device made itself, never one that came from the service. */
 export async function makeVault(service: Service, id: string, raw: Bytes, wraps: readonly KeyWrap[], seen: readonly Vault[]): Promise<AccountKey> {
   const key = await holdKey(raw, { vault: id, version: 1 });

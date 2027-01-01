@@ -4,13 +4,14 @@ import { Button, icons, Muted, type Pane, PaneBack, Panes, panesFit, Section, Se
 import { type Account, type AccountStore, payerOf } from "./account-store";
 import { aboutPayer } from "./account-usage";
 import { AccountAvatar } from "./Account";
-import { ComputerSetting } from "./Computer";
+import { ComputerSetting, ComputerSwitch } from "./Computer";
 import { setLock } from "./AppLock";
 import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dialogs";
+import { offered } from "./engine/trial";
 import { aboutDictation } from "./DictationBar";
 import { language, languageOptions } from "../language";
 import { countText, sentences, t } from "./i18n";
-import { enterKey, lockAfter, readingSpeed, textSize } from "./preferences";
+import { enterKey, lockAfter, nextQuestions, nextQuestionsOn, readingSpeed, textSize } from "./preferences";
 import { noticePermission, noticesOn, setReplyNotices } from "./reply-notice";
 import { MAX_INSTRUCTIONS } from "./engine/types";
 import { CodeSettings } from "./RecoveryCode";
@@ -36,7 +37,7 @@ const ICONS = { general: icons.settings, account: icons.circleUser, chat: icons.
 export const CHAT_PANES: readonly Pane<ChatPane>[] = PARTS.map((name) => ({ name, title: () => t(`settings.${name}`), icon: ICONS[name] }));
 
 /** The lists that open from the settings. */
-type SettingsList = "memory" | "links" | "archive" | "bin";
+type SettingsList = "memory" | "links" | "archive" | "bin" | "removed";
 /** The open part of the settings, how far it is scrolled, and the list opened last. */
 export interface SettingsPlace { pane?: ChatPane; offset: number; list?: SettingsList }
 /** Everything that opens from the settings. */
@@ -47,6 +48,7 @@ const TEXT_SIZES = ["small", "default", "large", "larger"] as const;
 const SPEEDS = ["0.75", "1", "1.25", "1.5", "2"];
 const LOCK_AFTER = [1, 5, 15, 60];
 const AUTO_DELETE = [7, 30, 90, 365];
+const deletesAll = offered.binAll || offered.deleteAll;
 
 export interface ChatSettingsProps {
   store: ChatStore;
@@ -96,13 +98,14 @@ function Group(props: { title: string; bare?: boolean; children?: JSX.Element })
 /** Why the settings cannot be changed yet. */
 export function SettingsState(props: { store: ChatStore }) {
   const state = () => props.store.settingsState();
-  return (
+  return <>
+    <If when={props.store.history().notesAside}><View role="status"><Muted text={t("settings.notesAside")} /></View></If>
     <If when={state() !== "ready"}>
       <If when={state() === "failed"} else={<View role="status"><Muted text={t(state() === "loading" ? "settings.loading" : "settings.unreadable")} /></View>}>
         <Trouble text={t("settings.failed")} onAgain={() => void props.store.engine.load()} />
       </If>
     </If>
-  );
+  </>;
 }
 
 export function ChatSettings(props: ChatSettingsProps) {
@@ -212,6 +215,16 @@ export function ChatSettings(props: ChatSettingsProps) {
             </SettingRow>
           </If>
           {AskSetting && <AskSetting />}
+          <If when={store.features().search?.links}>
+            <SettingRow title={t("links.setting")} description={t("links.about", { provider: store.features().search!.provider })}>
+              <Switch label={t("links.setting")} checked={Boolean(store.settings().links)} disabled={unknown()} onToggle={store.engine.setLinks} />
+            </SettingRow>
+          </If>
+          <If when={store.features().limit}>
+            <SettingRow title={t("next.setting")} description={t("next.about")}>
+              <Switch label={t("next.setting")} checked={nextQuestionsOn()} onToggle={(on) => nextQuestions.set(on ? "on" : "off")} />
+            </SettingRow>
+          </If>
           <If when={store.aloud.offered()}>
             <SettingRow title={t("aloud.start")} description={t("aloud.about")}>
               <Select compact label={t("aloud.speed")} value={readingSpeed.value()} options={SPEEDS.map((value) => ({ value, label: `${value}×` }))} onChange={readingSpeed.set} />
@@ -219,8 +232,8 @@ export function ChatSettings(props: ChatSettingsProps) {
           </If>
           <If when={noticePermission()}>
             {(permission) => (
-              <SettingRow title={t("notice.setting")} description={t(permission() === "denied" ? isWeb ? "notice.deniedWeb" : "notice.denied" : isWeb ? "notice.aboutWeb" : "notice.about")}>
-                <Switch label={t("notice.setting")} checked={noticesOn()} disabled={permission() === "denied"} onToggle={(on) => void setReplyNotices(on).catch(() => {})} />
+              <SettingRow title={t("notice.setting")} description={t(permission() === "denied" ? isWeb ? "notice.deniedWeb" : "notice.denied" : !store.push.offered() ? isWeb ? "notice.aboutWeb" : "notice.about" : !noticesOn() || store.push.active() ? "notice.aboutPush" : "notice.aboutOpen")}>
+                <Switch label={t("notice.setting")} checked={noticesOn()} disabled={permission() === "denied"} onToggle={(on) => void setReplyNotices(on).then(() => { if (noticesOn()) void store.push.start(); }).catch(() => {})} />
               </SettingRow>
             )}
           </If>
@@ -254,10 +267,12 @@ export function ChatSettings(props: ChatSettingsProps) {
               <If when={store.unsent.startOver()}><Button label={t("drafts.again")} onPress={() => void keepDraftsAgain(store)} /></If>
             </SettingRow>
           </If>
-          <SettingRow title={t("auto.title")} description={sentences(Boolean(days()) && t("auto.about"), next() && countText("auto.next", next()!.count, { date: next()!.date }))}>
-            <Select compact disabled={unknown()} label={t("auto.title")} value={String(days() ?? "")} onChange={(value) => void setAutoDelete(store, Number(value) || undefined)}
-              options={[{ value: "", label: t("auto.never") }, ...choices().map((count) => ({ value: String(count), label: t("auto.days", { count }) }))]} />
-          </SettingRow>
+          <If when={offered.autoDelete}>
+            <SettingRow title={t("auto.title")} description={sentences(Boolean(days()) && t("auto.about"), next() && countText("auto.next", next()!.count, { date: next()!.date }))}>
+              <Select compact disabled={unknown()} label={t("auto.title")} value={String(days() ?? "")} onChange={(value) => void setAutoDelete(store, Number(value) || undefined)}
+                options={[{ value: "", label: t("auto.never") }, ...choices().map((count) => ({ value: String(count), label: t("auto.days", { count }) }))]} />
+            </SettingRow>
+          </If>
           <If when={store.links.offer()}>
             <SettingRow title={t("share.links")} description={store.links.active().length ? countText("share.count", store.links.active().length) : linksRead() ? t("share.none") : undefined}>
               <If when={!linksRead() || store.links.known()?.length}><Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("share.links") })} {...opens("links")} /></If>
@@ -269,10 +284,17 @@ export function ChatSettings(props: ChatSettingsProps) {
           <SettingRow title={t("bin.title")} description={store.bin().length ? countText("bin.count", store.bin().length) : none("bin.none")}>
             <If when={store.bin().length}><Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("bin.title") })} {...opens("bin")} /></If>
           </SettingRow>
-          <If when={store.features().computer}><ComputerSetting store={store} /></If>
-          <SettingRow title={t("settings.deleteAll")} description={t("settings.deleteAllAbout")} last>
-            <Button variant="danger" label={t("common.delete")} disabled={empty() && !store.history().unreadable} onPress={() => void binAll(store)} />
-          </SettingRow>
+          <If when={store.engine.keepsRemoved}>
+            <SettingRow title={t("removed.title")} description={t("removed.short")} last={!store.features().workspace && !deletesAll}>
+              <Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("removed.title") })} {...opens("removed")} />
+            </SettingRow>
+          </If>
+          <If when={store.features().workspace}><ComputerSwitch store={store} /><ComputerSetting store={store} /></If>
+          <If when={deletesAll}>
+            <SettingRow title={t("settings.deleteAll")} description={t("settings.deleteAllAbout")} last>
+              <Button variant="danger" label={t("common.delete")} disabled={empty() && !store.history().unreadable} onPress={() => void binAll(store)} />
+            </SettingRow>
+          </If>
         </Group>
         <If when={props.vault}>{(vault) => <VaultSettings vault={vault()} onDelete={() => store.unsent.clear()} />}</If>
       </If>

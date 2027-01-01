@@ -6,15 +6,15 @@ import { type ChatStorage, NotKept, type SharedValues } from "./engine/storage";
 import { type ChannelCheckId, ChatError, type ChatTransport } from "./engine/types";
 import type { Bytes } from "./service/bytes";
 import { NotVerified, type ServicePlatform } from "./service/channel";
-import { deletionsWaiting, hasList, type VaultChats, vaultChats } from "./service/chats";
+import { carryNote, deletionsWaiting, hasList, type VaultChats, vaultChats } from "./service/chats";
 import { type AccountKey, accessSecret, newAccountKey } from "./service/keys";
 import { PasskeyRefused, PasskeyUnfit } from "./service/passkey";
 import { hasCodeForm, newRecoveryCode, openWithCode, readRecoveryCode, wrapWithCode } from "./service/recovery";
-import { copyOnly, createService, inVault, shutOut } from "./service/service";
+import { copyOnly, createService, inVault, notInvited, shutOut } from "./service/service";
 import { type Shares, vaultShares } from "./service/shares";
 import { serviceTransport } from "./service/transport";
 import type { ErasedNews } from "./unsent";
-import { addWrap, askDeletion, deleteVault, listVaults, makeVault, replaceKey, standingOf, Tampered, unlock, type Vault } from "./service/vaults";
+import { addWrap, askDeletion, deleteVault, listVaults, makeVault, replaceKey, standingOf, Tampered, unlock, useInvitation, type Vault } from "./service/vaults";
 
 /** What this device keeps for the chats of each account. */
 export interface VaultDevice {
@@ -82,6 +82,8 @@ export type VaultState =
   | { state: "expired" }
   /** The service cannot have chats for this account, whatever the sign-in. */
   | { state: "unsupported" }
+  /** Only invited people may use the service for now. `refused`: the code they gave is none, or all its places are taken. */
+  | { state: "uninvited"; /** The device has a key and its copy, which can be read. */ hasCopy?: boolean; refused?: boolean }
   /** The service could not be verified. Nothing was sent. */
   | { state: "failed"; detail: string; /** The check that failed, if it was one of them, or what kept one from passing: the time of this device, or a part of the app that did not load. */ check?: ChannelCheckId | "clock" | "unloaded" }
   /** The service answered for another set of chats than the one unlocked. There is no way on. */
@@ -201,9 +203,19 @@ export function createVaultStore({ account, name, addresses, platform, device, p
     vaults: setsOf(vault), codeMissing: lacksCode(vault), deletionStopped: vaults.some(({ id, deletesOn }) => id === vault && deletesOn) || undefined,
   });
 
-  const open = (key: AccountKey, canAddPasskey = false) => {
+  /** Lets the next key open what waits on this device. What fails there keeps nobody out of the chats: it is kept, and the settings say so. */
+  const carry = async (from: AccountKey | undefined, to: AccountKey) => {
+    if (closed || from?.vault !== to.vault || from.version >= to.version) return;
+    await carryNote(device.openCopy(account, to.vault), from, to).catch(console.error);
+  };
+  /** The key of the chats that are open, or were last. */
+  let opened: AccountKey | undefined;
+  const open = async (key: AccountKey, canAddPasskey = false) => {
+    // Something may have been noted with the key before, until now.
+    await carry(opened, key);
     // Signed out meanwhile: opening the copy would make it anew.
     if (closed) return;
+    opened = key;
     checks++;
     const inside = inVault(service, accessSecret(key).then(({ secret }) => secret), () => {
       // Chats that are open no more may still wait for an answer.
@@ -254,10 +266,11 @@ export function createVaultStore({ account, name, addresses, platform, device, p
     // Another tab may write another key after the question: then it is asked again.
     do {
       if (!await mayKeep(key.vault)) return false;
+      await carry(await device.readKey(account), key);
     } while (!await device.writeKey(account, key, raw, givenUp));
     const canAddPasskey = !byPasskey && Boolean(await passkeys?.usable());
     atHand = canAddPasskey ? raw : undefined;
-    open(key, canAddPasskey);
+    await open(key, canAddPasskey);
     return true;
   };
   /** Changes what is told beside the open chats. */
@@ -276,15 +289,21 @@ export function createVaultStore({ account, name, addresses, platform, device, p
     for (const item of await copy.keys()) await copy.removeItem(item);
     if (closed) return;
     const drafts = await device.openDrafts(account, vault).catch(() => undefined);
-    for (const { chat } of await drafts?.heads() ?? []) await drafts!.remove(chat);
+    for (const { chat } of await drafts?.heads() ?? []) await drafts!.remove({ chat, any: true });
     if (closed || (await device.readKey(account))?.vault !== vault || closed) return;
     await device.removeKey(account);
+  };
+  /** The key and the copy stay, and the chats go from the page: with a code they come back. */
+  const showUninvited = (refused?: boolean) => {
+    chats = undefined;
+    show({ state: "uninvited", ...hasKey && { hasCopy: true }, ...refused && { refused } });
   };
   const explain = (failure: unknown) => {
     if (failure instanceof Tampered) show({ state: "tampered" });
     else if (failure instanceof NotVerified) show({ state: "failed", detail: failure.message, check: failure.check });
     else if (failure instanceof ChatError && (failure.kind === "clock" || failure.kind === "unloaded")) show({ state: "failed", detail: failure.message, check: failure.kind });
     else if (failure instanceof ChatError && failure.kind === "accountUnsupported") show({ state: "unsupported" });
+    else if (notInvited(failure)) showUninvited();
     else show({ state: failure instanceof ChatError && failure.kind === "unauthorized" ? "expired" : "unreachable" });
   };
 
@@ -330,7 +349,7 @@ export function createVaultStore({ account, name, addresses, platform, device, p
       shown = first && Boolean(key) && await hasList(device.openCopy(account, key!.vault)).catch(() => false);
       if (over()) return;
       if (shown) {
-        open(key!);
+        await open(key!);
         own = checks;
       }
       const listed = await listVaults(service);
@@ -340,7 +359,7 @@ export function createVaultStore({ account, name, addresses, platform, device, p
       replaced = newer && { at: codeMadeAt(newer) };
       const standing = key && await standingOf(service, key);
       if (over()) return;
-      if (standing === "open") return shown ? amend(about(key!.vault)) : open(key!);
+      if (standing === "open") return shown ? amend(about(key!.vault)) : await open(key!);
       // Else as when chats that are open are locked: they go from the page first.
       if (shown) return check();
       // Else the key and the copy stay: for when the chats are unlocked, or the service knows them again.
@@ -349,8 +368,8 @@ export function createVaultStore({ account, name, addresses, platform, device, p
       if (!over()) return check();
     } catch (failure) {
       if (over()) return;
-      // The copy can be read, and the chat itself says what is wrong with the service.
-      if (key && failure instanceof ChatError) return shown ? undefined : open(key);
+      // The copy can be read, and the chat itself says what is wrong with the service. It has no place for a code.
+      if (key && failure instanceof ChatError && !notInvited(failure)) return shown ? undefined : await open(key);
       explain(failure);
     }
   };
@@ -430,12 +449,23 @@ export function createVaultStore({ account, name, addresses, platform, device, p
     /** Whether one of the locked sets has a recovery code. */
     hasCode: () => state().state === "locked" && vaults.some(({ id }) => !lacksCode(id)),
     retry: () => void check(),
+    /** Somebody gave an invitation code. */
+    invite: (code: string) => act(async () => {
+      try {
+        await useInvitation(service, code);
+      } catch (failure) {
+        if (!notInvited(failure)) throw failure;
+        showUninvited(true);
+        return;
+      }
+      await check();
+    }),
     /** Opens the copy of the locked chats, to read. `retry` leaves it. */
     readCopy: () => act(readCopy),
     /** What only this device has of the chats is lost with its key. */
     onlyHere() {
       const current = state();
-      return current.state === "locked" ? current.hasCopy : isReading();
+      return current.state === "locked" || current.state === "uninvited" ? Boolean(current.hasCopy) : isReading();
     },
     /** How many chats were deleted here and are still at the service. */
     async deletionsWaiting() {
@@ -496,7 +526,11 @@ export function createVaultStore({ account, name, addresses, platform, device, p
       if (isNew) {
         renewing = true;
         try {
-          const next = await replaceKey(service, key, raw, [wrap], chats!.wrapFor);
+          const next = await replaceKey(service, key, raw, [wrap], async (next) => {
+            // Before the service knows it: after that only this key opens the chats.
+            await carry(key, next);
+            return chats!.wrapFor(next);
+          });
           // The code is the only way in now, whatever the last list said.
           vaults = vaults.map((vault) => vault.id === next.vault ? { ...vault, keyVersion: next.version, wraps: [wrap] } : vault);
           const opened = await unlocked(next, raw);

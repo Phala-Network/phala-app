@@ -1,0 +1,18 @@
+# The machine of the program that makes and removes the computers: README.md. DIGEST and the settings
+# are filled in here. Made with `--no-public-logs` and without SSH keys. It needs no open port.
+services:
+  pool:
+    image: ghcr.io/phala-network/phala-computer-pool@sha256:DIGEST
+    command: [/settings.json]
+    configs: [{source: settings, target: /settings.json}]
+    environment:
+      PHALA_CLOUD_API_KEY: ${PHALA_CLOUD_API_KEY}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ulimits: {core: 0}
+configs:
+  settings:
+    content: SETTINGS

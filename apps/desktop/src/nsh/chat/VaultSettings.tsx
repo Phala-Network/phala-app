@@ -7,6 +7,7 @@ import { t } from "./i18n";
 import { SettingRow } from "./SettingRow";
 import type { ChatSet, VaultStore } from "./vault-store";
 import { VaultError } from "./VaultError";
+import { wayBack } from "./way-back";
 
 /** The service counts days in UTC. */
 const dayOf = (day: string) => formatCalendarDate(Date.parse(day));
@@ -20,7 +21,7 @@ export function ChatSets(props: { vault: VaultStore; sets: readonly ChatSet[]; /
   const remove = async ({ id, current }: ChatSet) => {
     const cancel = t("common.cancel");
     if (current) {
-      if (await confirmed({ title: t("vault.deleteTitle"), description: t("vault.deleteAbout"), note: t("delete.how"), confirm: t("vault.deleteConfirm"), cancel })) void vault.deleteAll(async () => props.onDelete?.());
+      if (await confirmed({ title: t("vault.deleteTitle"), description: t("vault.deleteAbout"), note: wayBack("vault"), confirm: t("vault.deleteConfirm"), cancel })) void vault.deleteAll(async () => props.onDelete?.());
     } else if (await confirmed({ title: t("vault.askTitle"), description: t("vault.askAbout"), confirm: t("common.delete"), cancel })) void vault.askDeletion(id);
   };
   const removal = ({ current }: ChatSet) => t(current ? "vault.deleteConfirm" : "common.delete");

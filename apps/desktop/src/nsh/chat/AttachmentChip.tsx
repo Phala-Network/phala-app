@@ -61,7 +61,7 @@ export function AttachmentChip(props: { attachment: Attachment; onOpen?: () => v
           <Icon source={file() ? icons.fileText : icons.image} size={20} muted />
           <View class="min-w-0 shrink grow gap-0.5 py-1.5">
             <Text class="truncate text-sm font-medium text-foreground">{item().name}</Text>
-            <If when={file()} else={<Text class="text-xs text-muted-foreground">{t("attach.notShown")}</Text>}>
+            <If when={file()} else={<Text class="text-xs text-muted-foreground">{t(props.attachment.type === "image" && !props.attachment.dataUrl ? "attach.gone" : "attach.notShown")}</Text>}>
               {(file) => (
                 <If when={props.onInsert && file().mediaType === "text/plain" && !file().extent} else={
                   <Text class="text-xs" classList={{ "text-muted-foreground": !incomplete(file()), "text-warning": incomplete(file()) }}>{extentOf(file())}</Text>

@@ -18,7 +18,7 @@ use axum::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use futures_util::Stream;
-use serde::{Deserialize, Deserializer, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
@@ -35,15 +35,17 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::issuer::Issuer;
 use crate::job::end_event;
 use crate::link::ProvenReport;
+use crate::push;
 use crate::registry::{ActiveRun, Follower};
 use crate::reply::{EndState, RunEvent, Step};
-use crate::request::ChatKeyIn;
+use crate::request::{ChatKeyIn, LIMIT_BYTES, LIMIT_SECONDS};
+use crate::research::{self, Steer};
 use crate::runs::{self, Started};
 use crate::search::PROVIDER;
 use crate::shares::{self, SHARE_LIMIT};
 use crate::store::{
-    self, BLOB_LIMIT, Changes, ChangesFilter, Chat, DeleteDate, Erasure, KeyWrap, NewShare,
-    NewVault, RECORD_LIMIT, Run, Vault, Writer,
+    self, BLOB_LIMIT, Changes, ChangesFilter, Chat, Erasure, KeyWrap, NewDeleteDate, NewShare,
+    NewVault, PushAddress, RECORD_LIMIT, RUN_FILES, Removed, Run, Vault, Writer,
 };
 use crate::transcription::{self, Form, RECORDING_LIMIT, RECORDING_SECONDS, Transcript};
 use crate::workspace::FILE_LIMIT;
@@ -61,14 +63,19 @@ const PIECE: usize = 64 * 1024;
 /// A client that asks for it (`?1`) gets zeros after a blob, and the blob's size.
 const ACCEPT_PADDING: HeaderName = HeaderName::from_static("accept-padding");
 const CONTENT_SIZE: HeaderName = HeaderName::from_static("content-size");
+/// A client says so (`?1`) while it is in front of its user.
+const IN_FRONT: HeaderName = HeaderName::from_static("in-front");
 /// What one request may set or erase.
 const DELETE_DATES: usize = 1000;
 const ERASED_MESSAGES: usize = 1000;
 const ERASED_COMPACTIONS: usize = 1000;
+/// What a page of `/v1/removed` takes, in base64.
+const REMOVED_ROOM: usize = 8 * 1024 * 1024;
 const ERASED_BLOBS: usize = 10_000;
 
 pub fn router(app: App) -> Router {
     Router::new()
+        .route("/v1/invitation", put(invitation))
         .route("/v1/vaults", get(vaults))
         .route("/v1/vaults/{vault}", put(create_vault))
         .route("/v1/vaults/{vault}/deletion", post(ask_deletion))
@@ -85,6 +92,8 @@ pub fn router(app: App) -> Router {
             put(add_wrap).delete(remove_wrap),
         )
         .route("/v1/changes", get(changes))
+        .route("/v1/inventory", get(inventory))
+        .route("/v1/removed", get(removed).post(bring_back))
         .route("/v1/chats/{chat}", put(create_chat).delete(delete_chat))
         .route("/v1/chats/delete-at", post(set_delete_dates))
         .route("/v1/chats/{chat}/bin", put(bin_chat).delete(restore_chat))
@@ -104,6 +113,7 @@ pub fn router(app: App) -> Router {
                 .layer(DefaultBodyLimit::max(SHARE_LIMIT))
                 .delete(end_share),
         )
+        .route("/v1/push/{device}", put(keep_push).delete(forget_push))
         .route("/v1/runs", get(active_runs))
         .route(
             "/v1/runs/{run}",
@@ -111,8 +121,13 @@ pub fn router(app: App) -> Router {
                 .layer(DefaultBodyLimit::max(REQUEST_LIMIT))
                 .get(run),
         )
+        .route(
+            "/v1/runs/{run}/files/{file}",
+            put(write_run_file).layer(DefaultBodyLimit::max(BLOB_LIMIT + OVERHEAD)),
+        )
         .route("/v1/runs/{run}/events", get(follow_run))
         .route("/v1/runs/{run}/cancel", post(cancel_run))
+        .route("/v1/runs/{run}/steer", post(steer_run))
         .route("/v1/gateway-reports/{digest}", get(gateway_report))
         .fallback(async || Error::from(ErrorKind::NotFound))
         .layer(DefaultBodyLimit::max(SMALL_REQUEST_LIMIT))
@@ -161,7 +176,19 @@ struct SignIn {
 }
 
 impl SignIn {
+    /// Of somebody who may use the service.
     async fn of(parts: &Parts, app: &App) -> Result<Self> {
+        let sign_in = Self::of_anybody(parts, app).await?;
+        if let Some(guests) = &app.guests {
+            let requests = &app.database.requests;
+            guests
+                .check(requests, sign_in.issuer, &sign_in.subject)
+                .await?;
+        }
+        Ok(sign_in)
+    }
+
+    async fn of_anybody(parts: &Parts, app: &App) -> Result<Self> {
         let headers = &parts.headers;
         let (Some(issuer), Some(credential)) =
             (Self::issuer(app, headers), Self::credential(headers))
@@ -220,6 +247,21 @@ impl FromRequestParts<App> for Caller {
             _turn: sign_in.allowance(parts, app, None).turn().await?,
             sign_in,
         })
+    }
+}
+
+/// Somebody with a sign-in key who may not be let in yet.
+struct Newcomer(Caller);
+
+impl FromRequestParts<App> for Newcomer {
+    type Rejection = Error;
+
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
+        let sign_in = SignIn::of_anybody(parts, app).await?;
+        Ok(Self(Caller {
+            _turn: sign_in.allowance(parts, app, None).turn().await?,
+            sign_in,
+        }))
     }
 }
 
@@ -345,6 +387,26 @@ struct VaultsQuery {
     after: Option<Uuid>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Invitation {
+    code: String,
+}
+
+/// Where nobody needs an invitation, any code is good.
+async fn invitation(
+    State(app): State<App>,
+    Newcomer(caller): Newcomer,
+    Body(body): Body<Invitation>,
+) -> Result<StatusCode> {
+    if let Some(guests) = &app.guests {
+        let (issuer, subject) = caller.sign_in.user();
+        let requests = &app.database.requests;
+        guests.invite(requests, issuer, subject, &body.code).await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// To unlock one, so before there is an access secret.
 async fn vaults(
     State(app): State<App>,
@@ -429,11 +491,21 @@ async fn models(State(app): State<App>, caller: Caller) -> Result<Json<Value>> {
 
 async fn features(State(app): State<App>, _member: Member) -> Json<Value> {
     let mut features = json!({ "reasoning": {} });
+    if app.limited_runs {
+        features["limit"] = json!({ "maxSeconds": LIMIT_SECONDS, "maxBytes": LIMIT_BYTES });
+    }
     if let Some(search) = &app.search {
-        features["search"] = json!({ "provider": PROVIDER, "perDay": search.per_day() });
+        features["search"] =
+            json!({ "provider": PROVIDER, "perDay": search.per_day(), "links": true });
+        if search.research_steps() > 0 {
+            features["research"] = json!({
+                "stepsPerDay": search.research_steps(),
+                "maxSteps": research::STEPS,
+            });
+        }
     }
     if app.computers.is_some() {
-        features["computer"] = json!({ "maxFileBytes": FILE_LIMIT });
+        features["workspace"] = json!({ "maxFileBytes": FILE_LIMIT, "maxFiles": RUN_FILES });
     }
     if let Some(model) = &app.transcription_model {
         features["transcription"] = json!({
@@ -445,7 +517,49 @@ async fn features(State(app): State<App>, _member: Member) -> Json<Value> {
     if let Some(page) = &app.share_page {
         features["shares"] = shares::feature(page);
     }
+    if let Some(push) = &app.push {
+        features["push"] = json!({ "web": { "key": push.public_key() } });
+    }
     Json(features)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PushIn {
+    web: WebPushIn,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WebPushIn {
+    address: String,
+}
+
+async fn keep_push(
+    State(app): State<App>,
+    member: Member,
+    Params(id): Params<Uuid>,
+    Body(body): Body<PushIn>,
+) -> Result<StatusCode> {
+    let push = app.push.as_ref().ok_or(ErrorKind::NotFound)?;
+    let address = push.address(&body.web.address);
+    let device = PushAddress {
+        id,
+        address: address.ok_or(ErrorKind::InvalidRequest)?.into(),
+    };
+    let verifier = member.secret.verifier();
+    store::keep_push(&app.database.requests, member.vault.id, &verifier, &device).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Also where nothing is offered any more.
+async fn forget_push(
+    State(app): State<App>,
+    member: Member,
+    Params(device): Params<Uuid>,
+) -> Result<StatusCode> {
+    store::forget_push(&app.database.requests, member.vault.id, device).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
@@ -576,7 +690,12 @@ async fn changes(
     State(app): State<App>,
     mut member: Member,
     Asked(query): Asked<ChangesQuery>,
+    headers: HeaderMap,
 ) -> Result<Json<Changes>> {
+    // Only what comes now: one that waits may be from a device that has gone since.
+    if headers.get(IN_FRONT).is_some_and(|yes| yes == "?1") {
+        push::look(&app, member.vault.id).await;
+    }
     let filter = ChangesFilter {
         chat: query.chat,
         summaries: query.summaries,
@@ -616,6 +735,53 @@ async fn changes(
     }
 }
 
+async fn inventory(State(app): State<App>, member: Member) -> Result<Json<Value>> {
+    // For as many chats as there can be.
+    member.asker.make_room(&app, store::CHATS as usize * 192)?;
+    let chats = store::inventory(&app.database.requests, member.vault.id).await?;
+    Ok(Json(json!({ "chats": chats })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemovedQuery {
+    before: Option<i64>,
+}
+
+async fn removed(
+    State(app): State<App>,
+    member: Member,
+    Asked(query): Asked<RemovedQuery>,
+) -> Result<Json<Removed>> {
+    member.asker.make_room(&app, REMOVED_ROOM)?;
+    let requests = &app.database.requests;
+    let removed = store::removed(requests, member.vault.id, query.before).await?;
+    Ok(Json(removed))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BringBack {
+    chat: Uuid,
+    /// Only these images and files of a chat that is there.
+    blobs: Option<Vec<Uuid>>,
+}
+
+async fn bring_back(
+    State(app): State<App>,
+    member: Member,
+    Body(back): Body<BringBack>,
+) -> Result<StatusCode> {
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    match back.blobs {
+        Some(blobs) if blobs.len() > ERASED_BLOBS => return Err(ErrorKind::TooLarge.into()),
+        Some(blobs) => writer.bring_back_blobs(back.chat, &blobs).await?,
+        None => writer.bring_back(back.chat).await?,
+    }
+    writer.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn create_chat(
     State(app): State<App>,
     member: Member,
@@ -630,46 +796,65 @@ async fn create_chat(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// What the user was shown before they confirmed.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Shown {
+    state: i64,
+}
+
 async fn delete_chat(
     State(app): State<App>,
     member: Member,
     Params(chat): Params<Uuid>,
+    Asked(shown): Asked<Shown>,
 ) -> Result<StatusCode> {
     let requests = &app.database.requests;
     let mut writer = Writer::begin(requests, member.vault.id).await?;
-    writer.delete_chat(chat).await?;
+    writer.delete_shown(chat, shown.state).await?;
     writer.commit().await?;
     clear_deleted(&app, member.vault.id).await
+}
+
+/// A chat that a device put into the bin, or took out of it.
+#[derive(Serialize)]
+struct Moved {
+    /// Its state before. So the device knows that nothing else came in between.
+    before: i64,
+    #[serde(flatten)]
+    chat: Chat,
 }
 
 async fn bin_chat(
     State(app): State<App>,
     member: Member,
     Params(chat): Params<Uuid>,
-) -> Result<Json<Chat>> {
+) -> Result<Json<Moved>> {
     let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    let before = writer.chat(chat).await?.seq;
     let chat = writer.bin_chat(chat).await?;
     writer.commit().await?;
     // Its links are over.
     store::remove_deleted(&app.database.requests, member.vault.id).await?;
-    Ok(Json(chat))
+    Ok(Json(Moved { before, chat }))
 }
 
 async fn restore_chat(
     State(app): State<App>,
     member: Member,
     Params(chat): Params<Uuid>,
-) -> Result<Json<Chat>> {
+) -> Result<Json<Moved>> {
     let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    let before = writer.chat(chat).await?.seq;
     let chat = writer.restore_chat(chat).await?;
     writer.commit().await?;
-    Ok(Json(chat))
+    Ok(Json(Moved { before, chat }))
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DeleteDates {
-    chats: Vec<DeleteDate>,
+    chats: Vec<NewDeleteDate>,
 }
 
 async fn set_delete_dates(
@@ -681,7 +866,8 @@ async fn set_delete_dates(
         return Err(ErrorKind::TooLarge.into());
     }
     let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
-    let chats = writer.set_delete_dates(&body.chats).await?;
+    let dates = writer.dates_that_fit(body.chats).await?;
+    let chats = writer.set_delete_dates(&dates).await?;
     writer.commit().await?;
     Ok(Json(json!({ "chats": chats })))
 }
@@ -721,13 +907,13 @@ async fn write_record(
     member: Member,
     Params((chat, record)): Params<(Uuid, Uuid)>,
     Body(body): Body<RecordWrite>,
-) -> Result<StatusCode> {
+) -> Result<Json<store::Written>> {
     let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
-    writer
+    let step = writer
         .write_record(chat, record, body.revision, &body.ciphertext)
         .await?;
     writer.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(step))
 }
 
 async fn write_blob(
@@ -869,6 +1055,20 @@ async fn run(
     Ok(Json(run))
 }
 
+/// Stores what a message brings for the computer, before its run starts.
+async fn write_run_file(
+    State(app): State<App>,
+    member: Member,
+    Params((run, file)): Params<(Uuid, Uuid)>,
+    Content(body): Content,
+) -> Result<StatusCode> {
+    runs::check_id(run)?;
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    writer.write_run_file(run, file, &body).await?;
+    writer.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn cancel_run(
     State(app): State<App>,
     member: Member,
@@ -876,6 +1076,16 @@ async fn cancel_run(
 ) -> Result<Json<Run>> {
     let run = runs::cancel(&app, &member.owner, member.vault.id, id).await?;
     Ok(Json(run))
+}
+
+async fn steer_run(
+    State(app): State<App>,
+    member: Member,
+    Params(id): Params<Uuid>,
+    Body(steer): Body<Steer>,
+) -> Result<StatusCode> {
+    runs::steer(&app, &member.owner, member.vault.id, id, steer).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
@@ -1003,7 +1213,10 @@ mod tests {
             published: Some("2025-12-29T00:00:00Z".into()),
         };
         let found = Found::Sources((1..=count).map(source).collect());
-        Event::Sources { found }
+        Event::Sources {
+            found,
+            results: Vec::new(),
+        }
     }
 
     /// When a follower gets each piece, and how long it is. Each event comes after
@@ -1076,6 +1289,7 @@ mod tests {
             instance: "here",
             state: RunState::Done,
             lease_seconds: 0.0,
+            limited: false,
         };
         writer.insert_run(run).await.unwrap();
         writer.commit().await.unwrap();

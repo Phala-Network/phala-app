@@ -51,6 +51,7 @@ import listMinus from "./icons/list-minus.svg";
 import listPlus from "./icons/list-plus.svg";
 import messageCircle from "./icons/message-circle.svg";
 import messageCircleDashed from "./icons/message-circle-dashed.svg";
+import minus from "./icons/minus.svg";
 import menu from "./icons/menu.svg";
 import mic from "./icons/mic.svg";
 import monitor from "./icons/monitor.svg";
@@ -134,6 +135,7 @@ export const icons = {
   logOut,
   messageCircle,
   messageCircleDashed,
+  minus,
   menu,
   mic,
   monitor,

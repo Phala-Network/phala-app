@@ -1,10 +1,14 @@
 import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
-import { fakeService } from "./fake-service";
+import { fakeService, idleService } from "./fake-service";
 import { type ChatStorage, memoryValues, plainStorage } from "./storage";
-import { recordsOf } from "./stored";
+import { decode, encode, recordsOf } from "./stored";
 import { activePath, textOf } from "./tree";
 import type { Conversation } from "./types";
+import { offered } from "./trial";
+
+// Each of them still works for when it is offered again.
+for (const way of Object.keys(offered) as (keyof typeof offered)[]) offered[way] = true;
 
 const chat: Conversation = {
   id: "chat", title: "First", createdAt: 1, updatedAt: 1, chosen: {},
@@ -45,8 +49,8 @@ async function devices(count: number, held: () => Promise<void> | undefined = ()
     return { engine, now: (id = "chat") => engine.state().conversations.find((each) => each.id === id), id: () => engine.state().selectedId };
   }));
 }
-const until = async (what: () => boolean) => {
-  for (let tries = 0; !what(); tries++) {
+const until = async (what: () => boolean | Promise<boolean>) => {
+  for (let tries = 0; !await what(); tries++) {
     if (tries > 200) throw new Error(`Never happened: ${what}`);
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
@@ -101,7 +105,7 @@ test("a chat that is opened shows what this device has of it, takes in what is n
     const whole = engine.readAll(["chat"]);
     answer();
     await whole;
-    expect([texts(now()), now()!.body, now()!.behind]).toEqual(reached ? [["Question", "From the other"], undefined, undefined] : [[], "failed", undefined]);
+    expect([texts(now()), now()!.body, now()!.behind]).toEqual(reached ? [["Question", "From the other"], undefined, undefined] : [["Question"], undefined, "damaged"]);
     expect(engine.send({ text: "Now" }, "m")).toBe(reached);
     engine.dispose();
   }
@@ -217,4 +221,39 @@ test("what another device changed is kept when its news and a change here wait f
   await crossing(() => there!.engine.saveProject({ name: "New kitchen", instructions: "", files: [] }, seen), () => here!.engine.saveProject({ name: "Kitchen", instructions: "Metric.", files: [] }, seen));
   await both("b,d,c|New kitchen|Metric.");
   for (const { engine } of [here!, there!]) engine.dispose();
+});
+
+for (const open of [true, false]) test(`a run that no device started is followed in a chat that ${open ? "is open" : "is opened later"}, and its planned time stays`, async () => {
+  const shared = plainStorage(memoryValues());
+  for (const record of recordsOf(chat)) await shared.write(record);
+  let tell = () => {};
+  let told = new Promise<void>((resolve) => { tell = resolve; });
+  const storage: ChatStorage = { ...shared, changes: async () => { await told; told = new Promise(() => {}); const head = (await shared.heads()).find((head) => head.chat === "chat"); return { changes: [{ chat: "chat", head }], heard: true }; } };
+  const followed: string[] = [];
+  const started: string[] = [];
+  const reply = { role: "assistant", id: "a2", parentId: "q2", createdAt: 5, model: "m", status: "streaming", parts: [{ type: "proposal", later: true }], responses: [{ runId: "run", model: "m" }], run: { id: "run", cursor: 0, at: 5, state: "open" }, scheduledFor: 1234 };
+  const transport = idleService({
+    start: async ({ id }) => { started.push(id); return { startedAt: 1, created: true }; },
+    async *follow(id) {
+      followed.push(id);
+      yield { cursor: 1, at: 6, event: { type: "text", text: "Result" } };
+      await shared.write({ chat: "chat", id: "a2", revision: 2, data: encode({ ...reply, status: "done", parts: [...reply.parts, { type: "text", text: "Result" }], responses: [{ runId: "run", model: "m", receipt: { a: 1 } }], run: { ...reply.run, cursor: 2, state: "over" } }) });
+      yield { cursor: 2, at: 7, event: { type: "end", state: "done" } };
+    },
+  });
+  const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, retryDelay: () => 1 });
+  await engine.verify();
+  await engine.load();
+  const now = () => engine.state().conversations.find(({ id }) => id === "chat")!;
+  if (open) { engine.select("chat"); await engine.readAll(["chat"]); }
+  await shared.write({ chat: "chat", id: "q2", revision: 1, data: encode({ role: "user", id: "q2", parentId: "q1", createdAt: 5, parts: [{ type: "text", text: "The task" }] }) });
+  await shared.write({ chat: "chat", id: "a2", revision: 1, data: encode(reply) });
+  tell();
+  if (!open) { await new Promise((resolve) => setTimeout(resolve, 30)); engine.select("chat"); }
+  await until(() => activePath(now()).map(textOf).join() === "Question,The task,Result");
+  await until(async () => decode<any>((await shared.record("chat", "a2"))!.data).verification?.state === "verified");
+  await engine.saved();
+  const stored = decode<any>((await shared.record("chat", "a2"))!.data);
+  expect([followed, started, stored.scheduledFor, stored.parts, stored.status]).toEqual([["run"], [], 1234, [{ type: "proposal", later: true }, { type: "text", text: "Result" }], "done"]);
+  engine.dispose();
 });

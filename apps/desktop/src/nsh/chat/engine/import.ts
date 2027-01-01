@@ -2,13 +2,17 @@
 // learned from LibreChat (MIT, https://github.com/danny-avila/LibreChat, packages/api/src/conversations
 // and packages/api/src/import): which nodes ChatGPT never showed, and how the messages follow each other.
 import { withoutMetadata } from "../image-metadata";
-import { fromBase64, toBase64 } from "../service/bytes";
+import { fromBase64, toBase64, utf8 } from "../service/bytes";
 import { MAX_MEMORY } from "./memory";
+import { cleanName } from "./names";
 import { cleanTitle } from "./reply";
-import { reveal, textOf, withoutFile } from "./tree";
-import { type AssistantMessage, type Conversation, type ImagePart, type ImportSource, MAX_INSTRUCTIONS, type Memory, type Message, type MessagePart, type SearchPart, type WholeProject } from "./types";
+import { filesGivenIn, reveal, textOf, withoutFile } from "./tree";
+import { type AssistantMessage, type Conversation, type Extent, type ImagePart, type ImportSource, MAX_INSTRUCTIONS, type Memory, type Message, type MessagePart, type SearchPart, type WholeProject } from "./types";
 
 type Row = Record<string, unknown>;
+
+/** Of a document there is only what another app read: nobody can tell whether its file had more. */
+const READ_ELSEWHERE: Extent = { unit: "percent", read: 100, of: 100 };
 
 export interface ImportedChats {
   source: ImportSource;
@@ -32,6 +36,7 @@ interface Node {
   parent: string | undefined;
   role: Message["role"];
   createdAt: number;
+  undated?: true;
   model: string;
   parts: MessagePart[];
 }
@@ -60,11 +65,14 @@ const isRow = (value: unknown): value is Row => typeof value === "object" && val
 const rows = (value: unknown): Row[] => Array.isArray(value) ? value.filter(isRow) : [];
 const row = (value: unknown): Row => isRow(value) ? value : {};
 const words = (value: unknown): string | undefined => typeof value === "string" && value.trim() ? value : undefined;
+const isTime = (value: unknown): value is number => typeof value === "number" && value > 0 && value < 8.64e15;
 /** ChatGPT counts seconds, Claude writes dates. */
 const timeOf = (value: unknown): number | undefined => {
   const time = typeof value === "number" ? value * 1000 : typeof value === "string" ? Date.parse(value) : NaN;
-  return time > 0 && time < 8.64e15 ? Math.round(time) : undefined;
+  return isTime(time) ? Math.round(time) : undefined;
 };
+/** Without a time of its own a message still needs a place among the others. */
+const writtenAt = (time: number | undefined, place: number) => time === undefined ? { createdAt: place, undated: true as const } : { createdAt: time };
 
 /** Where a chat came from first. Two chats with one origin are the same chat. */
 export const originOf = ({ id, imported }: Pick<Conversation, "id" | "imported">) => `${imported?.from ?? "Phala"} ${imported?.id ?? id}`;
@@ -109,8 +117,14 @@ function ownExport({ version, conversations, projects, settings }: Row, options:
   };
   for (const item of conversations) {
     const chat = ownChat(row(item), options);
-    if (chat) result.chats.push(chat);
-    else result.unreadable += 1;
+    if (!chat) {
+      result.unreadable += 1;
+      continue;
+    }
+    result.chats.push(chat);
+    const pictures = (messages: readonly Row[]) => messages.flatMap(({ parts }) => rows(parts)).filter(({ type }) => type === "image").length;
+    // Damaged pictures, and the files that a model gave, whose bytes the file does not have.
+    result.files += pictures(rows(row(item).messages)) - pictures(chat.messages as unknown as Row[]) + chat.messages.flatMap(filesGivenIn).length;
   }
   return result;
 }
@@ -133,8 +147,9 @@ function ownChat(chat: Row, { newId, now, missing }: ImportOptions): Conversatio
   if (!id || !found.length) return undefined;
   const ids = new Map(found.map((message) => [message.id, newId()]));
   const messages = found.map((message): Message => {
+    const createdAt = isTime(message.createdAt) ? message.createdAt : undefined;
     const base = {
-      id: ids.get(message.id)!, parentId: ids.get(message.parentId) ?? null, createdAt: Number(message.createdAt) || now, erased: message.erased === true || undefined,
+      id: ids.get(message.id)!, parentId: ids.get(message.parentId) ?? null, ...writtenAt(message.undated === true ? undefined : createdAt, createdAt ?? now), erased: message.erased === true || undefined,
       parts: rows(message.parts).filter(isPart).map((part) => part.type === "image" ? ownImage(part, newId(), missing) : part.type === "file" ? { ...part, id: newId() } : withoutFile(part)),
     };
     if (message.role === "user") return { role: "user", ...base };
@@ -170,7 +185,13 @@ const isPart = (part: Row): part is Row & MessagePart => {
   if (part.type === "text" || part.type === "reasoning") return typeof part.text === "string";
   if (part.type === "image") return typeof part.dataUrl === "string" && part.dataUrl.startsWith("data:image/") && typeof part.name === "string";
   if (part.type === "file") return typeof part.text === "string" && typeof part.name === "string";
-  if (part.type === "search") return typeof part.query === "string" && (part.error === undefined || SEARCH_ERRORS.has(part.error)) && (part.sources === undefined || Array.isArray(part.sources) && part.sources.every(isSource));
+  if (part.type === "search") return typeof part.query === "string" && (part.error === undefined || SEARCH_ERRORS.has(part.error)) && (part.sources === undefined || Array.isArray(part.sources) && part.sources.every(isSource))
+    && (part.results === undefined || Array.isArray(part.results) && part.results.every((result) => isRow(result) && isSource({ n: 0, ...result })));
+  if (part.type === "step") return typeof part.title === "string" && Number.isSafeInteger(part.index) && (part.notes === undefined || typeof part.notes === "string");
+  if (part.type === "outcome") return Number.isSafeInteger(part.done) && Number.isSafeInteger(part.of) && (part.reason === undefined || typeof part.reason === "string");
+  if (part.type === "steer") return typeof part.text === "string";
+  if (part.type === "page") return typeof part.address === "string" && (part.error === undefined || typeof part.error === "string") && (part.read === undefined || isSource(part.read) && typeof row(part.read).text === "string")
+    && (part.passages === undefined || Array.isArray(part.passages) && part.passages.every((passage) => isRow(passage) && typeof passage.text === "string" && Number.isSafeInteger(passage.start)));
   if (part.type === "tool") return typeof part.name === "string" && isRow(part.input) && (part.output === undefined || isRow(part.output) && (part.output.text === undefined || typeof part.output.text === "string") && isGiven(part.output.file));
   return typeof part.type === "string";
 };
@@ -213,7 +234,7 @@ function chatGpt(chat: Row, { now, missing }: ImportOptions): Exported | undefin
     }
     return {
       id: nodeId, parent: words(row(value).parent), role: author === "user" ? "user" : "assistant", parts,
-      createdAt: timeOf(message.create_time) ?? createdAt, model: words(metadata.model_slug) ?? words(chat.default_model_slug) ?? "ChatGPT",
+      ...writtenAt(timeOf(message.create_time), createdAt), model: words(metadata.model_slug) ?? words(chat.default_model_slug) ?? "ChatGPT",
     };
   });
   return {
@@ -244,7 +265,7 @@ function claude(chat: Row, { now, missing, newId }: ImportOptions): Exported | u
     const attached = rows(message.attachments);
     for (const { file_name, file_type, file_size, extracted_content } of attached) {
       const text = words(extracted_content);
-      if (text) parts.push({ type: "file", id: newId(), name: words(file_name) ?? "text.txt", mediaType: words(file_type) ?? "text/plain", size: Number(file_size) || text.length, text });
+      if (text) parts.push({ type: "file", id: newId(), name: cleanName(words(file_name) ?? "text.txt"), mediaType: words(file_type) ?? "text/plain", size: Number(file_size) || utf8(text).length, text, extent: READ_ELSEWHERE });
     }
     const lost = [...rows(message.files), ...attached.filter(({ extracted_content }) => !words(extracted_content))];
     files += lost.length;
@@ -262,7 +283,7 @@ function claude(chat: Row, { now, missing, newId }: ImportOptions): Exported | u
     before = messageId;
     return {
       id: messageId, parent, role: message.sender === "human" ? "user" : "assistant", parts,
-      createdAt: timeOf(message.created_at) ?? createdAt, model: words(chat.model) ?? "Claude",
+      ...writtenAt(timeOf(message.created_at), createdAt), model: words(chat.model) ?? "Claude",
     };
   });
   return {
@@ -307,8 +328,8 @@ function chatOf({ nodes, current, id, title, ...about }: Exported, source: Impor
     if (node.parts.length && (parentId || node.role === "user")) {
       if (open?.role === node.role) add(open.parts, node.parts);
       else {
-        const { role, createdAt, parts, model } = node;
-        const base = { id: newId(), parentId, createdAt, parts };
+        const { role, createdAt, undated, parts, model } = node;
+        const base = { id: newId(), parentId, createdAt, undated, parts };
         messages.push(role === "user" ? { role, ...base }
           : { role, imported: true, ...base, model, status: "done", responses: [], run: { id: newId(), cursor: 0, at: createdAt, state: "over" } });
         open = { role, parts };

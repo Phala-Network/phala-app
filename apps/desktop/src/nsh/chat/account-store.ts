@@ -80,7 +80,11 @@ export interface Unfinished {
 /** Phala made a key that this device never got, so only the user can delete it. */
 export class AnswerLost extends Error {}
 
+export const ALL_PROVIDERS: readonly AccountProvider[] = ["phala", "redpill"];
+
 export interface AccountService {
+  /** Where one can sign in now. Without it at all. */
+  providers?: readonly AccountProvider[];
   /** The account of the last session, if it is still signed in. */
   restore(): Promise<Account | undefined>;
   /** Ends a sign-in for which the page went away. */
@@ -125,6 +129,8 @@ interface AccountDevice {
   clearsAllCopies?: boolean;
   /** How many other accounts have chats and keys here, where `forget` leaves them unless told otherwise. */
   otherAccounts?(account: string): Promise<number>;
+  /** From now on nobody is told of the account's replies on this device. Called first, while the sign-in still holds, and waited for. */
+  endNotices?(): Promise<void>;
   /** Calls back when another tab did that. Returns how to end it. */
   onForgotten?(notice: (account: string) => void): () => void;
   /** Keys that this device gave up and the providers could not delete. There is at least one. */
@@ -236,6 +242,7 @@ export function createAccountStore(service: AccountService, device: AccountDevic
   return {
     account, loading, waiting, code: () => waiting() && code(), ending: () => Boolean(givenUp()), error, leaving, cancel, choosing, refresh,
     clearsAllCopies: device.clearsAllCopies ?? false,
+    providers: service.providers ?? ALL_PROVIDERS,
 
     signIn: (provider: AccountProvider, adding?: Adding) => run(provider, (signal, choose, showCode) => service.signIn(provider, signal, choose, adding, showCode)),
 
@@ -255,10 +262,12 @@ export function createAccountStore(service: AccountService, device: AccountDevic
       const left = account();
       if (!left || leaving()) return;
       cancel();
+      const quiet = device.endNotices?.().catch(console.error);
       // Takes the chats off the page first, so that nothing is written meanwhile.
       batch(() => { leaving.set(true); error.set(undefined); });
       const failed = (failure: unknown) => { console.error(failure); return true; };
       const kept = await device.forget(left.id, everyone).then(() => false, failed);
+      await quiet;
       const signedIn = await service.signOut(tell).then(() => false, failed);
       batch(() => {
         account.set(undefined);

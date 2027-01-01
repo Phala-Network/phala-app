@@ -11,13 +11,13 @@ const memory = (text: string): Memory => ({ id: text, text, createdAt: 1 });
 const texts = (memories: readonly Memory[] = []) => memories.map(({ text }) => text);
 
 /** The service answers every unstored question with `answer`. */
-async function device(storage: ChatStorage, answer: () => string) {
+async function device(storage: ChatStorage, answer: () => string, options: { truncated?: boolean; limit?: Turn["limit"] } = {}) {
   const sent: Turn[] = [];
   const { transport } = fakeService({ chats: storage, answer: (turn) => {
     sent.push(turn);
-    return { text: turn.store ? "Reply" : answer() };
+    return turn.store ? { text: "Reply" } : { text: answer(), truncated: options.truncated };
   } });
-  const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, retryDelay: () => 20 });
+  const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, retryDelay: () => 20, limit: () => options.limit });
   await Promise.all([engine.verify(), engine.load()]);
   return {
     engine, sent, memories: () => texts(engine.state().settings.memories),
@@ -52,6 +52,16 @@ test("only when it is on, a question adds to what later chats know, on every dev
   second.engine.create();
   await second.send("And run?");
   expect([contextOf(second.sent[0]!)[0]!.role, second.memories()]).toEqual(["user", ["Lives in Lisbon."]]);
+});
+
+test("the service ends the question by itself, and an answer that it cut off adds nothing", async () => {
+  const limit = { seconds: 60, bytes: 16384 };
+  for (const truncated of [false, true]) {
+    const { engine, sent, send, memories } = await device(memoryStorage(), () => "ADD Lives in Lisbon.\nADD Is allergic to", { truncated, limit });
+    engine.setMemory({ remember: true });
+    await send("I live in Lisbon and am allergic to nuts.");
+    expect([sent.map((turn) => turn.limit), memories().length]).toEqual([[undefined, limit], truncated ? 0 : 2]);
+  }
 });
 
 test("a temporary chat neither uses nor adds to it, and another answer to a question adds nothing", async () => {

@@ -175,7 +175,10 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
         ("DELETE", format!("/v1/keys/1/wraps/{wrap}"), &removal),
         ("GET", "/v1/changes".into(), &none),
         ("PUT", format!("/v1/chats/{new}"), &none),
-        ("DELETE", format!("/v1/chats/{id}"), &none),
+        ("GET", "/v1/inventory".into(), &none),
+        ("GET", "/v1/removed".into(), &none),
+        ("POST", "/v1/removed".into(), &none),
+        ("DELETE", format!("/v1/chats/{id}?state=1"), &none),
         ("PUT", format!("/v1/chats/{id}/bin"), &none),
         ("DELETE", format!("/v1/chats/{id}/bin"), &none),
         ("POST", "/v1/chats/delete-at".into(), &none),
@@ -184,16 +187,20 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
         ("PUT", format!("/v1/chats/{id}/blobs/{new}"), &none),
         ("GET", format!("/v1/chats/{id}/blobs/{new}"), &none),
         ("DELETE", format!("/v1/chats/{id}/blobs/{new}"), &none),
+        ("PUT", format!("/v1/push/{new}"), &none),
+        ("DELETE", format!("/v1/push/{new}"), &none),
         ("GET", "/v1/shares".into(), &none),
         ("DELETE", "/v1/shares".into(), &none),
         ("PUT", shares::path(new, id, &in_a_week), &none),
         ("DELETE", format!("/v1/shares/{share}"), &none),
         ("GET", "/v1/runs".into(), &none),
         ("PUT", format!("/v1/runs/{new}"), &temporary),
+        ("PUT", format!("/v1/runs/{new}/files/{new}"), &none),
         ("GET", format!("/v1/runs/{run}"), &none),
         ("GET", format!("/v1/runs/{run}/events"), &none),
         ("GET", format!("/v1/runs/{other_run}/events"), &none),
         ("POST", format!("/v1/runs/{run}/cancel"), &none),
+        ("POST", format!("/v1/runs/{run}/steer"), &none),
         ("GET", "/v1/gateway-reports/sha256:00".into(), &none),
         ("GET", "/v1/features".into(), &none),
         ("POST", "/v1/transcriptions".into(), &none),
@@ -201,7 +208,8 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
     let stored = async || -> Vec<String> {
         let rows = "select t::text from vaults t union all select t::text from key_wraps t
              union all select t::text from chats t union all select t::text from runs t
-             union all select t::text from shares t order by 1";
+             union all select t::text from shares t union all select t::text from push_addresses t
+             union all select t::text from run_files t order by 1";
         sqlx::query_scalar(rows).fetch_all(&pool).await.unwrap()
     };
     // Leases and saved replies go on changing; what is there does not.
@@ -220,6 +228,9 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
         for path in ["/v1/vaults", "/v1/models"] {
             assert_eq!(thief.get(path).await.status, 200, "{path}");
         }
+        // Who is let in at all does not depend on a vault.
+        let invitation = thief.put("/v1/invitation", &json!({"code": "any"})).await;
+        assert_eq!(invitation.status, 204);
         // An existing vault is not made anew.
         let vault = format!("/v1/vaults/{}", device.vault);
         let own = wrong.new_vault(&json!([device.vault]));
@@ -229,7 +240,7 @@ async fn a_sign_in_key_alone_reads_and_destroys_nothing(pool: PgPool) {
     // has a test of its own.
     let api = include_str!("../../openapi.yaml");
     let sealed = api.matches("tags: [sealed]").count();
-    assert_eq!(sealed, refused.len() - 1 + 3 + 1);
+    assert_eq!(sealed, refused.len() - 1 + 4 + 1);
     assert_eq!(stored().await.len(), before);
     assert!(follower.event().await.is_some());
     assert_eq!(upstream.calls.lock().unwrap().abandoned, 0);

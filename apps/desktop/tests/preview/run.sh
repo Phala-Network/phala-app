@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tries to get out of the frames for previews in three browsers, in a container whose only
+# Tries to get out of the frames for previews and of PDFs in three browsers, in a container whose only
 # name server is the test's own, so that even a looked-up name is noticed.
 #
 #   apps/desktop/tests/preview/run.sh [arguments for playwright test]
@@ -21,6 +21,7 @@ contain '
   node scripts/stage-chat.mjs --service .nsh/preview.json
   cp .nsh/chat/_headers "$site/" && cp -r src/nsh/chat/preview "$site/assets/src/nsh/chat/"
   cp src/nsh/chat/app/host.js "$site/"
+  mkdir "$site/assets/pdf" && cp .nsh/chat/node_modules/pdfjs-dist/* src/nsh/chat/documents/pdf-thread.js "$site/assets/pdf/"
   echo "<!doctype html><title>The chat</title>" > "$site/index.html"'
 # Side by side, each browser with listeners of its own.
 running=()

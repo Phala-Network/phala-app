@@ -29,11 +29,12 @@ const POLL_MS = 1_000;
 
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, POLL_MS));
 
-function factsOf(balance: AccountBalance | null, funding: Funding | undefined): PayerFacts {
+function factsOf(provider: AccountProvider, balance: AccountBalance | null, funding: Funding | undefined): PayerFacts {
   if (!balance) return {};
   const { balanceUsd, planName, usedPercent, resetsAt, overflowToCredits } = balance;
   return {
-    balance: balanceUsd === null ? undefined : { amount: Number(balanceUsd), currency: "USD" },
+    // Phala says only its own part there, and not the Balance that its website shows.
+    balance: provider === "phala" || balanceUsd === null ? undefined : { amount: Number(balanceUsd), currency: "USD" },
     plan: funding !== "subscription" ? undefined : {
       name: planName ?? undefined, usedPercent: usedPercent ?? undefined, resetsAt: resetsAt ? new Date(resetsAt) : undefined, overflows: overflowToCredits || undefined,
     },
@@ -174,10 +175,12 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       },
       end: async (tell) => tell(await api.endKeys()),
       async refresh() {
-        await Promise.all(kept?.account.payers.map(async ({ id, funding }) => {
+        if (!kept) return undefined;
+        const { provider, payers } = kept.account;
+        await Promise.all(payers.map(async ({ id, funding }) => {
           // Old numbers are worse than none.
-          facts.set(id, factsOf(await api.balance(id).catch(() => null), funding));
-        }) ?? []);
+          facts.set(id, factsOf(provider, await api.balance(id).catch(() => null), funding));
+        }));
         return shown();
       },
     },

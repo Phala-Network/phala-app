@@ -39,10 +39,15 @@ export function shortened(conversation: Conversation, path: readonly Message[]):
   return used ? { messages: path.slice(used.at + 1), compaction: used.compaction } : { messages: path };
 }
 
-/** Tokens of a reply and all that was sent for it, as the model counted them. */
-function tokensOf(message: Message): number | undefined {
-  const usage = message.role === "assistant" ? message.responses.at(-1)?.usage : undefined;
-  return usage && usage.inputTokens + usage.outputTokens;
+/**
+ * Tokens of a reply and of what later requests send again, as the model counted them. Pages, searches and
+ * steps are in every call of its run but the first, and later requests carry none of them.
+ */
+export function tokensOf(message: Message): number | undefined {
+  if (message.role !== "assistant") return undefined;
+  const last = message.responses.at(-1);
+  const first = message.responses.find(({ runId }) => runId === last?.runId);
+  return last?.usage && (first?.usage ?? last.usage).inputTokens + last.usage.outputTokens;
 }
 
 /**

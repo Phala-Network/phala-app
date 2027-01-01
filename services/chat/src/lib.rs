@@ -13,18 +13,23 @@ mod answer;
 mod compaction;
 mod computer;
 mod crypto;
+mod database;
 mod error;
 mod gateway;
 mod guest;
+mod guests;
 mod issuer;
 mod job;
 mod link;
 mod ohttp;
+mod page;
 mod proof;
+mod push;
 mod registry;
 mod releases;
 mod reply;
 mod request;
+mod research;
 mod routes;
 mod runs;
 mod search;
@@ -51,19 +56,31 @@ use sqlx::postgres::{PgConnectOptions, PgListener};
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
 use tokio::time::{MissedTickBehavior, interval, sleep};
+use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+pub use database::{DatabaseError, DatabaseIdentity, DatabaseSettings, connect_to};
 pub use guest::GuestError;
+pub use guests::GuestSettings;
 pub use issuer::{ISSUERS, IssuerKind};
 pub use link::QuoteCheck;
+pub use push::{PushConfig, PushServices};
 pub use releases::ReleaseSource;
 pub use search::{PROVIDER_ADDRESS, SearchConfig};
 pub use server::{check_open_files, serve};
+/// One round of the upkeep, for tests.
+#[doc(hidden)]
+pub use store::purge;
 
 use releases::Releases;
 
 pub struct Config {
+    /// Which database it has to be, and then one that answers a commit only once a second
+    /// machine has it. Without one, any will do.
+    pub identity: Option<DatabaseIdentity>,
+    /// For a trial. Without it everybody with an account may use the service.
+    pub guests: Option<GuestSettings>,
     /// This instance's public address. One process at a time uses it.
     pub instance: String,
     /// The addresses of all instances, for clients to choose from.
@@ -87,6 +104,11 @@ pub struct Config {
     pub search: Option<SearchConfig>,
     /// Without it no run may use a computer.
     pub computer: Option<ComputerConfig>,
+    /// Whether clients are told that a run may have a limit of its own. It is kept in any
+    /// case, but an instance from before it would count such runs as messages.
+    pub limited_runs: bool,
+    /// Without it no closed device is told of anything.
+    pub push: Option<PushConfig>,
     /// Web origins that may call the service.
     pub origins: Vec<HeaderValue>,
     /// The web origin of the page that reads shared chats. Without one there are none.
@@ -109,6 +131,8 @@ pub struct Timing {
     pub save_every: Duration,
     /// How long a run waits for a blank computer.
     pub computer_within: Duration,
+    /// How long a device in front of its user has to ask for what is new, before all are told.
+    pub notice_after: Duration,
     /// How long a run's events stay after its end.
     pub log_kept: Duration,
     /// How long an instance that is asked to end lets its runs go on.
@@ -122,6 +146,7 @@ impl Default for Timing {
             renew_every: Duration::from_secs(8),
             save_every: Duration::from_secs(5),
             computer_within: Duration::from_secs(10),
+            notice_after: Duration::from_secs(5),
             log_kept: Duration::from_secs(10 * 60),
             // dstack's machine gives all containers together 90 s.
             stop_within: Duration::from_secs(75),
@@ -143,6 +168,8 @@ pub enum StartError {
     Incomplete,
     #[error("the gateway's address is not one that can be checked")]
     Gateway,
+    #[error(transparent)]
+    Push(#[from] push::PushConfigError),
     #[error("the computer's release is one of something else")]
     Computer,
     #[error("no randomness for the sealing key")]
@@ -161,11 +188,16 @@ struct State {
     instance: String,
     timing: Timing,
     database: store::Database,
+    guests: Option<guests::Guests>,
     gateway: gateway::Gateway,
     issuers: Vec<issuer::Issuer>,
     transcription_model: Option<String>,
     search: Option<search::Search>,
     computers: Option<computer::Computers>,
+    limited_runs: bool,
+    push: Option<push::Push>,
+    /// Notices that wait or are on their way.
+    notices: TaskTracker,
     allowances: allowances::Allowances,
     registry: registry::Registry,
     /// What answers on their way may hold.
@@ -218,12 +250,16 @@ impl App {
         Self(Arc::new(State {
             instance: "here".into(),
             timing,
-            database: store::Database::new((*pool.connect_options()).clone()),
+            guests: None,
+            database: store::Database::new((*pool.connect_options()).clone(), None),
             gateway: gateway::Gateway::new(link.unwrap()),
             issuers: Vec::new(),
             transcription_model: None,
             search: None,
             computers: None,
+            limited_runs: false,
+            push: None,
+            notices: TaskTracker::new(),
             allowances: allowances::Allowances::default(),
             registry: registry::Registry::default(),
             answers: allowances::Budget::new(answer::ANSWER_BYTES),
@@ -247,7 +283,7 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
     if config.source.is_unknown() {
         return Err(StartError::Incomplete);
     }
-    let database = store::Database::new(database);
+    let database = store::Database::new(database, config.identity);
     // Whether it can be reached at all.
     drop(database.upkeep.acquire().await?);
     store::MIGRATOR.run(&database.upkeep).await?;
@@ -278,10 +314,12 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
         .computer
         .map(|computer| computer::Computers::new(computer.release, computer.quotes))
         .transpose()?;
+    let push = config.push.map(push::Push::new).transpose()?;
     let link = link::Link::new(config.gateway, releases.clone(), config.quotes);
     let app = App(Arc::new(State {
         instance: config.instance,
         timing: config.timing,
+        guests: config.guests.map(guests::Guests::new),
         gateway: gateway::Gateway::new(link.ok_or(StartError::Gateway)?),
         issuers,
         transcription_model: config.transcription_model,
@@ -289,6 +327,9 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
             .search
             .map(|search| search::Search::new(search, http)),
         computers,
+        limited_runs: config.limited_runs,
+        push,
+        notices: TaskTracker::new(),
         allowances: allowances::Allowances::default(),
         registry: registry::Registry::default(),
         answers: allowances::Budget::new(answer::ANSWER_BYTES),
@@ -299,9 +340,12 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
         database,
     }));
     let mut listener = PgListener::connect_with(&app.database.leases).await?;
-    listener.listen(store::CHANGED).await?;
+    listener
+        .listen_all([store::READY, store::CHANGED, store::SEEN])
+        .await?;
     tokio::spawn(pass_on_changes(app.clone(), listener));
     tokio::spawn(keep_leases(app.clone()));
+    tokio::spawn(each_minute(app.clone()));
     tokio::spawn(hourly(app.clone(), releases));
     let router = ohttp::router(key, proof, config.instances, app.clone(), config.origins);
     Ok(Instance { app, router })
@@ -321,7 +365,11 @@ async fn pass_on_changes(app: App, mut listener: PgListener) {
     loop {
         match listener.recv().await {
             Ok(note) => {
-                if let Ok(vault) = note.payload().parse() {
+                if note.channel() != store::CHANGED {
+                    if let Some(change) = store::read_name(note.payload()) {
+                        push::hear(&app, note.channel() == store::SEEN, change);
+                    }
+                } else if let Ok(vault) = note.payload().parse() {
                     // Nobody may be waiting.
                     let _ = app.changed.send(vault);
                     let held = app.registry.held_by(vault);
@@ -346,6 +394,16 @@ async fn keep_leases(app: App) {
         tick.tick().await;
         // A failure is logged where it happens, and the next turn tries again.
         let _ = runs::keep_leases(&app).await;
+    }
+}
+
+async fn each_minute(app: App) {
+    let mut tick = interval(Duration::from_secs(60));
+    tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        // A failure is logged where it happens, and the next turn tries again.
+        let _ = store::purge_run_files(&app.database.requests).await;
     }
 }
 

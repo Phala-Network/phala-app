@@ -208,7 +208,7 @@ async fn a_reply_is_continued_from_the_revision_the_client_names(pool: PgPool) {
         .insert(0, later.clone());
     let write = json!({ "revision": revision, "ciphertext": chat.seal(reply, revision, &content) });
     let path = format!("/v1/chats/{}/records/{reply}", chat.id);
-    assert_eq!(device.put(&path, &write).await.status, 204);
+    assert_eq!(device.put(&path, &write).await.status, 200);
 
     let store = &mut start["store"];
     store["new_chat"] = Value::Null;
@@ -414,7 +414,7 @@ async fn a_run_whose_lease_ran_out_writes_nothing_more(pool: PgPool) {
         let next = stored + 1;
         let write = json!({ "revision": next, "ciphertext": chat.seal(reply, next, &mine) });
         let answer = device.put(&path, &write).await;
-        if answer.status == 204 {
+        if answer.status == 200 {
             break;
         }
         stored = answer.json().await["current"]["revision"].as_i64().unwrap();
@@ -597,7 +597,7 @@ async fn a_run_needs_a_chat_that_exists(pool: PgPool) {
     let run = format!("/v1/runs/{run}");
     assert_eq!(device.put(&run, &start).await.status, 404);
     device.put(&path, &chat.created()).await;
-    device.delete(&path).await;
+    device.delete_chat(chat.id).await;
     assert_eq!(device.put(&run, &start).await.status, 404);
     let rows: i64 =
         sqlx::query_scalar("select (select count(*) from records) + (select count(*) from runs)")

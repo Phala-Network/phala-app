@@ -3,7 +3,10 @@ import { signal, Text, View } from "nsh";
 import { Button } from "../../ui";
 import { start } from "../app/start";
 import { binAll, emptyBin } from "../dialogs";
+import { offered } from "../engine/trial";
 import type { ChatStore } from "../store";
+
+Object.assign(offered, { binAll: true, deleteAll: true, emptyBin: true });
 
 const chats = signal<readonly string[]>(["Old"]);
 let broken = true;
@@ -15,6 +18,7 @@ const all = async () => {
 };
 const store = {
   features: () => ({}), conversations: () => [], bin: () => [],
+  asked: async () => ({ chats: [], unknown: false }),
   links: { ending: async () => undefined, maybe: () => undefined }, binAll: all, removeAll: all, emptyBin: all,
 } as Partial<Record<keyof ChatStore, unknown>> as ChatStore;
 

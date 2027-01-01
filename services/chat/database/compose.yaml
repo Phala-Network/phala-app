@@ -1,0 +1,47 @@
+# One of the three machines of the database, and with `DO=` of node.sh what it is to do:
+# README.md. Only DIGEST is filled in here.
+x-common: &common
+  image: ghcr.io/phala-network/phala-chat-database@sha256:DIGEST
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  volumes: [data:/data, socket:/run/postgresql]
+x-environment: &environment
+  MACHINE: ${MACHINE}
+  ARCHIVE: ${ARCHIVE}
+  AWS_ENDPOINT: ${AWS_ENDPOINT}
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+  WALG_LIBSODIUM_KEY: ${WALG_LIBSODIUM_KEY}
+  CERTIFICATE: ${CERTIFICATE}
+services:
+  database:
+    <<: *common
+    command: [node.sh, "${DO}"]
+    environment:
+      <<: *environment
+      CA: ${CA}
+      KEY: ${KEY}
+      SYSTEM: ${SYSTEM:-}
+      PRIMARY: ${PRIMARY:-}
+      FROM: ${FROM:-}
+      TARGET: ${TARGET:-}
+      CHAT_PASSWORD: ${CHAT_PASSWORD:-}
+      POOL_PASSWORD: ${POOL_PASSWORD:-}
+      OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:-}
+      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:-}
+    ports: ["5432:5432"]
+    shm_size: 1g
+    ulimits: {core: 0}
+    # Ends the connections, and sends the standbys what is left.
+    stop_signal: SIGINT
+    stop_grace_period: 80s
+  watch:
+    <<: *common
+    command: [watch.sh]
+    environment:
+      <<: *environment
+      HEARTBEAT_URL: ${HEARTBEAT_URL}
+volumes:
+  data:
+  socket:

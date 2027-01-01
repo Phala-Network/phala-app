@@ -190,7 +190,15 @@ pub async fn read_file(app: App, path: String) -> Result<Bytes> {
 }
 
 pub async fn write_file(app: App, path: String, content: Bytes) -> Result<()> {
-    let script = r#"mkdir -p -- "$(dirname -- "$1")" && cat > "$1""#;
+    // In one step, so that what breaks off leaves the file as it was. A link is followed.
+    let script = r#"
+        [[ $1 != */ ]] && IFS= read -r -d '' file < <(realpath -mz -- "$1") ||
+            { echo "$1: no name of a file" >&2; exit 1; }
+        mkdir -p -- "${file%/*}/" && new=$(mktemp -- "${file%/*}/.new-XXXXXX") || exit 1
+        trap 'rm -f -- "$new"' EXIT
+        cat > "$new" || exit 1
+        if [ -e "$file" ]; then chmod --reference="$file" -- "$new"; else chmod 644 -- "$new"; fi &&
+            mv -fT -- "$new" "$file""#;
     let program = ["bash", "-c", script, "bash", &path].map(String::from);
     done(async move {
         let output = tokio::io::sink();

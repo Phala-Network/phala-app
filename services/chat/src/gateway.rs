@@ -204,6 +204,16 @@ impl Gateway {
         Ok(data)
     }
 
+    /// How many tokens the model reads and writes at most, if the catalog says so.
+    pub async fn context_length(&self, credential: &str, model: &str) -> Option<u64> {
+        let models = self.models(credential).await.ok()?;
+        let entry = models.iter().find(|entry| {
+            let id = entry["id"].as_str();
+            id.is_some_and(|id| id.eq_ignore_ascii_case(model))
+        });
+        entry?["context_length"].as_u64()
+    }
+
     /// Refuses a setting that the model does not offer. The gateway may pass it on
     /// all the same.
     pub async fn check_reasoning(

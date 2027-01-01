@@ -2,7 +2,7 @@ import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
 import { fakeService, proof } from "./fake-service";
 import { groupConversations, searchConversations, toJson, toMarkdown } from "./history";
-import { displayMath, openFormula, openTable } from "./markdown";
+import { liveText } from "./live-text";
 import { cutTitle } from "./reply";
 import { sseData } from "./sse";
 import { type ChatStorage, type KeyValues, memoryStorage, memoryValues, plainStorage } from "./storage";
@@ -10,14 +10,18 @@ import { decode, recordsOf } from "./stored";
 import { activePath, reveal, textOf, versionsOf } from "./tree";
 import { chatModels, contextOf } from "./wire";
 import { ChatError, type AssistantMessage, type ChannelProof, type ChatTransport, type Conversation } from "./types";
+import { offered } from "./trial";
+
+// Each of them still works for when it is offered again.
+for (const way of Object.keys(offered) as (keyof typeof offered)[]) offered[way] = true;
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
-async function ready(options: { device?: KeyValues; client?: (storage: ChatStorage) => ChatStorage; silence?: number; verify?: () => Promise<void>; storage?: ChatStorage; service?: ReturnType<typeof fakeService>; onReply?: (id: string, whole: boolean) => void } = {}) {
+async function ready(options: { device?: KeyValues; client?: (storage: ChatStorage) => ChatStorage; silence?: number; verify?: () => Promise<void>; storage?: ChatStorage; service?: ReturnType<typeof fakeService>; onReply?: (id: string, whole: boolean) => void; onAnswered?: (id: string, replyId: string) => void } = {}) {
   const service = options.service ?? fakeService({ verify: options.verify, chats: options.storage });
   const { transport, requests, cancelled, failures } = service;
   const storage = options.client?.(service.storage) ?? service.storage;
-  const engine = createChatEngine({ transport, storage, account: "account", device: options.device ?? memoryValues(), onChange: () => {}, onReply: options.onReply, retryDelay: () => 1, silence: options.silence });
+  const engine = createChatEngine({ transport, storage, account: "account", device: options.device ?? memoryValues(), onChange: () => {}, onReply: options.onReply, onAnswered: options.onAnswered, retryDelay: () => 1, silence: options.silence });
   await Promise.all([engine.verify(), engine.load()]);
   const conversation = () => engine.state().conversations.find(({ id }) => id === engine.state().selectedId)!;
   const messages = () => activePath(conversation());
@@ -212,6 +216,25 @@ test("the end of a reply is told once, but not of one that the user stopped", as
   chat.engine.send({ text: "two" }, "m");
   await settle();
   chat.engine.stop();
+  await settle();
+  expect(told.length).toBe(1);
+});
+
+test("only where a message was sent from is its whole reply told of", async () => {
+  const told: unknown[] = [];
+  const first = await ready({ onAnswered: (...reply) => told.push(["first", ...reply]) });
+  first.engine.send({ text: "one" }, "m");
+  await settle();
+  await first.engine.saved();
+  const second = await ready({ service: first.service, onAnswered: (...reply) => told.push(["second", ...reply]) });
+  second.engine.select(first.conversation().id);
+  await settle();
+  await first.answer("Done.");
+  expect(second.texts()).toEqual(["one", "Done."]);
+  expect(told).toEqual([["first", first.conversation().id, first.last().id]]);
+  first.engine.send({ text: "two" }, "m");
+  await settle();
+  first.engine.stop();
   await settle();
   expect(told.length).toBe(1);
 });
@@ -692,7 +715,7 @@ test("chats and instructions come back after a restart; deleted ones do not", as
   after.engine.send({ text: "hi" }, "m");
   await settle();
   expect(after.requests[0]!.turn.instructions).toBe("Answer in French.");
-  after.engine.removeAll();
+  await after.engine.removeAll();
   await after.engine.saved();
   expect((await storage.heads()).map(({ id }) => id)).toEqual(["account"]);
 });
@@ -705,14 +728,29 @@ test("a chat saved by a newer version is reported and left as it is", async () =
   for (const record of recordsOf(chat("b", "Half", 1, ["one", "two"]))) await storage.write(record);
   await storage.write({ chat: "b", id: "b1", revision: 2, data: newer.data });
   const { engine, conversation } = await ready({ storage });
-  expect(engine.state().history).toEqual({ state: "ready", unreadable: 1 });
+  expect(engine.state().history).toEqual({ state: "ready", unreadable: 1, settingsHeard: true });
   engine.select("b");
   await settle();
-  expect([conversation().body, engine.send({ text: "x" }, "m")]).toEqual(["failed", false]);
+  expect([conversation().behind, conversation().messages.length, engine.send({ text: "x" }, "m")]).toEqual(["newer", 1, false]);
   engine.rename("b", "Renamed");
   await engine.saved();
   expect(await storage.records(["a"])).toEqual([newer]);
   expect((await storage.records(["b"])).find(({ id }) => id === "b1")!.data).toBe(newer.data);
+});
+
+test("a message that cannot be read keeps nothing else from being read and searched, and its chat says that it is not whole", async () => {
+  const storage = memoryStorage();
+  for (const id of ["a", "b", "c", "d"]) for (const record of recordsOf(chat(id, id, 1, [`one ${id}`, "two"]))) await storage.write(record);
+  await storage.write({ chat: "b", id: "b1", revision: 2, data: JSON.stringify({ version: 2, value: { anything: true } }) });
+  // As a storage gives one that does not open.
+  await storage.write({ chat: "c", id: "c1", revision: 2, data: "" });
+  const { engine } = await ready({ storage });
+  const found: string[] = [];
+  const missing = await engine.readTexts(new AbortController().signal, (texts) => found.push(...texts.keys()));
+  expect([found.sort(), missing]).toEqual([["a", "b", "c", "d"], 2]);
+  await engine.readAll();
+  const bodies = Object.fromEntries(engine.state().conversations.map(({ id, behind, messages }) => [id, [messages.length, behind]]));
+  expect(bodies).toMatchObject({ a: [2, undefined], b: [1, "newer"], c: [1, "damaged"], d: [2, undefined] });
 });
 
 test("a chat that could not be saved stays marked until it is", async () => {
@@ -750,13 +788,6 @@ function chat(id: string, title: string, updatedAt: number, texts: string[] = []
     })),
   };
 }
-
-test("a formula alone on its line becomes a display formula, but not in code or in a sentence", () => {
-  expect(displayMath("So:\n$$x^2$$\nand $$y$$ here")).toBe("So:\n$$\nx^2\n$$\nand $$y$$ here");
-  expect(displayMath("1. a\n   $$x$$")).toBe("1. a\n   $$\n   x\n   $$");
-  const code = "```tex\n$$x$$\n```\n$$\ny\n$$";
-  expect(displayMath(code)).toBe(code);
-});
 
 test("messages that follow themselves do not hang the page", () => {
   const { messages, ...rest } = chat("a", "Loop", 1, ["one", "two"]);
@@ -850,7 +881,7 @@ const OPEN_FORMULAS: Record<string, string> = {
   "Over: $3 \\cdot 2\nNext": "Over: $3 \\cdot 2\nNext",
 };
 for (const [written, shown] of Object.entries(OPEN_FORMULAS)) {
-  test(`while written, ${JSON.stringify(written)} shows no open formula`, () => { expect(openFormula(written)).toBe(shown); });
+  test(`while written, ${JSON.stringify(written)} shows no open formula`, () => { expect(liveText(written).shown).toBe(shown); });
 }
 
 const OPEN_TABLES: Record<string, string> = {
@@ -859,14 +890,15 @@ const OPEN_TABLES: Record<string, string> = {
   "Costs:\n| Kind | Cost |\n| --- |": "Costs:",
   "| Kind | Cost |\n| --- | -": "| Kind | Cost |\n| --- | -",
   "| a \\| b | c |\n|:-:|-": "| a \\| b | c |\n|:-:|-",
-  "| Kind | Cost |\n| --- | --- |\n| On": "| Kind | Cost |\n| --- | --- |\n| On",
+  "| Kind | Cost |\n| --- | --- |\n| On": "| Kind | Cost |\n| --- | --- |\n|",
+  "| Kind | Cost |\n| --- | --- |\n| One \\| two | T": "| Kind | Cost |\n| --- | --- |\n| One \\| two |",
   "| Kind | Cost |\n| --- | --- |\n|": "| Kind | Cost |\n| --- | --- |\n|",
   "|x| is the size of x.\nThen": "|x| is the size of x.\nThen",
   "```\n| not a table": "```\n| not a table",
   "| One line |\nof text": "| One line |\nof text",
 };
 for (const [written, shown] of Object.entries(OPEN_TABLES)) {
-  test(`while written, ${JSON.stringify(written)} shows no marks of a table`, () => { expect(openTable(written)).toBe(shown); });
+  test(`while written, ${JSON.stringify(written)} shows no marks of a table`, () => { expect(liveText(written).shown).toBe(shown); });
 }
 
 test("a long title ends after a whole word, where there are words", () => {

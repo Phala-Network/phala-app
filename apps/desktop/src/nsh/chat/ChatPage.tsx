@@ -1,5 +1,5 @@
 import { announce, cleanup, computed, effect, keyboardFrame, platform, safeAreaInsets, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
-import { Button, fetchIcons, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame } from "../ui";
+import { Button, fetchIcons, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame, SheetScroll } from "../ui";
 import { hasMenu } from "../ui/Layer";
 import { noticeAbove, noticeField, Notifications } from "../ui/Notifications";
 import { AccountMenu, SignInSheet } from "./Account";
@@ -22,6 +22,10 @@ import { ModelList } from "./ModelPicker";
 import { copyReply, createEdits } from "./Messages";
 import { NewChat } from "./NewChat";
 import { ProjectPage } from "./ProjectPage";
+import { askAboutLinks, asksAboutLinks } from "./LinkedPage";
+import { type FileItem, fileOf, givenItem } from "./preview/file";
+import { offerAt, PlanCard } from "./Research";
+import { plannedFor } from "./engine/research";
 import type { PreviewItem } from "./preview/find";
 import { WithPreview } from "./preview/Preview";
 import { MoveSheet, ProjectSheet } from "./Projects";
@@ -129,7 +133,21 @@ export function ChatPage(props: {
   cleanup(() => { if (noticeField.focus === backToMessage) { noticeAbove.set(0); noticeField.focus = undefined; } });
   let find: (() => void) | undefined;
   let editLast: ((back: () => void) => void) | undefined;
-  const retry = (reply: AssistantMessage, wish?: string) => { endEditing(); store.engine.retry(reply.id, store.model(), wish); backToMessage(); };
+  /** The research whose card is open once more, and the model it would be for. */
+  const cardAgain = signal<{ start: UserMessage; model: string } | undefined>(undefined);
+  const offerFor = (planId: string, model: string) => offerAt({ conversation: selected(), planId, models: store.models(), model }, {
+    provider: store.features().search?.provider ?? "", ready: !store.streaming() && store.ready(), able: store.researches(model),
+    start: (steps) => { cardAgain.set(undefined); store.engine.startResearch(planId, steps, t("research.startText"), model); backToMessage(); },
+  });
+  /** Asks for another version. A research costs so much that the user sees its card and the price first. */
+  const askOnceMore = (reply: AssistantMessage, model: string, wish?: string) => {
+    endEditing();
+    const start = selected().messages.find(({ id }) => id === reply.parentId);
+    if (!wish && start?.role === "user" && start.research?.steps) return cardAgain.set({ start, model });
+    store.engine.retry(reply.id, model, wish);
+    backToMessage();
+  };
+  const retry = (reply: AssistantMessage, wish?: string) => askOnceMore(reply, store.model(), wish);
   const regenerate = () => {
     const messages = store.messages();
     const reply = messages.at(-1);
@@ -166,7 +184,12 @@ export function ChatPage(props: {
 
   /** A picture or file that is shown as a whole. */
   const attachment = signal<Attachment | undefined>(undefined);
-  const opened = signal<PreviewItem | undefined>(undefined);
+  const opened = signal<PreviewItem | FileItem | undefined>(undefined);
+  /** A picture or file of a message. */
+  const openSent = (attachment: Attachment) => {
+    const message = store.messages().find((message) => attachmentsOf(message).some(({ id }) => id === attachment.id));
+    if (message) opened.set(fileOf(message.id, attachment));
+  };
   /** What is shown beside the chat, as long as its reply is: another page closes it for that time, and so stops one that runs. */
   const preview = () => { const item = opened(); return item && shown(item.messageId) ? item : undefined; };
 
@@ -228,6 +251,9 @@ export function ChatPage(props: {
   /** Whether a reply is in front of the user, and no other page of the app in its place. */
   const shown = (id: string) => !around?.page() && store.messages().some((message) => message.id === id && !message.erased);
   cleanup(store.aloud.stop);
+  // Not while another page or something that is being changed has the user, or nothing pays for a message.
+  effect(() => store.next.inView.set(!around?.page() && !change() && !usedUp() && store.messages().every(({ id }) => edits.text(id) === undefined)));
+  cleanup(() => store.next.inView.set(false));
   announceReply(() => selected().id, () => store.messages().at(-1), () => Boolean(selected().temporary));
 
   /** Said on the page of a new chat, and in the list only where that page or its message box is not in view. */
@@ -303,6 +329,8 @@ export function ChatPage(props: {
   const atFoot = computed(() => written() || isPhone || windowSize().width < 720);
   // Notices stand over a message box at the foot.
   effect(() => { if (!atFoot()) noticeAbove.set(0); });
+  /** Why this is not all of the chat, once that does not pass by itself. */
+  const rest = () => { const { body, behind } = selected(); return body || behind === true ? undefined : behind; };
   const chat = () => (
     <View class="min-h-0 flex-1" style={{ paddingBottom: Math.max(keyboardFrame().height, insets().bottom) }}
       onFileDragEnter={() => dropping.set(!selected().binnedUntil && !store.opening())} onFileDragLeave={() => dropping.set(false)}
@@ -310,32 +338,44 @@ export function ChatPage(props: {
       <Each of={[selected().id]}>
         {() => (
           <If when={written() || store.opening()} else={
-            <If when={store.project()} else={<NewChat store={store} composer={atFoot() ? undefined : composer} />}>
+            <If when={store.project()} else={<NewChat store={store} composer={atFoot() ? undefined : composer} onExample={focusMessage} />}>
               {(current) => (
                 <ProjectPage store={store} project={current()} composer={atFoot() ? undefined : composer} onEdit={() => project.set({ project: current() })} onOpenFile={attachment.set}
                   onChosen={({ id }) => { endEditing(); store.engine.select(id); navigation.openChat(); }} />
               )}
             </If>
           }>
-            <If when={!selected().body && !store.opening()} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
-            <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} sought={sought()} onSought={() => sought.set(undefined)} wentAlone={store.unsent.wentAlone} edits={edits} onEditLast={(edit) => { editLast = edit; }} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
+            <If when={!selected().body && !store.opening()} else={<Unread body={selected().body} onRetry={() => void store.engine.readAll([selected().id])} />}>
+            <Transcript conversation={selected()} next={{ of: store.next.of, disabled: () => !store.next.usable(), ask: (question) => { if (store.next.ask(question)) backToMessage(); } }} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} sought={sought()} onSought={() => sought.set(undefined)} wentAlone={store.unsent.wentAlone} edits={edits} onEditLast={(edit) => { editLast = edit; }} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
               busy: store.streaming,
-              openAttachment: attachment.set,
+              openAttachment: openSent,
               ready: store.ready,
               edit: (message) => { endEditing(); editing.set(message); },
-              sendEdited: (message, text) => { endEditing(); void store.unsent.edit(message.id, text, store.model()); backToMessage(); },
+              sendEdited: (message, text) => {
+                endEditing();
+                void store.unsent.edit(message.id, text, store.model());
+                backToMessage();
+              },
+              askFirst: (text) => asksAboutLinks(store, text) ? askAboutLinks(store, text).catch(() => false) : undefined,
               unreadable: (message) => store.unreadable(attachmentsOf(message)),
               retry,
               thinking: () => store.thinking()?.levels.filter(({ value }) => value !== (store.thinking()?.chosen ?? store.thinking()?.usual)) ?? [],
-              rethink: (reply, level) => { endEditing(); store.chooseThinking(level); store.engine.retry(reply.id, store.model()); backToMessage(); },
+              rethink: (reply, level) => { store.chooseThinking(level); askOnceMore(reply, store.model()); },
               chooseModel: choosing.set,
               sayWish: (reply) => { endEditing(); wishing.set(reply); },
+              stop: () => { store.engine.stop(); backToMessage(); },
               resume: (reply) => { store.engine.resume(reply.id); backToMessage(); },
               switchVersion: (message, step) => { endEditing(); store.engine.switchVersion(message.id, step); },
               quote: selected().binnedUntil ? undefined : (passage) => field?.quote(passage),
               remembered: (id) => store.settings().memories?.flatMap((kept) => kept.from === id ? kept.text : []) ?? [],
+              research: store.features().research && store.features().search && {
+                offer: offerFor,
+                again: (start) => cardAgain.set({ start, model: store.model() }),
+                steer: (reply, said) => store.engine.steer(reply.id, said),
+              },
               openMemory: () => part.set("memory"),
               preview: opened.set,
+              openGiven: (message, file) => opened.set(givenItem(message.id, file, () => store.engine.givenFile(file.blob!))),
               saveGiven: (file) => saveGiven(store, file),
               branch: selected().temporary ? undefined : (reply) => {
                 endEditing();
@@ -351,6 +391,7 @@ export function ChatPage(props: {
           </If>
         )}
       </Each>
+      <If when={rest()}>{(why) => <Rest why={why()} onRetry={() => void store.engine.readRest(selected().id)} />}</If>
       <If when={atFoot() && !store.opening()}><View onLayout={({ bounds }) => noticeAbove.set(bounds.size.height)}>{composer()}</View></If>
       <If when={dropping()}>
         <View class="absolute inset-2 items-center justify-center gap-2 rounded-(--radius-composer) border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>
@@ -363,7 +404,7 @@ export function ChatPage(props: {
 
   return (
     <View class="flex-1">
-      <WithPreview item={preview()} messages={store.messages()} saveFile={store.saveFile} onItem={opened.set} onClose={() => { opened.set(undefined); backToMessage(); }}>
+      <WithPreview item={preview()} messages={store.messages()} readers={{ drawPdf: store.drawPdf, readPdf: store.readPdf }} saveFile={store.saveFile} onItem={opened.set} onClose={() => { opened.set(undefined); backToMessage(); }}>
         <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} trouble={store.history().unsaved ? t("list.unsaved") : undefined} onCreate={create} onSkip={focusMessage} list={list} settings={() => settingsPage()} onSettingsClose={() => settings.set(false)} chat={chat} heading={heading} trailing={trailing} />
       </WithPreview>
       <If when={signingIn()}>
@@ -384,8 +425,17 @@ export function ChatPage(props: {
       <If when={choosing()}>
         {(reply) => (
           <SheetFrame open title={t("again.modelTitle")} onClose={() => choosing.set(undefined)}>
-            <ModelList store={store} once current={reply().model} images={store.messages().some((message) => attachmentsOf(message).some(({ type }) => type === "image"))}
-              onCancel={() => choosing.set(undefined)} onSelect={(id) => { const { id: replyId } = reply(); choosing.set(undefined); endEditing(); store.engine.retry(replyId, id); }} />
+            <ModelList store={store} once current={reply().model} only={plannedFor(selected(), reply()) ? store.researches : undefined} images={store.messages().some((message) => attachmentsOf(message).some(({ type }) => type === "image"))}
+              onCancel={() => choosing.set(undefined)} onSelect={(id) => { const again = reply(); choosing.set(undefined); askOnceMore(again, id); }} />
+          </SheetFrame>
+        )}
+      </If>
+      <If when={cardAgain()}>
+        {(again) => (
+          <SheetFrame open title={t("research.plan")} onClose={() => cardAgain.set(undefined)}>
+            <SheetScroll>
+              <PlanCard bare id={again().start.id} steps={again().start.research?.steps ?? []} offer={offerFor(again().start.parentId ?? "", again().model)} />
+            </SheetScroll>
           </SheetFrame>
         )}
       </If>
@@ -400,12 +450,23 @@ export function ChatPage(props: {
   );
 }
 
+/** Under messages that are not all there are. */
+function Rest(props: { why: "stopped" | "damaged" | "newer"; onRetry: () => void }) {
+  const text = () => t(props.why === "stopped" ? "page.restStopped" : props.why === "newer" ? "page.restNewer" : "page.restDamaged");
+  return (
+    <View role="status" class="mx-auto w-full max-w-3xl flex-row flex-wrap items-center gap-3 px-4 py-2">
+      <Text class="min-w-0 flex-1 text-sm leading-5 text-muted-foreground">{text()}</Text>
+      <Button size="sm" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={props.onRetry} />
+    </View>
+  );
+}
+
 /** In place of messages that are not read yet, or cannot be. */
-function Unread(props: { failed: boolean; onRetry: () => void }) {
+function Unread(props: { body: Conversation["body"]; onRetry: () => void }) {
   return (
     <View class="min-h-0 flex-1 items-center justify-center gap-3 px-4">
-      <If when={props.failed}>
-        <Text role="alert" class="max-w-sm text-center text-sm leading-5 text-muted-foreground">{t("page.unread")}</Text>
+      <If when={props.body !== "absent" && props.body}>
+        <Text role="alert" class="max-w-sm text-center text-sm leading-5 text-muted-foreground">{t(props.body === "newer" ? "page.newer" : "page.unread")}</Text>
         <Button label={t("common.tryAgain")} icon={icons.rotateCw} onPress={props.onRetry} />
       </If>
     </View>

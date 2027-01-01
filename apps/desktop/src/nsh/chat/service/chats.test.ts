@@ -2,16 +2,26 @@
 import { expect, test } from "nsh/test";
 import { type ChatStorage, type ManyValues, memoryValues, roomy, type SharedValues, staged, unshared } from "../engine/storage";
 import { createChatEngine } from "../engine/engine";
-import { idleService } from "../engine/fake-service";
+import { fakeService, idleService } from "../engine/fake-service";
 import { deleteDate } from "../engine/auto-delete";
 import { decode, encode, recordsOf } from "../engine/stored";
-import { ChatError, type ChatSettings, type Conversation, type Memory } from "../engine/types";
+import { activePath, textOf } from "../engine/tree";
+import { chatModels } from "../engine/wire";
+import { ChatError, type ChatSettings, type Conversation, type Memory, type MessagePart } from "../engine/types";
+import en from "../locales/en.json" with { type: "json" };
 import { createChatStore } from "../store";
+import { SAYS } from "../way-back";
 import { type Bytes, fromBase64, fromUtf8, randomBytes, toBase64, utf8 } from "./bytes";
-import { deletionsWaiting, vaultChats } from "./chats";
-import { holdKey, newAccountKey, wrapChatKey } from "./keys";
+import { carryNote, deletionsWaiting, vaultChats } from "./chats";
+import { type AccountKey, holdKey, newAccountKey, wrapChatKey } from "./keys";
+import { modelService, type Stored, wired } from "./model-service";
 import { createService, type VaultService } from "./service";
+import { sumOf } from "./sum";
 import { type ServicePlatform, Unanswered } from "./channel";
+import { offered } from "../engine/trial";
+
+// Each of them still works for when it is offered again.
+for (const way of Object.keys(offered) as (keyof typeof offered)[]) offered[way] = true;
 
 const VAULT = "01941a00-0000-7000-8000-000000000001";
 const id = (n: number) => `01941a00-0000-7000-8000-${String(n).padStart(12, "0")}`;
@@ -21,46 +31,42 @@ const same = async (_key: Uint8Array, _place: unknown, content: Uint8Array) => c
 /** A service with so many chats of one message each, which gives 5 changes a page. */
 async function vaultWith(count: number, copy = memoryValues()) {
   const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
-  const changes = (await Promise.all(Array.from({ length: count }, async (_, n) => {
+  const model = modelService(5);
+  for (let n = 0; n < count; n++) {
     const chat = id(n * 2);
-    const record = (name: string, data: string) => ({ chats: [], records: [{ id: name, chat_id: chat, revision: 1, ciphertext: toBase64(utf8(data)) }] });
-    return [
-      { chats: [{ id: chat, deleted: false, wrapped_key: await wrapChatKey(key, chat, randomBytes(32)), key_version: 1 }], records: [] },
-      record(id(n * 2 + 1), `text ${n}`), record(chat, `head ${n}`),
-    ];
-  }))).flat();
+    model.rows.set(chat, { id: chat, seq: model.next(), deleted: false, wrapped_key: await wrapChatKey(key, chat, randomBytes(32)), key_version: 1 });
+    for (const [record, data] of [[id(n * 2 + 1), `text ${n}`], [chat, `head ${n}`]] as const) model.say({ id: record, chat_id: chat, revision: 1, ciphertext: toBase64(utf8(data)) });
+  }
   const asked: string[] = [];
+  let left = -1;
   const service: VaultService = {
     send: () => Promise.reject(new Error("Nothing is sent here.")),
     open: () => Promise.reject(new Error("Nothing is sent here.")),
     async ask<T>({ path }: { path: string }) {
       asked.push(path);
-      const query = new URLSearchParams(path.split("?")[1]);
-      const after = Number(query.get("after"));
-      const until = Math.min(after + 5, changes.length);
-      const page = changes.slice(after, until);
-      const records = page.flatMap((change) => change.records)
-        .filter((record) => query.has("chat") ? record.chat_id === query.get("chat") : !query.has("summaries") || record.id === record.chat_id);
-      return { cursor: until, more: until < changes.length, chats: page.flatMap((change) => change.chats), records } as T;
+      if (left-- === 0) throw new Unanswered();
+      return JSON.parse(JSON.stringify((await model.act("GET", path))[1])) as T;
     },
   };
   const chats = vaultChats({ service, key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy });
-  return { chats, asked };
+  /** The answer after so many more is lost. */
+  return { chats, asked, lose: (after: number) => { left = after; } };
 }
 
 test("many chats are read with the pages of all changes, not with a request for each", async () => {
   const { chats, asked } = await vaultWith(10);
   const ids = (await chats.heads()).map(({ chat }) => chat);
-  expect([ids.length, asked.length]).toEqual([10, 6]);
+  expect([ids.length, asked.length]).toEqual([10, 4]);
   const records = await chats.records(ids);
   expect(records.filter(({ data }) => data.startsWith("text")).length).toBe(10);
-  expect(asked.slice(6).every((path) => !path.includes("chat=") && !path.includes("summaries"))).toBe(true);
-  expect(asked.length).toBe(12);
+  expect(asked.slice(4).every((path) => !path.includes("chat=") && !path.includes("summaries"))).toBe(true);
+  // And once what each of them is to have.
+  expect([asked.length, asked.at(-1)]).toEqual([11, "/v1/inventory"]);
   // From here on only what is new is asked for, also for one chat.
   expect((await chats.records([ids[3]!])).length).toBe(2);
-  expect([asked.length, asked.at(-1)]).toEqual([13, `/v1/changes?after=30&chat=${ids[3]}`]);
+  expect([asked.length, asked.at(-1)]).toEqual([12, `/v1/changes?after=30&chat=${ids[3]}`]);
   expect((await chats.records(ids)).length).toBe(20);
-  expect(asked.length).toBe(14);
+  expect(asked.length).toBe(13);
 });
 
 test("what is damaged in the copy is read from the service again, and nothing else is", async () => {
@@ -78,7 +84,50 @@ test("what is damaged in the copy is read from the service again, and nothing el
   // Where not even the form is right, all is read again but what the user did here.
   await copy.setItem(`chat/${id(2)}`, "{");
   await copy.setItem(`waiting/${id(4)}`, JSON.stringify({ to: "remove", at: 1 }));
-  expect((await chats.heads()).map(({ chat }) => chat)).toEqual([id(0), id(2)]);
+  expect((await chats.heads()).filter(({ waits }) => !waits).map(({ chat }) => chat)).toEqual([id(0), id(2)]);
+});
+
+test("a record that does not open, here or at the service, keeps no other chat from being read", async () => {
+  const copy = memoryValues();
+  const { chats } = await vaultWith(3, copy);
+  await chats.sync!();
+  // Newer than what the service answers here, so reading it again does not help.
+  await copy.setItem(`chat/${id(2)}`, JSON.stringify({ seq: 99, key_version: 1, wrapped_key: toBase64(Uint8Array.of(2)) }));
+  const read = await chats.records([id(0), id(2), id(4)]);
+  expect(read.map(({ data }) => data).sort()).toEqual(["", "", "head 0", "head 2", "text 0", "text 2"]);
+});
+
+test("a damaged revision or cursor hides no message and no chat: they are read from the service again", async () => {
+  for (const damaged of ["x", "", "1", "0 AAAA", "-1 AAAA", "1.5 AAAA", "99 ?"]) {
+    const copy = memoryValues();
+    const { chats } = await vaultWith(2, copy);
+    await chats.sync!("all");
+    await copy.setItem(`record/${id(0)}/${id(1)}`, damaged);
+    expect([damaged, (await chats.records([id(0)])).map(({ data }) => data).sort(), await copy.getItem(`record/${id(0)}/${id(1)}`)]).toEqual([damaged, ["head 0", "text 0"], `1 ${toBase64(utf8("text 0"))}`]);
+  }
+  for (const key of [`cursor/${id(0)}`, "cursor/", "cursor/all"]) {
+    const copy = memoryValues();
+    const { chats, asked } = await vaultWith(2, copy);
+    await chats.heads();
+    await chats.records([id(0)]);
+    await copy.setItem(key, "x");
+    expect([key, (await chats.records([id(0)])).length, (await chats.heads()).length, asked.length < 12]).toEqual([key, 2, 2, true]);
+  }
+});
+
+test("a read that broke off is not taken for all there is, and goes on from there", async () => {
+  const copy = memoryValues();
+  const { chats, asked, lose } = await vaultWith(3, copy);
+  // The second page of the list is lost, and then that of all chats.
+  lose(1);
+  expect((await chats.heads()).length).toBe(2);
+  lose(1);
+  const some = await chats.records([id(0), id(4)]);
+  expect([some.length, [...some.partial!], some.failure instanceof Unanswered]).toEqual([2, [id(0), id(4)], true]);
+  const all = await chats.records([id(0), id(4)]);
+  expect([all.length, all.partial!.size, all.failure]).toEqual([4, 0, undefined]);
+  expect((await chats.heads()).length).toBe(3);
+  expect(asked.length < 12).toBe(true);
 });
 
 test("without room on the device all goes on in memory, and what was there stays as it was", async () => {
@@ -102,17 +151,17 @@ test("without room on the device all goes on in memory, and what was there stays
 test("a copy that is too old is read again whole, and the service is told so on every further page", async () => {
   const asked: string[] = [];
   const answers: ([number, object] | undefined)[] = [
-    [200, { cursor: 5, more: false, chats: [], records: [] }],
+    [200, { cursor: 5, more: false, chats: [], records: [], sum: sumOf([]) }],
     [410, { error: { kind: "resync", message: "Too old." } }],
     [200, { cursor: 3, more: true, chats: [], records: [] }],
     [200, { cursor: 6, more: true, chats: [], records: [] }],
-    [200, { cursor: 8, more: false, chats: [], records: [] }],
+    [200, { cursor: 8, more: false, chats: [], records: [], sum: sumOf([]) }],
     [200, { cursor: 9, more: true, chats: [], records: [] }],
-    [200, { cursor: 10, more: false, chats: [], records: [] }],
+    [200, { cursor: 10, more: false, chats: [], records: [], sum: sumOf([]) }],
     [410, { error: { kind: "resync", message: "Too old." } }],
     [200, { cursor: 4, more: true, chats: [], records: [] }],
     undefined,
-    [200, { cursor: 11, more: false, chats: [], records: [] }],
+    [200, { cursor: 11, more: false, chats: [], records: [], sum: sumOf([]) }],
   ];
   const platform = {
     openChannel: () => ({
@@ -221,20 +270,22 @@ test("a chat that another tab learns is deleted does not come back with an answe
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect((await other.heads()).length).toBe(0);
     arrive();
-    expect(await opening).toEqual([]);
+    expect([...await opening]).toEqual([]);
     expect((await values.keys()).filter((name) => !name.startsWith("cursor/"))).toEqual([]);
   }
 });
 
 test("a late answer to one tab does not undo what another tab did since", async () => {
+  let isBack = false;
   let arrive = () => {};
   const late = new Promise<void>((resolve) => { arrive = resolve; });
   const { one, other, values, wrapped } = await twoTabs({ "cursor/": "1" }, async (request) => {
-    if (request.startsWith("GET")) return { cursor: 1, more: false, chats: [], records: [] };
-    if (request.startsWith("DELETE")) return { id: id(0), seq: 7, deleted: false, ...wrapped };
+    if (request.startsWith("GET")) return { cursor: 1, more: false, chats: [], records: [], sum: sumOf([[id(0), `${isBack ? 7 : 1} 1`]]) };
+    if (request.startsWith("DELETE")) isBack = true;
+    if (request.startsWith("DELETE")) return { id: id(0), before: 6, seq: 7, deleted: false, ...wrapped };
     if (!request.endsWith("/bin")) return undefined;
     await late;
-    return { id: id(0), seq: 6, deleted: false, ...wrapped, binned_until: "2027-01-30T00:00:00Z" };
+    return { id: id(0), before: 1, seq: 6, deleted: false, ...wrapped, binned_until: "2027-01-30T00:00:00Z" };
   }, { moment: () => new Promise((resolve) => setTimeout(resolve, 1)) });
   await one.bin(id(0));
   const restored = other.restore(id(0));
@@ -249,77 +300,38 @@ test("a late answer to one tab does not undo what another tab did since", async 
 });
 
 /** A service with chats that other devices change too, and devices of the same account whose connection can go. */
-async function devices(chats: number[]) {
+async function devices(chats: number[], page?: number) {
   const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
-  let seq = 0;
-  const rows = new Map<string, { id: string; seq: number; deleted: boolean; binned_until?: string; delete_at?: string | null; wrapped_key?: string; key_version: number }>();
-  const records = new Map<string, { id: string; chat_id: string; revision: number; ciphertext: string; seq: number }>();
-  const say = (chat: number, n: number, revision: number, data: string) => void records.set(id(n), { id: id(n), chat_id: id(chat), revision, ciphertext: toBase64(utf8(data)), seq: ++seq });
+  const model = modelService(page);
+  const { rows, blobs } = model;
+  const records = model.records as Map<string, Required<Stored>>;
+  const say = (chat: number, n: number, data: string) => model.say({ id: id(n), chat_id: id(chat), revision: 1, ciphertext: toBase64(utf8(data)) });
   for (const chat of chats) {
-    rows.set(id(chat), { id: id(chat), seq: ++seq, deleted: false, wrapped_key: await wrapChatKey(key, id(chat), randomBytes(32)), key_version: 1 });
-    say(chat, chat, 1, "head");
-    say(chat, chat + 1, 1, "text");
+    rows.set(id(chat), { id: id(chat), seq: model.next(), deleted: false, wrapped_key: await wrapChatKey(key, id(chat), randomBytes(32)), key_version: 1 });
+    say(chat, chat, "head");
+    say(chat, chat + 1, "text");
   }
+  /** What is not only read, but for dates and blobs. */
   const asked: string[] = [];
-  const act = async (method: string, path: string, body?: Uint8Array): Promise<[number, object]> => {
-    const [, , , chat, part, record] = path.split("?")[0]!.split("/");
-    if (chat === "delete-at") {
-      const { chats: dates } = JSON.parse(new TextDecoder().decode(body)) as { chats: { id: string; delete_at: string | null }[] };
-      for (const date of dates) rows.set(date.id, { ...rows.get(date.id)!, ...date, seq: ++seq });
-      return [200, { chats: dates }];
-    }
-    const row = rows.get(chat ?? "");
-    if (method !== "GET") asked.push(`${method} ${path}`);
-    if (method === "GET") {
-      const query = new URLSearchParams(path.split("?")[1]);
-      if (query.has("wait")) await new Promise((resolve) => setTimeout(resolve, 5));
-      const after = Number(query.get("after"));
-      const only = query.get("chat");
-      return [200, {
-        cursor: seq, more: false, chats: [...rows.values()].filter((one) => one.seq > after && (!only || one.id === only)),
-        records: [...records.values()].filter((one) => one.seq > after && !rows.get(one.chat_id)!.deleted && (!only || one.chat_id === only) && (!query.has("summaries") || one.id === one.chat_id)),
-      }];
-    }
-    if (!row && method === "PUT" && !part) {
-      rows.set(chat!, { ...JSON.parse(new TextDecoder().decode(body)), id: chat!, seq: ++seq, deleted: false });
-      return [200, {}];
-    }
-    if (!row || row.deleted) return method === "DELETE" && !part ? [200, {}] : [404, { error: { kind: "notFound", message: "Gone." } }];
-    if (part === "records") {
-      const { revision, ciphertext } = JSON.parse(new TextDecoder().decode(body)) as { revision: number; ciphertext: string };
-      const current = records.get(record!);
-      if (revision !== (current?.revision ?? 0) + 1) return [409, { error: { kind: "conflict", message: "Not the next." }, current }];
-      records.set(record!, { id: record!, chat_id: chat!, revision, ciphertext, seq: ++seq });
-      return [200, {}];
-    }
-    if (!part && method === "PUT") return [409, { error: { kind: "conflict", message: "It is there." } }];
-    if (!part) rows.set(row.id, { id: row.id, seq: ++seq, deleted: true, key_version: 1 });
-    else if (Boolean(row.binned_until) !== (method === "PUT")) rows.set(row.id, { ...row, seq: ++seq, binned_until: method === "PUT" ? "2027-01-30T00:00:00Z" : undefined });
-    return [200, rows.get(row.id)!];
-  };
   const connection: { up: boolean; /** Nothing arrives, and nobody is told so. */ hangs?: boolean; answer?: (method: string, path: string) => Promise<void> | void } = { up: true };
   /** With no copy given, a device of its own, which is always online. */
   const tab = (copy?: SharedValues) => {
-    const platform = {
-      openChannel: () => ({
-        confirm: async () => {},
-        async send({ method, path, body }) {
-          if (copy && !connection.up) throw new Unanswered();
-          if (copy && connection.hangs) return new Promise(() => {});
-          const [status, value] = await act(method, path, body);
-          if (copy) await connection.answer?.(method, path);
-          return { status, body: new Response(JSON.stringify(value)).body! };
-        },
-      }),
-    } as Pick<ServicePlatform, "openChannel"> as ServicePlatform;
-    const instance = "https://chat.example";
-    const own = createService(platform, [instance], "one");
-    const service: VaultService = { open: (ask) => own.open({ ...ask, instance }), send: (ask) => own.send({ ...ask, instance }), ask: (ask) => own.ask({ ...ask, instance }) };
+    const service = wired(async (method, path, body) => {
+      if (copy && !connection.up) throw new Unanswered();
+      if (copy && connection.hangs) return new Promise(() => {});
+      if (method !== "GET" && !path.endsWith("/delete-at")) asked.push(`${method} ${path.split("?")[0]}`);
+      if (path.includes("&wait=")) await new Promise((resolve) => setTimeout(resolve, 5));
+      const answer = await model.act(method, path, body);
+      if (copy) await connection.answer?.(method, path);
+      return answer;
+    });
     return vaultChats({ service, key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy: copy ?? memoryValues() });
   };
-  return { tab, rows, records, asked, connection };
+  return { tab, rows, records, blobs, asked, connection, model };
 }
-const shown = async (chats: ReturnType<typeof vaultChats>) => (await chats.heads()).map(({ chat, binnedUntil }) => `${Number(chat.slice(-12))}${binnedUntil ? " in the bin" : ""}`).sort();
+/** As if the user were asked right now. */
+const remove = async (chats: ChatStorage, chat: string, after?: Promise<unknown>) => chats.remove({ chat, state: (await chats.heads(true)).find((one) => one.chat === chat)?.state }, after);
+const shown = async (chats: ReturnType<typeof vaultChats>) => (await chats.heads()).filter(({ waits }) => !waits).map(({ chat, binnedUntil }) => `${Number(chat.slice(-12))}${binnedUntil ? " in the bin" : ""}`).sort();
 const pause = () => new Promise((resolve) => setTimeout(resolve, 30));
 const aChat = (chat: number, about: Partial<Conversation> = {}): Conversation => ({
   id: id(chat), title: `About ${chat}`, createdAt: 1, updatedAt: 1, chosen: {}, ...about,
@@ -335,13 +347,12 @@ test("what is deleted without a connection is gone here at once and after a rest
   await Promise.all([first.heads(), other.heads()]);
   await first.records([id(10), id(20), id(30)]);
   connection.up = false;
-  await first.remove(id(10));
+  await remove(first, id(10));
   await first.bin(id(20));
   expect([await shown(first), await deletionsWaiting(copy)]).toEqual([["20 in the bin", "30"], 2]);
-  expect((await other.changes!()).changes.map(({ chat, head }) => [chat, Boolean(head?.binnedUntil)])).toEqual([[id(20), true], [id(10), false]]);
-  // Nothing of it stays, but that it is to be deleted.
-  expect((await values.keys()).filter((name) => name.includes(id(10)))).toEqual([`waiting/${id(10)}`]);
-  expect(Object.keys(JSON.parse((await values.getItem(`waiting/${id(10)}`))!)).sort()).toEqual(["at", "to"]);
+  expect((await other.changes!()).changes.map(({ chat, head }) => [chat, Boolean(head?.binnedUntil)])).toEqual([[id(10), false], [id(20), true]]);
+  // It stays until the service has done it: the chat may have changed there.
+  expect((await values.keysOf(`record/${id(10)}`)).length).toBe(2);
 
   // The app was closed. Two tabs open, and one of them does it.
   const again = [tab(copy), tab(copy)] as const;
@@ -350,7 +361,7 @@ test("what is deleted without a connection is gone here at once and after a rest
   connection.up = true;
   await Promise.all(again.map(async (one) => { await one.heads(); await one.changes!(); }));
   await pause();
-  expect([asked, rows.get(id(10))!.deleted, Boolean(rows.get(id(20))!.binned_until)]).toEqual([[`DELETE /v1/chats/${id(10)}`, `PUT /v1/chats/${id(20)}/bin`], true, true]);
+  expect([asked.sort(), rows.get(id(10))!.deleted, Boolean(rows.get(id(20))!.binned_until)]).toEqual([[`DELETE /v1/chats/${id(10)}`, `PUT /v1/chats/${id(20)}/bin`], true, true]);
   expect([await shown(again[1]), await deletionsWaiting(copy), (await values.keys()).filter((name) => name.startsWith("waiting/"))]).toEqual([["20 in the bin", "30"], 0, []]);
 });
 
@@ -358,11 +369,11 @@ test("what was deleted without a connection is sent while a question for changes
   const { tab, asked, connection } = await devices([10]);
   const here = tab(sharedCopy(memoryValues(), async () => {}));
   await here.heads();
-  connection.answer = (method) => method === "GET" ? new Promise(() => {}) : undefined;
+  connection.answer = (_, path) => path.startsWith("/v1/changes") ? new Promise(() => {}) : undefined;
   void here.changes!();
   await pause();
   connection.up = false;
-  await here.remove(id(10));
+  await remove(here, id(10));
   await pause();
   asked.length = 0;
   connection.up = true;
@@ -420,7 +431,7 @@ test("without room to note a deletion it only counts once the service has it", a
   expect(Boolean(rows.get(id(30))!.binned_until)).toBe(true);
   connection.up = false;
   await expect(here.bin(id(10))).rejects.toThrow();
-  await expect(here.remove(id(20))).rejects.toThrow();
+  await expect(remove(here, id(20))).rejects.toThrow();
   connection.up = true;
   await here.changes!();
   await pause();
@@ -431,7 +442,7 @@ test("without room to note a deletion it only counts once the service has it", a
 test("the last thing a person did to a chat here is done, whether the answer to the one before came, is late or is lost", async () => {
   const presses = ["bin", "restore", "remove"] as const;
   const wrong: unknown[] = [];
-  const press = (one: ChatStorage, what: (typeof presses)[number], chat: string) => one[what](chat).catch(() => {});
+  const press = (one: ChatStorage, what: (typeof presses)[number], chat: string) => (what === "remove" ? remove(one, chat) : one[what](chat)).catch(() => {});
   await Promise.all([false, true].flatMap((binned) => presses.flatMap((first) => presses.flatMap((second) => (["there", "late", "lost"] as const).map(async (answer) => {
     const { tab, rows, asked, connection } = await devices([10, 20]);
     if (binned) await tab().bin(id(10));
@@ -458,7 +469,9 @@ test("the last thing a person did to a chat here is done, whether the answer to 
     connection.up = true;
     await here.changes!();
     await pause();
-    const last = first === "remove" ? first : second;
+    // Of one whose answer was lost nobody can tell that nothing else came in between: the chat is back, and the person is asked again.
+    const isUnsure = answer === "lost" && binned === (first === "restore");
+    const last = first !== "remove" && second === "remove" && isUnsure ? first : first === "remove" ? first : second;
     const found = [rows.get(id(10))!.deleted, Boolean(rows.get(id(10))!.binned_until), await shown(here)];
     const wanted = [last === "remove", last === "bin", last === "remove" ? ["20"] : last === "bin" ? ["10 in the bin", "20"] : ["10", "20"]];
     if (JSON.stringify(found) !== JSON.stringify(wanted)) wrong.push({ binned, first, second, answer, found, asked });
@@ -466,7 +479,7 @@ test("the last thing a person did to a chat here is done, whether the answer to 
   expect(wrong).toEqual([]);
 });
 
-test("what a person deleted for good goes, also when another device wrote in it, or took it out of the bin, since", async () => {
+test("what a person deleted without a connection is back when another device wrote in it, or took it out of the bin, since, and goes otherwise", async () => {
   const { tab, rows, connection } = await devices([10, 20, 30]);
   const elsewhere = tab();
   await elsewhere.heads();
@@ -475,13 +488,13 @@ test("what a person deleted for good goes, also when another device wrote in it,
   const here = tab(sharedCopy(memoryValues(), async () => {}));
   await here.heads();
   connection.up = false;
-  for (const chat of [10, 20]) await here.remove(id(chat));
+  for (const chat of [10, 20, 30]) await remove(here, id(chat));
   await elsewhere.write({ chat: id(10), id: id(10), revision: 2, data: "newer" });
   await elsewhere.restore(id(20));
   connection.up = true;
   await here.changes!();
   await pause();
-  expect([[10, 20, 30].map((chat) => rows.get(id(chat))!.deleted), await shown(here)]).toEqual([[true, true, false], ["30"]]);
+  expect([[10, 20, 30].map((chat) => rows.get(id(chat))!.deleted), await shown(here)]).toEqual([[false, false, true], ["10", "20"]]);
 });
 
 test("a deletion waits for what is being written to the chat, and one that the service refuses keeps no other from going", async () => {
@@ -489,12 +502,12 @@ test("a deletion waits for what is being written to the chat, and one that the s
   const here = tab(sharedCopy(memoryValues(), async () => {}));
   await here.heads();
   const writing = here.write({ chat: id(10), id: id(10), revision: 2, data: "renamed" });
-  await here.remove(id(10), writing);
+  await remove(here, id(10), writing);
   await pause();
   expect([asked.map((one) => one.split(" ")[0]), await shown(here)]).toEqual([["PUT", "DELETE"], ["20", "30"]]);
   connection.answer = (method, path) => { if (path.endsWith(id(20))) throw new ChatError("forbidden", "Broken."); };
-  await here.remove(id(20));
-  await here.remove(id(30));
+  await remove(here, id(20));
+  await remove(here, id(30));
   await pause();
   expect(rows.get(id(30))!.deleted).toBe(true);
 });
@@ -525,7 +538,7 @@ test("a chat is taken out of the bin, and while its answer is late or lost all e
     press(engine);
     // Neither what is saved nor another tab waits for the answer.
     engine.setInstructions("Be brief.");
-    if (name !== "delete all") await tab(copy).remove(id(40));
+    if (name !== "delete all") await remove(tab(copy), id(40));
     await pause();
     const meanwhile = [records.has(VAULT), rows.get(id(40))!.deleted];
     go();
@@ -538,7 +551,8 @@ test("a chat is taken out of the bin, and while its answer is late or lost all e
   })));
   expect(found).toEqual([false, true].flatMap((lost) => [
     ["bin another", lost, true, true, "restored", ["list", "bin", "list"]], ["delete another", lost, true, true, "restored", ["list", "deleted", "list"]],
-    ["delete it", lost, true, true, "gone", ["deleted", "list", "list"]], ["delete all", lost, true, true, "gone", ["deleted", "deleted", "deleted"]],
+    // Of one whose answer was lost nobody can tell that nothing else came in between, so it is back, and the person is asked again.
+    ["delete it", lost, true, true, lost ? "restored" : "gone", [lost ? "list" : "deleted", "list", "list"]], ["delete all", lost, true, true, lost ? "restored" : "gone", [lost ? "list" : "deleted", "deleted", "deleted"]],
   ]));
 });
 
@@ -579,9 +593,9 @@ test("a deletion that this device could not note at first is noted when it is tr
   const here = tab({ ...copy, together: (work) => full ? Promise.reject(new Error("The disk is full.")) : copy.together(work) });
   await here.heads();
   full = true;
-  await expect(here.remove(id(10), Promise.resolve())).rejects.toThrow("The disk is full.");
+  await expect(remove(here, id(10), Promise.resolve())).rejects.toThrow("The disk is full.");
   full = false;
-  await here.remove(id(10));
+  await remove(here, id(10));
   await pause();
   expect([rows.get(id(10))!.deleted, await deletionsWaiting(copy), await shown(here)]).toEqual([true, 0, ["20"]]);
 });
@@ -615,8 +629,9 @@ test("the list shows as this device has it while the service is slow, and what i
   connection.answer = (_, path) => { paths.push(path); return slow; };
   const chats = tab(copy);
   expect((await chats.heads(true)).map(({ chat }) => chat)).toEqual([id(100), id(102)]);
-  // A chat that was not opened here yet has nothing to show, and one that was does.
-  expect(await chats.records([id(100)], undefined, true)).toEqual([]);
+  // A chat that was not opened here yet has nothing to show but its place in the list, and is not taken for an empty one.
+  const unopened = await chats.records([id(100)], undefined, true);
+  expect([unopened.map((record) => record.id), unopened.partial?.has(id(100))]).toEqual([[id(100)], true]);
   const news = chats.changes!();
   answer();
   expect((await news).changes.map(({ chat }) => chat)).toEqual([id(104)]);
@@ -681,6 +696,7 @@ test("while the list cannot be read, no date to delete a chat comes from what th
   const later = deleteDate({ updatedAt: now }, 30, now)!;
   const { revision, ciphertext } = records.get(id(10))!;
   await elsewhere.write({ chat: id(10), id: id(10), revision: revision + 1, data: encode({ ...decode<Conversation>(fromUtf8(fromBase64(ciphertext))), updatedAt: now }) });
+  await elsewhere.sync!();
   await elsewhere.setDeleteDates([{ chat: id(10), deleteAt: later }]);
   const dates: string[] = [];
   let lost = true;
@@ -723,11 +739,15 @@ test("in an app, what is deleted while a search still keeps what it read does no
     const search = here.records(chats.map(id)).catch(() => []);
     await new Promise((resolve) => setTimeout(resolve, 2 * moment));
     connection.up = false;
-    await here.remove(id(100));
+    await remove(here, id(100));
     await search;
+    connection.up = true;
+    await here.deliver!();
+    await here.delivered!();
+    await here.sync!();
     return (await copy.keys()).filter((key) => key.includes(id(100)));
   }));
-  expect(left).toEqual(left.map(() => [`waiting/${id(100)}`]));
+  expect(left).toEqual(left.map(() => []));
 });
 
 test("in an app, a chat deleted for good right after it went into the bin is deleted, whenever the answer to the bin comes", async () => {
@@ -737,7 +757,7 @@ test("in an app, a chat deleted for good right after it went into the bin is del
     await here.heads();
     await here.bin(id(10));
     await new Promise((resolve) => setTimeout(resolve, moment));
-    await here.remove(id(10));
+    await remove(here, id(10));
     await pause();
     await pause();
     return rows.get(id(10))!.deleted;
@@ -846,6 +866,19 @@ test("a computer deleted without a connection waits for the service, also after 
   third.dispose();
 });
 
+test("a file goes out for its run, and never without the key of the computer", async () => {
+  const { tab, asked } = await devices([]);
+  const storage = tab();
+  const file = { id: id(41), data: utf8("month,amount") };
+  const { signal } = new AbortController();
+  const send = () => storage.sendRunFile!(id(7), id(40), file, signal).catch(({ kind }: ChatError) => kind);
+  expect([await send(), asked]).toEqual(["notFound", []]);
+  await storage.write({ chat: id(40), id: id(40), revision: 1, data: encode({ kind: "computer" }) });
+  asked.length = 0;
+  await send();
+  expect(asked.map((line) => line.split(" ").slice(0, 2))).toEqual([["PUT", `/v1/runs/${id(7)}/files/${id(41)}`]]);
+});
+
 test("without room to note it, a computer is deleted only as long as the page is open, and the app says so", async () => {
   const { tab, rows, connection } = await devices([]);
   await tab().write({ chat: id(40), id: id(40), revision: 1, data: encode({ kind: "computer", files: { size: 7, savedAt: 9 } }) });
@@ -883,7 +916,8 @@ test("a note of a chat that was deleted for good goes with it", async () => {
   await here.heads();
   connection.up = false;
   expect(await here.note!(id(10), () => "note")).toBe(true);
-  await elsewhere.remove(id(10));
+  await elsewhere.heads();
+  await remove(elsewhere, id(10));
   await pause();
   connection.up = true;
   await here.heads();
@@ -1012,20 +1046,35 @@ test("a note never takes back when a chat was last used, nor when it is to be de
   again.engine.dispose();
 });
 
-test("the computer turned on without a connection is kept, also when another device turned on web search", async () => {
-  const { open, stored, copy, elsewhereChange } = await sharedChat();
-  const here = await open();
-  here.own.up = false;
-  here.engine.select(id(10));
-  here.engine.setComputer(true);
-  await pause();
-  here.engine.dispose();
-  await elsewhereChange({ search: true });
-  const again = await open();
-  for (let tries = 0; tries < 100 && again.engine.waits(); tries++) await pause();
-  await pause();
-  expect([stored().computer, stored().search, again.chat().computer, again.chat().search, await copy.keysOf("noted/")]).toEqual([true, undefined, true, undefined, []]);
-  again.engine.dispose();
+test("settings that wait with a key of their own outlast any number of changes of the account key, and one that does not open is set aside and told", async () => {
+  const [old, next, last] = await Promise.all([1, 2, 3].map((version) => holdKey(newAccountKey(), { vault: VAULT, version }))) as [AccountKey, AccountKey, AccountKey];
+  const copy = unshared(memoryValues());
+  const service = { send: () => Promise.reject(new Unanswered()), open: () => Promise.reject(new Unanswered()), ask: () => Promise.reject(new Unanswered()) } as VaultService;
+  const on = (key: AccountKey) => vaultChats({ service, key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy });
+  const note = (key: AccountKey, data: string) => on(key).note!(VAULT, () => data);
+  const noted = async (key: AccountKey) => (await on(key).noted!(VAULT)).get(VAULT);
+  expect(await note(old, "first")).toBe(true);
+  await carryNote(copy, old, next);
+  // The app may end before the new key is kept.
+  expect([await noted(old), await noted(next)]).toEqual(["first", "first"]);
+  // A key that never took its place, as the service could not be asked, pushes nothing out, however often that is tried.
+  for (let tries = 0; tries < 6; tries++) await carryNote(copy, next, await holdKey(newAccountKey(), { vault: VAULT, version: 3 }));
+  expect(await noted(next)).toBe("first");
+  // A wrap that is damaged is no reason to fail.
+  const at = `noted/${VAULT}`;
+  await copy.setItem(at, `damaged ${await copy.getItem(at)}`);
+  await carryNote(copy, next, last);
+  expect([await noted(next), await noted(last)]).toEqual(["first", "first"]);
+
+  // One that was noted with the old key after all, as by another tab: nothing takes its place, and the next one is not lost.
+  await copy.removeItem(at);
+  await note(old, "late");
+  expect([await note(last, "second"), await noted(last), await on(last).asideNotes!()]).toEqual([true, "second", 1]);
+  await carryNote(copy, old, last);
+  expect(await on(last).asideNotes!()).toBe(1);
+  // Once there is room for it, it is among the others again.
+  await copy.removeItem(at);
+  expect([await on(last).asideNotes!(), await noted(last)]).toEqual([0, "late"]);
 });
 
 test("the note of a newer version is left as it is", async () => {
@@ -1216,17 +1265,583 @@ test("what is done to all chats is done to those that only the service has, or n
     connection.up = false;
     await add(70);
     const before = listed();
-    expect([task, before.length, await store[task](), listed(), undone(), await deletionsWaiting(copy), store.unsent.draft().text])
+    /** With the question before it. */
+    const run = async () => {
+      if (task === "binAll") return store.binAll();
+      const asked = await store.asked(task === "emptyBin" ? "bin" : "all");
+      return asked ? store[task](asked) : "unasked";
+    };
+    expect([task, before.length, await run(), listed(), undone(), await deletionsWaiting(copy), store.unsent.draft().text])
       .toEqual([task, 6, "unasked", before, 7, 0, "Not sent"]);
 
     // It breaks once the service has done some of it.
     connection.up = true;
     connection.answer = (method) => { if (method !== "GET") connection.up = false; };
-    expect([await store[task](), undone() > 0]).toEqual(["left", true]);
+    expect([await run(), undone() > 0]).toEqual(["left", true]);
     connection.answer = undefined;
     connection.up = true;
-    expect([await store[task](), undone()]).toEqual(["done", 0]);
+    expect([await run(), undone()]).toEqual(["done", 0]);
     expect(store.unsent.draft().text).toBe(task === "emptyBin" ? "Not sent" : "");
     store.engine.dispose();
   }
+});
+
+// --- What was lost once. `no-loss.test.ts` looks for the rest. ---
+
+/** A device with an engine, over a service that has these chats. */
+async function withEngine(chats: Conversation[], page?: number) {
+  const made = await devices([], page);
+  const elsewhere = made.tab();
+  for (const one of chats) for (const record of recordsOf(one)) await elsewhere.write(record);
+  const values = memoryValues();
+  const copy = sharedCopy(values, async () => {});
+  const open = async (retryDelay = 5) => {
+    const engine = createChatEngine({ transport: idleService(), storage: made.tab(copy), account: VAULT, device: memoryValues(), retryDelay: () => retryDelay, onChange: () => {} });
+    await Promise.all([engine.load(), engine.verify()]);
+    await pause();
+    return { engine, chat: (n: number) => engine.state().conversations.find((one) => one.id === id(n)) };
+  };
+  return { ...made, elsewhere, values, copy, open };
+}
+const saying = (chat: number, ...texts: string[]): Conversation => ({
+  ...aChat(chat), messages: texts.map((text, at) => ({ role: "user", id: id(chat + 1 + at), parentId: at ? id(chat + at) : null, createdAt: at + 1, parts: [{ type: "text", text }] })),
+});
+const textsOf = (chat?: Conversation) => chat?.messages.map((message) => message.erased ? "erased" : textOf(message));
+
+test("a file of the copy that is gone takes nothing with it: deleting the message beside it deletes that one, and an export has both", async () => {
+  const { open, values, rows, records } = await withEngine([saying(10, "One", "Two"), saying(20, "Other")]);
+  const { engine, chat } = await open();
+  engine.select(id(10));
+  await engine.readAll();
+  await values.removeItem(`record/${id(10)}/${id(12)}`);
+  await engine.erase(id(11), false);
+  await engine.saved();
+  await pause();
+  expect([rows.get(id(10))!.deleted, textsOf(chat(10)), decode<{ parts: unknown[] }>(fromUtf8(fromBase64(records.get(id(12))!.ciphertext))).parts.length]).toEqual([false, ["erased", "Two"], 1]);
+  // The same for what describes a chat.
+  await values.removeItem(`record/${id(20)}/${id(20)}`);
+  const whole = await engine.readWhole();
+  expect([whole.chats.map(({ title }) => title).sort(), whole.partial.size, whole.unread, whole.heard]).toEqual([["About 20", "Two"], 0, [], true]);
+  engine.dispose();
+});
+
+test("a chat that another device took out of the bin since the question is not deleted with the bin, and is back in the list", async () => {
+  const { open, elsewhere, rows } = await withEngine([aChat(10), aChat(20)]);
+  for (const chat of [10, 20]) await elsewhere.bin(id(chat));
+  await pause();
+  const { engine, chat } = await open();
+  const asked = await engine.asked("bin");
+  await elsewhere.restore(id(20));
+  await pause();
+  expect(asked.chats.length).toBe(2);
+  expect(await engine.emptyBin(asked)).toBe("left");
+  await pause();
+  expect([10, 20].map((chat) => rows.get(id(chat))!.deleted)).toEqual([true, false]);
+  expect([chat(10), chat(20)?.title, chat(20)?.binnedUntil]).toEqual([undefined, "About 20", undefined]);
+  engine.dispose();
+});
+
+test("two reads that were cut off make no whole chat, and a newer entry in the list without its messages lets nothing be sent", async () => {
+  const model = modelService(2);
+  const key = await holdKey(newAccountKey(), { vault: VAULT, version: 1 });
+  let left = Infinity;
+  const tab = (copy: SharedValues, cut: boolean) => vaultChats({
+    service: wired(async (...asked) => { if (cut && left-- <= 0) throw new Unanswered(); return model.act(...asked); }),
+    key, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy,
+  });
+  const elsewhere = tab(memoryValues(), false);
+  for (const record of recordsOf(saying(10, "One", "Two", "Three", "Four"))) await elsewhere.write(record);
+  const here = tab(memoryValues(), true);
+  await here.heads();
+  for (const what of ["all", id(10)]) {
+    left = 1;
+    await here.sync!(what).catch(() => {});
+  }
+  left = 0;
+  const some = await here.records([id(10)]);
+  expect([some.length, some.partial!.has(id(10)), some.failure instanceof Unanswered]).toEqual([5, true, true]);
+  left = Infinity;
+  expect([(await here.records([id(10)])).length, (await here.records([id(10)])).partial!.size]).toEqual([5, 0]);
+
+  // Another device writes on. This one hears of the chat, and not of the message.
+  await elsewhere.write(recordsOf(saying(10, "One", "Two", "Three", "Four", "Five"))[4]!);
+  await elsewhere.write({ ...recordsOf({ ...aChat(10), updatedAt: 9 }).at(-1)!, revision: 2 });
+  await here.sync!();
+  left = 0;
+  const engine = createChatEngine({ transport: idleService(), storage: here, account: VAULT, device: memoryValues(), retryDelay: () => 5, onChange: () => {} });
+  await Promise.all([engine.load(), engine.verify()]);
+  engine.select(id(10));
+  await pause();
+  const now = () => engine.state().conversations.find((one) => one.id === id(10))!;
+  expect([textsOf(now()), Boolean(now().behind), engine.send({ text: "On top" }, "m")]).toEqual([["One", "Two", "Three", "Four"], true, false]);
+  left = Infinity;
+  await engine.readRest(id(10));
+  expect([textsOf(now()), now().behind]).toEqual([["One", "Two", "Three", "Four", "Five"], undefined]);
+  engine.dispose();
+});
+
+test("a question that is not saved stays and is exported though a newer app wrote beside it, and nobody asks for that again and again", async () => {
+  const { open, elsewhere, connection, model } = await withEngine([saying(10, "One")]);
+  const { engine, chat } = await open();
+  engine.select(id(10));
+  await pause();
+  model.fill(true);
+  // No room, so the question is only here.
+  engine.send({ text: "Mine" }, "m");
+  await pause();
+  model.fill(false);
+  await elsewhere.write({ chat: id(10), id: id(15), revision: 1, data: JSON.stringify({ version: 99, value: {} }) });
+  await elsewhere.write({ ...recordsOf({ ...aChat(10), updatedAt: 9 }).at(-1)!, revision: 2 });
+  for (let tries = 0; tries < 100 && !chat(10)!.behind; tries++) await pause();
+  let reads = 0;
+  connection.answer = (_, path) => { if (path.includes(`chat=${id(10)}`)) reads += 1; };
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  expect([chat(10)!.behind, textsOf(chat(10))!.slice(0, 2), reads]).toEqual(["newer", ["One", "Mine"], 0]);
+  const whole = await engine.readWhole();
+  expect([textsOf(whole.chats[0])!.slice(0, 2), whole.partial.has(id(10)), whole.unread]).toEqual([["One", "Mine"], true, []]);
+  engine.dispose();
+});
+
+test("chats that were opened one by one are exported whole without a connection, and the one that was not is named", async () => {
+  const { open, connection } = await withEngine([saying(10, "One", "Two"), saying(20, "Other"), saying(30, "Unread")]);
+  const { engine } = await open();
+  for (const chat of [10, 20]) {
+    engine.select(id(chat));
+    await pause();
+  }
+  connection.up = false;
+  const whole = await engine.readWhole();
+  expect([whole.chats.map(textsOf).sort(), whole.partial.size, whole.unread.map(({ title }) => title), whole.heard]).toEqual([[["One", "Two"], ["Other"]], 0, ["About 30"], false]);
+  engine.dispose();
+});
+
+test("a deletion that waited while the database went back to an older state deletes nothing that was written since under the same revision", async () => {
+  const { open, elsewhere, tab, connection, model, rows } = await withEngine([aChat(10)]);
+  const back = model.backup();
+  const head = (title: string) => ({ ...recordsOf({ ...aChat(10), title }).at(-1)!, revision: 2 });
+  await elsewhere.write(head("As it was shown"));
+  const before = await model.inventory(rows.get(id(10))!);
+  const { engine, chat } = await open();
+  const asked = await engine.asked([id(10)]);
+  connection.up = false;
+  engine.remove(id(10), asked);
+  await pause();
+  expect(chat(10)).toBe(undefined);
+
+  back();
+  await tab().write(head("Something else"));
+  // The number that the service gave out before is refused, whoever still has it.
+  expect((await model.act("DELETE", `/v1/chats/${id(10)}?state=${before.state}`))[0]).toBe(409);
+  connection.up = true;
+  for (let tries = 0; tries < 100 && !chat(10); tries++) await pause();
+  expect([rows.get(id(10))!.deleted, chat(10)?.title]).toEqual([false, "Something else"]);
+  engine.dispose();
+});
+
+test("a deletion that waited takes nothing that was written since, though the list entry is the same, and an export says that it waits", async () => {
+  const { open, elsewhere, connection, rows, model } = await withEngine([saying(10, "One"), saying(20, "Other")]);
+  const { engine, chat } = await open();
+  const asked = await Promise.all([10, 20].map((n) => engine.asked([id(n)])));
+  connection.up = false;
+  for (const [at, n] of [10, 20].entries()) engine.remove(id(n), asked[at]);
+  await pause();
+  const whole = await engine.readWhole();
+  expect([whole.waiting, chat(10), chat(20)]).toEqual([2, undefined, undefined]);
+  // Only a message: what describes the chat stays as it was.
+  await elsewhere.write(recordsOf(saying(10, "One", "Two"))[1]!);
+  connection.up = true;
+  for (let tries = 0; tries < 100 && !(chat(10) && rows.get(id(20))!.deleted); tries++) await pause();
+  expect([rows.get(id(10))!.deleted, rows.get(id(20))!.deleted, chat(10)?.title, chat(20)]).toEqual([false, true, "About 10", undefined]);
+  // And what it deleted can be brought back.
+  expect(model.hidden().length).toBe(1);
+  engine.dispose();
+});
+
+test("what was deleted, erased or replaced is listed and comes back, on any device, and what had to go early is said", async () => {
+  const { open, tab, model } = await withEngine([saying(10, "One", "Two"), saying(20, "Other")]);
+  const { engine, chat } = await open();
+  engine.select(id(10));
+  await pause();
+  await engine.erase(id(12), false);
+  engine.remove(id(20));
+  await pause();
+  const other = createChatEngine({ transport: idleService(), storage: tab(unshared(memoryValues())), account: VAULT, device: memoryValues(), retryDelay: () => 5, onChange: () => {} });
+  await Promise.all([other.load(), other.verify()]);
+  const list = async () => (await other.removed()).entries.map(({ title, message }) => `${title}: ${message?.text ?? "all"}`).sort();
+  expect(await list()).toEqual(["About 20: all", "One: Two"]);
+  for (const entry of (await other.removed()).entries) await other.bringBack(entry);
+  for (let tries = 0; tries < 100 && !(chat(20) && textsOf(chat(10))?.[1] === "Two"); tries++) await pause();
+  await engine.readAll();
+  expect([textsOf(chat(10)), textsOf(chat(20)), chat(20)?.binnedUntil, await list()]).toEqual([["One", "Two"], ["Other"], undefined, []]);
+  engine.remove(id(20));
+  await pause();
+  model.evict(5);
+  expect(await other.removed()).toEqual({ entries: [], evicted: true });
+  for (const one of [engine, other]) one.dispose();
+});
+
+test("a research that was stopped before its report can be brought back, and goes on", async () => {
+  const found: MessagePart[] = [{ type: "step", index: 0, title: "When is high tide?", notes: "At noon" }, { type: "step", index: 1, title: "And low tide?" }];
+  const chat = saying(10, "One", "Two");
+  const { open } = await withEngine([{ ...chat, messages: [...chat.messages, { role: "assistant", id: id(13), parentId: id(12), createdAt: 9, model: "m", status: "stopped", run: { id: id(90), cursor: 0, at: 9, state: "over" }, responses: [], parts: found }] }]);
+  const { engine, chat: now } = await open();
+  engine.select(id(10));
+  await pause();
+  await engine.erase(id(13), false);
+  const { entries } = await engine.removed();
+  expect(entries.map(({ message }) => message?.text)).toEqual(["When is high tide?, And low tide?"]);
+  await engine.bringBack(entries[0]!);
+  const back = now(10)!.messages.at(-1)!;
+  expect([back.parts, back.erased, (await engine.removed()).entries]).toEqual([found, undefined, []]);
+  engine.dispose();
+});
+
+test("a renamed chat of which the copy lost a file keeps its new name, and one that the copy has in the bin by mistake is exported", async () => {
+  const { open, values, connection, records } = await withEngine([saying(10, "One"), saying(20, "Other")]);
+  const first = await open();
+  connection.up = false;
+  first.engine.rename(id(10), "Mine");
+  await pause();
+  first.engine.dispose();
+  await values.removeItem(`chat/${id(10)}`);
+  const second = await open();
+  second.engine.dispose();
+  const row = JSON.parse((await values.getItem(`chat/${id(20)}`))!);
+  await values.setItem(`chat/${id(20)}`, JSON.stringify({ ...row, seq: row.seq - 1, binned_until: "2027-01-30T00:00:00Z" }));
+  connection.up = true;
+  const third = await open();
+  const stored = () => decode<Conversation>(fromUtf8(fromBase64(records.get(id(10))!.ciphertext))).title;
+  for (let tries = 0; tries < 100 && stored() !== "Mine"; tries++) await pause();
+  expect(stored()).toBe("Mine");
+  const whole = await third.engine.readWhole();
+  expect([whole.chats.map(({ title }) => title).sort(), whole.heard]).toEqual([["About 20", "Mine"], true]);
+  third.engine.dispose();
+});
+
+test("what a later version stores beside messages is said to be there", async () => {
+  const { open, elsewhere } = await withEngine([saying(10, "One")]);
+  await elsewhere.write({ chat: id(10), id: id(15), revision: 1, data: encode({ role: "note", id: id(15), parentId: id(11), createdAt: 2, parts: [] }) });
+  const { engine, chat } = await open();
+  await engine.readAll();
+  expect([chat(10)!.behind, textsOf(chat(10)), (await engine.readWhole()).partial.has(id(10))]).toEqual(["newer", ["One"], true]);
+  engine.dispose();
+});
+
+test("after a restore of the database an open window shows what there is now, with its number, also where a revision is lower than before", async () => {
+  const { open, elsewhere, model, rows } = await withEngine([saying(10, "One")]);
+  const back = model.backup();
+  await elsewhere.write({ ...recordsOf({ ...aChat(10), title: "Renamed" }).at(-1)!, revision: 2 });
+  await pause();
+  const { engine, chat } = await open();
+  await engine.readAll();
+  expect(chat(10)!.title).toBe("Renamed");
+  back();
+  for (let tries = 0; tries < 100 && chat(10)!.title === "Renamed"; tries++) await pause();
+  await engine.readAll();
+  expect([chat(10)!.title, chat(10)!.state, textsOf(chat(10))]).toEqual(["About 10", rows.get(id(10))!.seq, ["One"]]);
+  engine.dispose();
+});
+
+test("whatever a question says can be brought back is listed under what it is, and comes back as it was", async () => {
+  const { open, elsewhere, records, rows, blobs } = await withEngine([saying(10, "One", "Two"), saying(20, "Other")]);
+  const computer = (size: number) => encode({ kind: "computer", files: { size, savedAt: 9 } });
+  await elsewhere.write({ chat: id(40), id: id(40), revision: 1, data: encode({ kind: "project", name: "Garden", instructions: "Metric.", files: [], createdAt: 1 }) });
+  await elsewhere.write({ chat: id(50), id: id(50), revision: 1, data: computer(7) });
+  await elsewhere.writeBlob(id(50), id(51), "a file");
+  const { engine, chat } = await open();
+  engine.select(id(10));
+  for (let tries = 0; tries < 100 && !(engine.state().computer && engine.state().projects.length && !chat(10)?.body); tries++) await pause();
+  const removals: Record<Exclude<keyof typeof SAYS, "vault" | "chats" | "projectFile">, [gone: () => unknown, chat: number, listed: unknown[]]> = {
+    message: [async () => engine.erase(engine.askedMessage(id(12)), false), 10, [undefined, "One", "Two"]],
+    chat: [async () => engine.remove(id(20), await engine.asked([id(20)])), 20, ["chat", "About 20", undefined]],
+    project: [async () => engine.removeProject(id(40), await engine.asked([id(40)])), 40, ["project", "Garden", undefined]],
+    computer: [() => engine.removeComputer(), 50, ["computer", undefined, undefined]],
+  };
+  // What describes a chat is written anew with each of its messages.
+  const contentOf = (n: number) => [...records.values()].filter((record) => record.chat_id === id(n) && (record.id !== id(n) || n !== 10)).map(({ id, ciphertext }) => `${id} ${ciphertext}`).sort();
+  for (const [what, [remove, n, listed]] of Object.entries(removals) as [keyof typeof removals, typeof removals["chat"]][]) {
+    expect([what, SAYS[what][0]]).toEqual([what, "delete.how"]);
+    const before = contentOf(n);
+    await remove();
+    await pause();
+    expect(contentOf(n)).not.toEqual(before);
+    const { entries } = await engine.removed();
+    expect(entries.map(({ kind, title, message }) => [kind, title, message?.text])).toEqual([listed]);
+    await engine.bringBack(entries[0]!);
+    expect([what, contentOf(n), (await engine.removed()).entries]).toEqual([what, before, []]);
+  }
+  expect([engine.state().computer?.files?.size, engine.state().projects.map(({ name }) => name), chat(20)?.title, blobs.size]).toEqual([7, ["Garden"], "About 20", 1]);
+
+  // There is one computer: the one that was there meanwhile goes where the other came from.
+  await engine.removeComputer();
+  await elsewhere.write({ chat: id(60), id: id(60), revision: 1, data: computer(8) });
+  for (let tries = 0; tries < 100 && !engine.state().computer; tries++) await pause();
+  const [old] = (await engine.removed()).entries;
+  await engine.bringBack(old!);
+  expect([engine.state().computer?.files?.size, rows.get(id(60))!.deleted, (await engine.removed()).entries.map(({ chat }) => chat)]).toEqual([7, true, [id(60)]]);
+  engine.dispose();
+});
+
+test("every text that says what is final, or can be brought back, is one of those that were held against what happens", () => {
+  const found = Object.entries(en).filter(([, text]) => /for good|bring|brought|undone|final\b|backups?\b|\b7 (more )?days|recently deleted|(come|comes|is) back\b/i.test(text)).map(([key]) => key);
+  const held = {
+    // The service keeps it for 7 days, or for a shorter time when the storage is full, and then it is in backups: the test before this one, and `removed.rs`.
+    kept: ["delete.how", "bin.about", "removed.title", "removed.short", "removed.about", "removed.none", "removed.evicted", "removed.back", "removed.backAlone", "removed.failed", "removed.gone"],
+    // The service keeps its bytes, and nothing that it lists names them: "a file that was taken out of a project …".
+    file: ["project.fileFinal"],
+    // What changed since the question stays: "a deletion that waited takes nothing that was written since".
+    refused: ["delete.changed"],
+    // Nothing brings a link back: `what_was_deleted_erased_or_replaced_comes_back_for_seven_days`.
+    links: ["delete.links", "share.ends.one", "share.ends.other", "share.maybe"],
+    // `a_deleted_vault_is_final`.
+    vault: ["delete.final", "vault.deleteAbout", "vault.askAbout"],
+  };
+  // The others speak of something else. A new one belongs into one of these lists, once it is known to be true.
+  const others = ["signOut.deletions.one", "signOut.deletions.other", "archive.about", "drafts.againAbout", "share.days.7", "erase.temporary", "message.stopsLater"];
+  expect(found.filter((key) => ![...Object.values(held).flat(), ...others].includes(key))).toEqual([]);
+  expect(Object.values(held).flat().filter((key) => !(key in en))).toEqual([]);
+  expect(SAYS.vault.map((key) => en[key]).some((text) => /You can bring it back/.test(text))).toBe(false);
+});
+
+test("a question about a chat in which a newer app wrote is never about more than the chat tells", async () => {
+  const { tab, model, elsewhere } = await withEngine([saying(10, "One", "Two")]);
+  const told: string[] = [];
+  const engine: ReturnType<typeof createChatEngine> = createChatEngine({
+    transport: idleService(), storage: tab(unshared(memoryValues())), account: VAULT, device: memoryValues(), retryDelay: () => 5,
+    onChange: () => {
+      const chat = engine?.state().conversations.find((one) => one.id === id(10));
+      // What a question for the chat, or for this message of it, would hold at this very moment.
+      const { state } = chat && engine.state().selectedId === chat.id ? engine.askedMessage(id(11)) : { state: undefined };
+      if (chat && state === model.rows.get(id(10))!.seq) told.push(`${textsOf(chat)} ${chat.behind ?? chat.body ?? "whole"}`);
+    },
+  });
+  await Promise.all([engine.load(), engine.verify()]);
+  engine.select(id(10));
+  await pause();
+  expect(told.at(-1)).toBe("One,Two whole");
+  told.length = 0;
+  await elsewhere.write({ chat: id(10), id: id(12), revision: 2, data: JSON.stringify({ version: 99, value: {} }) });
+  for (let tries = 0; tries < 100 && !told.length; tries++) await pause();
+  await pause();
+  expect([...new Set(told)]).toEqual(["One,Two newer"]);
+  engine.dispose();
+});
+
+/** Devices with the whole store, over one service that answers. */
+async function withStores() {
+  const made = await devices([]);
+  const runs = fakeService({ chats: made.tab(), answer: () => ({ text: "Answer" }) });
+  const open = async () => {
+    const store = createChatStore({
+      account: VAULT, storage: made.tab(unshared(memoryValues())), device: memoryValues(), online: () => true,
+      transport: { ...runs.transport, listModels: async () => chatModels({ data: [{ id: "m" }] }) },
+    });
+    await pause();
+    return store;
+  };
+  const until = async (met: () => unknown) => { for (let tries = 0; tries < 100 && !met(); tries++) await pause(); };
+  const said = (store: Awaited<ReturnType<typeof open>>) => activePath(store.selected()).map((message) => message.erased ? "erased" : textOf(message));
+  return { ...made, open, until, said };
+}
+
+test("the message that was deleted last comes back, out of the bin with its chat", async () => {
+  const { open, until, said, rows } = await withStores();
+  const store = await open();
+  store.engine.send({ text: "Only" }, "m");
+  await until(() => said(store).join() === "Only,Answer" && !store.engine.waits());
+  const [question, answer] = activePath(store.selected());
+  const { id: chat } = store.selected();
+  await pause();
+  await store.engine.erase(store.engine.askedMessage(answer!.id), false);
+  await until(() => !store.engine.waits());
+  await pause();
+  await store.engine.erase(store.engine.askedMessage(question!.id), false);
+  await until(() => rows.get(chat)!.binned_until);
+  const entry = (await store.engine.removed()).entries.find(({ message }) => message?.text === "Only")!;
+  await store.engine.bringBack(entry);
+  store.engine.select(chat);
+  await until(() => said(store).includes("Only"));
+  expect([said(store), rows.get(chat)!.binned_until, store.selected().binnedUntil]).toEqual([["Only"], undefined, undefined]);
+});
+
+test("a message whose picture had to go comes back with a place for it, and its chat goes on on every device", async () => {
+  const { open, until, said, model, blobs } = await withStores();
+  const store = await open();
+  const picture = { type: "image" as const, id: id(70), name: "a.png", dataUrl: "data:image/png;base64,AAAA" };
+  store.engine.send({ text: "Look", attachments: [picture] }, "m");
+  await until(() => said(store).join() === "Look,Answer" && !store.engine.waits());
+  await pause();
+  await store.engine.erase(store.engine.askedMessage(activePath(store.selected())[0]!.id), false);
+  await pause();
+  // Of the two the picture goes first.
+  model.evict(1);
+  expect([blobs.size, model.hidden().length]).toEqual([0, 1]);
+  const { entries: [entry], evicted } = await store.engine.removed();
+  await store.engine.bringBack(entry!);
+  const other = await open();
+  for (const device of [store, other]) {
+    device.engine.select(store.selected().id);
+    await until(() => said(device)[0] === "Look");
+    const { body, behind, messages } = device.selected();
+    expect([body, behind, messages.find(({ role }) => role === "user")!.parts[0], evicted]).toEqual([undefined, undefined, { ...picture, dataUrl: "" }, true]);
+  }
+  const whole = await other.engine.readWhole();
+  expect([whole.partial.size, other.engine.send({ text: "Go on" }, "m")]).toEqual([1, true]);
+  await until(() => said(other)[3] === "Answer");
+  expect(said(other).slice(2)).toEqual(["Go on", "Answer"]);
+});
+
+test("a draft and a queued message wait on the device while their chat can come back, and go when it cannot", async () => {
+  const { open, until, said, model } = await withStores();
+  const [one, two] = [await open(), await open()];
+  one.engine.send({ text: "First" }, "m");
+  await until(() => said(one).join() === "First,Answer" && !one.engine.waits());
+  const { id: chat } = one.selected();
+  const isListed = (store: typeof one) => store.conversations().some(({ id }) => id === chat);
+  await until(() => isListed(two));
+  two.engine.select(chat);
+  await until(() => said(two).length === 2);
+  two.unsent.writeDraft((draft) => ({ ...draft, text: "Queued" }));
+  two.unsent.enqueueDraft("m");
+  two.unsent.writeDraft((draft) => ({ ...draft, text: "A draft" }));
+  const written = () => [two.unsent.draft(chat).text, two.unsent.any()];
+  const remove = async () => { one.engine.remove(chat, await one.engine.asked([chat])); await until(() => !isListed(two)); await two.unsent.flush(); };
+  await remove();
+  expect(two.unsent.any()).toBe(false);
+  await one.engine.bringBack((await one.engine.removed()).entries[0]!);
+  await until(() => isListed(two));
+  two.engine.select(chat);
+  await until(() => said(two).length === 2);
+  expect([written(), two.unsent.queue().map(({ text }) => text), said(two)]).toEqual([["A draft", true], ["Queued"], ["First", "Answer"]]);
+  // Here it had to go before the other device heard of it.
+  await until(() => isListed(one));
+  one.engine.remove(chat, await one.engine.asked([chat]));
+  await until(() => model.hidden().length);
+  model.evict(9);
+  await until(() => !isListed(two));
+  await two.unsent.flush();
+  expect([two.unsent.draft(chat).text, two.unsent.any()]).toEqual(["", false]);
+});
+
+test("a file that was taken out of a project is not offered to be brought back, as the question says", async () => {
+  const { open } = await withStores();
+  const { engine } = await open();
+  const made = await engine.saveProject({ name: "Garden", instructions: "", files: [{ id: id(80), name: "plan.txt", mediaType: "text/plain", size: 4, textSize: 4, text: "Plan" }] });
+  await engine.saveProject({ name: "Garden", instructions: "", files: [] }, made);
+  expect([(await engine.removed()).entries, SAYS.projectFile]).toEqual([[], ["project.fileFinal"]]);
+});
+
+test("a message that never arrived is deleted without a connection, and one that did all the same goes once there is one", async () => {
+  for (const arrived of [false, true]) {
+    const { tab, connection, records } = await devices([]);
+    const elsewhere = tab();
+    await elsewhere.write(recordsOf(saying(10, "Bread"))[0]!);
+    await elsewhere.write(recordsOf(saying(10, "Bread"))[1]!);
+    const refused = { ...idleService(), start: () => Promise.reject(new ChatError("tooLarge", "Refused.")) };
+    const engine = createChatEngine({ transport: refused, storage: tab(unshared(memoryValues())), account: VAULT, device: memoryValues(), retryDelay: () => 5, onChange: () => {} });
+    await Promise.all([engine.load(), engine.verify()]);
+    engine.select(id(10));
+    await pause();
+    const now = () => engine.state().conversations.find((one) => one.id === id(10))!;
+    connection.up = false;
+    expect(engine.edit(id(11), { text: "Rolls" }, "m")).toBe(true);
+    await pause();
+    const rolls = now().messages.find((message) => textOf(message) === "Rolls")!;
+    if (arrived) await elsewhere.write({ chat: id(10), id: rolls.id, revision: 1, data: encode({ ...rolls }) });
+    // What is stored waits for a connection, as before.
+    expect(await engine.erase(engine.askedMessage(id(11)), false).then(() => "deleted", () => "refused")).toBe("refused");
+    await engine.erase(engine.askedMessage(rolls.id), false);
+    expect([textsOf(now())!.includes("Rolls"), textsOf(now())!.includes("Bread")]).toEqual([false, true]);
+    connection.up = true;
+    const stored = () => { const record = records.get(rolls.id); return record && decode<{ erased?: boolean }>(fromUtf8(fromBase64(record.ciphertext))).erased; };
+    for (let tries = 0; tries < 100 && !stored(); tries++) await pause();
+    expect([arrived, stored(), textsOf(now())!.includes("Rolls"), textsOf(now())!.includes("Bread")]).toEqual([arrived, true, false, true]);
+    engine.dispose();
+  }
+});
+
+test("a chat that was just begun with a turn is not deleted with what another device wrote there before this one heard of it", async () => {
+  const { tab, model, rows } = await devices([]);
+  const [here, elsewhere] = [tab(unshared(memoryValues())), tab()];
+  await here.heads();
+  const [question, head] = [recordsOf(saying(10, "New"))[0]!, recordsOf(saying(10, "New"))[1]!];
+  // As the service does it at the start of a turn.
+  const turn = await here.sealTurn({ chat: id(10), records: [question, head], reply: { id: id(12), parentId: id(11), createdAt: 1, baseRevision: 0 } }, false);
+  await model.act("PUT", `/v1/chats/${id(10)}`, utf8(JSON.stringify(turn.new_chat)));
+  for (const { id: record, ...sealed } of turn.records) await model.act("PUT", `/v1/chats/${id(10)}/records/${record}`, utf8(JSON.stringify(sealed)));
+  await here.keepTurn(turn);
+  await elsewhere.write({ ...question, id: id(13), data: encode({ role: "user", id: id(13), parentId: id(11), createdAt: 2, parts: [{ type: "text", text: "From elsewhere" }] }) });
+  await here.write({ ...head, revision: head.revision + 1 }).catch(() => {});
+  await here.remove({ chat: id(10), state: undefined });
+  await pause();
+  expect(rows.get(id(10))!.deleted).toBe(false);
+});
+
+test("a message whose file was lost shows again once its chat is back from a deletion that was refused", async () => {
+  const { open, elsewhere, values } = await withEngine([saying(10, "One", "Two")]);
+  const { engine, chat } = await open();
+  engine.select(id(10));
+  await pause();
+  const asked = await engine.asked([id(10)]);
+  await elsewhere.write({ ...recordsOf(saying(10, "One", "Two", "Three")).find((record) => record.id === id(13))! });
+  await pause();
+  await values.removeItem(`record/${id(10)}/${id(12)}`);
+  engine.remove(id(10), asked);
+  for (let tries = 0; tries < 100 && !chat(10); tries++) await pause();
+  engine.select(id(10));
+  for (let tries = 0; tries < 100 && textsOf(chat(10))?.length !== 3; tries++) await pause();
+  expect([textsOf(chat(10)), chat(10)!.behind]).toEqual([["One", "Two", "Three"], undefined]);
+  engine.dispose();
+});
+
+test("an export without a connection has what shows, though the copy lost it, and says that it is not whole", async () => {
+  const { open, values, connection } = await withEngine([saying(10, "One", "Two")]);
+  const { engine } = await open();
+  engine.select(id(10));
+  await pause();
+  connection.up = false;
+  for (const key of await values.keysOf("record/")) await values.removeItem(key);
+  const { chats, partial, unread } = await engine.readWhole();
+  expect([chats.map(textsOf), [...partial], unread]).toEqual([[["One", "Two"]], [id(10)], []]);
+  engine.dispose();
+});
+
+test("an export without a connection has every chat of this device, though it lost its note of how far the list goes", async () => {
+  const { open, values, connection } = await withEngine([saying(10, "One"), saying(20, "Two")]);
+  const { engine } = await open();
+  await engine.readAll();
+  engine.dispose();
+  connection.up = false;
+  const again = (await open()).engine;
+  for (const key of await values.keysOf("cursor/")) await values.removeItem(key);
+  const { chats, unread, heard } = await again.readWhole();
+  expect([chats.map(textsOf).sort(), unread, heard]).toEqual([[["One"], ["Two"]], [], false]);
+  again.dispose();
+});
+
+test("a chat that was deleted and brought back elsewhere shows all of itself, also when the connection broke between two pages of it", async () => {
+  const texts = ["1", "2", "3", "4", "5", "6", "7", "8"];
+  const { open, elsewhere, connection } = await withEngine([saying(10, ...texts)], 3);
+  // It stops asking after some tries. The connection is back long before that.
+  const { engine, chat } = await open(100);
+  engine.select(id(10));
+  for (let tries = 0; tries < 100 && textsOf(chat(10))?.length !== 8; tries++) await pause();
+  engine.create();
+  await elsewhere.heads();
+  await remove(elsewhere, id(10));
+  for (let tries = 0; tries < 100 && chat(10); tries++) await pause();
+  let pages = 0;
+  connection.answer = (method, path) => { if (path.includes(`chat=${id(10)}`) && (pages += 1) === 2) connection.up = false; };
+  await elsewhere.bringBack!(id(10));
+  for (let tries = 0; tries < 100 && !chat(10); tries++) await pause();
+  engine.select(id(10));
+  for (let tries = 0; tries < 20 && connection.up; tries++) await pause();
+  await pause();
+  // While something is missing the chat says so.
+  expect([connection.up, textsOf(chat(10))?.length === 8 || Boolean(chat(10)!.behind ?? chat(10)!.body)]).toEqual([false, true]);
+  connection.up = true;
+  engine.reconnect();
+  for (let tries = 0; tries < 100 && textsOf(chat(10))?.length !== 8; tries++) await pause();
+  expect([textsOf(chat(10)), chat(10)!.behind]).toEqual([texts, undefined]);
+  engine.dispose();
 });

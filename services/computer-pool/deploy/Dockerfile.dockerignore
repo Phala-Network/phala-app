@@ -1,0 +1,5 @@
+*
+!services/chat/src/database.rs
+!services/computer-pool
+**/target
+**/tests

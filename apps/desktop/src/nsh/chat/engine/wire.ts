@@ -1,5 +1,6 @@
 // What the service passes on unchanged: the context a model reads, in Chat
 // Completions form, and the gateway's model list.
+import { PLAN } from "./research";
 import { attachmentsOf, textOf } from "./tree";
 import type { ChatModel, FilePart, Message, Turn } from "./types";
 
@@ -15,11 +16,13 @@ export const WISHES = {
 const rewrite = (wish: string) => `Write your last answer again, with this change: ${wish}\n\nKeep the language of that answer unless the change asks for another one. Give only the new answer, and do not comment on the change.`;
 
 /** The whole context of a turn, instructions first. */
-export const contextOf = ({ messages, summary, instructions, files = [], resume, wish }: Pick<Turn, "messages" | "summary" | "instructions" | "files" | "resume" | "wish">) => [
+export const contextOf = ({ messages, summary, instructions, files = [], resume, wish, plan, research }: Pick<Turn, "messages" | "summary" | "instructions" | "files" | "resume" | "wish" | "plan" | "research">) => [
   ...(instructions || files.length ? [{ role: "system" as const, content: [instructions, ...(files.length ? [FILES, ...files.map(fileText)] : [])].filter(Boolean).join("\n\n") }] : []),
   ...withSummary(messages, summary),
-  ...(resume ? [{ role: "user" as const, content: RESUME }] : []),
+  // A research that goes on knows from its notes where it was.
+  ...(resume && !research ? [{ role: "user" as const, content: RESUME }] : []),
   ...(wish ? [{ role: "user" as const, content: rewrite(wish) }] : []),
+  ...(plan ? [{ role: "user" as const, content: PLAN }] : []),
 ];
 
 /** The question after what was summarised begins with the summary. If it was deleted, the summary stands alone. */
@@ -48,7 +51,7 @@ function wireMessage(message: Message, before = ""): { role: Message["role"]; co
     content: [
       // By its name an image can still be spoken of once a summary has taken its place.
       ...attachments.flatMap((part): WirePart[] => part.type === "image"
-        ? [{ type: "text", text: `Image: ${part.name}` }, { type: "image_url", image_url: { url: part.dataUrl } }]
+        ? [{ type: "text", text: `Image: ${part.name}` }, ...part.dataUrl ? [{ type: "image_url" as const, image_url: { url: part.dataUrl } }] : []]
         : [{ type: "text", text: fileText(part) }]),
       ...(text ? [{ type: "text" as const, text }] : []),
     ],

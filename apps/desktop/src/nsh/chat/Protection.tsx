@@ -60,7 +60,7 @@ export function ProtectionSheet(props: { store: ChatStore; sample?: string; onCl
         </Section>
         <Section plain title={t("protect.limits")}>
           <View class="gap-2">
-            <Each of={["limitDevice", "limitAccount", ...(store.features().search ? ["limitSearch" as const] : []), ...(platform.os === "web" ? ["limitPage" as const] : []), "limitFlaws", "limitAnswers"] as const}>
+            <Each of={["limitDevice", "limitAccount", ...(store.features().search ? ["limitSearch" as const] : []), ...(store.features().search?.links ? ["limitLinks" as const] : []), ...(platform.os === "web" ? ["limitPage" as const] : []), "limitFlaws", "limitAnswers"] as const}>
               {(limit) => (
                 <View class="flex-row gap-2">
                   <Text class="text-sm leading-5 text-muted-foreground" accessibilityLabel="">•</Text>
@@ -104,7 +104,7 @@ export function ReplyProofSheet(props: {
           <State verification={props.verification} text={t(props.verification.clock ? "reply.clock.text" : `reply.${state()}.text`)} />
         </View>
         <Section title={t("protect.checks")}>
-          <Check title={t("receipt.signed")} text={t(state() === "verified" ? "receipt.signedText" : "receipt.signedAsk")} result={({ verified: "device", failed: "failed", verifying: "waiting", unreachable: "none", unproven: "none", imported: "none" } as const)[state()]} />
+          <Check title={t("receipt.signed")} text={t(state() === "verified" ? "receipt.signedText" : "receipt.signedAsk")} result={({ verified: "device", failed: "failed", verifying: "waiting", unreachable: "none", unproven: "none", stopped: "none", imported: "none" } as const)[state()]} />
           <Check title={t("receipt.belongs")} text={t(state() === "verified" ? "receipt.belongsText" : "receipt.belongsAsk")} result={state() === "verified" ? "service" : "none"} last />
         </Section>
         <Experts evidence={{ receipts: receipts() }} name="phala-chat-receipt" saveFile={props.saveFile}>
@@ -122,6 +122,7 @@ const MARKS: Record<Verification["state"], { icon: IconSource; tone: Tone; frame
   failed: { icon: icons.shieldX, tone: "danger", frame: "border-destructive/30 bg-destructive/10" },
   unreachable: { icon: icons.wifiOff, tone: "warning", frame: "border-warning/30 bg-warning/10" },
   unproven: { icon: icons.shield, tone: "warning", frame: "border-warning/30 bg-warning/10" },
+  stopped: { icon: icons.shield, tone: "neutral", frame: "border-border" },
   imported: { icon: icons.shield, tone: "neutral", frame: "border-border" },
 };
 

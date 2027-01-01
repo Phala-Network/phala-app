@@ -6,12 +6,19 @@ mod common;
 mod compaction;
 mod computer;
 mod deletion;
+mod guests;
 mod limits;
+mod pages;
+mod pool;
 mod program;
 mod proof;
+mod push;
+mod rehearsal;
+mod research;
 mod runs;
 mod search;
 mod shares;
+mod upgrade;
 mod vaults;
 
 use std::net::SocketAddr;
@@ -150,10 +157,10 @@ async fn two_devices_converge(pool: PgPool) {
     let (a, b) = tokio::join!(laptop.put(&summary, &first), phone.put(&summary, &second));
     let mut statuses = [a.status, b.status];
     statuses.sort_unstable();
-    assert_eq!(statuses, [204, 409]);
+    assert_eq!(statuses, [200, 409]);
     let refusal = if a.status == 409 { a } else { b }.json().await;
     assert!(chat.open(&refusal["current"]).is_some());
-    assert_eq!(phone.put(&summary, &write(2, "merged")).await.status, 204);
+    assert_eq!(phone.put(&summary, &write(2, "merged")).await.status, 200);
     let (seen, also) = (laptop.changes("").await, phone.changes("").await);
     assert_eq!(seen, also);
     assert_eq!(chat.open(&seen["records"][0]).unwrap()["title"], "merged");
@@ -171,10 +178,11 @@ async fn two_devices_converge(pool: PgPool) {
     let mut padded = b"sealed image".to_vec();
     padded.resize(4096, 0);
     assert_eq!(answer.bytes().await, padded);
-    assert_eq!(laptop.delete(&chat_path).await.status, 204);
+    assert_eq!(laptop.delete_chat(chat.id).await.status, 204);
     let after = phone.changes(&format!("after={}", seen["cursor"])).await;
     assert_eq!(after["chats"][0]["deleted"], true);
     assert!(after["chats"][0].get("wrapped_key").is_none());
+    days_later(&pool, 8).await;
     let left: i64 = sqlx::query_scalar(
         "select (select count(*) from records) + (select count(*) from blobs) + (select sum(stored_bytes)::bigint from vaults)
            - (select sum(octet_length(wrapped)) from key_wraps)",

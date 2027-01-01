@@ -11,6 +11,9 @@
 mod chats;
 mod computers;
 mod deletion;
+mod push;
+mod removed;
+mod run_files;
 mod runs;
 mod shares;
 mod vaults;
@@ -18,23 +21,31 @@ mod vaults;
 use std::time::Duration;
 
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
 pub use chats::*;
 pub use computers::*;
 pub use deletion::*;
+pub use push::*;
+pub use removed::*;
+pub use run_files::*;
 pub use runs::*;
 pub use shares::*;
 pub use vaults::*;
 
+use crate::database::{DatabaseIdentity, prove};
 use crate::error::{ErrorKind, Result};
 
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
 
 /// The channel on which instances tell each other which vault changed.
 pub const CHANGED: &str = "chat_vault_changed";
+/// The same for a vault in which something has become ready, and for one that somebody has
+/// looked at since: with the number of that change (`named`).
+pub const READY: &str = "chat_vault_ready";
+pub const SEEN: &str = "chat_vault_seen";
 
 /// How long to wait for a vault that somebody else changes, and how often to look.
 const LOCK_TIME: Duration = Duration::from_secs(5);
@@ -58,7 +69,8 @@ pub struct Database {
 }
 
 impl Database {
-    pub fn new(options: PgConnectOptions) -> Self {
+    /// With an identity, a connection is used only after the database has proven it.
+    pub fn new(options: PgConnectOptions, identity: Option<DatabaseIdentity>) -> Self {
         // Whoever keeps others from a row or a connection does so for a short time.
         let options = options.options([("lock_timeout", "5s")]);
         let hurried = options.clone().options([("transaction_timeout", "30s")]);
@@ -66,6 +78,18 @@ impl Database {
             PgPoolOptions::new()
                 .max_connections(connections)
                 .acquire_timeout(Duration::from_secs(5))
+                .after_connect({
+                    let identity = identity.clone();
+                    move |connection, _| {
+                        let identity = identity.clone();
+                        Box::pin(async move {
+                            match &identity {
+                                Some(identity) => prove(connection, identity).await,
+                                None => Ok(()),
+                            }
+                        })
+                    }
+                })
                 .connect_lazy_with(options)
         };
         Self {
@@ -96,6 +120,7 @@ pub async fn purge(pool: &PgPool) -> Result<()> {
     purge_runs(pool).await?;
     purge_vaults(pool).await?;
     purge_chats(pool).await?;
+    purge_push(pool).await?;
     delete_due(pool).await?;
     end_expired(pool).await?;
     // Last, because it may take long.
@@ -113,6 +138,29 @@ async fn is_locked(error: Option<&sqlx::Error>, until: Instant) -> bool {
     locked
 }
 
+/// A change of a vault, as instances name it to each other.
+pub fn named(vault: Uuid, seq: i64) -> String {
+    format!("{vault} {seq}")
+}
+
+pub fn read_name(name: &str) -> Option<(Uuid, i64)> {
+    let (vault, seq) = name.split_once(' ')?;
+    Some((vault.parse().ok()?, seq.parse().ok()?))
+}
+
+pub async fn tell(
+    connection: impl PgExecutor<'_>,
+    channel: &str,
+    what: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("select pg_notify($1, $2)")
+        .bind(channel)
+        .bind(what)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
 /// A transaction that holds the vault's lock.
 pub struct Writer {
     tx: Transaction<'static, Postgres>,
@@ -125,6 +173,7 @@ pub struct Writer {
     deleted: bool,
     /// Kept free for the replies being written.
     reserved_bytes: i64,
+    ready: bool,
 }
 
 impl Writer {
@@ -185,6 +234,7 @@ impl Writer {
             limit_bytes,
             deleted,
             reserved_bytes: replies * RECORD_LIMIT as i64,
+            ready: false,
         }))
     }
 
@@ -199,14 +249,24 @@ impl Writer {
         .bind(self.stored_bytes)
         .execute(&mut *self.tx)
         .await?;
-        // Every instance is told once this commits.
-        sqlx::query("select pg_notify($1, $2)")
-            .bind(CHANGED)
-            .bind(self.vault.to_string())
-            .execute(&mut *self.tx)
-            .await?;
+        // Every instance is told once this commits, in this order: whoever then asks for the
+        // change is known to have seen what is ready.
+        if self.ready {
+            tell(&mut *self.tx, READY, &named(self.vault, self.seq)).await?;
+        }
+        tell(&mut *self.tx, CHANGED, &self.vault.to_string()).await?;
         self.tx.commit().await?;
         Ok(())
+    }
+
+    /// With this commit something is ready that its user may not be there for.
+    pub fn is_ready(&mut self) {
+        self.ready = true;
+    }
+
+    /// The number of the last change.
+    pub fn seq(&self) -> i64 {
+        self.seq
     }
 
     fn next_seq(&mut self) -> i64 {
@@ -214,17 +274,21 @@ impl Writer {
         self.seq
     }
 
-    /// Refuses to grow a full vault.
-    fn store_bytes(&mut self, change: i64) -> Result<()> {
+    /// Refuses to grow a vault that is full of what people see. What is hidden makes room.
+    pub async fn store_bytes(&mut self, change: i64) -> Result<()> {
         self.stored_bytes += change;
         if change > 0 {
-            self.require_space()?;
+            self.require_space().await?;
         }
         Ok(())
     }
 
-    fn require_space(&self) -> Result<()> {
-        if self.stored_bytes + self.reserved_bytes > self.limit_bytes {
+    async fn require_space(&mut self) -> Result<()> {
+        let over = |writer: &Self| writer.stored_bytes + writer.reserved_bytes - writer.limit_bytes;
+        if over(self) > 0 {
+            self.evict(over(self)).await?;
+        }
+        if over(self) > 0 {
             return Err(ErrorKind::StorageFull.into());
         }
         Ok(())
@@ -232,9 +296,9 @@ impl Writer {
 
     /// Keeps space for a run's reply, so that what the model writes, and the
     /// user pays for, can be stored.
-    pub fn reserve_reply(&mut self) -> Result<()> {
+    pub async fn reserve_reply(&mut self) -> Result<()> {
         self.reserved_bytes += RECORD_LIMIT as i64;
-        self.require_space()
+        self.require_space().await
     }
 }
 
@@ -245,7 +309,7 @@ mod tests {
     #[sqlx::test(migrations = false)]
     async fn requests_are_hurried_and_upkeep_is_not(pool: PgPool) {
         let options = (*pool.connect_options()).clone();
-        let database = Database::new(options.options([("transaction_timeout", "1min")]));
+        let database = Database::new(options.options([("transaction_timeout", "1min")]), None);
         for (pool, time) in [(&database.requests, "30s"), (&database.upkeep, "1min")] {
             let set: String = sqlx::query_scalar("show transaction_timeout")
                 .fetch_one(pool)
@@ -331,7 +395,12 @@ mod tests {
             drop(writer);
 
             // Whoever had read further learns it, and then hears of what comes next.
-            assert_eq!(read(cursor).await.unwrap_err().kind, ErrorKind::Resync);
+            let told = read(cursor).await.unwrap_err();
+            assert_eq!(told.kind, ErrorKind::Resync);
+            // Also of which state this is: here the one that ended with the change 50.
+            let restored = told.restored.unwrap();
+            assert_eq!(restored.cursor, 50);
+            assert!(time::OffsetDateTime::now_utc() - restored.to < time::Duration::MINUTE);
             let whole = read(0).await.unwrap();
             assert!(whole.chats.len() == 3 && whole.cursor > cursor);
             let mut writer = Writer::begin(&pool, used).await.unwrap();
@@ -348,6 +417,15 @@ mod tests {
                 .execute(&pool)
                 .await
                 .unwrap();
+            // Who was away for long since is not told of the restore again.
+            sqlx::query("update vaults set purged_seq = $1, seq = $1 where id = $2")
+                .bind(cursor + 1)
+                .bind(used)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let late = read(cursor).await.unwrap_err();
+            assert!(late.kind == ErrorKind::Resync && late.restored.is_none());
             // No two restores are in the same moment.
             sleep(std::time::Duration::from_millis(10)).await;
         }

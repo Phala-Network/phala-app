@@ -14,11 +14,13 @@ use crate::allowances::{Allowance, Rooms};
 use crate::compaction;
 use crate::error::{Error, ErrorKind, Result};
 use crate::gateway::{Reasoning, ReplyRequest};
+use crate::page::LINKS;
 use crate::registry::Registry;
 use crate::reply::ENTRY;
-use crate::store::{RECORD_LIMIT, RunKind};
+use crate::research::{self, Plan};
+use crate::store::{RECORD_LIMIT, RUN_FILES, RunKind};
 use crate::title;
-use crate::tools::Tools;
+use crate::tools::{Tool, Tools, Web};
 
 const MESSAGES: usize = 10_000;
 const MODEL_LENGTH: usize = 256;
@@ -28,6 +30,28 @@ const RECORDS: usize = 32;
 const DEPTH: usize = 64;
 /// What the reply a run continues may hold in memory. A save copies it.
 const BASE_BYTES: usize = 16 * 1024 * 1024;
+
+/// The most that a run may ask for as its own limit.
+pub const LIMIT_SECONDS: u64 = 60;
+pub const LIMIT_BYTES: usize = 16 * 1024;
+
+/// What ends a run on the side, whatever becomes of the client that started it.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Limit {
+    pub seconds: u64,
+    /// Of all that the model writes, its reasoning included.
+    pub bytes: usize,
+    /// It ends when one that does not say so needs its place.
+    #[serde(default)]
+    pub yields: bool,
+}
+
+impl Limit {
+    fn is_small(&self) -> bool {
+        (1..=LIMIT_SECONDS).contains(&self.seconds) && (1..=LIMIT_BYTES).contains(&self.bytes)
+    }
+}
 
 /// The messages and parts stay in the request's buffer.
 #[derive(Deserialize)]
@@ -42,10 +66,16 @@ struct RunStart<'a> {
     title: bool,
     #[serde(default)]
     search: bool,
+    /// The user lets the model read these pages, whose addresses they wrote.
+    #[serde(default)]
+    links: Vec<String>,
+    /// A plan that the user has seen: the run works through it and writes a report.
+    research: Option<Plan>,
     computer: Option<ComputerIn>,
     reasoning: Option<Reasoning>,
     #[serde(borrow)]
     parts: Option<&'a RawValue>,
+    limit: Option<Limit>,
     store: Option<StoreIn>,
 }
 
@@ -55,6 +85,16 @@ struct RunStart<'a> {
 pub struct ComputerIn {
     pub chat_id: Uuid,
     pub key: SecretText,
+    /// What the message brought, as the client stored it for this run. Absent from an
+    /// older client, which does not know the step that edits a file either.
+    pub files: Option<Vec<RunFile>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunFile {
+    pub id: Uuid,
+    pub name: String,
 }
 
 #[derive(Deserialize)]
@@ -119,6 +159,16 @@ pub struct RecordIn {
     pub ciphertext: Vec<u8>,
 }
 
+impl RunFile {
+    /// A name is one step of a path, and nothing else.
+    fn is_valid(&self) -> bool {
+        let Self { name, .. } = self;
+        (1..=255).contains(&name.len())
+            && ![".", ".."].contains(&name.as_str())
+            && !name.contains(|char: char| char == '/' || char.is_control())
+    }
+}
+
 impl RunStart<'_> {
     /// A compaction is always a record of its own, from a copy of the chat whose age
     /// is known.
@@ -128,10 +178,24 @@ impl RunStart<'_> {
         };
         !self.title
             && !self.search
+            && self.links.is_empty()
+            && self.research.is_none()
             && self.computer.is_none()
             && self.reasoning.is_none()
             && self.parts.is_none()
             && self.store.as_ref().is_none_or(stored)
+    }
+
+    /// Only a reply that is one call of the model and is not stored has a limit.
+    fn may_be_limited(&self) -> bool {
+        self.kind == RunKind::Reply
+            && !self.title
+            && !self.search
+            && self.links.is_empty()
+            && self.research.is_none()
+            && self.computer.is_none()
+            && self.parts.is_none()
+            && self.store.is_none()
     }
 }
 
@@ -142,9 +206,12 @@ pub struct Prepared {
     pub request: ReplyRequest,
     pub title_prompt: Option<Zeroizing<String>>,
     pub tools: Option<Tools>,
+    pub links: Vec<String>,
+    pub research: Option<Plan>,
     pub computer: Option<ComputerIn>,
     /// The reply so far of a temporary chat.
     pub parts: Vec<Value>,
+    pub limit: Option<Limit>,
     pub store: Option<StoreIn>,
 }
 
@@ -177,18 +244,54 @@ pub fn prepare(
     if compaction && !start.may_compact() {
         return Err(ErrorKind::InvalidRequest.into());
     }
-    let tools = match (start.search, &start.computer, &start.store) {
-        (false, None, _) => None,
-        (true, None, _) => Some(Tools::Search),
-        (false, Some(computer), Some(store)) if computer.chat_id != store.chat_id => {
-            Some(Tools::Computer)
+    if start
+        .limit
+        .is_some_and(|limit| !limit.is_small() || !start.may_be_limited())
+    {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
+    // It has its own searches, and its steps are saved in a chat.
+    let may_research =
+        !start.search && !start.title && start.computer.is_none() && start.store.is_some();
+    if let Some(plan) = &start.research
+        && !(may_research && plan.is_valid())
+    {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
+    let links = start.research.is_none() && !start.links.is_empty();
+    let web = Web::new(start.search, links);
+    let computer = match (&start.computer, &start.store) {
+        (None, _) => None,
+        (Some(computer), Some(store)) if computer.chat_id != store.chat_id => {
+            let files = computer.files.as_deref();
+            if !files.unwrap_or_default().iter().all(RunFile::is_valid)
+                || files.is_some_and(|files| files.len() > RUN_FILES)
+            {
+                return Err(ErrorKind::InvalidRequest.into());
+            }
+            let edits = files.is_some();
+            Some(Tool::Computer { edits })
         }
-        // Not both, and never for a temporary chat.
+        // Never for a temporary chat.
         _ => return Err(ErrorKind::InvalidRequest.into()),
     };
+    let tools = Tools::new(web, computer);
     check_list(start.messages, MESSAGES)?;
     let messages: Vec<Message<'_>> = serde_json::from_str(start.messages.get()).map_err(invalid)?;
     if messages.is_empty() {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
+    // An address that the user did not write is never opened, whoever put it there: the
+    // model, a page or a fault of the client.
+    let written = |link: &String| {
+        let mut users = messages.iter().filter(|message| message.role == "user");
+        users.any(|message| {
+            message
+                .content
+                .is_some_and(|text| text.get().contains(link))
+        })
+    };
+    if start.links.len() > LINKS || !start.links.iter().all(written) {
         return Err(ErrorKind::InvalidRequest.into());
     }
     let title_prompt = start.title.then(|| {
@@ -211,6 +314,9 @@ pub fn prepare(
     if let Some(tools) = tools {
         room.grow(registry.room(allowance, tools.memory())?);
     }
+    if start.research.is_some() {
+        room.grow(registry.room(allowance, research::RESEARCH_BYTES)?);
+    }
     let added = compaction.then(compaction::message);
     Ok(Prepared {
         request: ReplyRequest::new(&start.model, start.messages, added, start.reasoning),
@@ -218,8 +324,11 @@ pub fn prepare(
         model: start.model,
         title_prompt,
         tools,
+        links: start.links,
+        research: start.research,
         computer: start.computer,
         parts,
+        limit: start.limit,
         store: start.store,
     })
 }

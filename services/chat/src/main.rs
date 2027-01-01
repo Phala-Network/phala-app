@@ -1,7 +1,8 @@
 //! One instance. `phala-chat-service <settings.json>`: the file is part of the
 //! measured compose, so that whoever checks the machine checks it too. From the
 //! environment, which its operator can change unseen, come only the secrets
-//! `DATABASE_URL` and `SEARCH_KEY`, the key of the search provider.
+//! `DATABASE_PASSWORD`, `SEARCH_KEY`, the key of the search provider, and `PUSH_KEY`, which
+//! says to push services who sends.
 
 use std::io::IsTerminal;
 use std::net::SocketAddr;
@@ -10,12 +11,13 @@ use std::process::ExitCode;
 
 use axum::http::HeaderValue;
 use chat_service::{
-    ComputerConfig, Config, GatewayRelease, ISSUERS, PROVIDER_ADDRESS, QuoteCheck, ReleaseList,
-    ReleaseSource, SearchConfig, SourceProvenance, Timing,
+    ComputerConfig, Config, DatabaseSettings, GatewayRelease, GuestSettings, ISSUERS,
+    PROVIDER_ADDRESS, PushConfig, PushServices, QuoteCheck, ReleaseList, ReleaseSource,
+    SearchConfig, SourceProvenance, Timing,
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
-use sqlx::postgres::{PgConnectOptions, PgSslMode};
+use sqlx::postgres::PgConnectOptions;
 use tokio::net::TcpListener;
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -37,12 +39,21 @@ struct Settings {
     search: Option<SearchSettings>,
     /// Without it no run may use a computer.
     computer: Option<ComputerSettings>,
+    /// Set once every instance knows runs with a limit of their own (deploy/README.md).
+    #[serde(default)]
+    limited_runs: bool,
+    /// Without it no device is told of a reply while it is closed.
+    push: Option<PushSettings>,
     /// Web origins that may call the service.
     origins: Vec<String>,
     /// The web origin of the page that reads shared chats. Without it nobody shares.
     share_page: Option<String>,
-    /// A throwaway machine: its database may be beside it, without TLS and a
-    /// verified certificate, and it may name gateway releases itself.
+    /// Needed by all but a throwaway machine. The password is in `DATABASE_PASSWORD`.
+    database: Option<DatabaseSettings>,
+    /// For a trial: only whoever once gave the code may use the service.
+    guests: Option<GuestSettings>,
+    /// A throwaway machine: `DATABASE_URL` says which database it uses, beside
+    /// it or anywhere, and it may name gateway releases itself.
     #[serde(default)]
     test_machine: bool,
     gateway_releases: Accepted,
@@ -68,6 +79,16 @@ enum Accepted {
 struct SearchSettings {
     /// How often a person may search in a day.
     per_day: i32,
+    /// How many steps of a deep research a person may have in a day. None without it.
+    #[serde(default)]
+    research_steps: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PushSettings {
+    /// Whom a push service may write to: a `mailto:` or `https:` address.
+    contact: String,
 }
 
 #[derive(Deserialize)]
@@ -100,14 +121,23 @@ async fn serve() -> Result<(), Failure> {
     let path = std::env::args_os().nth(1);
     let settings = std::fs::read(path.ok_or("usage: phala-chat-service <settings.json>")?)?;
     let settings: Settings = serde_json::from_slice(&settings)?;
-    let database = std::env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is not set")?;
-    // Their own messages could repeat the address, which holds the password.
-    let mut database: PgConnectOptions = database
-        .parse()
-        .map_err(|_| "DATABASE_URL is not a database's address")?;
-    if !settings.test_machine {
-        database = database.ssl_mode(PgSslMode::VerifyFull);
-    }
+    let (database, identity) = match settings.database {
+        Some(at) => {
+            let password = std::env::var("DATABASE_PASSWORD");
+            let password = password.map_err(|_| "DATABASE_PASSWORD is not set")?;
+            let options = chat_service::connect_to(&at, &password).await?;
+            (options, Some(at.identity))
+        }
+        None if settings.test_machine => {
+            let url = std::env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is not set")?;
+            // Their own messages could repeat the address, which holds the password.
+            let options: PgConnectOptions = url
+                .parse()
+                .map_err(|_| "DATABASE_URL is not a database's address")?;
+            (options, None)
+        }
+        None => return Err("the settings name no database".into()),
+    };
     let releases = match settings.gateway_releases {
         Accepted::List { url, root, state } => ReleaseSource::List(ReleaseList {
             url,
@@ -124,12 +154,16 @@ async fn serve() -> Result<(), Failure> {
         }
     };
     let search = match settings.search {
-        Some(SearchSettings { per_day }) => Some(SearchConfig {
+        Some(SearchSettings {
+            per_day,
+            research_steps,
+        }) => Some(SearchConfig {
             address: PROVIDER_ADDRESS.parse()?,
             key: std::env::var("SEARCH_KEY")
                 .map_err(|_| "SEARCH_KEY is not set")?
                 .into(),
             per_day,
+            research_steps,
         }),
         None => None,
     };
@@ -140,8 +174,20 @@ async fn serve() -> Result<(), Failure> {
         }),
         None => None,
     };
+    let push = match settings.push {
+        Some(PushSettings { contact }) => Some(PushConfig {
+            key: std::env::var("PUSH_KEY")
+                .map_err(|_| "PUSH_KEY is not set")?
+                .into(),
+            contact,
+            services: PushServices::Known,
+        }),
+        None => None,
+    };
     let origins = settings.origins.iter();
     let config = Config {
+        identity,
+        guests: settings.guests,
         instance: settings.instance,
         instances: settings.instances,
         guest: settings.guest,
@@ -156,6 +202,8 @@ async fn serve() -> Result<(), Failure> {
         transcription_model: settings.transcription_model,
         search,
         computer,
+        limited_runs: settings.limited_runs,
+        push,
         origins: origins
             .map(|origin| HeaderValue::from_str(origin))
             .collect::<Result<_, _>>()?,

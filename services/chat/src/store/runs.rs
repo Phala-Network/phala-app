@@ -81,6 +81,8 @@ pub struct NewRun<'a> {
     pub instance: &'a str,
     pub state: RunState,
     pub lease_seconds: f64,
+    /// Whether it has a small limit of its own, and is counted apart.
+    pub limited: bool,
 }
 
 /// A run whose instance stopped renewing its lease is over, also before the next
@@ -117,6 +119,18 @@ pub async fn reply_revision(pool: &PgPool, vault: Uuid, run: &Run) -> Result<Opt
     .bind(run.chat_id)
     .bind(run.record_id)
     .fetch_optional(pool)
+    .await?)
+}
+
+/// Whether the chat of a run still takes something new: it is neither in the bin nor gone.
+pub async fn takes_more(pool: &PgPool, vault: Uuid, chat: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "select exists (select from chats where vault_id = $1 and id = $2
+           and binned_until is null and deleted_at is null)",
+    )
+    .bind(vault)
+    .bind(chat)
+    .fetch_one(pool)
     .await?)
 }
 
@@ -237,12 +251,14 @@ impl Writer {
         .await?)
     }
 
-    /// How many runs were started in this vault in the last minute.
-    pub async fn recent_starts(&mut self) -> Result<i64> {
+    /// How many runs were started in this vault in the last minute, those with a limit of
+    /// their own or the others.
+    pub async fn recent_starts(&mut self, limited: bool) -> Result<i64> {
         Ok(sqlx::query_scalar(
-            "select count(*) from runs where vault_id = $1 and created_at > now() - interval '1 minute'",
+            "select count(*) from runs where vault_id = $1 and created_at > now() - interval '1 minute' and limited = $2",
         )
         .bind(self.vault)
+        .bind(limited)
         .fetch_one(&mut *self.tx)
         .await?)
     }
@@ -259,12 +275,35 @@ impl Writer {
         .await?)
     }
 
+    /// Whether a research is active in this vault.
+    pub async fn is_researching(&mut self) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "select exists (select from runs where vault_id = $1 and research and state = 'running'
+               and lease_until >= clock_timestamp())",
+        )
+        .bind(self.vault)
+        .fetch_one(&mut *self.tx)
+        .await?)
+    }
+
+    pub async fn mark_research(&mut self, id: Uuid) -> Result<()> {
+        sqlx::query("update runs set research = true where vault_id = $1 and id = $2")
+            .bind(self.vault)
+            .bind(id)
+            .execute(&mut *self.tx)
+            .await?;
+        Ok(())
+    }
+
     /// The lease counts from now, however long this transaction has waited.
     pub async fn insert_run(&mut self, run: NewRun<'_>) -> Result<Run> {
         let (chat, record) = run.reply.unzip();
+        if let Some(chat) = chat {
+            self.touch(chat).await?;
+        }
         Ok(sqlx::query_as(
-            "insert into runs (vault_id, id, chat_id, record_id, instance, state, lease_until, ended_at, kind)
-             values ($1, $2, $3, $4, $5, $6, clock_timestamp() + make_interval(secs => $7), case when $6 = 'running' then null else now() end, $8)
+            "insert into runs (vault_id, id, chat_id, record_id, instance, state, lease_until, ended_at, kind, limited)
+             values ($1, $2, $3, $4, $5, $6, clock_timestamp() + make_interval(secs => $7), case when $6 = 'running' then null else now() end, $8, $9)
              returning id, kind, instance, state, created_at as started_at, error, chat_id, record_id",
         )
         .bind(self.vault)
@@ -275,6 +314,7 @@ impl Writer {
         .bind(run.state)
         .bind(run.lease_seconds)
         .bind(run.kind)
+        .bind(run.limited)
         .fetch_one(&mut *self.tx)
         .await?)
     }
@@ -286,17 +326,25 @@ impl Writer {
         state: RunState,
         error: Option<ErrorKind>,
     ) -> Result<Result<(), RunState>> {
-        let updated = sqlx::query(
+        let updated: Option<Option<Uuid>> = sqlx::query_scalar(
             "update runs set state = $3, error = $4, ended_at = case when $3 = 'running' then null else now() end
-             where vault_id = $1 and id = $2 and state = 'running' and lease_until >= clock_timestamp()",
+             where vault_id = $1 and id = $2 and state = 'running' and lease_until >= clock_timestamp()
+             returning chat_id",
         )
         .bind(self.vault)
         .bind(id)
         .bind(state)
         .bind(error.map(ErrorKind::name))
-        .execute(&mut *self.tx)
+        .fetch_optional(&mut *self.tx)
         .await?;
-        if updated.rows_affected() == 1 {
+        if let Some(chat) = updated {
+            if state != RunState::Running {
+                self.delete_run_files(id).await?;
+                // The end of a reply, and not each save of it, is a change of the chat.
+                if let Some(chat) = chat {
+                    self.touch(chat).await?;
+                }
+            }
             return Ok(Ok(()));
         }
         let state: Option<RunState> =
@@ -333,6 +381,7 @@ mod tests {
             instance: "here",
             state: RunState::Running,
             lease_seconds: 60.0,
+            limited: false,
         };
         writer.insert_run(run).await.unwrap();
         let set = writer.set_run_state(id, RunState::Running, None).await;
@@ -360,6 +409,7 @@ mod tests {
             instance: "here",
             state: RunState::Running,
             lease_seconds: 60.0,
+            limited: false,
         };
         writer.insert_run(run).await.unwrap();
         writer.commit().await.unwrap();

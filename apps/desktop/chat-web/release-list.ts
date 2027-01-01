@@ -40,7 +40,7 @@ export function readReleaseList(list: ReleaseList, values: Values) {
   });
 }
 
-async function read({ url, root }: ReleaseList, values: Values) {
+async function read({ url, root }: ReleaseList, values: Values, again = false) {
   const base = url.replace(/\/*$/, "/");
   const backend: FileBackend = {
     // What is damaged here counts as missing, and is asked for again.
@@ -67,6 +67,8 @@ async function read({ url, root }: ReleaseList, values: Values) {
   if (!fits) {
     // So that the next try gets all of it.
     await backend.delete(`${LIST}/timestamp.json`);
+    // The page before may have gone in the middle of its reading, as when it leads to the sign-in. That is no fault.
+    if (!missed && !again) return read({ url, root }, values, true);
     throw missed ?? new Error("it is not complete");
   }
   const signers = await kept("root") ?? root as typeof timestamp;

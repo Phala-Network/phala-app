@@ -584,7 +584,9 @@ test("a part of the app that stays away is named with the reload that helps, whi
   back();
   await page.reload();
   await expect(encrypted(page)).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("Bread");
+  await expect(page.getByText("Not sent", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Add to draft" }).click();
+  await expect(composer(page)).toHaveValue("Bread");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await said(page, "Bread");
 });
@@ -653,12 +655,16 @@ test("what never arrived and is deleted without a connection is gone, also after
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
   await cutOff(page);
   await openThere();
-  await expect(edited).toHaveValue("Rolls");
+  // The first tab can still try again, so the edit is not offered here too.
+  const checking = other.getByText("Checking delivery…");
+  await expect(checking).toBeVisible();
+  await expect(edited).toHaveCount(0);
   await rolls.hover();
   await page.getByRole("button", { name: "More actions" }).first().click();
   await page.getByRole("menuitem", { name: "Delete…" }).click();
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(rolls).toHaveCount(0);
+  await expect(checking).toHaveCount(0);
   await expect(edited).toHaveCount(0);
   // The title is about the version that stays.
   const title = (at) => expect(at.getByRole("heading", { level: 1, name: "A title from the model" })).toBeVisible();
@@ -2650,4 +2656,30 @@ test("another tab waits for a delayed request instead of offering to send it twi
   await expect(other.getByText("Checking delivery…")).toHaveCount(0);
   await expect(other.getByRole("button", { name: "Add to draft" })).toHaveCount(0);
   await expect(composer(other)).toHaveValue("");
+});
+
+test("an edit that is still on its way in one tab is not offered in another", async ({ page }) => {
+  await setUp(page, newUser());
+  await send(page, "Bread");
+  await answered(page, "Bread");
+  await replyEnded(page);
+  const held = [];
+  const release = await standIn(page, "**/ohttp-gateway", (route) => { held.push(route); });
+  await editMessage(page, "Bread", "Rolls");
+  await expect.poll(() => held.length).toBeGreaterThan(0);
+  const other = await page.context().newPage();
+  await other.goto("/");
+  await chatRow(other, "(A title from the model|Bread)").click({ force: true });
+  await expect(encrypted(other)).toBeVisible();
+  await expect(other.getByText("Checking delivery…")).toBeVisible();
+  // It was offered at once. Nothing else tells that it will not be.
+  await other.waitForTimeout(1000);
+  await expect(other.getByRole("textbox", { name: "Edit message" })).toHaveCount(0);
+  release();
+  await Promise.all(held.map((route) => route.continue()));
+  // It arrives once, and this tab stays at the version that it shows.
+  await expect(page.getByText("2/2", { exact: true })).toBeVisible();
+  await expect(other.getByText("1/2", { exact: true })).toBeVisible();
+  await expect(other.getByText("Checking delivery…")).toHaveCount(0);
+  await expect(other.getByRole("textbox", { name: "Edit message" })).toHaveCount(0);
 });

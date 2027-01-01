@@ -242,6 +242,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   /** Notes on this device that the message is on its way, and only then sends it: so one that has gone is not in the queue again after a reload. */
   const leave = async (key: string, chat: string, message: Queued) => {
     const { id } = message;
+    // Another tab sent it from the same queue.
+    if (conversationOf(chat)?.messages.some((other) => other.id === id)) return changeQueue(key, (all) => all.filter((other) => other.id !== id));
     leaving.update((all) => new Set(all).add(id));
     if (!conversationOf(chat)?.temporary) {
       protect(id);
@@ -352,6 +354,11 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   /** A late answer belongs only to this attempt and this message. */
   const check = async (message: Sending, recoverIn?: string) => {
     const { chat, id, edits } = message;
+    // Another tab may still be sending it. Until that ends, it is not offered here to be sent again.
+    if (aloneOnDevice) {
+      await aloneOnDevice("send/" + id, async () => {});
+      if (lifetime.aborted || !pending().includes(message)) return;
+    }
     const here = await storage.records([chat], undefined, true);
     if (lifetime.aborted || !pending().includes(message)) return;
     const local = here.find((item) => item.chat === chat && item.id === id);
@@ -359,10 +366,6 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     // An offline edit can already be shown at its original. It still needs a receipt.
     const before = edits && here.find((item) => item.chat === chat && item.id === edits);
     if (edits && before && !decodeMessage(before.data).erased) returned.update((all) => ({ ...all, [edits]: message }));
-    if (aloneOnDevice) {
-      await aloneOnDevice("send/" + id, async () => {});
-      if (lifetime.aborted || !pending().includes(message)) return;
-    }
     const stored = await storage.record(chat, id);
     if (stored && (stored.chat !== chat || stored.id !== id)) return;
     const original = !stored && edits ? await storage.record(chat, edits) : undefined;
@@ -517,6 +520,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       const checking = { ...message, missing: undefined };
       pending.update((all) => all.map((item) => item === message ? checking : item));
       await check(checking, state().selectedId).catch(() => {});
+      // Without an answer it is as it was.
+      pending.update((all) => all.map((item) => item === checking ? message : item));
     },
 
     /** Whether the chat takes no message yet, so the next one waits. */
@@ -544,7 +549,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       if (!text.trim() && !attachments.length) return false;
       // Written after Stop, it does not wait for the user again.
       if (!queues()[to]?.length) lastReply(to)?.run.state === "cancelling" ? hurried.add(to) : hurried.delete(to);
-      changeQueue(to, (all) => [...all, { id: drafts()[to]?.draftId ?? crypto.randomUUID(), ...contentOf(drafts()[to]!), model }]);
+      changeQueue(to, (all) => [...all, { id: crypto.randomUUID(), draftId: drafts()[to]?.draftId, ...contentOf(drafts()[to]!), model }]);
       changeDraft(to, () => NO_DRAFT);
       return true;
     }),
@@ -553,7 +558,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       const key = place(chat);
       const { text, attachments } = drafts()[key] ?? NO_DRAFT;
       if (!text.trim() && !attachments.length) return false;
-      const message = { id: drafts()[key]?.draftId ?? crypto.randomUUID(), ...contentOf(drafts()[key]!), model: "" };
+      const message = { id: crypto.randomUUID(), draftId: drafts()[key]?.draftId, ...contentOf(drafts()[key]!), model: "" };
       changeQueue(key, (all) => {
         const at = all.findLastIndex(({ id }) => due().has(id)) + 1;
         return [...all.slice(0, at), message, ...all.slice(at)];

@@ -190,7 +190,10 @@ What the service does, stores and sees, and which claims hold, is in its
   until the sender finishes or closes. Adding it back to a draft checks delivery
   again. Each write changes the latest revision under a browser lock and removes
   unused pictures only after committing the record. An unreadable place keeps its
-  original data. New words and pictures use a separate recovery key on the device.
+  original data. New words and pictures use a separate recovery key on the device,
+  with what the window had read of the place. Once the place can be read again, at a
+  start or before a write, the two are merged into it. The place notes which version
+  it took in, and only then is the other removed.
   What was not sent for a chat stays on the device, sealed, as long as the chat can be
   brought back, and waits for the user then. It goes once the service has the chat no more.
 - **What to ask next** (`next-questions.ts`). Under a reply that ended in front of the

@@ -1,6 +1,7 @@
 // The device's copy of the chats: what is asked of the service, and when.
+import { mount, signal } from "nsh";
 import { expect, test } from "nsh/test";
-import { type ChatStorage, type ManyValues, memoryValues, roomy, type SharedValues, staged, unshared } from "../engine/storage";
+import { type ChatStorage, type ManyValues, memoryStorage, memoryValues, roomy, type SharedValues, staged, unshared } from "../engine/storage";
 import { createChatEngine } from "../engine/engine";
 import { fakeService, idleService } from "../engine/fake-service";
 import { deleteDate } from "../engine/auto-delete";
@@ -10,6 +11,7 @@ import { chatModels } from "../engine/wire";
 import { ChatError, type ChatSettings, type Conversation, type Memory, type MessagePart } from "../engine/types";
 import en from "../locales/en.json" with { type: "json" };
 import { createChatStore } from "../store";
+import { createUnsent } from "../unsent";
 import { SAYS } from "../way-back";
 import { type Bytes, fromBase64, fromUtf8, randomBytes, toBase64, utf8 } from "./bytes";
 import { carryNote, deletionsWaiting, vaultChats } from "./chats";
@@ -1937,4 +1939,73 @@ test("a question that arrives from another window reports its receipt", async ()
   await pause();
   engine.dispose();
   expect(received).toEqual([id(11)]);
+});
+
+const both = ["Earlier", "Same words", "Reply", "Same words", "Reply"];
+for (const [name, way, whole] of [
+  ["one draft sent through the queue in two tabs is two questions, each with its reply", "draft", both],
+  ["one draft sent in two tabs while the connection is proven is two questions, each with its reply", "proof", both],
+  ["one queued message that two tabs show is one question, whichever sends it", "queued", both.slice(0, 3)],
+] as const) test(name, async () => {
+  const made = await devices([]);
+  /** Where each of the questions was stored. */
+  const parents = new Map<string, Set<unknown>>();
+  made.connection.answer = () => {
+    for (const { id, ciphertext } of made.records.values()) {
+      const text = ciphertext && fromUtf8(fromBase64(ciphertext));
+      if (text && text.includes('"user"') && text.includes("Same words")) parents.set(id, (parents.get(id) ?? new Set()).add(decode<{ parentId?: unknown }>(text).parentId));
+    }
+  };
+  const elsewhere = made.tab();
+  for (const record of recordsOf(saying(10, "Earlier"))) await elsewhere.write(record);
+  const copy = sharedCopy(memoryValues(), async () => {});
+  const device = memoryStorage();
+  const open = async () => {
+    const lifetime = new AbortController();
+    const storage = made.tab(copy);
+    const { transport } = fakeService({ chats: storage, answer: () => ({ text: "Reply" }) });
+    let page: ReturnType<typeof createUnsent> | undefined;
+    const engine = createChatEngine({
+      transport, storage, account: VAULT, device: memoryValues(), retryDelay: () => 5, onChange: (next) => state.set(next), onStored: (message) => page?.noteStored(message),
+    });
+    const state = signal(engine.state());
+    await Promise.all([engine.load(), engine.verify()]);
+    await pause();
+    engine.select(id(10));
+    await pause();
+    const leave = mount(() => {
+      page = createUnsent({
+        engine, state, storage, device: Promise.resolve(device), loaded: Promise.resolve(), signal: lifetime.signal,
+        open: () => true, modelFor: () => "m", takes: () => true, onLeft: () => {}, onHeld: () => {},
+      });
+      return null;
+    });
+    await pause();
+    if (!page) throw new Error("The tab did not open.");
+    return {
+      unsent: page, texts: () => activePath(engine.state().conversations.find((one) => one.id === id(10))!).map((message) => textOf(message)),
+      close: () => { lifetime.abort(); leave(); engine.dispose(); },
+    };
+  };
+  const before = await open();
+  before.unsent.writeDraft((draft) => ({ ...draft, text: "Same words" }));
+  if (way === "queued") before.unsent.enqueueDraft("m");
+  await before.unsent.flush();
+  before.close();
+  const tabs = [await open(), await open()];
+  for (const [at, { unsent, texts }] of tabs.entries()) {
+    expect([unsent.draft().text, ...unsent.queue().map(({ text }) => text)].filter(Boolean)).toEqual(["Same words"]);
+    if (way === "draft") unsent.enqueueDraft("m");
+    if (way === "proof") unsent.sendWhenProven();
+    else unsent.sendQueued();
+    for (let tries = 0; tries < 50 && texts().length < (at ? whole.length : 3); tries++) await pause();
+    await pause();
+  }
+  expect(tabs[1]!.texts()).toEqual(whole);
+  tabs.forEach(({ close }) => close());
+  await pause();
+  const later = await open();
+  expect([later.texts(), later.unsent.queue(), later.unsent.pending()]).toEqual([whole, [], []]);
+  expect([...parents.values()].map(({ size }) => size)).toEqual(way === "queued" ? [1] : [1, 1]);
+  later.close();
 });

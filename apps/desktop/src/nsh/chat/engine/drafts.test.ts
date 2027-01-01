@@ -1,7 +1,8 @@
 import { expect, test } from "nsh/test";
-import { createDrafts, type Kept } from "./drafts";
+import { createDrafts, type Kept, type Queued } from "./drafts";
 import { sealedStorage } from "./sealed";
-import { type KeyValues, memoryStorage, memoryValues, plainStorage } from "./storage";
+import { type ChatStorage, type KeyValues, memoryStorage, memoryValues, plainStorage } from "./storage";
+import { encode } from "./stored";
 import type { ImagePart } from "./types";
 
 const key = () => crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
@@ -154,4 +155,172 @@ test("the previous sealed format restores the draft, research, picture, edit and
   await storage.write({ chat: "chat", id: "chat", revision: 1, data: JSON.stringify({ version: 1, value: { ...value, attachments: [{ ...part, dataUrl: "" }] } }) });
   const reopened = createDrafts({ storage: sealedStorage(plainStorage(values), secret) });
   expect((await reopened.load()).get("chat")).toEqual(value);
+});
+
+/** A device whose main record of the chat can fail to open, and that can close before its next removal or any write. */
+function unsteady() {
+  const disk = memoryStorage();
+  const now = { unreadable: false, closesAt: undefined as "write" | "remove" | undefined };
+  const locks = new Map<string, Promise<void>>();
+  const closes = (at: "write" | "remove") => { if (now.closesAt === at) throw new Error("Closed"); };
+  const storage: ChatStorage = {
+    ...disk,
+    alone: (place, work) => {
+      const done = (locks.get(place) ?? Promise.resolve()).then(work);
+      locks.set(place, done.catch(() => {}));
+      return done;
+    },
+    heads: async () => (await disk.heads()).filter(({ chat }) => !now.unreadable || chat !== "chat"),
+    record: async (chat, id) => { if (now.unreadable && chat === "chat") throw new Error("Does not open"); return disk.record(chat, id); },
+    write: async (record) => { closes("write"); await disk.write(record); },
+    remove: async (shown) => { closes("remove"); await disk.remove(shown); },
+  };
+  const start = () => createDrafts({ storage, pause: 1 });
+  const open = async () => {
+    const drafts = start();
+    const found = (await drafts.load()).get("chat") ?? kept("");
+    return { drafts, found, save: async (value: Kept) => { drafts.keep("chat", value); await drafts.flush(); } };
+  };
+  const places = async () => (await disk.heads()).map(({ chat }) => chat).sort();
+  return { disk, now, open, places };
+}
+const queued = (id: string, more: Partial<Queued> = {}): Queued => ({ id, model: "m", text: id, attachments: [], ...more });
+const shown = ({ text, sending, queue }: Kept) => [text, sending.map((item) => item.text), queue.map((item) => item.text)];
+
+test("what was written while the record did not open is joined with it once it does, with its pictures", async () => {
+  const { now, open, places, disk } = unsteady();
+  const first = await open();
+  await first.save(kept("before", { queue: [queued("waits"), queued("goes")] }));
+  // The same window goes on over a read that fails: one is sent and arrives, one is new.
+  now.unreadable = true;
+  await first.save(kept("typed", { attachments: [image("one")], queue: [queued("waits"), queued("new")] }));
+  expect(await places()).toEqual(["chat", "recovery-chat"]);
+  now.unreadable = false;
+  const next = await open();
+  expect([shown(next.found), next.found.attachments]).toEqual([["typed", [], ["waits", "new"]], [image("one")]]);
+  expect([await places(), await disk.readBlob("recovery-chat", "one")]).toEqual([["chat"], undefined]);
+  // What is sent from there stays away.
+  await next.save(kept("", { queue: [queued("waits")] }));
+  expect(shown((await open()).found)).toEqual(["", [], ["waits"]]);
+});
+
+test("a window that never saw the record shows both once it opens, also from a place beside it that an earlier version saved", async () => {
+  for (const earlier of [false, true]) {
+    const { disk, now, open, places } = unsteady();
+    await (await open()).save(kept("there before", { queue: [queued("waits"), ...earlier ? [queued("gone")] : []] }));
+    const gone = { chat: "chat", id: "gone", text: "gone", attachments: [] };
+    if (earlier) await disk.write({ chat: "recovery-chat", id: "recovery-chat", revision: 1, data: encode(kept("typed", { sending: [gone] })) });
+    else {
+      now.unreadable = true;
+      await (await open()).save(kept("typed"));
+      now.unreadable = false;
+    }
+    const { found, save } = await open();
+    expect([shown(found), found.queue.at(-1)?.held]).toEqual([["typed", earlier ? ["gone"] : [], ["waits", "there before"]], true]);
+    await save({ ...found, text: "", sending: [], queue: [] });
+    expect([shown((await open()).found), await places()]).toEqual([["", [], []], []]);
+  }
+});
+
+test("words sent while the record did not open stay away when it opens", async () => {
+  const { now, open, places } = unsteady();
+  const { save } = await open();
+  await save(kept("question", { queue: [queued("next")] }));
+  now.unreadable = true;
+  await save(kept(""));
+  expect(shown((await open()).found)).toEqual(["", [], []]);
+  now.unreadable = false;
+  expect(shown((await open()).found)).toEqual(["", [], []]);
+  await save(kept("more"));
+  await save(kept(""));
+  expect(await places()).toEqual([]);
+});
+
+test("words that one window sent while another wrote beside the record stay away when it opens", async () => {
+  const { now, open } = unsteady();
+  const [left, right] = [await open(), await open()];
+  const before = kept("question", { draftId: "d", queue: [queued("goes"), queued("waits")] });
+  await left.save(before);
+  now.unreadable = true;
+  await right.save(kept("typed"));
+  await left.save({ ...before, text: "", draftId: undefined, queue: [queued("waits")] });
+  now.unreadable = false;
+  expect(shown((await open()).found)).toEqual(["typed", [], ["waits"]]);
+});
+
+test("a draft that another window put aside beside the record is still there when it opens", async () => {
+  const { now, open } = unsteady();
+  const [left, right] = [await open(), await open()];
+  await left.save(kept("first", { draftId: "d" }));
+  now.unreadable = true;
+  await left.save(kept("first", { draftId: "d" }));
+  await right.save(kept("second"));
+  now.unreadable = false;
+  expect(shown((await open()).found)).toEqual(["second", [], ["first"]]);
+});
+
+test("closing at any step of the join loses no words and brings none back", async () => {
+  for (const closesAt of ["write", "remove"] as const) for (const sent of ["", "typed since"]) {
+    const { now, open, places } = unsteady();
+    const first = await open();
+    await first.save(kept("before", { queue: [queued("waits")] }));
+    now.unreadable = true;
+    await first.save(kept("typed", { queue: [queued("waits")] }));
+    now.unreadable = false;
+    now.closesAt = closesAt;
+    await open();
+    expect(await places()).toEqual(["chat", "recovery-chat"]);
+    now.closesAt = undefined;
+    const second = await open();
+    expect(shown(second.found)).toEqual(["typed", [], ["waits"]]);
+    await second.save(kept(sent));
+    expect([closesAt, shown((await open()).found)]).toEqual([closesAt, [sent, [], []]]);
+  }
+});
+
+test("a place that was joined and emptied stays so while the one beside it can be neither read nor removed", async () => {
+  const { disk, now, open } = unsteady();
+  const first = await open();
+  await first.save(kept("before"));
+  now.unreadable = true;
+  await first.save(kept("typed"));
+  now.unreadable = false;
+  now.closesAt = "remove";
+  await open();
+  now.closesAt = undefined;
+  const beside = disk.record;
+  let fails = true;
+  disk.record = async (chat, id) => { if (fails && chat === "recovery-chat") throw new Error("Does not open"); return beside(chat, id); };
+  const second = await open();
+  await second.save(kept(""));
+  fails = false;
+  expect(shown((await open()).found)).toEqual(["", [], []]);
+});
+
+test("two windows that start when the record opens again join it once, and both go on", async () => {
+  const { now, open, places } = unsteady();
+  const first = await open();
+  await first.save(kept("before", { queue: [queued("waits")] }));
+  now.unreadable = true;
+  await (await open()).save(kept("typed"));
+  now.unreadable = false;
+  const [left, right] = await Promise.all([open(), open()]);
+  const both = ["typed", [], ["waits", "before"]];
+  expect([shown(left.found), shown(right.found), await places()]).toEqual([both, both, ["chat"]]);
+  // One sends the draft, the other changes what waits.
+  await left.save({ ...left.found, text: "" });
+  await right.save({ ...right.found, queue: right.found.queue.map((item) => item.id === "waits" ? { ...item, text: "changed" } : item) });
+  expect(shown((await open()).found)).toEqual(["", [], ["changed", "before"]]);
+});
+
+test("a queued message that another window changed meanwhile keeps the change when the places are joined", async () => {
+  const { now, open } = unsteady();
+  const [left, right] = [await open(), await open()];
+  await left.save(kept("", { queue: [queued("waits")] }));
+  now.unreadable = true;
+  await left.save(kept("typed", { queue: [queued("waits")] }));
+  now.unreadable = false;
+  // The read failed once: the other window gets through.
+  await right.save(kept("", { queue: [queued("more")] }));
+  expect(shown((await open()).found)).toEqual(["typed", [], ["waits", "more"]]);
 });

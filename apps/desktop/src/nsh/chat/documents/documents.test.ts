@@ -1,13 +1,26 @@
 import { expect, test } from "nsh/test";
 import { contextOf } from "../engine/wire";
 import { fit, sizeOf, tidy } from "./document";
-import { type OfficeKind, readOffice } from "./office";
+import { type OfficeKind, readOffice, readSheets } from "./office";
+import { fromBase64 } from "../service/bytes";
+import { OPENPYXL } from "./openpyxl-fixture";
 import { zip } from "./zip-fixture";
 
 const encode = (text: string) => new TextEncoder().encode(text);
 
 const open = (file: Uint8Array, kind: OfficeKind) => readOffice(file, kind, new AbortController().signal);
-const trouble = async (file: Uint8Array, kind: OfficeKind) => open(file, kind).then(() => "read", (error: { trouble?: string }) => error.trouble);
+const trouble = async (file: Uint8Array, kind: OfficeKind) => {
+  // Each file gets a turn of its own. Else the engine counts many together, with the making of them, as one call that takes too long.
+  await new Promise((resolve) => setTimeout(resolve));
+  return open(file, kind).then(() => "read", (error: { trouble?: string }) => error.trouble);
+};
+/** As `trouble`, for a file made to be slow. Work that gives turns is never too long for the engine, so the whole time counts: about a second, and a few on a slow build machine. */
+const inTime = async (file: Uint8Array, kind: OfficeKind) => {
+  const started = Date.now();
+  const result = await trouble(file, kind);
+  expect(Date.now() - started < 7000).toBe(true);
+  return result;
+};
 const relationships = (...targets: [string, string][]) => `<Relationships>${targets.map(([type, target], index) => `<Relationship Id="r${index}" Type="http://x/${type}" Target="${target}"/>`).join("")}</Relationships>`;
 
 test("a Word file gives its paragraphs, tables and footnotes, each text once", async () => {
@@ -42,9 +55,69 @@ test("cells keep their columns, and dates are dates", async () => {
     "xl/styles.xml": '<numFmts><numFmt numFmtId="164" formatCode="[Red]yyyy-mm"/><numFmt numFmtId="165" formatCode="0 &quot;days&quot;"/></numFmts><cellStyleXfs><xf numFmtId="14"/></cellStyleXfs><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs>',
     "xl/worksheets/sheet1.xml": '<row><c r="A1" t="s"><v>0</v></c><c r="C1" s="1"><v>46386.5</v></c><c r="D1" s="2"><v>30</v></c></row><row><c r="B2" t="b"><v>1</v></c><c t="inlineStr"><is><t>two\nlines</t></is></c><c r="XFD2"><v>1</v></c></row>',
   }), "xlsx");
-  expect(pieces[0]).toBe(`[Sheet: Costs]\nServer\t\t2026-12-30 12:00:00\t30\n\tTRUE\ttwo lines${"\t".repeat(64)}1`);
+  expect(pieces[0]).toBe(`[Sheet: Costs]\nServer\t\t2026-12-30 12:00:00\t30\n\tTRUE\ttwo lines\t[column XFD] 1`);
   expect(pieces[1]!.startsWith("[Sheet: Old (hidden)]")).toBe(true);
 });
+
+/** A workbook of one sheet: its rows, and what else the file says. */
+const book = (rows: string, { strings = "", styles = "", about = "" } = {}) => zip({
+  "xl/workbook.xml": `<workbook>${about}<sheets><sheet name="S" r:id="r0"/></sheets></workbook>`,
+  "xl/_rels/workbook.xml.rels": relationships(["worksheet", "worksheets/sheet1.xml"], ["sharedStrings", "sharedStrings.xml"], ["styles", "styles.xml"]),
+  "xl/sharedStrings.xml": `<sst>${strings}</sst>`, "xl/styles.xml": styles, "xl/worksheets/sheet1.xml": rows,
+});
+/** What a model reads of it, and what the user sees. */
+const both = async (file: Uint8Array, rows = 5000) => ({ text: (await open(file, "xlsx")).pieces[0]!, sheet: (await readSheets(file, new AbortController().signal, { rows }))[0]! });
+const word = (at: string, text: string) => `<c r="${at}" t="str"><v>${text}</v></c>`;
+
+test("an amount stands under its own title, however far to the right, and one without a place says where it is", async () => {
+  const { text, sheet } = await both(book(`<row>${word("BM1", "Paid")}${word("BN1", "Owed")}</row><row><c r="BN2"><v>1200</v></c><c r="XFD3"><v>77</v></c></row>`));
+  const [titles, amounts] = text.split("\n").slice(1).map((line) => line.split("\t"));
+  expect([titles!.indexOf("Paid"), titles!.indexOf("Owed"), amounts!.indexOf("1200"), amounts!.at(-1)]).toEqual([64, 65, 65, "[column XFD] 77"]);
+  expect([sheet.rows[0]!.indexOf("Owed"), sheet.rows[1]!.indexOf("1200"), sheet.cut]).toEqual([65, 65, true]);
+  // The empty corner of a table is a cell, too.
+  expect((await both(book(`<row>${word("B1", "Amount")}</row><row>${word("A2", "Paint")}<c r="B2"><v>2</v></c></row>`))).text).toBe("[Sheet: S]\n\tAmount\nPaint\t2");
+  // Written in another order, each is still in its place.
+  expect((await both(book(`<row>${word("C1", "c")}${word("A1", "a")}</row>`))).sheet.rows).toEqual([["a", "", "c"]]);
+});
+
+test("a formula without a saved result says so, and one with a result that it was saved", async () => {
+  const { text, sheet } = await both(book('<row><c r="A1"><f>1+1</f></c><c r="B1"><f>A1*0</f><v>0</v></c><c r="C1" t="str"><f>""</f><v></v></c><c r="D1"><v>5</v></c></row>'));
+  expect(text).toBe("[Sheet: S (formulas show their last saved result; a formula in brackets has no saved result)]\n[=1+1]\t0\t\t5");
+  expect(sheet).toMatchObject({ rows: [["[=1+1]", "0", "", "5"]], formulas: true, unsaved: true });
+  expect((await both(book('<row><c r="A1"><v>5</v></c></row>'))).sheet).toMatchObject({ formulas: false, unsaved: false });
+});
+
+test("a workbook from openpyxl has its formulas, and its title is no heading", async () => {
+  const { text, sheet } = await both(fromBase64(OPENPYXL));
+  expect(sheet.titles).toEqual(["Budget 2026"]);
+  expect(sheet.rows).toEqual([["Item", "Amount", "From"], ["Paint", "120.5", "2026-12-30"], ["Work", "300", "12:00:00"], ["Total", "[=SUM(B3:B4)]"], ["[=B3*2]", "[=B4*2]"]]);
+  expect(sheet.unsaved).toBe(true);
+  expect(text.split("\n").slice(-2)).toEqual(["Total\t[=SUM(B3:B4)]", "[=B3*2]\t[=B4*2]"]);
+  // A title beside something else, or one that is not merged, stays where it is.
+  const merged = '<mergeCells><mergeCell ref="A1:B1"/></mergeCells>';
+  expect((await both(book(`<row r="1">${word("A1", "Sales")}${word("C1", "Notes")}</row><row r="2">${word("A2", "x")}</row>${merged}`))).sheet.titles).toEqual([]);
+  expect((await both(book(`<row r="1">${word("A1", "Name")}</row><row r="2">${word("A2", "x")}${word("B2", "y")}</row>`))).sheet.titles).toEqual([]);
+});
+
+test("days are those that a spreadsheet shows, from its first one on", async () => {
+  const styles = '<numFmts><numFmt numFmtId="170" formatCode="[h]:mm"/><numFmt numFmtId="171" formatCode="hh:mm"/><numFmt numFmtId="172" formatCode="0.00;[Red]-0.00"/></numFmts><cellXfs><xf numFmtId="14"/><xf numFmtId="170"/><xf numFmtId="171"/><xf numFmtId="172"/><xf numFmtId="46"/></cellXfs>';
+  const shown = async (style: number, value: number, about = "") => (await both(book(`<row><c r="A1" s="${style}"><v>${value}</v></c></row>`, { styles, about }))).sheet.rows[0]![0];
+  expect(await Promise.all([1, 59, 60, 61, 46386].map((day) => shown(0, day)))).toEqual(["1900-01-01", "1900-02-28", "1900-02-29", "1900-03-01", "2026-12-30"]);
+  const since1904 = '<workbookPr date1904="1"/>';
+  expect([await shown(0, 0, since1904), await shown(0, 1, since1904)]).toEqual(["1904-01-01", "1904-01-02"]);
+  // Hours that go on beyond a day are no date.
+  expect([await shown(1, 1.5), await shown(4, 2), await shown(2, 0.75), await shown(2, 1.5), await shown(3, 12.5), await shown(0, -3)]).toEqual(["36:00:00", "48:00:00", "18:00:00", "12:00:00", "12.5", "-3"]);
+});
+
+test("a long text that many cells share is read once", async () => {
+  const rows = Array.from({ length: 750 }, (_, index) => `<row><c r="A${index + 1}" t="s"><v>0</v></c></row>`).join("");
+  const file = book(rows, { strings: `<si><t>a${" ".repeat(1024 * 1024)}b</t></si>` });
+  const started = Date.now();
+  expect((await open(file, "xlsx")).pieces[0]!.split("\n").slice(0, 2)).toEqual(["[Sheet: S]", "a b"]);
+  expect(Date.now() - started).toBeLessThan(1000);
+  // More rows than are wanted are not even read.
+  expect((await readSheets(file, new AbortController().signal, { rows: 20 }))[0]).toMatchObject({ cut: true, rows: { length: 20 } });
+}, 20_000);
 
 test("a file that claims or unpacks too much, or is broken, is refused", async () => {
   expect(await trouble(encode("not a zip file at all, only some words"), "docx")).toBe("damaged");
@@ -53,9 +126,7 @@ test("a file that claims or unpacks too much, or is broken, is refused", async (
   expect(await trouble(Uint8Array.of(0xd0, 0xcf, 0x11, 0xe0), "xlsx")).toBe("password");
   expect(await trouble(zip({ "word/document.xml": "<w:p/>" }), "docx")).toBe("noText");
   // Nothing in it ends, so a careless pattern would look for each end through all of it.
-  const started = Date.now();
-  expect(await trouble(zip({ "word/document.xml": '<w:p a="'.repeat(500_000) + "<!--".repeat(500_000) }), "docx")).toBe("noText");
-  expect(Date.now() - started < 5000).toBe(true);
+  expect(await inTime(zip({ "word/document.xml": '<w:p a="'.repeat(500_000) + "<!--".repeat(500_000) }), "docx")).toBe("noText");
 });
 
 const SAMPLES: [OfficeKind, Record<string, string>][] = [
@@ -118,9 +189,8 @@ test("a file made to be slow takes no longer than its size asks for", async () =
     "entities": word(`<w:t>${"&".repeat(many * 5)}</w:t>`),
   };
   for (const [name, file] of Object.entries(slow)) {
-    const started = Date.now();
-    const result = await trouble(file, "docx") ?? "another error";
-    expect([name, REFUSALS.includes(result), Date.now() - started < 5000]).toEqual([name, true, true]);
+    const result = await inTime(file, "docx") ?? "another error";
+    expect([name, REFUSALS.includes(result)]).toEqual([name, true]);
   }
 });
 

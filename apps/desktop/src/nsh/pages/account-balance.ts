@@ -1,5 +1,5 @@
-import { effect, lifecycle, type ResourceControls } from "nsh";
-import type { AccountBalance, ConfidentialProfile } from "../../shared/contracts";
+import { computed, effect, lifecycle, type ResourceControls } from "nsh";
+import type { AccountBalance, AccountFunding, ConfidentialProfile, ServiceProvider } from "../../shared/contracts";
 import { t } from "../i18n";
 import { formatMoney, inLanguage } from "../../shared/lib/intl";
 
@@ -7,13 +7,33 @@ const resetDate = inLanguage((language) => new Intl.DateTimeFormat(language, {
   month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
 }));
 
-export function weeklyUsage(balance: AccountBalance): string | undefined {
-  if (!balance.subscriptionInactive && balance.usedPercent == null) return balance.planName ?? undefined;
-  const percent = balance.usedPercent ?? 0;
+/** Phala can report a plan or its reset time without usage; other providers' usage line needs the figure. */
+export function weeklyUsage(balance: AccountBalance, provider: ServiceProvider): string | undefined {
+  const percent = balance.usedPercent;
+  if (provider !== "phala" && !balance.subscriptionInactive && percent == null) return balance.planName ?? undefined;
   const usage = balance.subscriptionInactive ? t("balance.inactive")
-    : balance.planName ? t("balance.planUsage", { plan: balance.planName, percent }) : t("balance.weeklyUsage", { percent });
+    : percent == null ? balance.planName
+      : balance.planName ? t("balance.planUsage", { plan: balance.planName, percent }) : t("balance.weeklyUsage", { percent });
   const reset = balance.resetsAt ? Date.parse(balance.resetsAt) : NaN;
-  return Number.isFinite(reset) ? `${usage}\n${t("balance.resets", { date: resetDate().format(reset) })}` : usage;
+  return [usage, Number.isFinite(reset) ? t("balance.resets", { date: resetDate().format(reset) }) : undefined].filter(Boolean).join("\n") || undefined;
+}
+
+type ConfirmedBilling = { key: unknown; funding: AccountFunding; overflowToCredits?: boolean | null };
+
+/**
+ * The billing the account last reported for a credential. A key's billing never
+ * changes, so a refresh that fails or omits it keeps the last report, and only
+ * another credential starts over.
+ */
+export function confirmedBilling(credential: () => unknown, balance: () => AccountBalance | null | undefined) {
+  return computed<ConfirmedBilling | undefined>((previous: ConfirmedBilling | undefined) => {
+    const key = credential();
+    const current = balance();
+    const kept = previous?.key === key ? previous : undefined;
+    return current?.funding
+      ? { key, funding: current.funding, overflowToCredits: current.overflowToCredits ?? kept?.overflowToCredits }
+      : kept;
+  });
 }
 
 /**
@@ -42,7 +62,7 @@ export function showsPlan({ auth }: ConfidentialProfile, balance: AccountBalance
 
 /** What is left to pay with. */
 export const whatIsLeft = (profile: ConfidentialProfile, balance: AccountBalance): string | undefined =>
-  showsPlan(profile, balance) ? weeklyUsage(balance)?.replace("\n", " · ") : t("overview.balance", { amount: formatMoney(Number(balance.balanceUsd)) });
+  showsPlan(profile, balance) ? weeklyUsage(balance, profile.provider)?.replace("\n", " · ") : t("overview.balance", { amount: formatMoney(Number(balance.balanceUsd)) });
 
 /** Refresh after returning from billing and once a minute while the account is visible. */
 export function followBalance<T>(enabled: () => boolean, balances: ResourceControls<T>) {

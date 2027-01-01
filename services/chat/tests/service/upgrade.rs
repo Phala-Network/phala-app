@@ -139,6 +139,12 @@ async fn fill(pool: &PgPool, migration: i64) {
             .await
             .unwrap();
         }
+        7 => {
+            sqlx::query("update runs set limited = true")
+                .execute(pool)
+                .await
+                .unwrap();
+        }
         // No table: only what may be removed.
         12 => {}
         other => panic!("fill here what migration {other} made, so that later ones meet it"),

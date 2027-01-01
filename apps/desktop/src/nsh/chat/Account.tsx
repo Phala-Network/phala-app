@@ -83,7 +83,7 @@ export function AccountMenu(props: { store: AccountStore; account: Account; onSe
     { title: props.account.email ?? labelOf(props.account.provider), actions: [] },
     { actions: [
       ...(around ? [{ label: t("common.usage"), value: whatIsLeft(payer()), icon: icons.chartNoAxesColumn, onSelect: around.onUsage }] : []),
-      { label: t("common.billing"), value: around ? undefined : whatIsLeft(payer()), icon: icons.creditCard, symbol: "creditcard", onSelect: () => void store.openBilling() },
+      ...(payer().withoutBilling ? [] : [{ label: t("common.billing"), value: around ? undefined : whatIsLeft(payer()), icon: icons.creditCard, symbol: "creditcard", onSelect: () => void store.openBilling() }]),
       ...(store.severalPayers ? [{ label: t("payer.title"), value: payer().workspace, icon: icons.wallet, symbol: "wallet.pass", onSelect: () => paying.set(true) }] : []),
       { label: t("common.settings"), icon: icons.settings, symbol: "gearshape", onSelect: props.onSettings },
       ...(props.onShortcuts ? [{ label: t("keys.title"), icon: icons.keyboard, onSelect: props.onShortcuts }] : []),

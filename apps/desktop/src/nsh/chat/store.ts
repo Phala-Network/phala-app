@@ -7,6 +7,7 @@ import type { PhoneUser } from "./AppLock";
 import { originalOf, type ShrinkPicture, type TakePhoto } from "./attachments";
 import { noticeReply, noticesOn } from "./reply-notice";
 import type { ReadPdf } from "./documents/document";
+import type { DrawPdf } from "./documents/pdf-pages";
 import type { AskWindow } from "./AskWindow";
 import { downloadFile, type SaveFile } from "./save-file";
 import type { Shares } from "./service/shares";
@@ -16,7 +17,9 @@ import { createUnsent, type ErasedNews, NEW } from "./unsent";
 import { type Attachment, ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type WholeProject } from "./engine/types";
 import { t } from "./i18n";
 import { defaultModel } from "./models";
-import { createThinking, startThinking } from "./thinking";
+import { createNextQuestions } from "./next-questions";
+import { nextQuestionsOn } from "./preferences";
+import { createThinking, startThinking, thinkingLevels } from "./thinking";
 import { notify } from "../ui/Notifications";
 
 /** What a platform does for the chat. What it cannot do, the app does not offer. */
@@ -28,6 +31,8 @@ export interface ChatHost {
   /** Opens the system's share menu with a link. Without it there is none. Closing the menu is no error. */
   shareLink?: (link: string) => Promise<void>;
   readPdf?: ReadPdf;
+  /** Without it a PDF is shown as its text. */
+  drawPdf?: DrawPdf;
   shrinkPicture?: ShrinkPicture;
   /** Without it there is no camera to use. An error with the code `EACCES` says that the user does not allow it. */
   takePhoto?: TakePhoto;
@@ -109,12 +114,14 @@ export function createChatStore(options: ChatStoreOptions) {
     originalOf,
     nameOf: (model) => untracked(() => models().find(({ id }) => id === model)?.name),
     thinking: (model, chat) => untracked(() => thinking.wanted(chat, model)),
+    limit: () => untracked(() => { const most = features()?.limit; return most && { seconds: most.maxSeconds, bytes: most.maxBytes }; }),
     onStored: (messageId) => unsent.noteStored(messageId),
     // What was written for them and not sent waits as long as they can come back.
     onGone: (chats) => void unsent.leave(chats),
     onBack: () => notify(t("delete.changed"), "neutral"),
     onErase: (messages) => unsent.erase(messages),
     onReply: (id, whole) => untracked(() => noticeReply(id, whole)),
+    onAnswered: (id, replyId) => untracked(() => next.answered(id, replyId)),
     awaited: (id) => untracked(() => noticesOn() || unsent.waiting(id)),
     // Text that arrives within one frame renders once.
     schedule: (apply) => void requestAnimationFrame(apply),
@@ -271,6 +278,18 @@ export function createChatStore(options: ChatStoreOptions) {
   const importing = signal<{ count: number; all: number; stop: () => void } | undefined>(undefined);
   const readyIn = (chat: Conversation) => open() && !chat.body && !chat.behind && !chat.binnedUntil && Boolean(modelIn(chat));
   const ready = computed(() => readyIn(selected()));
+  const next = createNextQuestions({
+    transport: options.transport, chat: selected, readsFiles: () => Boolean(project()?.files.length), on: nextQuestionsOn, limit: () => features()?.limit,
+    open: () => ready() && !expired() && seen() > 0,
+    goesOn: () => {
+      const { text, attachments, reading } = unsent.draft();
+      return Boolean(text || attachments.length || reading.length || unsent.queue().length || dictations.of((field) => field === selected().id));
+    },
+    least: (id) => {
+      const model = features()?.reasoning && models().find((listed) => listed.id === id);
+      return model ? thinkingLevels(model).find(({ value }) => value)?.value : undefined;
+    },
+  });
   /** The connection is being proven, or the models are being read. What is sent now waits on this device for that. */
   const proving = () => online() && !selected().binnedUntil && (state().channel.state === "verifying" || (open() && !models().length && listings() > 0));
   /** The rest of a chat is still being read. What is sent to it now waits on this device for that. */
@@ -351,6 +370,7 @@ export function createChatStore(options: ChatStoreOptions) {
     copySecret: options.host?.copySecret,
     shareLink: options.host?.shareLink,
     readPdf: options.host?.readPdf,
+    drawPdf: options.host?.drawPdf,
     shrinkPicture: options.host?.shrinkPicture,
     takePhoto: options.host?.takePhoto,
     /** The import under way: it goes on when its sheet is closed. */
@@ -365,6 +385,8 @@ export function createChatStore(options: ChatStoreOptions) {
       importing.set(undefined);
       return result;
     },
+    /** What the user may want to ask next. `ask` sends one of them, and the draft stays. */
+    next: { ...next, ask: (question: string) => next.usable() && !unsent.writing() && unsent.sendTo(selected().id, question, model(), selected().id) },
     unsent, dictations, aloud, features: () => features() ?? {}, searches, usesComputer, computer: () => state().computer, computerWaits: () => state().computerWaits, links,
     /** Sends the draft of a chat, or puts it in the queue while a reply is written there, the connection is being proven or the chat is being read. While its files are being read it waits for them. Returns which, or nothing when it cannot go now. */
     sendDraft, proving,

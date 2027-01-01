@@ -3,6 +3,7 @@
 // of the chat. Version 6 evaluates no code, and the part that would run a PDF's
 // own scripts (pdf.sandbox) is not shipped.
 import { host } from "nsh";
+import "../../../../node_modules/pdfjs-dist/licenses.txt?url";
 import maps from "../../../../node_modules/pdfjs-dist/cmaps.json?url";
 import pdf from "../../../../node_modules/pdfjs-dist/pdf.js?url";
 import worker from "../../../../node_modules/pdfjs-dist/pdf.worker.js?url";
@@ -13,7 +14,7 @@ const TIME_LIMIT = 60_000;
 
 type Report = { of: number; text: string } | { trouble: Trouble | undefined };
 
-const address = async (asset: string) => String(await host.call("asset.url", asset));
+export const address = async (asset: string) => String(await host.call("asset.url", asset));
 
 export const readPdf: ReadPdf = async (file, { room, signal, onPage }) => {
   const [start, ...rest] = await Promise.all([thread, pdf, worker, maps].map(address));

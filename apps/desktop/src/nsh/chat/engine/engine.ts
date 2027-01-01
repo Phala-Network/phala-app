@@ -17,7 +17,7 @@ import {
   type Message, type MessagePart, type Project, type ProjectFile, type UserMessage, type WholeProject,
 } from "./types";
 
-interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "usesComputer" | "originalOf" | "thinking" | "nameOf"> {
+interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "onAnswered" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "usesComputer" | "originalOf" | "thinking" | "limit" | "nameOf"> {
   transport: ChatTransport;
   storage: ChatStorage;
   /** The account's id at the service, under which the settings are stored. */
@@ -104,7 +104,7 @@ export function createChatEngine(options: EngineOptions) {
   const { verify, prove } = proof;
   const runs = createRuns({
     transport, chats, records, proof, stopKey, now, answered, retryDelay, resting: () => resting,
-    device: options.device, onReply: options.onReply, awaited: options.awaited, schedule: options.schedule,
+    device: options.device, onReply: options.onReply, onAnswered: options.onAnswered, awaited: options.awaited, schedule: options.schedule,
     filesFor: (conversation) => asking.filesFor(conversation),
     prepareComputer: (conversation, before) => asking.prepareComputer(conversation, before),
     remember: (id, replyId) => asking.remember(id, replyId),
@@ -114,7 +114,7 @@ export function createChatEngine(options: EngineOptions) {
   const { followers, cancelling, follow, close, noteEnd, reconnect, cancel, stopping, stop, discard } = runs;
   const asking = createAsking({
     transport, chats, records, now, newId, answered, follow, reconnect,
-    contextLength: options.contextLength, searches: options.searches, usesComputer: options.usesComputer, originalOf: options.originalOf, thinking: options.thinking, nameOf: options.nameOf,
+    contextLength: options.contextLength, searches: options.searches, usesComputer: options.usesComputer, originalOf: options.originalOf, thinking: options.thinking, limit: options.limit, nameOf: options.nameOf,
   });
   const { wishes, setMemory, answer, run, free } = asking;
 
@@ -784,7 +784,7 @@ export function createChatEngine(options: EngineOptions) {
       if (original?.role !== "user") return false;
       const parts = draftParts({ text, attachments: attachmentsOf(original) });
       if (!parts.length || !free(id)) return false;
-      const message: UserMessage = { ...original, id: newVersion, createdAt: now(), parts };
+      const message: UserMessage = { ...original, id: newVersion, createdAt: now(), undated: undefined, parts };
       change(id, (current) => append(current, message));
       answer(id, message.id, model);
       return true;

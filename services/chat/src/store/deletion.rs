@@ -425,6 +425,7 @@ mod tests {
                     instance: "here",
                     state: RunState::Running,
                     lease_seconds: 60.0,
+                    limited: false,
                 };
                 writer.insert_run(new).await.unwrap();
             }

@@ -349,6 +349,13 @@ paths:
                 type: object
                 properties:
                   reasoning: {type: object, description: "A run takes `RunStart.reasoning`. It has no members yet."}
+                  limit:
+                    type: object
+                    description: The most that `RunStart.limit` may ask for.
+                    required: [maxSeconds, maxBytes]
+                    properties:
+                      maxSeconds: {type: integer}
+                      maxBytes: {type: integer}
                   search:
                     type: object
                     description: Web search in a run (`RunStart.search`).
@@ -1448,6 +1455,20 @@ components:
           type: array
           description: "Temporary chats only, ignored otherwise: the reply so far, when this run continues it. At most 1 MiB."
           items: {$ref: "#/components/schemas/Part"}
+        limit:
+          type: object
+          description: >-
+            For a run on the side, which a client starts by itself. The service ends the run
+            when it has lasted so long (`failed`, `timeout`) or the model has written so much
+            (`truncated`). Such runs are counted apart: 4 at once and 20 starts in a minute.
+            Only for a `reply` without `store`, `title`, `search`, `computer` and `parts`, and only
+            sent if `GET /v1/features` has `limit`.
+          required: [seconds, bytes]
+          additionalProperties: false
+          properties:
+            seconds: {type: integer, minimum: 1, maximum: 60}
+            bytes: {type: integer, minimum: 1, maximum: 16384, description: "Of text and reasoning, in UTF-8."}
+            yields: {type: boolean, default: false, description: "Of the places, it has only those that no other such run needs: it is stopped for one that does not yield, and 10 of the starts are kept for those."}
         store:
           type: object
           description: Absent for a temporary chat, of which no content is written.
@@ -1663,6 +1684,7 @@ components:
         id: {$ref: "#/components/schemas/Id"}
         parentId: {type: [string, "null"], format: uuid, description: The message this one follows. Messages with one parent are versions of each other.}
         createdAt: {type: integer}
+        undated: {const: true, description: "The message came from a file that does not say when it was written. `createdAt` only gives it a place."}
         parts: {type: array, items: {$ref: "#/components/schemas/Part"}}
     StoredReply:
       description: Written by the service while `run.state` is `open`; afterwards by clients, to add `verification`.
@@ -1673,6 +1695,7 @@ components:
         id: {$ref: "#/components/schemas/Id"}
         parentId: {$ref: "#/components/schemas/Id"}
         createdAt: {type: integer}
+        undated: {const: true, description: "The message came from a file that does not say when it was written. `createdAt` only gives it a place."}
         model: {type: string}
         status:
           type: string

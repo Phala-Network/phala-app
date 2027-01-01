@@ -11,7 +11,7 @@ import { offered } from "./engine/trial";
 import { aboutDictation } from "./DictationBar";
 import { language, languageOptions } from "../language";
 import { countText, sentences, t } from "./i18n";
-import { enterKey, lockAfter, readingSpeed, textSize } from "./preferences";
+import { enterKey, lockAfter, nextQuestions, nextQuestionsOn, readingSpeed, textSize } from "./preferences";
 import { noticePermission, noticesOn, setReplyNotices } from "./reply-notice";
 import { MAX_INSTRUCTIONS } from "./engine/types";
 import { CodeSettings } from "./RecoveryCode";
@@ -185,7 +185,7 @@ export function ChatSettings(props: ChatSettingsProps) {
           </SettingRow>
           <SettingRow title={t("common.pair", { name: t("payer.title"), value: payerOf(props.account).workspace })} description={aboutPayer(payerOf(props.account))} last>
             <If when={props.accounts.severalPayers}><Button label={t("payer.change")} onPress={() => props.onOpen("payer")} /></If>
-            <Button label={t("common.billing")} onPress={() => void props.accounts.openBilling()} />
+            <If when={!payerOf(props.account).withoutBilling}><Button label={t("common.billing")} onPress={() => void props.accounts.openBilling()} /></If>
           </SettingRow>
         </Group>
         <If when={props.vault}>{(vault) => <CodeSettings vault={vault()} onShow={() => props.onOpen("code")} />}</If>
@@ -215,6 +215,11 @@ export function ChatSettings(props: ChatSettingsProps) {
             </SettingRow>
           </If>
           {AskSetting && <AskSetting />}
+          <If when={store.features().limit}>
+            <SettingRow title={t("next.setting")} description={t("next.about")}>
+              <Switch label={t("next.setting")} checked={nextQuestionsOn()} onToggle={(on) => nextQuestions.set(on ? "on" : "off")} />
+            </SettingRow>
+          </If>
           <If when={store.aloud.offered()}>
             <SettingRow title={t("aloud.start")} description={t("aloud.about")}>
               <Select compact label={t("aloud.speed")} value={readingSpeed.value()} options={SPEEDS.map((value) => ({ value, label: `${value}×` }))} onChange={readingSpeed.set} />

@@ -235,11 +235,10 @@ await test("the sheet for protection, and the page of the settings with the syst
   await shot("account-menu");
   await press("Settings");
   await shot("settings");
-  // A notice with a button of its own.
+  // A notice that goes by itself, sooner than a slow phone is looked at and pressed.
   await press("Billing");
   await see("Dismiss");
   await shot("settings-notice");
-  await press("Dismiss");
   await until(() => !find("Dismiss"), "the notice stays");
   phone.back();
   await until(() => !find("Custom instructions") && find(MESSAGE), "the settings stay");

@@ -5,7 +5,7 @@ import { Image, platform, safeAreaInsets, Scroll, signal, Storage, Text, untrack
 import { createNavStack, NavPage, NavStack, Sheet } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import phala from "../assets/service-phala.svg";
-import { Button, IconButton, icons, isMobileApp, isTiny } from "../ui";
+import { Button, IconButton, icons, isMobileApp, isTiny, SLIDE, slideNext } from "../ui";
 import { Layer } from "../ui/Layer";
 import { windowMaterial } from "../ui/platform";
 import { UnreadDot } from "./ConversationList";
@@ -18,7 +18,12 @@ export function createChatNavigation(onChat?: () => void) {
   const menu = signal(false);
   /** Whether the user put the sidebar away, where it stands beside the chat. */
   const hidden = signal(false);
-  void Storage.getItem(HIDDEN).then((value) => hidden.set(value === "1"), () => {});
+  /** It is out of view. While it slides it is not, in either direction. */
+  const gone = signal(false);
+  const beside = signal(false);
+  let sliding: ReturnType<typeof setTimeout> | undefined;
+  let begins = 0;
+  void Storage.getItem(HIDDEN).then((value) => { for (const each of [hidden, gone, beside]) each.set(value === "1"); }, () => {});
   const stack = createNavStack<"chat" | "settings">(["chat"]);
   return {
     stack,
@@ -29,8 +34,21 @@ export function createChatNavigation(onChat?: () => void) {
     },
     menu,
     hidden: () => hidden(),
+    /** Whether the sidebar is not drawn, and whether its place is beside the window. */
+    gone: () => gone(),
+    beside: () => beside(),
     toggleSidebar() {
-      hidden.set(!hidden());
+      const away = !hidden();
+      hidden.set(away);
+      gone.set(false);
+      // Drawn in the place it slides from first.
+      cancelAnimationFrame(begins);
+      clearTimeout(sliding);
+      begins = requestAnimationFrame(() => {
+        slideNext();
+        beside.set(away);
+        if (away) sliding = setTimeout(() => gone.set(true), SLIDE + 50);
+      });
       void Storage.setItem(HIDDEN, hidden() ? "1" : "0").catch(() => {});
     },
     openChat: () => { onChat?.(); menu.set(false); },
@@ -152,8 +170,8 @@ export function ChatLayout(props: {
           </View>
         </Sheet>
       </>}>
-        <View class="min-h-0 flex-1 flex-row">
-          <View role="navigation" accessibilityLabel={t("list.chats")} class="w-64 border-r border-border" classList={{ hidden: away() }}>
+        <View class="min-h-0 flex-1 flex-row overflow-hidden">
+          <View role="navigation" accessibilityLabel={t("list.chats")} class="w-64 shrink-0 border-r border-border" classList={{ hidden: props.navigation.gone(), "-ml-64": props.navigation.beside() }}>
             <SidebarTop>
               {/* The first stop of the keyboard: past the whole sidebar. Over the name, and seen only with the focus. */}
               <View class="absolute top-2 opacity-0 focus-within:opacity-100" style={{ left: titleBar().left + 8, pointerEvents: "none" }}>

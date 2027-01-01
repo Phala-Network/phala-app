@@ -6,7 +6,7 @@ Phala and RedPill, opening their official dashboard in the system browser;
 Phala keys are created under Private AI → API Keys. Account sign-in continues
 to use the existing official authorization flow. Provider buttons with their icons stay in the form
 content. Phala completes automatically after browser authorization, which already
-selects its workspace. RedPill displays a standard workspace selector and Save,
+selects its workspace and, for Private AI subscribers, the key's billing method. RedPill displays a standard workspace selector and Save,
 including when only one workspace is available. An active API subscription
 adds a billing method selector with Subscription selected by default. Failed persistence
 keeps the authorization available through Retry, without signing in again.
@@ -19,15 +19,28 @@ receives presentation and non-secret account metadata.
 Phala uses device authorization at `cloud-api.phala.com`, with
 `client_id=private-ai-proxy` and `scope=redpill:api-key`.
 Polling honors pending, slowdown (five more seconds for every later request,
-RFC 8628 §3.5) and expiry. After a timeout, a broken connection, HTTP 502, 503 or 504,
-or `temporarily_unavailable` it asks again until the code expires or the user
-cancels, with pauses that double up to 30 seconds and are at least the
-`Retry-After`; loading the account metadata does the same. Phala reports a used
-code as expired, so when that follows a lost answer while the code should still
-be valid, the app says that a key was issued but not received. The endpoints take JSON bodies and nest errors under
+RFC 8628 §3.5) and expiry. After a timeout, a broken connection, or HTTP 502, 503 or 504
+it asks again until the code expires or the user cancels, with pauses that double up to
+30 seconds and are at least the `Retry-After`. Phala reports a used code as expired, so
+when that follows a lost answer while the code should still be valid, the app says that a
+key was issued but not received. `temporarily_unavailable` means Cloud could not
+confirm that it created the key: the approval stands, so polling goes on with the
+same device code, slowed down in the same way as by `slow_down` and by at least its
+`Retry-After`. Cloud counts every such attempt
+towards its limit on new keys and may leave an unused key behind. The endpoints take JSON bodies and nest errors under
 `detail`, as Phala's own CLI expects, so this polling is not the `oauth2`
 crate's form-encoded RFC 8628 client. Its returned token is an inference
-key. Account metadata must load successfully before the authorization is ready.
+key, used as issued. Account metadata must load successfully before the
+authorization is ready. The approval is spent once Cloud returns the key, so the
+runtime keeps the key and repeats only the metadata read after a timeout, a
+connection failure, 429 or a server error, each time after at least the `Retry-After`, until the
+authorization expires. Who cancels does not wait for it. Any
+other refusal ends the sign-in, even when its body cannot be read. Cloud can hold
+a poll for 25 seconds and then create the key, which it returns only once, so that
+request may take up to two minutes. A Phala sign-in still waiting after 30 seconds
+says, in the app and the CLI, that Phala Cloud may not have finished yet; it can
+be cancelled at any time, and an expired one says so. A
+workspace without a slug is accepted; its billing link is then hidden.
 
 RedPill uses public OAuth client `cGrHCOWG3S91oa0A` on `clerk.redpill.ai` with
 the device authorization grant (RFC 8628); there is no local callback listener.
@@ -53,10 +66,16 @@ required. The API rechecks workspace access during issuance.
 Phala uses ordinary inference keys. Each authorization creates a new key named
 with its `client_id`. There is no activation, automatic key expiry or
 installation binding. Cancelling a login, or starting it again, ends the key that
-was made for it, once and in the background; replacing the key of a profile or
+was made for it, in the background; replacing the key of a profile or
 removing one only discards the local credential, and such a key must be managed in
 the Phala dashboard. The keys of the chat are ended too, and tried again after a
-failure. The runtime ends a key with `POST /oauth/revoke` and then checks that
+failure. The background service ends the key of a cancelled sign-in itself, whether the app
+that cancelled it is still there or not. It writes the key to `local-state.json` before it asks
+Phala to end it, and tries again with pauses that grow up to an hour, also after a restart. A key
+that Phala makes while the service itself ends, before it arrived, is not ended: it stays unused
+in the Phala console. The app tells the user to look for an unused
+key where Phala did not end it, or where nobody knows whether one was made: no clear answer came
+after a lost one or after `temporarily_unavailable`. The runtime ends a key with `POST /oauth/revoke` and then checks that
 `/private_ai/self` refuses it, because an older server gives the same answer
 without ending it. New keys do not inherit the previous key's budget.
 
@@ -132,6 +151,51 @@ subscription key counts toward the plan's key limit. Cancellation or failure
 preserves the saved profile. Deploy the API's managed-key account
 read support before releasing this editor change. Phala
 has no separate organization tier: its workspace (team) is selected in the browser.
+
+### Phala key billing
+
+Phala Cloud's device approval page chooses the workspace, the billing method
+(Subscription or Balance) and, for Subscription, whether to use the balance
+beyond the plan (off by default). Cloud rechecks the choice when it issues the
+key. The app never sends a billing choice to Phala, never converts a key and
+never starts a payment; `--funding` and `--balance-use` are refused for Phala.
+To change the billing method, sign in again: the new authorization issues a
+fresh key, and earlier keys keep their own billing.
+
+`GET https://cloud-api.phala.com/api/v1/private_ai/self` reports the key's
+billing with optional top-level fields, read on sign-in and on every balance
+refresh:
+
+| Field | Meaning |
+| --- | --- |
+| `funding` | `credits` or `subscription` |
+| `overflow_to_credits` | Whether a subscription key bills the balance beyond the plan |
+| `used_percent` | Weekly plan usage, an integer from 0 to 100 |
+| `resets_at` | Next weekly reset, ISO 8601 UTC |
+| `plan_name` | Plan name |
+| `subscription_inactive` | The subscription no longer covers requests |
+
+Older Phala servers omit them all, and Cloud omits any it does not know; the
+app then shows what it showed before (workspace balance and promotional
+credits) and assumes no billing method. An unknown `funding` value or a
+malformed field stays unknown, including `subscription_inactive`. Plan fields count only for a subscription key.
+The current report takes precedence over the billing method saved with the
+profile, so a stale profile shows the key's actual billing. A key's billing never
+changes, so the last report stays when a later refresh fails or omits it, until
+the credential is replaced. Phala's presentation
+reuses RedPill's: weekly usage and reset for Subscription, the balance button
+for Balance, and **Subscription inactive** when the plan has lapsed. The profile
+editor shows the billing method and balance use as text, with a line saying that
+they were chosen in Phala Cloud and that signing in again changes them.
+
+Phala refusals name what to do in Phala Cloud. A declined approval, which Cloud
+also returns when it cannot issue the chosen key, asks the user to check the
+Private AI plan and sign in again. Each of Cloud's own refusals has a fixed message:
+plan keys unavailable, plan key limit reached, payment pending or past due, plan
+state unknown, no active plan, Private AI turned off, not the workspace owner, and
+the hourly or daily limit on sign-in attempts (`ERR-05-002`). 401 means the key is
+no longer accepted. Other refusals show only the
+HTTP status and Phala's `ERR-NN-NNN` support code, never response text.
 
 Balances load in the profile editor after authorization or when opening a saved
 account, and in Overview while protection is active. The display refreshes

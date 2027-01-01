@@ -41,11 +41,19 @@ for (const source of ["src/nsh", "src/shared", "node_modules/@lobehub/icons-stat
 }
 // As .js, which every web server sends as a script.
 await mkdir(path.join(app, PDFJS));
-for (const name of ["pdf", "pdf.worker"]) await cp(path.join(root, PDFJS, `legacy/build/${name}.min.mjs`), path.join(app, PDFJS, `${name}.js`));
+await cp(path.join(root, PDFJS, "legacy/build/pdf.min.mjs"), path.join(app, PDFJS, "pdf.js"));
+await writeFile(path.join(app, PDFJS, "pdf.worker.js"), `${await readFile(path.join(root, "src/nsh/chat/documents/pdf-warnings.js"), "utf8")}${await readFile(path.join(root, PDFJS, "legacy/build/pdf.worker.min.mjs"), "utf8")}`);
 // One file in place of 168: NSH ships only files that are imported by name.
 const maps = (await readdir(path.join(root, PDFJS, "cmaps"))).filter((file) => file.endsWith(".bcmap"));
 await writeFile(path.join(app, PDFJS, "cmaps.json"), JSON.stringify(Object.fromEntries(await Promise.all(maps.map(async (file) =>
   [file.slice(0, -".bcmap".length), await readFile(path.join(root, PDFJS, "cmaps", file), "base64")])))));
+// What only some PDFs need to be drawn: two fonts of signs, and how JPEG 2000 and JBIG2 are unpacked.
+const PARTS = ["standard_fonts/FoxitSymbol.pfb", "standard_fonts/FoxitDingbats.pfb", "wasm/openjpeg.wasm", "wasm/jbig2.wasm"];
+await writeFile(path.join(app, PDFJS, "parts.json"), JSON.stringify(Object.fromEntries(await Promise.all(PARTS.map(async (file) =>
+  [path.basename(file), await readFile(path.join(root, PDFJS, file), "base64")])))));
+// Of pdf.js itself and of each thing that it brings: Apache-2.0 and BSD ask that they go along.
+const LICENSES = ["LICENSE", "cmaps/LICENSE", "standard_fonts/LICENSE_FOXIT", "wasm/LICENSE_OPENJPEG", "wasm/LICENSE_PDFJS_OPENJPEG", "wasm/LICENSE_JBIG2", "wasm/LICENSE_PDFJS_JBIG2"];
+await writeFile(path.join(app, PDFJS, "licenses.txt"), (await Promise.all(LICENSES.map(async (file) => `pdfjs-dist/${file}\n\n${await readFile(path.join(root, PDFJS, file), "utf8")}`))).join(`\n\n${"=".repeat(80)}\n\n`));
 // The contract's samples stay where they are, two directories further up from here.
 for (const name of ["engine/contract", "engine/frozen", "service/sum"]) {
   const test = path.join(app, `src/nsh/chat/${name}.test.ts`);

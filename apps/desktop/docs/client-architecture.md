@@ -181,8 +181,19 @@ What the service does, stores and sees, and which claims hold, is in its
   by itself after the proof. That permission belongs to the one message, is never
   stored, and ends with a failed proof, a stopped reply or a reload. The device
   notes that a message is on its way before it goes, so that it does not go twice.
-  What was not sent for a chat goes once the service has deleted the chat, and not before:
-  the chat may come back.
+  What was not sent for a chat stays on the device, sealed, as long as the chat can be
+  brought back, and waits for the user then. It goes once the service has the chat no more.
+- **What to ask next** (`next-questions.ts`). Under a reply that ended in front of the
+  user, up to three questions. Only the device that sent the message asks for them, once
+  the reply is proven, and only where a message could be sent. It asks the reply's model in
+  a run like those of temporary chats, which the service does not store, with a limit that
+  the service keeps to (`Turn.limit`): one that offers none is not asked. The model reads
+  the beginning of the user's own words, without quotes, and the end of the answer; the
+  answer stays out if the chat has files, a search or commands in it. The run is no part of
+  the chat, so nothing waits for it. It counts for nothing that a message needs, and it is
+  cancelled once the user writes, sends or leaves. Without a receipt that holds nothing
+  shows, and nothing is tried again. The switch is a setting of the device, on until it is
+  turned off, as each run costs a little.
 - **Changes to the list and to memory** are noted on the device, sealed, until the
   service has them (`HeadNote`, `SettingsNote` in `engine/stored.ts`). Only the fields
   that changed are sent, and of two changes the one that reaches the service last
@@ -212,6 +223,17 @@ What the service does, stores and sees, and which claims hold, is in its
   (Chromium 152 on a computer): a policy alone stops neither WebRTC nor name lookups, so
   do not offer scripts anywhere else. After a change to the script in `frame.html` run
   `node src/nsh/chat/preview/hash.mjs --write`.
+- **Files beside the chat** (`preview/file.ts`, `FileView.tsx`). A file that a model gave, or that
+  was attached, is as hostile as its page. It is judged by its bytes, every kind has a limit, and
+  what can be framed goes into the same closed frame. In a browser pdf.js draws the pages of a PDF
+  as pictures, in the worker that also reads its text (`documents/pdf-thread.js`); it gets the file
+  and no address, runs nothing of it, and is ended when a page takes 20 seconds. The installed
+  apps show a PDF's text alone. Of Word, PowerPoint and Excel files the text or the values show,
+  and the view says so. Never show them as if that were their look. `tests/preview/pdf.spec.mjs`
+  has the hostile PDFs. Where pdf.js leaves a part of a page out it only warns in the console;
+  `pdf-warnings.js` stands before its worker and passes that on, so that the page says it. The
+  reader of Excel files (`documents/office.ts`) is the same for the model and for the eye: a cell
+  keeps its column or names it, and a formula without a saved result says so.
 - **Colors of code** come from NSH, and in a browser from a worker with the same parser
   (`chat-colors`). A new version of NSH needs `chat-colors` and `code-language.ts` to
   follow; `chat-web/build.mjs` stops until they do.

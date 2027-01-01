@@ -4,6 +4,7 @@ import { readFile, stat } from "fs/promises";
 import { DocumentError, type DocumentText, fit, numbered, type PdfOptions, type ReadPdf, sizeOf, tidy } from "./documents/document";
 import { readOffice } from "./documents/office";
 import { type Bytes, toBase64 } from "./service/bytes";
+import { cleanName } from "./engine/names";
 import type { Attachment, ChatModel, ImagePart } from "./engine/types";
 import { t } from "./i18n";
 import { fits, isHeic, MAX_MEGAPIXELS, sidesOf, withoutMetadata } from "./image-metadata";
@@ -54,7 +55,7 @@ export interface Source {
 }
 
 export const sourceOf = (file: File): Source => ({
-  name: file.name, type: file.type, size: file.size, read: async () => new Uint8Array(await file.arrayBuffer()),
+  name: cleanName(file.name), type: file.type, size: file.size, read: async () => new Uint8Array(await file.arrayBuffer()),
 });
 
 /** A file dragged or copied from the desktop: its path is readable because the user chose it. */
@@ -64,7 +65,7 @@ export async function sourceOfUri(uri: string): Promise<Source> {
   // A name that is not UTF-8 is not found under this one, and says so when it is read.
   try { path = decodeURIComponent(pathname); } catch { /* As it is. */ }
   path = path.replace(/^\/([A-Za-z]:)/, "$1");
-  const name = path.split("/").at(-1) ?? path;
+  const name = cleanName(path.split("/").at(-1) ?? path);
   // One that is gone says so when it is read, and takes no other with it.
   const size = await stat(path).then((file) => file.size, () => 0);
   return { name, type: "", size, read: () => readFile(path) };
@@ -98,7 +99,7 @@ export async function pickImages(limit: number): Promise<Source[]> {
 export async function pickFiles(limit: number): Promise<Source[]> {
   const picked = await Picker.pickFiles({ multiple: true, limit: limit + 1, maxSize: MAX_FILE });
   return picked.map((file: PickedFile): Source => file.file ? sourceOf(file.file)
-    : { name: file.name, type: file.type, size: file.size, read: async () => new Uint8Array() });
+    : { name: cleanName(file.name), type: file.type, size: file.size, read: async () => new Uint8Array() });
 }
 
 interface ReadOptions extends PdfOptions {

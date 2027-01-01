@@ -394,10 +394,10 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       keep(from);
       return true;
     }),
-    /** Sends a message to a chat that is not open. The draft for a new chat stays, and gets the text back if it is lost. */
-    sendTo(chat: string, text: string, model: string) {
-      const sent = send(NEW, chat, { text, attachments: [] }, model);
-      if (sent) keep(NEW);
+    /** Sends a message beside the draft, which stays. The draft at `key` gets the text back if it is lost: that for a new chat, unless the chat is open. */
+    sendTo(chat: string, text: string, model: string, key = NEW) {
+      const sent = send(key, chat, { text, attachments: [] }, model);
+      if (sent) keep(key);
       return sent;
     },
     returned,

@@ -23,6 +23,7 @@ const dayFormat = inLanguage((language) => new Intl.DateTimeFormat(language, { m
 const utcDateFormat = inLanguage((language) => new Intl.DateTimeFormat(language, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" }));
 const timeFormat = inLanguage((language) => new Intl.DateTimeFormat(language, { hour: "numeric", minute: "2-digit" }));
 const dateTimeFormat = inLanguage((language) => new Intl.DateTimeFormat(language, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }));
+const momentFormat = inLanguage((language) => new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "medium" }));
 const weekdayFormat = inLanguage((language) => new Intl.DateTimeFormat(language, { weekday: "long" }));
 const shortDayFormat = inLanguage((language) => new Intl.DateTimeFormat(language, { month: "short", day: "numeric" }));
 const daysFormat = inLanguage((language) => new Intl.RelativeTimeFormat(language, { numeric: "auto" }));
@@ -43,6 +44,9 @@ const significantFormat = inLanguage((language) => new Intl.NumberFormat(languag
 export function formatTimestamp(value: number, date = false): string {
   return (date ? dateTimeFormat : timeFormat)().format(value);
 }
+
+/** With the seconds, to tell two things of one minute apart. */
+export const formatMoment = (value: number): string => momentFormat().format(value);
 
 /** The local date of a millisecond timestamp, including the year. */
 export function formatDay(value: number): string {

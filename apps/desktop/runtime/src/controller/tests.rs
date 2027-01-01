@@ -438,14 +438,356 @@ fn cancelling_a_sign_in_ends_its_key_and_no_key_of_a_profile() {
         assert!(cancel_while_the_key_comes("sk-saved", false)
             .await
             .is_empty());
-        // An older Phala is asked in vain, and the user sees nothing of it.
+        assert_eq!(state(), before);
+        // An older Phala is asked in vain, so only the user can delete it.
         assert_eq!(cancel_while_the_key_comes("sk-new", true).await, ["sk-new"]);
     });
-    assert_eq!(state(), before);
+    assert_eq!(state()["errorCode"]["code"], "accountAnswerLost");
     assert_eq!(
         runtime.load_profile_key("saved").unwrap().as_deref(),
         Some("sk-saved")
     );
+}
+
+/// Phala for the whole of a sign-in, whose answers the test chooses.
+#[derive(Clone, Default)]
+struct WholePhala {
+    /// What the next request for a key waits for.
+    hold: Arc<std::sync::atomic::AtomicBool>,
+    asked: Arc<tokio::sync::Notify>,
+    /// What it answers in place of ending a key, and 0 to end it. At 1 it says nothing.
+    away: Arc<std::sync::atomic::AtomicU16>,
+    made: Arc<std::sync::atomic::AtomicUsize>,
+    ended: Arc<Mutex<Vec<String>>>,
+}
+
+impl WholePhala {
+    async fn serve(&self) -> (String, tokio_util::task::AbortOnDropHandle<()>) {
+        use axum::{
+            extract::State, http::HeaderMap, http::StatusCode, routing::get, routing::post, Form,
+            Json,
+        };
+        use std::sync::atomic::Ordering::SeqCst;
+        type Token = std::collections::HashMap<String, String>;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let page = format!("{base}/verify");
+        let code = move || async move {
+            Json(serde_json::json!({
+                "device_code": "device", "user_code": "WDJB-MJHT", "verification_uri": page,
+                "expires_in": 60, "interval": 1,
+            }))
+        };
+        let app = axum::Router::new()
+            .route("/api/v1/auth/device/code", post(code))
+            .route(
+                "/api/v1/auth/device/token",
+                post(|State(phala): State<Self>| async move {
+                    phala.asked.notify_one();
+                    while phala.hold.load(SeqCst) {
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    }
+                    let key = format!("sk-{}", phala.made.fetch_add(1, SeqCst));
+                    Json(serde_json::json!({ "access_token": key }))
+                }),
+            )
+            .route(
+                "/oauth/revoke",
+                post(
+                    |State(phala): State<Self>, Form(form): Form<Token>| async move {
+                        match phala.away.load(SeqCst) {
+                            0 => {}
+                            1 => std::future::pending().await,
+                            status => return StatusCode::from_u16(status).unwrap(),
+                        }
+                        phala.ended.lock().unwrap().push(form["token"].clone());
+                        StatusCode::OK
+                    },
+                ),
+            )
+            .route(
+                "/api/v1/private_ai/self",
+                get(|State(phala): State<Self>, headers: HeaderMap| async move {
+                    let key = headers["authorization"].to_str().unwrap();
+                    let key = key.trim_start_matches("Bearer ").to_owned();
+                    match phala.ended.lock().unwrap().contains(&key) {
+                        true => StatusCode::UNAUTHORIZED,
+                        false => StatusCode::OK,
+                    }
+                }),
+            )
+            .with_state(self.clone());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (base, tokio_util::task::AbortOnDropHandle::new(server))
+    }
+
+    fn ended(&self) -> Vec<String> {
+        self.ended.lock().unwrap().clone()
+    }
+}
+
+/// Whoever cancels can be gone before the key comes, and this service before the key is ended.
+#[test]
+fn the_key_of_a_cancelled_chat_sign_in_is_ended_whoever_ends_first() {
+    use std::{sync::atomic::Ordering::SeqCst, time::Duration};
+    let outside = tokio::runtime::Runtime::new().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let phala = WholePhala::default();
+    let (base, _server) = outside.block_on(phala.serve());
+    // For all tests of this process, but no other one asks Phala itself.
+    account_login::test_support::PHALA.set(base).unwrap();
+    let profile = desktop_core::contracts::ConfidentialProfileInput {
+        id: "chat".into(),
+        name: "Chat".into(),
+        provider: desktop_core::contracts::ServiceProvider::Phala,
+        remote_url: "https://rapid.inference.phala.com".into(),
+    };
+    let until = |what: &str, is_so: &dyn Fn() -> bool| {
+        for _ in 0..500 {
+            if is_so() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("{what}");
+    };
+    let kept = || {
+        let state = crate::local_state::load(&directory.path().join("local-state.json"));
+        state.unwrap().unused_keys
+    };
+    // A sign-in that is cancelled while its key is on its way. Nobody waits for the answer.
+    let cancel = |executor: &tokio::runtime::Runtime, runtime: &Arc<DesktopRuntime>| {
+        phala.hold.store(true, SeqCst);
+        executor.block_on(async {
+            let login = runtime.begin_account_login(profile.clone()).await.unwrap();
+            phala.asked.notified().await;
+            let cancelling = runtime.cancel_chat_login(&login.id);
+            let waited = tokio::time::timeout(Duration::from_millis(100), cancelling).await;
+            assert!(waited.is_err(), "the key is not there yet");
+        });
+        phala.hold.store(false, SeqCst);
+    };
+
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let runtime = test_runtime(&executor, directory.path());
+    cancel(&executor, &runtime);
+    until("the key goes on working", &|| phala.ended() == ["sk-0"]);
+    until("the key is kept", &|| kept().is_empty());
+
+    // Phala cannot end it now. That says nothing of the key, so nobody is told to delete it.
+    for (status, key) in [(502, "sk-1"), (429, "sk-2")] {
+        phala.away.store(status, SeqCst);
+        cancel(&executor, &runtime);
+        until("the key is forgotten", &|| {
+            kept().iter().any(|one| one.tries == 1)
+        });
+        phala.away.store(0, SeqCst);
+        // It has a pause first.
+        executor.block_on(runtime.end_unused_keys());
+        assert!(!phala.ended().contains(&key.to_owned()));
+        let over = |state: &mut crate::local_state::LocalSecrets| {
+            state.unused_keys[0].after = 0;
+            Ok::<_, String>(())
+        };
+        runtime.local_state.update(over).unwrap();
+        executor.block_on(runtime.end_unused_keys());
+        assert_eq!(phala.ended().last().unwrap(), key);
+        assert!(kept().is_empty());
+    }
+    assert!(runtime.state().error.message().is_none());
+
+    // The service ends while Phala is asked. Its code is spent, and the next service has the key.
+    phala.away.store(1, SeqCst);
+    cancel(&executor, &runtime);
+    until("the key is not kept", &|| kept().len() == 1);
+    drop(runtime);
+    executor.shutdown_background();
+    phala.away.store(0, SeqCst);
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let runtime = test_runtime(&executor, directory.path());
+    executor.block_on(runtime.end_unused_keys());
+    assert_eq!(phala.ended(), ["sk-0", "sk-1", "sk-2", "sk-3"]);
+    assert_eq!(phala.made.load(SeqCst), 4);
+    assert!(kept().is_empty());
+}
+
+/// A Phala that gives a key at once and answers `account` when asked what it is for. Also how
+/// often it was asked for a key.
+async fn phala_with(
+    account: axum::routing::MethodRouter,
+) -> (
+    String,
+    Arc<std::sync::atomic::AtomicUsize>,
+    tokio_util::task::AbortOnDropHandle<()>,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let mints = Arc::new(AtomicUsize::new(0));
+    let counted = mints.clone();
+    let token = axum::routing::post(move || async move {
+        counted.fetch_add(1, Ordering::SeqCst);
+        axum::Json(serde_json::json!({ "access_token": "sk-test-credential" }))
+    });
+    let app = axum::Router::new()
+        .route("/api/v1/auth/device/token", token)
+        .route("/api/v1/private_ai/self", account);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let server = tokio_util::task::AbortOnDropHandle::new(server);
+    (base, mints, server)
+}
+
+/// The key is issued, but Cloud cannot say what it is for: waiting ends with a
+/// message the app and the CLI can show, or at once when the user cancels.
+#[test]
+fn an_approved_phala_sign_in_that_cannot_finish_expires_clearly_and_can_be_cancelled() {
+    use account_login::test_support::{expire, phala_login};
+    use axum::{http::StatusCode, routing::get};
+    use desktop_core::protocol::{Command, ErrorCode};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, SystemTime};
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(&executor, directory.path());
+    let poll =
+        || crate::dispatch::dispatch(&runtime, Command::PollAccountLogin { id: "login".into() });
+    executor.block_on(async {
+        // The authorization's own expiry, the whole sign-in's, and Cancel.
+        for case in ["authorization", "sign-in", "cancel"] {
+            let reads = Arc::new(AtomicUsize::new(0));
+            let counted = reads.clone();
+            let unavailable = get(move || async move {
+                counted.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                StatusCode::BAD_GATEWAY
+            });
+            let expires = if case == "authorization" { 4 } else { 60 };
+            let (base, mints, _server) = phala_with(unavailable).await;
+            let expires = SystemTime::now() + Duration::from_secs(expires);
+            *runtime.account_login.lock().await = Some(phala_login(base, expires));
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while reads.load(Ordering::SeqCst) < 2 {
+                    assert!(poll().await.unwrap().is_null());
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .unwrap();
+            match case {
+                "cancel" => {
+                    crate::dispatch::dispatch(
+                        &runtime,
+                        Command::CancelAccountLogin {
+                            id: "login".into(),
+                        },
+                    )
+                    .await
+                    .unwrap();
+                    assert!(runtime.account_login.lock().await.is_none());
+                }
+                _ => {
+                    if case == "sign-in" {
+                        expire(runtime.account_login.lock().await.as_mut().unwrap());
+                    }
+                    let error = tokio::time::timeout(Duration::from_secs(10), async {
+                        loop {
+                            match poll().await {
+                                Ok(_) => tokio::time::sleep(Duration::from_millis(20)).await,
+                                Err(error) => break error,
+                            }
+                        }
+                    })
+                    .await
+                    .unwrap();
+                    assert_eq!(error.code, ErrorCode::AccountError, "{case}");
+                    // Its key is there, or nothing is known of one.
+                    let message = match case {
+                        "authorization" => "Account: Sign-in was approved, but your account could not be read. Sign in again.",
+                        _ => "Account: The sign-in expired before it finished. Sign in again.",
+                    };
+                    assert_eq!(error.message, message);
+                }
+            }
+            if case != "sign-in" {
+                // Cancelling ends the key and looks whether it is gone. Then nothing asks Cloud again.
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let stopped = reads.load(Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                assert_eq!(reads.load(Ordering::SeqCst), stopped, "{case}");
+            }
+            assert_eq!(mints.load(Ordering::SeqCst), 1, "{case}");
+        }
+    });
+}
+
+/// The desktop's automatic save can fail after the key is issued, for example
+/// while writing credentials; Retry must save the same key. Phala's approval
+/// page chose its billing, so neither attempt sends one.
+#[test]
+fn phala_save_retry_reuses_the_issued_key_for_either_billing() {
+    use account_login::test_support::{phala_login_for, valid};
+    use desktop_core::contracts::{
+        AccountFunding, ConfidentialProfileInput, ProfileAuth, ServiceProvider,
+    };
+    use serde_json::json;
+    for (name, funding) in [
+        ("credits", AccountFunding::Credits),
+        ("subscription", AccountFunding::Subscription),
+    ] {
+        let executor = tokio::runtime::Runtime::new().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = test_runtime(&executor, directory.path());
+        let credentials = directory.path().join("settings/credentials.toml");
+        executor.block_on(async {
+            let account = json!({
+                "user": {"username": "alice"}, "workspace": {"name": "Research"}, "funding": name,
+            });
+            let account = axum::routing::get(move || async move { axum::Json(account) });
+            let (base, mints, _server) = phala_with(account).await;
+            let profile = ConfidentialProfileInput {
+                id: "profile-test".into(),
+                name: "Phala".into(),
+                provider: ServiceProvider::Phala,
+                remote_url: "https://rapid.inference.phala.com".into(),
+            };
+            let pending = phala_login_for(profile.clone(), base, valid());
+            *runtime.account_login.lock().await = Some(pending);
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while runtime
+                    .poll_account_login("login".into())
+                    .await
+                    .unwrap()
+                    .is_none()
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let save = |funding| {
+                runtime.save_account_login("login".into(), profile.clone(), None, funding, None)
+            };
+            // A directory in its place makes writing the credential fail.
+            std::fs::create_dir_all(&credentials).unwrap();
+            save(None).await.unwrap_err();
+            assert!(runtime.account_login.lock().await.is_some(), "{name}");
+            std::fs::remove_dir(&credentials).unwrap();
+            // A save carrying a billing choice is refused, and the sign-in stays.
+            let refused = save(Some(AccountFunding::Credits)).await.unwrap_err();
+            assert!(refused.to_string().contains("Phala Cloud approval page"));
+
+            let saved = save(None).await.unwrap();
+            assert!(matches!(
+                saved.profiles[0].auth,
+                ProfileAuth::OAuth { funding: Some(saved), .. } if saved == funding
+            ));
+            assert_eq!(
+                runtime.load_profile_key("profile-test").unwrap().as_deref(),
+                Some("sk-test-credential")
+            );
+            assert_eq!(mints.load(std::sync::atomic::Ordering::SeqCst), 1, "{name}");
+        });
+    }
 }
 
 #[test]

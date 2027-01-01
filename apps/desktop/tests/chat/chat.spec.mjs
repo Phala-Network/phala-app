@@ -589,12 +589,13 @@ test("an edit in the middle of a chat that never arrived comes back in its place
   await send(page, "Butter\n".repeat(80));
   await said(page, "Butter");
   await replyEnded(page);
-  const connect = await cutOff(page);
   await page.getByText("You said: Butter").hover();
   await page.mouse.wheel(0, -50_000);
-  await editMessage(page, "Bread", "Rolls");
+  // Losing the connection while the chat is still syncing can disable Edit. Cut it just before sending.
+  const edited = await rewrite(page, "Bread", "Rolls");
+  const connect = await cutOff(page);
+  await edited.press("Enter");
   await expect(page.getByRole("heading", { name: "You: Rolls", exact: true })).toBeVisible();
-  const edited = page.getByRole("textbox", { name: "Edit message" });
   // Also after a second time, while nothing was done about it.
   for (let times = 0; times < 2; times++) {
     await page.reload();

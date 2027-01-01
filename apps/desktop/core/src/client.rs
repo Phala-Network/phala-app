@@ -48,8 +48,8 @@ use crate::{
 mod shell_environment;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
-/// Cancelling the chat's sign-in waits for a key that is still on its way, as only who gets it
-/// can end it. That takes up to `account_login::GIVING_UP`.
+/// Cancelling the chat's sign-in tells whether a key that is still on its way is ended. It can
+/// come until `account_login::GIVING_UP`.
 pub const CANCEL_TIMEOUT: Duration = Duration::from_secs(140);
 /// Bounds the initial version handshake, including response headers and body.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -1450,7 +1450,7 @@ mod tests {
         assert!(server.await.unwrap_err().is_cancelled());
     }
 
-    /// Only the answer has the key that the chat must end.
+    /// Its answer says whether the user has to delete a key.
     #[tokio::test]
     async fn cancelling_the_chats_sign_in_waits_for_a_key_that_is_on_its_way() {
         let (_temp, endpoint, listener) = local_endpoint();
@@ -1462,7 +1462,7 @@ mod tests {
             request_headers(&mut stream).await;
             asked.send(()).unwrap();
             made.await.unwrap();
-            let response = "HTTP/1.1 200 OK\r\ncontent-length: 17\r\n\r\n{\"result\":\"key\"} ";
+            let response = "HTTP/1.1 200 OK\r\ncontent-length: 15\r\n\r\n{\"result\":null}";
             stream.write_all(response.as_bytes()).await.unwrap();
             std::future::pending::<()>().await;
         });

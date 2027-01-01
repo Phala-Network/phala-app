@@ -547,6 +547,8 @@ impl DesktopRuntime {
                 }
             }
         });
+        let runtime = self.clone();
+        task_runtime.spawn(async move { runtime.finish_given_up().await });
         let weak = Arc::downgrade(self);
         task_runtime.spawn(async move {
             loop {

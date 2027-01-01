@@ -27,6 +27,9 @@ pub struct LocalSecrets {
     pub agent_restore: BTreeMap<String, String>,
     /// Replaced account keys still to revoke or activate, by record ID.
     pub account_cleanup: IndexMap<String, RetiredCredential>,
+    /// Sign-ins at Phala that were given up, by ID, until it is known what became of their keys.
+    #[serde(skip_serializing_if = "IndexMap::is_empty")]
+    pub given_up_sign_ins: IndexMap<String, Value>,
     /// Hex verifiers of the open web UI sessions, least recently used first;
     /// see `crate::web_ui::Auth`.
     #[serde(skip_serializing_if = "Vec::is_empty")]

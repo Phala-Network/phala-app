@@ -299,7 +299,7 @@ texts! {
     AccountSignInUnavailable "accountSignInUnavailable" "Account: Account sign-in is not enabled for this provider.",
     AccountDeclined "accountDeclined" "Account: Authorization was declined.",
     AccountExpired "accountExpired" "Account: The sign-in expired before it finished. Sign in again.",
-    AccountAnswerLost "accountAnswerLost" "Account: Sign-in was approved, but the answer was lost. Delete the newest unused key \"private-ai-proxy\" in the Phala console, then sign in again.",
+    AccountAnswerLost "accountAnswerLost" "Account: Phala may have made a key that did not arrive. If there is a new unused key \"private-ai-proxy\" in the Phala console, delete it. Then sign in again.",
     AccountUnread "accountUnread" "Account: Sign-in was approved, but your account could not be read. Sign in again.",
     AccountPhalaDeclined "accountPhalaDeclined" "Account: Phala Cloud did not approve this sign-in. Sign in again; to use a subscription, check your Private AI plan in Phala Cloud first.",
     AccountPhalaKeyRefused "accountPhalaKeyRefused" "Account: Phala Cloud no longer accepts this key. Sign in again.",

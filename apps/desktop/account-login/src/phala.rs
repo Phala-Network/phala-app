@@ -93,7 +93,8 @@ async fn answered(
 }
 
 /// Phala could not confirm the key: the approval stands and the same device code
-/// must be retried, which first disables a key the last attempt left behind.
+/// must be retried, which first disables a key the last attempt left behind. So
+/// who gives up asks once more, too.
 const UNCONFIRMED: &str = "temporarily_unavailable";
 
 fn again(request: &reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder, Error> {
@@ -149,10 +150,16 @@ pub(super) async fn approved_key(
             // Given up, but the lost answer may have been the key: asks once more.
             Err(_) if lost && making.stop.is_cancelled() => {
                 last = true;
-                let (status, data) = timeout(LAST_ANSWER, request_json(again(&request)?))
-                    .await
-                    .map_err(|_| Error::Account(Reason::TimedOut))??;
-                (status, data, Duration::ZERO)
+                match timeout(LAST_ANSWER, receive(again(&request)?)).await {
+                    Ok(Ok((status, _, Ok(bytes)))) if status.is_success() => {
+                        (status, decode(status, &bytes)?, Duration::ZERO)
+                    }
+                    Ok(Ok((status, _, body))) if status.is_client_error() => {
+                        (status, refusal(body), Duration::ZERO)
+                    }
+                    // Nobody knows now whether there is a key.
+                    _ => return Err(Error::Account(Reason::AnswerLost)),
+                }
             }
             answer => answer?,
         };
@@ -161,7 +168,11 @@ pub(super) async fn approved_key(
             match protocol_error(&data) {
                 Some("authorization_pending") if !last => continue,
                 // RFC 8628 §3.5: 5 more seconds for this and every later request.
-                Some("slow_down" | UNCONFIRMED) if !last => {
+                Some(error @ ("slow_down" | UNCONFIRMED)) => {
+                    if last {
+                        return Err(Error::Account(Reason::AnswerLost));
+                    }
+                    lost |= error == UNCONFIRMED;
                     interval += 5;
                     continue;
                 }

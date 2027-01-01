@@ -213,8 +213,9 @@ commands! {
         workspace_id: Option<i64>,
         funding: Option<AccountFunding>,
     } -> ChatKey;
-    /// Cancels a sign-in of the chat. A key that was made by then comes back, to be ended.
-    CancelChatLogin { id: String } -> Option<(ServiceProvider, String)>;
+    /// Cancels a sign-in of the chat and ends the key that was made for it, also when nobody waits
+    /// for that. Fails when there can be one that the user has to delete.
+    CancelChatLogin { id: String } -> ();
     /// What is left to pay with one of the chat's keys.
     GetChatBalance { provider: ServiceProvider, key: String } -> Option<AccountBalance>;
     /// Ends that key at the provider, unless a profile uses it too.

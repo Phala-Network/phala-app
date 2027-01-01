@@ -846,11 +846,12 @@ async fn phala_backoff_stops_when_the_sign_in_expires_or_is_cancelled() {
         while calls.load(Ordering::SeqCst) == 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        // Phala made no key yet, so there is none to end, and no reason to ask again for one.
+        // Phala may have left a key behind, so giving up asks once more, and then it is not known.
         if cancelled {
             tokio::time::sleep(Duration::from_millis(200)).await;
             let unused = timeout(Duration::from_secs(1), pending.unused_key());
-            assert_eq!(unused.await.unwrap(), Ok(None));
+            let lost = crate::Error::Account(Reason::AnswerLost);
+            assert_eq!(unused.await.unwrap(), Err(lost));
         } else {
             let error = loop {
                 match pending.poll("login").await {
@@ -861,8 +862,38 @@ async fn phala_backoff_stops_when_the_sign_in_expires_or_is_cancelled() {
             assert_eq!(error, crate::Error::Account(Reason::Expired));
         }
         // The second poll would have come after 5 seconds.
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), if cancelled { 2 } else { 1 });
     }
+}
+
+/// After a lost answer only a clear word of Phala says that there is no key.
+#[tokio::test]
+async fn a_last_look_that_does_not_settle_it_is_told() {
+    let last_look = |base: String| async move {
+        let making = Making {
+            again: true,
+            ..Making::default()
+        };
+        making.stop.cancel();
+        let (client, device) = (Client::new(), "test-device".into());
+        let look = approved_key(&client, "test-app", device, 1, valid(), &making, &base);
+        look.await == Err(crate::Error::Account(Reason::AnswerLost))
+    };
+    for (answer, is_lost) in [
+        (&["503"], true),
+        (&["broken"], true),
+        (&["slow_down"], true),
+        (&["temporarily_unavailable"], true),
+        (&["authorization_pending"], false),
+        (&["access_denied"], false),
+    ] {
+        let (base, _, _server) = phala_mock(answer, phala_self(json!({}))).await;
+        assert_eq!(last_look(base).await, is_lost, "{answer:?}");
+    }
+    let silent = post(|| async { std::future::pending::<()>().await });
+    let app = Router::new().route("/api/v1/auth/device/token", silent);
+    let (base, _server) = serve_test_app(app).await;
+    assert!(last_look(base).await);
 }
 
 /// The key is there, and the account does not come: giving up does not wait for it.
@@ -1557,7 +1588,7 @@ async fn a_key_that_comes_after_the_cancel_or_without_an_account_is_not_lost() {
         (&["503"][..], Ok(key())),
         (&["503", "expired_token"], lost()),
         (&["503", "authorization_pending"], Ok(None)),
-        (&["503", "503"], Ok(None)),
+        (&["503", "503"], lost()),
     ] {
         let (base, calls, _server) = phala_mock(answers, phala_self(json!({}))).await;
         let pending = phala_login(base, valid());

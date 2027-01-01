@@ -233,6 +233,7 @@ pub struct PendingLogin {
     deadline: Instant,
     saved: bool,
     making: Making,
+    waiting: Option<Waiting>,
     /// The API of the Phala that the sign-in is at.
     pub phala: String,
 }
@@ -250,6 +251,7 @@ impl PendingLogin {
             deadline: Instant::now() + LOGIN_TIMEOUT,
             saved: false,
             making: Making::default(),
+            waiting: None,
             phala: phala_at().0.into(),
         }
     }
@@ -373,8 +375,15 @@ impl PendingLogin {
         self.saved = true;
     }
 
+    /// What [`unused_key`](Self::unused_key) needs to be asked again by an app that starts anew,
+    /// where it can find anything.
+    pub fn waiting(&self) -> Option<&Waiting> {
+        let waiting = self.waiting.as_ref();
+        waiting.filter(|waiting| !self.saved && waiting.profile.provider == ServiceProvider::Phala)
+    }
+
     /// Gives the sign-in up, and tells the key that Phala made for it. RedPill makes one only
-    /// for `credential`. Fails when Phala made one whose answer was lost.
+    /// for `credential`. Fails when Phala can have made one that does not come.
     pub async fn unused_key(mut self) -> Result<Option<(ServiceProvider, String)>, Error> {
         let provider = self.profile.provider;
         if self.saved || provider != ServiceProvider::Phala {
@@ -424,8 +433,9 @@ pub async fn keep_key(provider: ServiceProvider, key: &str) -> Result<(), Error>
     }
 }
 
-/// Ends a key at its provider, or fails: one of the chat, or of a cancelled sign-in to a
-/// profile. One that is gone already is fine.
+/// Ends a key at its provider: one of the chat, or of a cancelled sign-in to a profile. One that
+/// is gone already is fine. `KeyNotDeleted` says that it was asked in vain; any other failure,
+/// that it could not be asked.
 pub async fn end_key(provider: ServiceProvider, key: &str, phala: &str) -> Result<(), Error> {
     let http = client()?;
     let (revoke, account) = match provider {
@@ -453,16 +463,19 @@ async fn end_at(
     revoke: reqwest::RequestBuilder,
     account: Option<reqwest::RequestBuilder>,
 ) -> Result<(), Error> {
-    let failed = || Error::Account(Reason::KeyNotDeleted);
-    let revoked = revoke.send().await.map_err(|_| failed())?.status();
+    let status = |request: reqwest::RequestBuilder| async {
+        let sent = request.send().await.ok().map(|answer| answer.status());
+        let status = sent.filter(|status| !status.is_server_error());
+        status.ok_or("The provider could not be asked to end the key.")
+    };
+    let revoked = status(revoke).await?;
     let ended = match account {
-        Some(account) => {
-            let refused = account.send().await.map_err(|_| failed())?.status();
-            refused == StatusCode::UNAUTHORIZED
-        }
+        Some(account) => status(account).await? == StatusCode::UNAUTHORIZED,
         None => revoked.is_success(),
     };
-    ended.then_some(()).ok_or_else(failed)
+    ended
+        .then_some(())
+        .ok_or(Error::Account(Reason::KeyNotDeleted))
 }
 
 /// A key that the app keeps itself, in no profile.
@@ -620,6 +633,7 @@ impl Waiting {
     pub fn follow(self, app: &'static str, again: bool) -> Result<PendingLogin, Error> {
         let left = self.expires.duration_since(SystemTime::now());
         let left = left.map_err(|_| Error::Account(Reason::Expired))?;
+        let waiting = Some(self.clone());
         let client = client()?;
         let making = Making {
             again,
@@ -653,6 +667,7 @@ impl Waiting {
         };
         Ok(PendingLogin {
             making,
+            waiting,
             ..PendingLogin::new(self.presentation, self.profile, worker)
         })
     }

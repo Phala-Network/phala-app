@@ -191,7 +191,7 @@ export function ChatSettings(props: ChatSettingsProps) {
         <If when={props.vault}>{(vault) => <CodeSettings vault={vault()} onShow={() => props.onOpen("code")} />}</If>
       </If>
       <If when={shows("chat")}>
-        <Section plain title={t("settings.instructions")}>
+        <Section title={t("settings.instructions")}>
           <View class="gap-2">
             <Muted text={t("settings.instructionsAbout")} />
             <TextArea label={t("settings.instructions")} placeholder={t("settings.instructionsExample")} value={instructions()} maxLength={MAX_INSTRUCTIONS}

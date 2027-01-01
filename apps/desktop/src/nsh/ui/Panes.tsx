@@ -2,14 +2,14 @@
 // a column beside the open one, or without the room, a list that opens one at a time.
 import { effect, Scroll, Text, View, type JSX } from "nsh";
 import { Tab, Tabs } from "nsh/base";
-import { IconButton, LIT, LIT_PLACE, PressTarget } from "./Button";
+import { IconButton, LIT, LIT_PLACE, OPEN_PLACE, PressTarget } from "./Button";
 import { Icon } from "./Icon";
 import { icons, type IconSource } from "./icons";
 
 export interface Pane<Name extends string> { name: Name; title: () => string; icon: IconSource }
 
 /** The width of the column. */
-export const PANES = 192;
+export const PANES = 208;
 /** Whether the column fits beside a part, in a place this wide. */
 export const panesFit = (width: number) => width >= 640;
 
@@ -31,6 +31,13 @@ export function Panes<Name extends string>(props: {
   onChange: (name: Name | undefined) => void;
   /** It scrolls by itself. */
   view: (name: Name) => JSX.Element;
+  /** The column has a ground of its own, in a window or a dialog of the settings alone. Beside the sidebar of the app it has none. */
+  toned?: boolean;
+  /** The width of the column. */
+  columnWidth?: number;
+  /** Over the column, and over the open part beside it. */
+  columnTop?: () => JSX.Element;
+  top?: (title: string) => JSX.Element;
 }): JSX.Element {
   const shown = () => props.panes.find(({ name }) => name === props.value) ?? (props.column ? props.panes[0] : undefined);
   /** Its row has the keyboard again when the list comes back. */
@@ -39,22 +46,22 @@ export function Panes<Name extends string>(props: {
   return (
     <View class="min-h-0 flex-1" classList={{ "flex-row": props.column }}>
       <If when={props.column}>
-        <Scroll class="shrink-0 grow-0 border-r border-border" style={{ width: PANES }}>
-          <Tabs accessibilityLabel={props.label} orientation="vertical" class="gap-0.5 p-2">
+        <View class="shrink-0 grow-0" classList={{ "bg-sidebar": !!props.toned }} style={{ width: props.columnWidth ?? PANES }}>{props.columnTop?.()}<Scroll class="min-h-0 flex-1">
+          <Tabs accessibilityLabel={props.label} orientation="vertical" class={`gap-0.5 px-2.5 ${props.columnTop ? "py-1" : "py-2.5"}`}>
             <Each of={props.panes} key={({ name }) => name}>
               {(pane) => {
                 const open = () => shown()?.name === pane().name;
                 return (
-                  <Tab selected={open()} onPress={() => props.onChange(pane().name)} classList={{ "bg-accent": open(), [LIT_PLACE]: !open() }}
-                    class="min-h-(--height-nav) pointer-coarse:min-h-(--touch) flex-row items-center gap-2.5 rounded-(--radius-nav) px-3 py-1 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
-                    <Icon source={pane().icon} muted={!open()} />
-                    <Text class="min-w-0 flex-1 text-sm text-foreground" classList={{ "font-medium": open() }}>{pane().title()}</Text>
+                  <Tab selected={open()} onPress={() => props.onChange(pane().name)} classList={{ [OPEN_PLACE]: open(), [LIT_PLACE]: !open() }}
+                    class="min-h-(--height-nav) pointer-coarse:min-h-(--touch) flex-row items-center gap-3 rounded-(--radius-nav) px-2.5 py-1 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                    <Icon source={pane().icon} />
+                    <Text class="min-w-0 flex-1 text-sm text-foreground">{pane().title()}</Text>
                   </Tab>
                 );
               }}
             </Each>
           </Tabs>
-        </Scroll>
+        </Scroll></View>
       </If>
       <If when={shown()} else={
         <Scroll class="min-h-0 flex-1" keyboardShouldPersistTaps="handled">
@@ -73,6 +80,7 @@ export function Panes<Name extends string>(props: {
         </Scroll>
       }>
         <View class="min-h-0 min-w-0 flex-1">
+          {props.column ? props.top?.(shown()!.title()) : undefined}
           {/* Each starts at its top. */}
           <Each of={props.panes.filter((pane) => pane === shown()).map(({ name }) => name)}>{(name) => <>{props.view(name())}</>}</Each>
         </View>

@@ -2,6 +2,7 @@ import { Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import type { AlertDialogAction } from "nsh/base";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
+import { PANEL } from "./motion";
 
 interface Question {
   title: string;
@@ -31,7 +32,7 @@ export function Choices(): JSX.Element {
         return (
           <Dialog open role="alertdialog" accessibilityLabel={asked().title} accessibilityDescription={[asked().description, asked().note].filter(Boolean).join(" ")}
             onOpenChange={({ open }) => { if (!open) asked().answer(); }}
-            class="m-auto max-h-[94%] w-[94%] max-w-sm overflow-hidden rounded-(--radius-dialog) border border-border bg-popover shadow-md">
+            class={`m-auto max-h-[94%] w-[94%] max-w-sm overflow-hidden rounded-(--radius-dialog) ${PANEL}`}>
             {/* All of it: on a low screen the buttons alone may take more than there is. */}
             <Scroll class="min-h-0 shrink" contentClass="gap-4 p-5">
               <View class="gap-2">

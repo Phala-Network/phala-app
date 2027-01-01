@@ -44,11 +44,12 @@ export const TEE = "TEE";
 /** Says that a model runs in secure hardware: the same mark in lists, tables and the message box, in the green of "Encrypted". */
 export function TeeMark(): JSX.Element {
   return (
-    <View class="h-5 shrink-0 flex-row items-center rounded-(--radius-tag) bg-success/10 px-1.5">
-      <Text class="text-xs font-medium text-success">{TEE}</Text>
+    <View class="shrink-0 flex-row items-center">
+      <Text class="text-[11px] font-medium leading-4 text-success">{TEE}</Text>
     </View>
   );
 }
+
 /** A label over a large figure, with an optional detail under it. */
 export function Stat(props: { label: string; value: string; detail?: string }): JSX.Element {
   return (

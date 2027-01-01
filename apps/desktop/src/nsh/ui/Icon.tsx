@@ -8,7 +8,7 @@ import { icons, type IconSource } from "./icons";
  */
 export function Icon(props: { source: IconSource; size?: number; muted?: boolean; color?: string }): JSX.Element {
   const color = () => props.color ?? token(props.muted ? "muted-foreground" : "foreground");
-  const size = () => props.size ?? 16;
+  const size = () => props.size ?? 18;
   return (
     // A browser draws an image a moment after it comes to the page. Stop takes the place of Send just then, and is only a square.
     <If when={props.source === icons.stop} else={<Image src={props.source} accessibilityElementsHidden style={{ width: size(), height: size(), tintColor: color() }} />}>

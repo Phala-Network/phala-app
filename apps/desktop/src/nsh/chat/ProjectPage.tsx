@@ -47,12 +47,12 @@ export function ProjectPage(props: {
       {props.composer?.()}
       <View class="w-full max-w-3xl gap-6 self-center px-4" classList={{ "pt-6": Boolean(props.composer), "pt-1": !props.composer }}>
         <If when={props.project.instructions}>
-          <Section plain title={t("project.instructions")}>
+          <Section title={t("project.instructions")}>
             <Instructions text={props.project.instructions!} />
           </Section>
         </If>
         <If when={props.project.files.length}>
-          <Section plain title={t("project.files")}>
+          <Section title={t("project.files")}>
             <View class="flex-row flex-wrap gap-2">
               <Each of={files()} key={({ id }) => id}>
                 {(file) => <AttachmentChip attachment={{ ...file(), type: "file", text: "" }} onOpen={() => void open(file())} />}
@@ -61,7 +61,7 @@ export function ProjectPage(props: {
             <If when={props.project.files.length > FILES}><More all={allFiles()} label={t("common.showAllOf", { count: props.project.files.length })} onToggle={() => allFiles.set(!allFiles())} /></If>
           </Section>
         </If>
-        <Section plain title={t("list.chats")}>
+        <Section title={t("list.chats")}>
           <If when={chats().length} else={<Muted text={t("project.empty")} />}>
             <List viewport="parent" each={chats()} keyExtractor={({ id }) => id} estimatedItemSize={40} class="-mx-3">
               {(chat) => (

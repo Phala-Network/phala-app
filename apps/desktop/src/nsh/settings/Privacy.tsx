@@ -102,7 +102,7 @@ export function Privacy(): JSX.Element {
     </View>
     <If when={identity()}>
       {(current) => <View class="mt-4">
-        <Section plain title={verified() ? t("privacy.current") : t("privacy.last")}>
+        <Section title={verified() ? t("privacy.current") : t("privacy.last")}>
           <Row title={t("privacy.hardware")} description={hardwareName(current().teeType)} />
           <Row title={t("privacy.trust")} description={trustText(current().trustLevel)} />
           <Row title={t("privacy.commit")} description={current().source.repoCommit ?? t("privacy.unknown")} />
@@ -118,7 +118,7 @@ export function Privacy(): JSX.Element {
     </If>
     <If when={state().checks.length > 0}>
       <View class="mt-4">
-        <Section plain title={t("privacy.checks")} detail={t("privacy.passedCount", { passed: state().checks.filter((check) => check.status === "pass").length, total: state().checks.length })}>
+        <Section title={t("privacy.checks")} detail={t("privacy.passedCount", { passed: state().checks.filter((check) => check.status === "pass").length, total: state().checks.length })}>
           <Each of={state().checks} key={(check) => check.id}>
             {(check) => <Row
               title={checkTitle(check())}

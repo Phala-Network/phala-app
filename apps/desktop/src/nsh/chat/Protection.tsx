@@ -58,7 +58,7 @@ export function ProtectionSheet(props: { store: ChatStore; sample?: string; onCl
           <Each of={CHANNEL_CHECKS}>{(id) => <Check title={t(`protect.${id()}`)} text={t(`protect.${id()}${result(id()) === "device" ? "Text" : "Ask"}`)} result={result(id())} />}</Each>
           <Check title={t("protect.models")} text={t("protect.modelsText")} result={channel().state === "verified" ? "service" : "none"} last />
         </Section>
-        <Section plain title={t("protect.limits")}>
+        <Section title={t("protect.limits")}>
           <View class="gap-2">
             <Each of={["limitDevice", "limitAccount", ...(store.features().search ? ["limitSearch" as const] : []), ...(store.features().search?.links ? ["limitLinks" as const] : []), ...(platform.os === "web" ? ["limitPage" as const] : []), "limitFlaws", "limitAnswers"] as const}>
               {(limit) => (

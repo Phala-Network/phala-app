@@ -669,6 +669,15 @@ async fn phala_server(
     (base, calls, server)
 }
 
+/// Lets `time` pass at once. The clock is paused only for the jump: while it is
+/// paused and the runtime waits for a socket, tokio moves it to the next timer,
+/// which here is the limit of the request in flight.
+pub(crate) async fn jump(time: Duration) {
+    tokio::time::pause();
+    tokio::time::advance(time).await;
+    tokio::time::resume();
+}
+
 /// Ends the whole sign-in, as 15 minutes would.
 pub(crate) fn expire(pending: &mut PendingLogin) {
     pending.deadline = Instant::now();
@@ -774,27 +783,30 @@ async fn phala_login_saves_the_billing_method_chosen_on_the_approval_page() {
 }
 
 // Cloud spends the approval when it returns the key, so only the metadata read
-// may repeat. The paused clock can also fire the request timeout early, which is
-// one more transient failure; `phala_at` has no expiry that could fire instead.
-#[tokio::test(start_paused = true)]
+// may repeat.
+#[tokio::test]
 async fn phala_keeps_the_issued_key_while_its_metadata_is_late_or_has_no_slug() {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    for (first_delay, first_status) in [
-        (20, StatusCode::OK),
-        (600, StatusCode::OK),
-        (0, StatusCode::BAD_GATEWAY),
-        (0, StatusCode::TOO_MANY_REQUESTS),
+    use tokio::sync::Notify;
+    for (first_delay, first_status, expected_reads) in [
+        // Cloud may take this long, so the first read is still waited for.
+        (20, StatusCode::OK, 1),
+        (600, StatusCode::OK, 2),
+        (0, StatusCode::BAD_GATEWAY, 2),
+        (0, StatusCode::TOO_MANY_REQUESTS, 2),
     ] {
         let reads = Arc::new(AtomicUsize::new(0));
-        let counted = reads.clone();
+        let (asked, answer) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        let (counted, arrived, ready) = (reads.clone(), asked.clone(), answer.clone());
         let mut data = phala_self(json!({"funding": "subscription"}));
         data["workspace"]["slug"] = Value::Null;
         let (base, mints, _server) = phala_server(
             &[],
             get(move || async move {
                 let first = counted.fetch_add(1, Ordering::SeqCst) == 0;
-                if first {
-                    tokio::time::sleep(Duration::from_secs(first_delay)).await;
+                if first && first_delay > 0 {
+                    arrived.notify_one();
+                    ready.notified().await;
                 }
                 // A proxy's error page is not JSON.
                 if first && !first_status.is_success() {
@@ -805,18 +817,23 @@ async fn phala_keeps_the_issued_key_while_its_metadata_is_late_or_has_no_slug() 
             }),
         )
         .await;
-        let credential = phala_at(Client::new(), "test-device".into(), 1, &base)
-            .await
-            .unwrap();
-        assert_eq!(credential.key, "sk-test-credential");
-        assert_eq!(
-            mints.load(Ordering::SeqCst),
-            1,
-            "{first_delay} {first_status}"
-        );
-        if !first_status.is_success() {
-            assert!(reads.load(Ordering::SeqCst) > 1);
+        let login =
+            tokio::spawn(
+                async move { phala_at(Client::new(), "test-device".into(), 0, &base).await },
+            );
+        if first_delay > 0 {
+            asked.notified().await;
+            jump(Duration::from_secs(first_delay)).await;
+            // A read that was given up gets no answer.
+            if expected_reads == 1 {
+                answer.notify_one();
+            }
         }
+        let credential = login.await.unwrap().unwrap();
+        assert_eq!(credential.key, "sk-test-credential");
+        let case = format!("{first_delay} {first_status}");
+        assert_eq!(mints.load(Ordering::SeqCst), 1, "{case}");
+        assert_eq!(reads.load(Ordering::SeqCst), expected_reads, "{case}");
         let ProfileAuth::OAuth { scope, funding, .. } = credential.auth else {
             panic!("expected an account");
         };
@@ -986,9 +1003,9 @@ fn phala_errors_say_what_to_do_in_phala_cloud() {
     }
 }
 
-// The paused clock skips the polling sleeps. Polling ends before the metadata
-// request and the client has no timeouts, so no timer can fire during I/O.
-#[tokio::test(start_paused = true)]
+// Real time, also in the next test: nothing shows when the client has read an
+// answer and only waits, so skipping the pause could end a request instead.
+#[tokio::test]
 async fn phala_retries_the_same_device_code_more_slowly_when_asked() {
     // The mock checks that every poll sends the same device code.
     let (base, calls, _server) = phala_mock(
@@ -1009,7 +1026,7 @@ async fn phala_retries_the_same_device_code_more_slowly_when_asked() {
     assert!(started.elapsed() >= Duration::from_secs(15));
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn phala_signs_in_after_cloud_could_not_confirm_the_key() {
     let (base, calls, _server) =
         phala_mock(&["temporarily_unavailable"], phala_self(json!({}))).await;
@@ -1020,18 +1037,24 @@ async fn phala_signs_in_after_cloud_could_not_confirm_the_key() {
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
 
-// Real time: a paused clock may jump to the expiry while a poll is in flight.
 #[tokio::test]
 async fn phala_backoff_stops_when_the_sign_in_expires_or_is_cancelled() {
     use std::sync::atomic::Ordering;
     const UNCONFIRMED: &[&str] = &["temporarily_unavailable"; 8];
     let (base, calls, _server) = phala_mock(UNCONFIRMED, phala_self(json!({}))).await;
-    let error = phala(Client::new(), "test-device".into(), 0, 2, &base)
-        .await
-        .err()
-        .unwrap();
+    // One poll after an hour, and the expiry a minute later, long before the next.
+    let login =
+        tokio::spawn(
+            async move { phala(Client::new(), "test-device".into(), 3600, 3660, &base).await },
+        );
+    tokio::task::yield_now().await;
+    jump(Duration::from_secs(3600)).await;
+    while calls.load(Ordering::SeqCst) == 0 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    jump(Duration::from_secs(60)).await;
+    let error = login.await.unwrap().err().unwrap();
     assert!(error.to_string().contains("expired before it finished"));
-    // The second poll would have come after 5 seconds.
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
     let (mut pending, _, calls, _server) =
@@ -1042,10 +1065,7 @@ async fn phala_backoff_stops_when_the_sign_in_expires_or_is_cancelled() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     pending.cancel().await.unwrap();
     drop(pending);
-    // Nothing is in flight now, so the clock can skip the backoff.
-    tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(30)).await;
-    tokio::time::resume();
+    jump(Duration::from_secs(30)).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
@@ -1080,17 +1100,10 @@ async fn phala_waits_for_a_key_that_cloud_is_slow_to_create() {
             async move { phala(client().unwrap(), "test-device".into(), 0, 900, &base).await },
         );
     asked.notified().await;
-    // The request is waiting for its answer, so the clock can move on safely.
-    tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(80)).await;
-    tokio::time::resume();
+    jump(Duration::from_secs(80)).await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     created.notify_one();
-    let credential = timeout(Duration::from_secs(5), login)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
+    let credential = login.await.unwrap().unwrap();
     assert_eq!(credential.key, "sk-test-credential");
     assert_eq!(mints.load(Ordering::SeqCst), 1);
 }
@@ -1145,13 +1158,16 @@ async fn refusals_with_an_unreadable_body_keep_their_status_and_end() {
         (oversized("404 Not Found"), "HTTP 404"),
     ] {
         let (base, requests, _server) = raw_server(response).await;
-        let error = timeout(
-            Duration::from_secs(5),
-            key_self(&Client::new(), "sk-test-credential", 1, &base),
-        )
-        .await
-        .expect("a refusal must not be retried")
-        .unwrap_err();
+        let asked_again = async {
+            while requests.load(std::sync::atomic::Ordering::SeqCst) < 2 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let client = Client::new();
+        let error = tokio::select! {
+            answer = key_self(&client, "sk-test-credential", 1, &base) => answer.unwrap_err(),
+            () = asked_again => panic!("a refusal must not be retried"),
+        };
         assert!(error.to_string().contains(message), "{error}");
         assert_eq!(
             error.code(),

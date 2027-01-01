@@ -1780,3 +1780,15 @@ test("a message whose file was lost shows again once its chat is back from a del
   expect([textsOf(chat(10)), chat(10)!.behind]).toEqual([["One", "Two", "Three"], undefined]);
   engine.dispose();
 });
+
+test("an export without a connection has what shows, though the copy lost it, and says that it is not whole", async () => {
+  const { open, values, connection } = await withEngine([saying(10, "One", "Two")]);
+  const { engine } = await open();
+  engine.select(id(10));
+  await pause();
+  connection.up = false;
+  for (const key of await values.keysOf("record/")) await values.removeItem(key);
+  const { chats, partial, unread } = await engine.readWhole();
+  expect([chats.map(textsOf), [...partial], unread]).toEqual([[["One", "Two"]], [id(10)], []]);
+  engine.dispose();
+});

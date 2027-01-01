@@ -394,9 +394,10 @@ export function createChatEngine(options: EngineOptions) {
           const now = find(chat.id) ?? chat;
           const read = found?.get(chat.id);
           if (isAhead && !chat.behind) chats.push(now);
-          else if (typeof read === "object" || isAhead) {
+          // What shows is there, also when the copy cannot be read.
+          else if (typeof read === "object" || isAhead || (!now.body && now.messages.length)) {
             const { messages, compactions, missing = undefined } = typeof read === "object" ? read : { messages: [], missing: true };
-            const own = isAhead ? now.messages.filter(({ id }) => !messages.some((message) => message.id === id)) : [];
+            const own = isAhead || missing ? now.messages.filter(({ id }) => !messages.some((message) => message.id === id)) : [];
             chats.push({ ...now, body: undefined, behind: undefined, compactions, messages: [...messages, ...own].sort((a, b) => a.createdAt - b.createdAt) });
             if (missing || messages.some((message) => attachmentsOf(message).some((part) => part.type === "image" && !part.dataUrl))) partial.add(chat.id);
           } else unread.push(chat);

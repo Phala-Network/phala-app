@@ -7,6 +7,7 @@ import { MAX_MEMORIES, MAX_MEMORY } from "./engine/memory";
 import type { Memory } from "./engine/types";
 import { sentences, t } from "./i18n";
 import { MessageInput } from "./MessageInput";
+import { lockAfter } from "./preferences";
 import { SettingsState } from "./SettingsSheet";
 import type { ChatStore } from "./store";
 
@@ -68,12 +69,12 @@ export function MemoryList(props: { store: ChatStore; /** How to keep what is wr
       notify(t("memory.gone", { text: inOneLine(edited()) }), "neutral");
     });
   });
-  const finish = () => {
+  props.finish?.(() => {
     const memory = memories().find(({ id }) => id === editing());
     if (memory) save(memory);
     add();
-  };
-  props.finish?.(finish);
+  });
+  const canLock = () => store.lock && lockAfter.value() !== "off";
   return (
     <View class="gap-4">
       <Muted text={t("memory.listAbout")} />
@@ -85,9 +86,7 @@ export function MemoryList(props: { store: ChatStore; /** How to keep what is wr
           </View>
           <Button size="md" label={t("common.add")} disabled={unknown() || !inOneLine(added()) || isFull() || isKnown(inOneLine(added()))} onPress={add} />
         </View>
-        <If when={!props.finish && editing() && inOneLine(added())}>
-          <View class="items-end"><Button label={labels.done()} onPress={finish} /></View>
-        </If>
+        <If when={canLock() && added()}><Muted text={t("memory.lockWarning")} /></If>
         <If when={isFull()} else={<Twice shown={isKnown(inOneLine(added()))} />}><Muted text={t("memory.full", { count: MAX_MEMORIES })} /></If>
       </View>
       <If when={memories().length} else={<If when={!unknown()}><Muted text={t("memory.none")} /></If>}>
@@ -110,6 +109,7 @@ export function MemoryList(props: { store: ChatStore; /** How to keep what is wr
                     <MessageInput autoFocus label={t("memory.edit", { text: memory().text })} value={edited()} maxLength={MAX_MEMORY} onChange={edited.set} onSubmit={() => save(memory())} />
                   </View>
                   <Twice shown={isKnown(inOneLine(edited()), memory().id)} />
+                  <If when={canLock() && edited() !== memory().text}><Muted text={t("memory.lockWarning")} /></If>
                   <View class="flex-row justify-end gap-2">
                     <Button label={t("common.cancel")} onPress={() => end(memory().id)} />
                     <Button variant="primary" label={t("common.save")} disabled={unknown() || !inOneLine(edited()) || isKnown(inOneLine(edited()), memory().id)} onPress={() => save(memory())} />

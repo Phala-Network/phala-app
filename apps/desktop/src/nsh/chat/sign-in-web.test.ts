@@ -131,8 +131,14 @@ test("denied billing stays hidden, while unknown permission keeps the provider l
   };
   expect((await read(Response.json({ balance_usd: 3 })))?.withoutBilling).toBeUndefined();
   expect(await read(Response.json({ balance_usd: 3, can_top_up: false }))).toMatchObject({ withoutBilling: true, balance: { amount: 3 } });
-  expect((await read(new Response(null, { status: 403 })))?.withoutBilling).toBe(true);
-  expect((await read(new Response(null, { status: 503 })))?.failed).toBe(true);
+  for (const error of [{ error: "billing_permission_required" }, { detail: { error: "billing_permission_required" } }]) {
+    expect((await read(Response.json(error, { status: 403 })))?.withoutBilling).toBe(true);
+  }
+  await read(Response.json({ organization_slug: "studio" }));
+  const failed = await read(Response.json({ error: "account_unavailable" }, { status: 403 }));
+  expect(failed?.withoutBilling).toBeUndefined();
+  expect(failed).toMatchObject({ failed: true, billingSlug: "studio" });
+  expect(await read(new Response(null, { status: 503 }))).toMatchObject({ failed: true, billingSlug: "studio" });
   expect((await read(Response.json({ can_top_up: true })))?.withoutBilling).toBeUndefined();
 });
 
@@ -192,13 +198,29 @@ test("a read in flight cannot follow another member or a replacement key into th
     let finish = () => {};
     provider = () => new Promise((resolve) => { finish = () => resolve(Response.json({ balance_usd: 999 })); });
     const old = service.payers?.refresh();
+    const reads: string[] = [];
+    provider = async (init) => {
+      reads.push(new Headers(init?.headers).get("authorization") ?? "");
+      return Response.json({ balance_usd: 17 });
+    };
     saved = JSON.stringify({ kept: { person: { ...person, id: replacement.user }, held: [{ ...held("1"), key: replacement.key }], paying: "1" }, dropped: [] });
-    const changed = new Promise<void>((resolve) => { service.onChange?.(() => resolve()); });
-    await start().payers?.use("1");
+    const other = start();
+    const nextUpdate = () => new Promise<void>((resolve) => {
+      const stop = service.onChange?.((account) => {
+        if (account?.payers[0]?.reading) return;
+        stop?.();
+        resolve();
+      });
+    });
+    const changed = nextUpdate();
+    await other.payers?.use("1");
     await changed;
     finish();
-    expect((await old)?.payers[0]?.balance).toBeUndefined();
-    expect((await service.payers?.use("1"))?.payers[0]?.balance).toBeUndefined();
+    expect((await old)?.payers[0]?.balance?.amount).toBe(17);
+    const again = nextUpdate();
+    await other.payers?.use("1");
+    await again;
+    expect(reads).toEqual(["Bearer " + replacement.key]);
   }
 });
 

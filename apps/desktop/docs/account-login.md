@@ -226,8 +226,10 @@ unavailable.
 
 In Chat, **Settings › Plan and usage** shows the selected workspace and
 payment method. **Change** opens the approved payers. The selected payer's
-figures refresh independently. A missing percentage can mean a missing seat
-or allowance window. Only a confirmed absence for that payer warrants
+figures refresh independently. When another tab replaces a key, the open
+page reads the new key once. A missing percentage can mean a missing seat
+or allowance window. **Add another** offers the unused payment methods in
+each RedPill workspace even when usage is missing. Only a confirmed absence for that payer warrants
 **No plan yet**. An inactive subscription has no usage or reset display.
 Using Balance after the allowance runs out requires the user's consent.
 The billing link opens the provider's website. Chat hides it on iOS and when

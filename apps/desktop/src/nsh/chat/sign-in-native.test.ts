@@ -241,6 +241,13 @@ const balance: AccountBalance = {
   usedPercent: null, resetsAt: null, planName: null, funding: "subscription", overflowToCredits: null,
 };
 
+test("adding a payer still offers a plan in another workspace when usage is missing", async () => {
+  const service = device({ getAccountBalance: async () => balance }).start();
+  await service.signIn("redpill", signal, async () => "1/credits");
+  const next = await service.signIn("redpill", signal, async () => "2/subscription", {});
+  expect(next?.paying).toBe("2/subscription");
+});
+
 test("a stored billing address gives no permission and a null percentage says nothing about plan ownership", async () => {
   let result: AccountBalance | null = balance;
   const opened: string[] = [];

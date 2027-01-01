@@ -236,7 +236,7 @@ await test("the sheet for protection, and the page of the settings with the syst
   await press("Settings");
   await shot("settings");
   await press("Plan and usage");
-  await see("Allowance used");
+  await see("Allowance");
   if (platform === "ios") assert.equal(find("Open: Billing"), undefined);
   else {
     await pressSetting("Open: Billing");
@@ -257,7 +257,7 @@ await test("a list opens over the settings", async () => {
   await press(/^Account: /);
   await press("Settings");
   await press("Plan and usage");
-  await see("Allowance used");
+  await see("Allowance");
   phone.dark(true);
   await shot("settings-dark");
   phone.dark(false);

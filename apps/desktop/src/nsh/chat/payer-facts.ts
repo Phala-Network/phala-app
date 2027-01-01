@@ -23,7 +23,7 @@ export async function refreshFacts<T extends PayerPlace>(
     const { id } = payer;
     const reading = { ...facts.get(id), reading: true };
     facts.set(id, reading);
-    const next = await read(payer).catch(() => ({ failed: true, withoutBilling: reading.withoutBilling }));
+    const next = await read(payer).catch(() => ({ failed: true, withoutBilling: reading.withoutBilling, billingSlug: reading.billingSlug }));
     if (facts.get(id) !== reading) return;
     facts.set(id, next);
     notice?.(shown());

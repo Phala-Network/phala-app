@@ -33,6 +33,31 @@ for (const platform of ["ios", "android"] as const) {
 }
 
 for (const platform of ["ios", "android"] as const) {
+  test(platform + ": the last Memory editor and Save can scroll above the keyboard", async () => {
+    const height = 874, keyboard = 335;
+    const app = await open(ENTRY, { platform, width: 402, height });
+    await app.waitFor("id:composer", { timeout: 20_000 });
+    await app.keyboard.press("mod+,");
+    await app.press("role:button[Memory]");
+    for (let i = 1; i <= 9; i++) {
+      await app.type("label:Add to the list", "Memory " + i);
+      await app.press("role:button[Add]");
+    }
+    const editor = "label:Edit: Memory 1";
+    await app.scroll("label:Add to the list", height);
+    await app.press(editor);
+    await app.setKeyboardHeight(keyboard);
+    await app.type(editor, " updated");
+    await app.scroll("role:button[Save]", height);
+    for (const selector of ["role:button[Save]", editor]) {
+      const rect = app.layout(selector);
+      if (!rect || rect.clipped) throw new Error(selector + " is out of view");
+      expect(rect.y + rect.height).toBeLessThanOrEqual(height - keyboard);
+    }
+    await app.press("role:button[Save]");
+    await app.waitFor("text:Memory 1 updated");
+  }, 60_000);
+
   test(`${platform}: the settings are a page, with the way back to the chat`, async () => {
     const app = await start(platform);
     await app.type("id:composer", "half a thought");
@@ -48,13 +73,13 @@ for (const platform of ["ios", "android"] as const) {
     await open();
     expect(app.shows("role:dialog")).toBe(false);
     await app.press("role:button[Plan and usage]");
-    await app.waitFor("text:Allowance used");
+    await app.waitFor("text:Allowance");
     expect(app.shows("label:Open: Billing")).toBe(platform === "android");
     // The payer sheet closes to the same pane. The next Back leads to the list.
     await app.press("label:Change");
     await app.waitFor("role:dialog");
     await app.back();
-    await app.waitFor("text:Allowance used");
+    await app.waitFor("text:Allowance");
     await app.back();
     await app.press("role:button[Privacy and security]");
     await app.waitFor("text:Your data");

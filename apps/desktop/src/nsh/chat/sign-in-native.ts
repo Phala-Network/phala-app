@@ -102,8 +102,8 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
       let payer: PayerPlace;
       let workspaceId: number | undefined;
       if (provider === "redpill") {
-        const left = await api.getAccountBalance({ kind: "login", id }).catch(() => null);
-        // Only who has a plan is told how much of it is used.
+        // When adding a payer, missing usage cannot rule out a subscription in another workspace.
+        const left = adding ? undefined : await api.getAccountBalance({ kind: "login", id }).catch(() => null);
         const chosen = await choosePayer({ workspaces, hasPlan: left ? left.usedPercent !== null : undefined }, same?.account, choose, adding);
         signal.throwIfAborted();
         if (!chosen) {

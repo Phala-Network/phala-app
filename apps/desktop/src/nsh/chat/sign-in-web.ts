@@ -245,13 +245,16 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
   };
   const redpill = async (token: string, choose: ChoosePayer, adding?: Adding): Promise<Made | undefined> => {
     const { account, balance, key } = config.redpill;
-    const [found, money] = await Promise.all([answer(account, { headers: bearer(token) }), answer(balance, { headers: bearer(token) }).catch(() => undefined)]);
+    const [found, money] = await Promise.all([
+      answer(account, { headers: bearer(token) }),
+      // When adding a payer, missing usage cannot rule out a subscription in another workspace.
+      adding ? undefined : answer(balance, { headers: bearer(token) }).catch(() => undefined),
+    ]);
     const person: Person = { id: `redpill-${found.user_id}`, provider: "redpill", name: found.user_name };
     const workspaces: { id: number; name: string; is_default: boolean }[] = found.workspaces;
     const same = kept?.person.id === person.id ? { payers: kept.held, paying: kept.paying } : undefined;
     const chosen = await choosePayer({
       workspaces: workspaces.map(({ id, name, is_default }) => ({ id, name, isDefault: is_default })),
-      // Only who has a plan is told how much of it is used. The others get null.
       hasPlan: money?.used_percent === undefined ? undefined : numberOf(money.used_percent) !== undefined,
     }, same, choose, adding);
     if (!chosen) return undefined;
@@ -265,6 +268,36 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
         return { ...chosen, key: api_key, unconfirmed: true };
       },
     };
+  };
+
+  const refresh = async (notice?: (account: Account | undefined) => void, missingOnly = false) => {
+    if (!kept) {
+      notice?.(undefined);
+      return undefined;
+    }
+    const { person: { provider }, held } = kept;
+    const payers = missingOnly ? held.filter(({ id }) => !facts.has(id)) : held;
+    return refreshFacts(facts, payers, async ({ key, funding }) => {
+      const response = await fetch(provider === "phala" ? config.phala.account : config.redpill.balance, {
+        credentials: "omit", signal: AbortSignal.timeout(ANSWER_TIME), headers: bearer(key),
+      });
+      if (response.status === 401) return { withoutBilling: true };
+      if (response.status === 403) {
+        if (provider === "phala") return { withoutBilling: true };
+        const denial: { detail?: { error?: unknown }; error?: unknown } = await response.json();
+        if ((denial.detail ?? denial).error === "billing_permission_required") return { withoutBilling: true };
+      }
+      if (!response.ok) throw new Error("Could not read billing details.");
+      const data: Record<string, unknown> = await response.json();
+      // Phala says only its own part there, and not the Balance that its website shows.
+      const amount = provider === "redpill" ? numberOf(data.balance_usd) : undefined;
+      return {
+        balance: amount === undefined ? undefined : { amount, currency: "USD" },
+        withoutBilling: data.can_top_up === false || undefined,
+        billingSlug: typeof data.organization_slug === "string" ? data.organization_slug : undefined,
+        plan: planFacts(funding, data.plan_name, data.used_percent, data.resets_at, data.overflow_to_credits, data.subscription_inactive),
+      };
+    }, shown, notice);
   };
 
   return {
@@ -362,26 +395,7 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
           ...state, dropped: state.dropped.flatMap((one) => ended.get(one.key) || !state.kept && ended.has(one.key) ? [] : [ended.has(one.key) ? { ...one, told: true as const } : one]),
         })).catch(console.error);
       }),
-      async refresh(notice) {
-        if (!kept) return undefined;
-        const { person: { provider }, held } = kept;
-        return refreshFacts(facts, held, async ({ key, funding }) => {
-          const response = await fetch(provider === "phala" ? config.phala.account : config.redpill.balance, {
-            credentials: "omit", signal: AbortSignal.timeout(ANSWER_TIME), headers: bearer(key),
-          });
-          if (response.status === 401 || response.status === 403) return { withoutBilling: true };
-          if (!response.ok) throw new Error("Could not read billing details.");
-          const data: Record<string, unknown> = await response.json();
-          // Phala says only its own part there, and not the Balance that its website shows.
-          const amount = provider === "redpill" ? numberOf(data.balance_usd) : undefined;
-          return {
-            balance: amount === undefined ? undefined : { amount, currency: "USD" },
-            withoutBilling: data.can_top_up === false || undefined,
-            billingSlug: typeof data.organization_slug === "string" ? data.organization_slug : undefined,
-            plan: planFacts(funding, data.plan_name, data.used_percent, data.resets_at, data.overflow_to_credits, data.subscription_inactive),
-          };
-        }, shown, notice);
-      },
+      refresh,
     },
     async signOut(tell) {
       kept = undefined;
@@ -404,7 +418,8 @@ export function webSignIn(config: SignInConfig, page: URL, storage: Promise<Chat
     },
     leave() { kept = undefined; facts.clear(); },
     onChange(notice) {
-      const listen = () => void follow().then(() => notice(shown())).catch(console.error);
+      // A renewed key needs one read. Ordinary tab messages reuse the figures already here.
+      const listen = () => void follow().then(() => refresh(notice, true)).catch(console.error);
       tabs.addEventListener("message", listen);
       return () => tabs.removeEventListener("message", listen);
     },

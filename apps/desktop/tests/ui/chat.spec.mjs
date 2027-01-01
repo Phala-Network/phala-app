@@ -931,7 +931,7 @@ test("the plan is only read, says nothing that is not known, and its website is 
     await expect(settings.getByRole("heading", { name: "Plan", exact: true })).toBeVisible();
   };
   await openPlan();
-  for (const text of ["Pro", "Allowance used", "38% used", "$12.40", "View billing on RedPill's website."]) await expect(settings.getByText(text, { exact: true })).toBeVisible();
+  for (const text of ["Pro", "Allowance", "38% used", "$12.40", "View billing on RedPill's website."]) await expect(settings.getByText(text, { exact: true })).toBeVisible();
   await expectAccessible(page, "the plan");
   const choose = async (name) => {
     await settings.getByRole("button", { name: "Change", exact: true }).click();
@@ -942,9 +942,9 @@ test("the plan is only read, says nothing that is not known, and its website is 
   await choose(/^Example studio · Pro plan/);
   await expect(settings.getByText("Used up", { exact: true })).toBeVisible();
   await choose(/^Personal · Balance/);
-  await expect(settings.getByText("Balance selected")).toBeVisible();
+  await expect(settings.getByText("Pays from Balance")).toBeVisible();
   // Neither a week nor a free plan where no plan pays.
-  await expect(settings.getByText(/Allowance used|% used|Free/)).toHaveCount(0);
+  await expect(settings.getByText(/Allowance|% used|Free/)).toHaveCount(0);
   await expect(settings.getByRole("button", { name: "Open: Billing" })).toBeVisible();
 });
 

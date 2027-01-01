@@ -13,7 +13,7 @@ export { fetchIcons, icons, type IconSource } from "./icons";
 export { applyPlatform, isMobileApp, isPhone } from "./platform";
 export { LeadText } from "./LeadText";
 export { Menu, MenuItem, MenuSeparator, MenuText } from "./Menu";
-export { popup, SWAP } from "./motion";
+export { popup, SLIDE, slideNext, SWAP } from "./motion";
 export { heightLeft, isLow, isTiny } from "./room";
 export { createRows } from "./rows";
 export { PICKER, PICKER_LIST, PickerItem, Segmented, Select } from "./Selection";

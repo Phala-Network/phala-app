@@ -490,11 +490,27 @@ function Note(props: { text: string }) {
   return <Text class="text-xs text-muted-foreground">{props.text}</Text>;
 }
 
+/** From so many seconds on it says how long it has been thinking. */
+const LONG_THOUGHT = 10;
+
 function Reasoning(props: { part: ReasoningPart; /** As much of it as shows now. */ text: string; active: boolean; open: boolean; onToggle: () => void }) {
   const label = () => {
     const { ms } = props.part;
     return props.active ? t("message.thinking") : ms ? t("message.thought", { seconds: Math.max(1, Math.round(ms / 1000)) }) : t("message.thoughts");
   };
+  /** How long it has been thinking, once that is long. */
+  const seconds = signal(0);
+  /** Stays the same while new thoughts come. */
+  const active = computed(() => props.active);
+  effect(() => {
+    if (!active()) return seconds.set(0);
+    const began = performance.now() - untracked(() => props.part.ms);
+    const timer = setInterval(() => {
+      const passed = Math.round((performance.now() - began) / 1000);
+      if (passed >= LONG_THOUGHT) seconds.set(passed);
+    }, 1000);
+    return () => clearInterval(timer);
+  });
   return (
     <View class="gap-2">
       <PressTarget accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
@@ -502,6 +518,8 @@ function Reasoning(props: { part: ReasoningPart; /** As much of it as shows now.
         <WorkingMark working={props.active} />
         <Text class="text-sm text-muted-foreground">{label()}</Text>
         <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted />
+        {/* For the eye alone: read out, it would interrupt each second. Last, so that it moves nothing. */}
+        <If when={seconds()}>{(passed) => <Unfold><Text accessibilityElementsHidden class="text-xs text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{t("message.seconds", { seconds: passed() })}</Text></Unfold>}</If>
       </PressTarget>
       <If when={props.open}>
         <Unfold class="border-l-2 border-border pl-3">

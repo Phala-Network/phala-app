@@ -710,6 +710,7 @@
   "message.stopsLater": "This reply will stop once the connection is back. It may go on until then.",
   "message.reconnecting": "Reconnecting. The reply continues in the meantime.",
   "message.thinking": "Thinking…",
+  "message.seconds": "%{seconds} s",
   "message.thought": "Thought for %{seconds} s",
   "message.thoughts": "Thoughts",
   "message.image": "Image",

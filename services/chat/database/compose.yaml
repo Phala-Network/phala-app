@@ -1,0 +1,57 @@
+# One of the three machines of the database: README.md. Nothing but DIGEST is filled in here.
+# What the operator sets is no secret of the chats, and the service trusts none of it (SPEC §7).
+x-common: &common
+  image: ghcr.io/phala-network/phala-chat-database@sha256:DIGEST
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+x-environment: &environment
+  MACHINE: ${MACHINE}
+  MACHINES: ${MACHINES}
+  GENERATION: ${GENERATION}
+  CA: ${CA}
+  CERTIFICATE: ${CERTIFICATE}
+  ARCHIVE: ${ARCHIVE}
+  AWS_ENDPOINT: ${AWS_ENDPOINT}
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+  WALG_LIBSODIUM_KEY: ${WALG_LIBSODIUM_KEY}
+services:
+  vote:
+    <<: *common
+    command: [node.sh, etcd]
+    environment:
+      MACHINE: ${MACHINE}
+      MACHINES: ${MACHINES}
+      CA: ${CA}
+      CERTIFICATE: ${CERTIFICATE}
+      KEY: ${KEY}
+      REPLACED: ${REPLACED:-}
+    ports: ["2379:2379", "2380:2380"]
+    volumes: [data:/data]
+  database:
+    <<: *common
+    command: [node.sh]
+    environment:
+      <<: *environment
+      KEY: ${KEY}
+      RESTORE_TIME: ${RESTORE_TIME:-}
+      CHAT_PASSWORD: ${CHAT_PASSWORD}
+      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD}
+      SHARED_BUFFERS: 2GB
+    ports: ["5432:5432", "8008:8008"]
+    volumes: [data:/data, socket:/run/postgresql]
+    shm_size: 1g
+    ulimits: {core: 0}
+    # To hand over and stop in order.
+    stop_grace_period: 80s
+  watch:
+    <<: *common
+    command: [watch.sh]
+    environment:
+      <<: *environment
+      HEARTBEAT_URL: ${HEARTBEAT_URL}
+    volumes: [data:/data, socket:/run/postgresql]
+volumes:
+  data:
+  socket:

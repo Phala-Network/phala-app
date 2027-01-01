@@ -25,18 +25,22 @@ Measured on dstack 0.6.7 with 4 CPUs and 8 GB, as a guide for planning. The mach
 
 ## Making a release
 
-1. Tag the commit `chat-service-v<number>`. The workflow [Chat image](../../../.github/workflows/chat-image.yml) builds the image on two machines, compares, and publishes it. Whoever signs the release builds it once more with [build-image.sh](build-image.sh) and compares the digest.
-2. Write the compose of each instance with [make-compose.sh](make-compose.sh). The address of an instance is known only after its machine exists, so a new machine first runs any small image, made with the same options as below.
-3. Put it on the machine. `phala deploy --help` explains the options; three of them undo a default of the platform, and without them [check-compose.sh](../release-list/check-compose.sh) refuses the release:
+1. Somebody other than its author approves the commit: in the repository's environment `chat-image` they set `APPROVED_COMMIT` to it. That environment lets in tags `chat-service-v*` alone and asks for a reviewer, and a rule of the repository lets nobody change or delete such a tag.
+2. Tag the commit `chat-service-v<number>`. The workflow [Chat image](../../../.github/workflows/chat-image.yml) builds the service on two machines and compares, loses the database in every way with exactly these images, and then publishes them. Whoever signs the release builds the service once more with [build-image.sh](build-image.sh) and compares the digest.
+3. Write the compose of each instance with [make-compose.sh](make-compose.sh). The address of an instance is known only after its machine exists, so a new machine first runs any small image, made with the same options as below.
+4. Ask the platform what it would run. `phala deploy --help` explains the options; three of them undo a default of the platform:
 
    ```sh
-   phala deploy --cvm-id <machine> --compose compose.json --env DATABASE_URL=… --env SEARCH_KEY=… \
+   phala --profile <workspace> deploy --cvm-id <machine> --compose compose.json --env DATABASE_URL=… --env SEARCH_KEY=… \
      --no-pre-launch-script --clear-init-scripts --secure-time --ephemeral-data-disk \
      --no-public-logs --no-public-sysinfo --no-public-tcbinfo --no-listed --prepare-only
    ```
 
-   With `--prepare-only` nothing changes yet. It says which compose hash the machine will have, for the entry in the [release list](../release-list/README.md). The release is listed first, and deployed after that.
-4. Take the machine's `app-compose.json` afterwards and run `check-compose.sh` on it and the entry. The platform may have added something new.
+   Nothing changes yet. Before anybody signs, [check-compose.sh](../release-list/check-compose.sh) has to pass the `app-compose.json` that this prepares.
+5. The release goes on the [list](../release-list/README.md). Then the same command without `--prepare-only`.
+6. Compare the machine's own `app-compose.json` with the one that was signed, byte for byte, before the instance gets any traffic.
+
+**To shut the service off at once**, stop its machines. Taking a release off the list is not enough: a device that has read the list today may go by it until tomorrow, or until it expires if it cannot read a newer one.
 
 ## Restoring the database
 
@@ -45,27 +49,12 @@ A restore takes every vault back to an earlier moment: also its dates, and the n
 **Before the first restore** the clients in use must know `vaultDeleted` and `whole` ([openapi.yaml](../openapi.yaml)). Release them first.
 
 1. Stop all instances. Nothing may write to the old database, or read the new one yet: the upkeep of an instance begins as soon as it starts, and deletes what is due.
-2. Restore, from the supplier of the database or from the [second copy](../backup/README.md), then run the script once on the restored database. Take it from the release that ran at that moment, as it fits that database:
-
-   ```sh
-   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f after-restore.sql
-   ```
+2. Make the next generation of the database from its archive, at the moment you choose: [database/README.md](../database/README.md#restoring). Its start runs [after-restore.sql](after-restore.sql) once, before anybody reaches it. There is nothing to run by hand.
 
    It makes every client read everything again, counts every vault as used today, withdraws the wishes to delete one without its key, lets no chat go in the next 7 days by its date or from the bin, and ends every link to a copy of a chat.
-3. If the old database can still be read, take over the ids of the links made since, so that no address is ever used again:
+3. Where sharing is on, and the old database can still be read, take over the ids of the links made since, so that no address is ever used again. On a machine of the database, with `old` a generation that runs beside it: `copy share_ids to stdout` there, and here into a temporary table, then `insert into share_ids select id from old_ids on conflict do nothing`. This only adds, so it harms nothing if it is done twice.
 
-   ```sh
-   set -o pipefail
-   psql "$OLD_DATABASE_URL" -v ON_ERROR_STOP=1 -c 'copy share_ids to stdout' |
-     psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
-       -c 'create temp table old_ids (id uuid)' \
-       -c 'copy old_ids from stdin' \
-       -c 'insert into share_ids select id from old_ids on conflict do nothing'
-   ```
-
-   If it cannot, these addresses are free again. An id is made from the secret in its link, so only somebody who has that link can put another copy there, and whoever opens the link then sees that copy. Tell people that links made since that moment are void.
-
-   A database from before migration 0002 has no table for the ids. Keep them. Start the release with links without `share_page` first, which makes the table; take them over; then set `share_page`.
+   If it cannot be read, these addresses are free again. An id is made from the secret in its link, so only somebody who has that link can put another copy there, and whoever opens the link then sees that copy. Tell people that links made since that moment are void.
 4. Start the instances.
 
 What people see afterwards:

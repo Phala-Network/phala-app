@@ -13,19 +13,28 @@
 #     "gateway": "https://<the TEE-only hostname>/v1",
 #     "transcription_model": "<model>",
 #     "searches_per_day": 50,
+#     "database": {"machines": "<machines.json>", "authority": "<ca.crt>"},
 #     "list": {"url": "https://<host of the release list>", "root": "<file with its root metadata>"}
 #   }
+#
+# The two files of the database are those of database/README.md. Paths are relative to the settings.
 #
 # It is written as JSON, which Compose reads too: release-list/check-compose.sh judges it so.
 # Sharing and computers are not here. Both need more first (SPEC §9).
 set -euo pipefail
 settings=$1 instance=$2
-root=$(jq -er .list.root "$settings")
-case $root in /*) ;; *) root=$(dirname "$settings")/$root ;; esac
+file() {
+    local path
+    path=$(jq -er "$1" "$settings")
+    case $path in /*) echo "$path" ;; *) echo "$(dirname "$settings")/$path" ;; esac
+}
+root=$(file .list.root)
+machines=$(file .database.machines)
+authority=$(file .database.authority)
 
 jq -e --arg instance "$instance" '
   def https: test("^https://[a-z0-9.-]+$");
-  (keys - ["commit", "gateway", "image", "instances", "list", "origins", "searches_per_day", "transcription_model"] == [])
+  (keys - ["commit", "database", "gateway", "image", "instances", "list", "origins", "searches_per_day", "transcription_model"] == [])
   and (.image | test("^[a-z0-9./-]+@sha256:[0-9a-f]{64}$"))
   and (.commit | test("^[0-9a-f]{40}$"))
   and (.instances | length > 1 and all(https) and index($instance) != null)
@@ -34,8 +43,13 @@ jq -e --arg instance "$instance" '
   and (.list.url | test("^https://"))' "$settings" >/dev/null ||
     { echo "$settings does not hold what this needs, or not this instance" >&2; exit 1; }
 
+jq -e 'length == 3 and all(.[]; test("^[0-9a-f]{40}[.][a-z0-9.-]+$"))' "$machines" >/dev/null ||
+    { echo "$machines does not name three machines" >&2; exit 1; }
+openssl x509 -in "$authority" -noout -checkend 31536000 >/dev/null ||
+    { echo "$authority is no certificate that holds for another year" >&2; exit 1; }
+
 # The root goes in as it is, byte for byte.
-jq --arg instance "$instance" --rawfile root "$root" '
+jq --arg instance "$instance" --rawfile root "$root" --rawfile authority "$authority" --slurpfile machines "$machines" '
   {
     listen: "0.0.0.0:8080",
     instance: $instance,
@@ -46,6 +60,11 @@ jq --arg instance "$instance" --rawfile root "$root" '
     transcription_model,
     search: {per_day: .searches_per_day},
     origins,
+    database: {
+      # What the gateway of the platform passes on to a port without opening it (database/lib.sh).
+      machines: [$machines[0][] | capture("^(?<app>[^.]+)[.](?<domain>.+)$") | {postgres: "\(.app)-5432s.\(.domain):443", patroni: "\(.app)-8008s.\(.domain):443"}],
+      authority: $authority
+    },
     gateway_releases: {list: {url: .list.url, root: "ROOT", state: "/release-list"}}
   } as $settings
   | ($settings | tojson | split("\"ROOT\"") | join($root | rtrimstr("\n"))) as $content

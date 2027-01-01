@@ -1,0 +1,20 @@
+# The machine that restores the archive every 4 hours and looks at it: README.md. Of the
+# database's keys it has only that of the archive.
+services:
+  check:
+    image: ghcr.io/phala-network/phala-chat-database@sha256:DIGEST
+    command: [check.sh]
+    environment:
+      ARCHIVE: ${ARCHIVE}
+      AWS_ENDPOINT: ${AWS_ENDPOINT}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      WALG_LIBSODIUM_KEY: ${WALG_LIBSODIUM_KEY}
+      HEARTBEAT_URL: ${HEARTBEAT_URL}
+    volumes: [data:/data]
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    shm_size: 1g
+volumes:
+  data:

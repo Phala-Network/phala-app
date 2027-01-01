@@ -1,4 +1,3 @@
 *
-!backup/*.sh
-!backup/*.sql
+!database/*.sh
 !deploy/after-restore.sql

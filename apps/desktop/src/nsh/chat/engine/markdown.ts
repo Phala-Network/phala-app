@@ -88,27 +88,33 @@ export function openTable(markdown: string): string {
 /** What begins a block that cannot belong to the one before it: a title, or a word without a mark or a number before it. */
 const BEGINS = /^(?:#{1,6} |(?:\*\*|["“‘(（])?\p{L}{2})/u;
 
-/** The end of what nothing that follows can change, for a text that is still written: at an empty line outside of code and formulas, before a line that begins a block. */
-export function settledEnd(markdown: string): number {
+/** What is settled of a text that is still written, and where a formula on lines of its own begins that has yet to end. */
+function scan(markdown: string): { settled: number; formula?: number } {
   let fence = "";
-  let formula = "";
+  let formula: { end: string; from: number } | undefined;
   let empty = false;
-  let end = 0;
+  let settled = 0;
   for (let from = 0; from < markdown.length;) {
     const to = markdown.indexOf("\n", from) + 1 || markdown.length;
     const line = markdown.slice(from, to);
     const mark = FENCE.exec(line)?.[1];
-    if (empty && !fence && !formula && BEGINS.test(line)) end = from;
+    if (empty && !fence && !formula && BEGINS.test(line)) settled = from;
     if (fence) { if (mark?.startsWith(fence) && line.trim() === mark) fence = ""; }
     else if (mark) fence = mark;
-    else if (formula) { if (line.includes(formula)) formula = ""; }
-    else if ((line.match(/\$\$/g)?.length ?? 0) % 2) formula = "$$";
-    else if (line.lastIndexOf("\\[") > line.lastIndexOf("\\]")) formula = "\\]";
+    else if (formula) { if (line.includes(formula.end)) formula = undefined; }
+    else if ((line.match(/\$\$/g)?.length ?? 0) % 2) formula = { end: "$$", from: from + line.lastIndexOf("$$") };
+    else if (line.lastIndexOf("\\[") > line.lastIndexOf("\\]")) formula = { end: "\\]", from: from + line.lastIndexOf("\\[") };
     empty = !line.trim();
     from = to;
   }
-  return end;
+  return { settled, formula: formula?.from };
 }
+
+/** The end of what nothing that follows can change, for a text that is still written: at an empty line outside of code and formulas, before a line that begins a block. */
+export const settledEnd = (markdown: string): number => scan(markdown).settled;
+
+/** While a reply is written, a formula on lines of its own comes when it is whole, as LobeHub does. It stands in the middle, so each new letter would move it. */
+export const openDisplay = (markdown: string): string => markdown.slice(0, scan(markdown).formula);
 
 /** The block of code at the end of a text that has yet to close it, and what is before it. None for one within a list or quote. */
 export function openCode(markdown: string): { before: string; fence: string; language: string; code: string } | undefined {

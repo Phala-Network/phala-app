@@ -225,6 +225,29 @@ test("a screen reader finds the question as a heading, and hears the formulas in
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("The quadratic formula solves $ax^2 + bx + c = 0$:");
 });
 
+for (const reducedMotion of ["no-preference", "reduce"]) {
+  test(`new words come in ${reducedMotion === "reduce" ? "at once" : "softly"}, and what is finished stays as it is, with motion: ${reducedMotion}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await open(page);
+    await ask(page);
+    const first = page.getByTestId("transcript").getByLabel("The quadratic formula solves", { exact: false }).first();
+    await first.waitFor();
+    await first.evaluate((element) => {
+      const seen = window.seen = { element, thin: 0 };
+      const look = () => {
+        seen.thin += [...document.querySelectorAll('[data-testid="transcript"] .nsh-run')].filter((run) => /^rgba\(/.test(getComputedStyle(run).color)).length;
+        seen.frame = requestAnimationFrame(look);
+      };
+      look();
+    });
+    await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible();
+    expect(await page.evaluate(() => window.seen.thin > 0)).toBe(reducedMotion !== "reduce");
+    // The last words are there wholly soon after the end.
+    await expect.poll(() => page.evaluate(() => { const { thin } = window.seen; window.seen.thin = 0; return thin; })).toBe(0);
+    expect(await first.evaluate((element) => element === window.seen.element && element.isConnected)).toBe(true);
+  });
+}
+
 test("a notice stays while the keyboard or the pointer is on it", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.clock.install();

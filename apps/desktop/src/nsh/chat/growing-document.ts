@@ -1,6 +1,6 @@
 // A reply's Markdown while it is written: read anew only where it can still change, its newest words coming in softly.
 import { type TextViewBlock, type TextViewDocument, type TextViewInline, TextView } from "nsh/base";
-import { openFormula, openTable, settledEnd } from "./engine/markdown";
+import { openDisplay, openFormula, openTable, settledEnd } from "./engine/markdown";
 import type { Source } from "./engine/types";
 import { viewMarkdown } from "./markdown-document";
 
@@ -39,7 +39,7 @@ export function growingDocument(): (markdown: string, live: boolean, sources?: r
       read = markdown.slice(0, read.length + end);
     }
     const rest = markdown.slice(read.length);
-    const last = TextView.parse(viewMarkdown(live ? openTable(openFormula(rest)) : rest, sources), { streaming: live });
+    const last = TextView.parse(viewMarkdown(live ? openTable(openFormula(openDisplay(rest))) : rest, sources), { streaming: live });
     return { pieces: [...pieces, last], letters: lettersIn(last.blocks) };
   };
 }

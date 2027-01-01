@@ -4,7 +4,7 @@ import { ActionMenu, Button, Icon, IconButton, icons, LIT_QUIET, Unfold, Working
 import { notify } from "../ui/Notifications";
 import { copyItem } from "./clipboard";
 import { colorCode } from "./code-colors";
-import { openCode, openFormula, openTable } from "./engine/markdown";
+import { openCode, openDisplay, openFormula, openTable } from "./engine/markdown";
 import type { Source } from "./engine/types";
 import type { Found } from "./find";
 import { Formula } from "./Formula";
@@ -215,7 +215,7 @@ function Written(props: MarkdownProps & { caret: boolean }) {
       }}
     />
   );
-  const whole = () => ({ markdown: viewMarkdown(props.streaming ? openTable(openFormula(props.text)) : props.text, props.sources) });
+  const whole = () => ({ markdown: viewMarkdown(props.streaming ? openTable(openFormula(openDisplay(props.text))) : props.text, props.sources) });
   return (
     <View class="gap-3" onLayout={({ bounds }) => width.set(bounds.size.width)}>
       <If when={inPieces()} else={view(whole, () => true)}><Each of={places()}>{pieceAt}</Each></If>

@@ -1,6 +1,6 @@
 import { type TextViewBlock, type TextViewDocument, TextView } from "nsh/base";
 import { expect, test } from "nsh/test";
-import { settledEnd } from "./engine/markdown";
+import { openDisplay, settledEnd } from "./engine/markdown";
 import { createStretches, FADE, fadedIn, growingDocument, thinned } from "./growing-document";
 
 const REPLY = `First **bold** words.
@@ -57,6 +57,12 @@ test("a text settles only where nothing that follows belongs to it", () => {
   for (const open of ["One", "One\n\n", "One\n\n- two", "- One\n\n  two", "```\na\n\nb", "$$\na\n\nb", "1. a\n\n2"]) expect(settledEnd(open)).toBe(0);
   expect(settledEnd("One\n\nTwo")).toBe(5);
   expect(settledEnd("```\na\n```\n\n# Two")).toBe(11);
+});
+
+test("a formula on lines of its own comes when it is whole", () => {
+  expect(openDisplay("One\n\n$$\nx = 1")).toBe("One\n\n");
+  expect(openDisplay("One\n\n\\[ x")).toBe("One\n\n");
+  for (const whole of ["One\n\n$$\nx\n$$\n\nTwo", "$$x$$ and", "\\[x\\] and", "```\n$$\nx", "A price of $5"]) expect(openDisplay(whole)).toBe(whole);
 });
 
 test("new letters come in softly, in the color of their place, and older ones stay as they are", () => {

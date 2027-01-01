@@ -324,12 +324,16 @@ fn completed_authorization_is_staged_until_explicit_save_and_bound_to_its_provid
 /// message the app and the CLI can show, or at once when the user cancels.
 #[test]
 fn an_approved_phala_sign_in_that_cannot_finish_expires_clearly_and_can_be_cancelled() {
-    use crate::account_login::tests::{expire, phala_pending};
+    use crate::account_login::tests::{expire, jump, phala_pending};
     use axum::{http::StatusCode, routing::get};
     use desktop_core::protocol::{Command, ErrorCode};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
-    let executor = tokio::runtime::Runtime::new().unwrap();
+    // Only a current-thread runtime can move its clock.
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let directory = tempfile::tempdir().unwrap();
     let runtime = test_runtime(&executor, directory.path());
     let poll = || {
@@ -349,17 +353,12 @@ fn an_approved_phala_sign_in_that_cannot_finish_expires_clearly_and_can_be_cance
                 counted.fetch_add(1, Ordering::SeqCst);
                 StatusCode::BAD_GATEWAY
             });
-            let expires = if case == "authorization" { 4 } else { 60 };
-            let (pending, _, mints, _server) = phala_pending(&[], unavailable, expires).await;
+            let (pending, _, mints, _server) = phala_pending(&[], unavailable, 60).await;
             *runtime.account_login.lock().await = Some(pending);
-            tokio::time::timeout(Duration::from_secs(10), async {
-                while reads.load(Ordering::SeqCst) < 2 {
-                    assert!(poll().await.unwrap().is_null());
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
-            })
-            .await
-            .unwrap();
+            while reads.load(Ordering::SeqCst) < 2 {
+                assert!(poll().await.unwrap().is_null());
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
             match case {
                 "cancel" => {
                     crate::dispatch::dispatch(
@@ -375,6 +374,8 @@ fn an_approved_phala_sign_in_that_cannot_finish_expires_clearly_and_can_be_cance
                 _ => {
                     if case == "sign-in" {
                         expire(runtime.account_login.lock().await.as_mut().unwrap());
+                    } else {
+                        jump(Duration::from_secs(60)).await;
                     }
                     let error = tokio::time::timeout(Duration::from_secs(10), async {
                         loop {
@@ -394,11 +395,10 @@ fn an_approved_phala_sign_in_that_cannot_finish_expires_clearly_and_can_be_cance
                 }
             }
             if case != "sign-in" {
-                // The worker is gone: nothing asks Cloud again.
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                // The worker is gone: at most the read it had sent still arrives.
                 let stopped = reads.load(Ordering::SeqCst);
-                tokio::time::sleep(Duration::from_millis(1500)).await;
-                assert_eq!(reads.load(Ordering::SeqCst), stopped, "{case}");
+                tokio::time::sleep(Duration::from_millis(2500)).await;
+                assert!(reads.load(Ordering::SeqCst) <= stopped + 1, "{case}");
             }
             assert_eq!(mints.load(Ordering::SeqCst), 1, "{case}");
         }
@@ -429,18 +429,14 @@ fn phala_save_retry_reuses_the_issued_key_for_either_billing() {
             )
             .await;
             *runtime.account_login.lock().await = Some(pending);
-            tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                while runtime
-                    .poll_account_login("login-test".into())
-                    .await
-                    .unwrap()
-                    .is_none()
-                {
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .unwrap();
+            while runtime
+                .poll_account_login("login-test".into())
+                .await
+                .unwrap()
+                .is_none()
+            {
+                tokio::task::yield_now().await;
+            }
             let save = |funding| {
                 runtime.save_account_login(
                     "login-test".into(),

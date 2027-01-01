@@ -1,4 +1,5 @@
 import { resolve, sep } from "node:path";
+import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { fakeVoices, LOCAL, REMOTE } from "./voices.mjs";
@@ -2081,15 +2082,22 @@ test("the files of a reply stand together below it, and open beside the chat", a
   const table = page.getByRole("region", { name: "Preview: sales.csv" });
   await expect(table.getByText("Short month, one holiday")).toBeVisible();
   await expect(table.getByText("160 B")).toBeVisible();
-  // NSH 0.12.0 makes the body of a `DataTable`, which takes the focus to scroll it, a button without a name.
-  const known = [...KNOWN, ["aria-command-name", /^<div class="nsh-v nsh-press" tabindex="0" role="button"/], ["aria-required-children", /role="grid"/]];
+  await expect(table.getByRole("table", { name: "sales.csv" }).getByRole("row").nth(2).getByRole("cell")).toHaveText(["February", "33", "950.50", "Short month, one holiday"]);
   const results = await new AxeBuilder({ page }).include('[aria-label="Preview: sales.csv"]').analyze();
-  expect(results.violations.flatMap(({ id, nodes }) => nodes.filter(({ html }) => !known.some(([rule, what]) => rule === id && what.test(html))).map(({ html }) => `${id} ${html}`))).toEqual([]);
+  expect(results.violations.flatMap(({ id, nodes }) => nodes.filter(({ html }) => !KNOWN.some(([rule, what]) => rule === id && what.test(html))).map(({ html }) => `${id} ${html}`))).toEqual([]);
   await table.getByRole("radio", { name: "Source" }).click({ force: true });
   await expect(table.getByText('"Short month, one holiday"')).toBeVisible();
-  const saved = page.waitForEvent("download");
-  await table.getByRole("button", { name: "Save the file" }).click();
-  expect((await saved).suggestedFilename()).toBe("sales.csv");
+  const download = async (button) => {
+    const saved = page.waitForEvent("download");
+    await button.click();
+    return { name: (await saved).suggestedFilename(), content: await readFile(await (await saved).path()) };
+  };
+  // From the panel and from the card it is the same file, byte for byte.
+  const first = await download(table.getByRole("button", { name: "Save the file" }));
+  expect(first.name).toBe("sales.csv");
+  expect(first.content.toString()).toBe('month,orders,amount,note\nJanuary,41,1200.00,\nFebruary,33,950.50,"Short month, one holiday"\nMarch,48,1410.25,\nApril,45,1322.00,\nMay,52,1580.75,\nJune,39,1104.40,\n');
+  const second = await download(files.getByRole("button", { name: "Save sales.csv" }));
+  expect(second.content.equals(first.content)).toBe(true);
   // The card itself saves without opening.
   const other = page.waitForEvent("download");
   await files.getByRole("button", { name: "Save make_report.py" }).click();
@@ -2127,4 +2135,15 @@ test("the pages of a PDF show on the whole screen of a phone, and one that canno
   await sheet.getByRole("button", { name: "Smaller" }).click();
   await sheet.getByText("Page 2 cannot be shown.").scrollIntoViewIfNeeded();
   await expect(sheet.getByText("Page 2 cannot be shown.")).toBeInViewport();
+});
+
+test("closing a PDF that is still being opened leaves nothing running", async ({ page }) => {
+  await page.route(/pdf-thread/, (route) => route.fulfill({ contentType: "text/javascript", body: "onmessage = () => {};" }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const files = await givenFiles(page);
+  const readers = () => page.workers().filter((worker) => /pdf-thread/.test(worker.url())).length;
+  await files.getByRole("button", { name: /^Open sales-report/ }).click({ force: true });
+  await expect.poll(readers).toBe(1);
+  await page.getByRole("button", { name: "Close the preview" }).click();
+  await expect.poll(readers, { timeout: 1000 }).toBe(0);
 });

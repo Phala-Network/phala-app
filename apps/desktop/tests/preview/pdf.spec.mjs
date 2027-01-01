@@ -33,7 +33,7 @@ async function draw(page, file, { pages = [1], width = 400, limit = 20_000 } = {
           const [x, y] = [picture.width >> 1, picture.height >> 1];
           let dark = 0;
           for (let index = 0; index < pixels.length; index += 4) if (pixels[index] < 128) dark++;
-          drawn[data.page] = { width: picture.width, height: picture.height, dark, middle: [...pixels.slice(4 * (y * picture.width + x), 4 * (y * picture.width + x) + 3)], text: data.text };
+          drawn[data.page] = { width: picture.width, height: picture.height, dark, middle: [...pixels.slice(4 * (y * picture.width + x), 4 * (y * picture.width + x) + 3)], text: data.text, more: data.more, missing: data.missing };
         } else drawn[data.page] = "not drawn";
         if (Object.keys(drawn).length === pages.length) resolve("drawn");
       };
@@ -66,6 +66,23 @@ test("pages are drawn with their text, also with fonts that the file does not ha
   const shown = (await draw(page, chinese)).drawn[1];
   expect(shown.text).toBe("你好世界");
   expect(shown.dark).toBeGreaterThan(1000);
+});
+
+test("a page without all of its pictures says so", async ({ page }) => {
+  // A black picture too large to draw would have covered the word.
+  const black = ["<</Type/XObject/Subtype/Image/Width 8000/Height 8001/BitsPerComponent 1/ColorSpace/DeviceGray/Filter/FlateDecode>>", deflateSync(Buffer.alloc(8_001_000))];
+  const broken = ["<</Type/XObject/Subtype/Image/Width 20/Height 20/BitsPerComponent 8/ColorSpace/DeviceRGB/Filter/DCTDecode>>", Buffer.from("no picture")];
+  const small = ["<</Type/XObject/Subtype/Image/Width 2/Height 2/BitsPerComponent 8/ColorSpace/DeviceGray>>", Buffer.alloc(4)];
+  const file = (picture) => pdfOf({ pages: [`${words("approved", 40)} q 595 0 0 842 0 0 cm /X1 Do Q`, words("Only words")], resources: "/XObject<</X1 100 0 R>>", objects: { 100: picture } });
+  for (const picture of [black, broken]) {
+    const { drawn } = await draw(page, file(picture), { pages: [1, 2, 1] });
+    expect([drawn[1].missing, drawn[2].missing]).toEqual([true, false]);
+  }
+  const { drawn } = await draw(page, file(small));
+  expect([drawn[1].missing, drawn[1].middle]).toEqual([false, [0, 0, 0]]);
+  // Of a long text a screen reader gets the beginning, and hears that there is more.
+  const long = await draw(page, pdfOf({ pages: [Array.from({ length: 80 }, (_, row) => line(20, 830 - row * 10, 8, "word ".repeat(20))).join(""), words("short")] }), { pages: [1, 2] });
+  expect([long.drawn[1].text.length, long.drawn[1].more, long.drawn[2].more]).toEqual([4000, true, false]);
 });
 
 test("nothing in a PDF runs, leaves it or is fetched", async ({ page }, { project }) => {

@@ -199,7 +199,10 @@ What the service does, stores and sees, and which claims hold, is in its
   and no address, runs nothing of it, and is ended when a page takes 20 seconds. The installed
   apps show a PDF's text alone. Of Word, PowerPoint and Excel files the text or the values show,
   and the view says so. Never show them as if that were their look. `tests/preview/pdf.spec.mjs`
-  has the hostile PDFs.
+  has the hostile PDFs. Where pdf.js leaves a part of a page out it only warns in the console;
+  `pdf-warnings.js` stands before its worker and passes that on, so that the page says it. The
+  reader of Excel files (`documents/office.ts`) is the same for the model and for the eye: a cell
+  keeps its column or names it, and a formula without a saved result says so.
 - **Colors of code** come from NSH, and in a browser from a worker with the same parser
   (`chat-colors`). A new version of NSH needs `chat-colors` and `code-language.ts` to
   follow; `chat-web/build.mjs` stops until they do.

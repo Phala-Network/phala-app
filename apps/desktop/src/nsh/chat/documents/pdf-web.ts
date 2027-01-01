@@ -3,6 +3,7 @@
 // of the chat. Version 6 evaluates no code, and the part that would run a PDF's
 // own scripts (pdf.sandbox) is not shipped.
 import { host } from "nsh";
+import "../../../../node_modules/pdfjs-dist/licenses.txt?url";
 import maps from "../../../../node_modules/pdfjs-dist/cmaps.json?url";
 import pdf from "../../../../node_modules/pdfjs-dist/pdf.js?url";
 import worker from "../../../../node_modules/pdfjs-dist/pdf.worker.js?url";

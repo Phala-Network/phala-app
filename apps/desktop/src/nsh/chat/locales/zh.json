@@ -1021,5 +1021,10 @@
   "file.page": "第 %{page} 页，共 %{of} 页",
   "file.pageFailed": "第 %{page} 页无法显示。",
   "file.smaller": "缩小",
-  "file.larger": "放大"
+  "file.larger": "放大",
+  "file.formulas": "公式显示的是文件中保存的结果。",
+  "file.unsaved": "方括号中的公式没有保存结果。",
+  "file.hidden": "%{name}（已隐藏）",
+  "file.missing": "这一页有内容（例如图片）无法显示。下载文件可查看全部。",
+  "file.more": "这一页还有更多文字。"
 }

@@ -18,11 +18,16 @@ const extras = ({ maps, parts }, draws) => {
   };
 };
 
+/** Something of the page that is drawn now was left out. pdf.js only says so in a warning, here and in its parser (`pdf-warnings.js`). */
+let missing = false;
+
 const open = async (file, addresses, { getDocument, PDFWorker, VerbosityLevel }, options, draws) => {
-  // Its warnings may quote the document.
-  const verbosity = VerbosityLevel.ERRORS;
+  // Its warnings may quote the document. Of those of a page that is drawn nobody hears but this.
+  const verbosity = draws ? VerbosityLevel.WARNINGS : VerbosityLevel.ERRORS;
+  if (draws) console.warn = (text) => { if (/image isn't ready|FontFallback failed|during font loading/.test(text)) missing = true; };
   const parser = new Worker(addresses.worker, { type: "module" });
   parser.onerror = unloaded;
+  parser.addEventListener("message", ({ data }) => { if (data?.leftOut) missing = true; });
   return getDocument({
     data: file, worker: PDFWorker.create({ port: parser, verbosity }), verbosity, enableXfa: false,
     BinaryDataFactory: extras(addresses, draws), cMapUrl: "cmaps/", useWorkerFetch: false, ...options,
@@ -73,6 +78,7 @@ const DRAWN = () => ({
 });
 
 async function draw(document, number, width, AnnotationMode) {
+  missing = false;
   const page = await document.getPage(number);
   const whole = page.getViewport({ scale: 1 });
   const scale = Math.min(width / whole.width, Math.sqrt(MOST_DRAWN / (whole.width * whole.height)));
@@ -81,12 +87,15 @@ async function draw(document, number, width, AnnotationMode) {
   // What is filled into a form shows, as a picture. Links, sounds and attached files are nothing but that.
   await page.render({ canvas, canvasContext: canvas.getContext("2d", { alpha: false }), viewport, annotationMode: AnnotationMode.ENABLE, background: "#ffffff" }).promise;
   const picture = new Uint8Array(await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer());
-  const text = (await textOf(page).catch(() => "")).slice(0, MOST_SAID);
+  if (missing) incomplete.add(number);
+  const text = await textOf(page).catch(() => "");
   page.cleanup();
   canvas.width = canvas.height = 0;
-  postMessage({ page: number, picture, text }, [picture.buffer]);
+  postMessage({ page: number, picture, text: text.slice(0, MOST_SAID), more: text.length > MOST_SAID, missing: incomplete.has(number) }, [picture.buffer]);
 }
 
+/** The pages that lack something. Drawn again, pdf.js may know of it and not say it once more. */
+const incomplete = new Set();
 let asked = Promise.resolve();
 let ready;
 

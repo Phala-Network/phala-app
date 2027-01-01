@@ -1,17 +1,16 @@
 // A file of a chat beside it: given by a model, or attached by the user.
-import { cleanup, effect, Image, List, pixelRatio, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
-import { DataTable } from "nsh/base";
+import { cleanup, computed, effect, Image, List, pixelRatio, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
 import { Button, Icon, IconButton, icons, Segmented, Select } from "../../ui";
-import { notify } from "../../ui/Notifications";
 import { copyItem } from "../clipboard";
 import { DocumentError, type ReadPdf } from "../documents/document";
 import { CannotDraw, type DrawPdf, type PdfPage, type PdfPages } from "../documents/pdf-pages";
-import { countText, t } from "../i18n";
+import { countText, sentences, t } from "../i18n";
 import { WholePicture } from "../Picture";
-import { type SaveFile, savedName } from "../save-file";
-import { beginning, contentOf, endingOf, type FileContent, type FileItem, MOST_TEXT, type Table } from "./file";
-import { hasScripts, type PreviewItem } from "./find";
+import type { SaveFile } from "../save-file";
+import { beginning, contentOf, type FileContent, type FileItem, MOST_TEXT, type Table } from "./file";
+import type { PreviewItem } from "./find";
 import { Loading, Notice, Source } from "./parts";
+import { saveItem } from "./save";
 
 /** What the platform has to open a PDF: as pages, or else its text. */
 export interface FileReaders {
@@ -19,21 +18,11 @@ export interface FileReaders {
   readPdf?: ReadPdf;
 }
 
-async function save({ name, load }: FileItem, saveFile: SaveFile) {
-  try {
-    const content = new Uint8Array(await load());
-    await saveFile(savedName(name), content);
-    if (["html", "htm", "xhtml", "svg"].includes(endingOf(name)) && hasScripts(new TextDecoder().decode(content))) notify(t("preview.savedScripts"), "neutral");
-  } catch {
-    notify(t("computer.saveFailed"), "danger");
-  }
-}
-
 export function FileActions(props: { item: FileItem; saveFile?: SaveFile }) {
   const copy = async () => copyItem({ text: new TextDecoder().decode(await props.item.load()) });
   return (
     <If when={props.item.extract === undefined} else={<IconButton ghost size="sm" label={t("attach.copyText")} icon={icons.copy} onPress={() => void copy()} />}>
-      <If when={props.saveFile}>{(saveFile) => <IconButton ghost size="sm" label={t("preview.save")} icon={icons.download} onPress={() => void save(props.item, saveFile())} />}</If>
+      <If when={props.saveFile}>{(saveFile) => <IconButton ghost size="sm" label={t("preview.save")} icon={icons.download} onPress={() => void saveItem(props.item, saveFile())} />}</If>
     </If>
   );
 }
@@ -106,7 +95,7 @@ function Nothing(props: { why: Why; item: FileItem; saveFile?: SaveFile }) {
     <View class="flex-1 items-center justify-center gap-4 px-6">
       <Icon source={icons.fileText} size={32} muted />
       <Text role="status" class="max-w-sm text-center text-sm leading-5 text-muted-foreground">{text()}</Text>
-      <If when={props.saveFile}>{(saveFile) => <Button label={t("file.download")} icon={icons.download} onPress={() => void save(props.item, saveFile())} />}</If>
+      <If when={props.saveFile}>{(saveFile) => <Button label={t("file.download")} icon={icons.download} onPress={() => void saveItem(props.item, saveFile())} />}</If>
     </View>
   );
 }
@@ -132,41 +121,94 @@ function Tables(props: { name: string; tables: readonly Table[]; text?: string }
   const place = signal(0);
   const view = signal<"shown" | "source">("shown");
   const table = () => props.tables[place()]!;
-  const columns = () => {
+  const columns = computed((): Column[] => {
     const { rows } = table(), sample = rows.slice(1, 50);
     const length = rows.reduce((most, row) => Math.max(most, row.length), 0);
     return Array.from({ length }, (_, column) => {
       const cells = sample.flatMap((row) => row[column] || []);
       const numbers = cells.length > 0 && cells.every((cell) => NUMBER.test(cell));
-      return { key: String(column), title: rows[0]?.[column] ?? "", width: widthOf(rows, column), /* So that the lines go on to the edge. */ grow: column === length - 1 && !numbers ? 1 : undefined, align: numbers ? "end" as const : "start" as const };
+      return { title: rows[0]?.[column] ?? "", width: widthOf(rows, column), numbers };
     });
-  };
+  });
   const source = () => view() === "source" && props.text !== undefined ? beginning(props.text) : undefined;
   return (
     <View class="min-h-0 flex-1">
-      <If when={props.text !== undefined || props.tables.length > 1}>
+      <If when={props.text !== undefined || props.tables.length > 1 || table().hidden}>
         <Bar>
           <If when={props.text !== undefined} else={
-            <Select compact label={t("file.sheet")} value={String(place())} options={props.tables.map(({ name }, index) => ({ value: String(index), label: name ?? String(index + 1) }))} onChange={(value) => place.set(Number(value))} />
+            <Select compact label={t("file.sheet")} value={String(place())} options={props.tables.map(({ name = "", hidden }, index) => ({ value: String(index), label: hidden ? t("file.hidden", { name }) : name || String(index + 1) }))} onChange={(value) => place.set(Number(value))} />
           }>
             <Segmented label={t("preview.view")} value={view()} onChange={view.set} options={[{ value: "shown", label: t("preview.shown") }, { value: "source", label: t("preview.source") }]} />
           </If>
         </Bar>
       </If>
-      <If when={props.text === undefined}><Notice text={t("file.values")} /></If>
+      <If when={props.text === undefined}><Notice text={sentences(t("file.values"), table().formulas && t("file.formulas"), table().unsaved && t("file.unsaved"))} /></If>
       <If when={source() ? source()!.cut : table().cut}><Notice text={t("file.cut")} /></If>
       <If when={source()} else={
         <Each of={[place()]}>
           {() => (
-            <DataTable class="min-h-0 flex-1" accessibilityLabel={table().name ?? props.name} columns={columns()} data={table().rows.slice(1) as string[][]}
-              rowSelectable={false} columnSelectable={false} movableColumns={false} rowHeight={34} fontSize={13}
-              empty={<Text class="p-4 text-sm text-muted-foreground">{t("file.noRows")}</Text>}
-              classes={{ root: "rounded-none border-0 bg-background", header: "bg-muted", headerCell: "px-3 text-xs font-semibold text-foreground", cell: "px-3 text-foreground", row: "border-b border-border" }} />
+            <Grid name={table().name || props.name} columns={columns()} rows={table().rows.slice(1)} />
           )}
         </Each>
       }>
         {(written) => <Written name={props.name}><Source text={written().text} /></Written>}
       </If>
+    </View>
+  );
+}
+
+interface Column {
+  title: string;
+  width: number;
+  /** All of its cells are numbers, which stand in line at their ends. */
+  numbers: boolean;
+}
+
+const FEW = 24;
+const MARGIN = 150;
+
+/** Rows that are made as they come into view. NSH 0.12.0's own `DataTable` has a button without a name among its rows, which a screen reader cannot pass. */
+function Grid(props: { name: string; columns: readonly Column[]; rows: Table["rows"] }) {
+  const columns = untracked(() => props.columns);
+  const room = signal(0);
+  const width = () => Math.max(room(), columns.reduce((sum, column) => sum + column.width, 0));
+  const last = columns.length - 1;
+  /** Where each begins. */
+  const starts = columns.reduce((all, { width }) => [...all, all.at(-1)! + width], [0]);
+  const offset = signal(0);
+  /** Of a wide table only the columns in view are made, with some on each side: a hundred in each row would hold up the app. */
+  const edges = computed(() => {
+    if (columns.length <= FEW) return `0 ${columns.length}`;
+    const shown = columns.flatMap((_, at) => starts[at + 1]! > offset() - MARGIN && starts[at]! < offset() + room() + MARGIN ? at : []);
+    return `${shown[0] ?? 0} ${(shown.at(-1) ?? 0) + 1}`;
+  });
+  const inView = computed(() => { const [from, to] = edges().split(" ").map(Number); return Array.from({ length: to! - from! }, (_, index) => from! + index); });
+  const before = () => starts[inView()[0] ?? 0]!;
+  // For good when they are made: there may be thousands.
+  const cell = ({ width, numbers }: Column, at: number, text: () => string, head?: boolean) => {
+    const fills = at === last && !numbers;
+    return (
+      <View role={head ? "columnheader" : "cell"} class={`h-full shrink-0 justify-center px-3 ${fills ? "flex-1" : ""}`} style={fills ? undefined : { width }}>
+        <Text class={`truncate select-text ${head ? "text-xs font-semibold" : "text-[13px]"} text-foreground ${numbers ? "text-right" : ""}`}>{text()}</Text>
+      </View>
+    );
+  };
+  return (
+    <View role="table" accessibilityLabel={props.name} class="min-h-0 flex-1" onLayout={({ bounds }) => room.set(bounds.size.width)}>
+      <Scroll horizontal scrollEventThrottle={50} onScroll={({ offset: now }) => offset.set(now.x)} class="min-h-0 flex-1" contentStyle={{ width: width(), height: "100%" }}>
+        <View role="row" class="h-9 flex-row border-b border-border bg-muted">
+          <View style={{ width: before() }} />
+          <Each of={inView()} key={String}>{(at) => cell(columns[at()]!, at(), () => columns[at()]!.title, true)}</Each>
+        </View>
+        <List each={props.rows} keyExtractor={(_, index) => String(index)} estimatedItemSize={34} class="min-h-0 flex-1" empty={<Text class="p-4 text-sm text-muted-foreground">{t("file.noRows")}</Text>}>
+          {(row) => (
+            <View role="row" class="h-[34px] flex-row border-b border-border">
+              <View style={{ width: before() }} />
+              <Each of={inView()} key={String}>{(at) => cell(columns[at()]!, at(), () => row()[at()] ?? "")}</Each>
+            </View>
+          )}
+        </List>
+      </Scroll>
     </View>
   );
 }
@@ -196,7 +238,7 @@ function Pdf(props: { name: string; bytes: Uint8Array; readers: FileReaders; non
   const open = async () => {
     if (!drawPdf) return readText();
     try {
-      const opened = await drawPdf(bytes.slice());
+      const opened = await drawPdf(bytes.slice(), stopped.signal);
       if (stopped.signal.aborted) opened.close(); else pages.set(opened);
     } catch (error) {
       if (!(error instanceof CannotDraw)) throw error;
@@ -276,7 +318,13 @@ function Page(props: { page: number; of: number; width: number; height: number; 
       <If when={props.drawn?.source} else={
         <Text class="px-4 text-center text-xs text-neutral-500">{props.drawn ? t("file.pageFailed", { page: props.page }) : label()}</Text>
       }>
-        {(source) => <Image src={source()} role="image" accessibilityLabel={[label(), props.drawn!.text].filter(Boolean).join(". ")} fadeDuration={0} style={{ width: "100%", height: "100%" }} />}
+        {(source) => <Image src={source()} role="image" accessibilityLabel={[label(), props.drawn!.missing && t("file.missing"), props.drawn!.text, props.drawn!.more && t("file.more")].filter(Boolean).join(". ")} fadeDuration={0} style={{ width: "100%", height: "100%" }} />}
+      </If>
+      <If when={props.drawn?.source && props.drawn.missing}>
+        <View class="absolute inset-x-0 top-0 flex-row items-center gap-2 bg-neutral-900 px-3 py-2">
+          <Icon source={icons.triangleAlert} size={14} color="#ffffff" />
+          <Text role="status" class="min-w-0 flex-1 text-xs leading-4 text-white">{t("file.missing")}</Text>
+        </View>
       </If>
     </View>
   );

@@ -1021,5 +1021,10 @@
   "file.page": "Page %{page} of %{of}",
   "file.pageFailed": "Page %{page} cannot be shown.",
   "file.smaller": "Smaller",
-  "file.larger": "Larger"
+  "file.larger": "Larger",
+  "file.formulas": "Formulas show the results that were saved in the file.",
+  "file.unsaved": "Formulas in brackets have no saved result.",
+  "file.hidden": "%{name} (hidden)",
+  "file.missing": "A part of this page, such as a picture, could not be drawn. Download the file to see all of it.",
+  "file.more": "The page has more text."
 }

@@ -14,10 +14,11 @@ import thread from "./pdf-thread.js?url";
 /** To open it, and for each page. */
 const TIME_LIMIT = 20_000;
 
-type Report = { of: number; sizes: number[] } | { trouble: Trouble | "cannotDraw" } | { page: number; picture?: Uint8Array<ArrayBuffer>; text?: string };
+type Report = { of: number; sizes: number[] } | { trouble: Trouble | "cannotDraw" } | { page: number; picture?: Uint8Array<ArrayBuffer>; text?: string; more?: boolean; missing?: boolean };
 
-export const drawPdf: DrawPdf = async (file) => {
+export const drawPdf: DrawPdf = async (file, signal) => {
   const [start, ...rest] = await Promise.all([thread, pdf, worker, maps, parts].map(address));
+  signal.throwIfAborted();
   const reader = new Worker(start!, { type: "module" });
   const waiting = new Map<number, { resolve: (page: PdfPage) => void; reject: (error: Error) => void }>();
   let ended: Error | undefined;
@@ -46,12 +47,13 @@ export const drawPdf: DrawPdf = async (file) => {
         waiting.delete(0);
         return resolve(data);
       }
-      const { page, picture, text = "" } = data;
-      waiting.get(page)?.resolve({ source: picture && `data:image/png;base64,${toBase64(picture)}`, text });
+      const { page, picture, text = "", more, missing } = data;
+      waiting.get(page)?.resolve({ source: picture && `data:image/png;base64,${toBase64(picture)}`, text, more, missing });
       waiting.delete(page);
       if (waiting.size) wait();
     };
   });
+  signal.addEventListener("abort", () => end(new DocumentError("unloaded")), { once: true });
   wait();
   reader.postMessage({ file, addresses: { pdf: rest[0], worker: rest[1], maps: rest[2], parts: rest[3] }, most: MOST_PAGES }, [file.buffer as ArrayBuffer]);
   const { of, sizes } = await opened;

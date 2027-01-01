@@ -2147,3 +2147,31 @@ test("closing a PDF that is still being opened leaves nothing running", async ({
   await page.getByRole("button", { name: "Close the preview" }).click();
   await expect.poll(readers, { timeout: 1000 }).toBe(0);
 });
+
+test("a screen reader gets the rows of a long table in order, all of a page, and its columns by their titles", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Add files" }).click();
+  const rows = Array.from({ length: 450 }, (_, row) => Array.from({ length: 30 }, (_, column) => `${row}-${column}`).join(","));
+  await (await chooser).setFiles({ name: "long.csv", mimeType: "text/csv", buffer: Buffer.from(rows.join("\n")) });
+  await expect(page.getByRole("button", { name: "Remove long.csv" })).toBeVisible();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: "Open long.csv" }).last().click({ force: true });
+  const table = page.getByRole("table", { name: "long.csv" });
+  const firstCells = () => table.getByRole("row").evaluateAll((all) => all.map((row) => row.querySelector("[role=cell], [role=columnheader]").textContent));
+  const numbers = (from, to, column) => [`0-${column}`, ...Array.from({ length: to - from + 1 }, (_, at) => `${from + at}-${column}`)];
+  await expect.poll(firstCells).toEqual(numbers(1, 50, 0));
+  // To the end of what shows, and back: the order stays.
+  await table.getByText("50-0", { exact: true }).scrollIntoViewIfNeeded();
+  expect(await firstCells()).toEqual(numbers(1, 50, 0));
+  const turn = (name) => page.getByRole("button", { name, exact: true });
+  for (let at = 0; at < 8; at++) await turn("Later rows").click();
+  await expect(page.getByText("Rows 401–449 of 449")).toBeVisible();
+  await expect.poll(firstCells).toEqual(numbers(401, 449, 0));
+  await expect(turn("Later rows")).toBeDisabled();
+  await turn("Columns to the right").click();
+  await expect.poll(firstCells).toEqual(numbers(401, 449, 24));
+  await expect(table.getByRole("row").first().getByRole("columnheader")).toHaveCount(6);
+});

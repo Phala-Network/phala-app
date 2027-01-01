@@ -147,7 +147,10 @@ function Tables(props: { name: string; tables: readonly Table[]; text?: string }
       <If when={source()} else={
         <Each of={[place()]}>
           {() => (
-            <Grid name={table().name || props.name} columns={columns()} rows={table().rows.slice(1)} />
+            <View class="min-h-0 flex-1">
+              <If when={table().titles?.length}><View class="gap-1 border-b border-border px-3 py-2.5">{table().titles!.map((title) => <Text class="text-sm font-semibold text-foreground">{title}</Text>)}</View></If>
+              <Grid name={table().name || props.name} columns={columns()} rows={table().rows.slice(1)} />
+            </View>
           )}
         </Each>
       }>
@@ -164,52 +167,68 @@ interface Column {
   numbers: boolean;
 }
 
-const FEW = 24;
-const MARGIN = 150;
+/** So many cells are made at once, in all rows and columns of a page. */
+const MOST_CELLS = 1200;
+const COLUMNS_AT_ONCE = 24;
 
-/** Rows that are made as they come into view. NSH 0.12.0's own `DataTable` has a button without a name among its rows, which a screen reader cannot pass. */
+/**
+ * The rows a page at a time, each of them there and in order. A list that makes rows as they come into view
+ * uses its old ones again in any place, so that a screen reader gets them in a wrong order and number.
+ */
 function Grid(props: { name: string; columns: readonly Column[]; rows: Table["rows"] }) {
-  const columns = untracked(() => props.columns);
+  const all = untracked(() => props.columns);
+  const rowsAtOnce = Math.min(200, Math.floor(MOST_CELLS / Math.min(all.length, COLUMNS_AT_ONCE)) || 1);
+  const [row, column] = [signal(0), signal(0)];
+  const columns = () => all.slice(column(), column() + COLUMNS_AT_ONCE);
+  const rows = () => props.rows.slice(row(), row() + rowsAtOnce);
   const room = signal(0);
-  const width = () => Math.max(room(), columns.reduce((sum, column) => sum + column.width, 0));
-  const last = columns.length - 1;
-  /** Where each begins. */
-  const starts = columns.reduce((all, { width }) => [...all, all.at(-1)! + width], [0]);
-  const offset = signal(0);
-  /** Of a wide table only the columns in view are made, with some on each side: a hundred in each row would hold up the app. */
-  const edges = computed(() => {
-    if (columns.length <= FEW) return `0 ${columns.length}`;
-    const shown = columns.flatMap((_, at) => starts[at + 1]! > offset() - MARGIN && starts[at]! < offset() + room() + MARGIN ? at : []);
-    return `${shown[0] ?? 0} ${(shown.at(-1) ?? 0) + 1}`;
-  });
-  const inView = computed(() => { const [from, to] = edges().split(" ").map(Number); return Array.from({ length: to! - from! }, (_, index) => from! + index); });
-  const before = () => starts[inView()[0] ?? 0]!;
-  // For good when they are made: there may be thousands.
-  const cell = ({ width, numbers }: Column, at: number, text: () => string, head?: boolean) => {
-    const fills = at === last && !numbers;
+  const width = () => Math.max(room(), columns().reduce((sum, { width }) => sum + width, 0));
+  const cell = ({ width, numbers }: Column, last: boolean, text: string, head?: boolean) => {
+    const fills = last && !numbers;
     return (
       <View role={head ? "columnheader" : "cell"} class={`h-full shrink-0 justify-center px-3 ${fills ? "flex-1" : ""}`} style={fills ? undefined : { width }}>
-        <Text class={`truncate select-text ${head ? "text-xs font-semibold" : "text-[13px]"} text-foreground ${numbers ? "text-right" : ""}`}>{text()}</Text>
+        <Text class={`truncate select-text ${head ? "text-xs font-semibold" : "text-[13px]"} text-foreground ${numbers ? "text-right" : ""}`}>{text}</Text>
       </View>
     );
   };
   return (
-    <View role="table" accessibilityLabel={props.name} class="min-h-0 flex-1" onLayout={({ bounds }) => room.set(bounds.size.width)}>
-      <Scroll horizontal scrollEventThrottle={50} onScroll={({ offset: now }) => offset.set(now.x)} class="min-h-0 flex-1" contentStyle={{ width: width(), height: "100%" }}>
-        <View role="row" class="h-9 flex-row border-b border-border bg-muted">
-          <View style={{ width: before() }} />
-          <Each of={inView()} key={String}>{(at) => cell(columns[at()]!, at(), () => columns[at()]!.title, true)}</Each>
-        </View>
-        <List each={props.rows} keyExtractor={(_, index) => String(index)} estimatedItemSize={34} class="min-h-0 flex-1" empty={<Text class="p-4 text-sm text-muted-foreground">{t("file.noRows")}</Text>}>
-          {(row) => (
-            <View role="row" class="h-[34px] flex-row border-b border-border">
-              <View style={{ width: before() }} />
-              <Each of={inView()} key={String}>{(at) => cell(columns[at()]!, at(), () => row()[at()] ?? "")}</Each>
+    <View class="min-h-0 flex-1">
+      <Each of={[`${row()} ${column()}`]}>
+        {() => {
+          const shown = untracked(columns), first = untracked(column), last = shown.length - 1;
+          return (
+            <View role="table" accessibilityLabel={props.name} class="min-h-0 flex-1" onLayout={({ bounds }) => room.set(bounds.size.width)}>
+              <Scroll horizontal class="min-h-0 flex-1" contentStyle={{ width: width(), height: "100%" }}>
+                <View role="row" class="h-9 flex-row border-b border-border bg-muted">{shown.map((each, at) => cell(each, at === last, each.title, true))}</View>
+                <Scroll class="min-h-0 flex-1">
+                  {untracked(rows).map((cells) => <View role="row" class="h-[34px] flex-row border-b border-border">{shown.map((each, at) => cell(each, at === last, cells[first + at] ?? ""))}</View>)}
+                  <If when={!props.rows.length}><Text class="p-4 text-sm text-muted-foreground">{t("file.noRows")}</Text></If>
+                </Scroll>
+              </Scroll>
             </View>
-          )}
-        </List>
-      </Scroll>
+          );
+        }}
+      </Each>
+      <If when={props.rows.length > rowsAtOnce || all.length > COLUMNS_AT_ONCE}>
+        <View class="flex-row flex-wrap items-center justify-end gap-x-4 border-t border-border px-3 py-1">
+          <Turn what="columns" from={column()} size={COLUMNS_AT_ONCE} of={all.length} onTurn={column.set} />
+          <Turn what="rows" from={row()} size={rowsAtOnce} of={props.rows.length} onTurn={row.set} />
+        </View>
+      </If>
     </View>
+  );
+}
+
+/** Goes through the rows or the columns. Nothing where all are there. */
+function Turn(props: { what: "rows" | "columns"; from: number; size: number; of: number; onTurn: (from: number) => void }) {
+  return (
+    <If when={props.of > props.size}>
+      <View role="group" accessibilityLabel={t(`file.${props.what}`, { from: props.from + 1, to: Math.min(props.of, props.from + props.size), of: props.of })} class="flex-row items-center">
+        <Text accessibilityLiveRegion="polite" class="pr-1 text-xs text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{t(`file.${props.what}`, { from: props.from + 1, to: Math.min(props.of, props.from + props.size), of: props.of })}</Text>
+        <IconButton ghost size="sm" label={t(`file.${props.what}Before`)} icon={icons.chevronLeft} disabled={props.from === 0} onPress={() => props.onTurn(props.from - props.size)} />
+        <IconButton ghost size="sm" label={t(`file.${props.what}After`)} icon={icons.chevronRight} disabled={props.from + props.size >= props.of} onPress={() => props.onTurn(props.from + props.size)} />
+      </View>
+    </If>
   );
 }
 

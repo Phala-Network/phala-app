@@ -45,6 +45,8 @@ export interface Table {
   name?: string;
   rows: readonly (readonly string[])[];
   hidden?: boolean;
+  /** What stands over it. */
+  titles?: readonly string[];
   /** There is more in the file. */
   cut: boolean;
   /** Some cells show the results of formulas that were saved, and others formulas without one. */
@@ -168,7 +170,7 @@ async function officeOf(bytes: Uint8Array, kind: OfficeKind, signal: AbortSignal
   if (kind === "xlsx") {
     const tables = (await readSheets(bytes, signal, { rows: MOST_ROWS })).map(({ rows, cut, ...sheet }): Table =>
       ({ ...sheet, cut: cut || rows.some((row) => row.some(isLong)), rows: rows.map((row) => row.map(shortened)) }));
-    return tables.some(({ rows }) => rows.length) ? { type: "table", tables } : { type: "none", why: "noText" };
+    return tables.some(({ rows, titles }) => rows.length || titles?.length) ? { type: "table", tables } : { type: "none", why: "noText" };
   }
   const { pieces } = await readOffice(bytes, kind, signal);
   return { type: "text", ...beginning(pieces.join("\n\n")), of: kind === "docx" ? "word" : "slides" };

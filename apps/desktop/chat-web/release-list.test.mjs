@@ -86,6 +86,17 @@ test("an update that was stopped at any write comes through later", async () => 
   }
 });
 
+test("a first reading that was stopped at any write does not make the next one fail", async () => {
+  const { publish, read } = host();
+  publish(1, naming("a"));
+  for (let writes = 0; writes < 8; writes++) {
+    const stopped = device(undefined, writes);
+    await read(stopped);
+    stopped.goOn();
+    assert.equal(await read(stopped), "a", `stopped after ${writes} writes`);
+  }
+});
+
 test("what is damaged of the kept list is read again, at the latest with the second try", async () => {
   const { publish, read } = host();
   const on = device();

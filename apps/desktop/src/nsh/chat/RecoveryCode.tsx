@@ -59,15 +59,16 @@ const open = (vault: VaultStore) => {
   return state.state === "open" ? state : undefined;
 };
 
-export function RecoveryCodeSheet(props: Pick<ChatHost, "saveFile" | "copySecret"> & { vault: VaultStore; onClose: () => void }) {
+export function RecoveryCodeSheet(props: Pick<ChatHost, "saveFile" | "copySecret"> & { vault: VaultStore; /** Put off, and not only closed. */ onLater?: () => void; onClose: () => void }) {
   const { vault } = props;
   const code = () => open(vault)?.code;
   const kept = signal<Kept>(undefined);
-  const later = () => { vault.back(); props.onClose(); };
+  const close = () => { vault.back(); props.onClose(); };
   /** The code shown takes the place of passkeys that do not work. */
   const instead = signal(false);
   /** The code shown takes the place of another. */
   const replaces = () => Boolean(code()) && !open(vault)?.codeMissing;
+  const cancels = () => replaces() || instead();
   /** Not when the service gave no answer: that says nothing of the passkey, and all others would stop working. */
   const passkeyFails = () => !code() && ["passkeyRefused", "noPasskey", "passkeyUnfit"].includes(vault.error() ?? "");
   const makeInstead = async () => {
@@ -81,8 +82,8 @@ export function RecoveryCodeSheet(props: Pick<ChatHost, "saveFile" | "copySecret
   };
   effect(() => { if (!open(vault)?.codeMissing && !code()) props.onClose(); });
   return (
-    <Sheet open title={t("vault.code")} onClose={later} footer={<>
-      <Button size="md" variant="ghost" label={t(replaces() || instead() ? "common.cancel" : "vault.later")} disabled={vault.busy()} onPress={later} />
+    <Sheet open title={t("vault.code")} onClose={close} footer={<>
+      <Button size="md" variant="ghost" label={t(cancels() ? "common.cancel" : "vault.later")} disabled={vault.busy()} onPress={() => { if (!cancels()) props.onLater?.(); close(); }} />
       <Button size="md" variant={code() && !kept() ? "outline" : "primary"} label={code() ? codeDone(kept()) : t("vault.showCode")} loading={vault.busy()} onPress={() => void (code() ? vault.codeSaved() : vault.offerCode())} />
     </>}>
       <View class="gap-4">
@@ -126,7 +127,7 @@ export function isDue(last: string | null, { id, createdOn }: { id: string; crea
 }
 
 /** Whether an answer in a chat that is kept was written to its end while this page was there. */
-function answeredHere(store: ChatStore): () => boolean {
+function answeredHere(store: Pick<ChatStore, "messages" | "selected">): () => boolean {
   const answered = signal(false);
   let writing: string | undefined;
   effect(() => {
@@ -138,10 +139,10 @@ function answeredHere(store: ChatStore): () => boolean {
   return answered;
 }
 
-/** Whether to offer the code above the message field, until `done`. */
-export function createCodeOffer(vault: VaultStore, store: ChatStore) {
+/** Whether to offer the code above the message field, until it is saved or put off. `openSheet` shows the sheet of the code. */
+export function createCodeOffer(vault: VaultStore, store: Pick<ChatStore, "messages" | "selected">, openSheet: () => void) {
   const answered = answeredHere(store);
-  /** What was answered last. Not known until it is read. */
+  /** When it was put off last. Not known until it is read. */
   const last = signal<string | null | undefined>(undefined);
   void Storage.getItem(CODE_OFFERED).catch(() => null).then(last.set);
   const missing = () => {
@@ -153,7 +154,9 @@ export function createCodeOffer(vault: VaultStore, store: ChatStore) {
       const chats = missing(), before = last();
       return Boolean(chats && before !== undefined && isDue(before, chats, Date.now(), answered()));
     },
-    done() {
+    /** Asks for the code at once. The sheet says what it is for, and is there when the passkey does not work. This alone answers nothing. */
+    show() { openSheet(); void vault.offerCode(); },
+    later() {
       const chats = missing();
       if (!chats) return;
       const now = `${chats.id} ${Date.now()}`;

@@ -1962,6 +1962,18 @@ test.describe("before the chats", () => {
     let message = await begin();
     await button(page, "New chat").first().click();
     await expect(button(page, "Later")).toBeVisible();
+    // Closing the sheet is no answer, and "Later" in it is one, as in the line.
+    const sheet = page.getByRole("dialog");
+    await button(page, "Show recovery code").click();
+    await sheet.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(sheet).toHaveCount(0);
+    await button(page, "Show recovery code").click();
+    await sheet.getByRole("button", { name: "Later", exact: true }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(button(page, "Later")).toHaveCount(0);
+
+    await page.evaluate(() => localStorage.clear());
+    await begin();
     await button(page, "Later").click();
     await expect(button(page, "Later")).toHaveCount(0);
     await expect(message).toBeFocused();
@@ -1969,7 +1981,6 @@ test.describe("before the chats", () => {
     await page.evaluate(() => localStorage.clear());
     message = await begin();
     await button(page, "Show recovery code").click();
-    const sheet = page.getByRole("dialog");
     await expect(sheet.getByText("SAMP1-ECODE-N0TRE-A1234-56789A")).toBeVisible();
     await expect(sheet.locator(":focus")).toHaveCount(1);
     await expect(button(page, "Continue")).toHaveCount(0);

@@ -1004,6 +1004,21 @@ test("whoever has not moved in the search is on the chat with the word in its ti
   await expect(page.locator(":focus")).toHaveAttribute("aria-activedescendant", titled);
 });
 
+test("the first chat found is marked, whichever rows were drawn before", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await open(page);
+  await page.getByRole("button", { name: "The quadratic formula", exact: true }).click({ force: true });
+  await page.keyboard.press("Control+k");
+  const found = page.getByRole("dialog").getByRole("option");
+  await expect(found.first()).toBeVisible();
+  await page.keyboard.type("hea");
+  const first = found.filter({ hasText: /^Heat pump or gas boiler/ });
+  await expect(first).toBeVisible();
+  // The highlight went to another row a frame or two later.
+  await page.waitForTimeout(500);
+  await expect(page.locator(":focus")).toHaveAttribute("aria-activedescendant", await first.getAttribute("id"));
+});
+
 test("in a window without room for the bar, a check that failed is named before what else keeps a chat from going on", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);

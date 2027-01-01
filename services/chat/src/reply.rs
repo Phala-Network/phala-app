@@ -89,6 +89,53 @@ pub enum SearchError {
     Unreachable,
 }
 
+/// What came of a page that the user linked.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[serde(rename_all = "snake_case")]
+pub enum PageRead {
+    Read(PageText),
+    Error(PageError),
+}
+
+/// All that the model got to read of a page.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+pub struct PageText {
+    /// Counts on with the sources of searches.
+    pub n: usize,
+    pub url: String,
+    pub title: String,
+    pub text: String,
+    /// The page goes on.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub more: bool,
+    /// A copy that the provider had, and not the page as it is now.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stored: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[serde(rename_all = "camelCase")]
+pub enum PageError {
+    /// The model named none of the user's links that is still to be read.
+    NotLinked,
+    /// The address is not one of the public web.
+    Private,
+    /// The person's searches of today are used up, and a page counts as one.
+    Limit,
+    SignIn,
+    /// The site or the provider does not give it.
+    Refused,
+    NotFound,
+    /// It has no text.
+    Empty,
+    TooLarge,
+    /// No usable answer from the provider, or none from the site.
+    Unreachable,
+}
+
 /// Why the service ended a command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -180,6 +227,23 @@ pub enum Event {
     Sources {
         #[serde(flatten)]
         found: Found,
+    },
+    /// The model asked for this page, and its call is over.
+    Page {
+        /// Exactly what leaves, if it does.
+        address: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        usage: Option<Usage>,
+    },
+    /// The page was read or not, and the next call begins.
+    PageRead {
+        #[serde(flatten)]
+        result: PageRead,
+    },
+    /// The text so far rests on these words of page `n`.
+    Passage {
+        n: usize,
+        text: String,
     },
     /// The model asked for this step on the computer, and its call is over.
     Tool {
@@ -397,8 +461,11 @@ impl ReplyLog {
 
     /// How many sources the reply has so far. Their numbers count on.
     pub fn sources(&self) -> usize {
-        let found = self.parts.iter().filter_map(|part| part.get("sources"));
-        found.filter_map(Value::as_array).map(Vec::len).sum()
+        let of = |part: &Value| match part["sources"].as_array() {
+            Some(found) => found.len(),
+            None => usize::from(part["read"].is_object()),
+        };
+        self.parts.iter().map(of).sum()
     }
 
     /// The beginning of a text that has room, and whether that is all of it.
@@ -436,8 +503,24 @@ impl ReplyLog {
                 true
             }
             Event::Sources { found } => {
-                self.complete_search(found);
+                self.complete(json!(found));
                 self.begin_call();
+                true
+            }
+            Event::Page { address, .. } => {
+                let part = json!({ "type": "page", "address": address });
+                self.take_room(&part);
+                self.weight += weigh(&part);
+                self.parts.push(part);
+                true
+            }
+            Event::PageRead { result } => {
+                self.complete(json!(result));
+                self.begin_call();
+                true
+            }
+            Event::Passage { n, text } => {
+                self.add_passage(*n, text);
                 true
             }
             Event::Tool {
@@ -513,8 +596,9 @@ impl ReplyLog {
         self.parts.push(part);
     }
 
-    fn complete_search(&mut self, found: &Found) {
-        let Value::Object(found) = json!(found) else {
+    /// Completes the last part, a search or a page.
+    fn complete(&mut self, found: Value) {
+        let Value::Object(found) = found else {
             unreachable!("a variant with a value is an object");
         };
         for (member, value) in found {
@@ -523,6 +607,19 @@ impl ReplyLog {
                 self.weight += ENTRY + member.len() + weigh(&value);
                 part.insert(member, value);
             }
+        }
+    }
+
+    fn add_passage(&mut self, n: usize, text: &str) {
+        let page = |part: &&mut Value| part["read"]["n"] == n;
+        if let Some(part) = self.parts.iter_mut().rfind(page) {
+            let before = weigh(part);
+            match part["passages"].as_array_mut() {
+                Some(passages) => passages.push(text.into()),
+                None => part["passages"] = json!([text]),
+            }
+            self.weight = self.weight + weigh(part) - before;
+            self.room = self.room.saturating_sub(escaped_length(text) + PART_COST);
         }
     }
 
@@ -589,6 +686,9 @@ impl ReplyLog {
                         Event::Finish { reason, .. } => reason.as_ref().map_or(0, String::len),
                         Event::Search { query, .. } => query.len(),
                         Event::Sources { found } => weigh(&json!(found)),
+                        Event::Page { address, .. } => address.len(),
+                        Event::PageRead { result } => weigh(&json!(result)),
+                        Event::Passage { text, .. } => text.len(),
                         Event::Tool {
                             call_id,
                             name,
@@ -780,6 +880,11 @@ fn wipe_event(event: &mut Event) {
         Event::Text { text }
         | Event::Reasoning { text }
         | Event::Search { query: text, .. }
+        | Event::Page { address: text, .. }
+        | Event::PageRead {
+            result: PageRead::Read(PageText { text, .. }),
+        }
+        | Event::Passage { text, .. }
         | Event::ToolOutput { text } => text.zeroize(),
         Event::Tool { input, .. } => wipe_value(input),
         Event::ToolResult {
@@ -886,6 +991,7 @@ mod tests {
         let runs = [
             include_str!("../fixtures/runs.json"),
             include_str!("../fixtures/computer-runs.json"),
+            include_str!("../fixtures/page-runs.json"),
         ];
         let runs = runs.map(|runs| serde_json::from_str::<Vec<Value>>(runs).unwrap());
         for run in runs.concat() {
@@ -911,6 +1017,9 @@ mod tests {
             for item in run["events"].as_array().unwrap() {
                 let RunEvent { at, event, .. } = serde_json::from_value(item.clone()).unwrap();
                 if let Event::Search {
+                    usage: Some(usage), ..
+                }
+                | Event::Page {
                     usage: Some(usage), ..
                 }
                 | Event::Tool {

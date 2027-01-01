@@ -430,7 +430,8 @@ async fn models(State(app): State<App>, caller: Caller) -> Result<Json<Value>> {
 async fn features(State(app): State<App>, _member: Member) -> Json<Value> {
     let mut features = json!({ "reasoning": {} });
     if let Some(search) = &app.search {
-        features["search"] = json!({ "provider": PROVIDER, "perDay": search.per_day() });
+        features["search"] =
+            json!({ "provider": PROVIDER, "perDay": search.per_day(), "links": true });
     }
     if app.computers.is_some() {
         features["computer"] = json!({ "maxFileBytes": FILE_LIMIT });

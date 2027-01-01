@@ -13,12 +13,13 @@ use zeroize::Zeroizing;
 use crate::crypto::{ChatKey, OVERHEAD, RecordPlace};
 use crate::error::{ErrorKind, Result};
 use crate::gateway::{Exchange, ReplyRequest};
+use crate::page::{Links, Plain};
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{EndState, Event, Found, ReplyError, SearchError};
 use crate::search::{self, Page};
 use crate::store::{self, RunKind, RunState, Writer};
 use crate::title;
-use crate::tools::{Tools, Wish};
+use crate::tools::{Lookup, Tools, Wish};
 use crate::workspace::Workspace;
 use crate::{App, now_ms};
 
@@ -50,6 +51,8 @@ pub struct Job {
     pub title_prompt: Option<Zeroizing<String>>,
     /// What the model may do besides writing.
     pub tools: Option<Tools>,
+    /// What the user linked. Empty if none of it may be read.
+    pub links: Links,
     /// Only with `Tools::Computer`.
     pub workspace: Option<Workspace>,
     pub store: Option<ReplyStore>,
@@ -178,6 +181,18 @@ impl Job {
         whole
     }
 
+    /// The same for text whose marks are taken out. A passage without room is left out.
+    fn write_plain(&self, Plain { text, passages }: Plain) -> bool {
+        let whole = self.write(text, |text| Event::Text { text });
+        for (n, text) in passages {
+            let (text, whole) = self.active.log.borrow().fit(text);
+            if whole {
+                self.push(Event::Passage { n, text });
+            }
+        }
+        whole
+    }
+
     /// Whether the run is still this instance's. Asked before every model call.
     async fn renew_lease(&self) -> Result<bool> {
         let (key, lease) = ((self.vault, self.id), self.app.timing.lease);
@@ -208,9 +223,9 @@ impl Job {
             }
             let has_room = |job: &Self| job.active.log.borrow().has_step_room();
             let gone = workspace.as_ref().is_some_and(|workspace| workspace.gone);
-            let has_step = |tools: &Tools| !gone && steps < tools.steps() && has_room(self);
+            let has_step = |tools: &Tools| !gone && tools.has_step(steps) && has_room(self);
             let tools = self.tools.filter(has_step);
-            let offer = tools.map_or_else(Vec::new, Tools::offer);
+            let offer = tools.map_or_else(Vec::new, |tools| tools.offer(&self.links));
             let body = self.request.body(&added, offer, &cache_key);
             if tools.is_none() {
                 // It is not sent again.
@@ -231,7 +246,15 @@ impl Job {
                 (Tools::Computer, Some(workspace)) => {
                     self.work(workspace, wish, &exchange, deadline).await
                 }
-                _ => self.search(wish, &exchange, deadline).await,
+                (Tools::Web(web), _) => {
+                    let (lookup, left) = web.take(&wish.name);
+                    self.tools = Some(Tools::Web(left));
+                    match lookup {
+                        Lookup::Search => self.search(wish, &exchange, deadline).await,
+                        Lookup::Page => self.read_page(wish, &exchange, deadline).await,
+                    }
+                }
+                (Tools::Computer, None) => return Outcome::Failed(ErrorKind::Service),
             };
             match step {
                 Ok(messages) => added.extend(messages),
@@ -326,14 +349,20 @@ impl Job {
             let fits = chunk
                 .reasoning
                 .is_none_or(|text| self.write(text, |text| Event::Reasoning { text }))
-                && chunk
-                    .text
-                    .is_none_or(|text| self.write(text, |text| Event::Text { text }));
+                && chunk.text.is_none_or(|text| {
+                    let plain = self.links.plain(text);
+                    self.write_plain(plain)
+                });
             if !fits {
                 return Err(self.cut_off());
             }
             if let Some(finish) = chunk.finished {
                 finished = true;
+                let text = self.links.rest();
+                self.write_plain(Plain {
+                    text,
+                    ..Plain::default()
+                });
                 if !wishes {
                     self.push(Event::Finish {
                         truncated: finish.truncated,
@@ -449,7 +478,7 @@ impl Job {
     }
 
     /// Saves the reply so far. False when the run was ended elsewhere.
-    async fn save(&mut self) -> Result<bool> {
+    pub async fn save(&mut self) -> Result<bool> {
         let Some(store) = &mut self.store else {
             return Ok(true);
         };

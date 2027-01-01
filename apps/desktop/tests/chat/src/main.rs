@@ -89,7 +89,7 @@ async fn main() {
             ],
             transcription_model: Some("speech".into()),
             search: Some(SearchConfig {
-                address: format!("http://{provider}/search").parse().unwrap(),
+                address: format!("http://{provider}").parse().unwrap(),
                 key: "test".to_owned().into(),
                 per_day: 50,
             }),

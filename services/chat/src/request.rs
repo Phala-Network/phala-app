@@ -14,11 +14,12 @@ use crate::allowances::{Allowance, Rooms};
 use crate::compaction;
 use crate::error::{Error, ErrorKind, Result};
 use crate::gateway::{Reasoning, ReplyRequest};
+use crate::page::LINKS;
 use crate::registry::Registry;
 use crate::reply::ENTRY;
 use crate::store::{RECORD_LIMIT, RunKind};
 use crate::title;
-use crate::tools::Tools;
+use crate::tools::{Tools, Web};
 
 const MESSAGES: usize = 10_000;
 const MODEL_LENGTH: usize = 256;
@@ -42,6 +43,9 @@ struct RunStart<'a> {
     title: bool,
     #[serde(default)]
     search: bool,
+    /// The user lets the model read these pages, whose addresses they wrote.
+    #[serde(default)]
+    links: Vec<String>,
     computer: Option<ComputerIn>,
     reasoning: Option<Reasoning>,
     #[serde(borrow)]
@@ -128,6 +132,7 @@ impl RunStart<'_> {
         };
         !self.title
             && !self.search
+            && self.links.is_empty()
             && self.computer.is_none()
             && self.reasoning.is_none()
             && self.parts.is_none()
@@ -142,6 +147,7 @@ pub struct Prepared {
     pub request: ReplyRequest,
     pub title_prompt: Option<Zeroizing<String>>,
     pub tools: Option<Tools>,
+    pub links: Vec<String>,
     pub computer: Option<ComputerIn>,
     /// The reply so far of a temporary chat.
     pub parts: Vec<Value>,
@@ -177,10 +183,10 @@ pub fn prepare(
     if compaction && !start.may_compact() {
         return Err(ErrorKind::InvalidRequest.into());
     }
-    let tools = match (start.search, &start.computer, &start.store) {
-        (false, None, _) => None,
-        (true, None, _) => Some(Tools::Search),
-        (false, Some(computer), Some(store)) if computer.chat_id != store.chat_id => {
+    let web = Web::new(start.search, !start.links.is_empty());
+    let tools = match (web, &start.computer, &start.store) {
+        (web, None, _) => web.map(Tools::Web),
+        (None, Some(computer), Some(store)) if computer.chat_id != store.chat_id => {
             Some(Tools::Computer)
         }
         // Not both, and never for a temporary chat.
@@ -189,6 +195,19 @@ pub fn prepare(
     check_list(start.messages, MESSAGES)?;
     let messages: Vec<Message<'_>> = serde_json::from_str(start.messages.get()).map_err(invalid)?;
     if messages.is_empty() {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
+    // An address that the user did not write is never opened, whoever put it there: the
+    // model, a page or a fault of the client.
+    let written = |link: &String| {
+        let mut users = messages.iter().filter(|message| message.role == "user");
+        users.any(|message| {
+            message
+                .content
+                .is_some_and(|text| text.get().contains(link))
+        })
+    };
+    if start.links.len() > LINKS || !start.links.iter().all(written) {
         return Err(ErrorKind::InvalidRequest.into());
     }
     let title_prompt = start.title.then(|| {
@@ -218,6 +237,7 @@ pub fn prepare(
         model: start.model,
         title_prompt,
         tools,
+        links: start.links,
         computer: start.computer,
         parts,
         store: start.store,

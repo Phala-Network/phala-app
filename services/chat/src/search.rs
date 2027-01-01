@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use regex_lite::{Captures, Regex};
-use reqwest::{Client, StatusCode, Url};
+use reqwest::{Client, RequestBuilder, StatusCode, Url};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -20,11 +20,11 @@ use crate::tools::Wish;
 
 /// Who gets the queries, by the name to show to the user.
 pub const PROVIDER: &str = "Exa";
-pub const PROVIDER_ADDRESS: &str = "https://api.exa.ai/search";
+pub const PROVIDER_ADDRESS: &str = "https://api.exa.ai";
 /// The tool, as the model calls it.
-const NAME: &str = "web_search";
+pub const NAME: &str = "web_search";
 /// In one run.
-pub const SEARCHES: usize = 3;
+pub const SEARCHES: u8 = 3;
 /// What a run holds more if it may search: its request to send it again, what the
 /// model wrote and found, and an answer of the provider. The request is not in it.
 pub const SEARCH_BYTES: usize = 2 * 1024 * 1024;
@@ -33,7 +33,7 @@ const TIME: Duration = Duration::from_secs(10);
 const ANSWER_LIMIT: usize = 256 * 1024;
 const QUERY_LENGTH: usize = 200;
 const URL_LENGTH: usize = 2048;
-const TITLE_LENGTH: usize = 300;
+pub const TITLE_LENGTH: usize = 300;
 /// Of each page, what the model gets to read.
 const TEXT_LENGTH: usize = 3000;
 /// A word with a stretch this long of letters and digits together is a key.
@@ -75,6 +75,14 @@ impl Search {
         self.config.per_day
     }
 
+    /// A request to this endpoint of the provider.
+    pub fn post(&self, endpoint: &str) -> RequestBuilder {
+        let mut address = self.config.address.clone();
+        address.set_path(endpoint);
+        let key = self.config.key.as_str();
+        self.http.post(address).header("x-api-key", key)
+    }
+
     /// Sends a query, once. It is all that the provider is told.
     pub async fn ask(&self, query: &str) -> Result<Vec<Page>, SearchError> {
         #[derive(Deserialize)]
@@ -89,18 +97,14 @@ impl Search {
             published_date: Option<String>,
             text: Option<String>,
         }
-        let request = self
-            .http
-            .post(self.config.address.clone())
-            .header("x-api-key", self.config.key.as_str())
-            .json(&json!({
-                "query": query,
-                // Pages as the provider last stored them. For 20 queries in two
-                // languages, 91 of the 100 pages were those of the default type.
-                "type": "lite",
-                "numResults": RESULTS,
-                "contents": { "text": { "maxCharacters": TEXT_LENGTH } },
-            }));
+        let request = self.post("search").json(&json!({
+            "query": query,
+            // Pages as the provider last stored them. For 20 queries in two
+            // languages, 91 of the 100 pages were those of the default type.
+            "type": "lite",
+            "numResults": RESULTS,
+            "contents": { "text": { "maxCharacters": TEXT_LENGTH } },
+        }));
         let mut status = None;
         let answer = async {
             let response = request.send().await.map_err(|_| "connection")?;
@@ -133,12 +137,12 @@ impl Search {
 }
 
 /// A client makes a link of it.
-fn is_web_address(url: &str) -> bool {
+pub fn is_web_address(url: &str) -> bool {
     url.len() <= URL_LENGTH
         && Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
 }
 
-fn begin(text: &str, chars: usize) -> String {
+pub fn begin(text: &str, chars: usize) -> String {
     text.chars().take(chars).collect()
 }
 

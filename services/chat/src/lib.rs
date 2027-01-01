@@ -20,6 +20,7 @@ mod issuer;
 mod job;
 mod link;
 mod ohttp;
+mod page;
 mod proof;
 mod registry;
 mod releases;

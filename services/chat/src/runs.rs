@@ -15,6 +15,7 @@ use crate::allowances::Allowance;
 use crate::crypto::{ChatKey, RecordPlace};
 use crate::error::{Error, ErrorKind, Result};
 use crate::job::{Job, ReplyStore, supervise};
+use crate::page::Links;
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{ReplyHead, ReplyLog};
 use crate::request::{ComputerIn, Prepared, SecretText, StoreIn, prepare, reserve_base};
@@ -73,13 +74,14 @@ pub async fn start(
         request,
         title_prompt,
         tools,
+        links,
         computer,
         parts,
         store: input,
     } = prepared?;
     let offered = match tools {
         None => true,
-        Some(Tools::Search) => app.search.is_some(),
+        Some(Tools::Web(_)) => app.search.is_some(),
         Some(Tools::Computer) => app.computers.is_some(),
     };
     if !offered {
@@ -174,6 +176,7 @@ pub async fn start(
         request,
         title_prompt,
         tools,
+        links: Links::new(links),
         workspace,
         store,
         active: active.clone(),

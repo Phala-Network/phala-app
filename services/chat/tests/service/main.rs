@@ -7,6 +7,7 @@ mod compaction;
 mod computer;
 mod deletion;
 mod limits;
+mod pages;
 mod program;
 mod proof;
 mod runs;

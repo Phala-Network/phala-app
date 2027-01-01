@@ -4,6 +4,7 @@
 use serde_json::{Value, json};
 
 use crate::gateway::Call;
+use crate::page::{self, Links};
 use crate::{search, workspace};
 
 /// More than any server makes them. A model could write without end.
@@ -12,35 +13,82 @@ const NAME_LENGTH: usize = 64;
 
 /// The tools of a run. They come as a set, because not all go together: a page from
 /// the web must not steer commands, and no query may carry a file out.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tools {
-    /// The user lets the model search the web.
-    Search,
+    /// The user lets the model search the web, or read what they linked.
+    Web(Web),
     /// The user lets the model use their computer.
     Computer,
 }
 
+/// How many searches and pages a run has left. They go together where the user turned
+/// search on: a page may shape a query, but what it can bring about is that words leave
+/// for the same provider that read it, filtered and shown as always.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Web {
+    searches: u8,
+    pages: u8,
+}
+
+/// What the model asks of the web.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lookup {
+    Search,
+    Page,
+}
+
+impl Web {
+    pub fn new(search: bool, links: bool) -> Option<Self> {
+        (search || links).then_some(Self {
+            searches: if search { search::SEARCHES } else { 0 },
+            pages: if links { page::PAGES } else { 0 },
+        })
+    }
+
+    /// Which one a wish is for, and what is left then. What the model gets wrong is
+    /// for that tool to say.
+    pub fn take(self, name: &str) -> (Lookup, Self) {
+        let Self { searches, pages } = self;
+        if searches == 0 || (pages > 0 && name == page::NAME) {
+            let pages = pages.saturating_sub(1);
+            (Lookup::Page, Self { pages, ..self })
+        } else {
+            let searches = searches - 1;
+            (Lookup::Search, Self { searches, ..self })
+        }
+    }
+
+    fn offer(self, links: &Links) -> Vec<Value> {
+        let search = (self.searches > 0).then(search::tool);
+        let page = (self.pages > 0).then(|| links.tool());
+        search.into_iter().chain(page).collect()
+    }
+}
+
 impl Tools {
     /// As the model is told of them.
-    pub fn offer(self) -> Vec<Value> {
+    pub fn offer(self, links: &Links) -> Vec<Value> {
         match self {
-            Self::Search => vec![search::tool()],
+            Self::Web(web) => web.offer(links),
             Self::Computer => workspace::tools(),
         }
     }
 
-    /// How often a run may use them.
-    pub fn steps(self) -> usize {
+    /// Whether a run that took so many steps may take another one.
+    pub fn has_step(self, taken: usize) -> bool {
         match self {
-            Self::Search => search::SEARCHES,
-            Self::Computer => workspace::STEPS,
+            Self::Web(Web { searches, pages }) => searches > 0 || pages > 0,
+            Self::Computer => taken < workspace::STEPS,
         }
     }
 
     /// What a run with them holds more, besides its request.
     pub fn memory(self) -> usize {
         match self {
-            Self::Search => search::SEARCH_BYTES,
+            Self::Web(Web { searches, pages }) => {
+                let of = |left, bytes| if left > 0 { bytes } else { 0 };
+                of(searches, search::SEARCH_BYTES) + of(pages, page::PAGE_BYTES)
+            }
             Self::Computer => workspace::COMPUTER_BYTES,
         }
     }
@@ -48,7 +96,7 @@ impl Tools {
     /// More bytes than any use needs.
     fn arguments_length(self) -> usize {
         match self {
-            Self::Search => 4096,
+            Self::Web(_) => 4096,
             Self::Computer => workspace::ARGUMENTS_LENGTH,
         }
     }
@@ -111,5 +159,45 @@ impl Wish {
             asked,
             json!({ "role": "tool", "tool_call_id": self.id, "content": result }),
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_has_as_many_searches_and_pages_as_it_may() {
+        let used = |web: Option<Web>, names: &[&str]| {
+            let mut web = web.unwrap();
+            let used: Vec<_> = names
+                .iter()
+                .map_while(|name| {
+                    Tools::Web(web).has_step(0).then(|| {
+                        let (lookup, left) = web.take(name);
+                        web = left;
+                        lookup
+                    })
+                })
+                .collect();
+            (used, Tools::Web(web).has_step(0))
+        };
+        use Lookup::{Page, Search};
+        let both = [&["read_page"; 4][..], &["web_search"; 4]].concat();
+        // What is used up is not had once more under the name of the other.
+        assert_eq!(
+            used(Web::new(true, true), &both),
+            (vec![Page, Page, Page, Search, Search, Search], false)
+        );
+        // Without search switched on, nothing that the model writes is one.
+        assert_eq!(
+            used(Web::new(false, true), &["web_search", "read_page"]),
+            (vec![Page, Page], true)
+        );
+        assert_eq!(
+            used(Web::new(true, false), &["read_page"]),
+            (vec![Search], true)
+        );
+        assert_eq!(Web::new(false, false), None);
     }
 }

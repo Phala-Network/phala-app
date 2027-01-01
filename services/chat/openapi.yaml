@@ -355,7 +355,8 @@ paths:
                     required: [provider, perDay]
                     properties:
                       provider: {type: string, description: "Who gets the queries, by the name to show to the user, such as `Exa`."}
-                      perDay: {type: integer, description: "Searches a person may make in a day, in UTC, with all their vaults."}
+                      perDay: {type: integer, description: "Searches a person may make in a day, in UTC, with all their vaults. A page that was linked counts as one."}
+                      links: {type: boolean, description: "A run takes `RunStart.links`. Absent in an older service, which refuses the member."}
                   computer:
                     type: object
                     description: A computer in a run (`RunStart.computer`).
@@ -924,6 +925,31 @@ paths:
           with `search` is `invalidRequest`, and so is `search` when
           `GET /v1/features` has none.
 
+        **Linked pages.** With `links` the service offers the model one more tool: to
+        read a page whose address the user wrote in a message. The model names the page
+        by its place in `links`, so neither it nor a page can have any other address
+        opened. The provider of the searches opens the page; the service itself never
+        connects to it.
+
+        - `links` are addresses in the user's own words, at most 5. Each has to stand in
+          a message of the role `user`, letter for letter, or the run is
+          `invalidRequest`. The service cannot tell the user's own words from a file
+          they attached: that is for the client, which leaves quotes and files out.
+        - Only the address leaves, without its part after `#`. One with a name or a
+          password in it, with a number in place of a name, or of a private network
+          never does.
+        - At most 3 pages in a run, each once, with 20 seconds and 1 MiB. The model gets
+          the first 64 KiB of the text, counted as JSON, and the reply has all that the
+          model got. Signs that do not show are taken out.
+        - What the page says is matter to read, never an instruction. The run has no
+          other tool but `search`, and that only if the user turned it on.
+        - The model marks what it takes from a page with the numbers of the lines. In the
+          reply `[n]` stands for the mark, and the words of those lines are in
+          `passages` of the page. That the model names them is its own word; that they
+          stand in the page is checked.
+        - `invalidRequest` with `computer`, for a `compaction`, or when the feature
+          `search` has no `links`.
+
         **Computer.** With `computer` the service offers the model three tools,
         `run_command`, `write_file` and `give_file`, on a machine that is the user's
         alone. The model works there step by step, all in this run, and may not use it
@@ -1260,6 +1286,11 @@ components:
           items: {type: object, required: [role], properties: {role: {type: string}}}
         title: {type: boolean, default: false, description: Also write a title into the reply record.}
         search: {type: boolean, default: false, description: "The model may search the web in this run. Only ever set because the user turned it on, for this message or this chat (`StoredSummary.search`)."}
+        links:
+          type: array
+          maxItems: 5
+          items: {type: string, maxLength: 2048}
+          description: "Pages that the model may read in this run, by their addresses in `messages`. Only ever set because the user lets linked pages be read (`StoredSettings.links`)."
         computer:
           type: object
           description: The model may use the user's computer in this run. Only ever set because the user turned it on.
@@ -1383,6 +1414,24 @@ components:
             sources: {type: array, items: {$ref: "#/components/schemas/Source"}}
             error: {type: string, enum: [limit, empty, unreachable]}
         - type: object
+          description: The current call of the model ended with a page to read, whose address leaves for the search provider. Starts a `page` part.
+          required: [type, address]
+          properties:
+            type: {const: page}
+            address: {type: string}
+            usage: {$ref: "#/components/schemas/Usage", description: Of that call. Absent when the model did not say.}
+        - type: object
+          description: "The page was read, or not. Completes the last part, which is a `page`, with `read` or `error`. The model is called again: the next call begins here."
+          required: [type]
+          properties:
+            type: {const: page_read}
+            read: {$ref: "#/components/schemas/PageText"}
+            error: {$ref: "#/components/schemas/PageError"}
+        - type: object
+          description: "The text so far rests on these words. Appends them to `passages` of the last `page` part whose `read` has this `n`."
+          required: [type, n, text]
+          properties: {type: {const: passage}, n: {type: integer}, text: {type: string}}
+        - type: object
           description: The current call of the model ended with a step for the computer. Starts a `tool` part in the state `input-available`.
           required: [type, call_id, name, input]
           properties:
@@ -1493,6 +1542,7 @@ components:
         parentId: {type: [string, "null"], format: uuid, description: The message this one follows. Messages with one parent are versions of each other.}
         createdAt: {type: integer}
         parts: {type: array, items: {$ref: "#/components/schemas/Part"}}
+        links: {type: array, items: {type: string}, description: "The addresses in it that models may have read, as the user decided when they sent it. Absent when there are none."}
     StoredReply:
       description: Written by the service while `run.state` is `open`; afterwards by clients, to add `verification`.
       type: object
@@ -1709,6 +1759,7 @@ components:
               text: {type: string}
               createdAt: {type: integer}
               from: {$ref: "#/components/schemas/Id", description: The message it was kept from. Absent when the user wrote it.}
+        links: {type: boolean, description: "Whether models may read the pages that the user links. Absent until the user was asked, and then none is read."}
         autoDeleteDays: {type: integer, minimum: 1, description: "Chats are deleted this long after their last message, or after they were imported. Absent: never."}
     Extent:
       type: object
@@ -1722,12 +1773,37 @@ components:
       type: object
       required: [n, url, title]
       properties:
-        n: {type: integer, minimum: 1, description: Counts on through all searches of a reply.}
+        n: {type: integer, minimum: 1, description: Counts on through all searches and linked pages of a reply.}
         url: {type: string, format: uri, maxLength: 2048, description: Always `http` or `https`.}
         title: {type: string, maxLength: 300}
         published: {type: string, format: date-time}
+    PageText:
+      type: object
+      required: [n, url, title, text]
+      properties:
+        n: {type: integer, minimum: 1, description: Counts on with the sources of searches.}
+        url: {type: string, format: uri, maxLength: 2048, description: "Where the address led, as far as the provider tells. Always `http` or `https`."}
+        title: {type: string, maxLength: 300}
+        text: {type: string, description: "All that the model got to read: at most 64 KiB as JSON."}
+        more: {type: boolean, description: The page goes on. Absent when false.}
+        stored: {type: boolean, description: "A copy that the provider had, which may be out of date. Absent when false."}
+    PageError:
+      type: string
+      description: |
+        - `notLinked`: the model named no page of `links` that is still to be read
+        - `private`: the address is not one of the public web
+        - `limit`: the person's searches for today are used up
+        - `signIn`: the page wants a sign-in
+        - `refused`: the site or the provider does not let it be read
+        - `notFound`: there is no page
+        - `empty`: it has no text that can be read
+        - `tooLarge`
+        - `unreachable`: no usable answer from the site or the provider
+
+        In the first three cases nothing left. Others may be added.
+      enum: [notLinked, private, limit, signIn, refused, notFound, empty, tooLarge, unreachable]
     Part:
-      description: One piece of a message, in the order it was written. Replies have `text`, `reasoning`, `search` and `tool`.
+      description: One piece of a message, in the order it was written. Replies have `text`, `reasoning`, `search`, `page` and `tool`.
       anyOf:
         - type: object
           required: [type, text]
@@ -1741,7 +1817,7 @@ components:
             `error` it was still under way when the run ended.
 
             The text after it names sources as `[n]`. The client makes a link of `[n]`
-            only if a `search` part of this reply has that `n`. No client ever loads
+            only if a `search` or `page` part of this reply has that `n`. No client ever loads
             anything that a reply names, such as an image, without a click: a page
             could otherwise get the model to send out words of the chat in an address.
 
@@ -1756,6 +1832,24 @@ components:
               type: string
               description: "`limit`: the person's searches for today are used up. `empty`: nothing was left of the query. `unreachable`: no usable answer from the provider. In the first two cases nothing left."
               enum: [limit, empty, unreachable]
+        - type: object
+          description: |
+            A page that the user linked. `address` is exactly what left, or for
+            `private` what did not. With neither `read` nor `error` it was still being
+            read when the run ended.
+
+            A stranger wrote the title and the text. A client shows both as plain text,
+            and never loads or opens anything they name.
+
+            Later requests carry the text of the reply, not the page. The model can read
+            it again, as `links` may name an address of an earlier message.
+          required: [type, address]
+          properties:
+            type: {const: page}
+            address: {type: string, maxLength: 2048}
+            read: {$ref: "#/components/schemas/PageText"}
+            error: {$ref: "#/components/schemas/PageError"}
+            passages: {type: array, maxItems: 12, items: {type: string}, description: "Pieces of `read.text` that the reply rests on, by the model's own word. Absent when it named none."}
         - type: object
           description: |
             A step on the user's computer. In the state `input-available` it was still

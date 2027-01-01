@@ -184,24 +184,27 @@ What the service does, stores and sees, and which claims hold, is in its
   first letter until the chat has it, a message is one sealed record on the device, in one of
   three states: `draft`, `waiting`, `sending`. Its id is the id of the message in the chat. Every
   step writes one record, so closing the app between two steps loses and doubles nothing.
-  - *On its way.* The record says `sending` before the request leaves. A direct Send shows at
-    once; only the request waits for that note, and no longer than 2 seconds if nobody else
-    can have the message. After a restart the chat is asked for the id of every message, also of
+  - *One owner.* Each record names its window, which holds the browser lock `window/<id>`
+    while it lives. Only that window shows, writes, sends and removes it. When it ends, one
+    other window gets the lock, goes on with its records, writes each with its own name, and
+    then frees the lock. A draft goes into the field if that is empty, otherwise into the
+    queue for the user. Windows tell each other when they open, so each waits for the end of
+    every other. Phones and the desktop app have one window and no lock.
+  - *On its way.* The record says `sending` before the request leaves. A Send shows at once;
+    only the request waits for that note, and no longer than 2 seconds if nothing could come
+    back without it. After a restart the chat is asked for the id of every message, also of
     drafts. What it has is removed here; what it does not have is shown as not sent, and
     never goes by itself.
-  - *Several windows.* Three browser locks: `send/<id>` from the note until the chat has the
-    message, `window/<id>` as long as a window lives, `old` for the change of old records. Each
-    window has a draft of its own. When it closes, its draft goes to another one: into the
-    field if that is empty, otherwise into the queue for the user. Windows tell each other
-    that they are there when they open, so each can wait for the end of every other.
-  - *One comparison.* A window writes a shared message only if the device still has what it
-    last saw. If not, the other window's stays, and new words become a message of their own
-    that waits for the user.
-  - *Nothing is removed on a hint.* Words leave the device only because the chat has exactly
-    them, or because a person sent, moved or deleted them. If a message arrived and its words
-    were changed since, the change stays as a message of its own. An old record is removed
-    only if it is still the one that was read. That a chat is absent says nothing.
-  - *An edit that came back* keeps its id when it is sent again, so two windows cannot send it twice.
+  - *A lock that was lost.* Each write and removal names the revision that it follows, in one
+    storage transaction, so a page that another one went on from changes nothing. Each time a
+    page shows again it asks who holds its lock. If that is not itself, it begins anew as
+    another window and keeps only words that were never written, as a message of their own.
+  - *Nothing is removed on a hint.* Words leave the device only because the chat has them, or
+    because a person sent, moved or deleted them. Once a message may have been sent, another
+    wording gets another id, so what arrives late takes only its own words away. An old record
+    is removed only if it still says what was read, whatever its revision. That a chat is
+    absent says nothing. A window that deletes a chat removes what it wrote itself. The others
+    do the same once they hear of it. Only deleting all with its key clears the device whole.
   - *A picture that is missing* is kept as missing. The message waits and says so; it never
     goes without the picture unless the user removes it.
   - *Words taken into another message* ("Add to draft", a new wording). The new record names

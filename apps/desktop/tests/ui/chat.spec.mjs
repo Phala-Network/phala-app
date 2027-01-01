@@ -566,6 +566,8 @@ test("a list opened from the settings goes back to the same place in them", asyn
   await settings.getByRole("button", { name: "Chat", exact: true }).click();
   const opener = settings.getByRole("button", { name: "Open: Archived chats" });
   await opener.scrollIntoViewIfNeeded();
+  // The app learns of it with the next frame, and a key pressed before that would be faster than anybody is.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   const { y } = await opener.boundingBox();
   await opener.press("Enter");
   await expect(page.getByRole("dialog", { name: "Archived chats" })).toBeVisible();

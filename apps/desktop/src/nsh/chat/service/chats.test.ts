@@ -1103,6 +1103,22 @@ const arrived = async ({ engine }: { engine: ReturnType<typeof createChatEngine>
   await engine.saved();
 };
 
+test("the answer to a deletion that comes after the news of it leaves nothing of the chat behind", async () => {
+  const { tab, connection } = await devices([10]);
+  const copy = sharedCopy(memoryValues(), async () => {});
+  const own = tab(copy);
+  await own.records([id(10)]);
+  connection.answer = async (method) => {
+    if (method !== "DELETE") return;
+    connection.answer = undefined;
+    await own.sync!();
+  };
+  await remove(own, id(10));
+  for (let tries = 0; tries < 100 && connection.answer; tries++) await pause();
+  await pause();
+  expect([await shown(own), (await copy.keys()).filter((key) => key.includes(id(10)))]).toEqual([[], []]);
+});
+
 test("instructions and memories hold when the app ends before the service has them, also the first ones ever", async () => {
   const { open, copy, settings, settingsElsewhere } = await sharedChat();
   const first = await open();

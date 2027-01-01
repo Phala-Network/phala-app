@@ -718,6 +718,8 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       }
     }
     await step(async (values) => {
+      // The changes told of it before the answer came, and nobody would take away another note.
+      if (!await stillWaits(chat, waiting, values)) return;
       await values.setItem(WAITING + chat, JSON.stringify({ ...waiting, state, done: true }));
       await forget(chat, values, true);
     });

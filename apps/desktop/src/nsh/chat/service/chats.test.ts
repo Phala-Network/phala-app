@@ -8,7 +8,7 @@ import { decode, encode, recordsOf } from "../engine/stored";
 import { ChatError, type ChatSettings, type Conversation, type Memory } from "../engine/types";
 import { createChatStore } from "../store";
 import { type Bytes, fromBase64, fromUtf8, randomBytes, toBase64, utf8 } from "./bytes";
-import { deletionsWaiting, vaultChats } from "./chats";
+import { carryNote, deletionsWaiting, vaultChats } from "./chats";
 import { holdKey, newAccountKey, wrapChatKey } from "./keys";
 import { createService, type VaultService } from "./service";
 import { type ServicePlatform, Unanswered } from "./channel";
@@ -1069,6 +1069,23 @@ test("the computer turned on without a connection is kept, also when another dev
   await pause();
   expect([stored().computer, stored().search, again.chat().computer, again.chat().search, await copy.keysOf("noted/")]).toEqual([true, undefined, true, undefined, []]);
   again.engine.dispose();
+});
+
+test("settings that wait with a key of their own outlast a change of the account key, and a note that does not open is not replaced", async () => {
+  const [old, next] = await Promise.all([1, 2].map((version) => holdKey(newAccountKey(), { vault: VAULT, version })));
+  const copy = unshared(memoryValues());
+  const service = { send: () => Promise.reject(new Unanswered()), open: () => Promise.reject(new Unanswered()), ask: () => Promise.reject(new Unanswered()) } as VaultService;
+  const on = (key: typeof old) => vaultChats({ service, key: key!, cipher: { sealRecord: same, openRecord: same, sealBlob: same, openBlob: same }, copy });
+  const note = (key: typeof old, data: string) => on(key).note!(VAULT, () => data);
+  const noted = async (key: typeof old) => (await on(key).noted!(VAULT)).get(VAULT);
+  expect(await note(old, "first")).toBe(true);
+  // With the new key alone it does not open, and nothing is written over it.
+  const before = await copy.getItem(`noted/${VAULT}`);
+  expect([await note(next, "second"), await copy.getItem(`noted/${VAULT}`)]).toEqual([false, before]);
+  await carryNote(copy, old!, next!);
+  // The app may end before the new key is kept.
+  expect([await noted(old), await noted(next)]).toEqual(["first", "first"]);
+  expect([await note(next, "second"), await noted(next)]).toEqual([true, "second"]);
 });
 
 test("the note of a newer version is left as it is", async () => {

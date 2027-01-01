@@ -6,7 +6,7 @@ import { type ChatStorage, NotKept, type SharedValues } from "./engine/storage";
 import { type ChannelCheckId, ChatError, type ChatTransport } from "./engine/types";
 import type { Bytes } from "./service/bytes";
 import { NotVerified, type ServicePlatform } from "./service/channel";
-import { deletionsWaiting, hasList, type VaultChats, vaultChats } from "./service/chats";
+import { carryNote, deletionsWaiting, hasList, type VaultChats, vaultChats } from "./service/chats";
 import { type AccountKey, accessSecret, newAccountKey } from "./service/keys";
 import { PasskeyRefused, PasskeyUnfit } from "./service/passkey";
 import { hasCodeForm, newRecoveryCode, openWithCode, readRecoveryCode, wrapWithCode } from "./service/recovery";
@@ -254,6 +254,8 @@ export function createVaultStore({ account, name, addresses, platform, device, p
     // Another tab may write another key after the question: then it is asked again.
     do {
       if (!await mayKeep(key.vault)) return false;
+      const before = await device.readKey(account);
+      if (before?.vault === key.vault && before.version < key.version) await carryNote(device.openCopy(account, key.vault), before, key);
     } while (!await device.writeKey(account, key, raw, givenUp));
     const canAddPasskey = !byPasskey && Boolean(await passkeys?.usable());
     atHand = canAddPasskey ? raw : undefined;

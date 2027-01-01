@@ -388,11 +388,11 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     if (!key) throw new Error("The chat has no key.");
     return { chat, id, revision, data: fromUtf8(await cipher.openRecord(key, place(chat, id, revision), fromBase64(ciphertext))) };
   };
-  /** A note, which may have a key of its own before it. */
+  /** A note, which may have a key of its own before it: wrapped with the account key, and after a change of that with the one before too. */
   const openNote = async (chat: string, noted: string): Promise<string> => {
-    const [ciphertext, wrapped] = noted.split(" ").reverse() as [string, string?];
-    if (!wrapped) return (await open(chat, chat, { revision: NOTE, ciphertext })).data;
-    return fromUtf8(await cipher.openRecord(await unwrapChatKey(account, chat, wrapped), place(chat, chat, NOTE), fromBase64(ciphertext)));
+    const [ciphertext, ...wraps] = noted.split(" ").reverse() as [string, ...string[]];
+    if (!wraps.length) return (await open(chat, chat, { revision: NOTE, ciphertext })).data;
+    return fromUtf8(await cipher.openRecord(await Promise.any(wraps.map((wrapped) => unwrapChatKey(account, chat, wrapped))), place(chat, chat, NOTE), fromBase64(ciphertext)));
   };
   /** Chats whose copy was damaged and is read again. Once: what the service has may be no better. */
   const mended = new Map<string, Promise<void>>();
@@ -717,7 +717,13 @@ export function vaultChats({ service, key: account, cipher, copy }: {
         const own = chat === vault && !await keptChat(chat) ? randomBytes(32) : undefined;
         const key = own ?? await knownKey(chat);
         if (!key) return false;
-        const known = there === null ? undefined : await openNote(chat, there).catch(() => undefined);
+        let known: string | undefined;
+        try {
+          known = there === null ? undefined : await openNote(chat, there);
+        } catch {
+          // Nobody knows what it says, so nothing takes its place.
+          return false;
+        }
         const data = join(known);
         const next = data === undefined ? undefined
           : (own ? `${await wrapChatKey(account, chat, own)} ` : "") + (await seal(key, { chat, id: chat, revision: NOTE, data })).ciphertext;

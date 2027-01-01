@@ -9,7 +9,7 @@ import {
 import { versionRelease } from "./release-channel.mjs";
 import { releaseConfig } from "./release-config.mjs";
 import { stageProject, stageStoreProject } from "./package-app-store.mjs";
-import { stageTrialProject, trialBundle, trialVersion, variant } from "./stage-trial.mjs";
+import { parseService, stageTrialProject, trialBundle, trialVersion, variant } from "./stage-trial.mjs";
 import { packageLinux } from "./nsh-linux.mjs";
 import { checkAuditedCrates, useAuditedCrates } from "./package-crates.mjs";
 import { packageRenamedApp } from "./macos-update.mjs";
@@ -43,6 +43,8 @@ if (requested && (platform !== "macos" || requested !== MACOS_TARGET)) {
 }
 if (bundles !== formats && !(platform === "macos" && bundles === "app")) throw new Error(`Expected --bundles ${formats}`);
 if (trial !== Boolean(values.service)) throw new Error("--service names the settings of the chat service, for the trial alone");
+// Before the long part: a build without them is of no use.
+if (trial) parseService(await readFile(values.service, "utf8"));
 const { channel } = versionRelease(config.version);
 const release = releaseConfig(distribution);
 if (store && channel !== "stable") throw new Error("Mac App Store builds require a stable version");

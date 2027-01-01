@@ -268,6 +268,7 @@ that reads repository secrets, so limit write access to release maintainers.
 | `linux-repos.yml` | `LINUX_SIGNING_KEY`, `PKG_REPO_R2_ACCESS_KEY_ID`, `PKG_REPO_R2_SECRET_ACCESS_KEY` | `PKG_REPO_R2_BUCKET`, `PKG_REPO_R2_ENDPOINT` |
 | `desktop-aur.yml` | optional: `AUR_SSH_PRIVATE_KEY` | |
 | `desktop-winget.yml` | optional: `WINGET_TOKEN` | optional: `WINGET_FORK_OWNER` |
+| `desktop-trial.yml` (job `sign`) | `APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_PRIVATE_KEY`, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD` | |
 | `desktop-e2e.yml` | `PAP_E2E_API_KEY`, required by the [pre-tag gate](#pre-tag-live-e2e-gate); without it, other runs only skip the live requests | |
 | `private-ai-proxy-npm.yml` | none ([trusted publishing](../npm/README.md#trusted-publishing)) | |
 
@@ -596,7 +597,13 @@ npm run dist:trial -- --service <service.json>
 
 ### Building and handing out
 
-Not in this repository: anybody with a GitHub account can download the files of its jobs, and its environments do not change that. A private repository holds the workflow instead. It checks out one approved commit of this repository, builds without any secret, and signs and notarizes the macOS app in a second job that runs none of this repository's code.
+1. Put the settings of the service in `packaging/trial/service.json` and commit them.
+2. Push that commit to the branch `trial/build`: `git push origin <commit>:refs/heads/trial/build`. This starts `Desktop Chat trial` (`desktop-trial.yml`). Nothing else starts it, and it need not be on `main`.
+3. Download the files from the run's page within three days and hand them out. `unsigned-macos` is only for the second job.
+
+The first job builds without any secret. The second signs and notarizes the macOS app and runs none of this repository's code. Both can only read the repository.
+
+Anybody with a GitHub account can download these files too. They are made for that: the app holds no secret, and the service answers only accounts that were invited. So two things must be true before the first file is handed out: the service runs with `guests` in its settings, and an account without an invitation was tried and refused.
 
 ### Checks
 

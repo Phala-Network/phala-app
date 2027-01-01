@@ -1,0 +1,170 @@
+name: Desktop Chat trial
+
+# Packages of "Phala Chat Trial" for colleagues: see "Chat trial" in
+# apps/desktop/docs/distribution.md. A push to trial/build starts it, and nothing else does.
+# `build` runs the code of that commit and has no secret. `sign` has the Apple keys and runs
+# nothing of this repository, not even the programs that it signs. Neither can publish.
+on:
+  push:
+    branches: [trial/build]
+
+permissions:
+  contents: read
+
+concurrency: desktop-trial
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: macos-arm64, os: xcode-27, target: aarch64-apple-darwin }
+          - { platform: windows-x64, os: windows-2025 }
+          - { platform: windows-arm64, os: windows-11-arm }
+          - { platform: linux-x64, os: ubuntu-24.04 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    env:
+      CARGO_BUILD_JOBS: 2
+      PAP_BUILD_TARGET: ${{ matrix.target }}
+      PAP_TRIAL_BUILD: ${{ github.run_number }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/desktop-rust-toolchain
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkitgtk-6.0-dev libgtk-4-dev librsvg2-dev libasound2-dev binutils rpm cmake
+          bash scripts/install-nfpm.sh
+      - uses: ./.github/actions/desktop-node
+      - name: Build
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
+        run: npm run dist:trial -- --service packaging/trial/service.json ${{ runner.os == 'macOS' && '--bundles app' || '' }}
+      - name: Collect
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/out"
+          case "$RUNNER_OS" in
+            macOS) ditto -c -k --keepParent "target/nsh/trial/$PAP_BUILD_TARGET/release/bundle/macos/Phala Chat Trial.app" "$RUNNER_TEMP/out/app.zip" ;;
+            Windows) cp target/nsh/trial/release/bundle/nsis/*-setup.exe "$RUNNER_TEMP/out/" ;;
+            Linux) cp release/phala-chat-trial-*.deb release/phala-chat-trial-*.rpm "$RUNNER_TEMP/out/" ;;
+          esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ runner.os == 'macOS' && 'unsigned-macos' || format('phala-chat-trial-{0}', matrix.platform) }}
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
+          retention-days: 3
+
+  sign:
+    needs: build
+    # Also when only Windows or Linux failed: without the app, the download stops it.
+    if: ${{ !cancelled() }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-macos
+          path: ${{ runner.temp }}
+      - name: Check what is about to be signed
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          ditto -x -k app.zip app
+          app="app/Phala Chat Trial.app"
+          test "$(ls -A app)" = "Phala Chat Trial.app"
+          info() { /usr/libexec/PlistBuddy -c "Print :$1" "$app/Contents/Info.plist"; }
+          test "$(info CFBundleIdentifier)" = com.phala.chat.trial
+          test "$(info CFBundleExecutable)" = phala-chat-trial
+          # These programs and no others, and nothing that can run elsewhere in the app.
+          test "$(cd "$app/Contents/MacOS" && find . -mindepth 1 | LC_ALL=C sort | sed 's|^./||' | xargs)" = "phala-chat-trial phala-pdf-reader private-ai-proxy private-ai-proxy-helper private-ai-proxy-service"
+          test -z "$(find "$app" -type l)"
+          find "$app" -type f ! -path "$app/Contents/MacOS/*" -print0 | while IFS= read -r -d '' file; do
+            case "$(file -b "$file")" in *Mach-O*) echo "Unexpected program: $file" >&2; exit 1 ;; esac
+          done
+      - name: Sign, notarize and pack
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          umask 077
+          keychain="$PWD/sign.keychain-db"
+          password="$(openssl rand -hex 32)"
+          trap 'security delete-keychain "$keychain" 2>/dev/null || true; rm -f certificate.p12 notary.p8' EXIT
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > certificate.p12
+          printf '%s' "$APPLE_API_PRIVATE_KEY" > notary.p8
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import certificate.p12 -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -n 1)"
+          test -n "$identity"
+
+          app="app/Phala Chat Trial.app"
+          # As packaging/trial/app.entitlements in phala-app, which this job does not have.
+          # Dictation: the hardened runtime gives no microphone without it.
+          cat > app.entitlements <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>com.apple.security.device.audio-input</key>
+            <true/>
+          </dict>
+          </plist>
+          PLIST
+          plutil -lint app.entitlements
+          sign() { codesign --force --timestamp --sign "$identity" --keychain "$keychain" "$@"; }
+          for program in phala-pdf-reader private-ai-proxy private-ai-proxy-helper private-ai-proxy-service; do
+            sign --options runtime "$app/Contents/MacOS/$program"
+          done
+          sign --options runtime --entitlements app.entitlements "$app"
+          codesign --verify --deep --strict "$app"
+
+          notarize() { xcrun notarytool submit "$1" --key notary.p8 --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait; }
+          ditto -c -k --keepParent "$app" notarize.zip
+          notarize notarize.zip
+          xcrun stapler staple "$app"
+
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+          image="phala-chat-trial-$version-macos-arm64.dmg"
+          ln -s /Applications app/Applications
+          # A runner's disk service is busy now and then.
+          for try in 1 2 3; do
+            hdiutil create -ov -volname "Phala Chat Trial" -srcfolder app -format UDZO "$image" && break
+            test "$try" -lt 3
+            sleep 10
+          done
+          sign "$image"
+          notarize "$image"
+          xcrun stapler staple "$image"
+          spctl --assess --type execute --verbose=4 "$app"
+          spctl --assess --type open --context context:primary-signature --verbose=4 "$image"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: phala-chat-trial-macos-arm64
+          path: ${{ runner.temp }}/phala-chat-trial-*.dmg
+          if-no-files-found: error
+          retention-days: 3

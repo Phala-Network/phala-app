@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { load } from "js-yaml";
 import { DIRECT_DISTRIBUTION, sidecarDirectory, TRIAL_DISTRIBUTION } from "./distribution.mjs";
 import { packageLinux } from "./nsh-linux.mjs";
 import { releaseConfig } from "./release-config.mjs";
@@ -132,4 +133,20 @@ test("the Linux packages of the trial share no file with the released one and ad
   assert.deepEqual(control.sort(), ["control", "md5sums", "prerm"]);
   assert.match(run("rpm", "-qp", "--scripts", rpm), /^preuninstall scriptlet[^]*phala-chat-trial/);
   assert.doesNotMatch(run("rpm", "-qp", "--scripts", rpm), /post(in|un|trans)|yum\.repos\.d/);
+});
+
+test("only a push to one branch builds the trial, and the job with the keys runs nothing of this repository", async () => {
+  const text = await readFile(path.join(root, "../../.github/workflows/desktop-trial.yml"), "utf8");
+  const { on, permissions, jobs } = load(text);
+  assert.deepEqual(on, { push: { branches: ["trial/build"] } });
+  assert.deepEqual(permissions, { contents: "read" });
+  assert.deepEqual(Object.keys(jobs), ["build", "sign"]);
+  for (const job of Object.values(jobs)) assert.equal(job.permissions, undefined);
+  assert.doesNotMatch(JSON.stringify(jobs.build), /secrets|github\.token/);
+  assert.deepEqual(jobs.sign.steps.flatMap(({ uses }) => uses ? [uses.split("@")[0]] : []), ["actions/download-artifact", "actions/upload-artifact"]);
+  assert.doesNotMatch(JSON.stringify(jobs.sign), /\b(npm|node|nsh|cargo)\b|scripts\//);
+  // The job that signs has only the app, so what it gives the app is written in it.
+  const grants = (plist) => plist.replace(/<!--[^]*?-->/g, "").match(/<dict>[^]*<\/dict>/)[0].replace(/\s/g, "");
+  const signing = jobs.sign.steps.map(({ run = "" }) => run).join("\n");
+  assert.equal(grants(signing), grants(await readFile(path.join(root, "packaging/trial/app.entitlements"), "utf8")));
 });

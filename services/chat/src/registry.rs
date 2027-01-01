@@ -12,6 +12,7 @@ use crate::access::Owner;
 use crate::allowances::{Allowance, Budget, Full, Rooms};
 use crate::error::{Error, ErrorKind, Result};
 use crate::reply::ReplyLog;
+use crate::research::Steers;
 
 /// What runs and their followers may hold on this instance.
 const INSTANCE_BYTES: usize = 2 * 1024 * 1024 * 1024;
@@ -31,6 +32,7 @@ pub struct ActiveRun {
     /// Asks the run to end.
     pub stop: CancellationToken,
     room: Mutex<Rooms>,
+    steers: Mutex<Steers>,
     followers: Arc<Semaphore>,
 }
 
@@ -48,6 +50,7 @@ impl ActiveRun {
             log: watch::Sender::new(log),
             stop: CancellationToken::new(),
             room: Mutex::new(room),
+            steers: Mutex::default(),
             followers: Arc::new(Semaphore::new(FOLLOWERS)),
         }
     }
@@ -55,6 +58,13 @@ impl ActiveRun {
     /// The issuer and the user id of who started it.
     pub fn person(&self) -> (&'static str, &str) {
         self.owner.person()
+    }
+
+    /// What the user says to a research while it goes on. Held for a moment only.
+    pub fn steers(&self) -> MutexGuard<'_, Steers> {
+        self.steers
+            .lock()
+            .expect("the lock of the steers is never poisoned")
     }
 
     /// Gives back what the run does not hold any more.

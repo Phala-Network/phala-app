@@ -1,0 +1,615 @@
+[
+  {
+    "name": "a research: a step with a search, a page and notes, a word of the user, and the report",
+    "run": "01941a00-0000-7000-8000-000000000031",
+    "startedAt": 1767100000000,
+    "model": "sample/model",
+    "base": null,
+    "events": [
+      {
+        "cursor": 1,
+        "at": 1767100000100,
+        "event": {
+          "type": "step",
+          "index": 0,
+          "title": "Find the time"
+        }
+      },
+      {
+        "cursor": 2,
+        "at": 1767100000300,
+        "event": {
+          "type": "search",
+          "query": "high tide",
+          "usage": {
+            "inputTokens": 120,
+            "outputTokens": 14
+          }
+        }
+      },
+      {
+        "cursor": 3,
+        "at": 1767100000400,
+        "event": {
+          "type": "receipt",
+          "receipt": {
+            "api_version": "aci/1",
+            "receipt_id": "research-1",
+            "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "cursor": 4,
+        "at": 1767100000500,
+        "event": {
+          "type": "sources",
+          "sources": [],
+          "results": [
+            {
+              "url": "https://example.com/tides",
+              "title": "Tide tables"
+            }
+          ]
+        }
+      },
+      {
+        "cursor": 5,
+        "at": 1767100000600,
+        "event": {
+          "type": "page",
+          "address": "https://example.com/tides",
+          "usage": {
+            "inputTokens": 300,
+            "outputTokens": 9
+          }
+        }
+      },
+      {
+        "cursor": 6,
+        "at": 1767100000700,
+        "event": {
+          "type": "receipt",
+          "receipt": {
+            "api_version": "aci/1",
+            "receipt_id": "research-2",
+            "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "cursor": 7,
+        "at": 1767100000900,
+        "event": {
+          "type": "page_read",
+          "read": {
+            "n": 1,
+            "url": "https://example.com/tides",
+            "title": "Tide tables",
+            "text": "High at noon."
+          }
+        }
+      },
+      {
+        "cursor": 8,
+        "at": 1767100001000,
+        "event": {
+          "type": "steer",
+          "text": "Only in winter"
+        }
+      },
+      {
+        "cursor": 9,
+        "at": 1767100001300,
+        "event": {
+          "type": "receipt",
+          "receipt": {
+            "api_version": "aci/1",
+            "receipt_id": "research-3",
+            "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "cursor": 10,
+        "at": 1767100001300,
+        "event": {
+          "type": "notes",
+          "text": "At noon【1†L1】.",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 20
+          }
+        }
+      },
+      {
+        "cursor": 11,
+        "at": 1767100001700,
+        "event": {
+          "type": "text",
+          "text": "At noon[1]"
+        }
+      },
+      {
+        "cursor": 12,
+        "at": 1767100001700,
+        "event": {
+          "type": "passage",
+          "n": 1,
+          "text": "High at noon."
+        }
+      },
+      {
+        "cursor": 13,
+        "at": 1767100001800,
+        "event": {
+          "type": "finish",
+          "truncated": false
+        }
+      },
+      {
+        "cursor": 14,
+        "at": 1767100001900,
+        "event": {
+          "type": "receipt",
+          "receipt": {
+            "api_version": "aci/1",
+            "receipt_id": "research-4",
+            "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "cursor": 15,
+        "at": 1767100002000,
+        "event": {
+          "type": "end",
+          "state": "done",
+          "revision": 3,
+          "usage": {
+            "inputTokens": 600,
+            "outputTokens": 33
+          }
+        }
+      }
+    ],
+    "follow": [
+      {
+        "after": 0,
+        "events": [
+          {
+            "cursor": 12,
+            "at": 1767100001700,
+            "event": {
+              "type": "snapshot",
+              "parts": [
+                {
+                  "type": "step",
+                  "index": 0,
+                  "title": "Find the time",
+                  "notes": "At noon【1†L1】."
+                },
+                {
+                  "type": "search",
+                  "query": "high tide",
+                  "sources": [],
+                  "results": [
+                    {
+                      "url": "https://example.com/tides",
+                      "title": "Tide tables"
+                    }
+                  ]
+                },
+                {
+                  "type": "page",
+                  "address": "https://example.com/tides",
+                  "read": {
+                    "n": 1,
+                    "url": "https://example.com/tides",
+                    "title": "Tide tables",
+                    "text": "High at noon."
+                  },
+                  "passages": [
+                    "High at noon."
+                  ]
+                },
+                {
+                  "type": "steer",
+                  "text": "Only in winter"
+                },
+                {
+                  "type": "text",
+                  "text": "At noon[1]"
+                }
+              ],
+              "responses": [
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000031",
+                  "model": "sample/model",
+                  "receipt": {
+                    "api_version": "aci/1",
+                    "receipt_id": "research-1",
+                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "usage": {
+                    "inputTokens": 120,
+                    "outputTokens": 14
+                  }
+                },
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000031",
+                  "model": "sample/model",
+                  "receipt": {
+                    "api_version": "aci/1",
+                    "receipt_id": "research-2",
+                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "usage": {
+                    "inputTokens": 300,
+                    "outputTokens": 9
+                  }
+                },
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000031",
+                  "model": "sample/model",
+                  "receipt": {
+                    "api_version": "aci/1",
+                    "receipt_id": "research-3",
+                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "usage": {
+                    "inputTokens": 500,
+                    "outputTokens": 20
+                  }
+                },
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000031",
+                  "model": "sample/model",
+                  "receipt": {
+                    "api_version": "aci/1",
+                    "receipt_id": "research-4",
+                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "usage": {
+                    "inputTokens": 600,
+                    "outputTokens": 33
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "cursor": 13,
+            "at": 1767100001800,
+            "event": {
+              "type": "finish",
+              "truncated": false
+            }
+          },
+          {
+            "cursor": 14,
+            "at": 1767100001900,
+            "event": {
+              "type": "receipt",
+              "receipt": {
+                "api_version": "aci/1",
+                "receipt_id": "research-4",
+                "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          },
+          {
+            "cursor": 15,
+            "at": 1767100002000,
+            "event": {
+              "type": "end",
+              "state": "done",
+              "revision": 3,
+              "usage": {
+                "inputTokens": 600,
+                "outputTokens": 33
+              }
+            }
+          }
+        ]
+      },
+      {
+        "after": 9,
+        "events": [
+          {
+            "cursor": 12,
+            "at": 1767100001700,
+            "event": {
+              "type": "snapshot",
+              "parts": [
+                {
+                  "type": "step",
+                  "index": 0,
+                  "title": "Find the time",
+                  "notes": "At noon【1†L1】."
+                },
+                {
+                  "type": "search",
+                  "query": "high tide",
+                  "sources": [],
+                  "results": [
+                    {
+                      "url": "https://example.com/tides",
+                      "title": "Tide tables"
+                    }
+                  ]
+                },
+                {
+                  "type": "page",
+                  "address": "https://example.com/tides",
+                  "read": {
+                    "n": 1,
+                    "url": "https://example.com/tides",
+                    "title": "Tide tables",
+                    "text": "High at noon."
+                  },
+                  "passages": [
+                    "High at noon."
+                  ]
+                },
+                {
+                  "type": "steer",
+                  "text": "Only in winter"
+                },
+                {
+                  "type": "text",
+                  "text": "At noon[1]"
+                }
+              ],
+              "responses": [
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000031",
+                  "model": "sample/model",
+                  "receipt": {
+                    "api_version": "aci/1",
+                    "receipt_id": "research-1",
+                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "usage": {
+                    "inputTokens": 120,
+                    "outputTokens": 14
+                  }
+                },
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000031",
+                  "model": "sample/model",
+                  "receipt": {
+                    "api_version": "aci/1",
+                    "receipt_id": "research-2",
+                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "usage": {
+                    "inputTokens": 300,
+                    "outputTokens": 9
+                  }
+                },
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000031",
+                  "model": "sample/model",
+                  "receipt": {
+                    "api_version": "aci/1",
+                    "receipt_id": "research-3",
+                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "usage": {
+                    "inputTokens": 500,
+                    "outputTokens": 20
+                  }
+                },
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000031",
+                  "model": "sample/model",
+                  "receipt": {
+                    "api_version": "aci/1",
+                    "receipt_id": "research-4",
+                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "usage": {
+                    "inputTokens": 600,
+                    "outputTokens": 33
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "cursor": 13,
+            "at": 1767100001800,
+            "event": {
+              "type": "finish",
+              "truncated": false
+            }
+          },
+          {
+            "cursor": 14,
+            "at": 1767100001900,
+            "event": {
+              "type": "receipt",
+              "receipt": {
+                "api_version": "aci/1",
+                "receipt_id": "research-4",
+                "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          },
+          {
+            "cursor": 15,
+            "at": 1767100002000,
+            "event": {
+              "type": "end",
+              "state": "done",
+              "revision": 3,
+              "usage": {
+                "inputTokens": 600,
+                "outputTokens": 33
+              }
+            }
+          }
+        ]
+      },
+      {
+        "after": 11,
+        "events": [
+          {
+            "cursor": 12,
+            "at": 1767100001700,
+            "event": {
+              "type": "passage",
+              "n": 1,
+              "text": "High at noon."
+            }
+          },
+          {
+            "cursor": 13,
+            "at": 1767100001800,
+            "event": {
+              "type": "finish",
+              "truncated": false
+            }
+          },
+          {
+            "cursor": 14,
+            "at": 1767100001900,
+            "event": {
+              "type": "receipt",
+              "receipt": {
+                "api_version": "aci/1",
+                "receipt_id": "research-4",
+                "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          },
+          {
+            "cursor": 15,
+            "at": 1767100002000,
+            "event": {
+              "type": "end",
+              "state": "done",
+              "revision": 3,
+              "usage": {
+                "inputTokens": 600,
+                "outputTokens": 33
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "record": {
+      "version": 1,
+      "value": {
+        "role": "assistant",
+        "id": "01941a00-0000-7000-8000-000000000032",
+        "parentId": "01941a00-0000-7000-8000-000000000033",
+        "createdAt": 1767100000000,
+        "model": "sample/model",
+        "status": "done",
+        "parts": [
+          {
+            "type": "step",
+            "index": 0,
+            "title": "Find the time",
+            "notes": "At noon【1†L1】."
+          },
+          {
+            "type": "search",
+            "query": "high tide",
+            "sources": [],
+            "results": [
+              {
+                "url": "https://example.com/tides",
+                "title": "Tide tables"
+              }
+            ]
+          },
+          {
+            "type": "page",
+            "address": "https://example.com/tides",
+            "read": {
+              "n": 1,
+              "url": "https://example.com/tides",
+              "title": "Tide tables",
+              "text": "High at noon."
+            },
+            "passages": [
+              "High at noon."
+            ]
+          },
+          {
+            "type": "steer",
+            "text": "Only in winter"
+          },
+          {
+            "type": "text",
+            "text": "At noon[1]"
+          }
+        ],
+        "responses": [
+          {
+            "runId": "01941a00-0000-7000-8000-000000000031",
+            "model": "sample/model",
+            "receipt": {
+              "api_version": "aci/1",
+              "receipt_id": "research-1",
+              "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            },
+            "usage": {
+              "inputTokens": 120,
+              "outputTokens": 14
+            }
+          },
+          {
+            "runId": "01941a00-0000-7000-8000-000000000031",
+            "model": "sample/model",
+            "receipt": {
+              "api_version": "aci/1",
+              "receipt_id": "research-2",
+              "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            },
+            "usage": {
+              "inputTokens": 300,
+              "outputTokens": 9
+            }
+          },
+          {
+            "runId": "01941a00-0000-7000-8000-000000000031",
+            "model": "sample/model",
+            "receipt": {
+              "api_version": "aci/1",
+              "receipt_id": "research-3",
+              "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            },
+            "usage": {
+              "inputTokens": 500,
+              "outputTokens": 20
+            }
+          },
+          {
+            "runId": "01941a00-0000-7000-8000-000000000031",
+            "model": "sample/model",
+            "receipt": {
+              "api_version": "aci/1",
+              "receipt_id": "research-4",
+              "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            },
+            "usage": {
+              "inputTokens": 600,
+              "outputTokens": 33
+            }
+          }
+        ],
+        "run": {
+          "id": "01941a00-0000-7000-8000-000000000031",
+          "cursor": 15,
+          "at": 1767100002000,
+          "state": "over"
+        }
+      }
+    }
+  }
+]

@@ -357,6 +357,13 @@ paths:
                       provider: {type: string, description: "Who gets the queries, by the name to show to the user, such as `Exa`."}
                       perDay: {type: integer, description: "Searches a person may make in a day, in UTC, with all their vaults. A page that was linked counts as one."}
                       links: {type: boolean, description: "A run takes `RunStart.links`. Absent in an older service, which refuses the member."}
+                  research:
+                    type: object
+                    description: Deep research in a run (`RunStart.research`).
+                    required: [stepsPerDay, maxSteps]
+                    properties:
+                      stepsPerDay: {type: integer, description: "Steps a person may have in a day, in UTC, with all their vaults. Apart from `search.perDay`."}
+                      maxSteps: {type: integer, description: Of one plan.}
                   computer:
                     type: object
                     description: A computer in a run (`RunStart.computer`).
@@ -950,6 +957,27 @@ paths:
         - `invalidRequest` with `computer`, for a `compaction`, or when the feature
           `search` has no `links`.
 
+        **Deep research.** With `research` the run works through a plan that the user has
+        seen, step after step, and then writes a report. Making the plan is a reply like
+        any other: the client asks a model for it and shows it as a card.
+
+        - Each step begins with the chat, the plan and the notes of the steps before it.
+          The model searches, reads pages that it found, and ends with notes. In a step
+          4 searches with 8 results each, and 4 pages of which it gets 20 KiB as JSON.
+        - A page is read by its number in the results or in `links`, never by an address
+          that the model writes. Only a page that was read has an `n`. A mark in the report
+          that names another one is left out.
+        - After 20 minutes, without room in the record, or when the person's steps of the
+          day are used up, no more is looked up and the report is written from the notes
+          there are. Without any notes the run fails with `researchLimit`, or is stopped.
+        - The reply is saved after each step. A run with `append` goes on behind the last
+          notes of the same plan, and writes the report anew. So what a restart breaks off
+          is one step at most.
+        - `POST /v1/runs/{run}/steer` tells it something more, or to write the report now.
+        - One at a time in a vault, else `busy`.
+        - `invalidRequest` with `search`, `title` or `computer`, for a `compaction`, without
+          `store`, or when `GET /v1/features` has no `research`.
+
         **Computer.** With `computer` the service offers the model three tools,
         `run_command`, `write_file` and `give_file`, on a machine that is the user's
         alone. The model works there step by step, all in this run, and may not use it
@@ -1093,6 +1121,30 @@ paths:
         "200":
           description: The run, ended and saved.
           content: {application/json: {schema: {$ref: "#/components/schemas/Run"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/runs/{run}/steer:
+    parameters: [{$ref: "#/components/parameters/Run"}]
+    post:
+      operationId: steerRun
+      tags: [sealed]
+      summary: Tell a deep research something more, or have its report now
+      description: >-
+        Asked of the run's own instance, by who started it, as for its events. The run takes
+        it up before its next call of the model, and says so with a `steer` event. At most
+        10 wait at a time, else `rateLimit`. `notFound` when the run is no research, is over,
+        or writes its report.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                text: {type: string, maxLength: 2000}
+                finish: {type: boolean, default: false, description: Look nothing more up and write the report.}
+      responses:
+        "204": {description: It waits for the run.}
         default: {$ref: "#/components/responses/Error"}
   /v1/gateway-reports/{digest}:
     get:
@@ -1291,6 +1343,13 @@ components:
           maxItems: 5
           items: {type: string, maxLength: 2048}
           description: "Pages that the model may read in this run, by their addresses in `messages`. Only ever set because the user lets linked pages be read (`StoredSettings.links`)."
+        research:
+          type: object
+          description: The plan of a deep research, as the user left it.
+          required: [steps]
+          additionalProperties: false
+          properties:
+            steps: {type: array, minItems: 1, maxItems: 6, items: {type: string, minLength: 1, maxLength: 500}}
         computer:
           type: object
           description: The model may use the user's computer in this run. Only ever set because the user turned it on.
@@ -1412,7 +1471,23 @@ components:
           properties:
             type: {const: sources}
             sources: {type: array, items: {$ref: "#/components/schemas/Source"}}
+            results: {type: array, items: {$ref: "#/components/schemas/Hit"}, description: "What a search of a research found. `sources` is empty then."}
             error: {type: string, enum: [limit, empty, unreachable]}
+        - type: object
+          description: A research begins a step of its plan. Starts a `step` part.
+          required: [type, index, title]
+          properties: {type: {const: step}, index: {type: integer, description: From 0.}, title: {type: string}}
+        - type: object
+          description: "The step is over. Sets `notes` of the last `step` part. The model is called again: the next call begins here."
+          required: [type, text]
+          properties:
+            type: {const: notes}
+            text: {type: string}
+            usage: {$ref: "#/components/schemas/Usage", description: Of that call. Absent when the model did not say.}
+        - type: object
+          description: The research took up what the user added. Starts a `steer` part.
+          required: [type, text]
+          properties: {type: {const: steer}, text: {type: string}}
         - type: object
           description: The current call of the model ended with a page to read, whose address leaves for the search provider. Starts a `page` part.
           required: [type, address]
@@ -1542,6 +1617,10 @@ components:
         parentId: {type: [string, "null"], format: uuid, description: The message this one follows. Messages with one parent are versions of each other.}
         createdAt: {type: integer}
         parts: {type: array, items: {$ref: "#/components/schemas/Part"}}
+        research:
+          type: object
+          description: "It asks for a deep research: for a plan, or with `steps` for the research itself. The text has the steps too, for clients that do not know this."
+          properties: {steps: {type: array, items: {type: string}}}
         links: {type: array, items: {type: string}, description: "The addresses in it that models may have read, as the user decided when they sent it. Absent when there are none."}
     StoredReply:
       description: Written by the service while `run.state` is `open`; afterwards by clients, to add `verification`.
@@ -1777,6 +1856,13 @@ components:
         url: {type: string, format: uri, maxLength: 2048, description: Always `http` or `https`.}
         title: {type: string, maxLength: 300}
         published: {type: string, format: date-time}
+    Hit:
+      type: object
+      description: A page that a research found. It is no source until it is read.
+      required: [url, title]
+      properties:
+        url: {type: string, format: uri, maxLength: 2048, description: Always `http` or `https`.}
+        title: {type: string, maxLength: 300}
     PageText:
       type: object
       required: [n, url, title, text]
@@ -1803,7 +1889,7 @@ components:
         In the first three cases nothing left. Others may be added.
       enum: [notLinked, private, limit, signIn, refused, notFound, empty, tooLarge, unreachable]
     Part:
-      description: One piece of a message, in the order it was written. Replies have `text`, `reasoning`, `search`, `page` and `tool`.
+      description: One piece of a message, in the order it was written. Replies have `text`, `reasoning`, `search`, `page`, `step`, `steer` and `tool`.
       anyOf:
         - type: object
           required: [type, text]
@@ -1828,6 +1914,7 @@ components:
             query: {type: string, maxLength: 200}
             shortened: {type: boolean, description: Something was taken out of the query before it left. Absent when false.}
             sources: {type: array, items: {$ref: "#/components/schemas/Source"}}
+            results: {type: array, items: {$ref: "#/components/schemas/Hit"}, description: Only in a research.}
             error:
               type: string
               description: "`limit`: the person's searches for today are used up. `empty`: nothing was left of the query. `unreachable`: no usable answer from the provider. In the first two cases nothing left."
@@ -1850,6 +1937,18 @@ components:
             read: {$ref: "#/components/schemas/PageText"}
             error: {$ref: "#/components/schemas/PageError"}
             passages: {type: array, maxItems: 12, items: {type: string}, description: "Pieces of `read.text` that the reply rests on, by the model's own word. Absent when it named none."}
+        - type: object
+          description: "A step of a deep research. The `search`, `page` and `steer` parts up to the next one belong to it. Without `notes` it was not finished; one that began again is there twice."
+          required: [type, index, title]
+          properties:
+            type: {const: step}
+            index: {type: integer}
+            title: {type: string}
+            notes: {type: string, description: "What the model noted for itself, 8 KiB at most as JSON, with marks such as `【3†L4-L6】` for source 3. A client shows it as text."}
+        - type: object
+          description: What the user added while the research went on.
+          required: [type, text]
+          properties: {type: {const: steer}, text: {type: string}}
         - type: object
           description: |
             A step on the user's computer. In the state `input-available` it was still
@@ -1940,6 +2039,7 @@ components:
         - storageFull
         - quota
         - rateLimit
+        - researchLimit
         - busy
         - wrongInstance
         - resync

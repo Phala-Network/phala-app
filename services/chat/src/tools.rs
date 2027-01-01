@@ -45,6 +45,11 @@ impl Web {
         })
     }
 
+    /// So many of each.
+    pub fn of(searches: u8, pages: u8) -> Self {
+        Self { searches, pages }
+    }
+
     /// Which one a wish is for, and what is left then. What the model gets wrong is
     /// for that tool to say.
     pub fn take(self, name: &str) -> (Lookup, Self) {

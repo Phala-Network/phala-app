@@ -16,6 +16,7 @@ use crate::gateway::{Exchange, ReplyRequest};
 use crate::page::{Links, Plain};
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{EndState, Event, Found, ReplyError, SearchError};
+use crate::research::Research;
 use crate::search::{self, Page};
 use crate::store::{self, RunKind, RunState, Writer};
 use crate::title;
@@ -26,6 +27,8 @@ use crate::{App, now_ms};
 const RUN_TIME: Duration = Duration::from_secs(30 * 60);
 const TITLE_TIME: Duration = Duration::from_secs(60);
 const SAVE_TRIES: u32 = 6;
+/// Of a call whose text is not for the user.
+const QUIET_LENGTH: usize = 64 * 1024;
 
 /// Where a run's reply is stored.
 pub struct ReplyStore {
@@ -53,6 +56,10 @@ pub struct Job {
     pub tools: Option<Tools>,
     /// What the user linked. Empty if none of it may be read.
     pub links: Links,
+    /// The plan that the run works through, and what is known of it.
+    pub research: Option<Research>,
+    /// What a call says that is not for the user, while there is one.
+    pub quiet: Option<String>,
     /// Only with `Tools::Computer`.
     pub workspace: Option<Workspace>,
     pub store: Option<ReplyStore>,
@@ -194,7 +201,7 @@ impl Job {
     }
 
     /// Whether the run is still this instance's. Asked before every model call.
-    async fn renew_lease(&self) -> Result<bool> {
+    pub async fn renew_lease(&self) -> Result<bool> {
         let (key, lease) = ((self.vault, self.id), self.app.timing.lease);
         let leases = &self.app.database.leases;
         let lost = store::renew_leases(leases, &[key], lease.as_secs_f64()).await?;
@@ -214,6 +221,9 @@ impl Job {
             Some(store) => store.key.cache_key(),
             None => Uuid::new_v4().to_string(),
         };
+        if let Some(research) = self.research.take() {
+            return self.research(research, &cache_key, deadline, held).await;
+        }
         for steps in 0.. {
             // The start or a step may have taken long, or the run was ended since.
             match self.renew_lease().await {
@@ -273,7 +283,7 @@ impl Job {
     }
 
     /// One call of the model. Returns its wish, if it ended with one.
-    async fn call(
+    pub async fn call(
         &mut self,
         body: Zeroizing<Vec<u8>>,
         deadline: Instant,
@@ -345,6 +355,16 @@ impl Job {
                     wishes = true;
                     said.add(tools, &call);
                 }
+            }
+            if let Some(quiet) = &mut self.quiet {
+                // Far more than any use needs.
+                if let Some(text) = chunk.text
+                    && quiet.len() + text.len() <= QUIET_LENGTH
+                {
+                    *quiet += &text;
+                }
+                finished |= chunk.finished.is_some();
+                continue;
             }
             let fits = chunk
                 .reasoning
@@ -424,6 +444,7 @@ impl Job {
                 Ok(pages) => Found::Sources(search::sources(first, pages)),
                 Err(error) => Found::Error(*error),
             },
+            results: Vec::new(),
         });
         Ok(search::messages(wish, &query, first, &found))
     }

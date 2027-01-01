@@ -489,6 +489,7 @@ pub(super) async fn purge_vaults(pool: &PgPool) -> Result<()> {
            select issuer, subject from people
            where not exists (select from unnest(vaults_made) at where at > now() - make_interval(hours => $1))
              and (searched_on is null or searched_on < (now() at time zone 'utc')::date)
+             and (researched_on is null or researched_on < (now() at time zone 'utc')::date)
            for update skip locked)",
     )
     .bind(VAULTS_MADE_HOURS)
@@ -500,37 +501,61 @@ pub(super) async fn purge_vaults(pool: &PgPool) -> Result<()> {
 /// Counts one more search of this person today, in UTC. False if they have made
 /// as many as they may.
 pub async fn count_search(pool: &PgPool, person: (&str, &str), per_day: i32) -> Result<bool> {
+    count(pool, person, per_day, COUNT_SEARCH).await
+}
+
+/// The same for a step of a research.
+pub async fn count_research_step(
+    pool: &PgPool,
+    person: (&str, &str),
+    per_day: i32,
+) -> Result<bool> {
+    count(pool, person, per_day, COUNT_RESEARCH_STEP).await
+}
+
+const COUNT_SEARCH: &str = "insert into people (issuer, subject, searches, searched_on)
+         values ($1, $2, 1, (now() at time zone 'utc')::date)
+         on conflict (issuer, subject) do update set searched_on = excluded.searched_on,
+           searches = case when people.searched_on = excluded.searched_on then people.searches else 0 end + 1
+         where people.searched_on is distinct from excluded.searched_on or people.searches < $3";
+const COUNT_RESEARCH_STEP: &str = "insert into people (issuer, subject, research_steps, researched_on)
+         values ($1, $2, 1, (now() at time zone 'utc')::date)
+         on conflict (issuer, subject) do update set researched_on = excluded.researched_on,
+           research_steps = case when people.researched_on = excluded.researched_on then people.research_steps else 0 end + 1
+         where people.researched_on is distinct from excluded.researched_on or people.research_steps < $3";
+
+async fn count(
+    pool: &PgPool,
+    person: (&str, &str),
+    per_day: i32,
+    statement: &'static str,
+) -> Result<bool> {
     let until = Instant::now() + LOCK_TIME;
     loop {
-        let counted = try_count_search(pool, person, per_day).await;
+        let counted = try_count(pool, person, per_day, statement).await;
         if !is_locked(counted.as_ref().err(), until).await {
             return Ok(counted?);
         }
     }
 }
 
-async fn try_count_search(
+async fn try_count(
     pool: &PgPool,
     (issuer, subject): (&str, &str),
     per_day: i32,
+    statement: &'static str,
 ) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     // An insert has no `nowait`. This is the shortest time there is.
     sqlx::query("set local lock_timeout = '1ms'")
         .execute(&mut *tx)
         .await?;
-    let counted = sqlx::query(
-        "insert into people (issuer, subject, searches, searched_on)
-         values ($1, $2, 1, (now() at time zone 'utc')::date)
-         on conflict (issuer, subject) do update set searched_on = excluded.searched_on,
-           searches = case when people.searched_on = excluded.searched_on then people.searches else 0 end + 1
-         where people.searched_on is distinct from excluded.searched_on or people.searches < $3",
-    )
-    .bind(issuer)
-    .bind(subject)
-    .bind(per_day)
-    .execute(&mut *tx)
-    .await?;
+    let counted = sqlx::query(statement)
+        .bind(issuer)
+        .bind(subject)
+        .bind(per_day)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(counted.rows_affected() > 0)
 }

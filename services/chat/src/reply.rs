@@ -21,6 +21,8 @@ const LEAST_ROOM: usize = 64 * 1024;
 /// What a step needs before the next call can write: what the model asked for, what
 /// came of it, and the receipt of the call that asked.
 const STEP_ROOM: usize = 128 * 1024;
+/// The same for a research, whose pages are shorter but whose report is long.
+const RESEARCH_ROOM: usize = 160 * 1024;
 /// Kept free in the record for the last receipts, the title and how the run ended.
 const END_ROOM: usize = 160 * 1024;
 /// More than any part's members besides its text.
@@ -87,6 +89,14 @@ pub enum SearchError {
     Empty,
     /// No usable answer from the provider.
     Unreachable,
+}
+
+/// A page that a research found, and may not have read.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+pub struct Hit {
+    pub url: String,
+    pub title: String,
 }
 
 /// What came of a page that the user linked.
@@ -227,6 +237,24 @@ pub enum Event {
     Sources {
         #[serde(flatten)]
         found: Found,
+        /// What a search of a research found. None of it is a source until it is read.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        results: Vec<Hit>,
+    },
+    /// A research begins this step of its plan.
+    Step {
+        index: usize,
+        title: String,
+    },
+    /// The step is over, and the next call begins. The notes have the model's own marks.
+    Notes {
+        text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        usage: Option<Usage>,
+    },
+    /// What the user added while the research went on, now that it is taken up.
+    Steer {
+        text: String,
     },
     /// The model asked for this page, and its call is over.
     Page {
@@ -455,6 +483,12 @@ impl ReplyLog {
         Ok(content)
     }
 
+    /// Whether a research may look something more up, and still write its notes and a
+    /// report.
+    pub fn has_research_room(&self) -> bool {
+        self.room >= RESEARCH_ROOM
+    }
+
     pub fn has_step_room(&self) -> bool {
         self.room >= STEP_ROOM
     }
@@ -502,9 +536,25 @@ impl ReplyLog {
                 self.parts.push(part);
                 true
             }
-            Event::Sources { found } => {
+            Event::Sources { found, results } => {
                 self.complete(json!(found));
+                if !results.is_empty() {
+                    self.complete(json!({ "results": results }));
+                }
                 self.begin_call();
+                true
+            }
+            Event::Step { index, title } => {
+                self.add_part(json!({ "type": "step", "index": index, "title": title }));
+                true
+            }
+            Event::Notes { text, .. } => {
+                self.add_notes(text);
+                self.begin_call();
+                true
+            }
+            Event::Steer { text } => {
+                self.add_part(json!({ "type": "steer", "text": text }));
                 true
             }
             Event::Page { address, .. } => {
@@ -610,6 +660,40 @@ impl ReplyLog {
         }
     }
 
+    fn add_part(&mut self, part: Value) {
+        self.take_room(&part);
+        self.weight += weigh(&part);
+        self.parts.push(part);
+    }
+
+    /// Completes the last step.
+    fn add_notes(&mut self, text: &str) {
+        if let Some(part) = self.parts.iter_mut().rfind(|part| part["type"] == "step") {
+            let before = weigh(part);
+            part["notes"] = text.into();
+            self.weight = self.weight + weigh(part) - before;
+            self.room = self.room.saturating_sub(escaped_length(text) + PART_COST);
+        }
+    }
+
+    /// A research that goes on writes its report anew. Takes what there is of it away.
+    pub fn drop_report(&mut self) {
+        while self
+            .parts
+            .last()
+            .is_some_and(|part| part["type"] == "text" || part["type"] == "reasoning")
+        {
+            if let Some(mut part) = self.parts.pop() {
+                self.weight -= weigh(&part);
+                wipe_value(&mut part);
+            }
+        }
+    }
+
+    pub fn parts(&self) -> &[Value] {
+        &self.parts
+    }
+
     fn add_passage(&mut self, n: usize, text: &str) {
         let page = |part: &&mut Value| part["read"]["n"] == n;
         if let Some(part) = self.parts.iter_mut().rfind(page) {
@@ -685,7 +769,12 @@ impl ReplyLog {
                         Event::Title { title } => title.len(),
                         Event::Finish { reason, .. } => reason.as_ref().map_or(0, String::len),
                         Event::Search { query, .. } => query.len(),
-                        Event::Sources { found } => weigh(&json!(found)),
+                        Event::Sources { found, results } => {
+                            weigh(&json!(found)) + weigh(&json!(results))
+                        }
+                        Event::Step { title: text, .. }
+                        | Event::Notes { text, .. }
+                        | Event::Steer { text } => text.len(),
                         Event::Page { address, .. } => address.len(),
                         Event::PageRead { result } => weigh(&json!(result)),
                         Event::Passage { text, .. } => text.len(),
@@ -885,6 +974,9 @@ fn wipe_event(event: &mut Event) {
             result: PageRead::Read(PageText { text, .. }),
         }
         | Event::Passage { text, .. }
+        | Event::Step { title: text, .. }
+        | Event::Notes { text, .. }
+        | Event::Steer { text }
         | Event::ToolOutput { text } => text.zeroize(),
         Event::Tool { input, .. } => wipe_value(input),
         Event::ToolResult {
@@ -992,6 +1084,7 @@ mod tests {
             include_str!("../fixtures/runs.json"),
             include_str!("../fixtures/computer-runs.json"),
             include_str!("../fixtures/page-runs.json"),
+            include_str!("../fixtures/research-runs.json"),
         ];
         let runs = runs.map(|runs| serde_json::from_str::<Vec<Value>>(runs).unwrap());
         for run in runs.concat() {
@@ -1020,6 +1113,9 @@ mod tests {
                     usage: Some(usage), ..
                 }
                 | Event::Page {
+                    usage: Some(usage), ..
+                }
+                | Event::Notes {
                     usage: Some(usage), ..
                 }
                 | Event::Tool {

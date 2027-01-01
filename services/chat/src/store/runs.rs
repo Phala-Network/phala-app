@@ -259,6 +259,26 @@ impl Writer {
         .await?)
     }
 
+    /// Whether a research is active in this vault.
+    pub async fn is_researching(&mut self) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "select exists (select from runs where vault_id = $1 and research and state = 'running'
+               and lease_until >= clock_timestamp())",
+        )
+        .bind(self.vault)
+        .fetch_one(&mut *self.tx)
+        .await?)
+    }
+
+    pub async fn mark_research(&mut self, id: Uuid) -> Result<()> {
+        sqlx::query("update runs set research = true where vault_id = $1 and id = $2")
+            .bind(self.vault)
+            .bind(id)
+            .execute(&mut *self.tx)
+            .await?;
+        Ok(())
+    }
+
     /// The lease counts from now, however long this transaction has waited.
     pub async fn insert_run(&mut self, run: NewRun<'_>) -> Result<Run> {
         let (chat, record) = run.reply.unzip();

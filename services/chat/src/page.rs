@@ -10,17 +10,17 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use regex_lite::Regex;
-use reqwest::{StatusCode, Url};
+use reqwest::Url;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::{Instant, timeout_at};
 
 use crate::error::ErrorKind;
-use crate::gateway::{Exchange, read};
+use crate::gateway::Exchange;
 use crate::job::{Job, Outcome};
 use crate::reply::{Event, PageError, PageRead, PageText, fitting};
-use crate::search::{Search, TITLE_LENGTH, begin, is_web_address};
+use crate::search::{self, Search, TITLE_LENGTH, begin, is_web_address};
 use crate::store;
 use crate::tools::Wish;
 
@@ -51,9 +51,15 @@ const PASSAGES: usize = 12;
 const MARK_LENGTH: usize = 48;
 
 /// The links of a run, and what was read of them.
-#[derive(Default)]
 pub struct Links {
     offered: Vec<String>,
+    /// In a research they come from its searches too. Its pages are shorter, and are not
+    /// counted one by one.
+    research: bool,
+    /// How many the user gave. They come first.
+    linked: usize,
+    /// Of each page, in bytes of JSON.
+    room: usize,
     opened: HashSet<usize>,
     pages: Vec<Lines>,
     /// The end of the text so far, which may be the beginning of a mark.
@@ -81,15 +87,45 @@ pub struct Plain {
 impl Links {
     pub fn new(offered: Vec<String>) -> Self {
         Self {
+            linked: offered.len(),
             offered,
-            ..Self::default()
+            research: false,
+            room: TEXT_ROOM,
+            opened: HashSet::new(),
+            pages: Vec::new(),
+            held: String::new(),
+            last: None,
+            named: HashSet::new(),
         }
+    }
+
+    pub fn for_research(offered: Vec<String>, room: usize) -> Self {
+        Self {
+            research: true,
+            room,
+            ..Self::new(offered)
+        }
+    }
+
+    /// Offers a page that a search found. Tells its number, and whether it was opened.
+    pub fn offer(&mut self, url: &str) -> (usize, bool) {
+        let known = self.offered.iter().position(|offered| offered == url);
+        let at = known.unwrap_or_else(|| {
+            self.offered.push(url.to_owned());
+            self.offered.len() - 1
+        });
+        (at + 1, self.opened.contains(&at))
+    }
+
+    /// A page that an earlier run of the same reply read.
+    pub fn know(&mut self, n: usize, text: String) {
+        self.pages.push(Lines::new(n, text));
     }
 
     /// As the model is told of it.
     pub fn tool(&self) -> Value {
         let mut list = String::new();
-        for (number, link) in (1..).zip(&self.offered) {
+        for (number, link) in (1..).zip(&self.offered[..self.linked]) {
             // Writing to a string cannot fail.
             let _ = write!(list, "\n{number}. {link}");
         }
@@ -97,9 +133,18 @@ impl Links {
             "type": "function",
             "function": {
                 "name": NAME,
-                "description": format!("Reads a page that the user linked in a message, and returns its \
-                    text. Use it when the answer depends on what the page says. Only these pages can be \
-                    read, each once:{list}"),
+                "description": if self.research {
+                    format!("Reads a page that a search found, by its number there, and returns the \
+                        beginning of its text. Each can be read once.{}{list}", if list.is_empty() {
+                            ""
+                        } else {
+                            " The user gave these themselves:"
+                        })
+                } else {
+                    format!("Reads a page that the user linked in a message, and returns its \
+                        text. Use it when the answer depends on what the page says. Only these pages can be \
+                        read, each once:{list}")
+                },
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -130,7 +175,7 @@ impl Links {
     /// as for a search, and keeps the words of those lines beside the page.
     pub fn plain(&mut self, text: String) -> Plain {
         let mut plain = Plain::default();
-        if self.pages.is_empty() {
+        if self.pages.is_empty() && !self.research {
             plain.text = text;
             return plain;
         }
@@ -187,6 +232,10 @@ impl Links {
         let Ok(n) = number.trim().parse::<usize>() else {
             return false;
         };
+        // A report names no source that was not read.
+        if self.research && !self.pages.iter().any(|page| page.n == n) {
+            return true;
+        }
         if self.last != Some(n) {
             let _ = write!(plain.text, "[{n}]");
             self.last = Some(n);
@@ -307,6 +356,12 @@ fn visible(text: &str) -> String {
     text.chars().filter(|char| !hidden(*char)).collect()
 }
 
+/// What a stranger wrote, in one line.
+pub fn line(text: &str) -> String {
+    let words: Vec<_> = text.split_whitespace().collect();
+    visible(&words.join(" "))
+}
+
 /// A page as it came, before it has a number.
 struct Came {
     url: String,
@@ -318,7 +373,7 @@ struct Came {
 
 impl Search {
     /// Has the provider read a page, once. The address is all that it is told.
-    async fn open(&self, address: &Url) -> Result<Came, PageError> {
+    async fn open(&self, address: &Url, room: usize) -> Result<Came, PageError> {
         #[derive(Deserialize)]
         struct Answer {
             results: Vec<Found>,
@@ -343,25 +398,12 @@ impl Search {
         let request = self.post("contents").json(&json!({
             "urls": [address.as_str()],
             // One more than fits, to know whether there is more.
-            "text": { "maxCharacters": TEXT_ROOM + 1 },
+            "text": { "maxCharacters": room + 1 },
             "maxAgeHours": COPY_AGE,
             "livecrawlTimeout": FETCH_TIME,
         }));
-        let mut status = None;
-        let answer = async {
-            let response = request.send().await.map_err(|_| "connection")?;
-            status = Some(response.status().as_u16());
-            if response.status() != StatusCode::OK {
-                return Err("refused");
-            }
-            let answer = read(response, ANSWER_LIMIT).await.map_err(|_| "answer")?;
-            serde_json::from_slice::<Answer>(&answer).map_err(|_| "answer")
-        };
-        let answer = timeout(TIME, answer).await.unwrap_or(Err("timeout"));
-        let Answer { results, statuses } = answer.map_err(|kind| {
-            tracing::warn!(kind, status, "a page could not be asked for");
-            PageError::Unreachable
-        })?;
+        let answer = search::answer::<Answer>(request, TIME, ANSWER_LIMIT).await;
+        let Answer { results, statuses } = answer.ok_or(PageError::Unreachable)?;
         let status = statuses.into_iter().next();
         let Some(found) = results.into_iter().next() else {
             let tag = status.and_then(|status| status.error);
@@ -369,12 +411,11 @@ impl Search {
         };
         let whole = visible(&found.text.unwrap_or_default());
         let whole = whole.trim();
-        let text = whole[..fitting(whole, TEXT_ROOM)].to_owned();
+        let text = whole[..fitting(whole, room)].to_owned();
         if text.is_empty() {
             return Err(PageError::Empty);
         }
-        let title = visible(&found.title.unwrap_or_default());
-        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        let title = line(&found.title.unwrap_or_default());
         Ok(Came {
             title: begin(&title, TITLE_LENGTH),
             more: text.len() < whole.len(),
@@ -519,12 +560,17 @@ impl Job {
         Ok(wish.answered(NAME, &arguments, result))
     }
 
-    /// A page counts as a search: the operator pays for both.
+    /// A page counts as a search: the operator pays for both. Those of a research are
+    /// counted with its steps.
     async fn open(&self, address: &Url) -> Result<Came, PageError> {
         let search = self.app.search.as_ref().ok_or(PageError::Unreachable)?;
+        let room = self.links.room;
+        if self.links.research {
+            return search.open(address, room).await;
+        }
         let person = self.active.person();
         match store::count_search(&self.app.database.runs, person, search.per_day()).await {
-            Ok(true) => search.open(address).await,
+            Ok(true) => search.open(address, room).await,
             Ok(false) => Err(PageError::Limit),
             Err(_) => Err(PageError::Unreachable),
         }

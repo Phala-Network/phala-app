@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use regex_lite::{Captures, Regex};
 use reqwest::{Client, RequestBuilder, StatusCode, Url};
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::time::timeout;
@@ -51,6 +51,8 @@ pub struct SearchConfig {
     pub key: Zeroizing<String>,
     /// How often a person may search in a day.
     pub per_day: i32,
+    /// How many steps of a deep research a person may have in a day.
+    pub research_steps: i32,
 }
 
 pub struct Search {
@@ -73,6 +75,10 @@ impl Search {
 
     pub fn per_day(&self) -> i32 {
         self.config.per_day
+    }
+
+    pub fn research_steps(&self) -> i32 {
+        self.config.research_steps
     }
 
     /// A request to this endpoint of the provider.
@@ -105,21 +111,8 @@ impl Search {
             "numResults": RESULTS,
             "contents": { "text": { "maxCharacters": TEXT_LENGTH } },
         }));
-        let mut status = None;
-        let answer = async {
-            let response = request.send().await.map_err(|_| "connection")?;
-            status = Some(response.status().as_u16());
-            if response.status() != StatusCode::OK {
-                return Err("refused");
-            }
-            let answer = read(response, ANSWER_LIMIT).await.map_err(|_| "answer")?;
-            serde_json::from_slice::<Answer>(&answer).map_err(|_| "answer")
-        };
-        let answer = timeout(TIME, answer).await.unwrap_or(Err("timeout"));
-        let found = answer.map_err(|kind| {
-            tracing::warn!(kind, status, "a search failed");
-            SearchError::Unreachable
-        })?;
+        let answer = answer::<Answer>(request, TIME, ANSWER_LIMIT).await;
+        let found = answer.ok_or(SearchError::Unreachable)?;
         let found = found.results.into_iter();
         Ok(found
             .filter(|found| is_web_address(&found.url))
@@ -134,6 +127,29 @@ impl Search {
             })
             .collect())
     }
+}
+
+/// The answer of the provider, if it is one. The log learns how it failed, and nothing
+/// of what was asked.
+pub async fn answer<T: DeserializeOwned>(
+    request: RequestBuilder,
+    time: Duration,
+    limit: usize,
+) -> Option<T> {
+    let mut status = None;
+    let answer = async {
+        let response = request.send().await.map_err(|_| "connection")?;
+        status = Some(response.status().as_u16());
+        if response.status() != StatusCode::OK {
+            return Err("refused");
+        }
+        let answer = read(response, limit).await.map_err(|_| "answer")?;
+        serde_json::from_slice(&answer).map_err(|_| "answer")
+    };
+    let answer = timeout(time, answer).await.unwrap_or(Err("timeout"));
+    answer
+        .inspect_err(|kind| tracing::warn!(kind, status, "a search failed"))
+        .ok()
 }
 
 /// A client makes a link of it.
@@ -530,6 +546,7 @@ mod tests {
                 address: format!("http://{address}/search").parse().unwrap(),
                 key: "PLANTED".to_owned().into(),
                 per_day: 1,
+                research_steps: 1,
             };
             let asked = Search::new(config, Client::new()).ask("PLANTED").await;
             assert!(matches!(asked, Err(SearchError::Unreachable)));

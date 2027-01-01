@@ -26,6 +26,7 @@ mod registry;
 mod releases;
 mod reply;
 mod request;
+mod research;
 mod routes;
 mod runs;
 mod search;

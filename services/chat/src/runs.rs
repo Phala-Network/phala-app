@@ -19,6 +19,7 @@ use crate::page::Links;
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{ReplyHead, ReplyLog};
 use crate::request::{ComputerIn, Prepared, SecretText, StoreIn, prepare, reserve_base};
+use crate::research::{self, Research, Steer};
 use crate::store::{self, DeleteDate, NewRun, Run, RunKind, RunState, Writer};
 use crate::tools::Tools;
 use crate::workspace::Workspace;
@@ -75,6 +76,7 @@ pub async fn start(
         title_prompt,
         tools,
         links,
+        research,
         computer,
         parts,
         store: input,
@@ -84,7 +86,7 @@ pub async fn start(
         Some(Tools::Web(_)) => app.search.is_some(),
         Some(Tools::Computer) => app.computers.is_some(),
     };
-    if !offered {
+    if !offered || (research.is_some() && app.search.is_none()) {
         return Err(ErrorKind::InvalidRequest.into());
     }
     let workspace = match computer {
@@ -107,6 +109,9 @@ pub async fn start(
     if let Some((chat, _)) = target
         && writer.is_busy(chat, kind).await?
     {
+        return Err(ErrorKind::Busy.into());
+    }
+    if research.is_some() && writer.is_researching().await? {
         return Err(ErrorKind::Busy.into());
     }
     if let Some(workspace) = &workspace {
@@ -137,6 +142,9 @@ pub async fn start(
             lease_seconds: app.timing.lease.as_secs_f64(),
         })
         .await?;
+    if research.is_some() {
+        writer.mark_research(id).await?;
+    }
     let mut log = ReplyLog::new(
         id,
         (run.started_at.unix_timestamp_nanos() / 1_000_000) as i64,
@@ -151,8 +159,17 @@ pub async fn start(
         }
         None => log.continue_parts(parts),
     }
+    let mut links = match &research {
+        Some(_) => research::links(links),
+        None => Links::new(links),
+    };
+    let research = research.map(|plan| {
+        log.drop_report();
+        Research::new(plan, log.parts(), &mut links)
+    });
     let content = Zeroizing::new(log.limit().map_err(|_| ErrorKind::TooLarge)?);
-    let held = 2 * log.weight() + RUN_BYTES + tools.map_or(0, Tools::memory);
+    let more = research.as_ref().map_or(0, |_| research::RESEARCH_BYTES);
+    let held = 2 * log.weight() + RUN_BYTES + more + tools.map_or(0, Tools::memory);
     room.shrink(REQUEST_COPIES * request.len() + held);
     let mut store = store.map(|(store, _)| store);
     if let Some(store) = &mut store {
@@ -166,6 +183,9 @@ pub async fn start(
     writer.commit().await?;
 
     let active = Arc::new(ActiveRun::new(owner, allowance, log, room));
+    if research.is_some() {
+        active.steers().open();
+    }
     app.registry.insert((vault, id), active.clone());
     let job = Job {
         app: app.clone(),
@@ -176,7 +196,9 @@ pub async fn start(
         request,
         title_prompt,
         tools,
-        links: Links::new(links),
+        links,
+        research,
+        quiet: None,
         workspace,
         store,
         active: active.clone(),
@@ -233,6 +255,18 @@ pub async fn cancel(app: &App, owner: &Owner, vault: Uuid, id: Uuid) -> Result<R
         .await?;
     writer.commit().await?;
     Ok(run)
+}
+
+/// Tells a research what the user adds, or that they want the report now. It takes
+/// that up before its next call of the model.
+pub async fn steer(app: &App, owner: &Owner, vault: Uuid, id: Uuid, steer: Steer) -> Result<()> {
+    if let Some(run) = app.registry.get_as(owner, (vault, id))? {
+        return Ok(run.steers().add(steer)?);
+    }
+    match store::find_run(&app.database.requests, vault, id).await? {
+        Some(run) if run.state == RunState::Running => Err(not_here(app, run)),
+        _ => Err(ErrorKind::NotFound.into()),
+    }
 }
 
 /// Why a running run cannot be followed or stopped here.

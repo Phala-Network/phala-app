@@ -92,6 +92,7 @@ async fn main() {
                 address: format!("http://{provider}").parse().unwrap(),
                 key: "test".to_owned().into(),
                 per_day: 50,
+                research_steps: 18,
             }),
             computer: None,
             origins: vec![web.parse().unwrap()],

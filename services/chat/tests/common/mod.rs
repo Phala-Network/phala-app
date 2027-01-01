@@ -193,6 +193,7 @@ pub struct Upstream {
 /// `curious` (searches as often as it may, for the last message),
 /// `worker` (asks for the steps that stand in the last message, one after another;
 /// after `["say", text]` it is done),
+/// `researcher` (works through the plan of a research),
 /// `noisy` (text that grows sixfold as JSON), `broken` (fails after some text),
 /// `poor` (no credit), `strayed` (its receipt names another model) and `untitled`
 /// (its titles have no receipt).
@@ -280,8 +281,18 @@ async fn attestation(
 /// not enforce anything for it, and says nothing of `unlisted`.
 async fn accepted_releases(State(upstream): State<Upstream>) -> Json<Value> {
     let scripts = [
-        "QUICK", "slow", "endless", "flood", "curious", "worker", "noisy", "broken", "poor",
-        "untitled", "strayed",
+        "QUICK",
+        "slow",
+        "endless",
+        "flood",
+        "curious",
+        "worker",
+        "researcher",
+        "noisy",
+        "broken",
+        "poor",
+        "untitled",
+        "strayed",
     ];
     let reasons = ["stop", "length", "content_filter", "a_new_reason", "error"];
     let finishing = reasons.map(|reason| format!("finish:{reason}"));
@@ -470,6 +481,52 @@ fn worker_call(request: &Value) -> Option<Vec<Value>> {
     Some(pieces)
 }
 
+/// What a `researcher` does next. In each step it searches for the words of the step,
+/// reads what was found first, and writes notes that rest on it. Its report names a
+/// source that it never read, too. A step `slow` takes it long.
+fn researcher(request: &Value) -> Result<(&'static str, Value), String> {
+    let messages = request["messages"].as_array().unwrap();
+    let content = |message: &Value| message["content"].as_str().unwrap_or_default().to_owned();
+    let asked = messages.iter().rposition(|message| {
+        let content = content(message);
+        content.starts_with("You research") || content.starts_with("The research is over")
+    });
+    let asked = asked.expect("a research says what it wants");
+    let instruction = content(&messages[asked]);
+    if instruction.starts_with("The research is over") {
+        assert!(request.get("tools").is_none());
+        return Err("High at noon【1†L2】【9†L1】, they say.".into());
+    }
+    let (_, step) = instruction.split_once("Now do step ").unwrap();
+    let title = step.split_once(": ").unwrap().1.split('\n').next().unwrap();
+    let results: Vec<String> = messages[asked..]
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .map(content)
+        .collect();
+    let last = results.last().cloned().unwrap_or_default();
+    if request.get("tools").is_none() {
+        return Err("Notes in a hurry.".into());
+    }
+    match results.len() {
+        0 => Ok(("web_search", json!({ "query": title }))),
+        1 if last.contains("Pages from the web") => {
+            let number = last.lines().find_map(|line| {
+                let (number, rest) = line.split_once(". ")?;
+                rest.starts_with("Tide tables")
+                    .then(|| number.parse::<u64>().ok())?
+            });
+            Ok(("read_page", json!({ "page": number.unwrap() })))
+        }
+        2 => {
+            let (_, source) = last.split_once("It is source ").unwrap();
+            let n = source.split(',').next().unwrap();
+            Err(format!("On {title}: high at noon【{n}†L2】."))
+        }
+        _ => Err(format!("On {title}: nothing.")),
+    }
+}
+
 /// The text that a `worker` ends with, in pieces of a few characters.
 fn worker_text(request: &Value) -> Vec<String> {
     let messages = request["messages"].as_array().unwrap().iter();
@@ -533,7 +590,22 @@ async fn web_search(
 ) -> Response {
     assert_eq!(headers["x-api-key"], "search-key");
     let query = asked["query"].as_str().unwrap().to_owned();
+    let asked_type = asked["type"].as_str().unwrap().to_owned();
     upstream.calls.lock().unwrap().searches.push(asked);
+    if asked_type == "auto" {
+        // Of a research: another page each time, and one that cannot be read.
+        if query == "nowhere" {
+            return Json(json!({ "results": [] })).into_response();
+        }
+        let number = upstream.calls.lock().unwrap().searches.len();
+        return Json(json!({ "results": [
+            { "url": format!("https://example.com/{number}/tides"), "title": "Tide\n tables",
+              "highlights": ["An excerpt", "another"], "publishedDate": "2026-12-29T00:00:00.000Z" },
+            { "url": "javascript:alert(1)", "title": "A trap", "highlights": ["PLANTED"] },
+            { "url": "https://example.org/CRAWL_HTTP_403", "title": "h".repeat(400), "highlights": ["x".repeat(5000)] },
+        ]}))
+        .into_response();
+    }
     match query.as_str() {
         "offline" => return (StatusCode::PAYMENT_REQUIRED, "PLANTED").into_response(),
         "hang" => std::future::pending().await,
@@ -603,6 +675,23 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
                 yield event(delta(json!({ "tool_calls": [piece] })));
             }
             (words, reason) = (0, "tool_calls");
+        } else if model == "researcher" {
+            words = 0;
+            match researcher(&request) {
+                Ok((name, arguments)) => {
+                    let function = json!({ "name": name, "arguments": arguments.to_string() });
+                    let call = json!({ "index": 0, "id": "call", "type": "function", "function": function });
+                    yield event(delta(json!({ "content": "Let me look. " })));
+                    yield event(delta(json!({ "tool_calls": [call] })));
+                    reason = "tool_calls";
+                }
+                Err(text) => {
+                    if text.contains("slow") {
+                        tokio::time::sleep(Duration::from_millis(1500)).await;
+                    }
+                    yield event(delta(json!({ "content": text })));
+                }
+            }
         } else if model == "worker" {
             let text = worker_text(&request);
             if !text.is_empty() {
@@ -704,6 +793,7 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
             address: url(""),
             key: "search-key".to_owned().into(),
             per_day: 50,
+            research_steps: 18,
         }),
         computer: None,
         origins: Vec::new(),

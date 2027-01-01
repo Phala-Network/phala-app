@@ -109,6 +109,8 @@ export interface ChatStorage {
   /** The same for a file as it is, for the user's computer or from it. This device keeps no copy. A storage for drafts does not have it. */
   readFile?(chat: string, id: string): Promise<Bytes | undefined>;
   writeFile?(chat: string, id: string, data: Bytes): Promise<void>;
+  /** Sends a file for the computer with this place to the run with this id, which has not started. The service removes it with the run, or after an hour. */
+  sendRunFile?(run: string, computer: string, file: { id: string; data: Bytes }, signal: AbortSignal): Promise<void>;
   /**
    * Deletes messages for good, all in one step: writes these shells over them, and
    * removes the images and the summaries named. Throws `RevisionConflict`, or

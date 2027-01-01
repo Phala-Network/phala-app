@@ -13,6 +13,8 @@ export const idleService = (own: Partial<ChatTransport> = {}): ChatTransport => 
   listModels: async () => [],
   features: async () => ({}),
   transcribe: async () => ({ text: "" }),
+  keepPush: async () => {},
+  forgetPush: async () => {},
   start: () => Promise.reject(new ChatError("network", "None.")),
   follow: () => { throw new ChatError("network", "None."); },
   cancel: async () => {},
@@ -39,7 +41,7 @@ interface FakeServiceOptions {
   verify?: () => Promise<void>;
   chats?: ChatStorage;
   /** What a run writes. When it throws, the run does not start. */
-  answer?: (turn: Turn) => { text?: string; usage?: Usage };
+  answer?: (turn: Turn) => { text?: string; truncated?: boolean; usage?: Usage };
 }
 
 /**
@@ -122,7 +124,7 @@ export function fakeService({ verify, chats = memoryStorage(), answer }: FakeSer
         const run = newRun(turn);
         runs.push(run);
         if (whole) {
-          run.push({ type: "text", text: whole.text ?? "Yes" }, { type: "finish", truncated: false });
+          run.push({ type: "text", text: whole.text ?? "Yes" }, { type: "finish", truncated: whole.truncated ?? false });
           run.end("done", whole.usage);
         }
       }

@@ -10,6 +10,7 @@
 - **No connection pooler in front of Postgres.** The database's address must lead straight to it. One that shares connections between transactions, like PgBouncer in its transaction mode, breaks `LISTEN`, with which the instances tell each other of changes. The service has pools of its own (SPEC §1).
 - **What a release must hold to** is in SPEC §6, and [check-compose.sh](../release-list/check-compose.sh) refuses one that does not: among others no scripts and every image by its digest. So the image has to be public, and Phala Cloud must be asked not to add scripts of its own: `phala deploy --no-pre-launch-script`, and `init_scripts: []` in a request to its API.
 - **Planned update:** drain the instance first (SPEC §1), then update, check it, remove the mark, and only then turn to the next one. No reply is lost, however long it is. While old and new instances run side by side, a client may learn of a new feature from a new one (`GET /v1/features`) and use it at an old one, which refuses what it does not know with `invalidRequest`, before anything is started or stored. The same start works once all are new.
+- **Runs with a limit of their own** (`limited_runs`, SPEC §1): an instance from before them refuses such a run, and counts those of other instances as messages. So first update every instance without the setting, and only then set `"limited_runs": true` on each, as a second planned update. Until the first has it, no client asks for what to ask next. Going back: take the setting away everywhere first.
 - **Another instance, or a new address:** publish the clients with it first. Their settings name every instance (`addresses`, a list), and the web app can reach no others. Clients pass over an instance that does not answer as long as another one does, so a restart of one is not noticed by a page that is opened meanwhile.
 - **Stopping:** only by the platform's graceful shutdown or by an update. Both ask the service to end, and it has 75 s for the replies under way; a longer one is kept up to its last save and marked as interrupted. A hard stop cuts the power: every reply under way breaks off, and what came after its last save is lost.
 
@@ -64,11 +65,23 @@ What people see afterwards:
 | A key replaced after it | The old key, codes and passkeys open the vault again, the new ones do not. Devices with the new key are `locked` and keep it |
 | A vault deleted after it | It opens only with its passkey or recovery code: its devices were told, and dropped the key |
 | Links to copies of chats | All ended, for good. People share again |
+| Addresses of devices that are told of replies | All gone. Each device that still has one says it again when Phala starts there |
 | Replies under way at that moment | Marked as interrupted |
 
 A client that was in the middle of reading everything gets no answer while the instances are down. It then starts from its last cursor, without `whole`, and is told to read everything again. One that kept `whole` would miss what the restore changed in the part it had read.
 
 No device drops a key because of a restore: it does so only on `vaultDeleted` (SPEC §2).
+
+## Notices on closed devices
+
+Without `push` in the settings nothing of this exists. With `"push": {"contact": "mailto:…"}` browsers are offered it. The contact is an address of ours to which a push service may write if something is wrong; it is public. No account is needed with any of them.
+
+- **`PUSH_KEY`**, a secret of the environment and the same on all instances: 32 random bytes as base64url, the private key of a P-256 pair. Make it once: `openssl rand 32 | basenc --base64url | tr -d '='`. The public half comes from it. In the compose it stands like the other secrets, `PUSH_KEY: ${PUSH_KEY}`, and in `allowed_envs`.
+- **Order.** First update every instance to a release with migration 0008, without `push`. Then set `push` and the key on each, as a second planned update. An instance from before does not tell the others that somebody looks, and keeps addresses when it deletes a vault or replaces its key; the newer ones pass over those.
+- **No way back before 0008.** A release from before it does not start on a database that has the migration, with or without `push`: sqlx refuses one that it does not know. To be rid of the notices, take `push` out of the settings and stay on the release. The addresses go by themselves within 90 days; `delete from push_addresses` removes them at once.
+- **Another key:** browsers bind their addresses to it. Take `push` out on every instance first, run `delete from push_addresses`, then set it again with the new key. Each device then has to be switched on again by its user.
+- The service reaches `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.push.apple.com` and `*.notify.windows.com` over HTTPS, and needs a name server that gives their public addresses.
+- The web app needs `notice.js` beside the page, which `finish-web.mjs` puts there.
 
 ## Computers for agents
 

@@ -39,14 +39,6 @@ interface News {
   settingsUnreadable?: boolean;
 }
 
-/** A file for the user's computer. */
-export interface Upload {
-  /** That of the attachment. */
-  id: string;
-  name: string;
-  content: () => Bytes;
-}
-
 /** How often to read a chat again that other devices write in at the same time. */
 const ERASE_TRIES = 5;
 
@@ -84,9 +76,8 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
   const projects = new Map<string, StoredProject>();
   /** One, unless two devices each made the first. */
   const computers = new Map<string, StoredComputer>();
+  let making: Promise<void> | undefined;
   const place = (chat: string, id: string) => `${chat}/${id}`;
-  /** The attachments that were or are being put on a computer since the app opened, by computer. */
-  const uploaded = new Map<string, Promise<void>>();
   const noteStored = (message: Message) => {
     const first = !storedMessages.has(message.id);
     storedMessages.set(message.id, message);
@@ -482,7 +473,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       const news: News = { added: [], projects: [], gone: [] };
       for (const { chat, head } of changes) {
         if (!head) {
-          if (computers.delete(chat)) uploaded.clear();
+          computers.delete(chat);
           if (heads.delete(chat) || projects.delete(chat)) news.gone.push(chat);
           continue;
         }
@@ -809,44 +800,39 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
     computer(): SavedComputer | undefined {
       const all = [...computers.values()];
       const files = firstComputer(computers)?.[1].files;
-      const attached = all.some(({ uploads }) => uploads?.length);
-      if (!files && !attached && !all.some(({ pending }) => pending?.length)) return undefined;
-      return { files: files && { size: files.size, savedAt: files.savedAt }, attached };
+      if (!files && !all.some(({ pending }) => pending?.length)) return undefined;
+      return { files: files && { size: files.size, savedAt: files.savedAt } };
     },
 
-    /** The user's computer, made if there is none, with these files for its next step. Those it was given before are not sent again. */
-    async prepareComputer(files: readonly Upload[]): Promise<string> {
-      const change = async (id: string, next: (stored: StoredComputer) => StoredComputer) =>
-        void computers.set(id, await put(id, id, next(computers.get(id) ?? { kind: "computer" }), encode, next));
-      const id = await inTurn(async () => {
-        const id = firstComputer(computers)?.[0] ?? newId();
-        if (!computers.has(id)) await change(id, (stored) => stored);
-        return id;
-      });
-      const upload = async ({ name, content }: Upload) => {
-        const blob = newId();
-        if (!storage.writeFile) throw new Error("This storage takes no files.");
-        // Not in turn: a large file on a slow line would hold up every other chat.
-        await storage.writeFile(id, blob, content());
-        await inTurn(async () => {
-          if (!computers.has(id)) throw new ChatError("notFound", "The computer was deleted.");
-          await change(id, (stored) => ({ ...stored, uploads: [...stored.uploads ?? [], { blob, name }] }));
-        });
-      };
-      for (const file of files) {
-        const key = place(id, file.id);
-        let done = uploaded.get(key);
-        if (!done) {
-          uploaded.set(key, done = upload(file));
-          done.catch(() => uploaded.delete(key));
-        }
-        await done;
+    /** Where the files of the user's computer are stored, once there is a place. */
+    computerPlace: () => firstComputer(computers)?.[0],
+    /** Makes that place if there is none, beside all other writes: no message waits for it. */
+    makeComputer: (): Promise<void> => making ??= (async () => {
+      if (computers.size) return;
+      const id = newId();
+      computers.set(id, await put(id, id, { kind: "computer" }, encode, (stored) => stored));
+    })().finally(() => { making = undefined; }),
+    /** Removes the attached files that an earlier version stored with the computer. What fails is done the next time. */
+    async removeUploads() {
+      for (const [id, { uploads }] of computers) {
+        if (!uploads?.length) continue;
+        for (const { blob } of uploads) await storage.removeBlob(id, blob);
+        const without = ({ uploads: _, ...stored }: StoredComputer): StoredComputer => stored;
+        computers.set(id, await put(id, id, without(computers.get(id)!), encode, without));
       }
-      return id;
+    },
+    sendRunFile: storage.sendRunFile,
+
+    /** Asks the service for the settings as they are now. Rejects when that is not possible, or this version cannot read them. */
+    async hearSettings() {
+      const record = await storage.record(account, account);
+      if (record && record.revision > (revisions.get(place(account, account)) ?? 0)) takeSettings(record);
+      onSettings(settingsNew());
     },
 
     /** Deletes the computer with all its files. Tells how that waits, unless the service has done it. */
     async removeComputer(): Promise<RemovalWaits | undefined> {
+      await making?.catch(() => {});
       await inTurn(async () => {
         for (const id of [...computers.keys()]) {
           await storage.remove(id, undefined, COMPUTER).catch(async (error) => {
@@ -854,7 +840,6 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
             if (!await storage.removing?.(COMPUTER)) throw error;
           });
           computers.delete(id);
-          uploaded.clear();
         }
       });
       return storage.removing?.(COMPUTER, true);

@@ -50,7 +50,7 @@ export interface FilePart {
   /** Bytes of the original file. */
   size: number;
   text: string;
-  /** How much of the document `text` holds: always when it has pages, otherwise only when it was too long. */
+  /** How much of the document `text` holds: always when it has pages or was read elsewhere, otherwise only when it was too long. */
   extent?: Extent;
 }
 
@@ -82,6 +82,8 @@ export interface StepOutput {
   killed?: string;
   /** All that the command wrote, in bytes, if `text` has less. */
   length?: number;
+  /** In how many places a file was changed. */
+  places?: number;
   file?: GivenFile;
 }
 
@@ -93,7 +95,7 @@ export interface StepOutput {
 export interface ToolPart {
   type: "tool";
   callId: string;
-  /** `run_command`, `write_file`, `give_file`, or what else the model wrote. */
+  /** `run_command`, `write_file`, `edit_file`, `give_file`, or what else the model wrote. */
   name: string;
   state: "input-available" | "output-available" | "output-error";
   input: Readonly<Record<string, unknown>>;
@@ -241,6 +243,8 @@ interface MessageBase {
   /** The message this one follows; `null` for the first. Messages with one parent are versions of each other. */
   parentId: string | null;
   createdAt: number;
+  /** It came from a file that does not say when it was written: `createdAt` only gives it a place. */
+  undated?: true;
   parts: readonly MessagePart[];
   /** It was deleted. Only its place is left, for the messages after it. */
   erased?: boolean;
@@ -308,8 +312,6 @@ export interface Conversation {
   archived?: boolean;
   /** The user turned web search on for this chat. */
   search?: boolean;
-  /** The user lets its models use the computer. They do not search the web then. */
-  computer?: boolean;
   /** How long each of its models thinks: one of `ChatModel.thinking.levels`, or empty for as usual. */
   thinking?: Readonly<Record<string, string>>;
   /** What its models were called when they answered: one that is taken out of the catalog has no name there any more. */
@@ -381,6 +383,8 @@ export interface ChatSettings {
   forgotten?: Readonly<Record<string, number>>;
   /** Delete a chat for good this many days after its last message. Never when absent. */
   autoDeleteDays?: number;
+  /** `false`: no model may use the user's computer. */
+  computer?: false;
 }
 
 /** How long a deletion waits for the service: until it is done, or only as long as this page is open, for want of room to note it. */
@@ -390,15 +394,15 @@ export type RemovalWaits = "kept" | "page";
 export interface SavedComputer {
   /** Bytes of the last save, and when that was. Absent before the first. */
   files?: { size: number; savedAt: number };
-  /** There are files that the user attached and no save has yet. */
-  attached: boolean;
 }
 
 export interface ChatState {
   conversations: readonly Conversation[];
   projects: readonly Project[];
-  /** Absent until a run is to use it. */
+  /** Absent while nothing is saved of it. */
   computer?: SavedComputer;
+  /** It has its place at the service, so runs can use it. */
+  computerReady?: boolean;
   /** One was deleted here, and the service has not confirmed it. */
   computerWaits?: RemovalWaits;
   selectedId: string;
@@ -413,6 +417,8 @@ export interface ChatState {
     state: "loading" | "ready" | "failed";
     /** Saved chats that this version cannot read. They are left as they are. */
     unreadable: number;
+    /** The service has confirmed the settings since somebody looks here. Without it another device may have changed them. */
+    settingsHeard?: true;
     /** So are the settings, and what is shown of them is not what is stored. */
     settingsUnreadable?: boolean;
     /** The list is the one this device had, and the service was not heard yet: a chat that is not in it may be there. */
@@ -461,12 +467,14 @@ export interface Turn {
   wish?: string;
   /** The model may search the web. */
   search?: boolean;
-  /** The model may use the user's computer, whose files are stored in the place of this chat. */
-  computer?: string;
+  /** The model may use the user's computer. `chat`: where its files are stored. `files`: what the message brings, which waits at the service for this run. */
+  computer?: { chat: string; files: readonly { id: string; name: string }[] };
   /** One of the model's `thinking.levels`. Absent, the model does as usual. */
   thinking?: string;
   /** Also give the conversation a short title. */
   title?: boolean;
+  /** The service ends the run when it has lasted or written so much. Only for one that is not stored and does nothing but write. */
+  limit?: { seconds: number; bytes: number; /** It ends when another such run needs its place. */ yields?: boolean };
   /** Absent for a temporary chat, of which the service stores nothing. */
   store?: TurnStore;
 }
@@ -530,13 +538,17 @@ export interface Transcript {
 export interface Features {
   /** `provider`: who gets the queries, by the name to show. */
   search?: { provider: string; perDay: number };
-  /** A computer that the user's models may use. `maxFileBytes`: of a file for it. */
-  computer?: { maxFileBytes: number };
+  /** A computer that the user's models may use. `maxFileBytes`, `maxFiles`: what a message may bring for it. */
+  workspace?: { maxFileBytes: number; maxFiles: number };
   transcription?: { model: string; maxBytes: number; maxSeconds: number };
   /** Copies of chats for whoever has their link. `page`: the origin that shows them. */
   shares?: { page: string; maxBytes: number; maxDays: number };
   /** A run may say how long the model thinks. */
   reasoning?: object;
+  /** A run on the side may have a limit of its own, up to this. */
+  limit?: { maxSeconds: number; maxBytes: number };
+  /** It tells closed devices that a reply is ready. `web`: by the push services of browsers, which need its key. */
+  push?: { web?: { key: string } };
 }
 
 /**
@@ -563,8 +575,12 @@ export interface ChatTransport {
   features(signal: AbortSignal): Promise<Features>;
   /** Turns a recording into text in the verified hardware. The service keeps neither. */
   transcribe(recording: Recording, signal: AbortSignal): Promise<Transcript>;
-  /** Starts the turn's run and stores its records with it. With an id the service already knows, cancelled ones included, it does nothing. */
-  start(turn: Turn, signal: AbortSignal): Promise<StartedRun>;
+  /** Has this device told of replies at the address of its push service. */
+  keepPush(device: string, address: string): Promise<void>;
+  /** Tells it of nothing any more. */
+  forgetPush(device: string): Promise<void>;
+  /** Starts the turn's run and stores its records with it. With an id the service already knows, cancelled ones included, it does nothing. Once `computerOff` aborts, nothing leaves any more with `turn.computer`: the turn goes without. */
+  start(turn: Turn, signal: AbortSignal, computerOff?: AbortSignal): Promise<StartedRun>;
   /**
    * The run's events after this cursor, then new ones as they happen, up to its
    * `end`. `alive` passes on that the service wrote to say it is still there.

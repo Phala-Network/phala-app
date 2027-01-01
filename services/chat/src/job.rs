@@ -13,13 +13,15 @@ use zeroize::Zeroizing;
 use crate::crypto::{ChatKey, OVERHEAD, RecordPlace};
 use crate::error::{ErrorKind, Result};
 use crate::gateway::{Exchange, ReplyRequest};
+use crate::push;
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{EndState, Event, Found, ReplyError, SearchError};
+use crate::request::Limit;
 use crate::search::{self, Page};
 use crate::store::{self, RunKind, RunState, Writer};
 use crate::title;
-use crate::tools::{Tools, Wish};
-use crate::workspace::Workspace;
+use crate::tools::{Tool, Tools, Wish};
+use crate::workspace::{COMPUTER_BYTES, Workspace};
 use crate::{App, now_ms};
 
 const RUN_TIME: Duration = Duration::from_secs(30 * 60);
@@ -35,6 +37,8 @@ pub struct ReplyStore {
     /// The last revision written, and what it counts.
     pub revision: i64,
     pub cost: i64,
+    /// The number of the last write among the changes of the vault.
+    pub seq: i64,
     /// How the last write began, if nobody said whether it was committed.
     pub unsure: Option<Vec<u8>>,
 }
@@ -50,8 +54,10 @@ pub struct Job {
     pub title_prompt: Option<Zeroizing<String>>,
     /// What the model may do besides writing.
     pub tools: Option<Tools>,
-    /// Only with `Tools::Computer`.
+    /// Only with `Tool::Computer`.
     pub workspace: Option<Workspace>,
+    /// Ends the run earlier than the service would.
+    pub limit: Option<Limit>,
     pub store: Option<ReplyStore>,
     pub active: Arc<ActiveRun>,
     /// Counts it among the runs of its vault.
@@ -146,7 +152,10 @@ pub enum Outcome {
 impl Job {
     /// `held` is what the run holds once its request is sent.
     pub async fn run(mut self, held: usize) {
-        let deadline = Instant::now() + RUN_TIME;
+        let time = self
+            .limit
+            .map_or(RUN_TIME, |limit| Duration::from_secs(limit.seconds));
+        let deadline = Instant::now() + time;
         let mut workspace = self.workspace.take();
         let outcome = self.generate(&mut workspace, deadline, held).await;
         let (state, error) = match outcome {
@@ -191,7 +200,7 @@ impl Job {
         &mut self,
         workspace: &mut Option<Workspace>,
         deadline: Instant,
-        held: usize,
+        mut held: usize,
     ) -> Outcome {
         let mut added = Vec::new();
         // Only the runs of a stored chat share one.
@@ -224,11 +233,21 @@ impl Job {
             let (Some(tools), Some(wish)) = (tools, wish) else {
                 return Outcome::Done(exchange);
             };
+            let tool = tools.named(&wish.name);
             if !has_room(self) {
                 return self.cut_off();
             }
-            let step = match (tools, &mut *workspace) {
-                (Tools::Computer, Some(workspace)) => {
+            self.tools = Some(tool.into());
+            let step = match (tool, &mut *workspace) {
+                (Tool::Computer { .. }, Some(workspace)) => {
+                    if !workspace.has_room {
+                        let allowance = &self.active.allowance;
+                        if let Ok(room) = self.app.registry.room(allowance, COMPUTER_BYTES) {
+                            self.active.grow(room);
+                            held += COMPUTER_BYTES;
+                            workspace.has_room = true;
+                        }
+                    }
                     self.work(workspace, wish, &exchange, deadline).await
                 }
                 _ => self.search(wish, &exchange, deadline).await,
@@ -280,6 +299,7 @@ impl Job {
         let mut finished = false;
         let mut said = Wish::default();
         let mut wishes = false;
+        let mut left = self.limit.map_or(usize::MAX, |limit| limit.bytes);
         loop {
             let chunk = tokio::select! {
                 biased;
@@ -323,13 +343,20 @@ impl Job {
                     said.add(tools, &call);
                 }
             }
+            let length =
+                [&chunk.reasoning, &chunk.text].map(|text| text.as_ref().map_or(0, String::len));
+            let Some(rest) = left.checked_sub(length.iter().sum()) else {
+                return Err(self.cut_off());
+            };
+            left = rest;
             let fits = chunk
                 .reasoning
                 .is_none_or(|text| self.write(text, |text| Event::Reasoning { text }))
                 && chunk
                     .text
                     .is_none_or(|text| self.write(text, |text| Event::Text { text }));
-            if !fits {
+            // With nothing left, it does not wait for what the model does next.
+            if !fits || (left == 0 && chunk.finished.is_none()) {
                 return Err(self.cut_off());
             }
             if let Some(finish) = chunk.finished {
@@ -473,10 +500,12 @@ impl Job {
             state,
             error.as_ref(),
         ));
+        let is_reply = |store: &ReplyStore| store.kind == RunKind::Reply;
+        let ready = state == EndState::Done && self.store.as_ref().is_some_and(is_reply);
         let mut ended = Err(ErrorKind::Service.into());
         for attempt in 0..SAVE_TRIES {
             sleep(Duration::from_millis(500) * attempt * attempt).await;
-            ended = self.save_end(state, error.as_ref(), &content).await;
+            ended = self.save_end(state, error.as_ref(), &content, ready).await;
             // Only an unreachable database is worth another try.
             if !matches!(&ended, Err(error) if error.kind == ErrorKind::Service) {
                 break;
@@ -484,6 +513,9 @@ impl Job {
         }
         // Whoever hears of the end may start the next.
         drop(self.place);
+        if let (true, Ok(Ok(_)), Some(store)) = (ready, &ended, &self.store) {
+            push::notify(&self.app, self.vault, store.seq);
+        }
         let event = match ended {
             Ok(Ok(revision)) => Event::End {
                 state,
@@ -507,6 +539,7 @@ impl Job {
         state: EndState,
         error: Option<&ReplyError>,
         content: &[u8],
+        ready: bool,
     ) -> Result<Result<Option<i64>, RunState>> {
         let mut writer = match Writer::begin(&self.app.database.runs, self.vault).await {
             Ok(writer) => writer,
@@ -525,6 +558,9 @@ impl Job {
             };
             let found = store.find_lost(&mut writer).await?;
             return Ok(found.then_some(Some(store.revision)).ok_or(stored));
+        }
+        if ready {
+            writer.is_ready();
         }
         match &mut self.store {
             Some(store) => {
@@ -549,6 +585,8 @@ async fn write_and_commit(
     store.find_lost(&mut writer).await?;
     let before = (store.revision, store.cost);
     let begins = store.write(&mut writer, vault, content).await?;
+    // Also if nobody hears that it was committed.
+    store.seq = writer.seq();
     let committed = writer.commit().await;
     if committed.is_err() {
         (store.revision, store.cost) = before;
@@ -593,6 +631,7 @@ mod tests {
             instance: "here",
             state: RunState::Running,
             lease_seconds: 60.0,
+            limited: false,
         };
         writer.insert_run(run).await.unwrap();
         writer.commit().await.unwrap();

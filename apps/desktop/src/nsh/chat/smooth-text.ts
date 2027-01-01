@@ -1,9 +1,51 @@
-import { cleanup, effect, lifecycle, reduceMotion, signal, untracked } from "nsh";
+import { batch, cleanup, computed, effect, lifecycle, reduceMotion, signal, untracked } from "nsh";
 
-/** How long what has arrived may take to show. The service sends every 100 ms, so a late piece leaves no gap. */
-const DRAIN = 200;
+/** How far the text that shows is behind, in ms. The service sends every 100 ms, so a late piece leaves no gap. */
+const LEAST = 200;
+/** The farthest, for a model that writes in bursts. */
+const MOST = 800;
+/** How much longer than the pauses of late that is. */
+const SPARE = 1.8;
+/** How much of a long pause still counts at each piece after it. */
+const FORGET = 0.95;
+/** Between two pieces, before any pause was seen. */
+const USUAL = 100;
+/** The speed of the model is that of about so many ms. */
+const LATELY = 1500;
+/** Until it has written for so long there is no telling it. */
+const UNKNOWN = 300;
+/** A wrong distance to what has arrived is put right over about this time, too slowly to be seen. */
+const SETTLE = 800;
+/** How long the rest takes to run out once all is written. */
+const RUN_OUT = 250;
+/** Another speed is taken up over this many ms. */
+const EASE = 120;
 /** The longest word that is waited for. */
 const WORD = 24;
+
+/** What grows on the page changes in each frame, all of it in one go, but no more than about 60 times a second. */
+const BEAT = 12;
+/** Each says whether there is more to do. */
+const waiting = new Set<(now: number) => boolean>();
+let frame = 0;
+let last = -BEAT;
+const look = () => {
+  const now = performance.now();
+  frame = 0;
+  if (now - last >= BEAT) {
+    last = now;
+    batch(() => { for (const step of [...waiting]) if (!step(now)) waiting.delete(step); });
+  }
+  if (waiting.size) frame ||= requestAnimationFrame(look);
+};
+/** Runs `step` at each beat from `start` on, for as long as it says that there is more to do. */
+export const onBeats = (step: (now: number) => boolean) => ({
+  start() {
+    waiting.add(step);
+    frame ||= requestAnimationFrame(look);
+  },
+  stop() { waiting.delete(step); },
+});
 
 /** Letters of scripts that put spaces between words. */
 const LETTER = /^(?![\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}])[\p{L}\p{M}\p{N}_'’]/u;
@@ -53,24 +95,50 @@ export function cutBefore(text: string, at: number, from: number): number {
 }
 
 /**
- * How much of an arriving text to show. Each arrival sets the speed at which all
- * that waits is shown within `DRAIN`, as assistant-ui's `useSmooth` (MIT) does in
- * each frame: set once, the speed is even while the pieces arrive evenly, and it
- * follows theirs, so the wait never grows.
+ * How much of an arriving text to show. It goes at the speed at which the model has
+ * written of late, pauses included, so neither the size of a piece nor a late one shows
+ * in it. How far behind it goes follows those pauses, as the jitter buffer of a call
+ * does (WebRTC's NetEq). That the speed of arrival leads is the idea of Hugging Face's
+ * chat-ui (Apache-2.0) and LobeHub's streamdown (MIT).
  */
 export function createPace(shown: number) {
-  let from = shown;
-  let to = shown;
-  let since = 0;
-  const at = (now: number) => from + (to - from) * Math.min(1, Math.max(0, now - since) / DRAIN);
+  let at = shown;
+  let length = shown;
+  let speed = 0;
+  let goal = 0;
+  let moved = 0;
+  let arrived: number | undefined;
+  let pause = USUAL;
+  /** The letters and the time that count for the speed of the model, the latest most. */
+  let letters = 0;
+  let time = 0;
   return {
-    arrive(length: number, now: number) {
-      from = Math.min(at(now), length);
-      to = length;
-      since = now;
+    arrive(to: number, now: number) {
+      const gap = arrived === undefined ? USUAL : now - arrived;
+      const kept = Math.exp(-gap / LATELY);
+      arrived = now;
+      letters = letters * kept + Math.max(0, to - length);
+      time = time * kept + gap;
+      pause = Math.max(gap, pause * FORGET);
+      const behind = Math.min(MOST, Math.max(LEAST, pause * SPARE));
+      const waits = Math.max(0, to - at);
+      const rate = letters / time;
+      goal = time < UNKNOWN ? waits / behind : Math.min(waits / USUAL, Math.max(rate / 4, rate + (waits - rate * behind) / SETTLE));
+      // From a standstill there is no speed to come from, and no time to lose.
+      if (at >= length) [speed, moved] = [goal, now];
+      [length, at] = [to, Math.min(at, to)];
     },
-    at: (now: number) => Math.floor(at(now)),
-    done: (now: number) => now - since >= DRAIN,
+    /** The letters to show now. */
+    move(now: number) {
+      const ms = Math.max(0, now - moved);
+      moved = Math.max(moved, now);
+      speed += (goal - speed) * (1 - Math.exp(-ms / EASE));
+      at = Math.min(length, at + speed * ms);
+      return Math.floor(at);
+    },
+    /** No more will come. */
+    finish() { speed = goal = Math.max(speed, (length - at) / RUN_OUT); },
+    done: () => at >= length,
   };
 }
 
@@ -78,6 +146,7 @@ export function createPace(shown: number) {
  * The part of an arriving text to show now, so that it flows. For the eye alone:
  * whatever else uses the text takes the whole. A text that is there already shows
  * at once, as does one that nobody sees arrive or that follows a lost connection.
+ * At its end the rest runs out, or is there at once if it was stopped or broke off.
  */
 export function smoothText(props: {
   text: () => string;
@@ -87,47 +156,62 @@ export function smoothText(props: {
   fresh: boolean;
   /** Whether its stream is lost for now. */
   lost: () => boolean;
+  /** Once no more will come: whether it ended by itself, with nothing below it. */
+  complete?: () => boolean;
 }) {
   /** Nothing for the whole text. */
   const end = signal<number | undefined>(untracked(() => props.live() ? props.fresh && !reduceMotion() ? 0 : props.text().length : undefined));
   let known = props.fresh ? "" : untracked(props.text);
-  let wasLive = untracked(props.live);
   /** What comes next catches up: with what was written before this was shown, or while the page was hidden or the stream lost. */
-  let behind = !props.fresh && wasLive;
+  let behind = !props.fresh && untracked(props.live);
+  let over = false;
+  let wasLive = untracked(props.live);
+  /** Whether what came last came word by word. What is there at once does not come in softly either. */
+  const soft = signal(props.fresh && wasLive);
   let pace = createPace(untracked(end) ?? 0);
-  let frame = 0;
-  const step = () => {
-    const now = performance.now();
-    const live = untracked(props.live);
-    const from = untracked(end) ?? 0;
-    const at = pace.at(now);
-    const over = pace.done(now);
-    if (over && !live) end.set(undefined);
-    else {
-      end.set(cutBefore(known, at, from));
-      if (!over) frame = requestAnimationFrame(step);
-    }
-  };
+  const steps = onBeats((now) => {
+    const at = pace.move(now);
+    const done = pace.done();
+    end.set(done && !untracked(props.live) ? undefined : cutBefore(known, at, untracked(end) ?? 0));
+    return !done;
+  });
   effect(() => {
     const text = props.text();
     const live = props.live();
+    // It goes on: what was there stays.
+    if (live && !wasLive) {
+      end.set(known.length);
+      pace = createPace(known.length);
+    }
+    wasLive = live;
     const away = props.lost() || lifecycle() === "background";
-    const flows = wasLive && !behind && !away && text.startsWith(known) && !reduceMotion();
+    const more = live || (untracked(end) !== undefined && props.complete?.());
+    const flows = more && !behind && !away && text.startsWith(known) && !reduceMotion();
     if (away) behind = true;
     else if (text !== known) behind = false;
-    wasLive = live;
-    cancelAnimationFrame(frame);
+    if (flows) { if (text !== known) soft.set(true); }
+    // At its own end all came word by word, and the last words are still coming in.
+    else if (live || untracked(end) !== undefined) soft.set(false);
     if (!flows) {
+      steps.stop();
       end.set(live ? text.length : undefined);
       pace = createPace(text.length);
-    } else if (text.length > known.length) pace.arrive(text.length, performance.now());
+    } else {
+      const now = performance.now();
+      if (text.length > known.length) pace.arrive(text.length, now);
+      // Once: what the reply still hears of after its last word would start it anew.
+      if (!live && !over) pace.finish();
+    }
     known = text;
-    if (flows) frame = requestAnimationFrame(step);
+    over = !live;
+    if (flows) steps.start();
   });
-  cleanup(() => cancelAnimationFrame(frame));
+  cleanup(steps.stop);
   return {
-    text: () => { const at = end(); return at === undefined ? props.text() : props.text().slice(0, at); },
-    /** Whether there is more to show or to come. */
+    // Remembered, so that what arrives changes nothing on the page before it shows.
+    text: computed(() => { const at = end(); return at === undefined ? props.text() : props.text().slice(0, at); }),
+    soft: () => soft(),
+    /** Whether there is more to come or to show. */
     flowing: () => end() !== undefined,
   };
 }

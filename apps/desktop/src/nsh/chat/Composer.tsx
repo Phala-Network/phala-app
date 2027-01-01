@@ -4,7 +4,6 @@ import type { Tone } from "../../shared/contracts";
 import { ActionMenu, Button, Hint, Icon, IconButton, icons, isCovered, isPhone, isTiny, LIT_QUIET, PressTarget, SWAP, TONE_TEXT, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri, takeOne } from "./attachments";
-import { turnComputerOn } from "./Computer";
 import { type Dictated, type DictationField, withSpoken } from "./dictation";
 import { DictateButton, DictationBar } from "./DictationBar";
 import { withQuote } from "./engine/quote";
@@ -116,7 +115,7 @@ async function addAttachments(store: ChatStore, name: string, choose: (limit: nu
     queue = queue.then(async () => {
       if (abort.signal.aborted) return;
       const result = await readSource(source, {
-        signal: abort.signal, original: store.features().computer?.maxFileBytes, room: roomFor(store.unsent.draft(chat).attachments, store.modelIn(conversation()), projectSize(store, conversation())), readPdf: store.readPdf, shrinkPicture: store.shrinkPicture,
+        signal: abort.signal, original: store.features().workspace?.maxFileBytes, room: roomFor(store.unsent.draft(chat).attachments, store.modelIn(conversation()), projectSize(store, conversation())), readPdf: store.readPdf, shrinkPicture: store.shrinkPicture,
         onPage: (read, of) => store.unsent.writeReading(id, (draft) => ({ ...draft, reading: draft.reading.map((item) => item.id === id ? { ...item, pages: { read, of } } : item) })),
       });
       if (typeof result === "string") return end(id)(result);
@@ -288,15 +287,9 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   };
   const canSearch = () => store.searches(store.model());
   const searches = () => Boolean(store.selected().search) && canSearch();
-  const canCompute = () => store.usesComputer(store.model()) && !store.selected().temporary;
-  const computes = () => Boolean(store.selected().computer) && canCompute();
   /** What a model may use besides what it knows, where the service has it. */
   const helpers = () => [
     ...(store.features().search ? [{ label: t(!canSearch() ? "webSearch.otherModel" : searches() ? "webSearch.turnOff" : "webSearch.title"), icon: icons.globe, symbol: "globe" as const, disabled: !canSearch(), onSelect: () => void (searches() ? Promise.resolve(store.engine.setSearch(false)) : turnSearchOn(store)).then(refocusAfter) }] : []),
-    ...(store.features().computer ? [{
-      label: t(store.selected().temporary ? "computer.temporary" : !canCompute() ? "computer.otherModel" : computes() ? "computer.turnOff" : "computer.title"), icon: icons.monitor, symbol: "desktopcomputer" as const,
-      disabled: !canCompute(), onSelect: () => void (computes() ? Promise.resolve(store.engine.setComputer(false)) : turnComputerOn(store)).then(refocusAfter),
-    }] : []),
   ];
   const choosing = signal(false);
   /** A phone on its side with the keyboard up has room for one row: a line of the field, and sending. The rest is back when the keyboard goes, and stays while the list of models is open: that is part of it, and the keyboard is for its search. */
@@ -394,7 +387,6 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
             </ActionMenu>
           </If>
           <If when={searches() && !props.editing}><TurnedOn icon={icons.globe} label={t("webSearch.on")} off={t("webSearch.turnOff")} onPress={() => { store.engine.setSearch(false); refocus(); }} /></If>
-          <If when={computes() && !props.editing}><TurnedOn icon={icons.monitor} label={t("computer.on")} off={t("computer.turnOff")} onPress={() => { store.engine.setComputer(false); refocus(); }} /></If>
           <View class={`min-w-0 flex-1 ${isPhone ? "items-start" : "items-end"}`}><ModelPicker store={store} open={choosing} box={box()} onReady={(open) => { chooseModel = open; }} onChosen={refocusAfter} /></View>
           <DictateButton dictations={store.dictations} onPress={dictate} />
           {sending()}

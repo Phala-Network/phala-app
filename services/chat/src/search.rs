@@ -22,7 +22,7 @@ use crate::tools::Wish;
 pub const PROVIDER: &str = "Exa";
 pub const PROVIDER_ADDRESS: &str = "https://api.exa.ai/search";
 /// The tool, as the model calls it.
-const NAME: &str = "web_search";
+pub const NAME: &str = "web_search";
 /// In one run.
 pub const SEARCHES: usize = 3;
 /// What a run holds more if it may search: its request to send it again, what the

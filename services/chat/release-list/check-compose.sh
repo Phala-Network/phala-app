@@ -55,7 +55,7 @@ wrong=$(jq -r --argjson compose "$compose" --slurpfile entry "$1" --arg kind "$k
     must("public_logs is not false"; .public_logs == false),
 
     if $kind == "chat" then
-        ["DATABASE_URL", "SEARCH_KEY"] as $secrets
+        ["DATABASE_URL", "SEARCH_KEY", "PUSH_KEY"] as $secrets
         | must("the disk of an earlier release is kept"; .requirements == {ephemeral_data_disk: true}),
         ((.allowed_envs - $secrets)[] | "allowed_envs \(.)"),
         ($compose

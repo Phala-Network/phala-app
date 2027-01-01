@@ -1,7 +1,8 @@
 //! One instance. `phala-chat-service <settings.json>`: the file is part of the
 //! measured compose, so that whoever checks the machine checks it too. From the
 //! environment, which its operator can change unseen, come only the secrets
-//! `DATABASE_URL` and `SEARCH_KEY`, the key of the search provider.
+//! `DATABASE_URL`, `SEARCH_KEY`, the key of the search provider, and `PUSH_KEY`, which
+//! says to push services who sends.
 
 use std::io::IsTerminal;
 use std::net::SocketAddr;
@@ -10,8 +11,8 @@ use std::process::ExitCode;
 
 use axum::http::HeaderValue;
 use chat_service::{
-    ComputerConfig, Config, GatewayRelease, ISSUERS, PROVIDER_ADDRESS, QuoteCheck, ReleaseList,
-    ReleaseSource, SearchConfig, SourceProvenance, Timing,
+    ComputerConfig, Config, GatewayRelease, ISSUERS, PROVIDER_ADDRESS, PushConfig, PushServices,
+    QuoteCheck, ReleaseList, ReleaseSource, SearchConfig, SourceProvenance, Timing,
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -37,6 +38,11 @@ struct Settings {
     search: Option<SearchSettings>,
     /// Without it no run may use a computer.
     computer: Option<ComputerSettings>,
+    /// Set once every instance knows runs with a limit of their own (deploy/README.md).
+    #[serde(default)]
+    limited_runs: bool,
+    /// Without it no device is told of a reply while it is closed.
+    push: Option<PushSettings>,
     /// Web origins that may call the service.
     origins: Vec<String>,
     /// The web origin of the page that reads shared chats. Without it nobody shares.
@@ -68,6 +74,13 @@ enum Accepted {
 struct SearchSettings {
     /// How often a person may search in a day.
     per_day: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PushSettings {
+    /// Whom a push service may write to: a `mailto:` or `https:` address.
+    contact: String,
 }
 
 #[derive(Deserialize)]
@@ -140,6 +153,16 @@ async fn serve() -> Result<(), Failure> {
         }),
         None => None,
     };
+    let push = match settings.push {
+        Some(PushSettings { contact }) => Some(PushConfig {
+            key: std::env::var("PUSH_KEY")
+                .map_err(|_| "PUSH_KEY is not set")?
+                .into(),
+            contact,
+            services: PushServices::Known,
+        }),
+        None => None,
+    };
     let origins = settings.origins.iter();
     let config = Config {
         instance: settings.instance,
@@ -156,6 +179,8 @@ async fn serve() -> Result<(), Failure> {
         transcription_model: settings.transcription_model,
         search,
         computer,
+        limited_runs: settings.limited_runs,
+        push,
         origins: origins
             .map(|origin| HeaderValue::from_str(origin))
             .collect::<Result<_, _>>()?,

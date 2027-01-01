@@ -1,5 +1,5 @@
-import { Image, token, type JSX } from "nsh";
-import type { IconSource } from "./icons";
+import { Image, token, View, type JSX } from "nsh";
+import { icons, type IconSource } from "./icons";
 
 /**
  * A Lucide icon of `icons`, tinted the text color (`muted` for secondary
@@ -8,5 +8,13 @@ import type { IconSource } from "./icons";
  */
 export function Icon(props: { source: IconSource; size?: number; muted?: boolean; color?: string }): JSX.Element {
   const color = () => props.color ?? token(props.muted ? "muted-foreground" : "foreground");
-  return <Image src={props.source} accessibilityElementsHidden style={{ width: props.size ?? 16, height: props.size ?? 16, tintColor: color() }} />;
+  const size = () => props.size ?? 16;
+  return (
+    // A browser draws an image a moment after it comes to the page. Stop takes the place of Send just then, and is only a square.
+    <If when={props.source === icons.stop} else={<Image src={props.source} accessibilityElementsHidden style={{ width: size(), height: size(), tintColor: color() }} />}>
+      <View accessibilityElementsHidden style={{ width: size(), height: size(), padding: size() / 8 }}>
+        <View class="flex-1" style={{ backgroundColor: color(), borderRadius: size() / 12 }} />
+      </View>
+    </If>
+  );
 }

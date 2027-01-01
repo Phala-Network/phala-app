@@ -17,13 +17,16 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::job::{Job, ReplyStore, supervise};
 use crate::registry::{ActiveRun, RunKey};
 use crate::reply::{ReplyHead, ReplyLog};
-use crate::request::{ComputerIn, Prepared, SecretText, StoreIn, prepare, reserve_base};
+use crate::request::{ComputerIn, Limit, Prepared, SecretText, StoreIn, prepare, reserve_base};
 use crate::store::{self, DeleteDate, NewRun, Run, RunKind, RunState, Writer};
-use crate::tools::Tools;
+use crate::tools::{Tool, Tools};
 use crate::workspace::Workspace;
 use crate::{App, Stage, now};
 
+/// Of runs with a limit of their own, and again of the others.
 const STARTS_PER_MINUTE: i64 = 20;
+/// Of these, as many are kept for runs that do not yield.
+const STARTS_KEPT: i64 = 10;
 /// Ids older than this are refused. Runs are kept twice as long, so an id is
 /// always known for as long as it could start.
 const ID_AGE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -58,7 +61,6 @@ pub async fn start(
         return Err(Error::from(ErrorKind::Service).retry_after(1));
     }
     check_id(id)?;
-    let place = allowance.run()?;
     // Before anything is built from what the client sent.
     let mut room = app
         .registry
@@ -75,18 +77,26 @@ pub async fn start(
         tools,
         computer,
         parts,
+        limit,
         store: input,
     } = prepared?;
-    let offered = match tools {
-        None => true,
-        Some(Tools::Search) => app.search.is_some(),
-        Some(Tools::Computer) => app.computers.is_some(),
+    let place = match limit {
+        Some(limit) => allowance.limited_run(limit.yields).await?,
+        None => allowance.run()?,
     };
-    if !offered {
+    let offered = |tool| match tool {
+        Tool::Search => app.search.is_some(),
+        Tool::Computer { .. } => app.computers.is_some(),
+    };
+    if !tools.is_none_or(|tools| tools.all().all(offered)) {
         return Err(ErrorKind::InvalidRequest.into());
     }
     let workspace = match computer {
-        Some(ComputerIn { chat_id, key }) => Some(Workspace::new(chat_id, chat_key(&key)?)),
+        Some(ComputerIn {
+            chat_id,
+            key,
+            files,
+        }) => Some(Workspace::new(chat_id, chat_key(&key)?, files)),
         None => None,
     };
     if let Some(reasoning) = &request.reasoning {
@@ -101,7 +111,7 @@ pub async fn start(
     let target = input
         .as_ref()
         .map(|store| (store.chat_id, store.reply.record_id));
-    check_starts(&mut writer).await?;
+    check_starts(&mut writer, limit).await?;
     if let Some((chat, _)) = target
         && writer.is_busy(chat, kind).await?
     {
@@ -133,6 +143,7 @@ pub async fn start(
             instance: &app.instance,
             state: RunState::Running,
             lease_seconds: app.timing.lease.as_secs_f64(),
+            limited: limit.is_some(),
         })
         .await?;
     let mut log = ReplyLog::new(
@@ -164,6 +175,9 @@ pub async fn start(
     writer.commit().await?;
 
     let active = Arc::new(ActiveRun::new(owner, allowance, log, room));
+    if limit.is_some_and(|limit| limit.yields) {
+        active.allowance.note_yielding(&active);
+    }
     app.registry.insert((vault, id), active.clone());
     let job = Job {
         app: app.clone(),
@@ -175,6 +189,7 @@ pub async fn start(
         title_prompt,
         tools,
         workspace,
+        limit,
         store,
         active: active.clone(),
         place,
@@ -217,7 +232,7 @@ pub async fn cancel(app: &App, owner: &Owner, vault: Uuid, id: Uuid) -> Result<R
         };
     }
     check_id(id).map_err(|_| ErrorKind::NotFound)?;
-    check_starts(&mut writer).await?;
+    check_starts(&mut writer, None).await?;
     let run = writer
         .insert_run(NewRun {
             id,
@@ -226,8 +241,10 @@ pub async fn cancel(app: &App, owner: &Owner, vault: Uuid, id: Uuid) -> Result<R
             instance: &app.instance,
             state: RunState::Stopped,
             lease_seconds: 0.0,
+            limited: false,
         })
         .await?;
+    writer.delete_run_files(id).await?;
     writer.commit().await?;
     Ok(run)
 }
@@ -263,7 +280,7 @@ pub async fn keep_leases(app: &App) -> Result<()> {
 }
 
 /// A client-made UUIDv7 from the last 24 hours.
-fn check_id(id: Uuid) -> Result<()> {
+pub fn check_id(id: Uuid) -> Result<()> {
     let invalid = || Error::from(ErrorKind::InvalidRequest);
     let made = match (id.get_version_num(), id.get_timestamp()) {
         (7, Some(time)) => Duration::from_secs(time.to_unix().0),
@@ -276,8 +293,12 @@ fn check_id(id: Uuid) -> Result<()> {
     Ok(())
 }
 
-async fn check_starts(writer: &mut Writer) -> Result<()> {
-    if writer.recent_starts().await? >= STARTS_PER_MINUTE {
+async fn check_starts(writer: &mut Writer, limit: Option<Limit>) -> Result<()> {
+    let kept = match limit {
+        Some(Limit { yields: true, .. }) => STARTS_KEPT,
+        _ => 0,
+    };
+    if writer.recent_starts(limit.is_some()).await? >= STARTS_PER_MINUTE - kept {
         return Err(Error::from(ErrorKind::RateLimit).retry_after(60));
     }
     Ok(())
@@ -357,6 +378,7 @@ async fn store_input(
         kind,
         revision,
         cost,
+        seq: 0,
         unsure: None,
     };
     Ok((store, base))

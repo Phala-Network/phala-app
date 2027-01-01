@@ -1,15 +1,16 @@
 // Asks for replies: what a model reads, what is kept of it, and room for more.
 import { isUsable, nextToCover, shortened } from "./compaction";
 import { uuidv7 } from "./ids";
+import { cleanName } from "./names";
 import { askMemory, memoryText, ownWords, withAnswer } from "./memory";
-import type { Records, Upload } from "./records";
+import type { Records } from "./records";
 import { beginRun } from "./reply";
 import type { Start } from "./runs";
-import type { Chats } from "./state";
+import { allowsComputer, type Chats } from "./state";
 import { mergeItems } from "./stored";
-import { activePath, append, attachmentsOf, textOf, versionsOf } from "./tree";
-import { type Bytes, fromBase64, utf8 } from "../service/bytes";
-import type { AssistantMessage, Attachment, ChatSettings, ChatTransport, Conversation, FilePart, Memory, Message, Turn } from "./types";
+import { activePath, append, attachmentsOf, isWholeFile, textOf, versionsOf } from "./tree";
+import { type Bytes, utf8 } from "../service/bytes";
+import type { AssistantMessage, ChatSettings, ChatTransport, Conversation, Features, FilePart, Memory, Turn } from "./types";
 
 export interface AskingOptions {
   transport: ChatTransport;
@@ -17,12 +18,14 @@ export interface AskingOptions {
   contextLength?: (model: string) => number | undefined;
   /** Whether this model can search the web now. Without it none can. */
   searches?: (model: string) => boolean;
-  /** The same for the user's computer. */
-  usesComputer?: (model: string) => boolean;
+  /** The user's computer, as far as the service lets this model use it. */
+  computerFor?: (model: string) => Features["workspace"];
   /** A document as the user attached it, if it is still at hand. */
   originalOf?: (attachment: string) => Bytes | undefined;
   /** How long the user wants this model to think in this chat, empty for as usual. Without it, or without an answer, that cannot be chosen. */
   thinking?: (model: string, conversation: Conversation) => string | undefined;
+  /** For a run that nobody waits for, so that it ends though this device is gone. Nothing where the service keeps to none. */
+  limit?: () => Turn["limit"];
   /** What a model is called, while the catalog has it. */
   nameOf?: (model: string) => string | undefined;
   chats: Chats;
@@ -32,13 +35,15 @@ export interface AskingOptions {
   answered: <T>(task: Promise<T>) => Promise<T>;
   follow: (id: string, replyId: string, begin: Start) => Promise<void>;
   reconnect: () => void;
+  /** Has the place for the computer made, which takes a while. */
+  makeComputer: () => void;
 }
 
 /** Names of 255 bytes at most, each a single step of a path that reads as it is, and no two alike. */
 export function uploadNames(names: readonly string[]): string[] {
   const taken = new Set<string>();
   return names.map((name) => {
-    const clean = name.replace(/[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069/\\]/gu, "_").trim().replace(/^\.+$/, "") || "file";
+    const clean = cleanName(name);
     const [, stem, ending] = /^(.+?)(\.[^.]{1,16})?$/s.exec(clean)!;
     for (let number = 1; ; number++) {
       const end = `${number > 1 ? ` (${number})` : ""}${ending ?? ""}`;
@@ -52,11 +57,8 @@ export function uploadNames(names: readonly string[]): string[] {
   });
 }
 
-/** What the user attached since a model last used the computer: one with saved files has everything from before. */
-function newAttachments(messages: readonly Message[], saved: boolean): Attachment[] {
-  const last = !saved ? -1 : messages.findLastIndex((message) => message.role === "assistant" && message.parts.some(({ type }) => type === "tool"));
-  return messages.slice(last + 1).flatMap((message) => message.role === "user" ? attachmentsOf(message) : []);
-}
+/** After this a question goes without the computer. */
+const FILES_TIME = 60_000;
 
 /** A reply to write again: the messages down to it, and what should be different. */
 type Again = Required<Pick<Turn, "messages" | "wish">>;
@@ -82,25 +84,51 @@ export function createAsking(options: AskingOptions) {
       return { ...file, type: "file" as const, text: await text };
     })) : undefined;
   };
-  /** The computer gets files as they were. Of a document that is not at hand any more, it gets the text. */
-  const prepareComputer = async (conversation: Conversation | undefined, before: AssistantMessage) => {
-    const path = conversation ? activePath(conversation) : [];
-    const files = newAttachments(path.slice(0, path.findIndex(({ id }) => id === before.id)), Boolean(records.computer()?.files)).map((part): Upload => {
-      if (part.type === "image") return { id: part.id, name: part.name, content: () => fromBase64(part.dataUrl.slice(part.dataUrl.indexOf(",") + 1)) };
+  /** What this model may use of the computer in this chat now. */
+  const computerNow = (id: string, model: string) => find(id)?.temporary !== true && allowsComputer(state()) ? options.computerFor?.(model) : undefined;
+  /**
+   * Sends the documents of the question to the service, for this run alone, as they were attached. Of one that is not
+   * at hand any more it gets the text. It ends with each of the signals. Whatever goes wrong, the question goes without the computer.
+   */
+  const prepareComputer = async (id: string, { parentId, model }: AssistantMessage, run: string, signals: readonly AbortSignal[]): Promise<Turn["computer"]> => {
+    const offered = computerNow(id, model);
+    const question = find(id)?.messages.find((message) => message.id === parentId);
+    if (!offered || !question) return undefined;
+    const chat = records.computerPlace();
+    if (!chat) {
+      // For the next question.
+      options.makeComputer();
+      return undefined;
+    }
+    const files = attachmentsOf(question).flatMap((part) => {
+      if (part.type !== "file") return [];
       const original = options.originalOf?.(part.id);
-      const whole = original ?? utf8(part.text);
-      return { id: part.id, name: original || whole.length === part.size ? part.name : `${part.name}.txt`, content: () => whole };
-    });
+      const data = original ?? utf8(part.text);
+      return [{ id: part.id, name: original || isWholeFile(part) ? part.name : `${part.name}.txt`, data }];
+    }).filter(({ data }) => data.length <= offered.maxFileBytes).slice(0, offered.maxFiles);
     const names = uploadNames(files.map(({ name }) => name));
-    const id = await records.prepareComputer(files.map((file, index) => ({ ...file, name: names[index]! })));
-    publish({ ...state(), computer: records.computer() });
-    return id;
+    const late = new AbortController();
+    const timer = setTimeout(() => late.abort(), FILES_TIME);
+    const abandon = () => late.abort();
+    for (const signal of signals) signal.addEventListener("abort", abandon);
+    try {
+      for (const file of files) {
+        if (late.signal.aborted || signals.some(({ aborted }) => aborted) || !records.sendRunFile) return undefined;
+        await records.sendRunFile(run, chat, file, late.signal);
+      }
+      return { chat, files: files.map((file, index) => ({ id: file.id, name: names[index]! })) };
+    } catch {
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+      for (const signal of signals) signal.removeEventListener("abort", abandon);
+    }
   };
   const instructionsFor = (conversation: Conversation) =>
     [state().settings.instructions, projectOf(conversation)?.instructions, state().settings.remember && !conversation.temporary && memoryText(state().settings.memories ?? [])].filter(Boolean).join("\n\n") || undefined;
 
   /** `seen` is the list that was edited, when that took a while: what changed since stays changed. */
-  const setMemory = (change: Pick<ChatSettings, "remember" | "memories">, seen?: readonly Memory[]) => {
+  const setMemory = (change: Pick<ChatSettings, "remember" | "memories" | "computer">, seen?: readonly Memory[]) => {
     // It could never be stored.
     if (state().history.settingsUnreadable) return;
     if (seen && change.memories) change = { ...change, memories: mergeItems(seen, change.memories, state().settings.memories ?? []) };
@@ -118,7 +146,7 @@ export function createAsking(options: AskingOptions) {
     const text = ownWords(textOf(question));
     if (!text) return;
     const { memories: asked = [] } = state().settings;
-    const turn: Turn = { id: uuidv7(now()), model: reply.model, instructions: askMemory(asked), messages: [{ ...question, parts: [{ type: "text", text }] }] };
+    const turn: Turn = { id: uuidv7(now()), model: reply.model, instructions: askMemory(asked), messages: [{ ...question, parts: [{ type: "text", text }] }], limit: options.limit?.() };
     let answer = "";
     try {
       await answered(transport.start(turn, lifetime.signal));
@@ -127,6 +155,8 @@ export function createAsking(options: AskingOptions) {
         const { event } = item;
         if (event.type === "snapshot") answer = textOf(event);
         else if (event.type === "text") answer += event.text;
+        // The last fact may be half of one.
+        else if (event.type === "finish" && event.truncated) return;
         else if (event.type === "end" && event.state !== "done") return;
       }
     } catch {
@@ -145,11 +175,10 @@ export function createAsking(options: AskingOptions) {
     const path = activePath(conversation);
     const { temporary } = conversation;
     const { messages, compaction } = shortened(conversation, resume ? path : again?.messages ?? path.slice(0, -1));
-    const computer = Boolean(conversation.computer && !temporary && options.usesComputer?.(before.model));
-    void follow(id, before.id, { before, computer, turn: {
+    void follow(id, before.id, { before, turn: {
       id: begun.run.id, model: before.model, resume, instructions: instructionsFor(conversation),
       messages, summary: compaction && textOf(compaction), wish: again?.wish,
-      search: (!computer && conversation.search && options.searches?.(before.model)) || undefined,
+      search: (conversation.search && options.searches?.(before.model)) || undefined,
       thinking: options.thinking?.(before.model, conversation) || undefined,
       title: (conversation.messages.length === 2 && !conversation.renamed && !temporary) || undefined,
     } });
@@ -213,5 +242,5 @@ export function createAsking(options: AskingOptions) {
     return open();
   };
 
-  return { wishes, filesFor, prepareComputer, setMemory, remember, makeRoom, goOn, answer, run, free };
+  return { wishes, filesFor, computerNow, prepareComputer, setMemory, remember, makeRoom, goOn, answer, run, free };
 }

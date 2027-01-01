@@ -4,13 +4,13 @@ import { Button, icons, Muted, type Pane, PaneBack, Panes, panesFit, Section, Se
 import { type Account, type AccountStore, payerOf } from "./account-store";
 import { aboutPayer } from "./account-usage";
 import { AccountAvatar } from "./Account";
-import { ComputerSetting } from "./Computer";
+import { ComputerSetting, ComputerSwitch } from "./Computer";
 import { setLock } from "./AppLock";
 import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dialogs";
 import { aboutDictation } from "./DictationBar";
 import { language, languageOptions } from "../language";
 import { countText, sentences, t } from "./i18n";
-import { enterKey, lockAfter, readingSpeed, textSize } from "./preferences";
+import { enterKey, lockAfter, nextQuestions, nextQuestionsOn, readingSpeed, textSize } from "./preferences";
 import { noticePermission, noticesOn, setReplyNotices } from "./reply-notice";
 import { MAX_INSTRUCTIONS } from "./engine/types";
 import { CodeSettings } from "./RecoveryCode";
@@ -212,6 +212,11 @@ export function ChatSettings(props: ChatSettingsProps) {
             </SettingRow>
           </If>
           {AskSetting && <AskSetting />}
+          <If when={store.features().limit}>
+            <SettingRow title={t("next.setting")} description={t("next.about")}>
+              <Switch label={t("next.setting")} checked={nextQuestionsOn()} onToggle={(on) => nextQuestions.set(on ? "on" : "off")} />
+            </SettingRow>
+          </If>
           <If when={store.aloud.offered()}>
             <SettingRow title={t("aloud.start")} description={t("aloud.about")}>
               <Select compact label={t("aloud.speed")} value={readingSpeed.value()} options={SPEEDS.map((value) => ({ value, label: `${value}×` }))} onChange={readingSpeed.set} />
@@ -219,8 +224,8 @@ export function ChatSettings(props: ChatSettingsProps) {
           </If>
           <If when={noticePermission()}>
             {(permission) => (
-              <SettingRow title={t("notice.setting")} description={t(permission() === "denied" ? isWeb ? "notice.deniedWeb" : "notice.denied" : isWeb ? "notice.aboutWeb" : "notice.about")}>
-                <Switch label={t("notice.setting")} checked={noticesOn()} disabled={permission() === "denied"} onToggle={(on) => void setReplyNotices(on).catch(() => {})} />
+              <SettingRow title={t("notice.setting")} description={t(permission() === "denied" ? isWeb ? "notice.deniedWeb" : "notice.denied" : !store.push.offered() ? isWeb ? "notice.aboutWeb" : "notice.about" : !noticesOn() || store.push.active() ? "notice.aboutPush" : "notice.aboutOpen")}>
+                <Switch label={t("notice.setting")} checked={noticesOn()} disabled={permission() === "denied"} onToggle={(on) => void setReplyNotices(on).then(() => { if (noticesOn()) void store.push.start(); }).catch(() => {})} />
               </SettingRow>
             )}
           </If>
@@ -269,7 +274,7 @@ export function ChatSettings(props: ChatSettingsProps) {
           <SettingRow title={t("bin.title")} description={store.bin().length ? countText("bin.count", store.bin().length) : none("bin.none")}>
             <If when={store.bin().length}><Button label={t("common.open")} accessibilityLabel={t("settings.open", { name: t("bin.title") })} {...opens("bin")} /></If>
           </SettingRow>
-          <If when={store.features().computer}><ComputerSetting store={store} /></If>
+          <If when={store.features().workspace}><ComputerSwitch store={store} /><ComputerSetting store={store} /></If>
           <SettingRow title={t("settings.deleteAll")} description={t("settings.deleteAllAbout")} last>
             <Button variant="danger" label={t("common.delete")} disabled={empty() && !store.history().unreadable} onPress={() => void binAll(store)} />
           </SettingRow>

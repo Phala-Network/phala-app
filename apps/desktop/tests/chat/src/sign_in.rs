@@ -88,6 +88,9 @@ pub async fn serve() -> SocketAddr {
     address
 }
 
+/// What a web page asks Phala for.
+pub const PHALA_SCOPE: &str = "private-ai:api-key";
+
 /// What the request asked for, and in the end who agreed. The code is just this.
 #[derive(Deserialize, Serialize)]
 struct Asked {
@@ -97,6 +100,8 @@ struct Asked {
     code_challenge: String,
     code_challenge_method: String,
     response_type: String,
+    #[serde(default)]
+    scope: String,
     #[serde(default)]
     user: String,
     // Only Phala's page asks for these.
@@ -113,6 +118,9 @@ const FUNDINGS: [(&str, &str); 2] = [("credits", "Balance"), ("subscription", "P
 
 async fn ask(Path(issuer): Path<String>, Query(asked): Query<Asked>) -> Response {
     if asked.code_challenge_method != "S256" || asked.response_type != "code" {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    if issuer == "phala" && asked.scope != PHALA_SCOPE {
         return StatusCode::BAD_REQUEST.into_response();
     }
     let field = |name: &str, value: &str| {

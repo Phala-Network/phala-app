@@ -72,6 +72,8 @@ pub struct Calls {
     pub recordings: Vec<Recording>,
     /// What the search provider was asked.
     pub searches: Vec<Value>,
+    /// What the push service was sent: for which device, with which headers, and how much.
+    pub pushes: Vec<(String, HeaderMap, usize)>,
     receipts: HashMap<String, Value>,
 }
 
@@ -188,6 +190,7 @@ pub struct Upstream {
 
 /// Starts a gateway whose models are scripts: `quick`, `slow` (100 words, 20 ms
 /// apart), `finish:<reason>`, `endless`, `flood` (one event that never ends),
+/// `stuck` (says nothing after its first thought),
 /// `curious` (searches as often as it may, for the last message),
 /// `worker` (asks for the steps that stand in the last message, one after another),
 /// `noisy` (text that grows sixfold as JSON), `broken` (fails after some text),
@@ -207,6 +210,7 @@ pub async fn upstream() -> Upstream {
         .route("/api/oauth/account", get(redpill_account))
         .route("/private_ai/self", get(phala_self))
         .route("/search", post(web_search))
+        .route("/push/{device}", post(push_service))
         .with_state(upstream.clone());
     tokio::spawn(async move { axum::serve(issuers, router).await });
     let router = Router::new()
@@ -276,8 +280,8 @@ async fn attestation(
 /// not enforce anything for it, and says nothing of `unlisted`.
 async fn accepted_releases(State(upstream): State<Upstream>) -> Json<Value> {
     let scripts = [
-        "QUICK", "slow", "endless", "flood", "curious", "worker", "noisy", "broken", "poor",
-        "untitled", "strayed",
+        "QUICK", "slow", "endless", "flood", "stuck", "curious", "worker", "noisy", "broken",
+        "poor", "untitled", "strayed",
     ];
     let reasons = ["stop", "length", "content_filter", "a_new_reason", "error"];
     let finishing = reasons.map(|reason| format!("finish:{reason}"));
@@ -296,6 +300,23 @@ async fn accepted_releases(State(upstream): State<Upstream>) -> Json<Value> {
             },
         },
     }))
+}
+
+/// It knows every device but `gone`, and is out of order for `down`.
+async fn push_service(
+    State(upstream): State<Upstream>,
+    Path(device): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> StatusCode {
+    let status = match device.as_str() {
+        "gone" => StatusCode::GONE,
+        "down" => StatusCode::SERVICE_UNAVAILABLE,
+        _ => StatusCode::CREATED,
+    };
+    let sent = (device, headers, body.len());
+    upstream.calls.lock().unwrap().pushes.push(sent);
+    status
 }
 
 fn user(headers: &HeaderMap) -> Option<String> {
@@ -517,6 +538,9 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
         };
         let delta = |delta: Value| json!({ "choices": [{ "delta": delta, "finish_reason": null }] });
         yield event(delta(json!({ "reasoning_content": "Thinking." })));
+        if model == "stuck" {
+            std::future::pending::<()>().await;
+        }
         if model == "flood" {
             loop {
                 tokio::time::sleep(Duration::from_millis(1)).await;
@@ -585,6 +609,7 @@ pub fn quick_timing() -> Timing {
         lease: Duration::from_secs(4),
         renew_every: Duration::from_millis(300),
         save_every: Duration::from_millis(200),
+        notice_after: Duration::from_secs(1),
         ..Timing::default()
     }
 }
@@ -636,6 +661,8 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
             per_day: 50,
         }),
         computer: None,
+        limited_runs: true,
+        push: None,
         origins: Vec::new(),
         share_page: Some(HeaderValue::from_static(SHARE_PAGE)),
         timing,

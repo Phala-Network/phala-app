@@ -16,9 +16,9 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::gateway::{Reasoning, ReplyRequest};
 use crate::registry::Registry;
 use crate::reply::ENTRY;
-use crate::store::{RECORD_LIMIT, RunKind};
+use crate::store::{RECORD_LIMIT, RUN_FILES, RunKind};
 use crate::title;
-use crate::tools::Tools;
+use crate::tools::{Tool, Tools};
 
 const MESSAGES: usize = 10_000;
 const MODEL_LENGTH: usize = 256;
@@ -28,6 +28,28 @@ const RECORDS: usize = 32;
 const DEPTH: usize = 64;
 /// What the reply a run continues may hold in memory. A save copies it.
 const BASE_BYTES: usize = 16 * 1024 * 1024;
+
+/// The most that a run may ask for as its own limit.
+pub const LIMIT_SECONDS: u64 = 60;
+pub const LIMIT_BYTES: usize = 16 * 1024;
+
+/// What ends a run on the side, whatever becomes of the client that started it.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Limit {
+    pub seconds: u64,
+    /// Of all that the model writes, its reasoning included.
+    pub bytes: usize,
+    /// It ends when one that does not say so needs its place.
+    #[serde(default)]
+    pub yields: bool,
+}
+
+impl Limit {
+    fn is_small(&self) -> bool {
+        (1..=LIMIT_SECONDS).contains(&self.seconds) && (1..=LIMIT_BYTES).contains(&self.bytes)
+    }
+}
 
 /// The messages and parts stay in the request's buffer.
 #[derive(Deserialize)]
@@ -46,6 +68,7 @@ struct RunStart<'a> {
     reasoning: Option<Reasoning>,
     #[serde(borrow)]
     parts: Option<&'a RawValue>,
+    limit: Option<Limit>,
     store: Option<StoreIn>,
 }
 
@@ -55,6 +78,16 @@ struct RunStart<'a> {
 pub struct ComputerIn {
     pub chat_id: Uuid,
     pub key: SecretText,
+    /// What the message brought, as the client stored it for this run. Absent from an
+    /// older client, which does not know the step that edits a file either.
+    pub files: Option<Vec<RunFile>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunFile {
+    pub id: Uuid,
+    pub name: String,
 }
 
 #[derive(Deserialize)]
@@ -119,6 +152,16 @@ pub struct RecordIn {
     pub ciphertext: Vec<u8>,
 }
 
+impl RunFile {
+    /// A name is one step of a path, and nothing else.
+    fn is_valid(&self) -> bool {
+        let Self { name, .. } = self;
+        (1..=255).contains(&name.len())
+            && ![".", ".."].contains(&name.as_str())
+            && !name.contains(|char: char| char == '/' || char.is_control())
+    }
+}
+
 impl RunStart<'_> {
     /// A compaction is always a record of its own, from a copy of the chat whose age
     /// is known.
@@ -133,6 +176,16 @@ impl RunStart<'_> {
             && self.parts.is_none()
             && self.store.as_ref().is_none_or(stored)
     }
+
+    /// Only a reply that is one call of the model and is not stored has a limit.
+    fn may_be_limited(&self) -> bool {
+        self.kind == RunKind::Reply
+            && !self.title
+            && !self.search
+            && self.computer.is_none()
+            && self.parts.is_none()
+            && self.store.is_none()
+    }
 }
 
 /// What a start asks for, checked as far as that needs no database.
@@ -145,6 +198,7 @@ pub struct Prepared {
     pub computer: Option<ComputerIn>,
     /// The reply so far of a temporary chat.
     pub parts: Vec<Value>,
+    pub limit: Option<Limit>,
     pub store: Option<StoreIn>,
 }
 
@@ -177,15 +231,28 @@ pub fn prepare(
     if compaction && !start.may_compact() {
         return Err(ErrorKind::InvalidRequest.into());
     }
-    let tools = match (start.search, &start.computer, &start.store) {
-        (false, None, _) => None,
-        (true, None, _) => Some(Tools::Search),
-        (false, Some(computer), Some(store)) if computer.chat_id != store.chat_id => {
-            Some(Tools::Computer)
+    if start
+        .limit
+        .is_some_and(|limit| !limit.is_small() || !start.may_be_limited())
+    {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
+    let computer = match (&start.computer, &start.store) {
+        (None, _) => None,
+        (Some(computer), Some(store)) if computer.chat_id != store.chat_id => {
+            let files = computer.files.as_deref();
+            if !files.unwrap_or_default().iter().all(RunFile::is_valid)
+                || files.is_some_and(|files| files.len() > RUN_FILES)
+            {
+                return Err(ErrorKind::InvalidRequest.into());
+            }
+            let edits = files.is_some();
+            Some(Tool::Computer { edits })
         }
-        // Not both, and never for a temporary chat.
+        // Never for a temporary chat.
         _ => return Err(ErrorKind::InvalidRequest.into()),
     };
+    let tools = Tools::new(start.search, computer);
     check_list(start.messages, MESSAGES)?;
     let messages: Vec<Message<'_>> = serde_json::from_str(start.messages.get()).map_err(invalid)?;
     if messages.is_empty() {
@@ -220,6 +287,7 @@ pub fn prepare(
         tools,
         computer: start.computer,
         parts,
+        limit: start.limit,
         store: start.store,
     })
 }

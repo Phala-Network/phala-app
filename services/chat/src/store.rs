@@ -11,6 +11,8 @@
 mod chats;
 mod computers;
 mod deletion;
+mod push;
+mod run_files;
 mod runs;
 mod shares;
 mod vaults;
@@ -18,13 +20,15 @@ mod vaults;
 use std::time::Duration;
 
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
 pub use chats::*;
 pub use computers::*;
 pub use deletion::*;
+pub use push::*;
+pub use run_files::*;
 pub use runs::*;
 pub use shares::*;
 pub use vaults::*;
@@ -35,6 +39,10 @@ pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
 
 /// The channel on which instances tell each other which vault changed.
 pub const CHANGED: &str = "chat_vault_changed";
+/// The same for a vault in which something has become ready, and for one that somebody has
+/// looked at since: with the number of that change (`named`).
+pub const READY: &str = "chat_vault_ready";
+pub const SEEN: &str = "chat_vault_seen";
 
 /// How long to wait for a vault that somebody else changes, and how often to look.
 const LOCK_TIME: Duration = Duration::from_secs(5);
@@ -96,6 +104,7 @@ pub async fn purge(pool: &PgPool) -> Result<()> {
     purge_runs(pool).await?;
     purge_vaults(pool).await?;
     purge_chats(pool).await?;
+    purge_push(pool).await?;
     delete_due(pool).await?;
     end_expired(pool).await?;
     // Last, because it may take long.
@@ -113,6 +122,29 @@ async fn is_locked(error: Option<&sqlx::Error>, until: Instant) -> bool {
     locked
 }
 
+/// A change of a vault, as instances name it to each other.
+pub fn named(vault: Uuid, seq: i64) -> String {
+    format!("{vault} {seq}")
+}
+
+pub fn read_name(name: &str) -> Option<(Uuid, i64)> {
+    let (vault, seq) = name.split_once(' ')?;
+    Some((vault.parse().ok()?, seq.parse().ok()?))
+}
+
+pub async fn tell(
+    connection: impl PgExecutor<'_>,
+    channel: &str,
+    what: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("select pg_notify($1, $2)")
+        .bind(channel)
+        .bind(what)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
 /// A transaction that holds the vault's lock.
 pub struct Writer {
     tx: Transaction<'static, Postgres>,
@@ -125,6 +157,7 @@ pub struct Writer {
     deleted: bool,
     /// Kept free for the replies being written.
     reserved_bytes: i64,
+    ready: bool,
 }
 
 impl Writer {
@@ -185,6 +218,7 @@ impl Writer {
             limit_bytes,
             deleted,
             reserved_bytes: replies * RECORD_LIMIT as i64,
+            ready: false,
         }))
     }
 
@@ -199,14 +233,24 @@ impl Writer {
         .bind(self.stored_bytes)
         .execute(&mut *self.tx)
         .await?;
-        // Every instance is told once this commits.
-        sqlx::query("select pg_notify($1, $2)")
-            .bind(CHANGED)
-            .bind(self.vault.to_string())
-            .execute(&mut *self.tx)
-            .await?;
+        // Every instance is told once this commits, in this order: whoever then asks for the
+        // change is known to have seen what is ready.
+        if self.ready {
+            tell(&mut *self.tx, READY, &named(self.vault, self.seq)).await?;
+        }
+        tell(&mut *self.tx, CHANGED, &self.vault.to_string()).await?;
         self.tx.commit().await?;
         Ok(())
+    }
+
+    /// With this commit something is ready that its user may not be there for.
+    pub fn is_ready(&mut self) {
+        self.ready = true;
+    }
+
+    /// The number of the last change.
+    pub fn seq(&self) -> i64 {
+        self.seq
     }
 
     fn next_seq(&mut self) -> i64 {

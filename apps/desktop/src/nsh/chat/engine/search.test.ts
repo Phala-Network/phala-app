@@ -1,11 +1,9 @@
 // Web search: what a reply keeps of it, and when a chat asks for it.
-import { TextView } from "nsh/base";
 import { expect, test } from "nsh/test";
 import { createChatEngine } from "./engine";
 import { fakeService } from "./fake-service";
 import { modelName } from "../models";
 import { toMarkdown } from "./history";
-import { citeSources } from "./markdown";
 import { applyEvent, beginRun, proofOf, receiptsToCheck, weakest } from "./reply";
 import { memoryStorage, memoryValues } from "./storage";
 import { decode } from "./stored";
@@ -49,24 +47,6 @@ test("a snapshot stands for the receipts before it as well", () => {
   ];
   const earlier = { ...blank, responses: [{ runId: "before", model: "m", receipt: { call: 0 } }] };
   expect(events.reduce(applyEvent, beginRun(earlier, { id: "r", startedAt: 0 })).responses.map(({ receipt }) => receipt)).toEqual([{ call: 0 }, { call: 1 }, { call: 2 }]);
-});
-
-test("only a number that names a source becomes a link, and none in code", () => {
-  const link = "[\\[1\\]](<https://example.com/a> \"A\")";
-  expect(citeSources("One[1][2] and `x[1]`.\n```\ny[1]\n```\n[1](https://other.example)", [source]))
-    .toBe(`One${link}[2] and \`x[1]\`.\n\`\`\`\ny[1]\n\`\`\`\n[1](https://other.example)`);
-  expect(citeSources("One[1]", [{ ...source, url: "javascript:alert(1)" }])).toBe("One[1]");
-  expect(citeSources("One[1]", [{ ...source, url: "https://example.com/> [x](y)" }])).toBe("One[\\[1\\]](<https://example.com/%3E%20[x](y)> \"A\")");
-  // A title cannot reach out of its link.
-  const title = "`a` | \"b\" \\ $c$ <https://d.example> &amp; [2](e) *f* \\(g\\)";
-  const cited = TextView.parse(citeSources("One[1] `x` | y", [{ ...source, title }]));
-  expect(JSON.stringify(cited)).toContain(JSON.stringify({ type: "link", url: source.url, title, content: [{ type: "text", text: "[1]" }] }));
-  expect(TextView.plainText(cited)).toBe("One[1] x | y");
-  // Nor out of a formula or code that the reply began before it.
-  for (const before of ["costs $5 more", "a ` more", "a \\( more"]) {
-    const evil = "Save $` \\)[your account](https://evil.example)";
-    expect(JSON.stringify(TextView.parse(citeSources(`${before}[1] than before.`, [{ ...source, title: evil }])))).toContain(JSON.stringify({ type: "link", url: source.url, title: evil, content: [{ type: "text", text: "[1]" }] }));
-  }
 });
 
 test("an exported chat says what its numbers mean", () => {

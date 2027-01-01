@@ -148,6 +148,9 @@ pub struct ToolResult {
     /// All that a command wrote, in bytes, if the reply has less of it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub length: Option<usize>,
+    /// In how many places a file was changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub places: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<GivenFile>,
     #[serde(skip_serializing_if = "Option::is_none")]

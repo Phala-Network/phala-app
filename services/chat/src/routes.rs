@@ -35,15 +35,16 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::issuer::Issuer;
 use crate::job::end_event;
 use crate::link::ProvenReport;
+use crate::push;
 use crate::registry::{ActiveRun, Follower};
 use crate::reply::{EndState, RunEvent, Step};
-use crate::request::ChatKeyIn;
+use crate::request::{ChatKeyIn, LIMIT_BYTES, LIMIT_SECONDS};
 use crate::runs::{self, Started};
 use crate::search::PROVIDER;
 use crate::shares::{self, SHARE_LIMIT};
 use crate::store::{
     self, BLOB_LIMIT, Changes, ChangesFilter, Chat, DeleteDate, Erasure, KeyWrap, NewShare,
-    NewVault, RECORD_LIMIT, Run, Vault, Writer,
+    NewVault, PushAddress, RECORD_LIMIT, RUN_FILES, Run, Vault, Writer,
 };
 use crate::transcription::{self, Form, RECORDING_LIMIT, RECORDING_SECONDS, Transcript};
 use crate::workspace::FILE_LIMIT;
@@ -61,6 +62,8 @@ const PIECE: usize = 64 * 1024;
 /// A client that asks for it (`?1`) gets zeros after a blob, and the blob's size.
 const ACCEPT_PADDING: HeaderName = HeaderName::from_static("accept-padding");
 const CONTENT_SIZE: HeaderName = HeaderName::from_static("content-size");
+/// A client says so (`?1`) while it is in front of its user.
+const IN_FRONT: HeaderName = HeaderName::from_static("in-front");
 /// What one request may set or erase.
 const DELETE_DATES: usize = 1000;
 const ERASED_MESSAGES: usize = 1000;
@@ -104,12 +107,17 @@ pub fn router(app: App) -> Router {
                 .layer(DefaultBodyLimit::max(SHARE_LIMIT))
                 .delete(end_share),
         )
+        .route("/v1/push/{device}", put(keep_push).delete(forget_push))
         .route("/v1/runs", get(active_runs))
         .route(
             "/v1/runs/{run}",
             put(start_run)
                 .layer(DefaultBodyLimit::max(REQUEST_LIMIT))
                 .get(run),
+        )
+        .route(
+            "/v1/runs/{run}/files/{file}",
+            put(write_run_file).layer(DefaultBodyLimit::max(BLOB_LIMIT + OVERHEAD)),
         )
         .route("/v1/runs/{run}/events", get(follow_run))
         .route("/v1/runs/{run}/cancel", post(cancel_run))
@@ -429,11 +437,14 @@ async fn models(State(app): State<App>, caller: Caller) -> Result<Json<Value>> {
 
 async fn features(State(app): State<App>, _member: Member) -> Json<Value> {
     let mut features = json!({ "reasoning": {} });
+    if app.limited_runs {
+        features["limit"] = json!({ "maxSeconds": LIMIT_SECONDS, "maxBytes": LIMIT_BYTES });
+    }
     if let Some(search) = &app.search {
         features["search"] = json!({ "provider": PROVIDER, "perDay": search.per_day() });
     }
     if app.computers.is_some() {
-        features["computer"] = json!({ "maxFileBytes": FILE_LIMIT });
+        features["workspace"] = json!({ "maxFileBytes": FILE_LIMIT, "maxFiles": RUN_FILES });
     }
     if let Some(model) = &app.transcription_model {
         features["transcription"] = json!({
@@ -445,7 +456,49 @@ async fn features(State(app): State<App>, _member: Member) -> Json<Value> {
     if let Some(page) = &app.share_page {
         features["shares"] = shares::feature(page);
     }
+    if let Some(push) = &app.push {
+        features["push"] = json!({ "web": { "key": push.public_key() } });
+    }
     Json(features)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PushIn {
+    web: WebPushIn,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WebPushIn {
+    address: String,
+}
+
+async fn keep_push(
+    State(app): State<App>,
+    member: Member,
+    Params(id): Params<Uuid>,
+    Body(body): Body<PushIn>,
+) -> Result<StatusCode> {
+    let push = app.push.as_ref().ok_or(ErrorKind::NotFound)?;
+    let address = push.address(&body.web.address);
+    let device = PushAddress {
+        id,
+        address: address.ok_or(ErrorKind::InvalidRequest)?.into(),
+    };
+    let verifier = member.secret.verifier();
+    store::keep_push(&app.database.requests, member.vault.id, &verifier, &device).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Also where nothing is offered any more.
+async fn forget_push(
+    State(app): State<App>,
+    member: Member,
+    Params(device): Params<Uuid>,
+) -> Result<StatusCode> {
+    store::forget_push(&app.database.requests, member.vault.id, device).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
@@ -576,7 +629,12 @@ async fn changes(
     State(app): State<App>,
     mut member: Member,
     Asked(query): Asked<ChangesQuery>,
+    headers: HeaderMap,
 ) -> Result<Json<Changes>> {
+    // Only what comes now: one that waits may be from a device that has gone since.
+    if headers.get(IN_FRONT).is_some_and(|yes| yes == "?1") {
+        push::look(&app, member.vault.id).await;
+    }
     let filter = ChangesFilter {
         chat: query.chat,
         summaries: query.summaries,
@@ -869,6 +927,20 @@ async fn run(
     Ok(Json(run))
 }
 
+/// Stores what a message brings for the computer, before its run starts.
+async fn write_run_file(
+    State(app): State<App>,
+    member: Member,
+    Params((run, file)): Params<(Uuid, Uuid)>,
+    Content(body): Content,
+) -> Result<StatusCode> {
+    runs::check_id(run)?;
+    let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    writer.write_run_file(run, file, &body).await?;
+    writer.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn cancel_run(
     State(app): State<App>,
     member: Member,
@@ -1076,6 +1148,7 @@ mod tests {
             instance: "here",
             state: RunState::Done,
             lease_seconds: 0.0,
+            limited: false,
         };
         writer.insert_run(run).await.unwrap();
         writer.commit().await.unwrap();

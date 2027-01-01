@@ -1,13 +1,13 @@
 // createDocuments(engine.documents, sealed device, lifetime) owns one window.
-// open a listed record or { chat, from, text } from a reply. Opening writes nothing.
-// current() holds the editor text. Feed newer records to receive when the chat changes.
-// change(markdown, letters) takes one whole edit, including an AI replacement.
-// save before asking the AI, on Done and on leaving. Lock input during the AI call.
-// status() says saved, device or unsafe. Ask before closing if still unsafe.
-// pending() lists waiting sessions. For deleted(), offer keep() or discard().
-// resume on startup, return to the page and reconnect. It takes over closed windows.
-// flush before ending the lifetime. An abort alone models a sudden close.
-// Use engine.documents.list, erase, deleted and restore for the chat's own records.
+// open(record) reuses a waiting pen. open({ chat, from, text }) starts from a reply.
+// Show current().value.text. Feed receive(record) newer revisions of a clean pen.
+// change(before, markdown, letters?) rejects stale or oversized edits with false.
+// On false show current text again and keep the refused passage for the user.
+// save on Done, leaving and before AI. Lock input and retain the text sent to AI.
+// A conflict or keep() can change current().value.id. Offer keep or discard if deleted().
+// status() is saved, device or unsafe. Ask before closing if unsafe. flush before abort.
+// pending() lists this window's pens. Await waits() before sign-out for the whole device.
+// Await resume() on startup, return and reconnect. It can reject if recovery fails.
 import { signal } from "nsh";
 import { draftWindow, lockOf, SESSION } from "./drafts";
 import type { DocumentRecord, documentRecords } from "./records";
@@ -62,6 +62,7 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
     const dirty = signal(Boolean(left));
     const kept = signal<DocumentRecord | undefined>(left ? source : undefined);
     const status = (): "saved" | "device" | "unsafe" => !dirty() ? "saved" : kept() === current() ? "device" : "unsafe";
+    let visible = source.value.text.length;
     let recovered = Boolean(left);
     let disk = left;
     let owned = owner;
@@ -173,11 +174,14 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
       current, status, deleted, full, save, note, stop,
       receive(next: DocumentRecord) {
         if (!dirty() && next.value.id === current().value.id && next.revision > current().revision) {
+          visible = next.value.text.length;
           replace({ ...next, value: { ...next.value, session: id() } });
         }
       },
-      change(text: string, letters = text.length): boolean {
-        if (lifetime.aborted || !Number.isSafeInteger(letters) || letters < 0 || letters > MAX_DOCUMENT || text.length > MAX_STORED) return false;
+      change(before: string, text: string, letters = text.length): boolean {
+        if (lifetime.aborted || before !== current().value.text || !Number.isSafeInteger(letters) || letters < 0) return false;
+        if ((letters > MAX_DOCUMENT && letters >= visible) || text.length > MAX_STORED) return false;
+        visible = letters;
         if (text === current().value.text) return true;
         replace({ ...current(), value: { ...current().value, text } });
         if (!dirty()) {
@@ -210,9 +214,13 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
     return pen;
   }
 
-  const open = (source: Reply | DocumentRecord) => writer("value" in source
-    ? { ...source, value: { ...source.value, session: id() } }
-    : { chat: source.chat, revision: 0, value: { role: "document", id: id(), from: source.from, session: id(), text: source.text } });
+  const open = (source: Reply | DocumentRecord) => {
+    if (!("value" in source)) return writer({ chat: source.chat, revision: 0, value: { role: "document", id: id(), from: source.from, session: id(), text: source.text } });
+    return pending().find((pen) => pen.current().chat === source.chat && pen.current().value.id === source.value.id)
+      ?? writer({ ...source, value: { ...source.value, session: id() } });
+  };
+  const waits = async () => pending().length > 0 || Boolean(device && await device.heads()
+    .then((heads) => heads.some((record) => record.chat.startsWith(SESSION)), () => true));
   const flush = async () => { for (const pen of pending()) await pen.save(); };
   const resume = () => alone("resume", async () => {
     const { locks, window } = await claim();
@@ -237,5 +245,5 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
     for (const pen of pending()) if (gone?.includes(pen.current().chat)) await pen.discard();
     await flush();
   });
-  return { open, pending, resume, flush };
+  return { open, pending, waits, resume, flush };
 }

@@ -252,6 +252,32 @@ for (const reducedMotion of ["no-preference", "reduce"]) {
   });
 }
 
+test("while a model thinks the mark is one, and what arrives does not stop its light", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).click({ force: true });
+  await page.getByRole("button", { name: "Regenerate" }).last().click();
+  await page.getByRole("menuitem", { name: "Longest" }).click();
+  const line = page.getByRole("button", { name: "Thinking…", exact: true });
+  await line.waitFor();
+  const seen = await line.evaluate((button) => new Promise((done) => {
+    const mark = button.firstElementChild;
+    const brightest = [...mark.children].map(() => 0);
+    let stayed = true;
+    const look = () => {
+      if (!button.isConnected || button.getAttribute("aria-label") !== "Thinking…") return done({ brightest, stayed });
+      stayed &&= button.firstElementChild === mark;
+      [...mark.children].forEach((stroke, index) => { brightest[index] = Math.max(brightest[index], Number(getComputedStyle(stroke).opacity)); });
+      requestAnimationFrame(look);
+    };
+    look();
+  }));
+  expect(seen.stayed).toBe(true);
+  // The strokes light up one after the other. Begun anew with each piece, the light would not get to all of them.
+  for (const light of seen.brightest) expect(light).toBeGreaterThan(0.9);
+});
+
 test("a notice stays while the keyboard or the pointer is on it", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.clock.install();

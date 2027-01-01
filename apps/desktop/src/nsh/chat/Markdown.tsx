@@ -76,8 +76,8 @@ const SLOW_FRAME = 90;
 const SLOW_FRAMES = 4;
 /** So many of the last pieces can have words that still come in, short ones such as titles among them. */
 const COMING = 5;
-/** After this long without a new word the end of the text shows that more is to come. */
-const PAUSE = 500;
+/** After this long without a new word the end of the text shows that more is to come. Models often rest for half a second, and a mark for a moment only flickers. */
+const PAUSE = 1000;
 
 type Stretches = ReturnType<typeof createStretches>;
 
@@ -123,7 +123,8 @@ function pauses(shown: () => unknown, live: () => boolean) {
     const timer = setTimeout(() => waiting.set(true), PAUSE);
     cleanup(() => clearTimeout(timer));
   });
-  return () => live() && waiting();
+  // Remembered, so that what arrives and does not show yet does not make the mark anew.
+  return computed(() => live() && waiting());
 }
 
 /**

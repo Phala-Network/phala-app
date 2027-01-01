@@ -12,7 +12,7 @@ import { SignInCode } from "./SignInCode";
 function PayerText(props: { name: string; about: string }) {
   return (
     <View class="min-w-0 flex-1 gap-0.5">
-      <Text class="truncate text-sm font-medium text-foreground">{props.name}</Text>
+      <Text class="text-sm font-medium text-foreground">{props.name}</Text>
       <If when={props.about}><Text class="text-xs leading-4 text-muted-foreground">{props.about}</Text></If>
     </View>
   );

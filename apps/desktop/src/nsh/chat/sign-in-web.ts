@@ -15,6 +15,7 @@ import { keepSelected } from "./tab";
 /** One provider's registration of this page, and its addresses. */
 interface Registration {
   client: string;
+  /** `private-ai:api-key` at Phala. Its sign-in with a device code has another one. */
   scope: string;
   authorize: string;
   token: string;

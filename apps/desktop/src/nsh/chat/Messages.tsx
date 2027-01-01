@@ -19,6 +19,7 @@ import { FileCards } from "./preview/FileCards";
 import { PreviewCard, PreviewCards } from "./preview/Preview";
 import type { ReadAloud } from "./read-aloud";
 import { cutShort, endedBy, shownProof } from "./reply-end";
+import { shownParts } from "./reply-parts";
 import type { SaveFile } from "./save-file";
 import { smoothText } from "./smooth-text";
 import type { ThinkingLevel } from "./thinking";
@@ -361,6 +362,7 @@ export function Reply(props: {
   const more = (actions: MessageActions) => <More message={props.message} actions={actions} onAloud={isPhone && canRead() && !reading() ? read : undefined} />;
   /** Then it is beside what can be done about the error. */
   const moreAtError = () => Boolean(props.message.error) && props.message.error?.kind !== "verification" && !waiting();
+  /** As they are stored. What one shows may be less: `shown`. */
   const parts = () => props.message.parts;
   const planned = () => props.research?.offer && openPlan(props.research.chat, props.message, text());
   const work = computed(() => workIn(parts()));
@@ -368,7 +370,8 @@ export function Reply(props: {
   const workOpen = () => props.unfolded.has(props.message.id, WORK) !== (streaming() || !text());
   /** Where the model wrote more than the plan, that shows above the card. */
   const onlyPlan = () => Boolean(planned()) && text().split("\n").filter((line) => line.trim()).length === planned()!.length;
-  const shown = () => onlyPlan() ? [] : parts().map((_, index) => index).filter((index) => index >= work() || workOpen());
+  /** Each part that shows, with its place among all. */
+  const shown = computed(() => onlyPlan() ? [] : shownParts(parts()).filter(({ index }) => index >= work() || workOpen()));
   const brokenStep = (index: number) => {
     const step = parts()[index];
     return step?.type === "step" && step.notes === undefined && (!streaming() || parts().slice(index + 1).some(({ type }) => type === "step"));
@@ -382,8 +385,8 @@ export function Reply(props: {
   let there: { id: string; parts: number } | undefined;
   /** Whether a part begins in front of the reader: any of a new reply, and of another one those that were not there from the start. */
   const fresh = (index: number) => untracked(() => {
-    const { id, createdAt } = props.message;
-    if (there?.id !== id) there = { id, parts: Date.now() - createdAt < NEW ? 0 : parts().length };
+    const { id, createdAt, parts } = props.message;
+    if (there?.id !== id) there = { id, parts: Date.now() - createdAt < NEW ? 0 : parts.length };
     return index >= there.parts;
   });
   /** The card in place of a page or document, once it can be opened. */
@@ -394,14 +397,14 @@ export function Reply(props: {
   };
   /** The model has yet to write its first words, or reads what a search or a step gave. */
   const thinking = () => {
-    const last = parts().at(-1);
+    const last = shownParts(parts()).at(-1)?.part;
     return !last || (last.type === "search" && Boolean(last.sources ?? last.error)) || (last.type === "page" && Boolean(last.read ?? last.error)) || last.type === "step" || last.type === "steer" || (last.type === "tool" && last.state !== "input-available");
   };
   /** Whether the last words are still coming to the page. What stands below them waits, as it would be pushed down. */
   const flows = signal(false);
   const settled = () => !streaming() && !flows();
   /** The part being written now. */
-  const active = (index: number) => streaming() && !stopping() && index === parts().length - 1;
+  const active = (place: number) => streaming() && !stopping() && place === shown().length - 1;
   const early = () => cutShort(props.message, props.temporary);
   const proof = () => shownProof(props.message);
   /** The reply whose check has yet to end. */
@@ -420,8 +423,8 @@ export function Reply(props: {
         <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
       </View>
       <If when={work()}><WorkLine message={props.message} of={props.research && plannedFor(props.research.chat, props.message)?.length} cost={streaming() || !price() ? undefined : costOf(props.message, price()!)} open={workOpen()} onToggle={() => props.unfolded.toggle(props.message.id, WORK)} /></If>
-      <Each of={shown()}>
-        {(index) => <Part part={parts()[index()]} broken={brokenStep(index())} sources={sources()} active={active(index())} complete={props.message.status === "done"} onFlow={index() === parts().length - 1 ? flows.set : undefined} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} onText={props.actions && ((page) => props.actions!.preview(readingOf(props.message.id, page)))} found={props.found?.(index())} instead={instead} />}
+      <Each of={shown().map(({ index }) => index)}>
+        {(index, place) => <Part part={shown()[place()]?.part} broken={brokenStep(index())} sources={sources()} active={active(place())} complete={props.message.status === "done"} onFlow={place() === shown().length - 1 ? flows.set : undefined} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} onText={props.actions && ((page) => props.actions!.preview(readingOf(props.message.id, page)))} found={props.found?.(index())} instead={instead} />}
       </Each>
       <If when={planned()}>{(steps) => <PlanCard id={props.message.id} steps={steps()} offer={props.research!.offer!()} />}</If>
       <If when={settled() && props.last && !planned() && props.research && isPlan(props.research.chat, props.message) && props.message.status === "done"}><Note text={t("research.noPlan")} /></If>

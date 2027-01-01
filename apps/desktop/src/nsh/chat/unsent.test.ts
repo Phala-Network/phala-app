@@ -280,6 +280,26 @@ test("an edit is noted before it goes, and comes back until it is stored, sent a
   expect([texts((await reopen()).unsent), last.unsent.any()]).toEqual([[], false]);
 });
 
+test("what waits is back, and what is written is kept, before the service can be asked whether an earlier message arrived", async () => {
+  const before = await device();
+  const first = await before.start();
+  first.write("arrived");
+  first.sendDraft("m");
+  first.queueUp("waits");
+  await first.flush();
+  const { id } = before.state().conversations[0]!.messages[0]!;
+  // Like the service's storage while the connection is being proven: it answers only for what this device has.
+  const storage = { ...memoryStorage(), record: () => new Promise<undefined>(() => {}) };
+  await storage.write({ chat: "chat", id, revision: 1, data: encodeMessage(before.state().conversations[0]!.messages[0]!) });
+  before.end();
+  const second = await (await device(before)).start(undefined, storage);
+  expect([second.draft().text, second.waiting()]).toEqual(["", ["waits"]]);
+  second.write("typed");
+  await second.flush();
+  const third = await (await device(before)).start(undefined, storage);
+  expect([third.draft().text, third.waiting()]).toEqual(["typed", ["waits"]]);
+});
+
 test("another wording of a message that never arrived takes its place in the draft", async () => {
   const first = await device();
   const before = first.state();

@@ -64,6 +64,23 @@ test("deleting one message leaves nothing of it but its place, on every device",
   expect(shown(other.now())).toEqual(["q1b", "a1b"]);
 });
 
+test("the title stays while the question that it is about does, and then is that of the next one", async () => {
+  const { open } = await saved();
+  const { engine, now } = await open();
+  engine.select("chat");
+  // The other version has a reply, which stays in view under the place of its question.
+  await engine.erase("q1b", false);
+  expect([shown(now()).slice(0, 2), now().title]).toEqual([["deleted", "a1b"], "Question q1"]);
+  await engine.erase("q1", false);
+  expect(now().title).toBe("Question q2");
+  await engine.erase("q2", false);
+  expect(now().title).toBe("New chat");
+  await engine.saved();
+  const other = await open();
+  expect(other.now().title).toBe("New chat");
+  for (const each of [engine, other.engine]) each.dispose();
+});
+
 test("deleting all that follows, and what the versions of a message share", async () => {
   const { storage, open } = await saved();
   const { engine, now } = await open();

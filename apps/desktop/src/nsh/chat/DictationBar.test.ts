@@ -15,8 +15,8 @@ const holds = (app: App, text: string) => app.waitUntil(() => app.value(FIELD) =
 const inChat = (app: App, text: string) => app.waitFor(`id:transcript >> text:${text}`, { timeout: 20_000 });
 
 test("what is sent while a reply is written waits in the queue", async () => {
-  // Its menus are drawn by the app.
-  const app = await start("linux");
+  // Its menus are drawn by the app. The reply goes on with the test's clock, however slow the computer is.
+  const app = await start("linux", { clock: {} });
   await app.type(FIELD, "Heat pump or gas boiler for a small old house?");
   await app.submit(FIELD);
   await record(app);

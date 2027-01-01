@@ -309,8 +309,9 @@ test("the wish for a research goes with its own message, also out of the queue a
   await unsent.flush();
   const again = await device({ values, secret, state });
   const next = await again.start();
-  expect([next.draft().text, next.draft().research]).toEqual(["Later", true]);
+  // The one before it was never stored, and came back into the field as well.
+  expect([next.draft().text, next.draft().research]).toEqual(["Waiting\n\nLater", true]);
   again.reply("done", "over");
   next.sendDraft("m");
-  expect(again.sent).toEqual(["Later (m) as a research"]);
+  expect(again.sent).toEqual(["Waiting\n\nLater (m) as a research"]);
 });

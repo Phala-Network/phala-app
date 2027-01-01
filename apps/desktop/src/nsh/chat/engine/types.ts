@@ -37,7 +37,7 @@ export interface ImagePart {
   type: "image";
   id: string;
   name: string;
-  /** A `data:` URL: what the model receives and what the page shows. */
+  /** A `data:` URL: what the model receives and what the page shows. Empty for one that the service has no more, as when it had to go before its message was brought back. */
   dataUrl: string;
 }
 

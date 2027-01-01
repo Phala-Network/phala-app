@@ -284,6 +284,26 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     onForget?.(keys);
   });
 
+  /** Chats that are gone from the list. */
+  const away = signal<ReadonlySet<string>>(new Set());
+  const isAway = (key: string) => away().has(key) && !conversationOf(key);
+  /** These chats are gone. What was written for them stays on this device as long as they can be brought back, and nothing of it goes by itself. */
+  let asking: Promise<unknown> = Promise.resolve();
+  const leaveWaiting = (keys: readonly string[]) => untracked(async () => {
+    if (!storage.gone) return forget(keys);
+    away.update((all) => new Set([...all, ...keys]));
+    for (const key of keys) {
+      running.delete(key);
+      hurried.delete(key);
+      disallow(queues()[key] ?? []);
+      drafts.update((all) => all[key]?.goesTo ? { ...all, [key]: { ...all[key]!, goesTo: undefined } } : all);
+    }
+    // Without an answer the next start asks again.
+    const asked = storage.gone(keys).then((gone) => { if (gone.length && !lifetime.aborted) forget(gone); }, () => {});
+    asking = Promise.all([asking, asked]);
+    await asked;
+  });
+
   /** Takes what was written for these chats, or for all, off this device for good. */
   const clear = (chats?: readonly string[]) => untracked(async () => {
     const gone = chats ?? [...Object.keys({ ...drafts(), ...queues(), ...sending }), ...Object.values(sending).flat().map(({ chat }) => chat)];
@@ -311,7 +331,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     const missing = [...found.keys()].filter((key) => key !== NEW && !conversations.some(({ id }) => id === key));
     if (!missing.length || history.state !== "ready" || history.unreadable) return;
     // The list may be the one from before, or miss one whose deletion is not confirmed.
-    forget(storage.gone ? [...await storage.gone(missing)] : missing);
+    await leaveWaiting(missing);
   }).catch(() => {});
 
   tabs?.hear((ids) => void found.then(() => erase(ids)).catch(() => {}), lifetime);
@@ -351,9 +371,9 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     waitsFor: (id: string) => Object.values(drafts()).some(({ goesTo, reading }) => goesTo && reading.some((item) => item.id === id)),
     /** The chats whose draft waits no longer: its files are read, or the user left the new chat that it was written in, which ends that chat. */
     whole: () => Object.entries(drafts()).flatMap(([key, { goesTo, reading }]) => goesTo && (!reading.length || (key === NEW && !conversationOf(goesTo))) ? [goesTo] : []),
-    /** Whether anything here has not reached a chat yet. */
-    any: () => Object.values(sending).some(({ length }) => length) || Object.values(queues()).some(({ length }) => length)
-      || Object.values(drafts()).some(({ text, attachments }) => text.trim() || attachments.length),
+    /** Whether anything here has not reached a chat yet, but for what waits for a chat that is gone. */
+    any: () => Object.entries({ ...sending, ...queues(), ...drafts() }).some(([key]) => !isAway(key)
+      && (sending[key]?.length || queues()[key]?.length || drafts()[key]?.text.trim() || drafts()[key]?.attachments.length)),
     /** Whether this queued message went out at the end of a reply, and not because the user said so then. */
     wentAlone: (id: string) => alone.has(id),
     /** Whether a message waits for the reply of a chat. */
@@ -407,8 +427,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       tabs?.tell(ids);
     },
     noteStored: (messageId: string) => drop(({ id }) => id === messageId),
-    forget, clear,
-    flush: () => kept.then((records) => records?.flush()),
+    leave: leaveWaiting, forget, clear,
+    flush: () => asking.then(() => kept).then((records) => records?.flush()),
 
     /** Whether the chat takes no message yet, so the next one waits. */
     writing: (chat?: string) => isOpen(lastReply(place(chat))),

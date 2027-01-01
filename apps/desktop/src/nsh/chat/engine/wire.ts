@@ -48,7 +48,7 @@ function wireMessage(message: Message, before = ""): { role: Message["role"]; co
     content: [
       // By its name an image can still be spoken of once a summary has taken its place.
       ...attachments.flatMap((part): WirePart[] => part.type === "image"
-        ? [{ type: "text", text: `Image: ${part.name}` }, { type: "image_url", image_url: { url: part.dataUrl } }]
+        ? [{ type: "text", text: `Image: ${part.name}` }, ...part.dataUrl ? [{ type: "image_url" as const, image_url: { url: part.dataUrl } }] : []]
         : [{ type: "text", text: fileText(part) }]),
       ...(text ? [{ type: "text" as const, text }] : []),
     ],

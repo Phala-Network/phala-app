@@ -74,6 +74,8 @@ export function ProjectSheet(props: { store: ChatStore; project?: Project; onSav
   };
   const save = async () => {
     if (!name().trim() || saving() || reading()) return;
+    const out = project?.files.filter((file) => !files().some(({ id }) => id === file.id)) ?? [];
+    if (out.length && !await confirmed({ title: t("project.fileTitle"), description: out.map((file) => file.name).join(", "), note: wayBack("projectFile"), confirm: t("project.fileConfirm"), cancel: t("common.cancel") })) return;
     saving.set(true);
     failed.set(false);
     try {

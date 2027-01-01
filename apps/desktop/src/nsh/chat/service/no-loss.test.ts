@@ -7,6 +7,7 @@ import { expect, test } from "nsh/test";
 import { type Asked, createChatEngine } from "../engine/engine";
 import { fakeService } from "../engine/fake-service";
 import { type ChatStorage, type ManyValues, memoryValues, type Shown, unshared } from "../engine/storage";
+import type { RemovedEntry } from "../engine/records";
 import { decode, decodeMessage, type Head } from "../engine/stored";
 import { textOf } from "../engine/tree";
 import { offered } from "../engine/trial";
@@ -46,7 +47,8 @@ const cipher = { sealRecord: sealAt, openRecord: openAt, sealBlob: sealAt, openB
 const contentOf = ({ ciphertext }: Stored) => fromUtf8(fromBase64(ciphertext!)).split("\n").slice(1).join("\n");
 
 /** Mistakes that are made on purpose, to see that they are found. */
-type Mistake = "deletes whatever is there" | "erases whatever is there" | "exports nothing without a connection";
+type Mistake = "deletes whatever is there" | "erases whatever is there" | "exports nothing without a connection"
+  | "a new key leaves out what was deleted" | "a message comes back without its pictures" | "a reply that was erased is not kept";
 
 async function run(seed: number, mistake?: Mistake): Promise<string | undefined> {
   const random = dice(seed);
@@ -62,7 +64,7 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
   /** The states of chats that somebody saw when they said that it is to go, or something of it. Each counts once. */
   const agreed: { chat: string; state?: number; who: string; message?: string }[] = [];
   /** Messages that a device was told are stored, by their chat. */
-  const stored = new Map<string, { chat: string; text: string }>();
+  const stored = new Map<string, { chat: string; text: string; picture?: string }>();
   const onRemoval = ({ chat, head, messages }: Removal, who?: string) => {
     // What is left of an import that failed: it was in no list, as nothing described it, and nobody was told that it is stored.
     if (!messages && !head && ![...stored.values()].some((message) => message.chat === chat)) return;
@@ -83,6 +85,15 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
   };
   /** All that each chat ever was at the service. */
   const ever = new Map<string, Set<string>>();
+  /** The text of a reply that is whole. */
+  const replyIn = (record: Stored) => {
+    try {
+      const message = decodeMessage(contentOf(record));
+      return message.role === "assistant" && !message.erased && message.status === "done" && message.run.state === "over" ? textOf(message) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
   const words = (messages: readonly { id: string; text: string }[]) => messages.map(({ id, text }) => `${id} ${text}`).sort().join("\n");
   const atService = (chat: string) => words([...model.records.values()].filter((record) => record.chat_id === chat && record.id !== chat).map((record) => {
     try {
@@ -139,7 +150,12 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
       if (!state.up) throw new Unanswered();
       if (mistake === "deletes whatever is there" && method === "DELETE" && path.includes("?state=")) path = `${path.split("?")[0]}?state=${model.rows.get(path.split("/")[3]!.split("?")[0]!)?.seq ?? 0}`;
       if (mistake === "erases whatever is there" && path.endsWith("/erase")) body = utf8(JSON.stringify({ ...JSON.parse(fromUtf8(body as Bytes)), state: model.rows.get(path.split("/")[3]!)!.seq }));
+      if (mistake === "a message comes back without its pictures" && path === "/v1/removed" && method === "POST" && fromUtf8(body as Bytes).includes("blobs")) return [200, {}];
       const answer = await model.act(method, path, body, String(name));
+      if (mistake === "a reply that was erased is not kept") {
+        const hidden = model.hidden();
+        for (let at = hidden.length; at--;) if (!hidden[at]!.row && hidden[at]!.records.some((record) => replyIn(record))) hidden.splice(at, 1);
+      }
       if (method !== "GET" && state.lost > 0) {
         state.lost -= 1;
         throw new Unanswered();
@@ -156,7 +172,7 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
         storage, account: VAULT, device: memoryValues(), retryDelay: () => 4, onChange: () => {},
         transport: { ...runs.transport, start: async (...turn) => { if (!state.up) throw new Unanswered(); return runs.transport.start(...turn); }, follow: (...asked) => { if (!state.up) throw new ChatError("network", "None."); return runs.transport.follow(...asked); } },
         onStored: (id) => {
-          for (const { id: chat, messages } of engine.state().conversations) for (const message of messages) if (message.id === id) stored.set(id, { chat, text: textOf(message) });
+          for (const { id: chat, messages } of engine.state().conversations) for (const message of messages) if (message.id === id) stored.set(id, { chat, text: textOf(message), picture: message.parts.flatMap((part) => part.type === "image" ? part.id : [])[0] });
         },
       });
       await Promise.all([engine.load(), engine.verify()]);
@@ -190,6 +206,7 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
   const backups: (() => void)[] = [];
   let count = 0;
   const say = (kind: string) => `${kind} ${++count}`;
+  const pictures = () => random() < 0.5 ? [{ type: "image" as const, id: crypto.randomUUID(), name: "a.png", dataUrl: `data:image/png;base64,${btoa(String(count))}` }] : [];
   const listed = (one: typeof devices[number], binned = false) => one.app.engine.state().conversations.filter((chat) => !chat.temporary && (chat.body || chat.messages.length) && Boolean(chat.binnedUntil) === binned);
   /** Opens a chat, and tells it as it shows then. */
   const opened = async (one: typeof devices[number], chat: Conversation | undefined): Promise<Conversation | undefined> => {
@@ -232,8 +249,8 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
     void app.engine.saved().finally(() => { if (on.app === app) on.changing -= 1; });
   };
   const actions: Record<string, [weight: number, (on: typeof devices[number]) => Promise<unknown> | unknown]> = {
-    "writes a new chat": [6, async ({ app: { engine } }) => { engine.create(); engine.send({ text: say("New") }, "m"); }],
-    "writes on": [7, async (on) => { const chat = await opened(on, one(listed(on))); if (chat) on.app.engine.send({ text: say("More") }, "m"); }],
+    "writes a new chat": [6, async ({ app: { engine } }) => { engine.create(); engine.send({ text: say("New"), attachments: pictures() }, "m"); }],
+    "writes on": [7, async (on) => { const chat = await opened(on, one(listed(on))); if (chat) on.app.engine.send({ text: say("More"), attachments: pictures() }, "m"); }],
     "edits": [2, async (on) => {
       const chat = await opened(on, one(listed(on)));
       const message = one(chat?.messages.filter(({ role, erased }) => role === "user" && !erased) ?? []);
@@ -253,7 +270,7 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
       const text = entry.message ? [model.records.get(entry.message.id)].map((record) => { try { return record?.ciphertext && textOf(decodeMessage(contentOf(record))); } catch { return undefined; } })[0] : undefined;
       if (isDone && (entry.message ? text !== entry.message.text : !model.records.has(entry.chat))) wrong.push(`device ${on.name} said that ${entry.message?.text ?? entry.title} is back, and it is not`);
     }],
-    "asks whether a chat goes": [4, async (on) => {
+    "asks whether a chat goes": [9, async (on) => {
       const chat = one(listed(on, random() < 0.7));
       if (!chat) return;
       const { engine } = on.app;
@@ -300,7 +317,7 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
         changes(on, () => {});
       });
     }],
-    "says yes": [12, (on) => on.questions.shift()?.()],
+    "says yes": [16, (on) => on.questions.shift()?.()],
     "imports a chat": [1.5, async (on) => {
       const [id, message, text] = [crypto.randomUUID(), crypto.randomUUID(), say("Imported")];
       const chat: Conversation = { id, title: text, createdAt: 1, updatedAt: 1, chosen: {}, messages: [{ role: "user", id: message, parentId: null, createdAt: 1, parts: [{ type: "text", text }] }] };
@@ -309,15 +326,25 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
     }],
     "exports": [5, (on) => exported(on)],
     "opens the app again": [3, restart],
-    "changes the key": [0.7, async (on) => {
+    "changes the key": [1.5, async (on) => {
       if (!on.state.up) return;
+      // With something that was deleted before.
+      const chat = one(listed(on));
+      if (chat && !on.questions.length) {
+        const asked = await on.app.engine.asked([chat.id]);
+        await ask(on, asked, () => on.app.engine.remove(chat.id, asked));
+        await on.questions.pop()!();
+        await settled();
+      }
       const next = await holdKey(newAccountKey(), { vault: VAULT, version: key.version + 1 });
       const there = () => [...model.rows.values()].flatMap(({ id, deleted }) => deleted ? [] : id);
       const wraps = await another().wrapFor(next);
       const before = key;
+      if (mistake === "a new key leaves out what was deleted") for (const chat of Object.keys(wraps)) if (!there().includes(chat)) delete wraps[chat];
       // As the service, which wants one for every chat there is.
       if (there().some((chat) => !wraps[chat])) return;
       model.rotate(next.version, wraps);
+      for (const { row } of model.hidden()) if (row && row.key_version !== next.version) wrong.push(`${row.id} was deleted, and cannot be brought back with the new key`);
       key = next;
       // A state from before would need the key before.
       backups.length = 0;
@@ -345,17 +372,29 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
     }],
     "finds no room at the service": [1, () => { model.fill(true); }],
     "finds room again": [3, () => { model.fill(false); }],
+    // For what is new, and it is said.
+    "takes the place of what is hidden": [0.7, () => {
+      if (!model.hidden().length) return;
+      model.evict(1 + below(3));
+      early = true;
+      forgetLost();
+    }],
     "keeps a backup": [2, () => { backups.push(model.backup()); }],
     "is restored from a backup": [0.7, () => {
       const back = one(backups);
       if (!back) return;
       back();
       // What came after it is not at the service any more. Nobody was promised that.
-      for (const [id, { chat }] of stored) if (!isKept(id, chat)) stored.delete(id);
+      forgetLost();
       last.clear();
       for (const { id, seq } of model.rows.values()) last.set(id, seq);
     }],
   };
+  /** Something had to go early. */
+  let early = false;
+  const hasPicture = (id: string) => model.blobs.has(id) || model.hidden().some(({ image }) => image?.id === id);
+  /** What nobody can be promised any more. */
+  const forgetLost = () => { for (const [id, { chat, picture }] of stored) if (!isKept(id, chat)) stored.delete(id); else if (picture && !hasPicture(picture)) stored.set(id, { ...stored.get(id)!, picture: undefined }); };
   /** Whether it can be read, or brought back. */
   const isKept = (id: string, chat: string) => {
     const text = stored.get(id)?.text;
@@ -410,6 +449,8 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
       wrong.push(`${name} failed: ${error} ${error instanceof AggregateError ? error.errors : ""}`);
     }
     if (random() < 0.7) await settled();
+    // A reply that the service has whole is as good as told.
+    for (const record of model.records.values()) { const text = replyIn(record); if (text && !stored.has(record.id)) stored.set(record.id, { chat: record.chat_id, text }); }
     const asked = on.asked();
     if (asked > 400) wrong.push(`device ${on.name} asked ${asked} times in one step`);
   }
@@ -441,20 +482,32 @@ async function run(seed: number, mistake?: Mistake): Promise<string | undefined>
       if (chat && now !== should && !(should.includes(" ?") && (chat.behind || chat.body))) wrong.push(`device ${on.name} has ${id} in the end as\n${now} (${chat.body ?? chat.behind ?? "whole"})\nand the service as\n${should}`);
     }
   }
-  // Everything that was said to be stored can be read, or brought back with a press.
+  // Everything that was said to be stored can be read, or is brought back with a press.
   const first = devices[0]!.app.engine;
-  const offer = (await first.removed()).entries;
-  for (const [id, { chat, text }] of stored) {
+  for (const [id, { chat, text }] of stored) if (!wrong.length && !isKept(id, chat)) wrong.push(`${text} of ${chat} was stored, and is gone`);
+  const reads = (id: string, text: string) => { try { return textOf(decodeMessage(contentOf(model.records.get(id)!))) === text; } catch { return false; } };
+  const press = async (wanted: (entry: RemovedEntry) => unknown) => {
+    for (const entry of (await first.removed()).entries) {
+      if (!wrong.length && wanted(entry)) await first.bringBack(entry).catch((error) => { wrong.push(`${entry.message?.text ?? entry.title} of ${entry.chat} is offered, and does not come back: ${error}`); });
+    }
+  };
+  if (!wrong.length && early && !(await first.removed()).evicted) wrong.push("something had to go early, and nobody is told");
+  await press(({ message }) => !message);
+  await press(({ message }) => message && stored.get(message.id)?.text === message.text && !reads(message.id, message.text));
+  for (const [id, { chat, text, picture }] of stored) {
     if (wrong.length) break;
-    if (!isKept(id, chat)) wrong.push(`${text} of ${chat} was stored, and is gone`);
-    else if (!model.records.has(id) && !offer.some((entry) => entry.chat === chat && !entry.message)) wrong.push(`${text} of ${chat} is not offered to be brought back`);
+    if (!reads(id, text)) wrong.push(`${text} of ${chat} did not come back`);
+    else if (picture && !model.blobs.has(picture)) wrong.push(`the picture of ${text} did not come back`);
   }
   for (const on of devices) on.app.end();
   return wrong.length ? `Seed ${seed}: ${wrong.join("; ")}\n${log.join("\n")}` : undefined;
 }
 
 test("the mistakes that were made on purpose are found", async () => {
-  const mistakes: Mistake[] = ["deletes whatever is there", "erases whatever is there", "exports nothing without a connection"];
+  const mistakes: Mistake[] = [
+    "deletes whatever is there", "erases whatever is there", "exports nothing without a connection",
+    "a new key leaves out what was deleted", "a message comes back without its pictures", "a reply that was erased is not kept",
+  ];
   const missed = await Promise.all(mistakes.map(async (mistake) => {
     // Some need more luck. It ends with the first that finds it.
     for (let seed = FIRST; seed < FIRST + 5 * COUNT; seed++) if (await run(seed, mistake)) return [];

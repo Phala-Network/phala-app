@@ -2,10 +2,11 @@
 import { expect, test } from "nsh/test";
 import { type ChatStorage, type ManyValues, memoryValues, roomy, type SharedValues, staged, unshared } from "../engine/storage";
 import { createChatEngine } from "../engine/engine";
-import { idleService } from "../engine/fake-service";
+import { fakeService, idleService } from "../engine/fake-service";
 import { deleteDate } from "../engine/auto-delete";
 import { decode, encode, recordsOf } from "../engine/stored";
-import { textOf } from "../engine/tree";
+import { activePath, textOf } from "../engine/tree";
+import { chatModels } from "../engine/wire";
 import { ChatError, type ChatSettings, type Conversation, type Memory } from "../engine/types";
 import en from "../locales/en.json" with { type: "json" };
 import { createChatStore } from "../store";
@@ -1536,7 +1537,7 @@ test("whatever a question says can be brought back is listed under what it is, a
   const { engine, chat } = await open();
   engine.select(id(10));
   for (let tries = 0; tries < 100 && !(engine.state().computer && engine.state().projects.length && !chat(10)?.body); tries++) await pause();
-  const removals: Record<Exclude<keyof typeof SAYS, "vault" | "chats">, [gone: () => unknown, chat: number, listed: unknown[]]> = {
+  const removals: Record<Exclude<keyof typeof SAYS, "vault" | "chats" | "projectFile">, [gone: () => unknown, chat: number, listed: unknown[]]> = {
     message: [async () => engine.erase(engine.askedMessage(id(12)), false), 10, [undefined, "One", "Two"]],
     chat: [async () => engine.remove(id(20), await engine.asked([id(20)])), 20, ["chat", "About 20", undefined]],
     project: [async () => engine.removeProject(id(40), await engine.asked([id(40)])), 40, ["project", "Garden", undefined]],
@@ -1571,7 +1572,9 @@ test("every text that says what is final, or can be brought back, is one of thos
   const found = Object.entries(en).filter(([, text]) => /for good|bring|brought|undone|final\b|backups?\b|\b7 (more )?days|recently deleted|(come|comes|is) back\b/i.test(text)).map(([key]) => key);
   const held = {
     // The service keeps it for 7 days, or for a shorter time when the storage is full, and then it is in backups: the test before this one, and `removed.rs`.
-    kept: ["delete.how", "bin.about", "removed.title", "removed.short", "removed.about", "removed.none", "removed.evicted", "removed.back", "removed.backAlone", "removed.failed"],
+    kept: ["delete.how", "bin.about", "removed.title", "removed.short", "removed.about", "removed.none", "removed.evicted", "removed.back", "removed.backAlone", "removed.failed", "removed.gone"],
+    // The service keeps its bytes, and nothing that it lists names them: "a file that was taken out of a project …".
+    file: ["project.fileFinal"],
     // What changed since the question stays: "a deletion that waited takes nothing that was written since".
     refused: ["delete.changed"],
     // Nothing brings a link back: `what_was_deleted_erased_or_replaced_comes_back_for_seven_days`.
@@ -1608,4 +1611,108 @@ test("a question about a chat in which a newer app wrote is never about more tha
   await pause();
   expect([...new Set(told)]).toEqual(["One,Two newer"]);
   engine.dispose();
+});
+
+/** Devices with the whole store, over one service that answers. */
+async function withStores() {
+  const made = await devices([]);
+  const runs = fakeService({ chats: made.tab(), answer: () => ({ text: "Answer" }) });
+  const open = async () => {
+    const store = createChatStore({
+      account: VAULT, storage: made.tab(unshared(memoryValues())), device: memoryValues(), online: () => true,
+      transport: { ...runs.transport, listModels: async () => chatModels({ data: [{ id: "m" }] }) },
+    });
+    await pause();
+    return store;
+  };
+  const until = async (met: () => unknown) => { for (let tries = 0; tries < 100 && !met(); tries++) await pause(); };
+  const said = (store: Awaited<ReturnType<typeof open>>) => activePath(store.selected()).map((message) => message.erased ? "erased" : textOf(message));
+  return { ...made, open, until, said };
+}
+
+test("the message that was deleted last comes back, out of the bin with its chat", async () => {
+  const { open, until, said, rows } = await withStores();
+  const store = await open();
+  store.engine.send({ text: "Only" }, "m");
+  await until(() => said(store).join() === "Only,Answer" && !store.engine.waits());
+  const [question, answer] = activePath(store.selected());
+  const { id: chat } = store.selected();
+  await pause();
+  await store.engine.erase(store.engine.askedMessage(answer!.id), false);
+  await until(() => !store.engine.waits());
+  await pause();
+  await store.engine.erase(store.engine.askedMessage(question!.id), false);
+  await until(() => rows.get(chat)!.binned_until);
+  const entry = (await store.engine.removed()).entries.find(({ message }) => message?.text === "Only")!;
+  await store.engine.bringBack(entry);
+  store.engine.select(chat);
+  await until(() => said(store).includes("Only"));
+  expect([said(store), rows.get(chat)!.binned_until, store.selected().binnedUntil]).toEqual([["Only"], undefined, undefined]);
+});
+
+test("a message whose picture had to go comes back with a place for it, and its chat goes on on every device", async () => {
+  const { open, until, said, model, blobs } = await withStores();
+  const store = await open();
+  const picture = { type: "image" as const, id: id(70), name: "a.png", dataUrl: "data:image/png;base64,AAAA" };
+  store.engine.send({ text: "Look", attachments: [picture] }, "m");
+  await until(() => said(store).join() === "Look,Answer" && !store.engine.waits());
+  await pause();
+  await store.engine.erase(store.engine.askedMessage(activePath(store.selected())[0]!.id), false);
+  await pause();
+  // Of the two the picture goes first.
+  model.evict(1);
+  expect([blobs.size, model.hidden().length]).toEqual([0, 1]);
+  const { entries: [entry], evicted } = await store.engine.removed();
+  await store.engine.bringBack(entry!);
+  const other = await open();
+  for (const device of [store, other]) {
+    device.engine.select(store.selected().id);
+    await until(() => said(device)[0] === "Look");
+    const { body, behind, messages } = device.selected();
+    expect([body, behind, messages.find(({ role }) => role === "user")!.parts[0], evicted]).toEqual([undefined, undefined, { ...picture, dataUrl: "" }, true]);
+  }
+  const whole = await other.engine.readWhole();
+  expect([whole.partial.size, other.engine.send({ text: "Go on" }, "m")]).toEqual([1, true]);
+  await until(() => said(other)[3] === "Answer");
+  expect(said(other).slice(2)).toEqual(["Go on", "Answer"]);
+});
+
+test("a draft and a queued message wait on the device while their chat can come back, and go when it cannot", async () => {
+  const { open, until, said, model } = await withStores();
+  const [one, two] = [await open(), await open()];
+  one.engine.send({ text: "First" }, "m");
+  await until(() => said(one).join() === "First,Answer" && !one.engine.waits());
+  const { id: chat } = one.selected();
+  const isListed = (store: typeof one) => store.conversations().some(({ id }) => id === chat);
+  await until(() => isListed(two));
+  two.engine.select(chat);
+  await until(() => said(two).length === 2);
+  two.unsent.writeDraft((draft) => ({ ...draft, text: "Queued" }));
+  two.unsent.enqueueDraft("m");
+  two.unsent.writeDraft((draft) => ({ ...draft, text: "A draft" }));
+  const written = () => [two.unsent.draft(chat).text, two.unsent.any()];
+  const remove = async () => { one.engine.remove(chat, await one.engine.asked([chat])); await until(() => !isListed(two)); await two.unsent.flush(); };
+  await remove();
+  expect(two.unsent.any()).toBe(false);
+  await one.engine.bringBack((await one.engine.removed()).entries[0]!);
+  await until(() => isListed(two));
+  two.engine.select(chat);
+  await until(() => said(two).length === 2);
+  expect([written(), two.unsent.queue().map(({ text }) => text), said(two)]).toEqual([["A draft", true], ["Queued"], ["First", "Answer"]]);
+  // Here it had to go before the other device heard of it.
+  await until(() => isListed(one));
+  one.engine.remove(chat, await one.engine.asked([chat]));
+  await until(() => model.hidden().length);
+  model.evict(9);
+  await until(() => !isListed(two));
+  await two.unsent.flush();
+  expect([two.unsent.draft(chat).text, two.unsent.any()]).toEqual(["", false]);
+});
+
+test("a file that was taken out of a project is not offered to be brought back, as the question says", async () => {
+  const { open } = await withStores();
+  const { engine } = await open();
+  const made = await engine.saveProject({ name: "Garden", instructions: "", files: [{ id: id(80), name: "plan.txt", mediaType: "text/plain", size: 4, textSize: 4, text: "Plan" }] });
+  await engine.saveProject({ name: "Garden", instructions: "", files: [] }, made);
+  expect([(await engine.removed()).entries, SAYS.projectFile]).toEqual([[], ["project.fileFinal"]]);
 });

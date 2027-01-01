@@ -14,8 +14,8 @@ const refusal = (status: number, kind: ChatError["kind"] | "resync", more = {}):
 
 /** What was deleted: the chat as it was, with the record that described it, or messages of it. */
 export interface Removal { chat: string; binned: boolean; head?: Stored; messages?: Stored[] }
-/** What can be brought back: a chat with all it held, or an earlier revision of a message. */
-interface Hidden { n: number; row?: Row; records: Stored[] }
+/** What can be brought back: a chat with all it held, an earlier revision of a message, or an image of one that was erased. */
+interface Hidden { n: number; row?: Row; records: Stored[]; image?: { id: string; content: Uint8Array } }
 
 /** `page`: how many changes come at once. */
 export function modelService(page = Infinity, { onRemoval = (_removal: Removal, _who?: string) => {}, onChange = (_chat: string, _who?: string) => {} } = {}) {
@@ -23,8 +23,6 @@ export function modelService(page = Infinity, { onRemoval = (_removal: Removal, 
   const records = new Map<string, Stored>();
   const blobs = new Map<string, Uint8Array>();
   let hidden: Hidden[] = [];
-  /** Images of erased messages. */
-  const erased = new Map<string, Uint8Array>();
   let evicted = false;
   let seq = 0;
   let restored: { seq: number; next: number } | undefined;
@@ -37,6 +35,7 @@ export function modelService(page = Infinity, { onRemoval = (_removal: Removal, 
     ({ id, binned_until, state: seq, sum: await sum(of(id).flatMap(({ id, revision, deleted }) => deleted ? [] : `${id} ${revision}\n`)) });
   /** Anything in the chat changed. */
   const touch = (chat: string) => { const before = rows.get(chat)!.seq; rows.set(chat, { ...rows.get(chat)!, seq: ++seq }); return { before, state: seq }; };
+  const hideImage = (id: string) => { if (blobs.has(id)) hidden.push({ n: ++seq, records: [], image: { id, content: blobs.get(id)! } }); blobs.delete(id); };
   /** A message of which another revision takes the place. */
   const hide = (record: Stored | undefined) => { if (record?.ciphertext && record.id !== record.chat_id) hidden.push({ n: ++seq, records: [record] }); };
   const there = (chat?: string) => [...rows.values()].filter(({ id, deleted }) => !deleted && (!chat || id === chat));
@@ -74,14 +73,16 @@ export function modelService(page = Infinity, { onRemoval = (_removal: Removal, 
       const head = ({ row, records }: Hidden) => records.find(({ id }) => id === row!.id);
       return [200, {
         chats: hidden.filter(({ row }) => row).map((one) => ({ id: one.row!.id, removed_at: "2027-01-01T00:00:00Z", wrapped_key: one.row!.wrapped_key, key_version: one.row!.key_version, revision: head(one)?.revision, ciphertext: head(one)?.ciphertext })),
-        records: hidden.filter(({ row, records: [record] }) => !row && there(record!.chat_id).length).map(({ n, records: [record] }) => ({ ...record, n, removed_at: "2027-01-01T00:00:00Z" })).reverse(),
+        records: hidden.filter(({ row, records: [record] }) => !row && record && there(record.chat_id).length).map(({ n, records: [record] }) => ({ ...record, n, removed_at: "2027-01-01T00:00:00Z" })).reverse(),
         more: false, evicted,
       }];
     }
     if (kind === "removed") {
       const { chat: back, blobs: images } = sent() as { chat: string; blobs?: string[] };
       if (images) {
-        for (const id of images) if (erased.has(id)) blobs.set(id, erased.get(id)!);
+        if (rows.get(back)?.binned_until) return refusal(409, "binned");
+        for (const { image } of hidden) if (image && images.includes(image.id)) blobs.set(image.id, image.content);
+        hidden = hidden.filter(({ image }) => !image || !images.includes(image.id));
         touch(back);
         onChange(back, who);
         return [200, {}];
@@ -133,13 +134,12 @@ export function modelService(page = Infinity, { onRemoval = (_removal: Removal, 
     }
     if (part === "blobs" && method === "GET") return blobs.has(record!) ? [200, blobs.get(record!)!] : refusal(404, "notFound");
     if (part === "blobs" && method === "DELETE") {
-      if (blobs.has(record!)) erased.set(record!, blobs.get(record!)!);
-      blobs.delete(record!);
+      hideImage(record!);
       touch(row.id);
       onChange(row.id, who);
       return [200, {}];
     }
-    if (row.binned_until && !records.has(record!)) return refusal(409, "binned");
+    if (row.binned_until) return refusal(409, "binned");
     if (full) return refusal(413, "storageFull");
     if (part === "blobs") {
       if (blobs.has(record!)) return refusal(409, "conflict");
@@ -167,12 +167,13 @@ export function modelService(page = Infinity, { onRemoval = (_removal: Removal, 
     if (now.state !== state) return refusal(409, "conflict", { chat: now });
     for (const { id, revision } of messages) if (records.get(id)?.revision !== revision - 1) return refusal(409, "conflict", { current: records.get(id) });
     onRemoval({ chat: row.id, binned: false, messages: messages.map(({ id }) => records.get(id)!) }, who);
+    // The service removes the oldest first, and of what went together the images.
+    images.forEach(hideImage);
     for (const message of messages) {
       hide(records.get(message.id));
       say({ ...message, chat_id: row.id });
     }
     for (const id of compactions) say({ id, chat_id: row.id, deleted: true });
-    for (const id of images) if (blobs.has(id)) { erased.set(id, blobs.get(id)!); blobs.delete(id); }
     touch(row.id);
     onChange(row.id, who);
     return [200, {}];

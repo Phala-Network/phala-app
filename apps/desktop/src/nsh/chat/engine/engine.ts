@@ -398,7 +398,7 @@ export function createChatEngine(options: EngineOptions) {
             const { messages, compactions, missing = undefined } = typeof read === "object" ? read : { messages: [], missing: true };
             const own = isAhead ? now.messages.filter(({ id }) => !messages.some((message) => message.id === id)) : [];
             chats.push({ ...now, body: undefined, behind: undefined, compactions, messages: [...messages, ...own].sort((a, b) => a.createdAt - b.createdAt) });
-            if (missing) partial.add(chat.id);
+            if (missing || messages.some((message) => attachmentsOf(message).some((part) => part.type === "image" && !part.dataUrl))) partial.add(chat.id);
           } else unread.push(chat);
         }
       }

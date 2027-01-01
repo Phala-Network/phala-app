@@ -85,7 +85,7 @@ export function createAsking(options: AskingOptions) {
   /** The computer gets files as they were. Of a document that is not at hand any more, it gets the text. */
   const prepareComputer = async (conversation: Conversation | undefined, before: AssistantMessage) => {
     const path = conversation ? activePath(conversation) : [];
-    const files = newAttachments(path.slice(0, path.findIndex(({ id }) => id === before.id)), Boolean(records.computer()?.files)).map((part): Upload => {
+    const files = newAttachments(path.slice(0, path.findIndex(({ id }) => id === before.id)), Boolean(records.computer()?.files)).filter((part) => part.type !== "image" || part.dataUrl).map((part): Upload => {
       if (part.type === "image") return { id: part.id, name: part.name, content: () => fromBase64(part.dataUrl.slice(part.dataUrl.indexOf(",") + 1)) };
       const original = options.originalOf?.(part.id);
       const whole = original ?? utf8(part.text);

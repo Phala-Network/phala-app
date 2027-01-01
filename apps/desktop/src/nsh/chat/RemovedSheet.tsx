@@ -4,6 +4,7 @@ import { Button, Muted, Sheet } from "../ui";
 import { notify } from "../ui/Notifications";
 import { dayOf } from "./dialogs";
 import type { RemovedEntry, RemovedList } from "./engine/records";
+import { ChatError } from "./engine/types";
 import { t } from "./i18n";
 import type { ChatStore } from "./store";
 import { Trouble } from "./Trouble";
@@ -28,8 +29,8 @@ export function RemovedSheet(props: { store: ChatStore; onClose: () => void }) {
     try {
       await store.engine.bringBack(entry);
       notify(t(entry.kind === "project" || entry.kind === "computer" ? "removed.backAlone" : "removed.back", { title: entry.message ? titleOf(entry) : lineOf(entry) }), "success");
-    } catch {
-      notify(t("removed.failed"), "danger");
+    } catch (error) {
+      notify(t(error instanceof ChatError && error.kind === "network" ? "removed.failed" : "removed.gone"), "danger");
     }
     await read();
     busy.set(undefined);

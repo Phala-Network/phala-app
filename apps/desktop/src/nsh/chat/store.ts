@@ -110,8 +110,8 @@ export function createChatStore(options: ChatStoreOptions) {
     nameOf: (model) => untracked(() => models().find(({ id }) => id === model)?.name),
     thinking: (model, chat) => untracked(() => thinking.wanted(chat, model)),
     onStored: (messageId) => unsent.noteStored(messageId),
-    // What was written for them and not sent goes with them.
-    onGone: (chats) => unsent.forget(chats),
+    // What was written for them and not sent waits as long as they can come back.
+    onGone: (chats) => void unsent.leave(chats),
     onBack: () => notify(t("delete.changed"), "neutral"),
     onErase: (messages) => unsent.erase(messages),
     onReply: (id, whole) => untracked(() => noticeReply(id, whole)),

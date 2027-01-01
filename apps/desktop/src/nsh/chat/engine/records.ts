@@ -493,9 +493,8 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
     const message = decodeMessage(record.data);
     const parts = await Promise.all(message.parts.map(async (part) => {
       if (part.type !== "image") return part;
-      const dataUrl = await storage.readBlob(record.chat, part.id);
-      if (!dataUrl) throw new Error("An image of this chat is missing.");
-      return { ...part, dataUrl };
+      // One that is gone leaves its place, and the chat goes on.
+      return { ...part, dataUrl: await storage.readBlob(record.chat, part.id) ?? "" };
     }));
     return { record, message: { ...message, parts } };
   };
@@ -1075,6 +1074,9 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
         if (kind === "computer") for (const id of [...computers.keys()]) if (id !== chat) await dropComputer(id);
         return;
       }
+      // With its last message a chat goes into the bin, where nothing is written.
+      if (find(chat)?.binnedUntil) await storage.restore(chat);
+      // One that had to go already is missing in its place.
       if (message.images.length) await storage.bringBack!(chat, message.images);
       await storage.sync?.(chat);
       const now = await storage.record(chat, message.id);

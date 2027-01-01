@@ -20,8 +20,8 @@ import { wayBack } from "./way-back";
 const dayFormat = inLanguage((language) => new Intl.DateTimeFormat(language, { month: "long", day: "numeric" }));
 export const dayOf = (time: number) => dayFormat().format(time);
 
-/** The day a chat in the bin is deleted. Automatic deletion may come first. */
-export const binDate = ({ binnedUntil, deleteAt }: Conversation) => dayOf(Math.min(binnedUntil ?? Infinity, deleteAt ?? Infinity));
+/** The day a chat in the bin is deleted. */
+export const binDate = ({ binnedUntil }: Conversation) => dayOf(binnedUntil!);
 
 export async function restore(store: ChatStore, id: string) {
   const result = await store.engine.restore(id);

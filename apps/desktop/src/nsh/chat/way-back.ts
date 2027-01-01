@@ -8,6 +8,8 @@ export const SAYS = {
   chats: ["delete.how"],
   project: ["delete.how"],
   computer: ["delete.how"],
+  /** Taken out of a project, which is not deleted. */
+  projectFile: ["project.fileFinal"],
   /** All chats with their key. */
   vault: ["delete.final"],
 } satisfies Record<string, readonly TextKey[]>;

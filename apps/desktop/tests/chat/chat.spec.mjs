@@ -929,7 +929,7 @@ test("a message deleted on one device is gone on the other at once", async ({ pa
   await expect(other.getByLabel("You: Better forgotten")).toBeVisible();
   await page.getByRole("button", { name: "More actions" }).first().click();
   await page.getByRole("menuitem", { name: "Delete…" }).click();
-  await page.getByRole("button", { name: "Delete only this message" }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(other.getByText("Message deleted")).toBeVisible();
   await expect(other.getByLabel("You: Better forgotten")).toHaveCount(0);
 });
@@ -1294,7 +1294,7 @@ test("a deleted chat goes from every device, and comes back on another one from 
   for (const text of ["Delete all chats", "Delete old chats"]) await expect(data.getByText(text)).toHaveCount(0);
   await data.getByRole("button", { name: "Open: Recently deleted" }).click();
   await other.getByRole("button", { name: "Restore Tides" }).click();
-  await expect(other.getByText(/“Tides” is back/)).toBeVisible();
+  await expect(other.getByText(/“Tides” is back/).first()).toBeVisible();
   for (const each of [page, other]) await expect(chatRow(each, "Tides")).toHaveCount(1, { timeout: 60_000 });
 });
 
@@ -2433,7 +2433,7 @@ test("a chat that changed is looked at again before it is shared, and its links 
   await expect(other.getByLabel("You: Better forgotten")).toBeVisible();
   await other.getByRole("button", { name: "More actions" }).first().click();
   await other.getByRole("menuitem", { name: "Delete…" }).click();
-  await other.getByRole("button", { name: "Delete only this message" }).click();
+  await other.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(other.getByText("Message deleted")).toBeVisible();
 
   await sheet.getByRole("button", { name: "Create link" }).click();

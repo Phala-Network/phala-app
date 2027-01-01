@@ -154,7 +154,7 @@ type Page = ReturnType<World["open"]>;
 async function initial(world: World) {
   const page = world.open(device());
   const pen = page.docs.open(source);
-  pen.change("Letter first");
+  pen.change(pen.current().value.text, "Letter first");
   await pen.save();
   page.close();
   return first(await world.live());
@@ -165,10 +165,10 @@ async function recovery(local: string, remote: string) {
   const disk = device();
   const a = world.open(disk);
   const pen = a.docs.open(local && remote ? await initial(world) : source);
-  pen.change(local);
+  pen.change(pen.current().value.text, local);
   await pen.note();
   disk.full = true;
-  pen.change(remote);
+  pen.change(pen.current().value.text, remote);
   a.line.accepted = async () => a.close();
   await pen.save();
   check(first(await world.live()).value.text === remote, "Full device stopped a service save");
@@ -194,7 +194,7 @@ test("the sealed session survives a closed window and only one of two others tak
   const [a, b, c] = [world.open(disk), world.open(disk), world.open(disk)];
   const pen = a.docs.open(source);
   expect(await raw.keys()).toEqual([]);
-  pen.change("private sentence");
+  pen.change(pen.current().value.text, "private sentence");
   await pen.note();
   expect(JSON.stringify(await raw.entriesOf("")).includes("private sentence")).toBe(false);
   b.line.online = c.line.online = false;
@@ -232,7 +232,7 @@ test("seed 28: repeated reply deletion and restore leave Written 10 in the chat 
   const earlier = first((await a1.removed()).entries.filter(({ message }) => message?.id === source.from));
   await a1.bringBack(earlier);
   page.line.online = false;
-  pen.change("Letter first Written 10");
+  pen.change(pen.current().value.text, "Letter first Written 10");
   await pen.save();
   expect(pen.status()).toBe("unsafe");
   disk.full = false;
@@ -255,7 +255,7 @@ async function atLimit() {
   const a = world.open(device()), b = world.open(device());
   const write = (page: Page, text: string) => {
     const pen = page.docs.open(source);
-    pen.change(text);
+    pen.change(pen.current().value.text, text);
     return pen;
   };
   const left = write(a, "Left"), right = write(b, "Right");
@@ -279,7 +279,7 @@ async function atLimit() {
   check(extra.full() && extra.status() === "device" && (await world.live()).length === 51, "Did not stop at capacity");
   for (const page of [a, b]) {
     const pen = page.docs.open(one);
-    pen.change(one.value.text + (page === a ? " A" : " B"));
+    pen.change(pen.current().value.text, one.value.text + (page === a ? " A" : " B"));
     await pen.save();
     check(pen.status() === "saved", "Blocked existing text or copy");
   }
@@ -302,12 +302,12 @@ test("real limits refuse the whole edit, and Markdown can be longer than its vis
   const page = world.open(device());
   const pen = page.docs.open(source);
   const long = "字".repeat(100_000);
-  expect(pen.change(long)).toBe(true);
-  expect(pen.change(long + "a")).toBe(false);
+  expect(pen.change(pen.current().value.text, long)).toBe(true);
+  expect(pen.change(pen.current().value.text, long + "a")).toBe(false);
   expect(pen.current().value.text).toBe(long);
   const markdown = "*字*".repeat(100_000);
-  expect(pen.change(markdown, 100_000)).toBe(true);
-  expect(pen.change(markdown + "*", 100_000)).toBe(false);
+  expect(pen.change(pen.current().value.text, markdown, 100_000)).toBe(true);
+  expect(pen.change(pen.current().value.text, markdown + "*", 100_000)).toBe(false);
   await pen.save();
   expect(first(await world.live()).value.text.length).toBe(300_000);
   page.close();
@@ -320,10 +320,10 @@ test("a key during a save reaches the device before the service answers", async 
   const pen = page.docs.open(source);
   const sent = latch(), answer = latch();
   page.line.accepted = () => { sent.release(); return answer.wait; };
-  pen.change("First");
+  pen.change(pen.current().value.text, "First");
   const writing = pen.save();
   await sent.wait;
-  pen.change("First second");
+  pen.change(pen.current().value.text, "First second");
   await pen.note();
   page.close();
   answer.release();
@@ -340,7 +340,7 @@ test("a binned chat waits and a chat gone for good leaves no sessions", async ()
   const page = world.open(disk);
   const pen = page.docs.open(await initial(world));
   world.state.bin = true;
-  pen.change("Letter first next");
+  pen.change(pen.current().value.text, "Letter first next");
   await pen.save();
   expect(pen.status()).toBe("device");
   world.state.gone = true;
@@ -363,7 +363,7 @@ async function opening(seed: number) {
   const disk = device();
   const a = world.open(disk), b = world.open(device());
   const mine = a.docs.open(one);
-  mine.change("Letter first mine");
+  mine.change(mine.current().value.text, "Letter first mine");
   if (seed % 7 === 3) {
     await world.erase(one);
     const old = first(await world.records.deleted(chat));
@@ -371,7 +371,7 @@ async function opening(seed: number) {
     check(mine.deleted() && !(await world.live()).length, "Automatic return after deletion");
     check(await world.restore(old), "Missing restore");
     const edit = b.docs.open(first(await world.live()));
-    edit.change("Letter first next");
+    edit.change(edit.current().value.text, "Letter first next");
     await edit.save();
     check(!await world.erase(one), "Stale deletion succeeded");
     check(await world.erase(first(await world.live())), "Fresh deletion refused");
@@ -384,7 +384,7 @@ async function opening(seed: number) {
     check(first(await world.live()).value.text === "Letter first mine", "Lost manual copy");
   } else if (seed % 7 === 4) {
     const theirs = b.docs.open(one);
-    theirs.change("Letter first theirs");
+    theirs.change(theirs.current().value.text, "Letter first theirs");
     await theirs.save();
     const target = first(await world.live());
     mine.receive(target);
@@ -401,7 +401,7 @@ async function opening(seed: number) {
   } else if (seed % 7 === 5) {
     a.line.loseAnswer = true;
     await mine.save();
-    mine.change("Letter first mine later");
+    mine.change(mine.current().value.text, "Letter first mine later");
     await mine.save();
     const live = await world.live();
     check(live.length === 1 && first(live).value.text === "Letter first mine later", "Lost reply split the live writer");
@@ -417,8 +417,8 @@ async function opening(seed: number) {
     a.lose();
     await next.docs.resume();
     const taken = first(next.docs.pending());
-    mine.change("Letter first mine A");
-    taken.change("Letter first mine B");
+    mine.change(mine.current().value.text, "Letter first mine A");
+    taken.change(taken.current().value.text, "Letter first mine B");
     next.line.online = true;
     await taken.save();
     await mine.save();
@@ -429,6 +429,138 @@ async function opening(seed: number) {
   check(!world.errors.length, world.errors.join());
   a.close();
   b.close();
+}
+
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const texts = async (world: World) => (await world.live()).map(({ value }) => value.text).sort();
+
+/** Let the other window act after the save starts but before the service sees it. */
+async function duringSave(page: Page, pen: Pen, act: () => Promise<void>) {
+  const sending = latch(), proceed = latch();
+  const write = page.remote.write;
+  page.remote.write = async (record) => {
+    page.remote.write = write;
+    sending.release();
+    await proceed.wait;
+    await write(record);
+  };
+  const work = pen.save();
+  try {
+    await Promise.race([sending.wait, work.then(() => { throw new Error("Save did not start"); })]);
+    await act();
+  } finally {
+    proceed.release();
+    await work;
+    page.remote.write = write;
+  }
+}
+
+async function overlap(seed: number) {
+  const world = await model();
+  const disk = device();
+  const a = world.open(disk);
+  const one = await initial(world);
+  const pen = a.docs.open(one);
+  const phone = world.open(device());
+  try {
+    switch (seed % 6) {
+      case 1: {
+        a.line.online = false;
+        pen.change(pen.current().value.text, "Letter first offline");
+        await a.docs.flush();
+        for (let n = 0; n < 6; n++) {
+          a.lose();
+          await tick();
+          await a.docs.resume();
+        }
+        const left = (await disk.disk.heads()).length;
+        const listed = a.docs.pending().length;
+        a.line.online = true;
+        await a.docs.flush();
+        const count = (await world.live()).length;
+        check(left === 1 && listed === 1 && count === 1, `Six lost locks left ${left} sessions, ${listed} pens, ${count} documents`);
+        break;
+      }
+      case 2: {
+        const asked = pen.current().value.text;
+        const answer = latch();
+        const passage = answer.wait.then(() => pen.change(asked, asked + " AI"));
+        const other = phone.docs.open(one);
+        other.change(other.current().value.text, asked + " phone");
+        await other.save();
+        pen.receive(first(await world.live()));
+        answer.release();
+        const accepted = await passage;
+        await pen.save();
+        check(!accepted && first(await texts(world)) === asked + " phone", "Stale AI passage replaced the phone text");
+        break;
+      }
+      case 3: {
+        a.line.online = false;
+        await withClock(async (advance) => {
+          for (let key = 0; key < 6; key++) {
+            pen.change(pen.current().value.text, pen.current().value.text + "x");
+            await advance(200);
+          }
+          check((await disk.disk.heads()).length === 1, "Steady typing never reached the device");
+          a.close();
+          const next = world.open(disk);
+          await next.docs.resume();
+          check(first(await texts(world)) === "Letter firstxxxxxx", "Last due key did not survive closing");
+          next.close();
+        });
+        break;
+      }
+      case 4: {
+        pen.change(one.value.text, "Letter first one");
+        await duringSave(a, pen, async () => {
+          check(pen.change("Letter first one", "Letter first one two"), "Refused key during a save");
+        });
+        check(pen.current().value.text === "Letter first one two", "Later words left the screen");
+        await a.docs.flush();
+        const all = await texts(world);
+        check(all.length === 1 && all[0] === "Letter first one two", "Later words never stored");
+        break;
+      }
+      case 5: {
+        pen.change(one.value.text, "Letter first A");
+        const b = world.open(disk);
+        try {
+          await duringSave(a, pen, async () => {
+            a.lose();
+            await tick();
+            b.line.online = false;
+            await b.docs.resume();
+            const taken = first(b.docs.pending());
+            check(taken.change("Letter first A", "Letter first A B"), "Lost takeover text");
+            b.line.online = true;
+            await taken.save();
+          });
+          const all = await texts(world);
+          check(all.includes("Letter first A B") && all.length <= 2, "Late write lost or multiplied takeover text");
+          check(!world.errors.length, world.errors.join());
+        } finally { b.close(); }
+        break;
+      }
+      case 0: {
+        const other = phone.docs.open(one);
+        other.change(one.value.text, "Letter first P1");
+        await other.save();
+        pen.receive(first(await world.live()));
+        check(pen.current().value.text === "Letter first P1", "Clean pen did not follow");
+        other.change("Letter first P1", "Letter first P1 P2");
+        await other.save();
+        pen.change("Letter first P1", "Letter first P1 L1");
+        await pen.save();
+        const all = await texts(world);
+        check(all.length === 2 && all.includes("Letter first P1 P2") && all.includes("Letter first P1 L1"), "Receive adopted the other writer's session");
+        break;
+      }
+    }
+  } finally {
+    a.close();
+    phone.close();
+  }
 }
 
 async function play(seed: number, log: string[]) {
@@ -450,7 +582,7 @@ async function play(seed: number, log: string[]) {
   const words = (text: string) => text.split(" ").filter((word) => word.startsWith("#"));
   const seen = (pen: Pen) => pen.current().value.text;
   const type = (pen: Pen, name: string) => {
-    check(pen.change(seen(pen) + " " + name), "Refused ordinary key");
+    check(pen.change(pen.current().value.text, seen(pen) + " " + name), "Refused ordinary key");
     required.add(name);
   };
   for (let step = 0; step < 50; step++) {
@@ -458,7 +590,7 @@ async function play(seed: number, log: string[]) {
     const page = pages[index];
     check(page, "Missing window");
     const { pen, on, docs, line } = page;
-    const action = below(21);
+    const action = below(23);
     log.push(index + "/" + action);
     switch (action) {
       case 0: case 1: case 2: case 3: case 4:
@@ -517,12 +649,25 @@ async function play(seed: number, log: string[]) {
       }
       case 18: {
         const live = await world.live();
-        if (pen.status() === "saved") page.pen = docs.open(pick(live) ?? source);
-        else for (const one of live) pen.receive(one);
+        for (const one of live) pen.receive(one);
+        if (pen.status() === "saved" && below(2)) page.pen = docs.open(pick(live) ?? source);
         break;
       }
       case 19: await pen.note(); break;
       case 20: await pen.save(); break;
+      case 21: case 22: {
+        if (!line.online || pen.deleted() || pen.status() === "saved" || pen.full()) break;
+        await duringSave(page, pen, async () => {
+          if (action === 21) type(pen, "#during" + step);
+          else {
+            page.lose();
+            await tick();
+            const other = pages.find((candidate) => candidate !== page && candidate.on === on);
+            await other?.docs.resume();
+          }
+        });
+        break;
+      }
     }
     check(!world.errors.length, world.errors.join());
   }
@@ -558,6 +703,7 @@ test("every typed word survives in the chat or a listed session unless its reade
     if (seed > FIRST && (seed - FIRST) % 30 === 0) await new Promise<void>((resolve) => setTimeout(resolve, 0));
     const log: string[] = [];
     try {
+      await overlap(seed);
       await opening(seed);
       await play(seed, log);
     } catch (error) {
@@ -566,10 +712,7 @@ test("every typed word survives in the chat or a listed session unless its reade
   }
 }, 120_000);
 
-test("300 ms on device, 10 s after the last key and 2 minutes even without a pause", async () => {
-  const world = await model();
-  const page = world.open(device());
-  const pen = page.docs.open(source);
+async function withClock(work: (advance: (ms: number) => Promise<void>) => Promise<void>) {
   const set = globalThis.setTimeout, clear = globalThis.clearTimeout;
   let now = 0, timer = 0;
   const waits = new Map<number, { at: number; fire: () => void }>();
@@ -589,28 +732,35 @@ test("300 ms on device, 10 s after the last key and 2 minutes even without a pau
     }
     await new Promise<void>((resolve) => set(resolve, 0));
   }
-  try {
-    pen.change("first");
+  try { await work(advance); } finally {
+    globalThis.setTimeout = set;
+    globalThis.clearTimeout = clear;
+  }
+}
+
+test("300 ms on device, 10 s after the last key and 2 minutes even without a pause", async () => {
+  const world = await model();
+  const page = world.open(device());
+  const pen = page.docs.open(source);
+  await withClock(async (advance) => {
+    pen.change(pen.current().value.text, "first");
     await advance(299);
     expect(pen.status()).toBe("unsafe");
     await advance(1);
     expect(pen.status()).toBe("device");
-    pen.change("first next");
+    pen.change(pen.current().value.text, "first next");
     await advance(9999);
     expect((await world.live()).length).toBe(0);
     await advance(1);
     expect(pen.status()).toBe("saved");
     for (let n = 0; n < 15; n++) {
-      pen.change(pen.current().value.text + " a");
+      pen.change(pen.current().value.text, pen.current().value.text + " a");
       await advance(8000);
       expect(pen.status()).toBe(n === 14 ? "saved" : "device");
     }
     expect(first(await world.live()).revision).toBe(2);
-  } finally {
-    page.close();
-    globalThis.setTimeout = set;
-    globalThis.clearTimeout = clear;
-  }
+  });
+  page.close();
 });
 
 test("a failed discard stays listed until it can be removed", async () => {
@@ -619,7 +769,7 @@ test("a failed discard stays listed until it can be removed", async () => {
   const page = world.open(disk);
   const original = await initial(world);
   const pen = page.docs.open(original);
-  pen.change("Letter first mine");
+  pen.change(pen.current().value.text, "Letter first mine");
   await world.erase(original);
   await pen.save();
   disk.readOnly = true;
@@ -629,5 +779,73 @@ test("a failed discard stays listed until it can be removed", async () => {
   await pen.discard();
   expect(page.docs.pending().length).toBe(0);
   expect(await disk.disk.heads()).toEqual([]);
+  page.close();
+});
+
+test("a reply beyond the limit can only get shorter until it fits", async () => {
+  const world = await model();
+  const page = world.open(device());
+  const long = "a".repeat(120_000);
+  const pen = page.docs.open({ ...source, text: long });
+  const less = long.slice(1);
+  expect(pen.change(long, long + "x")).toBe(false);
+  expect(pen.change(long, less)).toBe(true);
+  expect(pen.change(less, long)).toBe(false);
+  expect(pen.change(less, long.slice(20_000))).toBe(true);
+  page.close();
+});
+
+test("reopening uses the waiting pen and sign-out sees other windows' sessions", async () => {
+  const world = await model();
+  const disk = device();
+  const a = world.open(disk), b = world.open(disk);
+  const one = await initial(world);
+  const pen = a.docs.open(one);
+  expect(await a.docs.waits()).toBe(false);
+  pen.change(one.value.text, "Letter first waiting");
+  expect(await a.docs.waits()).toBe(true);
+  expect(a.docs.open(one) === pen).toBe(true);
+  await pen.note();
+  expect(await b.docs.waits()).toBe(true);
+  await pen.save();
+  expect(await b.docs.waits()).toBe(false);
+  a.close();
+  b.close();
+});
+
+test("a device that stalls for two seconds cannot block the service or leave a late session", async () => {
+  const world = await model();
+  const disk = device();
+  const started = latch(), release = latch();
+  const write = disk.disk.write;
+  disk.disk.write = async (record) => {
+    started.release();
+    await release.wait;
+    await write(record);
+  };
+  const page = world.open(disk);
+  const pen = page.docs.open(source);
+  await withClock(async (advance) => {
+    pen.change(source.text, "first");
+    const saving = pen.save();
+    await started.wait;
+    await advance(1999);
+    expect(pen.status()).toBe("unsafe");
+    expect(await texts(world)).toEqual([]);
+    await advance(1);
+    expect(await texts(world)).toEqual(["first"]);
+    expect(pen.status()).toBe("saved");
+    await saving;
+    page.line.online = false;
+    pen.change("first", "first more");
+    await pen.save();
+    expect(pen.status()).toBe("unsafe");
+    page.line.online = true;
+    await pen.save();
+    release.release();
+    await advance(1);
+    expect(await disk.disk.heads()).toEqual([]);
+    expect(await texts(world)).toEqual(["first more"]);
+  });
   page.close();
 });

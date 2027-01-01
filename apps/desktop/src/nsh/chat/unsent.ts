@@ -101,7 +101,11 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   const startOver = signal<(() => Promise<ChatStorage>) | undefined>(undefined);
   const recordsIn = (opened: ChatStorage | undefined) => {
     lasting.set(Boolean(opened));
-    return opened && createDrafts({ storage: opened, isStored: async (chat, id) => Boolean(await storage.record(chat, id)), isThere: async (chat, id) => {
+    return opened && createDrafts({ storage: opened, isStored: async (chat, id) => {
+      // Mostly this device knows. Nothing is shown or kept before the answer, and the service may be out of reach for long.
+      const here = await storage.records([chat], undefined, true);
+      return here.some((record) => record.id === id) || Boolean(await storage.record(chat, id));
+    }, isThere: async (chat, id) => {
       const record = await storage.record(chat, id);
       return Boolean(record && !decodeMessage(record.data).erased);
     } });

@@ -44,7 +44,7 @@ No machine has a shell. What a machine does is changed by an update from the pla
 
 ## Commands
 
-Each is an update of a machine with [compose.yaml](compose.yaml), and ends with `done: …` in its log. Then the same machine gets `DO=run` and `SYSTEM=<the system identifier it has said>`.
+Each is an update of a machine with [compose.yaml](compose.yaml) and `--no-public-logs`, as logs are public otherwise, and ends with `done: …` in its log. Then the same machine gets `DO=run` and `SYSTEM=<the system identifier it has said>`.
 
 | To do | On | With |
 | --- | --- | --- |

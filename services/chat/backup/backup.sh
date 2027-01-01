@@ -41,10 +41,13 @@ copy() (
 case ${1:-} in
 '') copy ;;
 --every-hour)
+    # A sleep in the background, as Bash answers nobody while it waits for another program.
+    trap exit TERM INT
     while true; do
         # On its own, as `set -e` counts for nothing in a condition.
         "$0" && wait=$((3600 - $(date +%s) % 3600)) || { echo "no copy was made, again in 5 minutes" >&2; wait=300; }
-        sleep "$wait"
+        sleep "$wait" &
+        wait $!
     done
     ;;
 *) echo "usage: backup.sh [--every-hour]" >&2; exit 2 ;;

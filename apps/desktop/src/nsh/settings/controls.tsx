@@ -44,9 +44,8 @@ export function SectionTitle(props: { title: string; detail?: string }): JSX.Ele
   </View>;
 }
 
-/** `bare`: at the top of a page, with no title that a line parts it from. */
-export function List(props: { bare?: boolean; children?: JSX.Element }): JSX.Element {
-  return <View class="w-full border-card-border" classList={{ "border-t": !props.bare }}>{props.children}</View>;
+export function List(props: { children?: JSX.Element }): JSX.Element {
+  return <View class="w-full">{props.children}</View>;
 }
 
 /** A row of a `List`: title and description, controls at the end (`SettingsItem`). */
@@ -99,7 +98,7 @@ export function Link(props: { title: string; description?: string; mark?: ImageA
 /** Mount the switch at its saved position once the first read completes. */
 export function Toggle(props: { title: string; description?: string; checked: boolean | undefined; disabled?: boolean; busy?: boolean; onToggle: () => void }): JSX.Element {
   return <Row title={props.title} description={props.description} onPress={() => { if (props.checked !== undefined && !props.disabled && !props.busy) props.onToggle(); }}>
-    <If when={props.checked !== undefined} else={<View class="h-6 w-11 rounded-full bg-muted" />}>
+    <If when={props.checked !== undefined} else={<View class="h-6 w-11 rounded-full bg-accent" />}>
       <Switch label={props.title} checked={props.checked === true} disabled={props.disabled} busy={props.busy} onToggle={() => props.onToggle()} />
     </If>
   </Row>;
@@ -108,13 +107,13 @@ export function Toggle(props: { title: string; description?: string; checked: bo
 /** A status line: an error, a warning or a note. */
 export function Notice(props: { icon?: IconSource; text: string | undefined; tone?: "danger" | "warning" | "success" | "neutral" }): JSX.Element {
   const tones = {
-    danger: "border-destructive/40 bg-destructive/10 text-destructive",
-    warning: "border-warning/40 bg-warning/10 text-warning",
-    success: "border-success/40 bg-success/10 text-success",
-    neutral: "border-border bg-muted text-muted-foreground",
+    danger: "bg-destructive/10 text-destructive",
+    warning: "bg-warning/10 text-warning",
+    success: "bg-success/10 text-success",
+    neutral: "bg-muted text-muted-foreground",
   } as const;
   return <If when={Boolean(props.text)}>
-    <View class={`my-2 flex-row items-start gap-2 rounded-lg border px-3 py-2 ${tones[props.tone ?? "danger"]}`} role={props.tone === "danger" || !props.tone ? "alert" : "status"}>
+    <View class={`my-2 flex-row items-start gap-2 rounded-(--radius-group) px-4 py-2.5 ${tones[props.tone ?? "danger"]}`} role={props.tone === "danger" || !props.tone ? "alert" : "status"}>
       <If when={props.icon}>{(source) => <View class="h-5 justify-center">
         <Icon source={source()} color={toneColor(props.tone ?? "danger")} />
       </View>}</If>

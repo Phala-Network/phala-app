@@ -17,7 +17,7 @@ function AgentAttention(props: { agent: AgentStatus; message: string; disabled: 
   const title = () => t("agentRow.title", { agent: props.agent.name, state: label() });
   return (
     <View class="max-w-full">
-      <PressTarget accessibilityLabel={title()} class={`min-h-6 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 rounded-(--radius-tag) border border-border px-2 ${LIT}`} onPress={() => open.set(true)}>
+      <PressTarget accessibilityLabel={title()} class={`min-h-6 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 rounded-(--radius-tag) bg-accent px-2 ${LIT}`} onPress={() => open.set(true)}>
         <View class="size-1.5 rounded-full bg-warning" />
         <Text class="shrink text-xs text-foreground">{label()}</Text>
       </PressTarget>
@@ -102,7 +102,7 @@ export function AccessNotice(): JSX.Element {
   const again = () => agentsView.access() === "reauthorizationRequired";
   return (
     <If when={agentsView.access() !== "authorized"}>
-      <View role="status" class="flex-row flex-wrap items-center justify-between gap-3 rounded-(--radius-notice) border border-border bg-muted/35 px-3.5 py-2.5">
+      <View role="status" class="flex-row flex-wrap items-center justify-between gap-3 rounded-(--radius-notice) bg-muted px-4 py-2.5">
         <Icon source={icons.folderLock} muted />
         <LeadText class="text-xs" text={t("agentRow.access", { text: t("agentRow.accessText") })} />
         <Button

@@ -5,7 +5,7 @@ import { agentsView, working } from "./pages/agents";
 import { AccessNotice, AgentRow } from "./pages/agent-row";
 import { t } from "./i18n";
 
-const FRAME = "overflow-hidden rounded-(--radius-card) border border-card-border bg-card";
+const FRAME = "overflow-hidden rounded-(--radius-card) bg-card";
 
 /** Every supported agent: the detected ones with their connection switch, the rest with their website. */
 export function Agents(): JSX.Element {

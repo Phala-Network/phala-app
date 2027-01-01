@@ -17,8 +17,8 @@ const PLOT_SIZE = "mb-5 ml-12 h-52 @max-[480px]/usage:h-40";
 export function UsageChartPlaceholder(): JSX.Element {
   return <View class="gap-3" role="status">
     <Text class="text-xs text-muted-foreground">{t("usage.loading")}</Text>
-    <View class={`${PLOT_SIZE} rounded-md bg-muted`} />
-    <View class="h-4 w-24 rounded-md bg-muted" />
+    <View class={`${PLOT_SIZE} rounded-md bg-accent`} />
+    <View class="h-4 w-24 rounded-md bg-accent" />
   </View>;
 }
 

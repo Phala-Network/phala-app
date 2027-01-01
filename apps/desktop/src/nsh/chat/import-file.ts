@@ -3,6 +3,7 @@
 import { DocumentError } from "./documents/document";
 import { openZip } from "./documents/zip";
 import { type ImportedChats, type ImportOptions, readExport } from "./engine/import";
+import { MANIFEST, type OldChats, type OldOptions, readOldPackage } from "./engine/import-redpill";
 
 /** The text of all chats, unpacked. */
 const MAX_TEXT = 512 * 1024 * 1024;
@@ -27,6 +28,20 @@ export async function readExportFile(file: Uint8Array, options: ImportOptions): 
     return error instanceof DocumentError && error.trouble === "unpacked" ? "tooLarge" : "unknown";
   }
   return whole ?? "unknown";
+}
+
+/** Each way through the package may unpack so much. */
+const MAX_PACKAGE = 4 * MAX_TEXT;
+
+/** The same for the package of the old RedPill Chat. Nothing when the file is none, `newer` for one of a later form. */
+export async function readOldChats(file: Uint8Array, options: OldOptions): Promise<OldChats | "newer" | undefined> {
+  if (file[0] !== 0x50 || file[1] !== 0x4b) return undefined;
+  const open = () => openZip(file, MAX_PACKAGE);
+  try {
+    return open().names.includes(MANIFEST) ? await readOldPackage(open, options) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 async function* contents(file: Uint8Array): AsyncGenerator<Uint8Array> {

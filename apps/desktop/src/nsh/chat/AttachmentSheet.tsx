@@ -1,10 +1,19 @@
-import { signal, Text } from "nsh";
+import { signal, Text, View } from "nsh";
 import { Button, SheetContent, SheetFrame } from "../ui";
-import { extentOf } from "./AttachmentChip";
+import { AttachmentChip, extentOf } from "./AttachmentChip";
 import { copyItem } from "./clipboard";
-import type { Attachment, FilePart } from "./engine/types";
+import type { Attachment, FilePart, ImagePart } from "./engine/types";
 import { t } from "./i18n";
 import { PictureSheet } from "./Picture";
+
+/** A picture in a reply, as an old chat may have: small, and whole once it is pressed. */
+export function PictureInReply(props: { picture: ImagePart }) {
+  const open = signal(false);
+  return <>
+    <View class="flex-row"><AttachmentChip attachment={props.picture} onOpen={() => open.set(true)} /></View>
+    <If when={open()}><AttachmentSheet attachment={props.picture} onClose={() => open.set(false)} /></If>
+  </>;
+}
 
 /** A picture as a whole, or the text of a file, from what the chat holds. The text is shown as it is: nothing in it is run, loaded or a link. */
 export function AttachmentSheet(props: { attachment: Attachment; onClose: () => void }) {

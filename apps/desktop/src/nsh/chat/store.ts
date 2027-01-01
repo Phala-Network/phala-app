@@ -1,6 +1,8 @@
 import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked } from "nsh";
 import { createDictations, type Speech } from "./dictation";
 import { type AllDone, createChatEngine, type ChatEngine } from "./engine/engine";
+import type { OldChats } from "./engine/import-redpill";
+import type { Moved } from "./engine/move";
 import type { ChatStorage, KeyValues } from "./engine/storage";
 import { activePath } from "./engine/tree";
 import type { PhoneUser } from "./AppLock";
@@ -366,6 +368,20 @@ export function createChatStore(options: ChatStoreOptions) {
       const result = await engine.importChats(chats, wholeProjects, stopped.signal, progress);
       importing.set(undefined);
       return result;
+    },
+    /** The same for the chats of the old RedPill Chat. Nothing when the service cannot be asked. */
+    async moveChats(old: OldChats, wholeProjects: readonly WholeProject[]): Promise<Moved | undefined> {
+      const stopped = new AbortController();
+      const progress = (count: number) => importing.set({ count, all: old.chats.length, stop: () => stopped.abort() });
+      progress(0);
+      try {
+        return await engine.moveChats(old.chats, old.read, wholeProjects, stopped.signal, progress);
+      } catch (error) {
+        if (!(error instanceof ChatError)) throw error;
+        return undefined;
+      } finally {
+        importing.set(undefined);
+      }
     },
     unsent, dictations, aloud, features: () => features() ?? {}, searches, usesComputer, computer: () => state().computer, computerWaits: () => state().computerWaits, links,
     /** Sends the draft of a chat, or puts it in the queue while a reply is written there, the connection is being proven or the chat is being read. While its files are being read it waits for them. Returns which, or nothing when it cannot go now. */

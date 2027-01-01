@@ -1,13 +1,17 @@
 // Takes over the chats of another app: what the file holds is shown before anything is saved.
-import { batch, type JSX, Picker, platform, signal, Text, View } from "nsh";
+import { batch, cleanup, type JSX, Picker, platform, signal, Text, View } from "nsh";
 import { formatDay } from "../../shared/lib/intl";
 import { Button, Muted, Section, Sheet, Switch } from "../ui";
 import { notify } from "../ui/Notifications";
+import type { Account } from "./account-store";
 import { type ImportedChats, originOf } from "./engine/import";
+import type { OldChats } from "./engine/import-redpill";
 import { MAX_MEMORIES } from "./engine/memory";
+import type { Moved } from "./engine/move";
 import type { Conversation, WholeProject } from "./engine/types";
 import { countText, t } from "./i18n";
-import { readExportFile } from "./import-file";
+import { readExportFile, readOldChats } from "./import-file";
+import { OldChatsAbout, OldChatsOutcome, outcomeOf } from "./OldChats";
 import { SettingRow } from "./SettingRow";
 import { SettingsState } from "./SettingsSheet";
 import type { ChatStore } from "./store";
@@ -22,13 +26,18 @@ interface Found extends ImportedChats {
   fresh: Conversation[];
   /** Projects not here yet whose instructions every reply in them would get. */
   instructed: WholeProject[];
+  /** The package of the old RedPill Chat, if it is one. */
+  old?: OldChats;
 }
 
-export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
+export function ImportSheet(props: { store: ChatStore; account?: Account; /** No recovery code opens the chats yet. */ codeMissing?: boolean; onSaveCode?: () => void; onClose: () => void }) {
   const { store } = props;
   const reading = signal(false);
   const trouble = signal<string>();
   const found = signal<Found>();
+  const moved = signal<Moved>();
+  let closed = false;
+  cleanup(() => { closed = true; });
   /** What tells every reply something is taken over only when the user, who sees it here, says so. */
   const withInstructions = signal(false);
   const withMemories = signal(false);
@@ -39,9 +48,12 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
     trouble.set(undefined);
     if (!picked.file) return trouble.set(t("import.tooLarge"));
     reading.set(true);
-    const read = await readExportFile(new Uint8Array(await picked.file.arrayBuffer()), {
-      newId: () => crypto.randomUUID(), now: Date.now(), missing: (name) => name ? t("import.missingName", { name }) : t("import.missing"),
-    });
+    const file = new Uint8Array(await picked.file.arrayBuffer());
+    const words = { now: Date.now(), missing: (name?: string) => name ? t("import.missingName", { name }) : t("import.missing") };
+    const old = await readOldChats(file, { ...words, lostBefore: t("old.lostBefore"), shrink: store.shrinkPicture });
+    const read = old === "newer" ? "newer" as const
+      : old ? { source: old.source, chats: [...old.chats], projects: old.projects, instructions: old.instructions, memories: old.memories, files: 0, documents: 0, unreadable: 0, old }
+        : await readExportFile(file, { ...words, newId: () => crypto.randomUUID() });
     reading.set(false);
     if (typeof read === "string") return trouble.set(t(`import.${read}`));
     // One that was brought here is known by both names, as it may come back from either side.
@@ -68,12 +80,19 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
   const takesMemories = () => settingsKnown() && withMemories() && newMemories().length > 0;
   const settingsTaken = () => takesInstructions() || takesMemories();
 
-  const save = async ({ fresh, projects, instructed }: Found) => {
+  const save = async ({ fresh, projects, instructed, old }: Found) => {
     const settings = settingsTaken();
     if (takesInstructions()) store.engine.setInstructions(newInstructions());
     if (takesMemories()) store.engine.setMemory({ memories: [...store.settings().memories ?? [], ...newMemories()] });
-    const { imported, refused, whole } = await store.importChats(fresh, projects.map((project) =>
-      instructed.includes(project) && !withProjects().has(project.id) ? { ...project, instructions: "" } : project));
+    const taken = projects.map((project) => instructed.includes(project) && !withProjects().has(project.id) ? { ...project, instructions: "" } : project);
+    if (old) {
+      const outcome = await store.moveChats(old, taken);
+      if (!outcome) return closed ? notify(t("old.unasked"), "danger") : trouble.set(t("old.unasked"));
+      if (closed) notify(outcomeOf(outcome).join("\n"), outcome.whole && !outcome.leftOut.length ? "success" : "neutral");
+      else moved.set(outcome);
+      return;
+    }
+    const { imported, refused, whole } = await store.importChats(fresh, taken);
     notify([
       ...fresh.length ? [whole ? countText("import.done", imported) : t("import.part", { count: imported, all: fresh.length })] : [],
       ...settings ? [t("import.settingsDone")] : [],
@@ -85,10 +104,15 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
   const footer = () => (
     <If when={store.importing()} else={
       <If when={found()} else={<Button variant="primary" label={t(reading() ? "import.reading" : "import.choose")} disabled={reading()} onPress={() => void choose()} />}>
-        {(chats) => <>
+        {(chats) => <If when={chats().old && !moved()} else={<If when={!moved()} else={<Button label={t("import.other")} onPress={() => batch(() => { found.set(undefined); moved.set(undefined); })} />}>
           <Button label={t("import.other")} onPress={() => found.set(undefined)} />
           <Button variant="primary" label={chats().fresh.length ? t("import.start", { count: chats().fresh.length }) : t("import.open")} disabled={!chats().fresh.length && !settingsTaken()} onPress={() => void save(chats())} />
-        </>}
+        </If>}>
+          <Button label={t("import.other")} onPress={() => found.set(undefined)} />
+          <If when={props.codeMissing} else={<Button variant="primary" label={t("old.start")} disabled={!chats().chats.length} onPress={() => { trouble.set(undefined); void save(chats()); }} />}>
+            <Button variant="primary" label={t("vault.code")} onPress={() => props.onSaveCode?.()} />
+          </If>
+        </If>}
       </If>
     }>
       {(running) => <Button label={t("import.stop")} onPress={() => running().stop()} />}
@@ -108,7 +132,9 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
             <If when={trouble()}>{(text) => <Text role="alert" class="text-sm leading-5 text-destructive">{text()}</Text>}</If>
           </View>
         }>
-          {(chats) => <Preview found={chats()} days={store.settings().autoDeleteDays} >
+          {(chats) => <If when={moved()} else={<Preview found={chats()} days={store.settings().autoDeleteDays} >
+            <If when={trouble()}>{(text) => <Text role="alert" class="text-sm leading-5 text-destructive">{text()}</Text>}</If>
+            <If when={chats().old}>{(old) => <OldChatsAbout old={old()} account={props.account} codeMissing={Boolean(props.codeMissing)} />}</If>
             <If when={newInstructions() || unknown().length || chats().instructed.length}>
               <Section title={t("import.settings")}>
                 <If when={newInstructions()}>
@@ -134,7 +160,9 @@ export function ImportSheet(props: { store: ChatStore; onClose: () => void }) {
                 </Each>
               </Section>
             </If>
-          </Preview>}
+          </Preview>}>
+            {(outcome) => <OldChatsOutcome moved={outcome()} />}
+          </If>}
         </If>
       }>
         {(running) => (
@@ -154,7 +182,7 @@ function Preview(props: { found: Found; days?: number; children?: JSX.Element })
   const { found } = props;
   const { fresh } = found;
   const lines = () => [
-    found.chats.length > fresh.length ? countText("import.here", found.chats.length - fresh.length) : undefined,
+    found.chats.length > fresh.length ? countText(found.old ? "old.here" : "import.here", found.chats.length - fresh.length) : undefined,
     found.files ? countText("import.files", found.files) : undefined,
     found.documents ? countText("import.documents", found.documents) : undefined,
     found.unreadable ? countText("import.unreadable", found.unreadable) : undefined,

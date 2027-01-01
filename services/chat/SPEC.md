@@ -372,7 +372,7 @@ For sharing, before `share_page` is set in production:
 Rollout and rollback:
 
 - Set `share_page` only when every instance runs a version with sharing. Instances of an older one do not have the routes.
-- A version from before migration 0002 does not start on a database that has it. So a rollback is a new release that goes forward with the fault repaired; without `share_page` it offers no sharing. The same holds for the migrations 0003 and 0008, which every release with the computer's code applies, whether `computer` is set or not: an older service does not start on that database afterwards. The other way is to restore the database to a moment before the migration (§4), which loses every chat and change since then. The steps are those of every restore ([deploy/README.md](deploy/README.md#restoring-the-database)).
+- A version from before migration 0002 does not start on a database that has it. So a rollback is a new release that goes forward with the fault repaired; without `share_page` it offers no sharing. The same holds for the migrations 0003 and 0011, which every release with the computer's code applies, whether `computer` is set or not: an older service does not start on that database afterwards. The other way is to restore the database to a moment before the migration (§4), which loses every chat and change since then. The steps are those of every restore ([deploy/README.md](deploy/README.md#restoring-the-database)).
 
 Open: whether and how one person can be kept from sharing. This version removes single copies.
 

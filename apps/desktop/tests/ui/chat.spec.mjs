@@ -2022,9 +2022,9 @@ test.describe("before the chats", () => {
     await expect(page.getByRole("heading", { name: "Unlock with a passkey next time" })).toBeFocused();
   });
 
-  test("the recovery code is offered in a line after the first answer, which leaves the focus alone and stays until it is answered", async ({ page }) => {
-    const code = page.getByText("SAMP1-ECODE-N0TRE-A1234-56789A");
-    const begin = async () => {
+  test.describe("the recovery code is offered in a line after the first answer", () => {
+    const code = (page) => page.getByText("SAMP1-ECODE-N0TRE-A1234-56789A");
+    const begin = async (page) => {
       await show(page, "First sign-in");
       await button(page, "Continue with Face ID, fingerprint or passkey").click();
       const message = page.getByRole("textbox", { name: "Message", exact: true });
@@ -2037,36 +2037,41 @@ test.describe("before the chats", () => {
       await expect(page.getByRole("dialog")).toHaveCount(0);
       return message;
     };
-    let message = await begin();
-    await button(page, "New chat").first().click();
-    await expect(button(page, "Later")).toBeVisible();
-    // Closing the sheet is no answer, and "Later" in it is one, as in the line.
-    const sheet = page.getByRole("dialog");
-    await button(page, "Show recovery code").click();
-    await sheet.getByRole("button", { name: "Close", exact: true }).click();
-    await expect(sheet).toHaveCount(0);
-    await button(page, "Show recovery code").click();
-    await sheet.getByRole("button", { name: "Later", exact: true }).click();
-    await expect(sheet).toHaveCount(0);
-    await expect(button(page, "Later")).toHaveCount(0);
 
-    await page.evaluate(() => localStorage.clear());
-    await begin();
-    await button(page, "Later").click();
-    await expect(button(page, "Later")).toHaveCount(0);
-    await expect(message).toBeFocused();
+    test("and stays in a new chat until it is answered, which closing its sheet is not", async ({ page }) => {
+      await begin(page);
+      await button(page, "New chat").first().click();
+      await expect(button(page, "Later")).toBeVisible();
+      const sheet = page.getByRole("dialog");
+      await button(page, "Show recovery code").click();
+      await sheet.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(sheet).toHaveCount(0);
+      await button(page, "Show recovery code").click();
+      await sheet.getByRole("button", { name: "Later", exact: true }).click();
+      await expect(sheet).toHaveCount(0);
+      await expect(button(page, "Later")).toHaveCount(0);
+    });
 
-    await page.evaluate(() => localStorage.clear());
-    message = await begin();
-    await button(page, "Show recovery code").click();
-    await expect(sheet.getByText("SAMP1-ECODE-N0TRE-A1234-56789A")).toBeVisible();
-    await expect(sheet.locator(":focus")).toHaveCount(1);
-    await expect(button(page, "Continue")).toHaveCount(0);
-    await expect(button(page, "I wrote it down")).toBeVisible();
-    await button(page, "Copy").click();
-    await button(page, "Continue").click();
-    await expect(code).toHaveCount(0);
-    await expect(button(page, "Later")).toHaveCount(0);
-    await expect(message).toHaveValue("And");
+    test("and put off there, it leaves the focus in the message", async ({ page }) => {
+      const message = await begin(page);
+      await button(page, "Later").click();
+      await expect(button(page, "Later")).toHaveCount(0);
+      await expect(message).toBeFocused();
+    });
+
+    test("and is gone once it is written down, with the message as it was", async ({ page }) => {
+      const message = await begin(page);
+      const sheet = page.getByRole("dialog");
+      await button(page, "Show recovery code").click();
+      await expect(code(page)).toBeVisible();
+      await expect(sheet.locator(":focus")).toHaveCount(1);
+      await expect(button(page, "Continue")).toHaveCount(0);
+      await expect(button(page, "I wrote it down")).toBeVisible();
+      await button(page, "Copy").click();
+      await button(page, "Continue").click();
+      await expect(code(page)).toHaveCount(0);
+      await expect(button(page, "Later")).toHaveCount(0);
+      await expect(message).toHaveValue("And");
+    });
   });
 });

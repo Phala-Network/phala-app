@@ -747,9 +747,9 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       emptyField(key);
       return true;
     }),
-    /** Sends a message beside the draft, which stays. */
+    /** The Ask window writes in its own chat, even before the first message arrives. */
     sendTo: (chat: string, text: string, model: string) =>
-      batch(() => sendNow({ id: crypto.randomUUID(), state: "waiting", place: NEW, chat, order: order(), model, text, attachments: [] }, chat)),
+      batch(() => sendNow({ id: crypto.randomUUID(), state: "waiting", place: chat, chat, order: order(), model, text, attachments: [] }, chat)),
     /** What is being sent to a chat and is not in it yet: shown there at once. */
     departing: (chat: string): readonly UserMessage[] => messages().flatMap(({ id, text, attachments, mine, edits, chat: to, order }) => mine && !edits && to === chat && !inChat(chat, id)
       ? [{ role: "user", id, parentId: null, createdAt: order, parts: draftParts({ text, attachments }) }] : []),

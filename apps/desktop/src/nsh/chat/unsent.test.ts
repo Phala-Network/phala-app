@@ -12,7 +12,7 @@ import { createUnsent, type ErasedNews, type ReturnedEdit } from "./unsent";
 const waitFor = (time: number) => new Promise((resolve) => setTimeout(resolve, time));
 const settle = () => waitFor(20);
 
-/** One chat whose replies the test ends as it likes, on a device that can be closed and opened. */
+/** Chats whose replies the test ends as it likes, on a device that can be closed and opened. */
 async function device(before?: { values: KeyValues; secret: CryptoKey; state: () => ChatState }) {
   const values = before?.values ?? memoryValues();
   const secret = before?.secret ?? await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
@@ -21,7 +21,8 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
     conversations: [chat()], projects: [], selectedId: "chat", reconnecting: [], channel: { state: "verifying" }, history: { state: "ready", unreadable: 0 }, settings: { instructions: "" },
   });
   const change = (update: (conversation: Conversation) => Conversation) => state.update((all) => ({ ...all, conversations: all.conversations.map(update) }));
-  const add = (message: Message) => change((conversation) => append(conversation, message));
+  const add = (message: Message, id = state().selectedId) => change((conversation) => conversation.id === id ? append(conversation, message) : conversation);
+  const addChat = (id: string) => state.update((all) => ({ ...all, conversations: [...all.conversations, { ...chat(), id }] }));
   const online = signal(true);
   const sent: string[] = [];
   const reply = (status: AssistantMessage["status"], run: AssistantMessage["run"]["state"], more: Partial<AssistantMessage> = {}) => change((conversation) => ({
@@ -34,12 +35,12 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
   const refuses = signal(false);
   const engine = {
     state,
-    send(draft: { text: string; id?: string; research?: true }, model: string) {
+    send(draft: { text: string; id?: string; research?: true }, model: string, to = state().selectedId) {
       const id = draft.id ?? crypto.randomUUID();
-      const parentId = state().conversations[0]!.messages.at(-1)?.id ?? null;
+      const parentId = state().conversations.find((chat) => chat.id === to)?.messages.at(-1)?.id ?? null;
       sent.push(`${draft.text} (${model})${draft.research ? " as a research" : ""}`);
-      add({ role: "user", id, parentId, createdAt: 0, parts: [{ type: "text", text: draft.text }] });
-      add({ role: "assistant", id: `${id}-reply`, parentId: id, createdAt: 0, model, status: "streaming", parts: [], responses: [], run: { id, cursor: 0, at: 0, state: "open" } });
+      add({ role: "user", id, parentId, createdAt: 0, parts: [{ type: "text", text: draft.text }] }, to);
+      add({ role: "assistant", id: `${id}-reply`, parentId: id, createdAt: 0, model, status: "streaming", parts: [], responses: [], run: { id, cursor: 0, at: 0, state: "open" } }, to);
       return true;
     },
     edit(messageId: string, { id = crypto.randomUUID(), text }: { id?: string; text: string }) {
@@ -66,7 +67,7 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
       waiting: () => unsent.queue().map(({ text }) => text),
     };
   };
-  return { start, engine, add, refuses, values, secret, state, sent, woken, reply, online, end: () => reply("done", "over"), temporary: () => change(() => chat(true)) };
+  return { start, engine, add, addChat, refuses, values, secret, state, sent, woken, reply, online, end: () => reply("done", "over"), temporary: () => change(() => chat(true)) };
 }
 
 test("each queued message goes when the reply before it is whole and the service is done with it", async () => {
@@ -1217,6 +1218,37 @@ test("of several edits of one message that came back, Cancel and Send act on the
     expect([app.sent, show(), (await itemsOn(disk)).items.map(({ text }) => text)]).toEqual(way === "sent"
       ? [["Rolls, please for m1"], { [at]: "Croissants" }, ["Croissants", "Rolls, please"]] : [[], { m1: "Croissants" }, ["Croissants"]]);
   }
+});
+
+test("the Ask window can ask again in its chat without taking the new chat's draft", async () => {
+  const app = await device();
+  const page = await app.start();
+  page.write("half a thought");
+  app.addChat("ask");
+  page.sendTo("ask", "how tall?", "m");
+  await settle();
+  expect(page.draft().text).toBe("half a thought");
+  app.end();
+  page.sendTo("ask", "how wide?", "m");
+  await settle();
+  expect([app.sent, page.draft().text]).toEqual([["how tall? (m)", "how wide? (m)"], "half a thought"]);
+});
+
+test("after a crash before the Ask chat arrived its question comes back beside the new chat's draft", async () => {
+  const disk = locked();
+  const app = await device();
+  const page = await app.start(Promise.resolve(disk));
+  page.write("half a thought");
+  await page.flush();
+  app.addChat("ask");
+  page.sendTo("ask", "how tall?", "m");
+  await settle();
+  expect(app.sent).toEqual(["how tall? (m)"]);
+  // The process died without closing the page. Its locks are gone and the service has no such chat.
+  const again = await device();
+  const next = await again.start(Promise.resolve(locked(disk)));
+  expect(next.pending().map(({ text, missing }) => [text, missing])).toEqual([["how tall?", true]]);
+  expect([next.draft().text, next.waiting(), again.sent]).toEqual(["half a thought", [], []]);
 });
 
 test("what the Ask window sends beside the draft is this window's, like all else", async () => {

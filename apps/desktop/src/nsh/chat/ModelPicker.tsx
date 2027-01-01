@@ -1,11 +1,14 @@
-import { announce, cleanup, computed, fontScale, type JSX, Scroll, type Signal, signal, Text, View, type ViewRef, windowSize } from "nsh";
-import { Command, HoverCard, type Placement, Popover } from "nsh/base";
+import { announce, cleanup, computed, effect, fontScale, type JSX, Scroll, type Signal, signal, Text, View, type ViewRef, windowSize } from "nsh";
+import { Command, type CommandRef, HoverCard, type Placement, Popover } from "nsh/base";
 import { formatCompact, shortCurrency } from "../../shared/lib/intl";
 import { CONTROL_TEXT, FLOATING, Hint, Icon, IconButton, icons, isLow, isPhone, Layer, popup, Segmented, SheetFrame, SheetHead, Switch, TEE, TeeMark } from "../ui";
 import { t } from "./i18n";
 import type { ChatModel } from "./engine/types";
 import { asksForVariant, type ListedModel, listModels, modelName, plainName, remarksOn, rowOf } from "./models";
 import type { ChatStore } from "./store";
+
+/** Whether there are no models yet, but they are on their way. */
+const areComing = (store: ChatStore) => !store.models().length && (store.channel().state === "verifying" || store.listing());
 
 /** The list, the details beside it and the margins. */
 const WIDE = 720;
@@ -21,7 +24,7 @@ export function ModelPicker(props: { store: ChatStore; /** Whether the list is o
   const inSheet = signal(isPhone);
   const row = computed(() => rowOf(listModels(store.models()), store.model()));
   const uncensored = () => store.selectedModel()?.uncensored ? t("models.uncensored") : undefined;
-  const label = () => store.models().length ? modelName(store.models(), store.model(), store.selected().names) : t(store.channel().state === "verifying" || store.listing() ? "models.loading" : "models.none");
+  const label = () => store.models().length ? modelName(store.models(), store.model(), store.selected().names) : t(areComing(store) ? "models.loading" : "models.none");
   /** Said only when it is not the usual one. */
   const thinking = () => {
     const level = store.thinking()?.levels.find(({ value }) => value === store.thinking()?.chosen);
@@ -30,7 +33,7 @@ export function ModelPicker(props: { store: ChatStore; /** Whether the list is o
   const narrow = () => windowSize().width < 480;
   /** Beside the box, on the side with more room. A sheet where neither has enough, and in a narrow window, as in the phone app: the keyboard would cover a list below the box of a new chat. */
   const show = async (next: boolean) => {
-    if (!next || !store.models().length) { open.set(false); return; }
+    if (!next || !(store.models().length || areComing(store))) { open.set(false); return; }
     const at = isPhone || narrow() ? undefined : await props.box?.measure();
     const above = at?.pagePosition.y ?? 0;
     const below = at ? windowSize().height - above - at.bounds.size.height : 0;
@@ -146,7 +149,10 @@ export function ModelList(props: {
   /** Escape with the card open is asked of the card alone. As without it, it first clears what was typed. */
   const leave = () => { if (query()) about.set(undefined); else props.onCancel(); };
   const chosen = () => props.current ?? store.model();
-  const current = () => rowOf(listed(), chosen())?.model.id;
+  const current = computed(() => rowOf(listed(), chosen())?.model.id);
+  const command = signal<CommandRef | undefined>(undefined);
+  // The list may be open before there are models.
+  effect(() => { const id = current(); if (id) command()?.highlight(id); });
   /** What a press on the row chooses: the variant if the search asks for it, and what is chosen already stays. */
   const choiceOf = (row: ListedModel) => {
     const { model, uncensored: variant } = row;
@@ -181,7 +187,7 @@ export function ModelList(props: {
     <SheetHead />
     <View class="min-h-0 shrink" onTouchStart={() => { rests = false; about.set(undefined); }} onMouseMove={({ pointerType }) => { rests = pointerType !== "touch"; }}>
       <Command
-        ref={(list) => { const id = current(); if (id) list.highlight(id); }}
+        ref={(list) => command.set(list)}
         class="min-h-0 shrink"
         autoFocus={!isPhone && windowSize().width >= 480}
         items={listed().map((row) => {
@@ -251,7 +257,7 @@ export function ModelList(props: {
             </View>
           );
         }}
-        empty={<Text class="px-4 py-6 text-center text-sm text-muted-foreground">{t("models.noMatch")}</Text>}
+        empty={<Text role="status" class="px-4 py-6 text-center text-sm text-muted-foreground">{t(areComing(store) ? "models.loading" : store.models().length ? "models.noMatch" : "models.none")}</Text>}
       />
       <If when={!searchDecides()}>
         {props.variant}

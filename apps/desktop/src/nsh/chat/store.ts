@@ -272,7 +272,7 @@ export function createChatStore(options: ChatStoreOptions) {
   /** Whether the model of the open chat can use the user's computer there. */
   const mayCompute = computed(() => Boolean(features()?.workspace) && allowsComputer(state()));
   const canCompute = () => mayCompute() && Boolean(state().computerReady) && !selected().temporary && !unsent.draft().research && takesTools(model());
-  // Ahead of the first question, which does not wait for it.
+  // Ahead of the first question, which waits for it only briefly.
   effect(() => { if (mayCompute()) untracked(() => void engine.makeComputer()); });
 
   const thinking = createThinking({ models, offered: () => features() && Boolean(features()!.reasoning), ask: askFeatures, device: options.device });

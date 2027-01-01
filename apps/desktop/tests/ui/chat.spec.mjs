@@ -1203,6 +1203,43 @@ test("a chat whose model is gone says its name, and offers the list of models", 
   await expect(page.getByRole("button", { name: "Choose a model", exact: true })).toHaveCount(0);
 });
 
+test("a list of models that is opened while the page still loads fills, and stays open until one is chosen", async ({ page }) => {
+  // The sample service answers by timers: each takes longer, as from far away.
+  await page.addInitScript(() => {
+    const soon = window.setTimeout;
+    window.setTimeout = (work, time, ...rest) => soon(work, time > 200 ? time + 1500 : time, ...rest);
+  });
+  const list = page.getByRole("listbox", { name: "Models" });
+  const option = page.getByRole("option", { name: /^Kimi K3\.1 Pro/ });
+  const openEarly = async () => {
+    await page.getByRole("button", { name: "Model: Loading models…", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Loading models…" })).toBeVisible();
+    await expect(option).toBeVisible(START);
+    await expect(page.getByRole("button", { name: "Tip calculator", exact: true })).toBeVisible(START);
+    await expect(list).toBeVisible();
+  };
+  await page.goto("https://chat.test/");
+  await openEarly();
+  await option.click();
+  await expect(list).toHaveCount(0);
+  const chosen = page.getByRole("button", { name: /^Model: Kimi K3\.1 Pro, TEE/ });
+  await expect(chosen).toBeVisible();
+  // The keys start at the chosen one, though it was not there yet when the list opened.
+  await page.reload();
+  await openEarly();
+  await page.keyboard.press("Enter");
+  await expect(list).toHaveCount(0);
+  await expect(chosen).toBeVisible();
+});
+
+test("the first question has the computer, also when it is asked at once", async ({ page }) => {
+  await page.goto("https://chat.test/");
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await message.fill("Make an Excel file for a monthly budget with rent, food, transport and savings. Add a sum and a chart.");
+  await message.press("Enter");
+  await expect(page.getByText("Using the computer", { exact: true })).toBeVisible(START);
+});
+
 test("on a phone held sideways the chats scroll with what stands above them, and keep their place when it is turned", async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 360 });
   await open(page);

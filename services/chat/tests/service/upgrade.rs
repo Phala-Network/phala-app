@@ -154,6 +154,16 @@ async fn fill(pool: &PgPool, migration: i64) {
             .await
             .unwrap();
         }
+        9 => {
+            sqlx::raw_sql(
+                "update computers set used_at = now();
+                 insert into pool_machines (name, app, state, machine, address) values ('computer-1', 'app', 'given', 'uuid', 'a:1');
+                 insert into pool_days values (current_date, 1, now());",
+            )
+            .execute(pool)
+            .await
+            .unwrap();
+        }
         10 => {
             sqlx::raw_sql("update people set research_steps = 2, researched_on = current_date; update runs set research = true;")
                 .execute(pool)
@@ -308,6 +318,7 @@ async fn made_of(pool: &PgPool) -> Vec<String> {
          union all select indexdef from pg_indexes where schemaname = 'public'
          union all select format('%s %s %s', conrelid::regclass, conname, pg_get_constraintdef(oid))
            from pg_constraint where connamespace = 'public'::regnamespace
+         union all select format('%s %s', viewname, definition) from pg_views where schemaname = 'public'
          union all select pg_get_triggerdef(oid) from pg_trigger where not tgisinternal
          union all select pg_get_functiondef(oid) from pg_proc where pronamespace = 'public'::regnamespace
          order by 1",
@@ -330,7 +341,12 @@ async fn a_database_in_use_becomes_what_a_new_one_is(pool: PgPool) {
     let new = made_of(&pool).await;
     assert!(new.iter().any(|one| one.contains("keep_hidden_key")) && new.len() > 100);
     let all: Vec<i64> = MIGRATOR.iter().map(|one| one.version).collect();
-    for applied in [&[1, 2, 3][..], &[1, 2, 3, 7], &[1, 2, 3, 7, 8, 10, 11]] {
+    for applied in [
+        &[1, 2, 3][..],
+        &[1, 2, 3, 7],
+        &[1, 2, 3, 7, 8, 10, 11],
+        &[1, 2, 3, 4, 5, 7, 8, 10, 11, 12],
+    ] {
         fresh().await;
         for migration in MIGRATOR.iter() {
             if !applied.contains(&migration.version) {

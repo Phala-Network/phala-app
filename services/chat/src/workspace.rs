@@ -807,7 +807,9 @@ impl Job {
                     if matches!(refusal, Refusal::Unchecked) {
                         return Err(ToolError::Unavailable);
                     }
-                    self.forget(&taken.address).await.map_err(kind)?;
+                    self.forget(&taken.address, !taken.known)
+                        .await
+                        .map_err(kind)?;
                     continue;
                 }
             };
@@ -817,7 +819,7 @@ impl Job {
                 Err(error) => {
                     // Whatever is on it is not all.
                     computer.end().await;
-                    self.forget(&taken.address).await.map_err(kind)?;
+                    self.forget(&taken.address, false).await.map_err(kind)?;
                     // One that was left alone for long may just have ended.
                     if !(taken.known && error == ToolError::Lost) {
                         return Err(error);
@@ -841,9 +843,10 @@ impl Job {
         Ok(taken.map(|taken| (taken, files)))
     }
 
-    async fn forget(&self, address: &str) -> Result<()> {
+    /// `bad` is a blank one that could not prove itself.
+    async fn forget(&self, address: &str, bad: bool) -> Result<()> {
         let mut writer = Writer::begin(&self.app.database.runs, self.vault).await?;
-        writer.drop_computer(address, self.id).await?;
+        writer.drop_computer(address, self.id, bad).await?;
         writer.commit().await
     }
 
@@ -937,7 +940,7 @@ impl Job {
         if ToolError::from(error.kind) == ToolError::Deleted {
             // Nothing of it may come back.
             computer.end().await;
-            let _ = self.forget(&address).await;
+            let _ = self.forget(&address, false).await;
             return;
         }
         // Else the next save removes them.

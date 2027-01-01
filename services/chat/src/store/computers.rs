@@ -30,7 +30,7 @@ impl Writer {
         }
         let known = own.is_some();
         let address: Option<String> = sqlx::query_scalar(
-            "update computers set vault_id = $1, run_id = $2 where address = coalesce($3, (
+            "update computers set vault_id = $1, run_id = $2, used_at = now() where address = coalesce($3, (
                select address from computers where vault_id is null limit 1 for update skip locked))
              returning address",
         )
@@ -43,14 +43,23 @@ impl Writer {
     }
 
     /// Forgets the computer of this run, which is gone or no good. One that a later run
-    /// has taken over stays.
-    pub async fn drop_computer(&mut self, address: &str, run: Uuid) -> Result<()> {
-        sqlx::query("delete from computers where vault_id = $1 and address = $2 and run_id = $3")
-            .bind(self.vault)
-            .bind(address)
-            .bind(run)
-            .execute(&mut *self.tx)
-            .await?;
+    /// has taken over stays. A bad one is noted for the program that makes them
+    /// (`services/computer-pool`), so that it does not go on making such.
+    pub async fn drop_computer(&mut self, address: &str, run: Uuid, bad: bool) -> Result<()> {
+        let dropped = sqlx::query(
+            "delete from computers where vault_id = $1 and address = $2 and run_id = $3",
+        )
+        .bind(self.vault)
+        .bind(address)
+        .bind(run)
+        .execute(&mut *self.tx)
+        .await?;
+        if bad && dropped.rows_affected() == 1 {
+            sqlx::query("update pool_machines set failed_at = now() where address = $1")
+                .bind(address)
+                .execute(&mut *self.tx)
+                .await?;
+        }
         Ok(())
     }
 }

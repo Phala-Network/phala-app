@@ -20,6 +20,8 @@ on:
       - 'apps/desktop/tests/chat/**'
       - 'apps/desktop/tests/preview/**'
       - 'services/chat/**'
+      # A test runs it with the service.
+      - 'services/computer-pool/src/**'
   push:
     branches:
       - main

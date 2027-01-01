@@ -88,9 +88,11 @@ Without `push` in the settings nothing of this exists. With `"push": {"contact":
 
 Without `computer` in the settings nothing of this exists. With it, `"computer": {"release": …}` holds the release that every computer ([services/computer](../../computer/README.md)) must match: a `measurements.json` with the schema `computer-measurements/v1`, which is that of a sealed service under another name, without `tls`. A new release of the computer needs new settings, and so a new release of the chat service.
 
-**Computers are updated first**, or together with the chat service, never after it: a computer that does not know a request of a newer chat service answers with an error, which ends the step as `lost`.
+**The service and the computers change their release together**, with no computer left between the two, in both directions: an instance refuses every computer of another release than its own, and with it whatever changed there since the last save. The steps are in [services/computer-pool](../../computer-pool/README.md#another-release).
 
-The service makes no machines, and deletes none. Add a machine by its address:
+The service makes no machines. [services/computer-pool](../../computer-pool/README.md) does, on another machine and with its own key: it adds each blank one, and deletes it when it is used up or no good. **A spending alert or a quota on the workspace is a condition for switching it on:** its own limit does not stop somebody who has its key.
+
+For a test, add a machine by its address:
 
 ```sql
 insert into computers (address) values ('<host>:<port>');

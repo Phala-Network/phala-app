@@ -85,6 +85,8 @@ export function ChatPage(props: {
   const project = signal<{ project?: Project } | undefined>(undefined);
   const searching = signal(false);
   const settings = signal(false);
+  /** The model menu survives the composer being replaced when the first chat finishes loading. */
+  const modelOpen = signal(false);
   /** One of the parts of the settings, in their place or from elsewhere. */
   const part = signal<SettingsPart | undefined>(undefined);
   const shortcuts = signal(false);
@@ -94,6 +96,21 @@ export function ChatPage(props: {
   const title = () => store.opening() ? t("list.loading") : selected().temporary ? t("page.temporary") : selected().title || (written() ? undefined : store.project()?.name) || t("page.newChat");
 
   const queued = () => store.unsent.queue().find(({ id }) => id === store.unsent.editing());
+  // During the initial read the selected chat may be replaced, which remounts the composer.
+  // Once that read is over, changing chats closes the picker like every other page change.
+  let modelOpenedDuringLoad = false;
+  effect(() => { if (modelOpen() && store.history().state === "loading") modelOpenedDuringLoad = true; });
+  let firstLoad = true;
+  effect(() => {
+    selected().id;
+    if (firstLoad && store.history().state === "loading") return;
+    if (firstLoad) return void (firstLoad = false);
+    if (modelOpenedDuringLoad) return void (modelOpenedDuringLoad = false);
+    modelOpen.set(false);
+  });
+  effect(() => {
+    if (editing() || wishing() || queued() || settings() || part() || around?.page()) modelOpen.set(false);
+  });
   /** What is written in the field instead of the draft, for the message, reply or queued message with this id. */
   const changed = signal<{ id: string; text: string } | undefined>(undefined);
   const textFor = (id: string, before: string) => {
@@ -322,7 +339,7 @@ export function ChatPage(props: {
   /** A draft belongs to its conversation, or to the message being edited. */
   const composer = () => (
     <Each of={[editing()?.id ?? wishing()?.id ?? queued()?.id ?? selected().id]}>
-      {() => <Composer store={store} onSignIn={() => signingIn.set(true)} onOpen={attachment.set} onUnlock={reading() ? props.vault!.retry : undefined} usedUp={usedUp()} unread={unread()} codeOffer={codeOffer?.due() ? codeOffer : undefined} editing={change()} onEditEnd={endEditing} onEditLast={() => { if (written()) editLast?.(focusMessage); }} onRegenerate={regenerate} onField={(shown) => { field = shown; }} />}
+      {() => <Composer store={store} modelOpen={modelOpen} onSignIn={() => signingIn.set(true)} onOpen={attachment.set} onUnlock={reading() ? props.vault!.retry : undefined} usedUp={usedUp()} unread={unread()} codeOffer={codeOffer?.due() ? codeOffer : undefined} editing={change()} onEditEnd={endEditing} onEditLast={() => { if (written()) editLast?.(focusMessage); }} onRegenerate={regenerate} onField={(shown) => { field = shown; }} />}
     </Each>
   );
   /** On a phone the message box of a new chat is where it stays: the first message does not move it. */

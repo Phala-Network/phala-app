@@ -125,7 +125,7 @@ export function createChatEngine(options: EngineOptions) {
   });
   const { followers, cancelling, follow, close, noteEnd, reconnect, cancel, stopping, stop, discard } = runs;
   const asking = createAsking({
-    transport, chats, records, now, newId, answered, follow, reconnect, makeComputer: () => void makeComputer(),
+    transport, chats, records, now, newId, answered, follow, reconnect, makeComputer: () => makeComputer(),
     contextLength: options.contextLength, searches: options.searches, readsLinks: options.readsLinks, computerFor: options.computerFor, originalOf: options.originalOf, thinking: options.thinking, limit: options.limit, nameOf: options.nameOf,
   });
   const { wishes, setMemory, answer, run, free } = asking;

@@ -40,7 +40,7 @@ export interface AskingOptions {
   follow: (id: string, replyId: string, begin: Start) => Promise<void>;
   reconnect: () => void;
   /** Has the place for the computer made, which takes a while. */
-  makeComputer: () => void;
+  makeComputer: () => Promise<void>;
 }
 
 /** Names of 255 bytes at most, each a single step of a path that reads as it is, and no two alike. */
@@ -63,6 +63,8 @@ export function uploadNames(names: readonly string[]): string[] {
 
 /** After this a question goes without the computer. */
 const FILES_TIME = 60_000;
+/** A first question may wait briefly for the user's computer to be made. */
+const COMPUTER_TIME = 3_000;
 
 /** A reply to write again: the messages down to it, and what should be different. */
 type Again = Required<Pick<Turn, "messages" | "wish">>;
@@ -98,11 +100,22 @@ export function createAsking(options: AskingOptions) {
     const offered = computerNow(id, model);
     const question = find(id)?.messages.find((message) => message.id === parentId);
     if (!offered || !question) return undefined;
-    const chat = records.computerPlace();
+    let chat = records.computerPlace();
     if (!chat) {
-      // For the next question.
-      options.makeComputer();
-      return undefined;
+      const wait = options.makeComputer().catch(() => {});
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      const timer = new Promise<void>((resolve) => { timeout = setTimeout(resolve, COMPUTER_TIME); });
+      let abort: (() => void) | undefined;
+      const cancelled = new Promise<void>((resolve) => {
+        abort = () => resolve();
+        signals.forEach((signal) => signal.addEventListener("abort", abort!, { once: true }));
+      });
+      await Promise.race([wait, timer, cancelled]);
+      if (timeout) clearTimeout(timeout);
+      signals.forEach((signal) => signal.removeEventListener("abort", abort!));
+      if (signals.some(({ aborted }) => aborted)) return undefined;
+      chat = records.computerPlace();
+      if (!chat) return undefined;
     }
     const files = attachmentsOf(question).flatMap((part) => {
       if (part.type !== "file") return [];

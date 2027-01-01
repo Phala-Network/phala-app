@@ -124,6 +124,33 @@ test("whether the computer may be used is unknown until the settings are read, a
   expect(turns.map(({ computer }) => computer)).toEqual([undefined]);
 });
 
+test("the first question waits briefly for the computer place", async () => {
+  let release!: () => void;
+  const making = new Promise<void>((resolve) => { release = resolve; });
+  const base = memoryStorage();
+  const storage: ChatStorage = {
+    ...base,
+    async write(record) {
+      if (record.data.includes('"kind":"computer"')) await making;
+      return base.write(record);
+    },
+  };
+  const turns: Turn[] = [];
+  const { transport } = fakeService({ chats: storage, answer: (turn) => { turns.push(turn); return {}; } });
+  const engine = createChatEngine({
+    transport, storage, account: "account", device: memoryValues(), onChange: () => {},
+    computerFor: () => OFFER,
+  });
+  await Promise.all([engine.verify(), engine.load()]);
+  void engine.makeComputer();
+  engine.send({ text: "One" }, "m");
+  await settle();
+  expect(turns).toEqual([]);
+  release();
+  await settle();
+  expect(turns[0]?.computer).toBeDefined();
+});
+
 test("settings that may have changed elsewhere let no model use the computer", async () => {
   const storage = memoryStorage();
   let reachable = true;
@@ -203,10 +230,11 @@ test("every device uses the same computer, and what the service wrote about it s
   expect([later.engine.state().computer, (await later.send("Three")).computer!.chat]).toEqual([{ files: { size: 7, savedAt: 9 } }, chat]);
   await later.engine.removeComputer();
   expect([later.engine.state().computer, (await storage.heads()).filter(({ data }) => data.includes('"kind"')).length]).toEqual([undefined, 0]);
-  // A new one is made beside the next question.
-  expect((await later.send("Four")).computer).toBe(undefined);
+  // A new one is made while the next question waits.
+  const four = await later.send("Four");
+  expect([Boolean(four.computer), four.computer!.chat === chat]).toEqual([true, false]);
   const { computer } = await later.send("Five");
-  expect([Boolean(computer), computer!.chat === chat]).toEqual([true, false]);
+  expect([Boolean(computer), computer!.chat === four.computer!.chat]).toEqual([true, true]);
 });
 
 test("a deleted message takes the file it gave along, and a copy of the chat does not name it", async () => {
@@ -238,7 +266,7 @@ test("names for the computer are single, readable steps of a path", () => {
   expect([utf8(long!).length <= 255, long!.endsWith("长.pdf")]).toEqual([true, true]);
 });
 
-test("the first question does not wait for the computer, and the next one has it", async () => {
+test("the first question waits for the computer, and the next one has it", async () => {
   const storage = memoryStorage();
   let made = () => {};
   const slow: ChatStorage = { ...storage, write: async (record) => {
@@ -252,12 +280,46 @@ test("the first question does not wait for the computer, and the next one has it
   await settle();
   engine.send({ text: "One" }, "m");
   await settle();
-  expect([turns.map(({ computer }) => Boolean(computer)), Boolean(engine.state().computerReady)]).toEqual([[false], false]);
+  expect([turns, Boolean(engine.state().computerReady)]).toEqual([[], false]);
   made();
   await settle();
+  expect([turns.map(({ computer }) => Boolean(computer)), Boolean(engine.state().computerReady)]).toEqual([[true], true]);
   engine.send({ text: "Two" }, "m");
   await settle();
-  expect([turns.map(({ computer }) => Boolean(computer)), engine.state().computerReady]).toEqual([[false, true], true]);
+  expect([turns.map(({ computer }) => Boolean(computer)), engine.state().computerReady]).toEqual([[true, true], true]);
+});
+
+test("a missing computer place falls back after three seconds", async () => {
+  const storage = memoryStorage();
+  const slow: ChatStorage = { ...storage, write: async (record) => {
+    if (record.data.includes('"computer"')) await new Promise<void>(() => {});
+    return storage.write(record);
+  } };
+  const turns: Turn[] = [];
+  const { transport } = fakeService({ chats: slow, answer: (turn) => { turns.push(turn); return {}; } });
+  const engine = createChatEngine({ transport, storage: slow, account: "account", device: memoryValues(), onChange: () => {}, computerFor: () => OFFER });
+  await Promise.all([engine.verify(), engine.load()]);
+  engine.send({ text: "One" }, "m");
+  await new Promise((resolve) => setTimeout(resolve, 3_100));
+  expect([turns.length, turns[0]?.computer]).toEqual([1, undefined]);
+});
+
+test("stopping while a computer place waits starts no request", async () => {
+  const storage = memoryStorage();
+  const slow: ChatStorage = { ...storage, write: async (record) => {
+    if (record.data.includes('"computer"')) await new Promise<void>(() => {});
+    return storage.write(record);
+  } };
+  const turns: Turn[] = [];
+  const { transport, cancelled } = fakeService({ chats: slow, answer: (turn) => { turns.push(turn); return {}; } });
+  const engine = createChatEngine({ transport, storage: slow, account: "account", device: memoryValues(), onChange: () => {}, computerFor: () => OFFER });
+  await Promise.all([engine.verify(), engine.load()]);
+  engine.send({ text: "One" }, "m");
+  await settle();
+  const reply = engine.state().conversations[0]!.messages.at(-1)!;
+  engine.stop();
+  await new Promise((resolve) => setTimeout(resolve, 3_100));
+  expect([turns.length, cancelled]).toEqual([0, [reply.role === "assistant" ? reply.run.id : ""]]);
 });
 
 test("files that an earlier version left with the computer go once, also where nothing else is saved of it", async () => {

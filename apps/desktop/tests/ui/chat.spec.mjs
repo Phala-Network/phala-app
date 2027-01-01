@@ -25,6 +25,8 @@ const route = async (page) => {
     const { pathname } = new URL(route.request().url());
     const path = resolve(root, pathname === "/" ? "index.html" : decodeURIComponent(pathname.slice(1)));
     if (!path.startsWith(root + sep)) return route.abort();
+    const delay = Number(process.env.CHAT_SLOW_LOAD_MS ?? 0);
+    if (delay > 0 && pathname === "/") await new Promise((resolve) => setTimeout(resolve, delay));
     await route.fulfill({ path });
   });
 };
@@ -39,6 +41,18 @@ async function open(page) {
   await expect(page.getByRole("button", { name: "Encrypted. About this conversation's encryption" })).toBeVisible(START);
   // The chats come from the storage a moment later.
   await expect(page.locator('.nsh-empty[aria-label="Chats"]')).toHaveCount(0);
+}
+
+async function openModelList(page, model) {
+  const list = page.getByRole("listbox", { name: "Models" });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await model.click({ force: true });
+    try { await expect(list).toBeVisible({ timeout: 1_000 }); return list; } catch {}
+    await model.press("Enter");
+    try { await expect(list).toBeVisible({ timeout: 1_000 }); return list; } catch {}
+  }
+  await expect(list).toBeVisible(START);
+  return list;
 }
 
 test("a source number says its page and address to the pointer and the keyboard, and asks no other server", async ({ page }) => {
@@ -1169,6 +1183,45 @@ test("a chat whose model is gone says its name, and offers the list of models", 
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: "Model: DeepSeek V4.1 Flash, TEE" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Choose a model", exact: true })).toHaveCount(0);
+});
+
+test("the model list closes on chat, edit and page changes", async ({ page }) => {
+  test.setTimeout(45_000);
+  await open(page);
+  const model = page.getByRole("button", { name: /^Model: / });
+  await expect(model).toBeVisible(START);
+  await expect(model).toHaveAccessibleName(/Model: .*TEE/, START);
+  const list = await openModelList(page, model);
+  await page.getByRole("button", { name: "Tip calculator", exact: true }).click({ force: true });
+  await expect(list).toHaveCount(0);
+  await openModelList(page, page.getByRole("button", { name: /^Model: / }));
+  await page.getByRole("button", { name: "Edit message", exact: true }).first().click({ force: true });
+  await expect(list).toHaveCount(0);
+  await openModelList(page, page.getByRole("button", { name: /^Model: / }));
+  await page.keyboard.press("Control+,");
+  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await expect(list).toHaveCount(0);
+});
+
+test("the model list survives the first chat load", async ({ page }) => {
+  test.setTimeout(45_000);
+  await page.goto("https://chat.test/");
+  const model = page.getByRole("button", { name: /^Model: / });
+  await expect(model).toBeVisible(START);
+  await expect(model).toHaveAccessibleName(/Model: .*TEE/, START);
+  const list = await openModelList(page, model);
+  await expect(page.getByRole("button", { name: "Tip calculator", exact: true })).toBeVisible();
+  await expect(list).toBeVisible(START);
+});
+
+test("the first computer question waits for its place during startup", async ({ page }) => {
+  test.setTimeout(30_000);
+  await page.goto("https://chat.test/");
+  const example = page.getByRole("button", { name: "Budget in Excel", exact: true });
+  await expect(example).toBeVisible(START);
+  await example.click();
+  await page.getByRole("textbox", { name: "Message", exact: true }).press("Enter");
+  await expect(page.getByText("Using the computer", { exact: true })).toBeVisible({ timeout: 15_000 });
 });
 
 test("on a phone held sideways the chats scroll with what stands above them, and keep their place when it is turned", async ({ page }) => {

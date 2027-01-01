@@ -91,7 +91,7 @@ export function archiveConversations(store: ChatStore, chats: readonly Conversat
 /** Said before chats, or only these messages of one, are deleted for good, if the computer may have files that were attached there. */
 export const computerKeeps = (store: ChatStore, chats: readonly Conversation[], messages?: readonly Message[]) =>
   Boolean(store.features().computer && store.computer()) && chats.some((chat) => chat.body
-    || (chat.computer || chat.messages.some(({ parts }) => parts.some(({ type }) => type === "tool"))) && (messages ?? chat.messages).some((message) => attachmentsOf(message).length))
+    || (messages ?? chat.messages).some((message) => attachmentsOf(message).length))
   && t("computer.keeps");
 
 export async function deleteForGood(store: ChatStore, chat: Conversation, onLeave: () => void) {

@@ -93,7 +93,7 @@ export interface StepOutput {
 export interface ToolPart {
   type: "tool";
   callId: string;
-  /** `run_command`, `write_file`, `give_file`, or what else the model wrote. */
+  /** `run_command`, `write_file`, `edit_file`, `give_file`, or what else the model wrote. */
   name: string;
   state: "input-available" | "output-available" | "output-error";
   input: Readonly<Record<string, unknown>>;
@@ -308,8 +308,6 @@ export interface Conversation {
   archived?: boolean;
   /** The user turned web search on for this chat. */
   search?: boolean;
-  /** The user lets its models use the computer. They do not search the web then. */
-  computer?: boolean;
   /** How long each of its models thinks: one of `ChatModel.thinking.levels`, or empty for as usual. */
   thinking?: Readonly<Record<string, string>>;
   /** What its models were called when they answered: one that is taken out of the catalog has no name there any more. */
@@ -381,6 +379,8 @@ export interface ChatSettings {
   forgotten?: Readonly<Record<string, number>>;
   /** Delete a chat for good this many days after its last message. Never when absent. */
   autoDeleteDays?: number;
+  /** `false`: no model may use the user's computer. */
+  computer?: false;
 }
 
 /** How long a deletion waits for the service: until it is done, or only as long as this page is open, for want of room to note it. */
@@ -463,6 +463,8 @@ export interface Turn {
   search?: boolean;
   /** The model may use the user's computer, whose files are stored in the place of this chat. */
   computer?: string;
+  /** It may also change a part of a file there. */
+  edits?: boolean;
   /** One of the model's `thinking.levels`. Absent, the model does as usual. */
   thinking?: string;
   /** Also give the conversation a short title. */
@@ -530,8 +532,8 @@ export interface Transcript {
 export interface Features {
   /** `provider`: who gets the queries, by the name to show. */
   search?: { provider: string; perDay: number };
-  /** A computer that the user's models may use. `maxFileBytes`: of a file for it. */
-  computer?: { maxFileBytes: number };
+  /** A computer that the user's models may use. `maxFileBytes`: of a file for it. An older service does not take a step that edits a file, or a web search in the same run. */
+  computer?: { maxFileBytes: number; edits?: boolean; withSearch?: boolean };
   transcription?: { model: string; maxBytes: number; maxSeconds: number };
   /** Copies of chats for whoever has their link. `page`: the origin that shows them. */
   shares?: { page: string; maxBytes: number; maxDays: number };

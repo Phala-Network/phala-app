@@ -62,7 +62,7 @@ test("who deletes something for good is told of files on the computer only where
   // Not where the service has none, or this person none.
   expect([says(store(true, {}), used), says(store(false, {}), used), says(store(true), used)]).toEqual([true, false, false]);
   const there = store(true, {});
-  expect([says(there, chat([asked])), says(there, chat([step])), says(there, chat([asked], { computer: true })), says(there, used, [step])]).toEqual([false, false, true, false]);
+  expect([says(there, chat([asked])), says(there, chat([step])), says(there, used, [step])]).toEqual([true, false, false]);
   // Its messages were not read yet, so there may be some.
   expect(says(there, chat([], { body: "absent" }))).toBe(true);
 });

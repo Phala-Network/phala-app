@@ -67,6 +67,9 @@ function messagesByChat(records: readonly ChatRecord[], summaries = false) {
   return chats;
 }
 const imagesOf = ({ parts }: Message) => parts.flatMap((part) => part.type === "image" ? part.id : part.type === "tool" ? part.output?.file?.blob ?? [] : []);
+type ComputerUpload = NonNullable<StoredComputer["uploads"]>[number];
+/** How long a file waits for a step that uses it. */
+const UNUSED = 24 * 60 * 60_000;
 /** What a deletion of a computer that waits is noted as. */
 const COMPUTER: StoredComputer["kind"] = "computer";
 /** What the device needs so that an account's devices end up with one computer: the same choice, whatever the order. */
@@ -814,23 +817,38 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       return { files: files && { size: files.size, savedAt: files.savedAt }, attached };
     },
 
-    /** The user's computer, made if there is none, with these files for its next step. Those it was given before are not sent again. */
+    /**
+     * The user's computer, made if there is none, with these files for its next step. Those it was given before are not
+     * sent again, by any device. Others that no step has used for a day go: most questions about a file need no computer.
+     */
     async prepareComputer(files: readonly Upload[]): Promise<string> {
       const change = async (id: string, next: (stored: StoredComputer) => StoredComputer) =>
         void computers.set(id, await put(id, id, next(computers.get(id) ?? { kind: "computer" }), encode, next));
       const id = await inTurn(async () => {
         const id = firstComputer(computers)?.[0] ?? newId();
         if (!computers.has(id)) await change(id, (stored) => stored);
+        const wanted = new Set(files.map((file) => file.id));
+        const unused = (upload: ComputerUpload) => upload.at !== undefined && upload.at < Date.now() - UNUSED && !wanted.has(upload.file ?? "");
+        const old = computers.get(id)!.uploads?.filter(unused) ?? [];
+        if (old.length) {
+          await change(id, (stored) => ({ ...stored, uploads: stored.uploads?.filter((upload) => !old.some(({ blob }) => blob === upload.blob)) }));
+          for (const { blob, file } of old) {
+            uploaded.delete(place(id, file ?? ""));
+            // What stays behind only takes room.
+            await storage.removeBlob(id, blob).catch(() => {});
+          }
+        }
         return id;
       });
-      const upload = async ({ name, content }: Upload) => {
+      const upload = async ({ id: file, name, content }: Upload) => {
+        if (computers.get(id)?.uploads?.some((there) => there.file === file)) return;
         const blob = newId();
         if (!storage.writeFile) throw new Error("This storage takes no files.");
         // Not in turn: a large file on a slow line would hold up every other chat.
         await storage.writeFile(id, blob, content());
         await inTurn(async () => {
           if (!computers.has(id)) throw new ChatError("notFound", "The computer was deleted.");
-          await change(id, (stored) => ({ ...stored, uploads: [...stored.uploads ?? [], { blob, name }] }));
+          await change(id, (stored) => ({ ...stored, uploads: [...stored.uploads ?? [], { blob, name, file, at: Date.now() }] }));
         });
       };
       for (const file of files) {

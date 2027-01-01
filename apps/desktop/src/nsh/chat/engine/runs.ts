@@ -32,8 +32,8 @@ export interface RunsOptions {
   retryDelay: (attempts: number) => number;
   /** The documents a reply of this chat reads. */
   filesFor: (conversation: Conversation | undefined) => Promise<FilePart[]> | undefined;
-  /** Puts what a reply needs on the user's computer, and tells which that is. */
-  prepareComputer: (conversation: Conversation | undefined, before: AssistantMessage) => Promise<string>;
+  /** Puts what a reply needs on the user's computer, and tells which that is, unless it cannot be used. */
+  prepareComputer: (conversation: Conversation | undefined, before: AssistantMessage) => Promise<string | undefined>;
   /** Called when the reply to a question is whole. */
   remember: (id: string, replyId: string) => Promise<void>;
   /** Called when a compaction has ended. */

@@ -256,7 +256,7 @@ test("the keyboard passes the sidebar in one step, and a chat in the list with i
   await open(page);
   const field = page.getByRole("textbox", { name: "Message" });
   // The last control of the page, after which the keyboard starts over.
-  await page.getByRole("button", { name: "Dictate" }).focus();
+  await page.getByRole("button", { name: "Letter in Word" }).focus();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Skip to the chat" })).toBeFocused();
@@ -2049,4 +2049,49 @@ test.describe("before the chats", () => {
     await expect(button(page, "Later")).toHaveCount(0);
     await expect(message).toHaveValue("And");
   });
+});
+
+test("a question for the computer shows each step, what is used and how to stop it, and the settings turn it off", async ({ page }) => {
+  test.setTimeout(60_000);
+  await open(page);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  const example = page.getByRole("button", { name: "Budget in Excel", exact: true });
+  const about = page.getByText("This is a private computer without internet access.", { exact: false });
+  await example.click();
+  await expect(message).toBeFocused();
+  // They go once something is written.
+  await expect(example).toHaveCount(0);
+  await message.press("Enter");
+  await expect(page.getByText("Using the computer", { exact: true })).toBeVisible();
+  await expect(about).toHaveCount(1);
+  await page.getByRole("button", { name: "Changed report.py", exact: true }).click();
+  await expect(page.getByText("uploads/sales-2026.csv", { exact: true })).toBeVisible();
+  await expect(page.getByText("Before", { exact: true })).toBeVisible();
+  await expect(page.getByText("This is a sample reply. No computer was used", { exact: false })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Using the computer", { exact: true })).toHaveCount(0);
+
+  // The second reply with a step does not say it again. This one is stopped beside the steps.
+  await page.keyboard.press("Control+Shift+O");
+  await page.getByRole("button", { name: "Chart from numbers", exact: true }).click();
+  await message.press("Enter");
+  const inUse = page.getByText("Using the computer", { exact: true });
+  await expect(inUse).toBeVisible();
+  await expect(about).toHaveCount(0);
+  await page.getByTestId("transcript").getByRole("button", { name: "Stop the reply", exact: true }).click();
+  await expect(inUse).toHaveCount(0);
+  await expect(page.getByText("You stopped this reply", { exact: false })).toBeVisible();
+
+  await page.keyboard.press("Control+,");
+  await page.getByRole("tab", { name: "Data", exact: true }).click();
+  const allow = page.getByRole("switch", { name: "Let Chat use the computer" });
+  await expect(allow).toBeChecked();
+  await allow.click();
+  await expect(allow).not.toBeChecked();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+Shift+O");
+  await expect(page.getByRole("heading", { name: "New chat" })).toBeVisible();
+  await expect(example).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Encrypted. About this conversation's encryption" })).toBeVisible();
+  await expect(example).toHaveCount(0);
 });

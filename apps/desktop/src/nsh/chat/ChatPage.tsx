@@ -310,7 +310,7 @@ export function ChatPage(props: {
       <Each of={[selected().id]}>
         {() => (
           <If when={written() || store.opening()} else={
-            <If when={store.project()} else={<NewChat store={store} composer={atFoot() ? undefined : composer} />}>
+            <If when={store.project()} else={<NewChat store={store} composer={atFoot() ? undefined : composer} onExample={focusMessage} />}>
               {(current) => (
                 <ProjectPage store={store} project={current()} composer={atFoot() ? undefined : composer} onEdit={() => project.set({ project: current() })} onOpenFile={attachment.set}
                   onChosen={({ id }) => { endEditing(); store.engine.select(id); navigation.openChat(); }} />
@@ -330,6 +330,7 @@ export function ChatPage(props: {
               rethink: (reply, level) => { endEditing(); store.chooseThinking(level); store.engine.retry(reply.id, store.model()); backToMessage(); },
               chooseModel: choosing.set,
               sayWish: (reply) => { endEditing(); wishing.set(reply); },
+              stop: () => { store.engine.stop(); backToMessage(); },
               resume: (reply) => { store.engine.resume(reply.id); backToMessage(); },
               switchVersion: (message, step) => { endEditing(); store.engine.switchVersion(message.id, step); },
               quote: selected().binnedUntil ? undefined : (passage) => field?.quote(passage),

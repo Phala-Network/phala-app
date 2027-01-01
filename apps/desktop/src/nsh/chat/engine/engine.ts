@@ -15,7 +15,7 @@ import {
   type Message, type MessagePart, type Project, type ProjectFile, type UserMessage, type WholeProject,
 } from "./types";
 
-interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "usesComputer" | "originalOf" | "thinking" | "nameOf"> {
+interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "computerFor" | "originalOf" | "thinking" | "nameOf"> {
   transport: ChatTransport;
   storage: ChatStorage;
   /** The account's id at the service, under which the settings are stored. */
@@ -95,7 +95,7 @@ export function createChatEngine(options: EngineOptions) {
   const { followers, cancelling, follow, close, noteEnd, reconnect, cancel, stopping, stop, discard } = runs;
   const asking = createAsking({
     transport, chats, records, now, newId, answered, follow, reconnect,
-    contextLength: options.contextLength, searches: options.searches, usesComputer: options.usesComputer, originalOf: options.originalOf, thinking: options.thinking, nameOf: options.nameOf,
+    contextLength: options.contextLength, searches: options.searches, computerFor: options.computerFor, originalOf: options.originalOf, thinking: options.thinking, nameOf: options.nameOf,
   });
   const { wishes, setMemory, answer, run, free } = asking;
 
@@ -393,17 +393,14 @@ export function createChatEngine(options: EngineOptions) {
       records.remove(id);
     },
 
-    /** Lets the models of the open chat search the web, or no longer. Together with the computer, a page could reach its files. */
+    /** Lets the models of the open chat search the web, or no longer. */
     setSearch(on: boolean) {
-      change(state().selectedId, (conversation) => ({ ...conversation, search: on || undefined, computer: on ? undefined : conversation.computer }));
+      change(state().selectedId, (conversation) => ({ ...conversation, search: on || undefined }));
       save(state().selectedId);
     },
 
-    /** Lets the models of the open chat use the user's computer, or no longer. */
-    setComputer(on: boolean) {
-      change(state().selectedId, (conversation) => ({ ...conversation, computer: on || undefined, search: on ? undefined : conversation.search }));
-      save(state().selectedId);
-    },
+    /** Lets models use the user's computer, in every chat and on every device, or no longer. */
+    setComputer: (on: boolean) => setMemory({ computer: on ? undefined : false }),
 
     /** Deletes the user's computer with all its files. Tells how that waits for a connection, unless the service has done it. Rejects when that could not be done. */
     async removeComputer() {

@@ -1,8 +1,8 @@
-// The user's computer: turning it on for a chat, what a reply shows of each step there, and its files.
-import { signal, Storage, Text, View } from "nsh";
+// The user's computer: what a reply shows of each step there, whether models may use it, and its files.
+import { effect, signal, Storage, Text, untracked, View } from "nsh";
 import { inLanguage } from "../../shared/lib/intl";
-import { Button, Icon, icons, LIT, PressTarget } from "../ui";
-import { choose, confirmed } from "../ui/alert";
+import { Button, Icon, icons, LIT, PressTarget, Switch } from "../ui";
+import { confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
 import { formatBytes } from "./attachments";
 import { uploadNames } from "./engine/asking";
@@ -12,18 +12,12 @@ import { savedName } from "./save-file";
 import { SettingRow } from "./SettingRow";
 import type { ChatStore } from "./store";
 
-const TOLD = "chat.computerTold";
+const TOLD = "chat.computerStep";
 const timeFormat = inLanguage((language) => new Intl.DateTimeFormat(language, { dateStyle: "long", timeStyle: "short" }));
 
-/** Turns it on for the open chat. The first time on this device it says what that means. */
-export async function turnComputerOn(store: ChatStore) {
-  const { id } = store.selected();
-  if (!await Storage.getItem(TOLD).catch(() => null)) {
-    if (!await choose({ title: t("computer.title"), description: t("computer.first"), cancel: t("common.cancel"), answers: [{ id: "on", label: t("webSearch.turnOn") }] })) return;
-    void Storage.setItem(TOLD, "1").catch(() => {});
-  }
-  if (store.selected().id === id) store.engine.setComputer(true);
-}
+/** The reply under which this device says what the computer is: the first one with a step that is seen here. `null`: none yet. */
+const told = signal<string | null | undefined>(undefined);
+void Storage.getItem(TOLD).then(told.set, () => {});
 
 /** After these the model could not go on with the computer. */
 const ENDS = ["busy", "noneFree", "files", "deleted", "lost", "unavailable"] as const;
@@ -41,6 +35,7 @@ function labelOf(part: ToolPart, active: boolean): string {
   if (name === "run_command" && command) return t(stage === "done" && (output?.killed || output?.exit) ? "computer.run.failed" : `computer.run.${stage}`, { command });
   const file = nameOf(part);
   if (name === "write_file" && file) return t(`computer.write.${stage}`, { name: file });
+  if (name === "edit_file" && file) return t(`computer.edit.${stage}`, { name: file });
   if (name === "give_file" && file) return t(`computer.give.${stage}`, { name: file });
   return t("computer.invalid");
 }
@@ -62,7 +57,8 @@ export function ComputerStep(props: { part: ToolPart; active: boolean; open: boo
   const input = () => (words(props.part.input.command) || words(props.part.input.content)).trimEnd();
   const written = () => props.part.output?.text?.replace(/\n$/, "") ?? "";
   const note = () => noteOf(props.part);
-  const opens = () => Boolean(input() || written() || note());
+  const edit = () => props.part.name === "edit_file" && words(props.part.input.old_string) ? { before: words(props.part.input.old_string), after: words(props.part.input.new_string) } : undefined;
+  const opens = () => Boolean(input() || edit() || written() || note());
   const file = () => props.part.output?.file;
   return (
     <If when={!file()} else={<FileCard file={file()!} onSave={props.onSave} />}>
@@ -76,6 +72,7 @@ export function ComputerStep(props: { part: ToolPart; active: boolean; open: boo
         <If when={props.open && opens()}>
           <View class="gap-3 border-l-2 border-border pl-3">
             <If when={input()}><Passage title={t(props.part.name === "run_command" ? "computer.command" : "computer.content")} text={input()} /></If>
+            <If when={edit()}>{(edit) => <><Passage title={t("computer.before")} text={edit().before} /><Passage title={t("computer.after")} text={edit().after} /></>}</If>
             <If when={written()}><Passage title={t("computer.output")} text={written()} /></If>
             <If when={note()}><Text class="text-xs leading-4 text-muted-foreground">{note()}</Text></If>
           </View>
@@ -141,7 +138,41 @@ export function filesNote(message: AssistantMessage): string | undefined {
   return message.status === "done" && message.run.state === "open" && saves(message) ? t("computer.saving") : undefined;
 }
 
-/** In the settings, where the service has computers. */
+const hasStep = ({ parts }: AssistantMessage) => parts.some(({ type }) => type === "tool");
+
+/** Under a reply: while the computer is at work, that it is, with a way to stop it, and under the first one with a step what it is. */
+export function ComputerUse(props: { message: AssistantMessage; working: boolean; onStop?: () => void }) {
+  const inUse = () => props.working && props.message.parts.findLast(({ type }) => type !== "reasoning")?.type === "tool";
+  effect(() => {
+    const { message } = props;
+    if (told() !== null || !hasStep(message)) return;
+    untracked(() => told.set(message.id));
+    void Storage.setItem(TOLD, message.id).catch(() => {});
+  });
+  return (
+    <>
+      <If when={inUse()}>
+        <View class="flex-row flex-wrap items-center gap-2">
+          <Text role="status" class="text-xs text-muted-foreground">{t("computer.inUse")}</Text>
+          <If when={props.onStop}>{(stop) => <Button size="xs" label={t("composer.stop")} icon={icons.stop} onPress={() => stop()()} />}</If>
+        </View>
+      </If>
+      <If when={told() === props.message.id && hasStep(props.message)}><Text class="text-xs leading-4 text-muted-foreground">{t("computer.about")}</Text></If>
+    </>
+  );
+}
+
+/** In the settings, where the service has computers: whether models may use it. */
+export function ComputerSwitch(props: { store: ChatStore }) {
+  const { store } = props;
+  return (
+    <SettingRow title={t("computer.allow")} description={t("computer.allowAbout")}>
+      <Switch label={t("computer.allow")} checked={store.settings().computer !== false} disabled={store.settingsState() !== "ready"} onToggle={store.engine.setComputer} />
+    </SettingRow>
+  );
+}
+
+/** Its files, in the settings. */
 export function ComputerSetting(props: { store: ChatStore }) {
   const { store } = props;
   const deleting = signal(false);

@@ -9,7 +9,7 @@ import type { Chats } from "./state";
 import { mergeItems } from "./stored";
 import { activePath, append, attachmentsOf, textOf, versionsOf } from "./tree";
 import { type Bytes, fromBase64, utf8 } from "../service/bytes";
-import type { AssistantMessage, Attachment, ChatSettings, ChatTransport, Conversation, FilePart, Memory, Message, Turn } from "./types";
+import { type AssistantMessage, type Attachment, ChatError, type ChatErrorKind, type ChatSettings, type ChatTransport, type Conversation, type Features, type FilePart, type Memory, type Message, type Turn } from "./types";
 
 export interface AskingOptions {
   transport: ChatTransport;
@@ -17,8 +17,8 @@ export interface AskingOptions {
   contextLength?: (model: string) => number | undefined;
   /** Whether this model can search the web now. Without it none can. */
   searches?: (model: string) => boolean;
-  /** The same for the user's computer. */
-  usesComputer?: (model: string) => boolean;
+  /** The user's computer, as far as the service lets this model use it. */
+  computerFor?: (model: string) => Features["computer"];
   /** A document as the user attached it, if it is still at hand. */
   originalOf?: (attachment: string) => Bytes | undefined;
   /** How long the user wants this model to think in this chat, empty for as usual. Without it, or without an answer, that cannot be chosen. */
@@ -58,6 +58,11 @@ function newAttachments(messages: readonly Message[], saved: boolean): Attachmen
   return messages.slice(last + 1).flatMap((message) => message.role === "user" ? attachmentsOf(message) : []);
 }
 
+/** After this a question goes without the computer. */
+const SETTINGS_WAIT = 10_000;
+/** Why a file does not get to the computer, now or later. */
+const WITHOUT: ReadonlySet<ChatErrorKind> = new Set(["storageFull", "tooLarge", "notFound"]);
+
 /** A reply to write again: the messages down to it, and what should be different. */
 type Again = Required<Pick<Turn, "messages" | "wish">>;
 
@@ -82,8 +87,16 @@ export function createAsking(options: AskingOptions) {
       return { ...file, type: "file" as const, text: await text };
     })) : undefined;
   };
+  /** Whether the user lets models use the computer. Right after the start that is not known yet, here or on a new device. */
+  const allowsComputer = async () => {
+    const asked = () => state().history.state === "loading" || state().history.behind;
+    for (const end = Date.now() + SETTINGS_WAIT; asked() && Date.now() < end && !lifetime.signal.aborted;) await new Promise((resolve) => setTimeout(resolve, 50));
+    const { history, settings } = state();
+    return history.state === "ready" && !history.behind && !history.settingsUnreadable && settings.computer !== false;
+  };
   /** The computer gets files as they were. Of a document that is not at hand any more, it gets the text. */
   const prepareComputer = async (conversation: Conversation | undefined, before: AssistantMessage) => {
+    if (!await allowsComputer()) return undefined;
     const path = conversation ? activePath(conversation) : [];
     const files = newAttachments(path.slice(0, path.findIndex(({ id }) => id === before.id)), Boolean(records.computer()?.files)).map((part): Upload => {
       if (part.type === "image") return { id: part.id, name: part.name, content: () => fromBase64(part.dataUrl.slice(part.dataUrl.indexOf(",") + 1)) };
@@ -92,15 +105,21 @@ export function createAsking(options: AskingOptions) {
       return { id: part.id, name: original || whole.length === part.size ? part.name : `${part.name}.txt`, content: () => whole };
     });
     const names = uploadNames(files.map(({ name }) => name));
-    const id = await records.prepareComputer(files.map((file, index) => ({ ...file, name: names[index]! })));
-    publish({ ...state(), computer: records.computer() });
-    return id;
+    try {
+      return await records.prepareComputer(files.map((file, index) => ({ ...file, name: names[index]! })));
+    } catch (error) {
+      // It is on for everybody: what it has no room for, or that it was deleted just now, keeps no question from its answer.
+      if (error instanceof ChatError && WITHOUT.has(error.kind)) return undefined;
+      throw error;
+    } finally {
+      publish({ ...state(), computer: records.computer() });
+    }
   };
   const instructionsFor = (conversation: Conversation) =>
     [state().settings.instructions, projectOf(conversation)?.instructions, state().settings.remember && !conversation.temporary && memoryText(state().settings.memories ?? [])].filter(Boolean).join("\n\n") || undefined;
 
   /** `seen` is the list that was edited, when that took a while: what changed since stays changed. */
-  const setMemory = (change: Pick<ChatSettings, "remember" | "memories">, seen?: readonly Memory[]) => {
+  const setMemory = (change: Pick<ChatSettings, "remember" | "memories" | "computer">, seen?: readonly Memory[]) => {
     // It could never be stored.
     if (state().history.settingsUnreadable) return;
     if (seen && change.memories) change = { ...change, memories: mergeItems(seen, change.memories, state().settings.memories ?? []) };
@@ -145,11 +164,14 @@ export function createAsking(options: AskingOptions) {
     const path = activePath(conversation);
     const { temporary } = conversation;
     const { messages, compaction } = shortened(conversation, resume ? path : again?.messages ?? path.slice(0, -1));
-    const computer = Boolean(conversation.computer && !temporary && options.usesComputer?.(before.model));
-    void follow(id, before.id, { before, computer, turn: {
+    const searches = Boolean(conversation.search && options.searches?.(before.model));
+    const offered = temporary ? undefined : options.computerFor?.(before.model);
+    // The user turned the search on for this chat.
+    const computer = offered && (!searches || offered.withSearch) ? offered : undefined;
+    void follow(id, before.id, { before, computer: Boolean(computer), turn: {
       id: begun.run.id, model: before.model, resume, instructions: instructionsFor(conversation),
       messages, summary: compaction && textOf(compaction), wish: again?.wish,
-      search: (!computer && conversation.search && options.searches?.(before.model)) || undefined,
+      search: searches || undefined, edits: computer?.edits,
       thinking: options.thinking?.(before.model, conversation) || undefined,
       title: (conversation.messages.length === 2 && !conversation.renamed && !temporary) || undefined,
     } });

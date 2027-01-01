@@ -59,14 +59,14 @@ export function serviceTransport({ service, inVault, chats, platform }: {
     transcribe: ({ type, data }, signal) => inVault.ask({ method: "POST", path: "/v1/transcriptions", body: data, type, once: true, signal }),
     async start(turn, signal) {
       const store = turn.store && await chats.sealTurn(turn.store, turn.resume ?? false);
+      // Without a key it was deleted meanwhile.
       const computer = turn.computer && await chats.keyOf(turn.computer);
-      if (turn.computer && !computer) throw new ChatError("service", "The computer was deleted meanwhile.");
       let { thinking } = turn;
       const start = () => askRun(turn.id, {
         method: "PUT", signal,
         body: {
           kind: turn.compaction ? "compaction" : undefined, model: turn.model, messages: contextOf(turn), title: turn.title, search: turn.search, store,
-          computer: computer ? { chat_id: turn.computer, key: toBase64(computer) } : undefined,
+          computer: computer ? { chat_id: turn.computer, key: toBase64(computer), edits: turn.edits } : undefined,
           reasoning: thinking && reasoningOf(thinking),
           parts: turn.resume && !store ? turn.messages.at(-1)!.parts : undefined,
         },

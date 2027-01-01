@@ -23,10 +23,10 @@ restore() {
     stop
     # The newest generation there is: after a restore that is the new one, without anybody
     # having to think of it here.
-    generation=$(WALG_S3_PREFIX="${ARCHIVE:?}" wal-g st ls 2>/dev/null | grep -oE 'chat-[0-9]+/' | tr -dc '0-9\n' | sort -n | tail -1)
+    generation=$(WALG_S3_PREFIX="${ARCHIVE:?}" timeout --kill-after 5 120 wal-g st ls 2>/dev/null | grep -oE 'chat-[0-9]+/' | tr -dc '0-9\n' | sort -n | tail -1)
     [ -n "$generation" ] || fail "there is no archive"
     archive_of "$generation"
-    [ "$(wal-g backup-list --detail --json | jq -r 'map(.finish_time | sub("[.][0-9]+"; "") | fromdateiso8601) | min')" -gt $((began - 777600)) ] ||
+    [ "$(bases | jq -r 'map(.finish_time | sub("[.][0-9]+"; "") | fromdateiso8601) | min')" -gt $((began - 777600)) ] ||
         fail "the archive holds something older than 9 days: its rule does not delete"
     fetch_base $dir "$(base_by latest)" 2>/tmp/fetch.log || { tail -3 /tmp/fetch.log >&2; fail "the base backup cannot be read"; }
     chmod 700 $dir
@@ -74,7 +74,8 @@ keep) restore ;;
 '')
     trap 'kill $(jobs -p) 2>/dev/null || true; stop; exit' TERM INT
     while true; do
-        if said=$("$0" once 2>&1); then
+        # Whatever hangs in it: after 4 hours it has failed.
+        if said=$(timeout --kill-after 60 14400 "$0" once 2>&1); then
             echo "$said"
             curl --silent --show-error --fail --max-time 20 --output /dev/null --data "$said" "$HEARTBEAT_URL" || true
         else

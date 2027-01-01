@@ -26,6 +26,9 @@ storage() {
     export WALG_PREVENT_WAL_OVERWRITE=true WALG_WAL_TIMEOUT_SECONDS=30 WALG_OBSERVABILITY_DIR=/tmp/wal-g
 }
 
+# What the archive has. It answers within two minutes, or not at all.
+bases() { timeout --kill-after 5 120 wal-g backup-list --detail --json; }
+
 # fetch_base <to> <its name>. WAL-G would try for ever where the key is wrong.
 fetch_base() {
     WALG_RESTORE_TIMEOUT_SECONDS=${FETCH_TIME:-7200} WALG_RESTORE_ATTEMPTS=1 walg-cron run restore backup-fetch "$1" "$2"
@@ -33,7 +36,7 @@ fetch_base() {
 
 # The newest base backup that had ended by then: an ISO time, or `latest`.
 base_by() {
-    wal-g backup-list --detail --json | jq -er --arg by "$1" '
+    bases | jq -er --arg by "$1" '
         def seconds: sub("[.][0-9]+"; "") | fromdateiso8601;
         map(select($by == "latest" or (.finish_time | seconds) <= ($by | seconds)))
         | if length == 0 then error("no base backup had ended by then") else max_by(.finish_time | seconds).backup_name end'

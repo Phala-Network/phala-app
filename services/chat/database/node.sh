@@ -157,7 +157,7 @@ replace)
 # A database that was never there. Where its archive holds anything it was there, and then an
 # empty disk is a loss, and not a beginning.
 fresh)
-    backups=$(wal-g backup-list --json 2>/tmp/list.log) || fail "the archive cannot be read: $(tail -2 /tmp/list.log)"
+    backups=$(bases 2>/tmp/list.log) || fail "the archive cannot be read: $(tail -2 /tmp/list.log)"
     [ "$(jq length <<<"${backups:-[]}")" = 0 ] || fail "generation $GENERATION has an archive already. To restore it: README.md"
     initdb --pgdata "/data/chat-$GENERATION" --username postgres --encoding UTF8 --locale C.UTF-8 --data-checksums
     ;;

@@ -22,7 +22,7 @@ sql() { timeout 20 psql --no-psqlrc -XAtq --set ON_ERROR_STOP=1 --username postg
 # The machine that leads makes one every 6 hours, and at once where the archive has none yet.
 back_up() {
     local newest
-    newest=$(wal-g backup-list --detail --json 2>/dev/null | jq -r 'map(.finish_time | sub("[.][0-9]+"; "") | fromdateiso8601) | max // 0') || newest=0
+    newest=$(bases 2>/dev/null | jq -r 'map(.finish_time | sub("[.][0-9]+"; "") | fromdateiso8601) | max // 0') || newest=0
     [ "${newest:-0}" -lt $(($(date +%s) - 21600)) ] || { echo "$newest" >/tmp/watch/base; return 0; }
     walg-cron run base backup-push "$data" >/tmp/watch/base.log 2>&1 || { tail -3 /tmp/watch/base.log >&2; return 1; }
     date +%s >/tmp/watch/base

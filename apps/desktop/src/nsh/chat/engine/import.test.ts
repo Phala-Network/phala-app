@@ -12,6 +12,10 @@ import { applyEvent, beginRun, proofOf, receiptsToCheck } from "./reply";
 import { type ChatStorage, memoryStorage, memoryValues } from "./storage";
 import { activePath, textOf, versionsOf } from "./tree";
 import { ChatError, type Conversation, type RunEvent, type WholeProject } from "./types";
+import { offered } from "./trial";
+
+// Each of them still works for when it is offered again.
+for (const way of Object.keys(offered) as (keyof typeof offered)[]) offered[way] = true;
 
 /** 8 x 4 pixels, and when it was made. */
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAEAQMAAACJA+yzAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAAGUExURf8AAP///0EdNBEAAAABYktHRAH/Ai3eAAAAB3RJTUUH6gweCy0rjv4TpwAAAAtJREFUCNdjYIAAAAAIAAEvIN0xAAAAAElFTkSuQmCC";
@@ -170,7 +174,7 @@ test("our own export comes back in another account: versions, images, project an
   expect(versionsOf(shown, activePath(shown)[1]!).length).toBe(2);
   expect(shown.messages.flatMap(({ parts }) => parts).filter((part) => part.type === "image")).toMatchObject([{ name: "a.png", dataUrl: `data:image/png;base64,${toBase64(withoutMetadata(fromBase64(PNG))!.bytes)}` }]);
   expect(textOf(activePath(shown)[0]!)).toContain(options.missing("b.png"));
-  expect((await again.wholeProjects())[0]).toMatchObject({ name: "Sea", instructions: "Be brief.", files: [{ name: "a.txt", text: "A" }] });
+  expect((await again.wholeProjects()).projects[0]).toMatchObject({ name: "Sea", instructions: "Be brief.", files: [{ name: "a.txt", text: "A" }] });
   again.dispose();
 });
 

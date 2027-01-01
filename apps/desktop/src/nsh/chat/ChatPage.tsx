@@ -329,6 +329,8 @@ export function ChatPage(props: {
   const atFoot = computed(() => written() || isPhone || windowSize().width < 720);
   // Notices stand over a message box at the foot.
   effect(() => { if (!atFoot()) noticeAbove.set(0); });
+  /** Why this is not all of the chat, once that does not pass by itself. */
+  const rest = () => { const { body, behind } = selected(); return body || behind === true ? undefined : behind; };
   const chat = () => (
     <View class="min-h-0 flex-1" style={{ paddingBottom: Math.max(keyboardFrame().height, insets().bottom) }}
       onFileDragEnter={() => dropping.set(!selected().binnedUntil && !store.opening())} onFileDragLeave={() => dropping.set(false)}
@@ -343,7 +345,7 @@ export function ChatPage(props: {
               )}
             </If>
           }>
-            <If when={!selected().body && !store.opening()} else={<Unread failed={selected().body === "failed"} onRetry={() => void store.engine.readAll([selected().id])} />}>
+            <If when={!selected().body && !store.opening()} else={<Unread body={selected().body} onRetry={() => void store.engine.readAll([selected().id])} />}>
             <Transcript conversation={selected()} next={{ of: store.next.of, disabled: () => !store.next.usable(), ask: (question) => { if (store.next.ask(question)) backToMessage(); } }} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} sought={sought()} onSought={() => sought.set(undefined)} wentAlone={store.unsent.wentAlone} edits={edits} onEditLast={(edit) => { editLast = edit; }} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
               busy: store.streaming,
               openAttachment: openSent,
@@ -389,6 +391,7 @@ export function ChatPage(props: {
           </If>
         )}
       </Each>
+      <If when={rest()}>{(why) => <Rest why={why()} onRetry={() => void store.engine.readRest(selected().id)} />}</If>
       <If when={atFoot() && !store.opening()}><View onLayout={({ bounds }) => noticeAbove.set(bounds.size.height)}>{composer()}</View></If>
       <If when={dropping()}>
         <View class="absolute inset-2 items-center justify-center gap-2 rounded-(--radius-composer) border-2 border-dashed border-ring bg-background" style={{ pointerEvents: "none" }}>
@@ -447,12 +450,23 @@ export function ChatPage(props: {
   );
 }
 
+/** Under messages that are not all there are. */
+function Rest(props: { why: "stopped" | "damaged" | "newer"; onRetry: () => void }) {
+  const text = () => t(props.why === "stopped" ? "page.restStopped" : props.why === "newer" ? "page.restNewer" : "page.restDamaged");
+  return (
+    <View role="status" class="mx-auto w-full max-w-3xl flex-row flex-wrap items-center gap-3 px-4 py-2">
+      <Text class="min-w-0 flex-1 text-sm leading-5 text-muted-foreground">{text()}</Text>
+      <Button size="sm" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={props.onRetry} />
+    </View>
+  );
+}
+
 /** In place of messages that are not read yet, or cannot be. */
-function Unread(props: { failed: boolean; onRetry: () => void }) {
+function Unread(props: { body: Conversation["body"]; onRetry: () => void }) {
   return (
     <View class="min-h-0 flex-1 items-center justify-center gap-3 px-4">
-      <If when={props.failed}>
-        <Text role="alert" class="max-w-sm text-center text-sm leading-5 text-muted-foreground">{t("page.unread")}</Text>
+      <If when={props.body !== "absent" && props.body}>
+        <Text role="alert" class="max-w-sm text-center text-sm leading-5 text-muted-foreground">{t(props.body === "newer" ? "page.newer" : "page.unread")}</Text>
         <Button label={t("common.tryAgain")} icon={icons.rotateCw} onPress={props.onRetry} />
       </If>
     </View>

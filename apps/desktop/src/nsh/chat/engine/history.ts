@@ -64,14 +64,14 @@ export function toMarkdown(conversation: Conversation, { modelName, you, attache
   return `${[`# ${conversation.title}`, ...sections].join("\n\n")}\n`;
 }
 
-/** Every saved conversation with all its versions, for a backup, another account or another app. `readExport` reads it. */
-export function toJson(conversations: readonly Conversation[], projects: readonly WholeProject[], { instructions, memories }: ChatSettings, now: number): string {
+/** Every saved conversation with all its versions, for a backup, another account or another app. `readExport` reads it. `partial`: the ids of those that are not whole, which the file says. */
+export function toJson(conversations: readonly Conversation[], projects: readonly WholeProject[], { instructions, memories }: ChatSettings, now: number, partial?: ReadonlySet<string>): string {
   return `${JSON.stringify({
     version: 1,
     exportedAt: new Date(now).toISOString(),
     settings: { instructions, memories },
     projects,
-    conversations: conversations.filter(({ temporary, messages }) => !temporary && messages.length),
+    conversations: conversations.filter(({ temporary, messages }) => !temporary && messages.length).map((chat) => partial?.has(chat.id) ? { ...chat, partial: true } : chat),
   }, null, 2)}\n`;
 }
 

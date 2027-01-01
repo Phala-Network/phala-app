@@ -1,11 +1,12 @@
 // The chats of one vault. The service holds them, and this device keeps a copy
 // of the same ciphertext to read without a connection.
-import { BIN, type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type KeyValues, type HeadChange, type ManyValues, RevisionConflict, type SharedValues, staged } from "../engine/storage";
+import { BIN, type ChatHead, type ChatRecord, type ChatStorage, type DeleteDate, type KeyValues, type HeadChange, type ManyValues, type ReadHeads, type ReadRecords, type Removed, RevisionConflict, type SharedValues, staged } from "../engine/storage";
 import { ChatError, type TurnStore } from "../engine/types";
 import { type Bytes, fromBase64, fromUtf8, readAll, randomBytes, toBase64, utf8 } from "./bytes";
 import { type RecordCipher, Unanswered } from "./channel";
 import { type AccountKey, unwrapChatKey, wrapChatKey } from "./keys";
 import { refusedWith, shutOut, type VaultService } from "./service";
+import { sumOf } from "./sum";
 
 interface WrappedKey {
   wrapped_key: string;
@@ -26,14 +27,18 @@ const WAIT = 50;
 
 /**
  * What the user last did to a chat and the service has not confirmed. It waits in the copy,
- * so that it holds after a restart, for every tab, and without a connection. It is done
- * whatever other devices did since: a person asked for it.
+ * so that it holds after a restart, for every tab, and without a connection. A chat goes
+ * into the bin and out of it whatever other devices did since. It is deleted only if it is still
+ * what the person was shown, and until the service has done it, this device has it too.
  */
 interface Waiting {
   to: "remove" | "bin" | "restore";
   at: number;
   /** What was deleted, if it is no chat. */
   kind?: string;
+  /** Which state of the chat is to be deleted: `seq` as the person saw it, and never a later one but for what this device wrote itself. */
+  state?: number;
+  any?: true;
   /** The service has done it, and has not told of it with its changes yet. */
   done?: true;
 }
@@ -54,8 +59,55 @@ const NOTED = "noted/";
 const ALL = "all";
 // Its keys have letters, digits, `-` and `/` alone: apps keep it as files.
 const cursorAt = (chat = "") => `cursor/${chat}`;
+const isCursor = (cursor: string | null) => cursor !== null && /^\d{1,16}$/.test(cursor);
+/**
+ * What the service said last of a chat: its `sum`; and the sum of the list. Whether the copy
+ * is whole is worked out from what is really in it, each time, and compared with that: a file that was lost,
+ * or an app that ended in the middle, shows by itself.
+ */
+const sumAt = (chat = "") => `sum/${chat}`;
+/** In place of the sum of the list: this device changed it since. The next look for changes brings the new one. */
+const CHANGED = "changed";
 /** Whether the list was read into this copy before, so that it can be shown from there. */
-export const hasList = async (copy: ManyValues): Promise<boolean> => (await copy.getItems([cursorAt(), cursorAt(ALL)])).some((cursor) => cursor !== null);
+export const hasList = async (copy: ManyValues): Promise<boolean> => (await copy.getItems([cursorAt(), cursorAt(ALL)])).some(isCursor);
+/** A note that did not open. Another one took its place, and this one is tried again at each start. */
+const ASIDE = "aside/";
+/** How many wraps a note keeps: the account key may change again before it is stored. */
+const WRAPS = 4;
+/** A note, with the wraps of a key of its own before it if it has one. */
+const inNote = (noted: string) => {
+  const parts = noted.split(" ");
+  return { wraps: parts.slice(0, -1), ciphertext: parts.at(-1)! };
+};
+/** The first that the account key opens, whatever the others are. */
+const ownKey = (key: AccountKey, chat: string, wraps: readonly string[]) => Promise.any(wraps.map(async (wrapped) => unwrapChatKey(key, chat, wrapped)));
+const workingWrap = async (key: AccountKey, chat: string, wraps: readonly string[]): Promise<string | undefined> => {
+  for (const wrapped of wraps) if (await unwrapChatKey(key, chat, wrapped).then(() => true, () => false)) return wrapped;
+  return undefined;
+};
+/**
+ * The settings that wait on this device before any are stored have a key of their own, wrapped with the account
+ * key. Before another account key takes its place here, it is wrapped with that one too: the old wraps stay, for
+ * an app that ends in between. One that the key before does not open stays as it is, and is no reason to fail.
+ */
+export async function carryNote(copy: SharedValues, from: AccountKey, to: AccountKey): Promise<void> {
+  for (const at of [NOTED + from.vault, ASIDE + from.vault]) {
+    for (;;) {
+      const noted = await copy.getItem(at);
+      if (!noted) break;
+      const { wraps, ciphertext } = inNote(noted);
+      if (!wraps.length || await ownKey(to, from.vault, wraps).catch(() => undefined)) break;
+      // The one that works now stays whatever comes: the next key may never take its place.
+      const works = await workingWrap(from, from.vault, wraps);
+      if (!works) break;
+      const wrapped = await wrapChatKey(to, from.vault, await unwrapChatKey(from, from.vault, works));
+      const next = [wrapped, works, ...wraps.filter((one) => one !== works).slice(0, WRAPS - 2), ciphertext].join(" ");
+      // Another tab may have noted something meanwhile.
+      if (await copy.together(async (now) => await now.getItem(at) === noted && (await now.setItem(at, next), true))) break;
+    }
+  }
+}
+
 /** How many deletions are sent at the same time. */
 const DELIVERIES = 4;
 /** How many chats of the list are read again when they do not open. With more of them the copy is not what is wrong. */
@@ -85,6 +137,26 @@ interface Changes {
   more: boolean;
   chats: WireChat[];
   records: WireRecord[];
+  /** At the end of a read of one chat. */
+  inventory?: Inventory;
+  /** At the end of a read of the list. */
+  sum?: string;
+}
+
+/** What there is of a chat at the service. */
+interface Inventory {
+  id: string;
+  state: number;
+  sum: string;
+  binned_until?: string;
+}
+
+/** A page of what was deleted, erased or replaced. */
+interface WireRemoved {
+  chats: { id: string; removed_at: string; wrapped_key: string; revision?: number; ciphertext?: string }[];
+  records: { n: number; chat_id: string; id: string; revision: number; ciphertext: string; removed_at: string }[];
+  more: boolean;
+  evicted: boolean;
 }
 
 /** What `RunStart.store` holds of a turn. */
@@ -140,11 +212,16 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   let touched = new Set<string>();
   /** How far the list was read when this tab told of all of it, or read on itself. Nothing if another tab did meanwhile. */
   let covered: number | undefined;
-  const forget = async (chat: string, from: ManyValues) => {
+  /** How often all was read anew, maybe from an older state of the database. */
+  let epoch = 0;
+  /** Takes a chat out of the copy. What the user changed in it here goes too only when it `isDeleted`: this device may just have lost a file. */
+  const forget = async (chat: string, from: ManyValues, isDeleted = false) => {
     touched.add(chat);
     keys.delete(chat);
-    for (const key of [cursorAt(chat), chatAt(chat), NOTED + chat, ...await from.keysOf(recordAt(chat), blobAt(chat))]) await from.removeItem(key);
+    await changedList(from);
+    for (const key of [sumAt(chat), cursorAt(chat), chatAt(chat), ...isDeleted ? [NOTED + chat, ASIDE + chat] : [], ...await from.keysOf(recordAt(chat), blobAt(chat))]) await from.removeItem(key);
   };
+  const changedList = async (now: KeyValues) => { if (await now.getItem(sumAt()) !== null) await now.setItem(sumAt(), CHANGED); };
   const keptChat = async (chat: string, from: KeyValues = copy): Promise<Omit<WireChat, "id" | "deleted"> | undefined> => {
     const kept = await from.getItem(chatAt(chat));
     return kept === null ? undefined : JSON.parse(kept);
@@ -152,53 +229,93 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   /**
    * Keeps what the service said of a chat, unless what is here is newer. A chat that is
    * not here although the list was read past this change was deleted since, and stays so.
-   * Tells whether the chat is here.
+   * Tells whether the chat is here. `isRead`: the service was asked for all of it just now.
    */
-  const keepChat = async ({ id, seq = 0, wrapped_key, key_version, binned_until, delete_at }: Omit<WireChat, "deleted">, to: KeyValues): Promise<boolean> => {
+  const keepChat = async ({ id, seq = 0, wrapped_key, key_version, binned_until, delete_at }: Omit<WireChat, "deleted">, to: KeyValues, isRead = false): Promise<boolean> => {
     const here = await keptChat(id, to);
-    if (here ? seq < (here.seq ?? 0) : seq > 0 && seq <= await readTo(undefined, to)) return Boolean(here);
-    if ((await waitingOf(to, id))?.to === "remove") return false;
+    if (here ? seq < (here.seq ?? 0) : !isRead && seq > 0 && seq <= await readTo(undefined, to)) return Boolean(here);
+    const waiting = await waitingOf(to, id);
+    if (waiting?.done) {
+      // The answer may be from before the deletion. What is newer was brought back since.
+      if (seq <= (waiting.state ?? Infinity)) return false;
+      await to.removeItem(WAITING + id);
+    }
     touched.add(id);
+    if (seq !== here?.seq) await changedList(to);
     await to.setItem(chatAt(id), JSON.stringify({ seq, wrapped_key, key_version, binned_until, delete_at }));
     return true;
   };
   const chatsIn = async (values: ManyValues) => (await values.keysOf(chatAt(""))).map((key) => key.slice(chatAt("").length));
+  /** One whose revision is damaged has the revision 0 and opens nowhere: it is read from the service again, and whatever comes from there takes its place. */
   const recordIn = (value: string | null | undefined) => {
     if (value == null) return undefined;
     const space = value.indexOf(" ");
-    return { revision: Number(value.slice(0, space)), ciphertext: value.slice(space + 1) };
+    const revision = Number(value.slice(0, space));
+    return space > 0 && Number.isSafeInteger(revision) && revision > 0 ? { revision, ciphertext: value.slice(space + 1) } : { revision: 0, ciphertext: "" };
   };
   const kept = async (chat: string, id: string, from: KeyValues = copy) => recordIn(await from.getItem(recordAt(chat, id)));
   /** A page of changes may be older than what this device wrote meanwhile. */
   const keep = async (chat: string, { id, revision, ciphertext }: Sealed, to: KeyValues) => {
-    if (id === chat) touched.add(chat);
-    if (((await kept(chat, id, to))?.revision ?? 0) < revision) await to.setItem(recordAt(chat, id), `${revision} ${ciphertext}`);
+    if (((await kept(chat, id, to))?.revision ?? 0) >= revision) return;
+    if (id === chat) {
+      touched.add(chat);
+      await changedList(to);
+    }
+    await to.setItem(recordAt(chat, id), `${revision} ${ciphertext}`);
+  };
+  /** What the copy really has of a chat. */
+  const contentOf = async (chat: string, now: ManyValues) =>
+    sumOf((await now.entriesOf(recordAt(chat))).map(([key, value]) => [key.slice(recordAt(chat).length), recordIn(value)!.revision]));
+  /** Whether that is all the service had of it when it last said so. */
+  const isWhole = async (chat: string, now: ManyValues) => await now.getItem(sumAt(chat)) === await contentOf(chat, now);
+  const noteSum = ({ id, sum }: Inventory, now: KeyValues) => now.setItem(sumAt(id), sum);
+  /** Does to the content of a chat what the service has just done. What was whole before is so afterwards. */
+  const along = async (chat: string, now: ManyValues, change: () => Promise<unknown>) => {
+    const before = await isWhole(chat, now);
+    await change();
+    if (before) await now.setItem(sumAt(chat), await contentOf(chat, now));
   };
   /** Keeps what this device wrote, or was told in place of it, while the chat is here. */
-  const keepAll = async (chat: string, records: readonly Sealed[], to: KeyValues) => {
-    if (await keptChat(chat, to)) for (const record of records) await keep(chat, record, to);
+  const keepAll = async (chat: string, records: readonly Sealed[], to: ManyValues) => {
+    if (await keptChat(chat, to)) await along(chat, to, async () => { for (const record of records) await keep(chat, record, to); });
+  };
+  /** What this device wrote brought a chat from one state to the next, and nobody else was in between. Whoever saw the one knows the other. */
+  const steps = new Map<string, number>();
+  const stepOf = (chat: string, state: number) => `${chat} ${state}`;
+  const nowAfter = (chat: string, state: number): number => { const next = steps.get(stepOf(chat, state)); return next === undefined ? state : nowAfter(chat, next); };
+  const noteStep = async (chat: string, { before, state }: { before: number; state: number }, now: KeyValues) => {
+    // Nothing changed, as when it was done before.
+    if (before === state) return;
+    steps.set(stepOf(chat, before), state);
+    const waiting = await waitingOf(now, chat);
+    if (waiting && !waiting.done && waiting.state === before) await now.setItem(WAITING + chat, JSON.stringify({ ...waiting, state }));
+    const here = await keptChat(chat, now);
+    if (here?.seq !== before) return;
+    touched.add(chat);
+    await changedList(now);
+    await now.setItem(chatAt(chat), JSON.stringify({ ...here, seq: state }));
   };
 
   /** How far the copy has the changes of a chat: read for it alone, or with those of all. */
   const cursors = async (chat?: string, from: KeyValues = copy) =>
-    (await Promise.all([cursorAt(chat), cursorAt(ALL)].map((key) => from.getItem(key)))).filter((cursor) => cursor !== null).map(Number);
+    (await Promise.all([cursorAt(chat), cursorAt(ALL)].map((key) => from.getItem(key)))).filter(isCursor).map(Number);
   const readTo = async (chat?: string, from?: KeyValues) => Math.max(0, ...await cursors(chat, from));
 
   const changesAfter = (cursor: number, chat?: string) => `/v1/changes?after=${cursor}&${chat === ALL ? "" : chat ? `chat=${chat}` : "summaries=true"}`;
 
-  const take = async (page: Changes, to: ManyValues) => {
+  const take = async (page: Changes, to: ManyValues, isRead = false) => {
     // At once what the following asks for one by one.
     const chats = new Set([...page.chats.map(({ id }) => id), ...page.records.map((record) => record.chat_id)]);
     for (const chat of chats) touched.add(chat);
-    await to.getItems([...[...chats].flatMap((chat) => [chatAt(chat), WAITING + chat]), ...page.records.map((record) => recordAt(record.chat_id, record.id))]);
+    await to.getItems([sumAt(), ...[...chats].flatMap((chat) => [chatAt(chat), WAITING + chat]), ...page.records.map((record) => recordAt(record.chat_id, record.id))]);
     const gone = new Set<string>();
     for (const changed of page.chats) {
       if (changed.deleted) await to.removeItem(WAITING + changed.id);
-      if (changed.deleted) await forget(changed.id, to);
-      else if (!await keepChat(changed, to)) gone.add(changed.id);
+      if (changed.deleted) await forget(changed.id, to, true);
+      else if (!await keepChat(changed, to, isRead)) gone.add(changed.id);
     }
     for (const { id, chat_id, revision, ciphertext, deleted } of page.records) {
-      if (gone.has(chat_id) || (await waitingOf(to, chat_id))?.to === "remove") continue;
+      if (gone.has(chat_id) || (await waitingOf(to, chat_id))?.done) continue;
       if (deleted) await to.removeItem(recordAt(chat_id, id));
       else await keep(chat_id, { id, revision: revision!, ciphertext: ciphertext! }, to);
     }
@@ -221,19 +338,21 @@ export function vaultChats({ service, key: account, cipher, copy }: {
    */
   const empty = async (chat: string | undefined, from: ManyValues) => {
     const own = [cursorAt(chat), cursorAt(ALL)];
-    const turn = (key: string) => own.includes(key) ? 2 : key.startsWith(cursorAt()) ? 0 : 1;
+    const turn = (key: string) => own.includes(key) ? 2 : key.startsWith(cursorAt()) || key.startsWith(sumAt()) ? 0 : 1;
     for (const key of (await from.keys()).sort((one, other) => turn(one) - turn(other))) {
       // Nobody will tell of what was deleted before.
-      const waits = key.startsWith(NOTED) || key.startsWith(WAITING) && await waitingOf(from, key.slice(WAITING.length)).then((note) => note && !note.done, () => false);
+      const waits = key.startsWith(NOTED) || key.startsWith(ASIDE) || key.startsWith(WAITING) && await waitingOf(from, key.slice(WAITING.length)).then((note) => note && !note.done, () => false);
       if (!waits) await from.removeItem(key);
     }
   };
 
-  /** Brings the copy up to date: one chat, `ALL` of them, or what the list shows of them. */
+  /** Brings the copy up to date: one chat, `ALL` of them, or what the list shows of them. A chat that is not whole then is read again from the start. */
   const pull = async (chat?: string) => {
     /** How far the copy was when this read, or its last page, began. */
     let from = await readTo(chat);
-    let after = from;
+    /** Where it was damaged, all is read again. */
+    const isLost = (await copy.getItems([cursorAt(chat), cursorAt(ALL)])).some((cursor) => cursor !== null && !isCursor(cursor));
+    let after = isLost ? 0 : from;
     /**
      * This read began at 0, so what was deleted before does not matter to it. Only while
      * its pages follow each other: after a lost answer the database may be another state
@@ -241,7 +360,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
      */
     let whole = !after;
     /** All pages of a read that takes the place of a copy that is too old. */
-    let instead: Changes[] | undefined;
+    let instead: Changes[] | undefined = isLost ? [] : undefined;
     for (;;) {
       let page: Changes;
       try {
@@ -260,14 +379,28 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       // The pages and how far they go are kept as one, and only on top of what they were asked for.
       const taken = await step(async (now) => {
         if (await readTo(chat, now) !== from) return false;
-        if (instead) await empty(chat, now);
-        for (const one of instead ?? [page]) await take(one, now);
-        if (chat && !page.more) await tidy(chat, now);
+        if (instead) {
+          await empty(chat, now);
+          // The list went with it, whatever was asked for.
+          covered = undefined;
+          epoch += 1;
+        }
+        // First of all that is written here: an app that ends in the middle then finds that it is not whole.
+        if (chat && chat !== ALL) await now.removeItem(sumAt(chat));
+        for (const one of instead ?? [page]) await take(one, now, one === page && !page.more && Boolean(chat) && chat !== ALL);
+        // One that the service has was not deleted, whatever is missing here.
+        if (chat && !page.more && !page.inventory) await tidy(chat, now);
         await now.setItem(cursorAt(chat), String(after));
+        if (page.sum) await now.setItem(sumAt(), page.sum);
         if (!chat || chat === ALL) covered = !instead && covered !== undefined && from <= covered ? Math.max(covered, after) : undefined;
+        else if (page.inventory) {
+          await noteSum(page.inventory, now);
+          return await keptChat(chat, now) && await isWhole(chat, now) ? true : "partial";
+        } else if (!page.more && await keptChat(chat, now)) return "partial";
         return true;
       });
       if (instead) keys.clear();
+      if (taken === "partial" && !whole) await reread(chat);
       if (taken && !page.more) return;
       if (!taken) {
         // Another tab was quicker, so this one goes on from there.
@@ -289,25 +422,38 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     pulls = pulled.catch(() => {});
     return pulled;
   };
-  /** The copy will do when the service cannot be asked. */
-  const syncIfPossible = async (chat?: string) => {
+  /** The copy will do when the service cannot be asked, as far as there is one. Tells why it could not be. */
+  const syncIfPossible = async (chat?: string): Promise<{ failure?: unknown }> => {
     try {
       await sync(chat);
+      return {};
     } catch (error) {
-      if (shutOut(error) || !(await cursors(chat)).length) throw error;
+      if (shutOut(error) || !(chat && chat !== ALL ? await keptChat(chat) : await hasList(copy))) throw error;
+      return { failure: error };
     }
   };
-  /**
-   * Looks at the copy in one step, as it is after a read of `chat`, `ALL`, or the list.
-   * Another read may have put a copy without them in its place meanwhile: then it reads again.
-   */
-  const look = async <T>(chat: string | undefined, at: (now: ManyValues) => Promise<T>): Promise<T> => {
+  /** Looks at the list in the copy. Another read may have put none in its place meanwhile: then it is read again. */
+  const look = async <T>(at: (now: ManyValues) => Promise<T>): Promise<T> => {
     for (;;) {
-      const seen = await step(async (now) => (await cursors(chat, now)).length ? { value: await at(now) } : undefined);
+      const seen = await step(async (now) => (await now.getItems([cursorAt(), cursorAt(ALL)])).some(isCursor) ? { value: await at(now) } : undefined);
       if (seen) return seen.value;
-      await sync(chat);
+      await sync();
     }
   };
+  /** What the copy has of these chats, and which of them are not whole. */
+  const seen = (chats: readonly string[]) => step(async (now) => {
+    const abouts = await now.getItems(chats.map(chatAt));
+    const records = await now.entriesOf(...chats.map((chat) => recordAt(chat)));
+    const sums = await now.getItems(chats.map(sumAt));
+    const content = new Map<string, [string, number][]>(chats.map((chat) => [chat, []]));
+    for (const [key, value] of records) {
+      const [, chat, id] = key.split("/") as [string, string, string];
+      content.get(chat)!.push([id, recordIn(value)!.revision]);
+    }
+    // One of which nothing is here was deleted, or never was.
+    const partial = new Set(chats.filter((chat, at) => abouts[at] ? sums[at] !== sumOf(content.get(chat)!) : content.get(chat)!.length));
+    return { abouts, records, partial };
+  });
 
   // --- Keys ---
   const keys = new Map<string, Promise<Bytes>>();
@@ -339,7 +485,11 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     if (!fresh) return key;
     try {
       await send({ method: "PUT", path: `/v1/chats/${chat}`, body: fresh });
-      await step(async (now) => { if (!await keptChat(chat, now)) await keepChat({ id: chat, ...fresh }, now); });
+      await step(async (now) => {
+        if (await keptChat(chat, now) || !await keepChat({ id: chat, ...fresh }, now)) return;
+        // Nothing can be in it yet.
+        await now.setItem(sumAt(chat), sumOf([]));
+      });
       made.delete(chat);
       return key;
     } catch (error) {
@@ -357,42 +507,79 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   // --- Records ---
   const place = (chat: string, record: string, revision: number) => ({ vault, chat, record, revision });
   const open = async (chat: string, id: string, { revision, ciphertext }: { revision: number; ciphertext: string }, about?: Partial<WrappedKey>): Promise<ChatRecord> => {
+    if (!ciphertext) throw new Error("The record is damaged.");
     // Again after a failure: the wrap for a new account key may have come while the old one was tried.
     const key = await knownKey(chat, about).catch(() => knownKey(chat));
     if (!key) throw new Error("The chat has no key.");
     return { chat, id, revision, data: fromUtf8(await cipher.openRecord(key, place(chat, id, revision), fromBase64(ciphertext))) };
   };
-  /** A note, which may have a key of its own before it. */
+  /** A note, which may have a key of its own before it: wrapped with the account key, and after a change of that with those before too. */
   const openNote = async (chat: string, noted: string): Promise<string> => {
-    const [ciphertext, wrapped] = noted.split(" ").reverse() as [string, string?];
-    if (!wrapped) return (await open(chat, chat, { revision: NOTE, ciphertext })).data;
-    return fromUtf8(await cipher.openRecord(await unwrapChatKey(account, chat, wrapped), place(chat, chat, NOTE), fromBase64(ciphertext)));
+    const { wraps, ciphertext } = inNote(noted);
+    if (!wraps.length) return (await open(chat, chat, { revision: NOTE, ciphertext })).data;
+    return fromUtf8(await cipher.openRecord(await ownKey(account, chat, wraps), place(chat, chat, NOTE), fromBase64(ciphertext)));
+  };
+  /** All that the service has of a chat, or of the list, whatever is in the copy. */
+  const pagesOf = async (chat?: string): Promise<Changes[]> => {
+    const pages: Changes[] = [];
+    do {
+      const after = pages.at(-1)?.cursor ?? 0;
+      pages.push(await ask<Changes>({ method: "GET", path: `${changesAfter(after, chat)}${after ? "&whole=true" : ""}`, once: after > 0 }));
+    } while (pages.at(-1)!.more);
+    return pages;
+  };
+  /** What the copy has of a chat, or of the list. */
+  const entriesIn = async (chat: string | undefined, now: ManyValues): Promise<[key: string, value: string][]> => {
+    if (chat) return now.entriesOf(recordAt(chat));
+    const chats = await now.entriesOf(chatAt(""));
+    const at = chats.map(([key]) => key.slice(chatAt("").length)).map((id) => recordAt(id, id));
+    const heads = await now.getItems(at);
+    return [...chats, ...at.flatMap((key, place): [string, string][] => heads[place] == null ? [] : [[key, heads[place]!]])];
+  };
+  /** Puts what the service has of a chat, or of the list, in the place of what is here. What was written here meanwhile stays. */
+  const reread = async (chat?: string): Promise<void> => {
+    const before = new Map(await step((now) => entriesIn(chat, now)));
+    const pages = await pagesOf(chat);
+    const last = pages.at(-1)!;
+    await step(async (now) => {
+      const there = new Set<string>();
+      await now.removeItem(sumAt(chat));
+      // The number of a chat is greater than those of its records, so it may come pages later.
+      for (const about of pages.flatMap(({ chats }) => chats)) {
+        if (about.deleted) await forget(about.id, now, true);
+        else if (await keepChat(about, now, true)) there.add(chatAt(about.id));
+      }
+      for (const { id, chat_id, revision, ciphertext } of pages.flatMap(({ records }) => records)) {
+        const key = recordAt(chat_id, id);
+        if (!ciphertext || !await keptChat(chat_id, now)) continue;
+        there.add(key);
+        const here = await now.getItem(key) ?? undefined;
+        // What was there before the service was asked is no newer, whatever it says.
+        if (here !== before.get(key) && recordIn(here)!.revision > revision!) continue;
+        if (id === chat_id) touched.add(id);
+        await now.setItem(key, `${revision} ${ciphertext}`);
+      }
+      for (const [key, value] of before) {
+        if (there.has(key) || await now.getItem(key) !== value) continue;
+        if (key.startsWith(chatAt(""))) await forget(key.slice(chatAt("").length), now);
+        else await now.removeItem(key);
+      }
+      if (chat && !last.inventory) await forget(chat, now);
+      const cursor = await now.getItem(cursorAt(chat));
+      if (!isCursor(cursor) || Number(cursor) < last.cursor) await now.setItem(cursorAt(chat), String(last.cursor));
+      if (chat && last.inventory && await keptChat(chat, now)) await noteSum(last.inventory, now);
+      if (!chat && last.sum) await now.setItem(sumAt(), last.sum);
+      if (!chat) covered = undefined;
+    });
+    if (chat) keys.delete(chat);
+    else keys.clear();
   };
   /** Chats whose copy was damaged and is read again. Once: what the service has may be no better. */
   const mended = new Map<string, Promise<void>>();
   const mend = (chat: string): Promise<void> => {
     const known = mended.get(chat);
     if (known) return known;
-    const mending = (async () => {
-      const pages: Changes[] = [];
-      do {
-        const after = pages.at(-1)?.cursor ?? 0;
-        pages.push(await ask<Changes>({ method: "GET", path: `${changesAfter(after, chat)}${after ? "&whole=true" : ""}`, once: after > 0 }));
-      } while (pages.at(-1)!.more);
-      await step(async (now) => {
-        const here = await keptChat(chat, now);
-        if (!here) return;
-        for (const { chats, records } of pages) {
-          for (const { deleted, ...about } of chats) if (!deleted && (about.seq ?? 0) >= (here.seq ?? 0)) await keepChat(about, now);
-          for (const { id, revision, ciphertext } of records) {
-            // One that this device wrote meanwhile stays.
-            const here = await kept(chat, id, now);
-            if (ciphertext && !(here && here.revision > revision!)) await now.setItem(recordAt(chat, id), `${revision} ${ciphertext}`);
-          }
-        }
-      });
-      keys.delete(chat);
-    })();
+    const mending = reread(chat);
     mended.set(chat, mending);
     mending.catch(() => mended.delete(chat));
     return mending;
@@ -439,8 +626,22 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     if (!record) return undefined;
     // One that does not open is counted as unreadable by whoever reads its data.
     const head = await open(chat, chat, record, about).catch((): ChatRecord => ({ chat, id: chat, revision: record.revision, data: "" }));
-    const binnedUntil = waiting?.to === "restore" ? undefined : timeOf(about.binned_until) ?? (waiting && waiting.at + BIN);
-    return { ...head, binnedUntil, deleteAt: timeOf(about.delete_at) };
+    const binnedUntil = waiting?.to === "restore" ? undefined : timeOf(about.binned_until) ?? (waiting?.to === "bin" ? waiting.at + BIN : undefined);
+    return { ...head, binnedUntil, deleteAt: timeOf(about.delete_at), state: about.seq || undefined, epoch, ...waiting?.to === "remove" && { waits: true } };
+  };
+
+  /** The same for several. With `online`, what is damaged here is read from the service again. */
+  const headsOf = async (found: readonly KeptHead[], online: boolean) => {
+    const read = await Promise.all(found.map(headOf));
+    const damaged = online ? read.flatMap((head, at) => head && !head.data ? at : []) : [];
+    if (damaged.length <= MENDS) {
+      await Promise.all(damaged.map(async (at) => {
+        const { chat, about, record } = found[at]!;
+        const { data, revision } = await openKept(chat, chat, record!, about).catch(() => read[at]!);
+        read[at] = { ...read[at]!, data, revision };
+      }));
+    }
+    return read;
   };
 
   // --- Changes that the service does not have yet ---
@@ -448,10 +649,15 @@ export function vaultChats({ service, key: account, cipher, copy }: {
   const NOTE = 0;
 
   // --- Deletions ---
+  /** Chats that were not deleted, as they had changed since the user was asked. */
+  const cameBack = new Set<string>();
+  /** Those of them that nobody was told of yet: the chat may look just as it did when it was told of last. */
+  const backUntold = new Set<string>();
   /** What is written to a chat goes before its deletion. */
   const before = new Map<string, Promise<unknown>>();
   /** Notes it in place of what waited before, from which moment on it holds here, and has it done. */
-  const note = async (chat: string, to: Waiting["to"], after?: Promise<unknown>, kind?: string): Promise<Waiting> => {
+  const note = async (chat: string, to: Waiting["to"], after?: Promise<unknown>, more?: Pick<Waiting, "kind" | "state" | "any">): Promise<Waiting> => {
+    cameBack.delete(chat);
     const writing = after?.catch(() => {});
     if (writing) {
       before.set(chat, writing);
@@ -463,8 +669,8 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     const waiting = await step(async (now) => {
       const earlier = await waitingOf(now, chat);
       if (earlier?.to === "remove" || earlier?.to === to) return earlier;
-      const next: Waiting = { to, at: Date.now(), kind };
-      if (to === "remove") await forget(chat, now);
+      const next: Waiting = { to, at: Date.now(), ...more };
+      touched.add(chat);
       await now.setItem(WAITING + chat, JSON.stringify(next));
       return next;
     });
@@ -486,25 +692,53 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     const current = await waitingOf(now, chat);
     return current?.to === to && current.at === at;
   };
+  /** Deletes a chat if the service has it as the person was shown it. Otherwise it is back in the list. */
+  const erased = async (chat: string, waiting: Waiting) => {
+    let state = nowAfter(chat, waiting.state ?? 0);
+    for (;;) {
+      try {
+        await send({ method: "DELETE", path: `/v1/chats/${chat}?state=${state}` });
+        break;
+      } catch (error) {
+        const now: number | undefined = refusedWith(error, "conflict") ? error.answer.chat?.state : undefined;
+        if (now === undefined) throw error;
+        if (waiting.any) {
+          state = now;
+          continue;
+        }
+        // As it is now: the next question is about that.
+        await sync();
+        return step(async (values) => {
+          if (!await stillWaits(chat, waiting, values)) return;
+          touched.add(chat);
+          cameBack.add(chat);
+          backUntold.add(chat);
+          await values.removeItem(WAITING + chat);
+        });
+      }
+    }
+    await step(async (values) => {
+      await values.setItem(WAITING + chat, JSON.stringify({ ...waiting, state, done: true }));
+      await forget(chat, values, true);
+    });
+  };
   const deliver = (chat: string) => copy.alone(chat, async () => {
     const waiting = await waitingOf(copy, chat);
     // What is written to it goes first, and then it is looked at again.
     if (!waiting || waiting.done || before.has(chat)) return;
+    if (waiting.to === "remove") return erased(chat, waiting);
     try {
-      const now = waiting.to === "remove" ? void await send({ method: "DELETE", path: `/v1/chats/${chat}` })
-        : await ask<WireChat>({ method: waiting.to === "bin" ? "PUT" : "DELETE", path: `/v1/chats/${chat}/bin` });
+      const now = await ask<WireChat & { before: number }>({ method: waiting.to === "bin" ? "PUT" : "DELETE", path: `/v1/chats/${chat}/bin` });
       await step(async (values) => {
         const same = await stillWaits(chat, waiting, values);
-        if (now) await keepChat(now, values);
-        if (!same) return;
-        // An answer from before may still show the chat, until the service has told of its end.
-        if (now) await values.removeItem(WAITING + chat);
-        else await values.setItem(WAITING + chat, JSON.stringify({ ...waiting, done: true }));
+        await noteStep(chat, { before: now.before, state: now.seq! }, values);
+        await keepChat(now, values);
+        if (same) await values.removeItem(WAITING + chat);
       });
     } catch (error) {
       if (!refusedWith(error, "notFound")) throw error;
       await step(async (values) => {
-        await forget(chat, values);
+        await forget(chat, values, true);
         await values.removeItem(WAITING + chat);
       });
     }
@@ -549,38 +783,74 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     await deliverAll();
     await delivered();
     if ((await allWaiting(copy)).length) throw failure ?? new Unanswered();
+    return new Set(cameBack);
   };
 
   /** What this tab last told of each chat. */
   let told: Map<string, string> | undefined;
   /** The chats that had a note then. Another tab may have made it, or taken it back. */
   let noted: readonly string[] = [];
-  const stateOf = ({ about, record, waiting }: KeptHead) => JSON.stringify([about, record?.revision, waiting?.to]);
-  /** The chats that may not be as this tab last told them, of `only` these if those are all that can have changed. */
-  const lookForNews = async (now: ManyValues): Promise<{ found: KeptHead[]; only?: readonly string[] }> => {
+  const stateOf = ({ about, record, waiting }: KeptHead) => JSON.stringify([about, record?.revision, waiting?.to, epoch]);
+  /** What the sum of the list is over, as this tab last saw it: so it knows whether the list is whole without reading all of it again. */
+  let listed = new Map<string, string>();
+  interface Found { found: KeptHead[]; only?: readonly string[]; isWhole: boolean; /** Nobody has said what the list is since something in it was changed here. */ isChanged: boolean }
+  /** The chats that may not be as this tab last told them, of `only` these if those are all that can have changed. Or `all` of them. */
+  const lookForNews = async (now: ManyValues, all = false): Promise<Found> => {
     const cursor = await readTo(undefined, now);
     const notes = (await now.keysOf(WAITING)).map((key) => key.slice(WAITING.length));
-    const only = told && covered === cursor ? [...new Set([...touched, ...noted, ...notes])] : undefined;
+    const only = !all && told && covered === cursor ? [...new Set([...touched, ...noted, ...notes])] : undefined;
     // From here on they are told of, or all are looked at again.
     touched = new Set();
     noted = notes;
     covered = undefined;
     const found = await heads(now, only);
+    const sum = await now.getItem(sumAt());
     covered = cursor;
-    return { found, only };
+    if (only) for (const chat of only) listed.delete(chat);
+    else listed = new Map();
+    for (const { chat, about, record } of found) listed.set(chat, `${about.seq ?? 0} ${record?.revision ?? 0}`);
+    return { found, only, isWhole: sum === sumOf(listed), isChanged: sum === CHANGED };
+  };
+  /** How far the list was read when it was last read again from the start: if it is not whole then, that would not help either. */
+  let listRead: number | undefined;
+  /** The list as the copy has it. With `online`, one that is not whole is read again from the start. */
+  const lookAtList = async (online: boolean, all = false): Promise<Found> => {
+    let seen = await look((now) => lookForNews(now, all));
+    for (let tries = 1; online && !seen.isWhole && tries <= 3; tries++) {
+      // First only what is new: something may just have been written here.
+      try {
+        if (tries === 1 || seen.isChanged) await sync();
+        else if (listRead === await readTo()) break;
+        else {
+          await reread();
+          listRead = await readTo();
+        }
+      } catch (error) {
+        if (shutOut(error)) throw error;
+        // It is not whole, and whoever asked for it is told.
+        break;
+      }
+      // All of it: what the look before found would be missing now.
+      seen = await look((now) => lookForNews(now, true));
+    }
+    return seen;
   };
   /** What is not as this tab last told it, whoever changed it. */
-  const news = async (): Promise<HeadChange[]> => {
-    const { found, only } = await look(undefined, lookForNews);
+  const news = async (online = false): Promise<HeadChange[]> => {
     const before = told ?? new Map<string, string>();
+    const { found, only } = await lookAtList(online);
     const here = new Map(found.map((one) => [one.chat, stateOf(one)]));
     const gone = (only ?? [...before.keys()]).filter((chat) => before.has(chat) && !here.has(chat));
-    const changed = await Promise.all(found.filter((one) => before.get(one.chat) !== here.get(one.chat)).map(async (one) => ({ chat: one.chat, head: await headOf(one) })));
+    const other = found.filter((one) => before.get(one.chat) !== here.get(one.chat) || backUntold.has(one.chat));
+    const read = await headsOf(other, online);
+    const changed = other.map((one, at): HeadChange =>
+      ({ chat: one.chat, head: read[at], ...backUntold.delete(one.chat) && { back: true } }));
     told = only ? new Map([...before, ...here]) : here;
     for (const chat of gone) told.delete(chat);
     // One just made gets its first record in a moment.
     for (const { chat, head } of changed) if (!head) told.delete(chat);
-    return [...changed.filter(({ head }) => head), ...gone.map((chat) => ({ chat, head: undefined }))];
+    // One that was told of before, and that nothing describes any more, is out of the list. That is no word that it was deleted.
+    return [...changed.filter(({ chat, head }) => head || before.has(chat)).map((one) => one.head ? one : { ...one, lost: true as const }), ...gone.map((chat) => ({ chat }))];
   };
 
   /** A blob as it is stored, or nothing. */
@@ -606,29 +876,20 @@ export function vaultChats({ service, key: account, cipher, copy }: {
 
   return {
     async heads(here) {
-      if (!here) await syncIfPossible();
+      const { failure } = here ? { failure: undefined } : await syncIfPossible();
       const first = !told;
-      const at = first ? (now: ManyValues) => lookForNews(now).then(({ found }) => found) : heads;
-      const found = here ? await step(at) : await look(undefined, at);
+      const { found, isWhole } = here ? await step((now) => lookForNews(now, true)) : await lookAtList(!failure, true);
       if (first && !told) told = new Map(found.map((one) => [one.chat, stateOf(one)]));
-      // Somebody else asked at the same moment, and what is told from now on follows on theirs.
-      else if (first) covered = undefined;
-      const read = await Promise.all(found.map(headOf));
-      const damaged = here ? [] : read.flatMap((head, at) => head && !head.data ? at : []);
-      if (damaged.length <= MENDS) {
-        await Promise.all(damaged.map(async (at) => {
-          const { chat, about, record } = found[at]!;
-          const { data } = await openKept(chat, chat, record!, about).catch(() => ({ data: "" }));
-          read[at] = { ...read[at]!, data };
-        }));
-      }
-      return read.filter((head) => head !== undefined);
+      // What changed since it was told of is still to be told.
+      else covered = undefined;
+      const read: ReadHeads = (await headsOf(found, !here)).filter((head) => head !== undefined);
+      return Object.assign(read, !isWhole && { partial: true as const });
     },
     async changes() {
       void deliverAll().catch(() => {});
       // Before the copy is looked at: another request may read the list meanwhile, and what that brought is told the next time.
       const since = asked;
-      const here = (await cursors()).length ? await news() : [];
+      const here = await hasList(copy) ? await news() : [];
       if (here.length) {
         heard ||= since;
         return { changes: here, heard: since };
@@ -636,7 +897,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       if (!heard) {
         // The list was shown as this device had it. What is newer is not waited for.
         if (!asked) await sync();
-        const changes = await news();
+        const changes = await news(true);
         heard = true;
         return { changes, heard };
       }
@@ -646,39 +907,70 @@ export function vaultChats({ service, key: account, cipher, copy }: {
         if (!refusedWith(error, "resync")) throw error;
       });
       await sync();
-      return { changes: await news(), heard };
+      return { changes: await news(true), heard };
     },
-    sync: () => sync(),
+    sync,
     deliver: deliverAll,
     delivered: allDelivered,
+    async gone(chats) {
+      // In this order one that is brought back in between is in both, and not in neither.
+      const { chats: hidden } = await ask<WireRemoved>({ method: "GET", path: "/v1/removed" });
+      const { chats: there } = await ask<{ chats: Inventory[] }>({ method: "GET", path: "/v1/inventory" });
+      return chats.filter((chat) => ![...there, ...hidden].some(({ id }) => id === chat));
+    },
     async records(chats, known = () => 0, here) {
       // Not with a request for each.
-      const asked = chats.length === 1 ? chats[0] : ALL;
-      if (!here) await syncIfPossible(asked);
-      else if (!(await cursors(asked)).length) return [];
-      const found = await look(asked, async (now) => ({ abouts: await now.getItems(chats.map(chatAt)), records: await now.entriesOf(...chats.map((chat) => recordAt(chat))) }));
+      let { failure } = here ? { failure: undefined } : await syncIfPossible(chats.length === 1 ? chats[0] : ALL);
+      let found = await seen(chats);
+      try {
+        if (!here && !failure && chats.length > 1 && found.partial.size) {
+          // The pages of all chats do not say what each is to have.
+          const { chats: there } = await ask<{ chats: Inventory[] }>({ method: "GET", path: "/v1/inventory" });
+          await step(async (now) => {
+            const kept = await now.getItems(there.map(({ id }) => chatAt(id)));
+            for (const [at, one] of there.entries()) if (kept[at]) await noteSum(one, now);
+          });
+          found = await seen(chats);
+        }
+        // What is not whole by now is read for itself, from the start if it must be.
+        for (let tries = 1; !here && !failure && found.partial.size && tries <= 2; tries++) {
+          for (const chat of found.partial) await sync(chat);
+          found = await seen(chats);
+        }
+      } catch (error) {
+        if (shutOut(error)) throw error;
+        // What is here has to do, as without a connection from the start.
+        failure = error;
+        found = await seen(chats);
+      }
       const abouts = new Map(chats.map((chat, at) => { const about = found.abouts[at]; return [chat, about ? JSON.parse(about) : undefined]; }));
-      return Promise.all(found.records.flatMap(([key, value]) => {
+      const records: ReadRecords = await Promise.all(found.records.flatMap(([key, value]) => {
         const [, chat, id] = key.split("/") as [string, string, string];
         const record = recordIn(value)!;
-        return record.revision > known(id) ? [(here ? open : openKept)(chat, id, record, abouts.get(chat))] : [];
+        return !record.revision || record.revision > known(id) ? [(here ? open : openKept)(chat, id, record, abouts.get(chat))
+          // As with a head: it must not keep the other chats from being read.
+          .catch((): ChatRecord => ({ chat, id, revision: record.revision, data: "" }))] : [];
       }));
+      return Object.assign(records, { partial: found.partial, failure });
     },
     readTo,
     async record(chat, id) {
       await sync(chat);
-      const record = await look(chat, (now) => kept(chat, id, now));
+      const record = await kept(chat, id);
       return record && openKept(chat, id, record);
     },
     async write(record) {
       const { chat, id } = record;
       const sealed = await seal(await keyFor(chat), record);
       try {
-        await send({ method: "PUT", path: `/v1/chats/${chat}/records/${id}`, body: sealed });
+        const done = await ask<{ before: number; state: number }>({ method: "PUT", path: `/v1/chats/${chat}/records/${id}`, body: sealed });
+        await step(async (now) => {
+          await keepAll(chat, [{ id, ...sealed }], now);
+          await noteStep(chat, done, now);
+        });
       } catch (error) {
         return refused(chat, error);
       }
-      await step((now) => keepAll(chat, [{ id, ...sealed }], now));
     },
     async note(chat, join) {
       const at = NOTED + chat;
@@ -688,7 +980,17 @@ export function vaultChats({ service, key: account, cipher, copy }: {
         const own = chat === vault && !await keptChat(chat) ? randomBytes(32) : undefined;
         const key = own ?? await knownKey(chat);
         if (!key) return false;
-        const known = there === null ? undefined : await openNote(chat, there).catch(() => undefined);
+        let known: string | undefined;
+        try {
+          known = there === null ? undefined : await openNote(chat, there);
+        } catch {
+          // Nobody knows what it says, so it is kept, and is no reason to lose the next one. Where one is kept already, nothing takes the place of either.
+          if (!await step(async (now) => await now.getItem(at) === there && await now.getItem(ASIDE + chat) === null
+            && (await now.setItem(ASIDE + chat, there!), await now.removeItem(at), true))) {
+            if (await copy.getItem(at) === there) return false;
+          }
+          continue;
+        }
         const data = join(known);
         const next = data === undefined ? undefined
           : (own ? `${await wrapChatKey(account, chat, own)} ` : "") + (await seal(key, { chat, id: chat, revision: NOTE, data })).ciphertext;
@@ -703,12 +1005,24 @@ export function vaultChats({ service, key: account, cipher, copy }: {
         if (done !== undefined) return done && !copy.unkept?.(at);
       }
     },
+    async asideNotes() {
+      const aside = await copy.entriesOf(ASIDE);
+      let left = 0;
+      for (const [key, noted] of aside) {
+        const chat = key.slice(ASIDE.length);
+        const opens = await openNote(chat, noted).then(() => true, () => false);
+        // It may open by now: with the key of the chat, or after a change of the account key.
+        if (!opens || !await step(async (now) => await now.getItem(NOTED + chat) === null && (await now.setItem(NOTED + chat, noted), await now.removeItem(key), true))) left += 1;
+      }
+      return left;
+    },
     async noted(only) {
       const found = await step(async (now) => {
         const here = new Set(await chatsIn(now));
         const all = (await now.entriesOf(NOTED + (only ?? ""))).map(([key, ciphertext]) => ({ chat: key.slice(NOTED.length), ciphertext }));
-        // Deleted while this device was away.
-        for (const { chat } of all) if (!here.has(chat) && chat !== vault) await now.removeItem(NOTED + chat);
+        // Deleted while this device was away, if this is all of the list: else the chat may only be missing here.
+        const isAll = await now.getItem(sumAt()) === sumOf((await heads(now)).map(({ chat, about, record }) => [chat, `${about.seq ?? 0} ${record?.revision ?? 0}`]));
+        for (const { chat } of all) if (isAll && !here.has(chat) && chat !== vault) await now.removeItem(NOTED + chat);
         return all.filter(({ chat }) => here.has(chat) || chat === vault);
       });
       const read = await Promise.all(found.map(({ chat, ciphertext }) =>
@@ -747,20 +1061,22 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       await send({ method: "DELETE", path: `/v1/chats/${chat}/blobs/${id}` });
       await copy.removeItem(blobAt(chat, id));
     },
-    async erase(chat, { readTo, messages, images, compactions }) {
+    async erase(chat, { state, messages, images, compactions }) {
       const key = await keyFor(chat);
       const shells = await Promise.all(messages.map(async (message) => ({ id: message.id, ...await seal(key, message) })));
       try {
         await send({
           method: "POST", path: `/v1/chats/${chat}/erase`,
-          body: { read_to: readTo, messages: shells, blobs: images, compactions },
+          body: { state: nowAfter(chat, state ?? 0), messages: shells, blobs: images, compactions },
         });
       } catch (error) {
         return refused(chat, error);
       }
-      await step((now) => keepAll(chat, shells, now));
+      await step((now) => along(chat, now, async () => {
+        for (const shell of shells) await keep(chat, shell, now);
+        for (const id of compactions) await now.removeItem(recordAt(chat, id));
+      }));
       for (const id of images) await copy.removeItem(blobAt(chat, id));
-      for (const id of compactions) await copy.removeItem(recordAt(chat, id));
     },
     async bin(chat, after) {
       const { at } = await note(chat, "bin", after);
@@ -774,9 +1090,10 @@ export function vaultChats({ service, key: account, cipher, copy }: {
     },
     async setDeleteDates(dates) {
       const set: DeleteDate[] = [];
-      for (let from = 0; from < dates.length; from += DATES) {
-        const chats = dates.slice(from, from + DATES).map(({ chat, deleteAt }) => ({ id: chat, delete_at: dateOf(deleteAt) }));
-        const now = await ask<{ chats: typeof chats }>({ method: "POST", path: "/v1/chats/delete-at", body: { chats } });
+      const fit = await Promise.all(dates.map(async ({ chat, deleteAt, state }) => ({ id: chat, state: state ?? (await keptChat(chat))?.seq ?? 0, delete_at: dateOf(deleteAt) })));
+      for (let from = 0; from < fit.length; from += DATES) {
+        const chats = fit.slice(from, from + DATES);
+        const now = await ask<{ chats: Omit<typeof chats[number], "state">[] }>({ method: "POST", path: "/v1/chats/delete-at", body: { chats } });
         await step(async (to) => {
           await to.getItems(now.chats.flatMap(({ id }) => [chatAt(id), WAITING + id]));
           for (const { id, delete_at } of now.chats) {
@@ -788,7 +1105,27 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       }
       return set;
     },
-    remove: async (chat, after, kind) => void await note(chat, "remove", after, kind),
+    async remove({ chat, state, any }, after, kind) {
+      await note(chat, "remove", after, { kind, state: state ?? (any && (await keptChat(chat))?.seq), any });
+    },
+    async removed() {
+      const pages: WireRemoved[] = [];
+      do pages.push(await ask<WireRemoved>({ method: "GET", path: `/v1/removed${pages.length ? `?before=${pages.at(-1)!.records.at(-1)!.n}` : ""}` }));
+      while (pages.at(-1)!.more);
+      const opened = async (key: Bytes | undefined, chat: string, id: string, { revision, ciphertext }: { revision?: number; ciphertext?: string }) =>
+        key && revision && ciphertext ? cipher.openRecord(key, place(chat, id, revision), fromBase64(ciphertext)).then(fromUtf8).catch(() => undefined) : undefined;
+      const chats = await Promise.all(pages[0]!.chats.map(async ({ id, removed_at, wrapped_key, ...head }) => {
+        const key = await unwrapChatKey(account, id, wrapped_key).catch(() => undefined);
+        return { chat: id, at: Date.parse(removed_at), head: head.revision ? await opened(key, id, id, head) ?? "" : undefined };
+      }));
+      const messages = await Promise.all(pages.flatMap(({ records }) => records).map(async ({ chat_id: chat, id, revision, ciphertext, removed_at }) =>
+        ({ chat, id, revision, at: Date.parse(removed_at), data: await opened(await knownKey(chat).catch(() => undefined), chat, id, { revision, ciphertext }) ?? "" })));
+      return { chats, messages, evicted: pages[0]!.evicted } satisfies Removed;
+    },
+    async bringBack(chat, images) {
+      await send({ method: "POST", path: "/v1/removed", body: { chat, blobs: images } });
+      await sync(images && chat);
+    },
     async removing(kind, tried) {
       const those = async () => (await allWaiting(copy)).filter((waiting) => waiting.kind === kind);
       if (tried) for (const { chat } of await those()) await delivered(chat);
@@ -811,6 +1148,8 @@ export function vaultChats({ service, key: account, cipher, copy }: {
         // Else another device deleted it meanwhile.
         if (about) await keepChat({ ...about, id: chat, ...(delete_at !== undefined && { delete_at }) }, now);
         await keepAll(chat, records, now);
+        // The service began a reply there, which is not here yet.
+        await now.removeItem(sumAt(chat));
       });
       made.delete(chat);
     },
@@ -822,7 +1161,11 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       // The service wants the key of every chat it has, also of one whose deletion waits.
       await allDelivered();
       await sync();
-      return Object.fromEntries(await Promise.all((await look(undefined, chatsIn)).map(async (chat) => [chat, await wrapChatKey(next, chat, (await knownKey(chat))!)])));
+      const live = await Promise.all((await look(chatsIn)).map(async (chat) => [chat, await wrapChatKey(next, chat, (await knownKey(chat))!)] as const));
+      // What was deleted could not be brought back without it. One that does not open now would not open then.
+      const { chats } = await ask<WireRemoved>({ method: "GET", path: "/v1/removed" });
+      const removed = await Promise.all(chats.map(async ({ id, wrapped_key }) => unwrapChatKey(account, id, wrapped_key).then(async (raw) => [[id, await wrapChatKey(next, id, raw)] as const], () => [])));
+      return Object.fromEntries([...live, ...removed.flat()]);
     },
   };
 }

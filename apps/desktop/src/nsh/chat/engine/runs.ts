@@ -6,6 +6,7 @@ import { applyEvent, cleanTitle, endReply, noteResponse } from "./reply";
 import type { Chats } from "./state";
 import type { KeyValues } from "./storage";
 import { type AssistantMessage, ChatError, type ChatErrorKind, type ChatTransport, type Conversation, type FilePart, type ReplyEvent, type RunEvent, type Turn } from "./types";
+import { offered } from "./trial";
 
 export interface RunsOptions {
   transport: ChatTransport;
@@ -257,10 +258,10 @@ export function createRuns(options: RunsOptions) {
             return transport.start({ ...turn, store }, attempt.signal);
           }) : records.start(id, replyId, async (store) => {
             attempt.signal.throwIfAborted();
-            const deleteAt = deleteDate(find(id)!, state().settings.autoDeleteDays, now());
+            const deleteAt = offered.autoDelete ? deleteDate(find(id)!, state().settings.autoDeleteDays, now()) : undefined;
             // The user may have turned it off meanwhile, or does until it has left.
             const result = await transport.start({ ...turn, computer: allowed?.signal.aborted ? undefined : computer, store: { ...store, deleteAt } }, attempt.signal, allowed?.signal);
-            change(id, (conversation) => ({ ...conversation, deleteAt: deleteAt ?? undefined }));
+            if (deleteAt !== undefined) change(id, (conversation) => ({ ...conversation, deleteAt: deleteAt ?? undefined }));
             return result;
           }));
           if (signal.aborted) return;

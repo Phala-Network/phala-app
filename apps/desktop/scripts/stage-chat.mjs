@@ -55,8 +55,10 @@ await writeFile(path.join(app, PDFJS, "parts.json"), JSON.stringify(Object.fromE
 const LICENSES = ["LICENSE", "cmaps/LICENSE", "standard_fonts/LICENSE_FOXIT", "wasm/LICENSE_OPENJPEG", "wasm/LICENSE_PDFJS_OPENJPEG", "wasm/LICENSE_JBIG2", "wasm/LICENSE_PDFJS_JBIG2"];
 await writeFile(path.join(app, PDFJS, "licenses.txt"), (await Promise.all(LICENSES.map(async (file) => `pdfjs-dist/${file}\n\n${await readFile(path.join(root, PDFJS, file), "utf8")}`))).join(`\n\n${"=".repeat(80)}\n\n`));
 // The contract's samples stay where they are, two directories further up from here.
-const contract = path.join(app, "src/nsh/chat/engine/contract.test.ts");
-await writeFile(contract, (await readFile(contract, "utf8")).replaceAll("../services/", "../../../services/"));
+for (const name of ["engine/contract", "engine/frozen", "service/sum"]) {
+  const test = path.join(app, `src/nsh/chat/${name}.test.ts`);
+  await writeFile(test, (await readFile(test, "utf8")).replaceAll("../services/", "../../../services/"));
+}
 // Moved, not copied: NSH reads the nsh.json nearest to the entry.
 await rename(path.join(app, "src/nsh/chat/app/nsh.json"), path.join(app, "nsh.json"));
 const { compilerOptions } = JSON.parse(await readFile(path.join(root, "src/nsh/tsconfig.json"), "utf8"));

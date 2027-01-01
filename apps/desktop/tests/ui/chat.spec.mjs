@@ -763,6 +763,83 @@ test("a queued question that goes out by itself leaves the page at the answer be
   await expect(page.getByText("And for 100 orders a day?", { exact: true })).toBeInViewport();
 });
 
+/** A reply of the sample that is higher than the page, and is written as far as the test lets it. */
+async function growingReply(page) {
+  await page.setViewportSize({ width: 360, height: 400 });
+  await open(page);
+  let now = await page.evaluate(() => Date.now());
+  await page.clock.setFixedTime(now);
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("Which kind of database fits a growing online shop? Compare cost and speed.");
+  await page.keyboard.press("Enter");
+  const list = page.getByTestId("transcript");
+  const stop = page.getByRole("button", { name: "Stop the reply", includeHidden: true });
+  await expect(stop).toHaveCount(1);
+  const place = () => list.evaluate((element) => ({ top: element.scrollTop, toEnd: element.scrollHeight - element.clientHeight - element.scrollTop, all: element.scrollHeight }));
+  /** Lets it write some lines, and gives where the page stood before and after. */
+  const grow = async () => {
+    const before = await place();
+    await expect(async () => {
+      await page.clock.setFixedTime(now += 100);
+      expect((await place()).all).toBeGreaterThan(before.all + 50);
+    }).toPass({ intervals: [50] });
+    await page.waitForTimeout(500);
+    await expect(stop).toHaveCount(1);
+    return [before, await place()];
+  };
+  while ((await place()).toEnd < 210) await grow();
+  return {
+    list,
+    latest: page.getByRole("button", { name: "Go to the latest message" }),
+    async stays() {
+      const [before, after] = await grow();
+      expect(after.top).toBe(before.top);
+    },
+    async follows() {
+      const [before, after] = await grow();
+      expect(after.top).toBeGreaterThan(before.top + 40);
+      expect(after.toEnd).toBeLessThan(3);
+    },
+    async wheel(by) {
+      await list.hover();
+      await page.mouse.wheel(0, by);
+      await page.waitForTimeout(300);
+    },
+  };
+}
+
+test("a growing reply leaves the page where it is, and who goes to its end goes on with it until they scroll back", async ({ page }) => {
+  const { latest, stays, follows, wheel } = await growingReply(page);
+  await stays();
+  await expect(latest).toBeVisible();
+  await wheel(5000);
+  await follows();
+  await expect(latest).toHaveCount(0);
+  await wheel(-200);
+  await stays();
+});
+
+test("the button goes to the end of a growing reply and on with it, until a key leads back up", async ({ page }) => {
+  const { latest, stays, follows } = await growingReply(page);
+  await latest.click();
+  await follows();
+  await page.keyboard.press("PageUp");
+  await page.waitForTimeout(500);
+  await stays();
+});
+
+test("the page no longer goes on with a growing reply once something in it is marked", async ({ page }) => {
+  const { list, stays, follows, wheel } = await growingReply(page);
+  await wheel(5000);
+  await follows();
+  const { x, y, width } = await list.boundingBox();
+  await page.mouse.move(x + width / 2, y + 60);
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2 - 60, y + 110, { steps: 4 });
+  await stays();
+  await page.mouse.up();
+  await stays();
+});
+
 test("of 2,000 chats only those near the screen are drawn, and a search reads them all", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
@@ -835,7 +912,7 @@ test("the parts of the settings are beside the open one, and on a phone a list t
   await expect(settings.getByRole("button", { name: "Account", exact: true })).toBeFocused();
   await settings.getByRole("button", { name: "Data", exact: true }).press("Enter");
   await expect(settings.getByRole("button", { name: "Back to Settings" })).toBeFocused();
-  await expect(settings.getByText("Delete all chats")).toBeAttached();
+  await expect(settings.getByText("Export all chats")).toBeAttached();
   // The part stands in the head in place of "Settings".
   await expect(settings.getByRole("heading").first()).toHaveText("Data");
   await expect(settings.getByText("Settings", { exact: true })).toHaveCount(0);

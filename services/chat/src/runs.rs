@@ -137,7 +137,7 @@ pub async fn start(
     let mut store = None;
     let mut continued = None;
     if let Some(input) = input {
-        writer.reserve_reply()?;
+        writer.reserve_reply().await?;
         let head = ReplyHead {
             kind,
             record_id: input.reply.record_id,
@@ -181,8 +181,14 @@ pub async fn start(
         Some(_) => research::links(links),
         None => Links::new(links),
     };
+    if research.is_some()
+        && log.drop_report()
+        && let Some((chat, reply)) = target
+    {
+        let kept = writer.keep_old(chat, reply).await?;
+        writer.store_bytes(kept).await?;
+    }
     let research = research.map(|plan| {
-        log.drop_report();
         log.allow_research();
         Research::new(plan, log.parts(), &mut links)
     });
@@ -414,7 +420,13 @@ async fn store_input(
             Some(key.open(place, &ciphertext).map_err(|_| invalid())?)
         }
         None if input.reply.append => return Err(invalid()),
-        _ => None,
+        // What the run writes takes its place.
+        Some(_) => {
+            let kept = writer.keep_old(chat, input.reply.record_id).await?;
+            writer.store_bytes(kept).await?;
+            None
+        }
+        None => None,
     };
     let store = ReplyStore {
         key,

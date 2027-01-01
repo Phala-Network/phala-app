@@ -6,6 +6,10 @@ import { encode } from "./stored";
 import { activePath } from "./tree";
 import type { Turn } from "./types";
 import { contextOf } from "./wire";
+import { offered } from "./trial";
+
+// Each of them still works for when it is offered again.
+for (const way of Object.keys(offered) as (keyof typeof offered)[]) offered[way] = true;
 
 const file = (id: string, text?: string): ProjectDraft["files"][number] => ({ id, name: `${id}.txt`, mediaType: "text/plain", size: 9, textSize: 9, text });
 
@@ -76,10 +80,10 @@ test("a project is no chat: it stays when chats are deleted, and its chats stay 
   engine.create({ project: id });
   await send("One");
   await engine.setAutoDelete(7);
-  engine.binAll();
+  await engine.binAll();
   await engine.saved();
   expect((await storage.heads()).filter(({ chat }) => chat === id).map(({ binnedUntil, deleteAt }) => [binnedUntil, deleteAt])).toEqual([[undefined, undefined]]);
-  engine.removeAll();
+  await engine.removeAll();
   await engine.saved();
   expect([(await device(storage)).projects().length, projects().length]).toEqual([1, 1]);
 
@@ -104,18 +108,18 @@ test("an entry of a kind that a later version stores is no chat: it shows nowher
   expect([news, shown()]).toEqual([[], [["One"], [], 0]]);
   const read: string[] = [];
   await engine.readTexts(new AbortController().signal, (texts) => read.push(...texts.keys()));
-  expect([read, await engine.wholeProjects()]).toEqual([[], []]);
+  expect([read, (await engine.wholeProjects()).projects]).toEqual([[], []]);
 
   // In the bin it is not listed, and is not deleted with what is.
   await storage.bin("later");
   expect((await device(storage)).chats().length).toBe(1);
-  engine.emptyBin();
+  await engine.emptyBin();
   await engine.saved();
   await storage.restore("later");
   await engine.setAutoDelete(1);
-  engine.binAll();
+  await engine.binAll();
   await engine.saved();
-  engine.removeAll();
+  await engine.removeAll();
   await engine.saved();
   expect((await storage.heads()).filter(({ chat }) => chat !== "account")).toEqual([{ ...later, binnedUntil: undefined, deleteAt: undefined }]);
 });

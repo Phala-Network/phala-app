@@ -171,6 +171,66 @@ async fn a_restart_loses_one_step_of_a_research_at_most(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_chat_deleted_during_a_research_comes_back_with_what_it_found(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let mut research = planned(&device, &["first", "slow"]);
+    assert_eq!(
+        device.put_run(research.run, &research.start).await.status,
+        201
+    );
+    until("the second step has read its page", || {
+        upstream.calls.lock().unwrap().pages.len() == 2
+    })
+    .await;
+    // The research may save in between.
+    while device.delete_chat(research.chat.id).await.status != 204 {}
+    assert_eq!(device.ended(research.run).await["state"], "stopped");
+    let hidden = async || -> Vec<(i64, Vec<u8>)> {
+        sqlx::query_as("select revision, ciphertext from records order by id")
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+    };
+    let was = hidden().await;
+    // It is over for good, so another one may start, and nothing is written to the chat any more.
+    let other = planned(&device, &["a"]);
+    assert_eq!(device.run(other.run, &other.start).await["state"], "done");
+    while device.delete_chat(other.chat.id).await.status != 204 {}
+    assert!(was.iter().all(|one| !one.1.is_empty()));
+    assert_eq!(hidden().await[..was.len()], was);
+
+    let back = json!({ "chat": research.chat.id });
+    assert_eq!(device.post_json("/v1/removed", &back).await.status, 204);
+    let reply = research.chat.read(&device, research.reply).await;
+    assert_eq!(
+        of_type(&reply, "step")[0]["notes"],
+        "On first: high at noon【1†L2】."
+    );
+    research.go_on(&device).await;
+    assert_eq!(
+        device.run(research.run, &research.start).await["state"],
+        "done"
+    );
+    let reply = research.chat.read(&device, research.reply).await;
+    assert_eq!(text_of(&reply), "High at noon[1], they say.");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_report_that_is_written_anew_can_be_brought_back(pool: PgPool) {
+    let (_upstream, _home, device) = setup(&pool).await;
+    let mut research = planned(&device, &["first"]);
+    device.run(research.run, &research.start).await;
+    let report = research.chat.stored(&device, research.reply).await;
+    let removed = async || device.get("/v1/removed").await.json().await["records"].clone();
+    assert_eq!(removed().await, json!([]), "no save in between");
+    research.go_on(&device).await;
+    device.run(research.run, &research.start).await;
+    let removed = removed().await;
+    assert_eq!(removed.as_array().unwrap().len(), 1);
+    assert_eq!(removed[0]["ciphertext"], report["ciphertext"]);
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_research_is_steered_and_ended_by_its_owner(pool: PgPool) {
     let (upstream, home, device) = setup(&pool).await;
     let research = planned(&device, &["slow", "second", "third"]);

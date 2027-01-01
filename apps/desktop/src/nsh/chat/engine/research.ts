@@ -56,6 +56,9 @@ export const withoutReport = (reply: AssistantMessage): AssistantMessage =>
 
 const ofType = <Type extends MessagePart["type"]>(parts: readonly MessagePart[], type: Type) => parts.filter((part): part is Extract<MessagePart, { type: Type }> => part.type === type);
 
+/** What a research worked on, for where it has no report yet. */
+export const titlesIn = (parts: readonly MessagePart[]) => [...new Set(ofType(parts, "step").map(({ title }) => title))].join(", ");
+
 /** What was done: steps with notes, searches that were made and pages that were read. */
 export function doneIn(parts: readonly MessagePart[]): { steps: number; searches: number; pages: number } {
   const steps: StepPart[] = ofType(parts, "step"), searches: SearchPart[] = ofType(parts, "search"), pages: PagePart[] = ofType(parts, "page");

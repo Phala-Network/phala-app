@@ -95,7 +95,7 @@ export interface ImagePart {
   type: "image";
   id: string;
   name: string;
-  /** A `data:` URL: what the model receives and what the page shows. */
+  /** A `data:` URL: what the model receives and what the page shows. Empty for one that the service has no more, as when it had to go before its message was brought back. */
   dataUrl: string;
 }
 
@@ -267,8 +267,8 @@ export class ChatError extends Error {
  * proven. Only `verified` lets anything be sent: there is no plaintext fallback.
  */
 export interface Verification {
-  /** `unreachable`: there was no answer to check, so nothing is proven or disproven. `unproven`: a reply without a receipt, for good. `imported`: a reply from a file, for good. */
-  state: "verifying" | "verified" | "failed" | "unreachable" | "unproven" | "imported";
+  /** `unreachable`: there was no answer to check, so nothing is proven or disproven. `unproven`: a reply without a receipt, for good. `stopped`: the same, as the user stopped it before its receipt came. `imported`: a reply from a file, for good. */
+  state: "verifying" | "verified" | "failed" | "unreachable" | "unproven" | "stopped" | "imported";
   /** Why it failed, in words for the user. */
   detail?: string;
   /** Only the date and time of this device speak against it, so another check may pass. */
@@ -390,6 +390,8 @@ export interface Conversation {
   temporary?: boolean;
   /** It is in the bin, and deleted for good at this time. */
   binnedUntil?: number;
+  /** Which state of the chat this is, as the service counts: what a deletion names. Absent until the service told of the chat. */
+  state?: number;
   /** The service deletes the chat for good at this time, as the user's setting asks. */
   deleteAt?: number;
   /** A reply ended here while another conversation was open. */
@@ -401,10 +403,13 @@ export interface Conversation {
   messages: readonly Message[];
   /** Summaries that models read in place of earlier messages. Written by a run, like a reply. */
   compactions?: readonly AssistantMessage[];
-  /** Why `messages` is empty: they are read once the chat is opened. */
-  body?: "absent" | "failed";
-  /** The messages are those that this device had, while the newer ones are being read. Nothing is sent meanwhile. */
-  behind?: boolean;
+  /** Why `messages` is empty: they are read once the chat is opened, could not be, or a newer version of the app saved some of them. */
+  body?: "absent" | "failed" | "newer";
+  /**
+   * The messages are not all there are, or not as they are now, and nothing is sent on top of them: the rest
+   * is being read; or `stopped`, as that failed too often; or something of it is `damaged`, or from a `newer` version.
+   */
+  behind?: true | "stopped" | "damaged" | "newer";
   /** The version shown under each parent, by parent id (`""` for the first message). The newest when unset. */
   chosen: Readonly<Record<string, string>>;
 }
@@ -489,6 +494,8 @@ export interface ChatState {
     settingsHeard?: true;
     /** So are the settings, and what is shown of them is not what is stored. */
     settingsUnreadable?: boolean;
+    /** So many changes that were made here could not be read again, and are not in what is shown. */
+    notesAside?: number;
     /** The list is the one this device had, and the service was not heard yet: a chat that is not in it may be there. */
     behind?: boolean;
     /** The service could not be asked the last time: a chat of another device may be missing. */

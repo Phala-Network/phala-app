@@ -12,6 +12,7 @@ mod chats;
 mod computers;
 mod deletion;
 mod push;
+mod removed;
 mod run_files;
 mod runs;
 mod shares;
@@ -28,6 +29,7 @@ pub use chats::*;
 pub use computers::*;
 pub use deletion::*;
 pub use push::*;
+pub use removed::*;
 pub use run_files::*;
 pub use runs::*;
 pub use shares::*;
@@ -258,17 +260,21 @@ impl Writer {
         self.seq
     }
 
-    /// Refuses to grow a full vault.
-    fn store_bytes(&mut self, change: i64) -> Result<()> {
+    /// Refuses to grow a vault that is full of what people see. What is hidden makes room.
+    pub async fn store_bytes(&mut self, change: i64) -> Result<()> {
         self.stored_bytes += change;
         if change > 0 {
-            self.require_space()?;
+            self.require_space().await?;
         }
         Ok(())
     }
 
-    fn require_space(&self) -> Result<()> {
-        if self.stored_bytes + self.reserved_bytes > self.limit_bytes {
+    async fn require_space(&mut self) -> Result<()> {
+        let over = |writer: &Self| writer.stored_bytes + writer.reserved_bytes - writer.limit_bytes;
+        if over(self) > 0 {
+            self.evict(over(self)).await?;
+        }
+        if over(self) > 0 {
             return Err(ErrorKind::StorageFull.into());
         }
         Ok(())
@@ -276,9 +282,9 @@ impl Writer {
 
     /// Keeps space for a run's reply, so that what the model writes, and the
     /// user pays for, can be stored.
-    pub fn reserve_reply(&mut self) -> Result<()> {
+    pub async fn reserve_reply(&mut self) -> Result<()> {
         self.reserved_bytes += RECORD_LIMIT as i64;
-        self.require_space()
+        self.require_space().await
     }
 }
 
@@ -375,7 +381,12 @@ mod tests {
             drop(writer);
 
             // Whoever had read further learns it, and then hears of what comes next.
-            assert_eq!(read(cursor).await.unwrap_err().kind, ErrorKind::Resync);
+            let told = read(cursor).await.unwrap_err();
+            assert_eq!(told.kind, ErrorKind::Resync);
+            // Also of which state this is: here the one that ended with the change 50.
+            let restored = told.restored.unwrap();
+            assert_eq!(restored.cursor, 50);
+            assert!(time::OffsetDateTime::now_utc() - restored.to < time::Duration::MINUTE);
             let whole = read(0).await.unwrap();
             assert!(whole.chats.len() == 3 && whole.cursor > cursor);
             let mut writer = Writer::begin(&pool, used).await.unwrap();
@@ -392,6 +403,15 @@ mod tests {
                 .execute(&pool)
                 .await
                 .unwrap();
+            // Who was away for long since is not told of the restore again.
+            sqlx::query("update vaults set purged_seq = $1, seq = $1 where id = $2")
+                .bind(cursor + 1)
+                .bind(used)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let late = read(cursor).await.unwrap_err();
+            assert!(late.kind == ErrorKind::Resync && late.restored.is_none());
             // No two restores are in the same moment.
             sleep(std::time::Duration::from_millis(10)).await;
         }

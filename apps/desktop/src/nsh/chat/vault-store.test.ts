@@ -1,10 +1,11 @@
 // What the start does when the service does not take the sign-in, or somebody signs in to another account.
 import { effect, mount } from "nsh";
 import { expect, test } from "nsh/test";
-import { memoryValues, plainStorage } from "./engine/storage";
+import { memoryValues, plainStorage, type SharedValues } from "./engine/storage";
 import { ChatError } from "./engine/types";
 import { type SealedReply, type ServicePlatform, Unanswered } from "./service/channel";
-import { type AccountKey, holdKey, type KeyWrap, newAccountKey } from "./service/keys";
+import { toBase64 } from "./service/bytes";
+import { type AccountKey, holdKey, type KeyWrap, newAccountKey, unwrapChatKey, wrapChatKey } from "./service/keys";
 import { newRecoveryCode, wrapWithCode } from "./service/recovery";
 import { createVaultStore, type VaultDevice, type VaultState, type VaultStore } from "./vault-store";
 
@@ -97,7 +98,7 @@ const FIRST = "01941a00-0000-7000-8000-000000000001";
 const SECOND = "01941a00-0000-7000-8000-000000000002";
 
 /** A device that keeps what is written, and a service whose answers the test gives one by one. `read`: the device has read the list of its chats before. */
-async function byHand({ read = false } = {}) {
+async function byHand({ read = false, copy: own }: { read?: boolean; copy?: SharedValues } = {}) {
   const keyOf = (vault: string, version = 1) => holdKey(newAccountKey(), { vault, version });
   let kept: AccountKey | undefined = await keyOf(FIRST);
   /** The vault of each session that was shown. */
@@ -129,7 +130,7 @@ async function byHand({ read = false } = {}) {
     },
     removeKey: async () => { kept = undefined; },
     openCopy: () => {
-      const copy = memoryValues();
+      const copy = own ?? memoryValues();
       if (read) void copy.setItem("cursor/", "1");
       return copy;
     },
@@ -158,7 +159,7 @@ async function byHand({ read = false } = {}) {
   };
   const list = (...ids: string[]) => ({ more: false, vaults: ids.map((id) => ({ id, created_on: "2026-12-30", used_on: "2026-12-30", key_version: 1, wraps: [] })) });
   return {
-    store, leave, until, next, list, opened, asked, answers, questions, otherTab, vault: vaultNow,
+    store, leave, until, next, list, opened, asked, answers, questions, otherTab, vault: vaultNow, key: () => kept!,
     /** Returns how to write the same key once more. */
     async write(vault: string, version?: number) {
       const key = await keyOf(vault, version);
@@ -365,6 +366,7 @@ test("a tab opens by itself with the key that another tab made, and asks for no 
 
 const CHANGES = "/v1/changes?after=0&summaries=true";
 const NO_CHANGES = { cursor: 0, more: false, chats: [], records: [] };
+const NONE_REMOVED = { chats: [], records: [], more: false, evicted: false };
 
 test("when a new code was made is told once the service gives it, and nothing waits for it", async () => {
   const { store, next, list, until, end } = await byHand();
@@ -378,12 +380,50 @@ test("when a new code was made is told once the service gives it, and nothing wa
   store.replaceCode();
   const saved = store.codeSaved();
   (await next(CHANGES))(200, NO_CHANGES);
+  (await next("/v1/removed"))(200, NONE_REMOVED);
   (await next("/v1/keys/2"))(200, {});
   await saved;
   expect([store.busy(), store.wayBack(), madeAt()]).toEqual([false, "code", undefined]);
   const wraps = [{ id: SECOND, kind: "recovery", wrapped: "{}", removal_verifier: "", created_at: "2027-01-01T03:00:00Z" }];
   (await next("/v1/vaults"))(200, { ...REPLACED, vaults: [{ ...REPLACED.vaults[0], wraps }] });
   await until(() => madeAt() === Date.UTC(2027, 0, 1, 3));
+  end();
+});
+
+test("the first settings, which the service does not have yet, are still there after a new code is made", async () => {
+  const copy = memoryValues();
+  const { store, next, list, until, key, end } = await byHand({ copy });
+  const own = newAccountKey();
+  (await next("/v1/vaults"))(200, list(FIRST));
+  (await next("/v1/vault"))(200, { id: FIRST });
+  await until(() => store.state().state === "open");
+  await copy.setItem(`noted/${FIRST}`, `${await wrapChatKey(key(), FIRST, own)} AAAA`);
+  store.replaceCode();
+  const saved = store.codeSaved();
+  (await next(CHANGES))(200, NO_CHANGES);
+  (await next("/v1/removed"))(200, NONE_REMOVED);
+  (await next("/v1/keys/2"))(200, {});
+  await saved;
+  expect(key().version).toBe(2);
+  const [wrapped, , note] = (await copy.getItem(`noted/${FIRST}`))!.split(" ");
+  expect([toBase64(await unwrapChatKey(key(), FIRST, wrapped!)), note]).toEqual([toBase64(own), "AAAA"]);
+  end();
+});
+
+test("a note that does not open keeps nobody out of the chats when a new code is made, and stays as it is", async () => {
+  const copy = memoryValues();
+  const { store, next, list, until, key, end } = await byHand({ copy });
+  (await next("/v1/vaults"))(200, list(FIRST));
+  (await next("/v1/vault"))(200, { id: FIRST });
+  await until(() => store.state().state === "open");
+  await copy.setItem(`noted/${FIRST}`, "damaged AAAA");
+  store.replaceCode();
+  const saved = store.codeSaved();
+  (await next(CHANGES))(200, NO_CHANGES);
+  (await next("/v1/removed"))(200, NONE_REMOVED);
+  (await next("/v1/keys/2"))(200, {});
+  await saved;
+  expect([key().version, store.state().state, await copy.getItem(`noted/${FIRST}`)]).toEqual([2, "open", "damaged AAAA"]);
   end();
 });
 
@@ -395,10 +435,12 @@ test("a new code whose answer was lost is asked for after another try, as one th
   store.replaceCode();
   void store.codeSaved();
   (await next(CHANGES))(200, NO_CHANGES);
+  (await next("/v1/removed"))(200, NONE_REMOVED);
   (await next("/v1/keys/2"))(500, { error: { kind: "internal", message: "Lost." } });
   await until(() => store.error() === "failed");
   void store.codeSaved();
   (await next(CHANGES))(200, NO_CHANGES);
+  (await next("/v1/removed"))(200, NONE_REMOVED);
   (await next("/v1/keys/2"))(403, LOCKED);
   (await next("/v1/vaults"))(200, REPLACED);
   (await next("/v1/vault"))(403, LOCKED);

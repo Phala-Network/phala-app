@@ -2,7 +2,7 @@
 // and the page shows one path through it.
 import { utf8 } from "../service/bytes";
 import { cleanName } from "./names";
-import type { Attachment, Conversation, FilePart, Message, MessagePart, Source } from "./types";
+import type { Attachment, Conversation, FilePart, GivenFile, Message, MessagePart, Source } from "./types";
 
 const key = (parentId: string | null) => parentId ?? "";
 
@@ -144,6 +144,9 @@ export function attachmentsOf(message: Message): Attachment[] {
     return name === part.name ? part : { ...part, name };
   });
 }
+
+/** The files that a model gave in it. Their bytes are kept apart, and stay with the chat. */
+export const filesGivenIn = ({ parts }: Message): GivenFile[] => parts.flatMap((part) => part.type === "tool" ? part.output?.file ?? [] : []);
 
 /** A step as a copy of its chat has it: the file it gave stays with the first chat. */
 export const withoutFile = (part: MessagePart): MessagePart => part.type === "tool" && part.output?.file

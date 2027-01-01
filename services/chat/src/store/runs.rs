@@ -298,6 +298,9 @@ impl Writer {
     /// The lease counts from now, however long this transaction has waited.
     pub async fn insert_run(&mut self, run: NewRun<'_>) -> Result<Run> {
         let (chat, record) = run.reply.unzip();
+        if let Some(chat) = chat {
+            self.touch(chat).await?;
+        }
         Ok(sqlx::query_as(
             "insert into runs (vault_id, id, chat_id, record_id, instance, state, lease_until, ended_at, kind, limited)
              values ($1, $2, $3, $4, $5, $6, clock_timestamp() + make_interval(secs => $7), case when $6 = 'running' then null else now() end, $8, $9)
@@ -323,19 +326,24 @@ impl Writer {
         state: RunState,
         error: Option<ErrorKind>,
     ) -> Result<Result<(), RunState>> {
-        let updated = sqlx::query(
+        let updated: Option<Option<Uuid>> = sqlx::query_scalar(
             "update runs set state = $3, error = $4, ended_at = case when $3 = 'running' then null else now() end
-             where vault_id = $1 and id = $2 and state = 'running' and lease_until >= clock_timestamp()",
+             where vault_id = $1 and id = $2 and state = 'running' and lease_until >= clock_timestamp()
+             returning chat_id",
         )
         .bind(self.vault)
         .bind(id)
         .bind(state)
         .bind(error.map(ErrorKind::name))
-        .execute(&mut *self.tx)
+        .fetch_optional(&mut *self.tx)
         .await?;
-        if updated.rows_affected() == 1 {
+        if let Some(chat) = updated {
             if state != RunState::Running {
                 self.delete_run_files(id).await?;
+                // The end of a reply, and not each save of it, is a change of the chat.
+                if let Some(chat) = chat {
+                    self.touch(chat).await?;
+                }
             }
             return Ok(Ok(()));
         }

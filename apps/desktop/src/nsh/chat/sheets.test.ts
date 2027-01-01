@@ -115,3 +115,24 @@ for (const [demo, reason] of [["Hardware check fails", "Verification failed"], [
     expect(app.value("label:Message")).toBe("Hello");
   }, 60_000);
 }
+
+test("before a file leaves a project for good the app says that it cannot be brought back", async () => {
+  const app = await open("./demo/Bare.tsx", { platform: "windows", width: 1280, height: 900 });
+  await app.waitFor("text:Home renovation", { timeout: 20_000 });
+  await app.press("text:Home renovation");
+  await app.waitFor("label:Edit project");
+  await app.press("label:Edit project");
+  await app.waitFor("role:button[Save]");
+  const files = () => app.count("label:/^Remove /");
+  const before = files();
+  expect(before > 0).toBe(true);
+  await app.press("label:/^Remove /");
+  await app.press("role:button[Save]");
+  await app.waitFor("text:Remove these files from the project?");
+  expect(app.texts().some((text) => text.includes("they cannot be brought back here"))).toBe(true);
+  await app.press("role:button[Remove and save]");
+  await app.waitFor("label:Edit project");
+  await app.press("label:Edit project");
+  await app.waitFor("role:button[Save]");
+  expect(files()).toBe(before - 1);
+}, 60_000);

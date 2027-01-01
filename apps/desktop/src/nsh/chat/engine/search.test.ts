@@ -38,6 +38,22 @@ test("a reply with a call that has no receipt is not proven", () => {
   expect(proofOf(replyOf(...searched, ...written))).toBe(undefined);
 });
 
+test("a stop explains only the receipt it cut off", () => {
+  const stopped: ReplyEvent = { type: "end", state: "stopped" };
+  const early = replyOf({ type: "text", text: "High" }, stopped);
+  expect(proofOf(early)?.state).toBe("stopped");
+  for (const state of ["failed", "interrupted", "done"] as const) expect(proofOf(replyOf({ type: "text", text: "High" }, { type: "end", state }))?.state).toBe("unproven");
+
+  const later = replyOf(...searched, { type: "text", text: "High" }, stopped);
+  expect([proofOf(later)?.state, receiptsToCheck(later)]).toEqual(["stopped", [{ call: 1 }]]);
+  const checked = (state: "verified" | "failed") => proofOf({ ...later, verification: weakest(later.responses, [{ state }]) })?.state;
+  expect([checked("verified"), checked("failed")]).toEqual(["stopped", "failed"]);
+
+  // The first call ended, and its receipt is missing for another reason.
+  const lacking = searched.filter(({ type }) => type !== "receipt");
+  expect(proofOf(replyOf(...lacking, { type: "text", text: "High" }, stopped))?.state).toBe("unproven");
+});
+
 test("a snapshot stands for the receipts before it as well", () => {
   const whole = replyOf(...searched, ...written);
   const events = [

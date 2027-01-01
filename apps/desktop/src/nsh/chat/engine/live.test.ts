@@ -5,6 +5,10 @@ import { type ChatStorage, memoryValues, plainStorage } from "./storage";
 import { recordsOf } from "./stored";
 import { activePath, textOf } from "./tree";
 import type { Conversation } from "./types";
+import { offered } from "./trial";
+
+// Each of them still works for when it is offered again.
+for (const way of Object.keys(offered) as (keyof typeof offered)[]) offered[way] = true;
 
 const chat: Conversation = {
   id: "chat", title: "First", createdAt: 1, updatedAt: 1, chosen: {},
@@ -101,7 +105,7 @@ test("a chat that is opened shows what this device has of it, takes in what is n
     const whole = engine.readAll(["chat"]);
     answer();
     await whole;
-    expect([texts(now()), now()!.body, now()!.behind]).toEqual(reached ? [["Question", "From the other"], undefined, undefined] : [[], "failed", undefined]);
+    expect([texts(now()), now()!.body, now()!.behind]).toEqual(reached ? [["Question", "From the other"], undefined, undefined] : [["Question"], undefined, "damaged"]);
     expect(engine.send({ text: "Now" }, "m")).toBe(reached);
     engine.dispose();
   }

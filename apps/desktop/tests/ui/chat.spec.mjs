@@ -2023,7 +2023,7 @@ test.describe("before the chats", () => {
   });
 
   test.describe("the recovery code is offered in a line after the first answer", () => {
-    const code = (page) => page.getByText("SAMP1-ECODE-N0TRE-A1234-56789A");
+    const CODE = "SAMP1-ECODE-N0TRE-A1234-56789A";
     const begin = async (page) => {
       await show(page, "First sign-in");
       await button(page, "Continue with Face ID, fingerprint or passkey").click();
@@ -2063,13 +2063,13 @@ test.describe("before the chats", () => {
       const message = await begin(page);
       const sheet = page.getByRole("dialog");
       await button(page, "Show recovery code").click();
-      await expect(code(page)).toBeVisible();
+      await expect(sheet.getByText(CODE)).toBeVisible();
       await expect(sheet.locator(":focus")).toHaveCount(1);
       await expect(button(page, "Continue")).toHaveCount(0);
       await expect(button(page, "I wrote it down")).toBeVisible();
       await button(page, "Copy").click();
       await button(page, "Continue").click();
-      await expect(code(page)).toHaveCount(0);
+      await expect(page.getByText(CODE)).toHaveCount(0);
       await expect(button(page, "Later")).toHaveCount(0);
       await expect(message).toHaveValue("And");
     });

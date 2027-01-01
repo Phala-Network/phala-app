@@ -22,6 +22,7 @@ export function createChatNavigation(onChat?: () => void) {
   const gone = signal(false);
   const beside = signal(false);
   let sliding: ReturnType<typeof setTimeout> | undefined;
+  let begins = 0;
   void Storage.getItem(HIDDEN).then((value) => { for (const each of [hidden, gone, beside]) each.set(value === "1"); }, () => {});
   const stack = createNavStack<"chat" | "settings">(["chat"]);
   return {
@@ -41,9 +42,13 @@ export function createChatNavigation(onChat?: () => void) {
       hidden.set(away);
       gone.set(false);
       // Drawn in the place it slides from first.
-      requestAnimationFrame(() => { slideNext(); beside.set(away); });
+      cancelAnimationFrame(begins);
       clearTimeout(sliding);
-      if (away) sliding = setTimeout(() => gone.set(true), SLIDE + 50);
+      begins = requestAnimationFrame(() => {
+        slideNext();
+        beside.set(away);
+        if (away) sliding = setTimeout(() => gone.set(true), SLIDE + 50);
+      });
       void Storage.setItem(HIDDEN, hidden() ? "1" : "0").catch(() => {});
     },
     openChat: () => { onChat?.(); menu.set(false); },

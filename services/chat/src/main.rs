@@ -42,6 +42,9 @@ struct Settings {
     /// Set once every instance knows runs with a limit of their own (deploy/README.md).
     #[serde(default)]
     limited_runs: bool,
+    /// Advertise document editing after all clients understand the records.
+    #[serde(default)]
+    documents: bool,
     /// Without it no device is told of a reply while it is closed.
     push: Option<PushSettings>,
     /// Web origins that may call the service.
@@ -203,6 +206,7 @@ async fn serve() -> Result<(), Failure> {
         search,
         computer,
         limited_runs: settings.limited_runs,
+        documents: settings.documents,
         push,
         origins: origins
             .map(|origin| HeaderValue::from_str(origin))

@@ -161,7 +161,9 @@ async fn answered(request: RequestBuilder) -> Result<reqwest::Response, Failure>
         return Err(Failure::Unknown(status.to_string()));
     }
     let answer: Value = response.json().await.unwrap_or_default();
+    // It uses both forms.
     let code = answer["detail"]["error_code"].as_str();
+    let code = code.or(answer["error_code"].as_str());
     let code = code.filter(|code| is_code(code)).map(str::to_owned);
     Err(Failure::Refused(status, code))
 }

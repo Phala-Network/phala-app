@@ -640,6 +640,11 @@ async fn a_refusal_is_told_by_its_code() {
             "the platform refused: 403 Forbidden without a code",
         ),
         (
+            platform::REFUSALS[4].0,
+            platform::REFUSALS[4].1,
+            "the platform refused: 409 Conflict ERR-01-004",
+        ),
+        (
             502,
             "x-api-key: phak_test",
             "the platform failed: 502 Bad Gateway",

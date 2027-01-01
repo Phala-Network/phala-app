@@ -1,5 +1,5 @@
 //! Phala Cloud as this program sees it. The answers are those of the real one, taken
-//! from its API and its source on 2026-12-31.
+//! from its API and its source on 2026-12-31 and 2027-01-01.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -39,7 +39,7 @@ pub const REFUSALS: [(u16, &str); 6] = [
     ),
     (
         409,
-        r#"{"detail":{"error_code":"ERR-01-004","message":"A CVM with name 'computer-1' already exists in this workspace"}}"#,
+        r#"{"error_code":"ERR-01-004","message":"A CVM with name 'computer-1' already exists in this workspace"}"#,
     ),
     (429, r#"{"detail":"Rate limit exceeded"}"#),
 ];

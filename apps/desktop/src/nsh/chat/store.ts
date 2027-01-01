@@ -111,6 +111,7 @@ export function createChatStore(options: ChatStoreOptions) {
     originalOf,
     nameOf: (model) => untracked(() => models().find(({ id }) => id === model)?.name),
     thinking: (model, chat) => untracked(() => thinking.wanted(chat, model)),
+    limit: () => untracked(() => { const most = features()?.limit; return most && { seconds: most.maxSeconds, bytes: most.maxBytes }; }),
     onStored: (messageId) => unsent.noteStored(messageId),
     // What was written for them and not sent goes with them.
     onGone: (chats) => unsent.forget(chats),

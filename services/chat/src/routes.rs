@@ -18,7 +18,7 @@ use axum::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use futures_util::Stream;
-use serde::{Deserialize, Deserializer, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
@@ -701,28 +701,39 @@ async fn delete_chat(
     clear_deleted(&app, member.vault.id).await
 }
 
+/// A chat that a device put into the bin, or took out of it.
+#[derive(Serialize)]
+struct Moved {
+    /// Its state before. So the device knows that nothing else came in between.
+    before: i64,
+    #[serde(flatten)]
+    chat: Chat,
+}
+
 async fn bin_chat(
     State(app): State<App>,
     member: Member,
     Params(chat): Params<Uuid>,
-) -> Result<Json<Chat>> {
+) -> Result<Json<Moved>> {
     let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    let before = writer.chat(chat).await?.seq;
     let chat = writer.bin_chat(chat).await?;
     writer.commit().await?;
     // Its links are over.
     store::remove_deleted(&app.database.requests, member.vault.id).await?;
-    Ok(Json(chat))
+    Ok(Json(Moved { before, chat }))
 }
 
 async fn restore_chat(
     State(app): State<App>,
     member: Member,
     Params(chat): Params<Uuid>,
-) -> Result<Json<Chat>> {
+) -> Result<Json<Moved>> {
     let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
+    let before = writer.chat(chat).await?.seq;
     let chat = writer.restore_chat(chat).await?;
     writer.commit().await?;
-    Ok(Json(chat))
+    Ok(Json(Moved { before, chat }))
 }
 
 #[derive(Deserialize)]

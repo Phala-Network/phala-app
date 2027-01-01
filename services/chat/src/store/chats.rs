@@ -123,9 +123,11 @@ pub(super) const INVENTORY: &str = "select chats.id, chats.binned_until, chats.s
   where chats.vault_id = $1 and chats.deleted_at is null and ($2::uuid is null or chats.id = $2)
   group by chats.vault_id, chats.id order by chats.id";
 
-/// The same over a line `<chat> <seq>` for each chat: its bin, key and date count too.
-const LIST_SUM: &str = "select encode(sha256(convert_to(coalesce(string_agg(id::text || ' ' || seq || e'\n', '' order by id), ''), 'UTF8')), 'hex')
-  from chats where vault_id = $1 and deleted_at is null";
+/// The same over a line `<chat> <seq> <revision of the record that describes it, or 0>` for
+/// each chat: its bin, key and date count too.
+const LIST_SUM: &str = "select encode(sha256(convert_to(coalesce(string_agg(chats.id::text || ' ' || chats.seq || ' ' || coalesce(records.revision, 0) || e'\n', '' order by chats.id), ''), 'UTF8')), 'hex')
+  from chats left join records on records.vault_id = chats.vault_id and records.chat_id = chats.id and records.id = chats.id
+  where chats.vault_id = $1 and chats.deleted_at is null";
 
 /// Of every chat, as one consistent state.
 pub async fn inventory(pool: &PgPool, vault: Uuid) -> Result<Vec<Inventory>> {

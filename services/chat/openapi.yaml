@@ -530,8 +530,9 @@ paths:
                     type: string
                     description: |
                       Without `chat`, when `more` is false, also when nothing changed. Of
-                      the list of chats: as `Inventory.sum`, but over `<chat id> <seq>` for
-                      each chat that is not deleted.
+                      the list of chats: as `Inventory.sum`, but over
+                      `<chat id> <seq> <revision>` for each chat that is not deleted, with the
+                      revision of the record that has the chat's id, or 0 without one.
         "410":
           description: |
             The cursor is older than the deletion markers. The client reads everything again from 0, with `whole` from the second page on.
@@ -677,7 +678,7 @@ paths:
         Like every deletion this and the restore need the access secret: a sign-in key
         alone gets `locked`.
 
-        The service deletes it for good 30 days later (`binned_until`), with or
+        The service deletes it 30 days later (`binned_until`), with or
         without a device online. Until then nothing of it is lost: its key, records
         and blobs stay readable, still count as stored bytes, and any device can
         restore it. Repeating the call changes nothing, the date included.
@@ -688,7 +689,7 @@ paths:
       responses:
         "200":
           description: The chat, with `binned_until`.
-          content: {application/json: {schema: {$ref: "#/components/schemas/Chat"}}}
+          content: {application/json: {schema: {$ref: "#/components/schemas/MovedChat"}}}
         default: {$ref: "#/components/responses/Error"}
     delete:
       operationId: restoreChat
@@ -698,7 +699,7 @@ paths:
       responses:
         "200":
           description: The chat.
-          content: {application/json: {schema: {$ref: "#/components/schemas/Chat"}}}
+          content: {application/json: {schema: {$ref: "#/components/schemas/MovedChat"}}}
         default: {$ref: "#/components/responses/Error"}
   /v1/chats/delete-at:
     post:
@@ -708,7 +709,7 @@ paths:
       description: |
         For the user's setting "delete chats after …". The service learns a date for
         each chat and neither the setting nor its reason. At that time it deletes the
-        chat for good, not into the bin, with or without a device online: exactly as
+        chat, not into the bin, with or without a device online: exactly as
         `deleteChat` does, active runs included. No reply is lost by that, as each one
         moves the date, and a run is far shorter than the least time ahead. Needs the
         access secret: a sign-in key alone gets `locked`.
@@ -1345,7 +1346,7 @@ components:
           type: string
           format: date-time
           description: >-
-            Present while the chat is in the bin. The service deletes it for good at
+            Present while the chat is in the bin. The service deletes it at
             this time or at `delete_at`, whichever is first, within an hour.
     Inventory:
       type: object
@@ -1369,6 +1370,13 @@ components:
             of the chat that is not `deleted`, sorted by id. `fixtures/inventory.json` has
             examples.
         binned_until: {type: string, format: date-time, description: As in `Chat`.}
+    MovedChat:
+      allOf:
+        - {$ref: "#/components/schemas/Chat"}
+        - type: object
+          required: [before]
+          properties:
+            before: {type: integer, description: "`Inventory.state` before. It is `seq` now, and nothing came in between."}
     DeleteAt:
       type: [string, "null"]
       format: date-time

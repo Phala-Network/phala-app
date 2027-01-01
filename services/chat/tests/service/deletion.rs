@@ -31,10 +31,15 @@ async fn a_chat_in_the_bin_keeps_everything_and_takes_nothing(pool: PgPool) {
     let bin = format!("/v1/chats/{}/bin", chat.id);
     let binned = device.send("PUT", &bin, b"").await;
     assert_eq!(binned.status, 200);
-    let binned = binned.json().await;
+    let mut binned = binned.json().await;
     assert_eq!(hours_ahead(&binned["binned_until"]), 30 * 24);
+    let before = binned.as_object_mut().unwrap().remove("before");
+    assert!(before.unwrap().as_i64() < binned["seq"].as_i64());
     // Again changes nothing, and other devices learn of it.
-    assert_eq!(device.send("PUT", &bin, b"").await.json().await, binned);
+    let mut again = device.send("PUT", &bin, b"").await.json().await;
+    let before = again.as_object_mut().unwrap().remove("before");
+    assert_eq!(before, Some(binned["seq"].clone()));
+    assert_eq!(again, binned);
     assert_eq!(chat_of(&device, chat.id).await, binned);
 
     // What was under way is saved, and nothing new is taken.
@@ -453,11 +458,19 @@ async fn a_sum_tells_what_there_is(pool: PgPool) {
     assert_eq!(later.json().await["inventory"]["sum"], sum);
     // That of the list is over the chats and their numbers.
     let list = device.changes("summaries=true").await;
-    let chats = list["chats"].as_array().unwrap().iter();
-    let chats: Vec<Value> = chats
-        .map(|chat| json!({ "id": chat["id"], "revision": chat["seq"] }))
+    let mut lines: Vec<String> = list["chats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|chat| {
+            let described = chat["id"] == json!(other.id);
+            let id = chat["id"].as_str().unwrap();
+            format!("{id} {} {}\n", chat["seq"], i32::from(described))
+        })
         .collect();
-    assert_eq!(list["sum"], sum_of(&chats));
+    lines.sort();
+    let sum = hex::encode(Sha256::digest(lines.concat()));
+    assert_eq!(list["sum"], sum);
     assert_eq!(device.changes("").await["sum"], list["sum"]);
     // What was erased leaves the sum, a summary too.
     let mut wanted = erasure(&answered, device.state_of(chat).await);

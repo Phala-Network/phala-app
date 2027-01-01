@@ -39,7 +39,7 @@ export interface AskingOptions {
   answered: <T>(task: Promise<T>) => Promise<T>;
   follow: (id: string, replyId: string, begin: Start) => Promise<void>;
   reconnect: () => void;
-  /** Has the place for the computer made, which takes a while. */
+  /** Has the place for the computer made, which takes a while. Never rejects. */
   makeComputer: () => Promise<void>;
 }
 
@@ -63,15 +63,18 @@ export function uploadNames(names: readonly string[]): string[] {
 
 /** After this a question goes without the computer. */
 const FILES_TIME = 60_000;
-/** A first question may wait briefly for the user's computer to be made. */
+/** The same, while it is not known whether there is one. */
 const COMPUTER_TIME = 3_000;
+
+/** Also when it has aborted before. */
+const onAbort = (signal: AbortSignal, then: () => void) => signal.aborted ? then() : signal.addEventListener("abort", then, { once: true });
 
 /** A reply to write again: the messages down to it, and what should be different. */
 type Again = Required<Pick<Turn, "messages" | "wish">>;
 
 export function createAsking(options: AskingOptions) {
   const { transport, records, now, newId, answered, follow, reconnect } = options;
-  const { lifetime, state, publish, find, change, updateReply, replyOf, open, streaming } = options.chats;
+  const { lifetime, state, publish, whileTrue, find, change, updateReply, replyOf, open, streaming } = options.chats;
   /** How replies were asked for that are written in place of another. */
   const wishes = new Map<string, Again>();
   /** Replies that a model refused as too long, by the compaction that makes room for them. */
@@ -92,6 +95,29 @@ export function createAsking(options: AskingOptions) {
   };
   /** What this model may use of the computer in this chat now. */
   const computerNow = (id: string, model: string) => find(id)?.temporary !== true && allowsComputer(state()) ? options.computerFor?.(model) : undefined;
+  /** Whether a question waited in vain: then no other waits. */
+  let waited = false;
+  /**
+   * Waits a little for the computer where there is no place for it yet, as in the first question of a new person: until
+   * the settings are read, which may say that it is off, and the place is made. It ends with the signal.
+   */
+  const awaitComputer = (id: string, model: string, signal: AbortSignal): Promise<void> | undefined => {
+    if (waited || signal.aborted || records.computerPlace() || find(id)?.temporary || !options.computerFor?.(model)) return undefined;
+    const isUnknown = () => state().history.state === "loading" || (state().history.state === "ready" && !state().history.settingsHeard);
+    const unknown = whileTrue(isUnknown);
+    const missing = whileTrue(() => !records.computerPlace() && (isUnknown() || Boolean(computerNow(id, model))));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return new Promise<void>((resolve) => {
+      timer = setTimeout(() => { waited = true; resolve(); }, COMPUTER_TIME);
+      for (const over of [signal, missing.signal]) onAbort(over, resolve);
+      // What fails is tried again with the next question.
+      onAbort(unknown.signal, () => { if (!missing.signal.aborted) void options.makeComputer().then(resolve); });
+    }).finally(() => {
+      clearTimeout(timer);
+      unknown.end();
+      missing.end();
+    });
+  };
   /**
    * Sends the documents of the question to the service, for this run alone, as they were attached. Of one that is not
    * at hand any more it gets the text. It ends with each of the signals. Whatever goes wrong, the question goes without the computer.
@@ -100,22 +126,11 @@ export function createAsking(options: AskingOptions) {
     const offered = computerNow(id, model);
     const question = find(id)?.messages.find((message) => message.id === parentId);
     if (!offered || !question) return undefined;
-    let chat = records.computerPlace();
+    const chat = records.computerPlace();
     if (!chat) {
-      const wait = options.makeComputer().catch(() => {});
-      let timeout: ReturnType<typeof setTimeout> | undefined;
-      const timer = new Promise<void>((resolve) => { timeout = setTimeout(resolve, COMPUTER_TIME); });
-      let abort: (() => void) | undefined;
-      const cancelled = new Promise<void>((resolve) => {
-        abort = () => resolve();
-        signals.forEach((signal) => signal.addEventListener("abort", abort!, { once: true }));
-      });
-      await Promise.race([wait, timer, cancelled]);
-      if (timeout) clearTimeout(timeout);
-      signals.forEach((signal) => signal.removeEventListener("abort", abort!));
-      if (signals.some(({ aborted }) => aborted)) return undefined;
-      chat = records.computerPlace();
-      if (!chat) return undefined;
+      // For the next question.
+      void options.makeComputer();
+      return undefined;
     }
     const files = attachmentsOf(question).flatMap((part) => {
       if (part.type !== "file") return [];
@@ -271,5 +286,5 @@ export function createAsking(options: AskingOptions) {
     return open();
   };
 
-  return { wishes, filesFor, computerNow, prepareComputer, setMemory, remember, makeRoom, goOn, answer, run, free };
+  return { wishes, filesFor, computerNow, awaitComputer, prepareComputer, setMemory, remember, makeRoom, goOn, answer, run, free };
 }

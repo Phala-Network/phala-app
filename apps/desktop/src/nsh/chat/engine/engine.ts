@@ -117,6 +117,7 @@ export function createChatEngine(options: EngineOptions) {
     device: options.device, onReply: options.onReply, onAnswered: options.onAnswered, awaited: options.awaited, schedule: options.schedule,
     filesFor: (conversation) => asking.filesFor(conversation),
     prepareComputer: (...question) => asking.prepareComputer(...question),
+    awaitComputer: (...question) => asking.awaitComputer(...question),
     computerNow: (id, model) => asking.computerNow(id, model),
     onLost: () => { doubtSettings(); void hearSettings(); },
     remember: (id, replyId) => asking.remember(id, replyId),

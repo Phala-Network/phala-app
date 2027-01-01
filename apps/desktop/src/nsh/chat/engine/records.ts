@@ -1124,7 +1124,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
 
     /** Where the files of the user's computer are stored, once there is a place. */
     computerPlace: () => firstComputer(computers)?.[0],
-    /** Makes that place if there is none, beside all other writes: no message waits for it. */
+    /** Makes that place if there is none, beside all other writes: a message waits for it only briefly. */
     makeComputer: (): Promise<void> => making ??= (async () => {
       if (computers.size) return;
       const id = newId();

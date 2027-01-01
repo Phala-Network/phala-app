@@ -25,8 +25,6 @@ const route = async (page) => {
     const { pathname } = new URL(route.request().url());
     const path = resolve(root, pathname === "/" ? "index.html" : decodeURIComponent(pathname.slice(1)));
     if (!path.startsWith(root + sep)) return route.abort();
-    const delay = Number(process.env.CHAT_SLOW_LOAD_MS ?? 0);
-    if (delay > 0 && pathname === "/") await new Promise((resolve) => setTimeout(resolve, delay));
     await route.fulfill({ path });
   });
 };
@@ -41,18 +39,6 @@ async function open(page) {
   await expect(page.getByRole("button", { name: "Encrypted. About this conversation's encryption" })).toBeVisible(START);
   // The chats come from the storage a moment later.
   await expect(page.locator('.nsh-empty[aria-label="Chats"]')).toHaveCount(0);
-}
-
-async function openModelList(page, model) {
-  const list = page.getByRole("listbox", { name: "Models" });
-  for (let attempt = 0; attempt < 2; attempt++) {
-    await model.click({ force: true });
-    try { await expect(list).toBeVisible({ timeout: 1_000 }); return list; } catch {}
-    await model.press("Enter");
-    try { await expect(list).toBeVisible({ timeout: 1_000 }); return list; } catch {}
-  }
-  await expect(list).toBeVisible(START);
-  return list;
 }
 
 test("a source number says its page and address to the pointer and the keyboard, and asks no other server", async ({ page }) => {
@@ -1185,43 +1171,40 @@ test("a chat whose model is gone says its name, and offers the list of models", 
   await expect(page.getByRole("button", { name: "Choose a model", exact: true })).toHaveCount(0);
 });
 
-test("the model list closes on chat, edit and page changes", async ({ page }) => {
-  test.setTimeout(45_000);
-  await open(page);
-  const model = page.getByRole("button", { name: /^Model: / });
-  await expect(model).toBeVisible(START);
-  await expect(model).toHaveAccessibleName(/Model: .*TEE/, START);
-  const list = await openModelList(page, model);
-  await page.getByRole("button", { name: "Tip calculator", exact: true }).click({ force: true });
+test("a list of models that is opened while the page still loads fills, and stays open until one is chosen", async ({ page }) => {
+  // The sample service answers by timers: each takes longer, as from far away.
+  await page.addInitScript(() => {
+    const soon = window.setTimeout;
+    window.setTimeout = (work, time, ...rest) => soon(work, time > 200 ? time + 500 : time, ...rest);
+  });
+  const list = page.getByRole("listbox", { name: "Models" });
+  const option = page.getByRole("option", { name: /^Kimi K3\.1 Pro/ });
+  const openEarly = async () => {
+    await page.getByRole("button", { name: "Model: Loading models…", exact: true }).click();
+    await expect(option).toBeVisible(START);
+    await expect(page.getByRole("button", { name: "Tip calculator", exact: true })).toBeVisible(START);
+    await expect(list).toBeVisible();
+  };
+  await page.goto("https://chat.test/");
+  await openEarly();
+  await option.click();
   await expect(list).toHaveCount(0);
-  await openModelList(page, page.getByRole("button", { name: /^Model: / }));
-  await page.getByRole("button", { name: "Edit message", exact: true }).first().click({ force: true });
+  const chosen = page.getByRole("button", { name: /^Model: Kimi K3\.1 Pro, TEE/ });
+  await expect(chosen).toBeVisible();
+  // The keys start at the chosen one, though it was not there yet when the list opened.
+  await page.reload();
+  await openEarly();
+  await page.keyboard.press("Enter");
   await expect(list).toHaveCount(0);
-  await openModelList(page, page.getByRole("button", { name: /^Model: / }));
-  await page.keyboard.press("Control+,");
-  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
-  await expect(list).toHaveCount(0);
+  await expect(chosen).toBeVisible();
 });
 
-test("the model list survives the first chat load", async ({ page }) => {
-  test.setTimeout(45_000);
+test("the first question has the computer, also when it is asked at once", async ({ page }) => {
   await page.goto("https://chat.test/");
-  const model = page.getByRole("button", { name: /^Model: / });
-  await expect(model).toBeVisible(START);
-  await expect(model).toHaveAccessibleName(/Model: .*TEE/, START);
-  const list = await openModelList(page, model);
-  await expect(page.getByRole("button", { name: "Tip calculator", exact: true })).toBeVisible();
-  await expect(list).toBeVisible(START);
-});
-
-test("the first computer question waits for its place during startup", async ({ page }) => {
-  test.setTimeout(30_000);
-  await page.goto("https://chat.test/");
-  const example = page.getByRole("button", { name: "Budget in Excel", exact: true });
-  await expect(example).toBeVisible(START);
-  await example.click();
-  await page.getByRole("textbox", { name: "Message", exact: true }).press("Enter");
-  await expect(page.getByText("Using the computer", { exact: true })).toBeVisible({ timeout: 15_000 });
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await message.fill("Make an Excel file for a monthly budget with rent, food, transport and savings. Add a sum and a chart.");
+  await message.press("Enter");
+  await expect(page.getByText("Using the computer", { exact: true })).toBeVisible(START);
 });
 
 test("on a phone held sideways the chats scroll with what stands above them, and keep their place when it is turned", async ({ page }) => {

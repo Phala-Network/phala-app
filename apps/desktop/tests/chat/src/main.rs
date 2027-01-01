@@ -8,14 +8,14 @@ mod gateway;
 mod guest;
 mod impostor;
 mod operator;
-mod sign_in;
 mod push_service;
+mod sign_in;
 mod web_search;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chat_service::{
-    Config, GatewayRelease, IssuerKind, PushConfig, PushServices, QuoteCheck, ReleaseSource, SearchConfig, SourceProvenance,
-    Timing,
+    Config, GatewayRelease, IssuerKind, PushConfig, PushServices, QuoteCheck, ReleaseSource,
+    SearchConfig, SourceProvenance, Timing,
 };
 use serde_json::json;
 use sqlx::{PgPool, postgres::PgConnectOptions};
@@ -98,7 +98,9 @@ async fn main() {
             computer: None,
             limited_runs: true,
             push: Some(PushConfig {
-                key: "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc".to_owned().into(),
+                key: "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+                    .to_owned()
+                    .into(),
                 contact: "mailto:test@example.com".into(),
                 services: PushServices::StandIn(format!("http://{push}")),
             }),

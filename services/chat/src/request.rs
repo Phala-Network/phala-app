@@ -31,6 +31,28 @@ const DEPTH: usize = 64;
 /// What the reply a run continues may hold in memory. A save copies it.
 const BASE_BYTES: usize = 16 * 1024 * 1024;
 
+/// The most that a run may ask for as its own limit.
+pub const LIMIT_SECONDS: u64 = 60;
+pub const LIMIT_BYTES: usize = 16 * 1024;
+
+/// What ends a run on the side, whatever becomes of the client that started it.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Limit {
+    pub seconds: u64,
+    /// Of all that the model writes, its reasoning included.
+    pub bytes: usize,
+    /// It ends when one that does not say so needs its place.
+    #[serde(default)]
+    pub yields: bool,
+}
+
+impl Limit {
+    fn is_small(&self) -> bool {
+        (1..=LIMIT_SECONDS).contains(&self.seconds) && (1..=LIMIT_BYTES).contains(&self.bytes)
+    }
+}
+
 /// The messages and parts stay in the request's buffer.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,6 +75,7 @@ struct RunStart<'a> {
     reasoning: Option<Reasoning>,
     #[serde(borrow)]
     parts: Option<&'a RawValue>,
+    limit: Option<Limit>,
     store: Option<StoreIn>,
 }
 
@@ -142,6 +165,18 @@ impl RunStart<'_> {
             && self.parts.is_none()
             && self.store.as_ref().is_none_or(stored)
     }
+
+    /// Only a reply that is one call of the model and is not stored has a limit.
+    fn may_be_limited(&self) -> bool {
+        self.kind == RunKind::Reply
+            && !self.title
+            && !self.search
+            && self.links.is_empty()
+            && self.research.is_none()
+            && self.computer.is_none()
+            && self.parts.is_none()
+            && self.store.is_none()
+    }
 }
 
 /// What a start asks for, checked as far as that needs no database.
@@ -156,6 +191,7 @@ pub struct Prepared {
     pub computer: Option<ComputerIn>,
     /// The reply so far of a temporary chat.
     pub parts: Vec<Value>,
+    pub limit: Option<Limit>,
     pub store: Option<StoreIn>,
 }
 
@@ -186,6 +222,12 @@ pub fn prepare(
     }
     let compaction = start.kind == RunKind::Compaction;
     if compaction && !start.may_compact() {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
+    if start
+        .limit
+        .is_some_and(|limit| !limit.is_small() || !start.may_be_limited())
+    {
         return Err(ErrorKind::InvalidRequest.into());
     }
     // It has its own searches, and its steps are saved in a chat.
@@ -258,6 +300,7 @@ pub fn prepare(
         research: start.research,
         computer: start.computer,
         parts,
+        limit: start.limit,
         store: start.store,
     })
 }

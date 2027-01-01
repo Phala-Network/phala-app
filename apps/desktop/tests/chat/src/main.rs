@@ -95,6 +95,7 @@ async fn main() {
                 research_steps: 18,
             }),
             computer: None,
+            limited_runs: true,
             origins: vec![web.parse().unwrap()],
             share_page: Some(SHARE_PAGE.parse().unwrap()),
             timing: Timing::default(),

@@ -193,6 +193,7 @@ pub struct Upstream {
 
 /// Starts a gateway whose models are scripts: `quick`, `slow` (100 words, 20 ms
 /// apart), `finish:<reason>`, `endless`, `flood` (one event that never ends),
+/// `stuck` (says nothing after its first thought),
 /// `curious` (searches as often as it may, for the last message),
 /// `worker` (asks for the steps that stand in the last message, one after another;
 /// after `["say", text]` it is done),
@@ -290,6 +291,7 @@ async fn accepted_releases(State(upstream): State<Upstream>) -> Json<Value> {
         "slow",
         "endless",
         "flood",
+        "stuck",
         "curious",
         "worker",
         "researcher",
@@ -513,6 +515,20 @@ fn researcher(request: &Value) -> Result<(&'static str, Value), String> {
     if request.get("tools").is_none() {
         return Err("Notes in a hurry.".into());
     }
+    if title.starts_with("deep") {
+        // As much as a step may look up, and the longest pages.
+        let offered = results.iter().flat_map(|result| result.lines());
+        let newest = offered.filter_map(|line| {
+            let (number, rest) = line.split_once(". ")?;
+            rest.starts_with("Tide tables")
+                .then(|| number.parse::<u64>().ok())?
+        });
+        return match results.len() {
+            8.. => Err(format!("{}【1†L1】", "On this much is known. ".repeat(300))),
+            done if done % 2 == 0 => Ok(("web_search", json!({ "query": title }))),
+            _ => Ok(("read_page", json!({ "page": newest.max().unwrap() }))),
+        };
+    }
     match results.len() {
         0 => Ok(("web_search", json!({ "query": title }))),
         1 if last.contains("Pages from the web") => {
@@ -604,7 +620,7 @@ async fn web_search(
         }
         let number = upstream.calls.lock().unwrap().searches.len();
         return Json(json!({ "results": [
-            { "url": format!("https://example.com/{number}/tides"), "title": "Tide\n tables",
+            { "url": format!("https://example.com/{number}/{}", if query.starts_with("deep") { "long" } else { "tides" }), "title": "Tide\n tables",
               "highlights": ["An excerpt", "another"], "publishedDate": "2026-12-29T00:00:00.000Z" },
             { "url": "javascript:alert(1)", "title": "A trap", "highlights": ["PLANTED"] },
             { "url": "https://example.org/CRAWL_HTTP_403", "title": "h".repeat(400), "highlights": ["x".repeat(5000)] },
@@ -656,6 +672,9 @@ async fn completions(State(upstream): State<Upstream>, body: Bytes) -> Response 
         };
         let delta = |delta: Value| json!({ "choices": [{ "delta": delta, "finish_reason": null }] });
         yield event(delta(json!({ "reasoning_content": "Thinking." })));
+        if model == "stuck" {
+            std::future::pending::<()>().await;
+        }
         if model == "flood" {
             loop {
                 tokio::time::sleep(Duration::from_millis(1)).await;
@@ -801,6 +820,7 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
             research_steps: 18,
         }),
         computer: None,
+        limited_runs: true,
         origins: Vec::new(),
         share_page: Some(HeaderValue::from_static(SHARE_PAGE)),
         timing,

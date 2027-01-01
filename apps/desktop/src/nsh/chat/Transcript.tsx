@@ -1,5 +1,5 @@
-import { announce, batch, type Bounds, cleanup, computed, effect, keymap, List, Overlay, platform, reduceMotion, signal, untracked, View, type ListRef } from "nsh";
-import { Button, IconButton, icons, isMobileApp, isPhone } from "../ui";
+import { announce, batch, type Bounds, cleanup, computed, createMotion, effect, keymap, List, Overlay, platform, reduceMotion, signal, untracked, View, type ListRef } from "nsh";
+import { Button, IconButton, icons, isMobileApp, isPhone, SWAP, Unfold } from "../ui";
 import { compactionBelow } from "./engine/compaction";
 import { textOf, versionsOf } from "./engine/tree";
 import type { AssistantMessage, ChatModel, Conversation, Message, UserMessage } from "./engine/types";
@@ -9,8 +9,10 @@ import { createUnfolded, DeletedMessage, type Edits, makingRoom, type MessageAct
 import { type Found, findMatches, lineIn, type Sought } from "./find";
 import { FindBar, type FindField } from "./FindBar";
 import { modelName } from "./models";
+import { NextQuestions, type OfferedQuestions } from "./NextQuestions";
 import type { ReadAloud } from "./read-aloud";
 import type { SaveFile } from "./save-file";
+import { onBeats } from "./smooth-text";
 import { QUOTE_KEYS } from "./shortcuts";
 import { Summary } from "./Summary";
 
@@ -62,6 +64,7 @@ export function Transcript(props: {
   places: Places;
   edits: Edits;
   actions: MessageActions;
+  next: OfferedQuestions;
   /** Found by the search through all chats, and not shown yet. */
   sought?: Sought;
   onSought: () => void;
@@ -75,6 +78,7 @@ export function Transcript(props: {
   onEditLast: (edit: (back: () => void) => void) => void;
 }) {
   let list: ListRef | undefined;
+  const writing = () => { const reply = props.messages.at(-1); return reply?.role === "assistant" && reply.status === "streaming"; };
   const { places, conversation: { id: conversationId } } = props;
   /**
    * NSH opens at the end with as many rows as it estimates would fill the page, and puts older ones behind them in
@@ -82,6 +86,8 @@ export function Transcript(props: {
    * drawn in one go: Firefox and Safari would go through it with Tab in the order of the document.
    */
   const estimate = props.messages.length > SHORT ? 600 : 160;
+  /** The first question of a chat takes the place of the start page, which would be a hard cut. */
+  const begins = createMotion(untracked(() => props.messages.length === 2 && writing()) ? { enter: SWAP } : {});
   // Read now, as opening at the end already counts as scrolling.
   const place = places.get(conversationId);
   const offset = signal(0);
@@ -158,25 +164,27 @@ export function Transcript(props: {
    * use-stick-to-bottom (MIT) does, and lets go while a finger holds the page.
    */
   let held = false;
-  let frame = 0;
+  let gliding = false;
   let gone = 0;
   let then = 0;
-  const glide = () => untracked(() => {
-    frame = 0;
-    if (!following() || held) return;
-    const now = performance.now();
+  // Together with the text that moves the end, so that a frame has one layout for both.
+  const glide = onBeats((now) => untracked(() => {
+    gliding = false;
+    if (!following() || held) return false;
     const end = Math.max(0, contentHeight() - height());
     const gap = end - gone;
     gone = gap < 1 || reduceMotion() ? end : gone + gap * (1 - Math.exp((then - now) / GLIDE));
     then = now;
     list?.scrollToOffset({ offset: gone, animated: false });
-    if (gone !== end) frame = requestAnimationFrame(glide);
-  });
+    gliding = gone !== end;
+    return gliding;
+  }));
   const follow = () => {
-    if (frame || !untracked(following)) return;
+    if (gliding || !untracked(following)) return;
     gone = untracked(offset);
     then = performance.now();
-    frame = requestAnimationFrame(glide);
+    gliding = true;
+    glide.start();
   };
   effect(() => {
     // What moves the end.
@@ -188,9 +196,8 @@ export function Transcript(props: {
   effect(() => { if (following()) for (const key of BACK) keymap.bind(key, () => following.set(false), { when: "notEditing", passThrough: true }); });
   const hold = () => { held = true; };
   const release = () => { held = false; follow(); };
-  cleanup(() => cancelAnimationFrame(frame));
+  cleanup(glide.stop);
   let far = false;
-  const writing = () => { const reply = props.messages.at(-1); return reply?.role === "assistant" && reply.status === "streaming"; };
   const away = computed(() => far = toEnd() > (!writing() || below() ? FOLLOW : far ? NEAR : FAR));
 
   /** What can be done with a plan or a research here. */
@@ -331,7 +338,7 @@ export function Transcript(props: {
           onStep={(step) => { const { length } = matches(); if (length) goTo((at() + step + length) % length); }}
           onField={(field) => { findField = field; }} onClose={() => { finding.set(false); query.set(""); props.onFindEnd(); }} />
       </If>
-      <View selectable class="min-h-0 flex-1" contextMenu={platform.os === "android" ? undefined : [{ role: "copy" }, { role: "selectAll" }, ...props.actions.quote ? [{ label: t("message.quote"), onSelect: quote }] : []]} onSelectionChange={(event) => {
+      <View selectable class="min-h-0 flex-1" style={begins.style} contextMenu={platform.os === "android" ? undefined : [{ role: "copy" }, { role: "selectAll" }, ...props.actions.quote ? [{ label: t("message.quote"), onSelect: quote }] : []]} onSelectionChange={(event) => {
         const text = event.text.trim();
         selection.set(text);
         if (text) marked.set(!event.dragging && event.pageBounds ? { text, bounds: event.pageBounds } : undefined);
@@ -401,6 +408,7 @@ export function Transcript(props: {
                 <If when={role() === "assistant" && !message().erased ? message().parentId : undefined}>
                   {(question) => <Remembered texts={props.actions.remembered(question())} onOpen={props.actions.openMemory} />}
                 </If>
+                <NextQuestions offered={props.next} reply={message().id} />
                 <If when={compactionBelow(props.conversation, message().id)}>
                   {(compaction) => (
                     <Summary compaction={compaction()} modelName={modelName(props.models, compaction().model, props.conversation.names)} sample={props.sample} saveFile={props.saveFile}
@@ -421,11 +429,11 @@ export function Transcript(props: {
         )}
       </If>
       <If when={away()}>
-        <View class="absolute bottom-3 left-0 right-0 flex-row justify-center gap-2" style={{ pointerEvents: "box-none" }}>
+        <View class="absolute bottom-3 left-0 right-0 flex-row justify-center" style={{ pointerEvents: "box-none" }}><Unfold class="flex-row gap-2">
           {/* The one below the reply may be out of view. */}
           <If when={props.aloud.isReadingIn(props.messages)}><IconButton label={t("aloud.stop")} icon={icons.stop} onPress={props.aloud.stop} /></If>
           <If when={!following()}><IconButton label={t("message.latest")} icon={icons.arrowDown} onPress={() => following.set(true)} /></If>
-        </View>
+        </Unfold></View>
       </If>
     </View>
   );

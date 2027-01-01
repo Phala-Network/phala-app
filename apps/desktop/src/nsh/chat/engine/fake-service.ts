@@ -3,7 +3,7 @@ import { applyEvent, beginRun } from "./reply";
 import { type ChatStorage, memoryStorage } from "./storage";
 import { decodeMessage, encodeMessage } from "./stored";
 import { textOf } from "./tree";
-import { type AssistantMessage, type ChannelProof, CHANNEL_CHECKS, ChatError, type ChatTransport, type ReplyEvent, type RunEvent, type Turn, type Usage } from "./types";
+import { type AssistantMessage, type ChannelProof, CHANNEL_CHECKS, ChatError, type ChatErrorKind, type ChatTransport, type ReplyEvent, type RunEvent, type Turn, type Usage } from "./types";
 
 export const proof: ChannelProof = { at: 0, checks: CHANNEL_CHECKS.map((id) => ({ id, passed: true })), facts: [], evidence: {} };
 
@@ -40,7 +40,7 @@ interface FakeServiceOptions {
   verify?: () => Promise<void>;
   chats?: ChatStorage;
   /** What a run writes. When it throws, the run does not start. */
-  answer?: (turn: Turn) => { text?: string; usage?: Usage } | undefined;
+  answer?: (turn: Turn) => { text?: string; truncated?: boolean; usage?: Usage } | undefined;
 }
 
 /**
@@ -97,6 +97,11 @@ export function fakeService({ verify, chats = memoryStorage(), answer }: FakeSer
         events.push({ cursor: events.length + 1, at: 1000 + events.length, event: { type: "end", state, usage } });
         stored = store().finally(changed);
       },
+      fail(error: { kind: ChatErrorKind; message: string }) {
+        over = true;
+        events.push({ cursor: events.length + 1, at: 1000 + events.length, event: { type: "end", state: "failed", error } });
+        stored = store().finally(changed);
+      },
       /** Breaks the stream of whoever reads now; the run stays. */
       lose(error: Error = new ChatError("interrupted", "Lost.")) { changed(error); },
       async *read(after: number): AsyncGenerator<RunEvent> {
@@ -123,7 +128,7 @@ export function fakeService({ verify, chats = memoryStorage(), answer }: FakeSer
         const run = newRun(turn);
         runs.push(run);
         if (whole) {
-          run.push({ type: "text", text: whole.text ?? "Yes" }, { type: "finish", truncated: false });
+          run.push({ type: "text", text: whole.text ?? "Yes" }, { type: "finish", truncated: whole.truncated ?? false });
           run.end("done", whole.usage);
         }
       }

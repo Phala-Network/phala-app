@@ -36,6 +36,7 @@ interface Node {
   parent: string | undefined;
   role: Message["role"];
   createdAt: number;
+  undated?: true;
   model: string;
   parts: MessagePart[];
 }
@@ -64,11 +65,14 @@ const isRow = (value: unknown): value is Row => typeof value === "object" && val
 const rows = (value: unknown): Row[] => Array.isArray(value) ? value.filter(isRow) : [];
 const row = (value: unknown): Row => isRow(value) ? value : {};
 const words = (value: unknown): string | undefined => typeof value === "string" && value.trim() ? value : undefined;
+const isTime = (value: unknown): value is number => typeof value === "number" && value > 0 && value < 8.64e15;
 /** ChatGPT counts seconds, Claude writes dates. */
 const timeOf = (value: unknown): number | undefined => {
   const time = typeof value === "number" ? value * 1000 : typeof value === "string" ? Date.parse(value) : NaN;
-  return time > 0 && time < 8.64e15 ? Math.round(time) : undefined;
+  return isTime(time) ? Math.round(time) : undefined;
 };
+/** Without a time of its own a message still needs a place among the others. */
+const writtenAt = (time: number | undefined, place: number) => time === undefined ? { createdAt: place, undated: true as const } : { createdAt: time };
 
 /** Where a chat came from first. Two chats with one origin are the same chat. */
 export const originOf = ({ id, imported }: Pick<Conversation, "id" | "imported">) => `${imported?.from ?? "Phala"} ${imported?.id ?? id}`;
@@ -137,8 +141,9 @@ function ownChat(chat: Row, { newId, now, missing }: ImportOptions): Conversatio
   if (!id || !found.length) return undefined;
   const ids = new Map(found.map((message) => [message.id, newId()]));
   const messages = found.map((message): Message => {
+    const createdAt = isTime(message.createdAt) ? message.createdAt : undefined;
     const base = {
-      id: ids.get(message.id)!, parentId: ids.get(message.parentId) ?? null, createdAt: Number(message.createdAt) || now, erased: message.erased === true || undefined,
+      id: ids.get(message.id)!, parentId: ids.get(message.parentId) ?? null, ...writtenAt(message.undated === true ? undefined : createdAt, createdAt ?? now), erased: message.erased === true || undefined,
       parts: rows(message.parts).filter(isPart).map((part) => part.type === "image" ? ownImage(part, newId(), missing) : part.type === "file" ? { ...part, id: newId() } : withoutFile(part)),
     };
     if (message.role === "user") return { role: "user", ...base };
@@ -222,7 +227,7 @@ function chatGpt(chat: Row, { now, missing }: ImportOptions): Exported | undefin
     }
     return {
       id: nodeId, parent: words(row(value).parent), role: author === "user" ? "user" : "assistant", parts,
-      createdAt: timeOf(message.create_time) ?? createdAt, model: words(metadata.model_slug) ?? words(chat.default_model_slug) ?? "ChatGPT",
+      ...writtenAt(timeOf(message.create_time), createdAt), model: words(metadata.model_slug) ?? words(chat.default_model_slug) ?? "ChatGPT",
     };
   });
   return {
@@ -271,7 +276,7 @@ function claude(chat: Row, { now, missing, newId }: ImportOptions): Exported | u
     before = messageId;
     return {
       id: messageId, parent, role: message.sender === "human" ? "user" : "assistant", parts,
-      createdAt: timeOf(message.created_at) ?? createdAt, model: words(chat.model) ?? "Claude",
+      ...writtenAt(timeOf(message.created_at), createdAt), model: words(chat.model) ?? "Claude",
     };
   });
   return {
@@ -316,8 +321,8 @@ function chatOf({ nodes, current, id, title, ...about }: Exported, source: Impor
     if (node.parts.length && (parentId || node.role === "user")) {
       if (open?.role === node.role) add(open.parts, node.parts);
       else {
-        const { role, createdAt, parts, model } = node;
-        const base = { id: newId(), parentId, createdAt, parts };
+        const { role, createdAt, undated, parts, model } = node;
+        const base = { id: newId(), parentId, createdAt, undated, parts };
         messages.push(role === "user" ? { role, ...base }
           : { role, imported: true, ...base, model, status: "done", responses: [], run: { id: newId(), cursor: 0, at: createdAt, state: "over" } });
         open = { role, parts };

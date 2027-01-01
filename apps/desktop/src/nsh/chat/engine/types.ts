@@ -291,6 +291,8 @@ interface MessageBase {
   /** The message this one follows; `null` for the first. Messages with one parent are versions of each other. */
   parentId: string | null;
   createdAt: number;
+  /** It came from a file that does not say when it was written: `createdAt` only gives it a place. */
+  undated?: true;
   parts: readonly MessagePart[];
   /** It was deleted. Only its place is left, for the messages after it. */
   erased?: boolean;
@@ -529,6 +531,8 @@ export interface Turn {
   thinking?: string;
   /** Also give the conversation a short title. */
   title?: boolean;
+  /** The service ends the run when it has lasted or written so much. Only for one that is not stored and does nothing but write. */
+  limit?: { seconds: number; bytes: number; /** It ends when another such run needs its place. */ yields?: boolean };
   /** Absent for a temporary chat, of which the service stores nothing. */
   store?: TurnStore;
 }
@@ -613,6 +617,8 @@ export interface Features {
   shares?: { page: string; maxBytes: number; maxDays: number };
   /** A run may say how long the model thinks. */
   reasoning?: object;
+  /** A run on the side may have a limit of its own, up to this. */
+  limit?: { maxSeconds: number; maxBytes: number };
 }
 
 /**

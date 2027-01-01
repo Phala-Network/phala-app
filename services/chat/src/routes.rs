@@ -37,7 +37,7 @@ use crate::job::end_event;
 use crate::link::ProvenReport;
 use crate::registry::{ActiveRun, Follower};
 use crate::reply::{EndState, RunEvent, Step};
-use crate::request::ChatKeyIn;
+use crate::request::{ChatKeyIn, LIMIT_BYTES, LIMIT_SECONDS};
 use crate::research::{self, Steer};
 use crate::runs::{self, Started};
 use crate::search::PROVIDER;
@@ -431,6 +431,9 @@ async fn models(State(app): State<App>, caller: Caller) -> Result<Json<Value>> {
 
 async fn features(State(app): State<App>, _member: Member) -> Json<Value> {
     let mut features = json!({ "reasoning": {} });
+    if app.limited_runs {
+        features["limit"] = json!({ "maxSeconds": LIMIT_SECONDS, "maxBytes": LIMIT_BYTES });
+    }
     if let Some(search) = &app.search {
         features["search"] =
             json!({ "provider": PROVIDER, "perDay": search.per_day(), "links": true });
@@ -1098,6 +1101,7 @@ mod tests {
             instance: "here",
             state: RunState::Done,
             lease_seconds: 0.0,
+            limited: false,
         };
         writer.insert_run(run).await.unwrap();
         writer.commit().await.unwrap();

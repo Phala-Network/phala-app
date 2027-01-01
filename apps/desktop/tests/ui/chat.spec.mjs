@@ -229,6 +229,29 @@ test("a screen reader finds the question as a heading, and hears the formulas in
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("The quadratic formula solves $ax^2 + bx + c = 0$:");
 });
 
+for (const reducedMotion of ["no-preference", "reduce"]) {
+  test(`new words come in ${reducedMotion === "reduce" ? "at once" : "softly"}, and what is finished stays as it is, with motion: ${reducedMotion}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await open(page);
+    await ask(page);
+    const first = page.getByTestId("transcript").getByLabel("The quadratic formula solves", { exact: false }).first();
+    await first.waitFor();
+    await first.evaluate((element) => {
+      const seen = window.seen = { element, thin: 0 };
+      const look = () => {
+        seen.thin += [...document.querySelectorAll('[data-testid="transcript"] .nsh-run')].filter((run) => /^rgba\(/.test(getComputedStyle(run).color)).length;
+        seen.frame = requestAnimationFrame(look);
+      };
+      look();
+    });
+    await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible();
+    expect(await page.evaluate(() => window.seen.thin > 0)).toBe(reducedMotion !== "reduce");
+    // The last words are there wholly soon after the end.
+    await expect.poll(() => page.evaluate(() => { const { thin } = window.seen; window.seen.thin = 0; return thin; })).toBe(0);
+    expect(await first.evaluate((element) => element === window.seen.element && element.isConnected)).toBe(true);
+  });
+}
+
 test("a notice stays while the keyboard or the pointer is on it", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.clock.install();
@@ -2126,9 +2149,9 @@ test.describe("before the chats", () => {
     await expect(page.getByRole("heading", { name: "Unlock with a passkey next time" })).toBeFocused();
   });
 
-  test("the recovery code is offered in a line after the first answer, which leaves the focus alone and stays until it is answered", async ({ page }) => {
-    const code = page.getByText("SAMP1-ECODE-N0TRE-A1234-56789A");
-    const begin = async () => {
+  test.describe("the recovery code is offered in a line after the first answer", () => {
+    const CODE = "SAMP1-ECODE-N0TRE-A1234-56789A";
+    const begin = async (page) => {
       await show(page, "First sign-in");
       await button(page, "Continue with Face ID, fingerprint or passkey").click();
       const message = page.getByRole("textbox", { name: "Message", exact: true });
@@ -2141,37 +2164,42 @@ test.describe("before the chats", () => {
       await expect(page.getByRole("dialog")).toHaveCount(0);
       return message;
     };
-    let message = await begin();
-    await button(page, "New chat").first().click();
-    await expect(button(page, "Later")).toBeVisible();
-    // Closing the sheet is no answer, and "Later" in it is one, as in the line.
-    const sheet = page.getByRole("dialog");
-    await button(page, "Show recovery code").click();
-    await sheet.getByRole("button", { name: "Close", exact: true }).click();
-    await expect(sheet).toHaveCount(0);
-    await button(page, "Show recovery code").click();
-    await sheet.getByRole("button", { name: "Later", exact: true }).click();
-    await expect(sheet).toHaveCount(0);
-    await expect(button(page, "Later")).toHaveCount(0);
 
-    await page.evaluate(() => localStorage.clear());
-    await begin();
-    await button(page, "Later").click();
-    await expect(button(page, "Later")).toHaveCount(0);
-    await expect(message).toBeFocused();
+    test("and stays in a new chat until it is answered, which closing its sheet is not", async ({ page }) => {
+      await begin(page);
+      await button(page, "New chat").first().click();
+      await expect(button(page, "Later")).toBeVisible();
+      const sheet = page.getByRole("dialog");
+      await button(page, "Show recovery code").click();
+      await sheet.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(sheet).toHaveCount(0);
+      await button(page, "Show recovery code").click();
+      await sheet.getByRole("button", { name: "Later", exact: true }).click();
+      await expect(sheet).toHaveCount(0);
+      await expect(button(page, "Later")).toHaveCount(0);
+    });
 
-    await page.evaluate(() => localStorage.clear());
-    message = await begin();
-    await button(page, "Show recovery code").click();
-    await expect(sheet.getByText("SAMP1-ECODE-N0TRE-A1234-56789A")).toBeVisible();
-    await expect(sheet.locator(":focus")).toHaveCount(1);
-    await expect(button(page, "Continue")).toHaveCount(0);
-    await expect(button(page, "I wrote it down")).toBeVisible();
-    await button(page, "Copy").click();
-    await button(page, "Continue").click();
-    await expect(code).toHaveCount(0);
-    await expect(button(page, "Later")).toHaveCount(0);
-    await expect(message).toHaveValue("And");
+    test("and put off there, it leaves the focus in the message", async ({ page }) => {
+      const message = await begin(page);
+      await button(page, "Later").click();
+      await expect(button(page, "Later")).toHaveCount(0);
+      await expect(message).toBeFocused();
+    });
+
+    test("and is gone once it is written down, with the message as it was", async ({ page }) => {
+      const message = await begin(page);
+      const sheet = page.getByRole("dialog");
+      await button(page, "Show recovery code").click();
+      await expect(sheet.getByText(CODE)).toBeVisible();
+      await expect(sheet.locator(":focus")).toHaveCount(1);
+      await expect(button(page, "Continue")).toHaveCount(0);
+      await expect(button(page, "I wrote it down")).toBeVisible();
+      await button(page, "Copy").click();
+      await button(page, "Continue").click();
+      await expect(page.getByText(CODE)).toHaveCount(0);
+      await expect(button(page, "Later")).toHaveCount(0);
+      await expect(message).toHaveValue("And");
+    });
   });
 });
 
@@ -2295,4 +2323,90 @@ test("a screen reader gets the rows of a long table in order, all of a page, and
   await turn("Columns to the right").click();
   await expect.poll(firstCells).toEqual(numbers(401, 449, 24));
   await expect(table.getByRole("row").first().getByRole("columnheader")).toHaveCount(6);
+});
+
+test("under a new reply up to three questions can be asked next, until one is pressed or the chat is left", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const next = page.getByRole("group", { name: "Ask next" });
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  await ask(page);
+  await expect(next.getByRole("button")).toHaveCount(3, { timeout: 30_000 });
+  await expectAccessible(page, "the questions to ask next");
+  // What is written meanwhile stays, and so do they.
+  await box.fill("A draft");
+  await next.getByRole("button").nth(1).click();
+  await expect(next).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "You: What should I check first?" })).toBeVisible();
+  await expect(box).toHaveValue("A draft");
+  await expect(box).toBeFocused();
+  // Somebody who writes already is not asked, and the next reply of an emptied field has them again.
+  await expect(page.getByRole("button", { name: "Copy reply" })).toHaveCount(2, { timeout: 30_000 });
+  await page.waitForTimeout(1500);
+  await expect(next).toHaveCount(0);
+  await box.fill("");
+  await ask(page);
+  await expect(next).toBeVisible({ timeout: 30_000 });
+  // Nothing can be sent while an earlier message is being changed.
+  await page.getByRole("button", { name: "Edit message" }).last().click({ force: true });
+  for (const question of await next.getByRole("button").all()) await expect(question).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(next.getByRole("button").first()).toBeEnabled();
+  const chat = page.url();
+  await page.getByRole("button", { name: "Flat sourdough", exact: true }).click({ force: true });
+  await expect(next).toHaveCount(0);
+  await page.goto(chat);
+  await expect(page.getByRole("button", { name: "Copy reply" }).last()).toBeVisible();
+  await expect(next).toHaveCount(0);
+});
+
+test("no questions come in a temporary chat, nor once the settings say so", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const replied = async () => {
+    await ask(page);
+    await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(1500);
+    await expect(page.getByRole("group", { name: "Ask next" })).toHaveCount(0);
+  };
+  await page.getByRole("button", { name: "Start a temporary chat" }).click();
+  await replied();
+  await page.getByRole("button", { name: "Leave the temporary chat" }).click();
+  await page.keyboard.press("ControlOrMeta+,");
+  await page.getByRole("tab", { name: "Chat", exact: true }).or(page.getByRole("button", { name: "Chat", exact: true })).last().click();
+  const wanted = page.getByRole("switch", { name: "Suggest what to ask next" });
+  await expect(wanted).toBeChecked();
+  await wanted.click();
+  await page.keyboard.press("Escape");
+  await replied();
+});
+
+test("a message says when it was written: under the pointer, and by touch in its menu", async ({ page, browser }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  await page.getByRole("button", { name: "The quadratic formula", exact: true }).click({ force: true });
+  const time = /^[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s[AP]M$/;
+  const shown = () => page.getByTestId("transcript").getByText(time);
+  // There for a screen reader at any time.
+  await expect(shown()).toHaveCount(2);
+  await page.getByRole("textbox", { name: "Message", exact: true }).hover();
+  /** Its own, or that of what it stands in. */
+  const opacity = (place) => shown().nth(place).evaluate((text) => {
+    let least = 1;
+    for (let part = text; part; part = part.parentElement) least = Math.min(least, Number(getComputedStyle(part).opacity));
+    return least;
+  });
+  for (const place of [0, 1]) await expect.poll(() => opacity(place)).toBe(0);
+  await shown().last().hover();
+  await expect.poll(() => opacity(1)).toBe(1);
+  await page.getByRole("button", { name: "More actions" }).last().click();
+  await expect(page.getByRole("menu").getByRole("group", { name: time })).toBeVisible();
+
+  const phone = await (await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage();
+  await route(phone);
+  await phone.goto("https://chat.test/#sample-quadratic");
+  await phone.getByRole("button", { name: "More actions" }).last().tap();
+  await expect(phone.getByRole("menu").getByRole("group", { name: time })).toBeVisible();
+  await expect(phone.getByTestId("transcript").getByText(time).first()).toBeHidden();
+  await phone.context().close();
 });

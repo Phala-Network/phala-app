@@ -1,7 +1,6 @@
 // A conversation is a tree: editing a message or asking again adds a sibling,
 // and the page shows one path through it.
 import { utf8 } from "../service/bytes";
-import { onlyRead } from "./markdown";
 import { cleanName } from "./names";
 import type { Attachment, Conversation, FilePart, Message, MessagePart, Source } from "./types";
 
@@ -128,12 +127,9 @@ export function textOf(message: Pick<Message, "parts">): string {
 export const sourcesOf = (message: Message): Source[] => message.parts.flatMap((part) =>
   part.type === "search" ? part.sources ?? [] : part.type === "page" && part.read ? [{ n: part.read.n, url: part.read.url, title: part.read.title }] : []);
 
-/** The text, and of a research without numbers that stand for nothing that was read. */
-export const reportOf = (message: Message): string => message.parts.some(({ type }) => type === "step") ? onlyRead(textOf(message), sourcesOf(message)) : textOf(message);
-
 /** The text for reading elsewhere: with the sources that its `[n]` mean. */
 export const textWithSources = (message: Message): string =>
-  [reportOf(message), sourcesOf(message).map(({ n, title, url }) => `- [${n}] ${title}: <${url}>`).join("\n")].filter(Boolean).join("\n\n");
+  [textOf(message), sourcesOf(message).map(({ n, title, url }) => `- [${n}] ${title}: <${url}>`).join("\n")].filter(Boolean).join("\n\n");
 
 /** Kinds of files whose text is never the file. */
 const NOT_TEXT = /\.(?:pdf|docx?|pptx?|xlsx?|od[tps]|rtf|epub|zip|png|jpe?g|gif|webp|heic)$/i;

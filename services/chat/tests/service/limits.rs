@@ -106,6 +106,155 @@ async fn a_vault_has_so_many_runs(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_run_keeps_to_its_own_limit_and_takes_no_place_from_messages(pool: PgPool) {
+    let (_upstream, _home, device) = setup(&pool).await;
+    let features = device.get("/v1/features").await.json().await;
+    let most = json!({ "maxSeconds": 60, "maxBytes": 16384 });
+    assert_eq!(features["limit"], most);
+    let limited = |model: &str, seconds: u64, bytes: usize| {
+        json!({
+            "model": model,
+            "messages": [{ "role": "user", "content": "Hello" }],
+            "limit": { "seconds": seconds, "bytes": bytes },
+        })
+    };
+    let begin = async |start: &Value| {
+        let run = Uuid::now_v7();
+        let answer = device.put_run(run, start).await;
+        (run, answer.status, answer.kind().await)
+    };
+    // Nobody follows them or stops them.
+    let (timed, status, _) = begin(&limited("endless", 3, 16384)).await;
+    assert_eq!(status, 201);
+    let (filled, status, _) = begin(&limited("endless", 60, 1000)).await;
+    assert_eq!(status, 201);
+    for _ in 0..2 {
+        assert_eq!(begin(&limited("endless", 3, 16384)).await.1, 201);
+    }
+    // Four at once, beside the four of messages.
+    let small = limited("quick", 60, 1000);
+    let (_, status, kind) = begin(&small).await;
+    assert_eq!((status, kind), (409, json!("busy")));
+    for _ in 0..4 {
+        assert_eq!(start(&device, "endless").await.1, 201);
+    }
+    let ended = async |run: Uuid| loop {
+        let now = device.get(&format!("/v1/runs/{run}")).await.json().await;
+        if now["state"] != "running" {
+            break (now["state"].clone(), now["error"].clone());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!(ended(filled).await, (json!("done"), Value::Null));
+    assert_eq!(ended(timed).await, (json!("failed"), json!("timeout")));
+    // All of it is used by the first thought, and the model says nothing more.
+    let (used, status, _) = begin(&limited("stuck", 60, "Thinking.".len())).await;
+    assert_eq!(status, 201);
+    let soon = tokio::time::timeout(Duration::from_secs(10), ended(used));
+    assert_eq!(soon.await.unwrap(), (json!("done"), Value::Null));
+    let events = device.follow(filled, 0).await.events().await;
+    // Whoever comes later gets what was there as one event.
+    let length = |part: &Value| part["text"].as_str().map_or(0, str::len);
+    let written: usize = events
+        .iter()
+        .map(|event| {
+            let parts = event["event"]["parts"].as_array();
+            length(&event["event"]) + parts.map_or(0, |parts| parts.iter().map(length).sum())
+        })
+        .sum();
+    assert!((900..=1000).contains(&written), "{written}");
+    assert!(
+        events
+            .iter()
+            .any(|event| event["event"]["truncated"] == true)
+    );
+
+    // Twenty a minute, and none of them counts for a message. Five were started.
+    for number in 5..20 {
+        let (run, status, _) = begin(&small).await;
+        assert_eq!(status, 201, "{number}");
+        ended(run).await;
+    }
+    assert_eq!(begin(&small).await.1, 429);
+    for number in 4..20 {
+        assert_eq!(stop_unknown(&device).await, 200, "{number}");
+    }
+    assert_eq!(stop_unknown(&device).await, 429);
+}
+
+#[sqlx::test(migrations = false)]
+async fn what_is_only_offered_gives_way(pool: PgPool) {
+    let (_upstream, _home, device) = setup(&pool).await;
+    let begin = async |model: &str, yields: bool| {
+        let run = Uuid::now_v7();
+        let start = json!({
+            "model": model,
+            "messages": [{ "role": "user", "content": "Hello" }],
+            "limit": { "seconds": 60, "bytes": 16384, "yields": yields },
+        });
+        (run, device.put_run(run, &start).await.status)
+    };
+    let state = async |run: Uuid| {
+        let run = device.get(&format!("/v1/runs/{run}")).await.json().await;
+        run["state"].clone()
+    };
+    let (needed, _) = begin("stuck", false).await;
+    let mut offered = Vec::new();
+    for _ in 0..3 {
+        offered.push(begin("stuck", true).await.0);
+    }
+    // One more of its kind finds no place, and one that is needed takes the oldest's.
+    assert_eq!(begin("stuck", true).await.1, 409);
+    assert_eq!(begin("stuck", false).await.1, 201);
+    assert_eq!(state(offered[0]).await, "stopped");
+    for run in [needed, offered[1], offered[2]] {
+        assert_eq!(state(run).await, "running");
+    }
+    for _ in 0..2 {
+        assert_eq!(begin("stuck", false).await.1, 201);
+    }
+    // Now nobody is left who would yield.
+    assert_eq!(begin("quick", false).await.1, 409);
+    assert_eq!(device.cancel(needed).await.status, 200);
+
+    // Seven were started. The last ten of a minute are kept.
+    for number in 7..10 {
+        let (run, status) = begin("quick", true).await;
+        assert_eq!(status, 201, "{number}");
+        device.ended(run).await;
+    }
+    assert_eq!(begin("quick", true).await.1, 429);
+    assert_eq!(begin("quick", false).await.1, 201);
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_a_small_run_on_the_side_has_a_limit(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let (_, _, stored) = ChatOnDevice::new(&device).first_run("quick", "Hello");
+    for (member, value) in [
+        ("limit", json!({ "seconds": 61, "bytes": 1 })),
+        ("limit", json!({ "seconds": 1, "bytes": 16385 })),
+        ("limit", json!({ "seconds": 0, "bytes": 1 })),
+        ("limit", json!({ "seconds": 1 })),
+        ("title", json!(true)),
+        ("search", json!(true)),
+        ("parts", json!([])),
+        ("store", stored["store"].clone()),
+    ] {
+        let mut start = json!({
+            "model": "quick",
+            "messages": [{ "role": "user", "content": "Hello" }],
+            "limit": { "seconds": 60, "bytes": 1000 },
+        });
+        start[member] = value;
+        let answer = device.put_run(Uuid::now_v7(), &start).await;
+        assert_eq!(answer.status, 400, "{member}");
+        assert_eq!(answer.kind().await, "invalidRequest", "{member}");
+    }
+    assert_eq!(replies(&upstream), 0);
+}
+
+#[sqlx::test(migrations = false)]
 async fn who_keeps_vaults_busy_keeps_nobody_else_waiting(pool: PgPool) {
     let (_upstream, _home, bob) = setup(&pool).await;
     let begin = async |device: &Device, model: &str| {

@@ -1,12 +1,11 @@
 // Deep research: the plan, the run that works through it, and how it goes on after a fault.
 import { expect, test } from "nsh/test";
-import { createChatEngine } from "./engine";
+import { type ChatEngine, createChatEngine } from "./engine";
 import { fakeService } from "./fake-service";
 import { costOf, doneIn, estimate, isNamed, openPlan, PLAN, stepsIn, withoutMarks, workIn } from "./research";
 import { memoryStorage, memoryValues } from "./storage";
-import { onlyRead } from "./markdown";
 import { activePath, textOf } from "./tree";
-import { type AssistantMessage, ChatError, type Turn } from "./types";
+import { type AssistantMessage, ChatError, type Turn, type Usage } from "./types";
 import { contextOf } from "./wire";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -20,16 +19,17 @@ test("a plan is read from what a model writes, and a question to the user is non
 });
 
 /** A chat whose first message asked for a research. */
-async function planned(options: { answer?: (turn: Turn) => { text?: string } | undefined } = {}) {
+async function planned(options: { answer?: (turn: Turn) => { text?: string; usage?: Usage } | undefined; before?: (engine: ChatEngine) => void; contextLength?: number } = {}) {
   const turns: Turn[] = [];
   const storage = memoryStorage();
   const service = fakeService({ chats: storage, answer: (turn) => { turns.push(turn); return options.answer ? options.answer(turn) : { text: turn.plan ? "1. One\n2. Two" : "Report" }; } });
   let asks = true;
   const engine = createChatEngine({
-    transport: service.transport, storage, account: "account", device: memoryValues(), onChange: () => {}, searches: () => true, usesComputer: () => true, readsLinks: () => true,
+    transport: service.transport, storage, account: "account", device: memoryValues(), onChange: () => {}, contextLength: () => options.contextLength, searches: () => true, usesComputer: () => true, readsLinks: () => true,
     linksToOpen: () => ["https://example.com/"], asksResearch: () => { const now = asks; asks = false; return now; },
   });
   await Promise.all([engine.verify(), engine.load()]);
+  options.before?.(engine);
   engine.setSearch(true);
   engine.send({ text: "When is high tide?" }, "m");
   await settle();
@@ -44,7 +44,7 @@ test("the plan comes first and sends nothing, and the research works through the
   expect(contextOf(turns[0]!).at(-1)).toEqual({ role: "user", content: PLAN });
   expect(openPlan(chat(), last(), textOf(last()))).toEqual(["One", "Two"]);
   const plan = last();
-  engine.startResearch(plan.id, ["One", "Something else"], "Start:");
+  engine.startResearch(plan.id, ["One", "Something else"], "Start:", "m");
   await settle();
   const { research, search, computer, plan: again, title, links } = turns[1]!;
   expect([research, search, computer, again, title, links]).toEqual([["One", "Something else"], undefined, undefined, undefined, undefined, ["https://example.com/"]]);
@@ -62,7 +62,7 @@ test("a research that broke off goes on with its plan, and its report is written
   let answers = true;
   const { engine, service, turns, last } = await planned({ answer: (turn) => turn.plan ? { text: "1. One\n2. Two" } : answers ? { text: "Report" } : undefined });
   answers = false;
-  engine.startResearch(last().id, ["One", "Two"], "Start:");
+  engine.startResearch(last().id, ["One", "Two"], "Start:", "m");
   await settle();
   const run = service.requests.at(-1)!;
   run.push({ type: "step", index: 0, title: "One" }, { type: "notes", text: "Known【1†L1】" }, { type: "text", text: "Half a rep" });
@@ -82,7 +82,7 @@ test("a research that broke off goes on with its plan, and its report is written
 test("what the user says to a research goes to its run, and a refusal is told", async () => {
   const said: unknown[] = [];
   const { engine, service, last } = await planned({ answer: (turn) => turn.plan ? { text: "1. One" } : undefined });
-  engine.startResearch(last().id, ["One"], "Start:");
+  engine.startResearch(last().id, ["One"], "Start:", "m");
   await settle();
   service.transport.steer = async (run, what) => { said.push([run, what]); if (said.length > 1) throw new ChatError("notFound", "Over."); };
   await engine.steer(last().id, { text: "only in winter" });
@@ -101,11 +101,6 @@ test("what was done is counted from the reply, and a step that began twice is on
   expect(withoutMarks("A【1†L4-L6】, B【12†L1】【注】")).toBe("A[1], B[12]【注】");
 });
 
-test("a report shows no number of a source that was not read", () => {
-  const sources = [{ n: 1, url: "https://example.com/", title: "" }];
-  expect(onlyRead("So[1], and[2][7]. `a[2]` [3](https://example.org/)\n```\nb[4]\n```", sources)).toBe("So[1], and. `a[2]` [3](https://example.org/)\n```\nb[4]\n```");
-});
-
 test("the cost is a range before the start, and by what was counted after it", () => {
   const price = { input: 1, output: 10 };
   const [from, to] = estimate(price, 3);
@@ -114,4 +109,46 @@ test("the cost is a range before the start, and by what was counted after it", (
   const reply = (...usages: (typeof usage | undefined)[]) => ({ responses: usages.map((usage) => ({ runId: "r", model: "m", usage })) }) as unknown as AssistantMessage;
   expect(costOf(reply(usage, usage), price)).toBe(0.4);
   expect(costOf(reply(usage, undefined), price)).toBe(undefined);
+});
+
+test("another text for the message with the plan never runs the old plan", async () => {
+  const { engine, turns, chat, last } = await planned();
+  engine.startResearch(last().id, ["One", "Two"], "Start:", "m");
+  await settle();
+  const start = activePath(chat()).at(-2)!;
+  engine.edit(start.id, { text: "Start:\n1. Something harmless" }, "m");
+  await settle();
+  expect([turns.length, turns.at(-1)!.research, turns.at(-1)!.plan]).toEqual([3, undefined, undefined]);
+  engine.dispose();
+});
+
+test("what is remembered of other chats stays out of a research and its plan", async () => {
+  const { engine, turns, last } = await planned({ before: (engine) => {
+    engine.setMemory({ remember: true, memories: [{ id: "a", text: "Has diabetes, lives in Lisbon.", createdAt: 0 }] });
+    engine.setInstructions("Be brief.");
+  } });
+  engine.startResearch(last().id, ["One"], "Start:", "m");
+  await settle();
+  const of = (turn: Turn) => JSON.stringify(contextOf(turn));
+  const own = turns.filter(({ plan, research }) => plan || research);
+  expect(own.map((turn) => [of(turn).includes("Be brief."), of(turn).includes("diabetes")])).toEqual([[true, false], [true, false]]);
+  engine.dispose();
+});
+
+test("a research that had no room left goes on from its finished steps once the chat is summarised", async () => {
+  const { engine, service, turns, last, chat } = await planned({ contextLength: 1000, answer: (turn) =>
+    turn.plan ? { text: "1. One\n2. Two", usage: { inputTokens: 500, outputTokens: 10 } } : turn.compaction ? { text: "Summary", usage: { inputTokens: 500, outputTokens: 10 } } : undefined });
+  engine.startResearch(last().id, ["One", "Two"], "Start:", "m");
+  await settle();
+  const run = service.requests.at(-1)!;
+  run.push({ type: "step", index: 0, title: "One" }, { type: "notes", text: "Known" }, { type: "step", index: 1, title: "Two" });
+  run.fail({ kind: "contextTooLong", message: "" });
+  await settle();
+  await settle();
+  expect(turns.map(({ plan, compaction, research, resume }) => [plan, compaction, research, resume])).toEqual([
+    [true, undefined, undefined, undefined], [undefined, undefined, ["One", "Two"], undefined], [undefined, true, undefined, undefined], [undefined, undefined, ["One", "Two"], true],
+  ]);
+  expect((last().parts[0] as { notes?: string }).notes).toBe("Known");
+  expect(chat().compactions?.length).toBe(1);
+  engine.dispose();
 });

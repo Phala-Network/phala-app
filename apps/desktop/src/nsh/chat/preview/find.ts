@@ -1,7 +1,7 @@
 // What of a reply can be opened beside the chat. It is read from the messages each
 // time, so nothing about it is stored or sent.
 import type { TextViewBlock, TextViewCodeBlock } from "nsh/base";
-import { openCode } from "../engine/markdown";
+import { liveText } from "../engine/live-text";
 import { textOf } from "../engine/tree";
 import type { Message, Passage } from "../engine/types";
 import { readMarkdown } from "../markdown-document";
@@ -51,7 +51,7 @@ function codeIn(blocks: readonly TextViewBlock[]): TextViewCodeBlock[] {
 /** Those of a reply that are whole: one that was stopped may end within its last. */
 function wholeCode(text: string): TextViewCodeBlock[] {
   const all = codeIn(readMarkdown(text).blocks);
-  return openCode(text) ? all.slice(0, -1) : all;
+  return liveText(text).code ? all.slice(0, -1) : all;
 }
 
 /** Where a page or a drawing begins, after the comments and declarations before it. */

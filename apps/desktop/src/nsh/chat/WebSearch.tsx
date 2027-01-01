@@ -1,6 +1,6 @@
 // Web search: turning it on for a chat, and what a reply shows of each one.
 import { Storage, Text, View } from "nsh";
-import { Icon, icons, LIT_QUIET, PressTarget } from "../ui";
+import { Icon, icons, LIT_QUIET, PressTarget, Unfold, WorkingMark } from "../ui";
 import { choose } from "../ui/alert";
 import type { SearchPart } from "./engine/types";
 import { countText, sentences, t } from "./i18n";
@@ -36,12 +36,12 @@ export function WebSearch(props: { part: SearchPart; active: boolean; open: bool
     <View class="gap-2">
       <PressTarget disabled={!sent()} accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
         class={`-ml-2 min-h-8 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
-        <Icon source={icons.globe} size={14} muted />
+        <If when={props.active && !props.part.sources && !props.part.error} else={<Icon source={icons.globe} size={14} muted />}><WorkingMark working /></If>
         <Text class="min-w-0 shrink text-sm leading-5 text-muted-foreground">{label()}</Text>
         <If when={sent()}><Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted /></If>
       </PressTarget>
       <If when={props.open && sent()}>
-        <View class="gap-3 border-l-2 border-border pl-3">
+        <Unfold class="gap-3 border-l-2 border-border pl-3">
           <View class="gap-1">
             <Text class="text-xs font-medium text-muted-foreground">{t("webSearch.sent")}</Text>
             <Text class="select-text text-sm leading-5 text-foreground">{props.part.query}</Text>
@@ -53,7 +53,7 @@ export function WebSearch(props: { part: SearchPart; active: boolean; open: bool
           <If when={props.part.results?.length}>
             <SourceList title={t("webSearch.results")} sources={props.part.results!} />
           </If>
-        </View>
+        </Unfold>
       </If>
     </View>
   );

@@ -339,3 +339,23 @@ async fn a_research_has_its_conditions(pool: PgPool) {
         .unwrap();
     assert!(about.ends_with("\n1. https://example.com/tides"));
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_full_plan_fits_a_reply(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let titles: Vec<_> = (1..=6).map(|n| format!("deep {n}")).collect();
+    let titles: Vec<_> = titles.iter().map(String::as_str).collect();
+    let research = planned(&device, &titles);
+    device.run(research.run, &research.start).await;
+    let reply = research.chat.read(&device, research.reply).await;
+    let steps = of_type(&reply, "step");
+    assert_eq!(
+        steps
+            .iter()
+            .filter(|step| step["notes"].is_string())
+            .count(),
+        6
+    );
+    assert_eq!(upstream.calls.lock().unwrap().pages.len(), 24);
+    assert_eq!(reply["status"], "done");
+}

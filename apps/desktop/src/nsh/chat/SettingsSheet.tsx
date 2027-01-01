@@ -10,7 +10,7 @@ import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dial
 import { aboutDictation } from "./DictationBar";
 import { language, languageOptions } from "../language";
 import { countText, sentences, t } from "./i18n";
-import { enterKey, lockAfter, readingSpeed, textSize } from "./preferences";
+import { enterKey, lockAfter, nextQuestions, nextQuestionsOn, readingSpeed, textSize } from "./preferences";
 import { noticePermission, noticesOn, setReplyNotices } from "./reply-notice";
 import { MAX_INSTRUCTIONS } from "./engine/types";
 import { CodeSettings } from "./RecoveryCode";
@@ -215,6 +215,11 @@ export function ChatSettings(props: ChatSettingsProps) {
           <If when={store.features().search?.links}>
             <SettingRow title={t("links.setting")} description={t("links.about", { provider: store.features().search!.provider })}>
               <Switch label={t("links.setting")} checked={Boolean(store.settings().links)} disabled={unknown()} onToggle={store.engine.setLinks} />
+            </SettingRow>
+          </If>
+          <If when={store.features().limit}>
+            <SettingRow title={t("next.setting")} description={t("next.about")}>
+              <Switch label={t("next.setting")} checked={nextQuestionsOn()} onToggle={(on) => nextQuestions.set(on ? "on" : "off")} />
             </SettingRow>
           </If>
           <If when={store.aloud.offered()}>

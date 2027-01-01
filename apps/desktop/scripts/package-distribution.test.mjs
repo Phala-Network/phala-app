@@ -108,7 +108,16 @@ test("Unix installer accepts an archive without phala-ai and keeps another progr
   assert.match(result.stderr, /Skipping the phala-ai command/);
 });
 
-async function installWithFailingRestart(t, archiveAliases, foreignPhalaAi) {
+test("Unix installer names a working command when another phala-ai comes first on PATH", { skip: !supportedUnix }, async (t) => {
+  const other = await mkdtemp(path.join(os.tmpdir(), "pap-other-"));
+  t.after(() => rm(other, { recursive: true, force: true }));
+  await writeFile(path.join(other, "phala-ai"), "#!/bin/sh\n", { mode: 0o755 });
+  const run = (order) => installWithFailingRestart(t, aliases, undefined, (binDir) => order.map((entry) => entry ?? binDir));
+  assert.match((await run([other, null])).result.stderr, /Run 'private-ai-proxy start' if/);
+  assert.match((await run([null, other])).result.stderr, /Run 'phala-ai start' if/);
+});
+
+async function installWithFailingRestart(t, archiveAliases, foreignPhalaAi, pathDirectories = () => []) {
   const root = await mkdtemp(path.join(os.tmpdir(), "pap-installer-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const installDir = path.join(root, "install");
@@ -147,13 +156,16 @@ esac
   const installer = fileURLToPath(new URL("../../../scripts/install-private-ai-proxy.sh", import.meta.url));
   const result = spawnSync("sh", [installer, "--version", version, "--install-dir", installDir,
     "--bin-dir", binDir, "--verified-checksums", checksums], {
-    encoding: "utf8", env: { ...process.env, HOME: root, TMPDIR: root }, timeout: 10_000,
+    encoding: "utf8", timeout: 10_000,
+    env: { ...process.env, HOME: root, TMPDIR: root, PATH: [...pathDirectories(binDir), process.env.PATH].join(path.delimiter) },
   });
   assert.ifError(result.error);
   assert.equal(result.status, 1, result.stderr);
   assert.deepEqual((await readdir(versions)).sort(), ["0.0.1", version]);
   assert.match(result.stderr, /fixture restart error/);
-  assert.match(result.stderr, foreignPhalaAi ? /Run 'private-ai-proxy start' if/ : /Run 'phala-ai start' if/);
+  if (pathDirectories(binDir).length === 0) {
+    assert.match(result.stderr, foreignPhalaAi ? /Run 'private-ai-proxy start' if/ : /Run 'phala-ai start' if/);
+  }
   assert.match(result.stderr, /If the old background service is still running, rerun this installer with the same options/);
   for (const name of ["private-ai-proxy", ...aliases]) {
     if (foreignPhalaAi && name === "phala-ai") continue;

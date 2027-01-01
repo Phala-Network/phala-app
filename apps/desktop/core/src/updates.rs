@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     config::{self, UpdateChannel},
     distribution,
+    shown_command::shown_command,
 };
 
 mod install;
@@ -262,7 +263,7 @@ async fn tool_output(program: &str, arguments: &[&str]) -> Option<String> {
     .ok()?
 }
 
-fn tool_on_path(path: &[PathBuf], program: &str, windows: bool) -> Option<PathBuf> {
+pub(crate) fn tool_on_path(path: &[PathBuf], program: &str, windows: bool) -> Option<PathBuf> {
     let extensions: &[&str] = if windows {
         &[".exe", ".cmd", ".bat"]
     } else {
@@ -668,12 +669,7 @@ pub fn installation() -> Installation {
     if cfg!(windows) && winget_package_directory(directory) {
         return Installation::Winget;
     }
-    if node::wrapper_directory(
-        &executable,
-        std::env::var_os("PAP_NODE_PACKAGE_ROOT").as_deref(),
-    )
-    .is_some()
-    {
+    if node_wrapper(&executable).is_some() {
         return Installation::Npm;
     }
     Installation::Portable
@@ -707,6 +703,14 @@ async fn update_owner(
         }
     }
     (installation, None)
+}
+
+/// The npm package that runs `executable`, if one does.
+pub(crate) fn node_wrapper(executable: &Path) -> Option<PathBuf> {
+    node::wrapper_directory(
+        executable,
+        std::env::var_os("PAP_NODE_PACKAGE_ROOT").as_deref(),
+    )
 }
 
 struct ScriptInstallation {
@@ -914,7 +918,9 @@ pub fn step(words: &[&str]) -> Result<String, String> {
 
 /// The first of the steps shown for a manual upgrade. It ends protection and
 /// restores connected agents, as stopping by hand should.
-pub const STOP_STEP: &str = "phala-ai --yes service stop";
+pub fn stop_step() -> String {
+    format!("{} --yes service stop", shown_command())
+}
 
 pub struct PreparedReleaseUpdate {
     directory: tempfile::TempDir,
@@ -1144,7 +1150,7 @@ fn node_steps(node: &NodeInstallation, spec: &str, windows: bool) -> Result<Vec<
     };
     if windows {
         return Ok(vec![
-            STOP_STEP.into(),
+            stop_step(),
             format!(
                 "{} {}",
                 words[0],
@@ -1258,7 +1264,7 @@ fn upgrade_steps(
         | Installation::Rpm
         | Installation::Deb
         | Installation::WindowsInstallScript
-        | Installation::InstallScript => (vec!["phala-ai update".into()], None),
+        | Installation::InstallScript => (vec![format!("{} update", shown_command())], None),
         Installation::Winget => (vec![winget_upgrade()], None),
         Installation::Homebrew => (vec![format!("brew upgrade {HOMEBREW_FORMULA}")], None),
         Installation::Npm | Installation::Pnpm | Installation::Bun | Installation::Yarn => {

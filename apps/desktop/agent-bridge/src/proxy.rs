@@ -57,6 +57,7 @@ use desktop_core::{
     brand::{PRODUCT_NAME, SERVICE_NAME},
     contracts::ResponseInterruption,
     now_secs,
+    shown_command::shown_command,
     sse::DataLines,
 };
 
@@ -565,7 +566,8 @@ impl ProxyState {
                 "gateway_not_verified",
                 format!(
                     "{PRODUCT_NAME} is not protecting right now, so the request was not sent. \
-                     It is retried automatically; `phala-ai status` shows the reason"
+                     It is retried automatically; `{} status` shows the reason",
+                    shown_command()
                 ),
             )
             .retry_after(
@@ -601,7 +603,8 @@ impl ProxyState {
                 "unauthorized",
                 format!(
                     "The agent token is not active. If protection is off, start it \
-                         (`phala-ai start`); otherwise reconnect the agent in {PRODUCT_NAME}"
+                         (`{} start`); otherwise reconnect the agent in {PRODUCT_NAME}",
+                    shown_command()
                 ),
             )
         })?;
@@ -1018,7 +1021,7 @@ fn check_catalog(
         Rejection::new(
             StatusCode::NOT_FOUND,
             MODEL_NOT_FOUND,
-            format!("`{model}` is not in the verified model list; `phala-ai models list` shows the available ones"),
+            format!("`{model}` is not in the verified model list; `{} models list` shows the available ones", shown_command()),
         )
     })?;
     if !entry.supports(surface) {
@@ -1189,7 +1192,8 @@ async fn verifier_rejection(response: Response, refusal: VerifierRefusal) -> Rej
             "upstream_unreachable",
             format!(
                 "{PRODUCT_NAME} could not reach the service ({reason}); check the network. \
-                 `phala-ai status` shows details"
+                 `{} status` shows details",
+                shown_command()
             ),
             None,
         ),
@@ -1210,6 +1214,7 @@ async fn verifier_rejection(response: Response, refusal: VerifierRefusal) -> Rej
 }
 
 async fn service_key_rejection(response: Response) -> Rejection {
+    let command = shown_command();
     // The service refused the profile key sent by the Local API.
     let reason = to_bytes(response.into_body(), 4096)
         .await
@@ -1222,8 +1227,8 @@ async fn service_key_rejection(response: Response) -> Rejection {
         "service_key_rejected",
         format!(
             "The provider rejected the API key saved in {PRODUCT_NAME}{reason}; the agent's \
-             token is fine. Replace the key (`phala-ai profiles verify <profile> --replace-key`) \
-             or sign in again (`phala-ai profiles login <profile>`)"
+             token is fine. Replace the key (`{command} profiles verify <profile> --replace-key`) \
+             or sign in again (`{command} profiles login <profile>`)"
         ),
     )
 }

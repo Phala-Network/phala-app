@@ -573,6 +573,34 @@ For more information, try '--help'.
 "#]]);
 }
 
+/// Another program's `phala-ai` first on `PATH`: errors and human output name
+/// a command that works.
+#[cfg(unix)]
+#[test]
+fn guidance_avoids_another_programs_phala_ai() {
+    let home = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    fs::write(bin.path().join("phala-ai"), "#!/bin/sh\n").unwrap();
+    let pap = || {
+        pap()
+            .env(desktop_core::paths::HOME_OVERRIDE_ENV, home.path())
+            .env("PATH", bin.path())
+    };
+    pap()
+        .args(["models", "list"])
+        .assert()
+        .code(1)
+        .stderr_eq(str![[r#"
+error: Background service is not running. Run private-ai-proxy start to verify the service and enable protection.
+
+"#]]);
+    pap().arg("status").assert().success().stdout_eq(str![[r#"
+...
+Start protection: private-ai-proxy start
+...
+"#]]);
+}
+
 #[test]
 fn management_without_a_backend() {
     let home = tempfile::tempdir().unwrap();

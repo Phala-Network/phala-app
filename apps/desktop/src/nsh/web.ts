@@ -29,6 +29,7 @@ const endListeners = new Set<(notice: string) => void>();
 let events: EventSource | undefined;
 /** A session was confirmed and has not ended since, so its end is announced once. */
 let signedIn = false;
+let command = "phala-ai";
 let sessionId = 0;
 
 export function createBackend(): Backend {
@@ -38,6 +39,7 @@ export function createBackend(): Backend {
     active: () => signedIn,
     signIn,
     signOut,
+    command: () => command,
     onEnded: (listener) => {
       endListeners.add(listener);
       return () => endListeners.delete(listener);
@@ -147,7 +149,8 @@ async function check(): Promise<boolean> {
 }
 
 /** Sessions outlast an upgrade of the service, so a page open since before it reloads to match. */
-function reloadIfUpgraded({ version }: WebBootstrap): boolean {
+function reloadIfUpgraded({ version, command: shown }: WebBootstrap): boolean {
+  command = shown;
   if (!shouldReload(version, appInfo().version)) return false;
   // NSH runs the app in a hidden frame of the page.
   window.parent.location.reload();
@@ -183,14 +186,14 @@ async function installUpdate(): Promise<void> {
       }
       // The same instance means only this page's connection was lost.
       if ((await call("get_state", {}, deadline)).backendInstance !== backendInstance) {
-        throw new AuthoredError("The update was not installed; the previous version is running again. Run `phala-ai update` on the host to see why.");
+        throw new AuthoredError(`The update was not installed; the previous version is running again. Run \`${command} update\` on the host to see why.`);
       }
     } catch (error) {
       // Includes the end of the session, which returns the page to sign-in.
       if (error instanceof AuthoredError) throw error;
     }
   }
-  throw new AuthoredError("The update did not finish. Run `phala-ai status` and `phala-ai update` on the host.");
+  throw new AuthoredError(`The update did not finish. Run \`${command} status\` and \`${command} update\` on the host.`);
 }
 
 async function signIn(password: string): Promise<void> {

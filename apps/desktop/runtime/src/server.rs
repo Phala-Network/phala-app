@@ -283,7 +283,7 @@ pub(crate) fn execute(
                     SHUTDOWN_IN_PROGRESS => protocol::Error::busy(),
                     _ => protocol::Error::new(
                         ErrorCode::ShutdownRefused,
-                        "The background service did not stop and keeps running; the service log has the reason (`phala-ai doctor` shows where).",
+                        format!("The background service did not stop and keeps running; the service log has the reason (`{} doctor` shows where).", desktop_core::shown_command::shown_command()),
                     ),
                 })
                 .and_then(|()| protocol::encode::<rpc::Shutdown>(()));

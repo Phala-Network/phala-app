@@ -31,6 +31,8 @@ export const titles: Record<Page, string> = { overview: "Overview", agents: "Age
 
 export let api: DesktopApi;
 export let capabilities: DistributionCapabilities;
+/** The command name the host shows for its CLI. */
+export const hostCommand = () => session?.command() ?? "phala-ai";
 let session: WebSession | undefined;
 let generation = 0;
 let removeListeners: (() => void)[] = [];

@@ -220,6 +220,10 @@ for command_name in $COMMANDS; do
       # Added after 0.17.0: another program's file must not block an update, and
       # older installers leave this link at the version they replace.
       if ! read_managed_link "$command_path"; then
+        # 0.17.0 does not know this name, so uninstalling it leaves the link.
+        if [ ! -e "$command_path" ]; then
+          case "$(readlink "$command_path")" in /*/private-ai-proxy) continue ;; esac
+        fi
         printf 'Skipping the phala-ai command: %s. Run %s/private-ai-proxy instead.\n' "$link_error" "$BIN_DIR" >&2
         COMMANDS="private-ai-proxy pap aci"
         SHOWN_COMMAND=private-ai-proxy
@@ -279,6 +283,12 @@ for command_name in $COMMANDS; do
   ln -s "$TARGET_DIR/private-ai-proxy" "$temporary_link"
   mv -f "$temporary_link" "$command_path"
 done
+
+# Another program's phala-ai may come first on PATH. Name a command that works.
+first_phala_ai=$(command -v phala-ai || true)
+if [ -n "$first_phala_ai" ] && [ "$(readlink "$first_phala_ai" || true)" != "$TARGET_DIR/private-ai-proxy" ]; then
+  SHOWN_COMMAND=private-ai-proxy
+fi
 
 if [ "$restart_backend" = true ]; then
   # A failed restart may leave the old backend running from its version directory.

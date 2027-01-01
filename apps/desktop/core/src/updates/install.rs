@@ -47,7 +47,11 @@ pub async fn install() -> Result<(), CallError> {
         Ok(Err(error)) => error,
         Err(_) => "The updater stopped unexpectedly.".into(),
     };
-    Err(format!("{error} You can run `phala-ai update` on the host instead.").into())
+    Err(format!(
+        "{error} You can run `{} update` on the host instead.",
+        crate::shown_command::shown_command()
+    )
+    .into())
 }
 
 fn ensure_installable(notice: &UpdateNotice) -> Result<(), CallError> {

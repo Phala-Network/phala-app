@@ -94,6 +94,7 @@ test("workspaces of Phala without a slug keep their own keys, and have no billin
   await service.payers!.use("research/credits");
   await service.openBilling();
   expect(opened).toEqual(["research"]);
+  expect(account?.payers.map(({ since }) => since !== undefined)).toEqual([false, true, true]);
 });
 
 test("another person who signs in while adding gets nothing of the one before", async () => {

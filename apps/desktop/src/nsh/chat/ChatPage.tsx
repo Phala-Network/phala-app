@@ -7,7 +7,7 @@ import { announceReply } from "./announce-reply";
 import { type Account, type AccountStore, payerOf } from "./account-store";
 import { isUsedUp, usedUpText, useBalanceText } from "./account-usage";
 import { ChatLayout, createChatNavigation } from "./ChatLayout";
-import { placeOf } from "./payer-choice";
+import { balanceBeside } from "./payer-choice";
 import { Composer, type Editing, type MessageField, receive } from "./Composer";
 import { ConversationList } from "./ConversationList";
 import { canShare, ConversationMenu } from "./ConversationMenu";
@@ -177,7 +177,8 @@ export function ChatPage(props: {
   const usedUp = () => {
     const payer = payerOf(props.account);
     if (!props.accounts.severalPayers || !isUsedUp(payer)) return undefined;
-    const balance = props.account.payers.find((other) => other.funding === "credits" && placeOf(other.id) === placeOf(payer.id));
+    const balance = balanceBeside(payer, props.account.payers);
+    if (balance === "ask") return { text: usedUpText(payer), label: t("payer.choose"), use: () => paying.set(true) };
     const add = async () => {
       // It says what to do in the browser, and what went wrong.
       paying.set(true);

@@ -27,6 +27,8 @@ export interface PayerPlace {
   workspace: string;
   /** Absent where the provider does not say. */
   funding?: Funding;
+  /** When the user approved it, where its name can be that of another one, too. */
+  since?: number;
 }
 
 /** What the provider says of it now. What it does not say is absent. */

@@ -3,7 +3,7 @@
 import { type AccountBalance, type AccountLoginDetails, type ConfidentialProfileInput, type DesktopApi, type LoginPresentation, SERVICE_PROVIDERS } from "../../shared/contracts";
 import { type Account, type AccountProvider, type AccountService, type Adding, AnswerLost, type Funding, PAGE_GONE, type PayerFacts, type PayerPlace, type Unfinished } from "./account-store";
 import type { SealedValues } from "./device-native";
-import { choosePayer, payerId } from "./payer-choice";
+import { choosePayer, payerId, UNKNOWN_PLACE } from "./payer-choice";
 
 /** The app's side of it. */
 export type ChatSignIn = Pick<DesktopApi, "pollAccountLogin" | "getAccountBalance" | "openTopUp" | "openApiKeyPage"> & NonNullable<DesktopApi["chatSignIn"]> & {
@@ -115,7 +115,8 @@ export function nativeSignIn(api: ChatSignIn, files: SealedValues): AccountServi
         const funding = auth.funding ?? undefined;
         // Phala tells no ID of a workspace, and one without a slug only has a name, which others can have too. So its
         // key goes by the sign-in that made it. No slug has a colon.
-        payer = { id: payerId(auth.scope?.workspaceSlug ?? `sign-in:${id}`, funding), workspace: auth.scope?.workspace ?? "", funding };
+        const slug = auth.scope?.workspaceSlug;
+        payer = { id: payerId(slug ?? `${UNKNOWN_PLACE}${id}`, funding), workspace: auth.scope?.workspace ?? "", funding, ...!slug && { since: Date.now() } };
       }
       const used = await api.finish({ id, account: person.id, name: auth.accountName ?? undefined, payer: payer.id, profile, workspaceId, funding: provider === "redpill" ? payer.funding : undefined });
       if (!used) return undefined;

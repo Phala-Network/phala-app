@@ -335,10 +335,12 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
       </ActionMenu>
     </If>
   );
+  /** They come in softly after a dictation. */
+  const swapped = () => dictated ? createMotion({ enter: SWAP }).style : undefined;
   /** How wide the box may be: less than the window where a file is open beside the chat. */
   const room = signal(0);
-  /** One row in a chat, as long as there is nothing but words: the field between its buttons, and it stays the same field when that changes. */
-  const slim = () => !isPhone && (room() || windowSize().width) >= 600 && !cramped() && !props.editing && !dictation() && !searches() && !researches() && store.messages().length > 0;
+  /** One row in a chat, as long as there is nothing but words: the field between its buttons. They all stay the same ones when that changes, with the keyboard's place and an open menu. */
+  const slim = () => !isPhone && (room() || windowSize().width) >= 600 && !cramped() && !props.editing && !dictation() && !searches() && !researches() && !problems().length && !wrongModel() && !waits() && store.messages().length > 0;
 
   /** Such a chat is only read. What was written for it is back once it is restored. */
   const binned = () => Boolean(store.selected().binnedUntil);
@@ -347,7 +349,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   );
 
   return (
-    <View onLayout={({ bounds }) => room.set(bounds.size.width)} class="w-full max-w-[752px] gap-2 self-center px-3 pt-1" classList={{ "pb-5": !cramped() && !isPhone, "pb-3": !cramped() && isPhone }}>
+    <View onLayout={({ bounds }) => room.set(bounds.size.width)} class="w-full max-w-(--width-column) gap-2 self-center px-3 pt-1" classList={{ "pb-5": !cramped() && !isPhone, "pb-3": !cramped() && isPhone }}>
       <If when={!cramped() || binned()}>
         {blocker()}
         <Queue store={store} />
@@ -374,9 +376,9 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
             <Each of={reading()} key={({ id }) => id}>{(item) => <View ref={(view: ViewRef) => showAdded(item().id, view)}><ReadingChip reading={item()} /></View>}</Each>
           </Scroll>
         </If>
-        <View class="flex-row gap-1" classList={{ "items-end": slim(), "items-center": !slim() }}>
-          <If when={slim()}><View class="pb-0.5">{attach()}</View></If>
-          <View class="min-w-0 flex-1">
+        <View class="flex-row items-center gap-1" classList={{ "flex-wrap": !cramped() || Boolean(dictation()) }}>
+          {/* A line of its own, or the place that its buttons leave. */}
+          <View class="min-w-0" classList={{ "flex-1": slim() || cramped(), "w-full": !slim() && !cramped(), "pl-10 pointer-coarse:pl-[calc(var(--touch)+4px)]": slim() }}>
             <MessageInput
               ref={input}
               autoFocus={platform.desktop || Boolean(props.editing)}
@@ -397,30 +399,30 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               }}
             />
           </View>
-          <If when={cramped()}>{blocker(() => input?.blur())}<If when={!dictation()}>{sending()}</If></If>
-          <If when={slim()}><View class="cursor-default flex-row items-center gap-1 pb-0.5">{picker()}<DictateButton dictations={store.dictations} onPress={dictate} />{sending()}</View></If>
+          <If when={cramped()}>{blocker(() => input?.blur())}</If>
+          <Each of={cramped() ? [] : wrongModel() ? [...problems(), t("composer.textOnly")] : problems()}>
+            {(problem) => <Text role="alert" class="w-full px-3 text-sm leading-5 text-destructive">{problem}</Text>}
+          </Each>
+          <If when={waits() && !cramped()}>
+            <View class="w-full flex-row items-center gap-2 pl-3 pr-1">
+              <Text class="min-w-0 flex-1 text-sm leading-5 text-muted-foreground">{t("composer.waits")}</Text>
+              <Button size="xs" label={t("common.cancel")} onPress={holdBack} />
+            </View>
+          </If>
+          <If when={!dictation()} else={<View class="w-full"><DictationBar dictation={dictation()!} sends={!props.editing} /></View>}>
+            {/* Before the field to the eye, but after it for the keyboard, in one row as in two. */}
+            <If when={!cramped()}><View class="cursor-default" classList={{ "absolute bottom-0.5 left-0": slim() }} style={swapped()}>{attach()}</View></If>
+            <View class="min-w-0 cursor-default flex-row items-center gap-1" classList={{ "flex-1": !slim() && !cramped(), "self-end pb-0.5": slim() }} style={swapped()}>
+              <If when={!cramped()}>
+                <If when={researches() && !props.editing}><TurnedOn icon={icons.listChecks} label={t("research.on")} off={t("research.turnOff")} onPress={() => { store.setResearching(false); refocus(); }} /></If>
+                <If when={searches() && !props.editing}><TurnedOn icon={icons.globe} label={t("webSearch.on")} off={t("webSearch.turnOff")} onPress={() => { store.engine.setSearch(false); refocus(); }} /></If>
+                <View class="min-w-0" classList={{ "flex-1": !slim(), "items-start": isPhone, "items-end": !isPhone }}>{picker()}</View>
+                <DictateButton dictations={store.dictations} onPress={dictate} />
+              </If>
+              {sending()}
+            </View>
+          </If>
         </View>
-        <Each of={cramped() ? [] : wrongModel() ? [...problems(), t("composer.textOnly")] : problems()}>
-          {(problem) => <Text role="alert" class="px-3 text-sm leading-5 text-destructive">{problem}</Text>}
-        </Each>
-        <If when={waits() && !cramped()}>
-          <View class="flex-row items-center gap-2 pl-3 pr-1">
-            <Text class="min-w-0 flex-1 text-sm leading-5 text-muted-foreground">{t("composer.waits")}</Text>
-            <Button size="xs" label={t("common.cancel")} onPress={holdBack} />
-          </View>
-        </If>
-        <If when={!dictation()} else={<DictationBar dictation={dictation()!} sends={!props.editing} />}>
-        <If when={!cramped() && !slim()}>
-        <View class="cursor-default flex-row items-center gap-1" style={dictated ? createMotion({ enter: SWAP }).style : undefined}>
-          {attach()}
-          <If when={researches() && !props.editing}><TurnedOn icon={icons.listChecks} label={t("research.on")} off={t("research.turnOff")} onPress={() => { store.setResearching(false); refocus(); }} /></If>
-          <If when={searches() && !props.editing}><TurnedOn icon={icons.globe} label={t("webSearch.on")} off={t("webSearch.turnOff")} onPress={() => { store.engine.setSearch(false); refocus(); }} /></If>
-          <View class={`min-w-0 flex-1 ${isPhone ? "items-start" : "items-end"}`}>{picker()}</View>
-          <DictateButton dictations={store.dictations} onPress={dictate} />
-          {sending()}
-        </View>
-        </If>
-        </If>
       </View>
       </If>
     </View>

@@ -1934,8 +1934,12 @@ test("on a phone the message box of a new chat is at the foot, where the first m
   }
   await page.setViewportSize({ width: 1280, height: 844 });
   await page.getByRole("button", { name: "New chat", exact: true }).first().click();
-  // In the middle of the page with what is above it, no longer at the foot.
-  await expect.poll(top).toBeLessThan(844 * 0.6);
+  // On a wide page it stands right under the greeting, and both around the middle.
+  const greeting = page.getByText("What can I help with?");
+  await expect.poll(async () => {
+    const words = await greeting.boundingBox();
+    return words.y < 844 / 2 && 844 / 2 < await top() + 100 && await top() - words.y - words.height < 60;
+  }).toBe(true);
 });
 
 for (const colorScheme of ["light", "dark"]) {
@@ -1969,6 +1973,32 @@ for (const colorScheme of ["light", "dark"]) {
     await expect.poll(async () => Math.min(...await contrasts())).toBeGreaterThan(quiet * 1.3);
   });
 }
+
+test("the menu of the message box stays open, with its place, when the box goes from one row to two", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).first().click({ force: true });
+  const field = page.getByRole("textbox", { name: "Message", exact: true });
+  const add = page.getByRole("button", { name: "Add", exact: true });
+  const rows = async () => Math.abs((await add.boundingBox()).y - (await field.boundingBox()).y) < 20 ? 1 : 2;
+  await expect.poll(rows).toBe(1);
+  // The field comes before its buttons for the keyboard, in one row as in two.
+  await field.focus();
+  await page.keyboard.press("Tab");
+  await expect(add).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowDown");
+  const chosen = () => page.evaluate(() => document.activeElement.textContent);
+  await expect.poll(chosen).toBe("Add files");
+  for (const [width, lines] of [[825, 2], [1440, 1]]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(rows).toBe(lines);
+    await expect(page.getByRole("menuitem")).toHaveCount(4);
+    expect(await chosen()).toBe("Add files");
+  }
+  await page.keyboard.press("Escape");
+  await expect(add).toBeFocused();
+});
 
 test("from the empty message field, a key edits the last message and another regenerates the reply", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 640 });

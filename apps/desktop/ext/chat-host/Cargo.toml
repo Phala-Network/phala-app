@@ -1,0 +1,71 @@
+[package]
+name = "chat-host"
+version = "0.1.0"
+description = "The chat service from an app: the sealed channel, the encryption of chats, and their copy on the device"
+license = "Apache-2.0"
+edition = "2021"
+publish = false
+
+[features]
+# Dictation. An app without it asks for no microphone.
+microphone = ["dep:apple-speech", "dep:chat-recorder", "dep:nsh-platform-android"]
+# Reading aloud. On iPhone it goes on while the screen is off.
+voices = ["dep:apple-speech"]
+# For tests alone: trusts the hardware described in the file CHAT_TEST_ROOT. No release build compiles it.
+test-root = ["chat-channel/test-root", "dep:base64", "test-folder"]
+# For tests alone: a folder for the files of an app that has none. It trusts nothing more.
+test-folder = ["uuid/v4"]
+
+[dependencies]
+base64 = { version = "0.23", optional = true }
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
+chat-channel = { path = "../../chat-channel" }
+chat-recorder = { path = "../../chat-recorder", optional = true }
+chat-records = { path = "../../chat-records" }
+hex = "0.4"
+keyring-core = "1"
+nsh-core = "=0.12.0"
+private-fs = { path = "../../private-fs" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["rt", "sync"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tracing = "0.1"
+uuid = "1"
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+apple-speech = { path = "../../apple-speech", optional = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+nsh-platform-android = { version = "=0.12.0", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+# Apple's systems show these when they first ask, and end an app that asks without them.
+[package.metadata.nsh.features.microphone.ios.infoPlist]
+NSMicrophoneUsageDescription = "Phala writes down what you say."
+
+[package.metadata.nsh.features.microphone.ios.infoPlistStrings.zh-Hans]
+NSMicrophoneUsageDescription = "Phala 把你说的话写成文字。"
+
+[package.metadata.nsh.features.microphone.macos.infoPlist]
+NSMicrophoneUsageDescription = "Phala writes down what you say."
+
+[package.metadata.nsh.features.microphone.macos.infoPlistStrings.zh-Hans]
+NSMicrophoneUsageDescription = "Phala 把你说的话写成文字。"
+
+[package.metadata.nsh.features.microphone.macos.entitlements]
+"com.apple.security.device.audio-input" = true
+
+[package.metadata.nsh.features.microphone.android]
+permissions = ["android.permission.RECORD_AUDIO"]
+
+[package.metadata.nsh.features.voices.ios.infoPlist]
+UIBackgroundModes = ["audio"]
+
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"

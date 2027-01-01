@@ -1,0 +1,53 @@
+{
+  "name": "Phala",
+  "id": "com.phala.app",
+  "version": "0.0.1",
+  "locales": ["zh"],
+  "entry": "App.tsx",
+  "icon": {
+    "ios": "icon/iphone.png",
+    "android": { "foreground": "icon/android.png", "background": "#CDFA50", "monochrome": "icon/android.png" }
+  },
+  "theme": "src/nsh/theme.json",
+  "dependencies": {
+    "phone-host": { "path": "../../ext/phone-host" },
+    "pdf-reader": { "path": "../../ext/pdf-reader" },
+    "chat-host": { "path": "../../ext/chat-host", "features": ["microphone", "voices"] },
+    "nsh-extra": { "version": "0.12.0", "features": ["camera", "share"] },
+    "nsh-oauth2": { "version": "0.4.0" }
+  },
+  "capabilities": {
+    "clipboard": true,
+    "picker": true,
+    "share": true,
+    "notifications": true,
+    "webview": { "hosts": [] },
+    "openUrl": { "schemes": ["https", "http", "mailto"] }
+  },
+  "fileTypes": [{
+    "name": "Text, images and documents",
+    "mimeTypes": [
+      "text/plain", "text/*", "image/*", "application/json", "application/pdf",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    ],
+    "contentTypes": [
+      "public.text", "public.image", "public.json", "com.adobe.pdf",
+      "org.openxmlformats.wordprocessingml.document",
+      "org.openxmlformats.presentationml.presentation",
+      "org.openxmlformats.spreadsheetml.sheet"
+    ]
+  }],
+  "ios": {
+    "entitlements": { "com.apple.security.application-groups": ["group.com.phala.app"] },
+    "extensions": [{
+      "path": "share/iphoneos/Share.appex",
+      "simulatorPath": "share/iphonesimulator/Share.appex",
+      "entitlements": { "com.apple.security.application-groups": ["group.com.phala.app"] }
+    }],
+    "infoPlist": { "NSCameraUsageDescription": "Phala adds the photo you take to your message." },
+    "infoPlistStrings": { "zh-Hans": { "NSCameraUsageDescription": "Phala 会把你拍的照片添加到消息中。" } }
+  },
+  "android": { "allowBackup": false }
+}

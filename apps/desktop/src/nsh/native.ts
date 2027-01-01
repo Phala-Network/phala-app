@@ -1,15 +1,16 @@
 import { platform as device } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import { mainWindow } from "./main-window";
-import { AuthoredError } from "../shared/lib/error-message";
+import { SETTINGS_WINDOW } from "./settings-window";
+import { ServiceError } from "../shared/lib/error-message";
 let PapHost: typeof import("pap-host").PapHost;
 import { createDesktopApi, type Backend, type UiPlatform, type UiTransport } from "../shared/backends/create-api";
 import { UNAVAILABLE_STATE } from "../shared/contracts";
-import type { DownloadEvent, UiEvent, UiEventPayloads } from "../shared/contracts";
+import type { DownloadEvent, TextCode, UiEvent, UiEventPayloads } from "../shared/contracts";
 
 async function invoke<T>(method: string, params: object = {}): Promise<T> {
-  const reply: { result: T } | { error: { message: string } } = JSON.parse(await PapHost.call(method, JSON.stringify(params)));
-  if ("error" in reply) throw new AuthoredError(reply.error.message);
+  const reply: { result: T } | { error: { message: string; messageCode?: TextCode } } = JSON.parse(await PapHost.call(method, JSON.stringify(params)));
+  if ("error" in reply) throw new ServiceError(reply.error.message, reply.error.messageCode);
   return reply.result;
 }
 
@@ -21,8 +22,8 @@ function eventStream(onProgress: (event: DownloadEvent) => void): UiTransport["s
   async function next() {
     running = true;
     try {
-      // The app root is an invisible host. Only the workspace window owns focus.
-      const background = Window.get("main")?.state()?.focused === false;
+      // The app root is an invisible host. Only the workspace window and that of the settings own focus.
+      const background = Window.get("main")?.state()?.focused === false && !Window.get(SETTINGS_WINDOW)?.state()?.focused;
       const messages: (Message | { event: "pap://download"; payload: DownloadEvent })[] = JSON.parse(await PapHost.drainEvents(background));
       for (const message of messages) {
         if (message.event === "pap://download") onProgress(message.payload);
@@ -46,7 +47,7 @@ function eventStream(onProgress: (event: DownloadEvent) => void): UiTransport["s
 }
 
 export async function createBackend(): Promise<Backend> {
-  PapHost = (await import("pap-host")).PapHost;
+  ({ PapHost } = await import("pap-host"));
   let download: ((event: DownloadEvent) => void) | undefined;
   async function closeWindow() {
     const win = Window.get("main");
@@ -54,7 +55,7 @@ export async function createBackend(): Promise<Backend> {
     await mainWindow.close(
       win,
       () => invoke<boolean>("tray_available"),
-      device.os === "macos" ? (visible) => PapHost.setDockVisible(visible) : undefined,
+      device.os === "macos" && !Window.get(SETTINGS_WINDOW) ? (visible) => PapHost.setDockVisible(visible) : undefined,
     );
   }
   if (await invoke<boolean>("started_at_login") && !mainWindow.requested()) await closeWindow();
@@ -87,6 +88,19 @@ export async function createBackend(): Promise<Backend> {
     selectProfileBackup: () => invoke("select_profile_backup"),
     saveProfileExport: () => invoke("export_profiles"),
     saveDiagnosticsExport: () => invoke("export_diagnostics"),
+    saveFile: (name, content) => PapHost.saveFile(name, typeof content === "string" ? new TextEncoder().encode(content) : content),
+    readPdf: (file, room) => PapHost.readPdf(file, room),
+    shrinkPicture: (file, side) => PapHost.shrinkPicture(file, side),
+    chatSignIn: {
+      finish: (login) => invoke("chat_sign_in", login),
+      cancel: (id) => invoke("chat_cancel_sign_in", { id }),
+      payers: () => invoke("chat_payers"),
+      usePayer: (payer) => invoke("chat_use_payer", { payer }),
+      removePayer: (payer) => invoke("chat_remove_payer", { payer }),
+      balance: (payer) => invoke("chat_balance", { payer }),
+      endKeys: () => invoke("chat_end_keys"),
+      signOut: () => invoke("chat_sign_out"),
+    },
     requestNotificationPermission: () => invoke("request_notification_permission"),
     openNotificationSettings: () => invoke("open_notification_settings"),
     revealSettingsFile: () => invoke("reveal_settings_file"),

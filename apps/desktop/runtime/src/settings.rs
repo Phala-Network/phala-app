@@ -153,6 +153,12 @@ impl Snapshot {
         Some(&credential.api_key)
     }
 
+    /// Whether any profile has it, also one that cannot use it now.
+    pub(crate) fn holds_key(&self, key: &str) -> bool {
+        let mut credentials = self.credentials.profiles.values();
+        credentials.any(|credential| credential.api_key == key)
+    }
+
     pub fn active_key(&self) -> Option<&str> {
         self.profile_key(&self.config.active_profile)
     }
@@ -749,11 +755,11 @@ pub fn parse_credentials(text: &str) -> Result<Parsed<Credentials>, String> {
         config::validate_profile_id(id)
             .map_err(|message| invalid(vec!["profiles", id], message))?;
         profile.api_key = config::validate_api_key(&profile.api_key)
-            .map_err(|message| invalid(vec!["profiles", id, "api-key"], message))?;
+            .map_err(|message| invalid(vec!["profiles", id, "api-key"], message.text))?;
     }
     if let Some(password) = &credentials.web_ui.password {
         crate::web_ui::password::validate(password)
-            .map_err(|message| invalid(vec!["web-ui", "password"], message))?;
+            .map_err(|message| invalid(vec!["web-ui", "password"], message.text))?;
     }
     if let Some(hash) = &credentials.web_ui.password_hash {
         if !crate::web_ui::password::is_hash(hash) {

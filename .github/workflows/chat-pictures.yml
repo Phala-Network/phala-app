@@ -1,0 +1,42 @@
+# Shows how Chat looks on Windows, which no Linux container can. Nothing is signed or published.
+name: Chat pictures
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/chat-pictures.yml'
+      - 'apps/desktop/AppWithChat.tsx'
+      - 'apps/desktop/scripts/picture-windows.ps1'
+      - 'apps/desktop/src/nsh/shell.tsx'
+      - 'apps/desktop/src/nsh/chat/ChatLayout.tsx'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chat-pictures-${{ github.ref }}
+  # It builds for twenty minutes: a push waits for it instead of starting it over.
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/desktop-rust-toolchain
+      - uses: ./.github/actions/desktop-node
+      - name: Take pictures
+        shell: pwsh
+        # NSH compiles all that an app depends on for speed. A picture needs none, and compiling takes most of the job.
+        run: |
+          Add-Content "$env:CARGO_HOME/config.toml" "`n[profile.dev.package.`"*`"]`nopt-level = 0`ndebug = false"
+          apps/desktop/scripts/picture-windows.ps1 "$env:RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-pictures
+          path: ${{ runner.temp }}/pictures
+          retention-days: 14

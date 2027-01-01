@@ -1,6 +1,7 @@
 // Backend DTOs and constants are generated from Rust; this file adds renderer-only shapes.
 import type {
   AboutLink,
+  AccountBalance,
   Appearance,
   ConfidentialProfileInput,
   AccountBalanceTarget,
@@ -28,6 +29,12 @@ export * from "./contracts.generated";
 
 /** What the UI method `M` answers, as the Rust contracts declare it. */
 type UiResult<M extends UiMethod> = Promise<UiResponses[M]>;
+
+/** Where a key of the chat may still work, and the account's name where it is known. */
+export interface ChatKeyLeft {
+  provider: Exclude<ServiceProvider, "custom">;
+  account?: string;
+}
 
 export interface DesktopApi {
   startBackendService(): UiResult<"start_backend_service">;
@@ -74,6 +81,30 @@ export interface DesktopApi {
   /** Saves where the user chooses, unless they cancel. */
   saveProfileExport(): Promise<void>;
   saveDiagnosticsExport(): Promise<void>;
+  /** Saves a text or a file where the user chooses. False when they cancel; desktop only. */
+  saveFile: ((name: string, content: string | Uint8Array<ArrayBuffer>) => Promise<boolean>) | undefined;
+  /** The pages of a PDF as JSON, for `documents/pdf-native.ts`; desktop only. */
+  readPdf: ((file: Uint8Array, room: number) => Promise<string>) | undefined;
+  /** A picture with at most `side` pixels on its longer side, for `chat/attachments.ts`; desktop only. */
+  shrinkPicture: ((file: Uint8Array, side: number) => Promise<Uint8Array>) | undefined;
+  /** The chat's own keys, one for each way to pay, which stay on the native side; desktop only. */
+  chatSignIn: {
+    /** Takes the key of an account login that was authorized into use, for the requests of this account alone.
+        False when the login was cancelled first: then nothing has changed. */
+    finish(login: { id: string; account: string; /** As the user knows it. */ name?: string; payer: string; profile: ConfidentialProfileInput; workspaceId?: number; funding?: AccountFunding }): Promise<boolean>;
+    /** Cancels an account login, until its key is in use. A key that was made ends with `endKeys`. */
+    cancel(id: string): Promise<void>;
+    /** Those that have a key, and first the one that pays. */
+    payers(): Promise<string[]>;
+    usePayer(payer: string): Promise<void>;
+    /** Not the one that pays. */
+    removePayer(payer: string): Promise<void>;
+    balance(payer: string): Promise<AccountBalance | null>;
+    /** Ends the given-up keys that no reply can be using, and tells which could not be, the first time. */
+    endKeys(): Promise<ChatKeyLeft[]>;
+    /** Tells which keys may still work. */
+    signOut(): Promise<ChatKeyLeft[]>;
+  } | undefined;
   importProfiles(backup: ProfileBackup): UiResult<"import_profiles">;
   saveNotificationSettings(config: NotificationPreferences): UiResult<"save_notification_settings">;
   requestNotificationPermission(): Promise<NotificationPermissionStatus>;

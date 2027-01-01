@@ -4,6 +4,7 @@ import { agentIntegrationsLocked, completeAgentStatuses, readAgentIntegrations, 
 import type { AgentAccessStatus, AgentStatus } from "../../shared/contracts";
 import { ask } from "../confirm";
 import { api, backendUnavailable, capabilities, notify, report, resettingSettings, state } from "../session";
+import { t } from "../i18n";
 
 /** The agent whose background service keeps the settings it started with. */
 const SERVICE_AGENT = "codex";
@@ -80,7 +81,7 @@ export const agentsView = {
   /** Why the agents can't be listed yet: access is being checked, required or granted. */
   detectionLabel: (): string | undefined => {
     const status = agentsView.access();
-    return status === "authorized" ? undefined : authorizing() ? "Waiting for access" : status ? "Access required" : "Checking access";
+    return status === "authorized" ? undefined : authorizing() ? t("agents.waiting") : status ? t("agents.required") : t("agents.checking");
   },
   /** No detection result has arrived yet, and none has failed. */
   detecting: () => !loaded() && !agentsView.problem(),
@@ -109,19 +110,19 @@ export async function setConnection(agent: AgentStatus, connect: boolean, focusW
     const status = await api.setAgentConnection(agent.id, connect);
     if (started !== epoch) return;
     agents.update((list) => list.map((entry) => entry.id === status.id ? status : entry));
-    notify(`${agent.name} ${connect ? "connected" : "disconnected"}.`);
+    notify(t(connect ? "agents.connectedNow" : "agents.disconnectedNow", { agent: agent.name }));
     if (agent.id !== SERVICE_AGENT || !await api.agentServiceRunning(agent.id).catch(() => false) || started !== epoch) return;
     focusWindow?.();
     const confirmed = await ask({
-      title: "Stop Codex's background service?",
-      message: "Codex's background service still has the previous settings. Stopping it ends running Codex sessions; it starts again the next time you open Codex.",
-      cancelLabel: "Later",
-      confirmLabel: "Stop Codex Service",
+      title: t("agents.codexTitle"),
+      message: t("agents.codexText"),
+      cancelLabel: t("agents.later"),
+      confirmLabel: t("agents.codexStop"),
       destructive: true,
     });
     if (!confirmed || started !== epoch) return;
     await api.stopAgentService(agent.id);
-    if (started === epoch) notify("Codex's background service stopped.");
+    if (started === epoch) notify(t("agents.codexStopped"));
   } catch (error) {
     if (started !== epoch) return;
     focusWindow?.();
@@ -147,16 +148,19 @@ export async function openWebsite(agent: AgentStatus): Promise<void> {
   }
 }
 
+/** A saved agent keeps pointing at the Local API, which refuses it until protection is verified. */
+export const working = (agent: AgentStatus) => agent.connected && state().protection.phase === "protected";
+
 /** The state a row shows, from the change under way to the agent's own. */
 export function presence(agent: AgentStatus, detectionLabel: string | undefined): { label: string; tone: "success" | "warning" | "danger" | "neutral" } {
   const change = pending()[agent.id];
   if (detectionLabel) return { label: detectionLabel, tone: "neutral" };
-  if (change !== undefined) return { label: change ? "Connecting…" : "Disconnecting…", tone: "neutral" };
-  if (!agent.installed) return { label: "Not detected", tone: "neutral" };
-  if (agent.attention) return { label: "Needs attention", tone: "warning" };
-  if (agent.error) return { label: "Error", tone: "danger" };
-  if (agent.connected) return { label: "Connected", tone: "success" };
-  // Saved, its own configuration restored until protection resumes.
-  if (agent.recorded) return { label: "Inactive", tone: "neutral" };
-  return { label: "Not connected", tone: "neutral" };
+  if (change !== undefined) return { label: change ? t("agents.connecting") : t("agents.disconnecting"), tone: "neutral" };
+  if (!agent.installed) return { label: t("agents.missing"), tone: "neutral" };
+  if (agent.attention) return { label: t("agents.attention"), tone: "warning" };
+  if (agent.error) return { label: t("agents.error"), tone: "danger" };
+  if (working(agent)) return { label: t("agents.connected"), tone: "success" };
+  // Saved, and waiting until protection resumes.
+  if (agent.recorded) return { label: t("agents.inactive"), tone: "neutral" };
+  return { label: t("agents.notConnected"), tone: "neutral" };
 }

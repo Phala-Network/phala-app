@@ -1,10 +1,13 @@
 use desktop_core::contracts::{
     AccountBalance, AccountBalanceTarget, AccountFunding, AccountLoginDetails, AccountSaveResult,
 };
+use desktop_core::protocol::ChatKey;
 use tokio::sync::{MappedMutexGuard, MutexGuard as AsyncMutexGuard};
 
 use super::*;
-use crate::account_login::PendingLogin;
+use crate::account_texts::{installation_id, CHAT_INSTALLATION, PHALA_NAME};
+use crate::local_state::UnusedKey;
+use account_login::{PendingLogin, Reason};
 
 fn save_outcome(result: &watch::Receiver<AccountSaveResult>) -> AccountSaveResult {
     // Hold the read guard through the closure check so a final send cannot
@@ -12,44 +15,134 @@ fn save_outcome(result: &watch::Receiver<AccountSaveResult>) -> AccountSaveResul
     let outcome = result.borrow();
     if matches!(*outcome, AccountSaveResult::Running) && result.has_changed().is_err() {
         return AccountSaveResult::Failed {
-            error: "Account: Save was interrupted. Check the saved profile before retrying.".into(),
+            error: Text::AccountSaveInterrupted.into(),
         };
     }
     outcome.clone()
 }
 
+/// With its address in the form that the settings keep.
+fn as_kept(mut profile: ConfidentialProfileInput) -> Result<ConfidentialProfileInput, Error> {
+    profile.remote_url = desktop_core::config::resolve_profile(profile.clone(), None)
+        .map_err(Error::refused)?
+        .remote_url;
+    Ok(profile)
+}
+
+// Else the chat hears nothing of a key that comes at the end.
+const _: () = assert!(
+    account_login::GIVING_UP.as_secs() + 10 < desktop_core::client::CANCEL_TIMEOUT.as_secs()
+);
+
 impl DesktopRuntime {
     /// The sign-in in progress.
     async fn pending_login(&self) -> Result<MappedMutexGuard<'_, PendingLogin>, Error> {
         AsyncMutexGuard::try_map(self.account_login.lock().await, Option::as_mut)
-            .map_err(|_| "Account sign-in is no longer active.".into())
+            .map_err(|_| Error::refused(Text::AccountSignInEnded))
     }
 
-    pub(super) async fn cancel_pending(&self, pending: &mut PendingLogin) -> Result<(), Error> {
+    /// Gives up the sign-in in progress, and ends the key that was made for it.
+    async fn cancel_pending(
+        self: &Arc<Self>,
+        slot: &mut Option<PendingLogin>,
+    ) -> Result<(), Error> {
+        let Some(pending) = slot.as_mut() else {
+            return Ok(());
+        };
         let key = self.load_profile_key(pending.profile_id())?;
         pending.protect_saved_key(key.as_deref()).await;
-        pending.cancel().await
+        pending.cancel().await?;
+        if let Some(pending) = slot.take() {
+            // The key may still be on its way. Nobody waits for that.
+            drop(self.give_up(pending));
+        }
+        Ok(())
+    }
+
+    /// Ends the key of a sign-in that was given up, once it is there, also when whoever gave it
+    /// up is gone. Fails where there can be a key that only the user can delete.
+    fn give_up(self: &Arc<Self>, pending: PendingLogin) -> JoinHandle<Result<(), Error>> {
+        let runtime = self.clone();
+        tokio::spawn(async move {
+            let phala = pending.phala.clone();
+            let ended = match pending.unused_key().await {
+                Ok(Some((provider, key))) => {
+                    let unused = UnusedKey {
+                        provider,
+                        key,
+                        tries: 0,
+                        after: 0,
+                    };
+                    // Kept before Phala is asked: nobody gets this key again.
+                    let kept = runtime.local_state.update(|state| {
+                        state.unused_keys.push(unused.clone());
+                        Ok::<_, Error>(())
+                    });
+                    if let Err(error) = kept {
+                        tracing::warn!("The key of a cancelled sign-in is not kept: {error}");
+                    }
+                    runtime.end_unused(unused, &phala).await
+                }
+                Ok(None) => Ok(()),
+                Err(error) => Err(error.into()),
+            };
+            if let Err(error) = &ended {
+                runtime.report_error(error.clone());
+            }
+            ended
+        })
+    }
+
+    /// Where the provider cannot be asked now, the key stays for another time, after a pause
+    /// that grows up to an hour.
+    async fn end_unused(&self, mut unused: UnusedKey, phala: &str) -> Result<(), Error> {
+        let ended = self.end_key(unused.provider, &unused.key, phala).await;
+        let in_vain = account_login::Error::Account(Reason::KeyNotDeleted).into();
+        self.local_state.update(|state| {
+            state.unused_keys.retain(|other| other.key != unused.key);
+            if ended.as_ref().is_err_and(|error| *error != in_vain) {
+                unused.after = desktop_core::now_secs() + (60 << unused.tries.min(6)).min(3600);
+                unused.tries += 1;
+                state.unused_keys.push(unused);
+            }
+            Ok::<_, Error>(())
+        })?;
+        match ended {
+            Err(error) if error == in_vain => Err(Error::account(Text::AccountAnswerLost)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Those whose pause is over.
+    pub(super) async fn end_unused_keys(&self) {
+        let state = self.local_state.read().unwrap_or_default();
+        for unused in state.unused_keys {
+            if unused.after <= desktop_core::now_secs() {
+                let (phala, _) = account_login::phala_at();
+                if let Err(error) = self.end_unused(unused, phala).await {
+                    self.report_error(error);
+                }
+            }
+        }
     }
 
     pub async fn begin_account_login(
         self: &Arc<Self>,
         profile: ConfidentialProfileInput,
     ) -> Result<desktop_core::account::LoginPresentation, Error> {
-        let mut slot = self.account_login.try_lock().map_err(|_| {
-            Error::account(
-                "Account: An account operation is in progress. Finish it before signing in again.",
-            )
-        })?;
-        if let Some(pending) = slot.as_mut() {
-            if pending.is_active() && pending.profile_id() != profile.id {
-                return Err(Error::account(
-                    "Account: Another sign-in is open. Finish or cancel it in the other window.",
-                ));
-            }
-            self.cancel_pending(pending).await?;
+        let mut slot = self
+            .account_login
+            .try_lock()
+            .map_err(|_| Error::account(Text::AccountBusy))?;
+        if slot
+            .as_ref()
+            .is_some_and(|pending| pending.is_active() && pending.profile_id() != profile.id)
+        {
+            return Err(Error::account(Text::AccountSignInOpen));
         }
-        *slot = None;
-        let pending = crate::account_login::begin(profile).await?;
+        self.cancel_pending(&mut slot).await?;
+        let profile = as_kept(profile)?;
+        let pending = account_login::begin(profile, PHALA_NAME).await?;
         let presentation = pending.presentation.clone();
         *slot = Some(pending);
         Ok(presentation)
@@ -59,7 +152,7 @@ impl DesktopRuntime {
         self: &Arc<Self>,
         id: String,
     ) -> Result<Option<AccountLoginDetails>, Error> {
-        self.pending_login().await?.poll(&id).await
+        Ok(self.pending_login().await?.poll(&id).await?)
     }
 
     pub fn begin_account_save(
@@ -83,7 +176,7 @@ impl DesktopRuntime {
             }
             if matches!(outcome, AccountSaveResult::Running) {
                 return Ok(AccountSaveResult::Failed {
-                    error: "Account: Another save is in progress. Wait for it to finish.".into(),
+                    error: Text::AccountSaveBusy.into(),
                 });
             }
         }
@@ -101,7 +194,7 @@ impl DesktopRuntime {
                     state: Box::new(state.into()),
                 },
                 Err(error) => AccountSaveResult::Failed {
-                    error: desktop_core::protocol::Error::from(error).message,
+                    error: Message::from(desktop_core::protocol::Error::from(error)).into(),
                 },
             };
             sender.send_replace(result);
@@ -117,9 +210,7 @@ impl DesktopRuntime {
         let (_, result) = operation
             .as_ref()
             .filter(|(id, _)| id == operation_id)
-            .ok_or(Error::account(
-                "Account: Save outcome is unavailable. Check the saved profile before retrying.",
-            ))?;
+            .ok_or(Error::account(Text::AccountSaveUnknown))?;
         Ok(save_outcome(result))
     }
 
@@ -134,8 +225,15 @@ impl DesktopRuntime {
         let mut slot = self.account_login.lock().await;
         let credential = slot
             .as_mut()
-            .ok_or("Account sign-in is no longer active.")?
-            .credential(&id, &profile, workspace_id, funding, overflow_to_credits)
+            .ok_or(Error::refused(Text::AccountSignInEnded))?
+            .credential(
+                &id,
+                &as_kept(profile.clone())?,
+                || installation_id(&profile.id),
+                workspace_id,
+                funding,
+                overflow_to_credits,
+            )
             .await?;
         let saved = self
             .persist_configuration(
@@ -152,20 +250,74 @@ impl DesktopRuntime {
         self.finish_configuration(saved)
     }
 
+    /// The chat keeps the key itself. No profile gets it.
+    pub async fn finish_chat_login(
+        &self,
+        id: String,
+        profile: ConfidentialProfileInput,
+        workspace_id: Option<i64>,
+        funding: Option<AccountFunding>,
+    ) -> Result<ChatKey, Error> {
+        let mut slot = self.account_login.lock().await;
+        let issued = account_login::finish(
+            &mut slot,
+            &id,
+            &as_kept(profile)?,
+            || installation_id(CHAT_INSTALLATION),
+            workspace_id,
+            funding,
+        )
+        .await?;
+        Ok(ChatKey {
+            key: issued.key,
+            account_id: issued.account_id,
+            active: issued.active,
+        })
+    }
+
+    /// Waits until it is known what became of its key, for the page to tell it.
+    pub async fn cancel_chat_login(self: &Arc<Self>, id: &str) -> Result<(), Error> {
+        let mut slot = self.account_login.lock().await;
+        let pending = slot.take_if(|pending| pending.presentation.id == id);
+        drop(slot);
+        match pending {
+            Some(pending) => self
+                .give_up(pending)
+                .await
+                .map_err(|_| "The sign-in could not be given up.")?,
+            None => Ok(()),
+        }
+    }
+
+    /// Ends a key at its provider, unless a profile uses it.
+    pub async fn end_key(
+        &self,
+        provider: ServiceProvider,
+        key: &str,
+        phala: &str,
+    ) -> Result<(), Error> {
+        let snapshot = self.settings.cleanup_snapshot()?;
+        let snapshot = snapshot.ok_or("The profiles cannot be read now.")?;
+        if snapshot.holds_key(key) {
+            return Ok(());
+        }
+        Ok(account_login::end_key(provider, key, phala).await?)
+    }
+
     pub async fn account_details(&self, profile_id: String) -> Result<AccountLoginDetails, Error> {
         let snapshot = self.settings.snapshot()?;
         let profile = snapshot
             .config
             .profiles
             .get(&profile_id)
-            .ok_or("Profile not found")?;
+            .ok_or(Error::refused(Text::ProfileGone))?;
         if !account_key(profile.provider, &profile.auth) {
             return Err("Connect RedPill to select a workspace".into());
         }
         let key = snapshot
             .profile_key(&profile_id)
-            .ok_or("This profile has no saved credential")?;
-        crate::account_login::account_details(key).await
+            .ok_or(Error::refused(Text::ProfileSignedOut))?;
+        Ok(account_login::account_details(key).await?)
     }
 
     pub async fn account_balance(
@@ -178,7 +330,7 @@ impl DesktopRuntime {
                     .get(format!("login:{id}"), async {
                         let (provider, secret) =
                             self.pending_login().await?.balance_credential(&id).await?;
-                        crate::account_login::account_balance(&provider, &secret).await
+                        Ok(account_login::account_balance(&provider, &secret).await?)
                     })
                     .await
             }
@@ -189,7 +341,7 @@ impl DesktopRuntime {
                     .profile_views(&snapshot)
                     .into_iter()
                     .find(|profile| profile.id == profile_id)
-                    .ok_or("Profile not found")?;
+                    .ok_or(Error::refused(Text::ProfileGone))?;
                 let key = snapshot.profile_key(&profile_id);
                 let credential = profile.credential_ref.as_deref().unwrap_or_default();
                 if profile.auth.is_api_key() {
@@ -203,7 +355,7 @@ impl DesktopRuntime {
                         .balances
                         .get(
                             format!("profile:{profile_id}:{credential}:{url}"),
-                            crate::account_login::key_usage(service.clone(), key),
+                            crate::key_usage::key_usage(service.clone(), key),
                         )
                         .await;
                     if !self
@@ -215,25 +367,23 @@ impl DesktopRuntime {
                     }
                     return result;
                 }
-                let key = key.ok_or("Connect the account to view its balance")?;
+                let key = key.ok_or(Error::refused(Text::ProfileSignedOut))?;
                 self.balances
-                    .get(
-                        format!("profile:{profile_id}:{credential}"),
-                        crate::account_login::account_balance(&profile.provider, key),
-                    )
+                    .get(format!("profile:{profile_id}:{credential}"), async {
+                        Ok(account_login::account_balance(&profile.provider, key).await?)
+                    })
                     .await
             }
         }
     }
 
-    pub async fn cancel_account_login(&self, id: String) -> Result<(), Error> {
+    pub async fn cancel_account_login(self: &Arc<Self>, id: String) -> Result<(), Error> {
         let mut slot = self.account_login.lock().await;
-        if let Some(pending) = slot
-            .as_mut()
-            .filter(|pending| pending.presentation.id == id)
+        if slot
+            .as_ref()
+            .is_some_and(|pending| pending.presentation.id == id)
         {
-            self.cancel_pending(pending).await?;
-            *slot = None;
+            self.cancel_pending(&mut slot).await?;
         }
         Ok(())
     }

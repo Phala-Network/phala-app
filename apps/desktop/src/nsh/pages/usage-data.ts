@@ -1,15 +1,11 @@
 import type { UsagePage } from "../../shared/contracts";
-import { formatDay } from "../../shared/lib/format";
+import { type UsageMetric } from "../../shared/lib/format";
+import { formatDay } from "../../shared/lib/intl";
+import { t } from "../i18n";
 
-export const DATE_PRESETS = {
-  "24h": "Today",
-  "7d": "Last 7 days",
-  "30d": "Last 30 days",
-  "90d": "Last 90 days",
-  all: "All time",
-} as const;
+export const DATE_PRESETS = ["24h", "7d", "30d", "90d", "all"] as const;
 
-export type DatePreset = keyof typeof DATE_PRESETS;
+export type DatePreset = (typeof DATE_PRESETS)[number];
 /** A preset, or a custom range of local days written `yyyy-mm-dd`. */
 export type UsageRange = { preset: DatePreset } | { preset: "custom"; from: string; to: string };
 
@@ -40,13 +36,12 @@ export function usageDateBounds(range: UsageRange, now = new Date()): { start?: 
 }
 
 export function usageDateLabel(range: UsageRange): string {
-  if (range.preset !== "custom") return DATE_PRESETS[range.preset];
+  if (range.preset !== "custom") return t(`usage.preset.${range.preset}`);
   const from = parseDay(range.from);
   const to = parseDay(range.to);
-  return from && to ? `${formatDay(from.getTime())} – ${formatDay(to.getTime())}` : "Custom range";
+  return from && to ? `${formatDay(from.getTime())} – ${formatDay(to.getTime())}` : t("usage.customRange");
 }
 
-export type UsageMetric = "tokens" | "cost" | "requests";
 
 /** The theme's `chart-1`…`chart-10` tokens; unknown and other models take `chart-other`. */
 const SERIES_COLORS = ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5", "chart-6", "chart-7", "chart-8", "chart-9", "chart-10"] as const;
@@ -62,7 +57,7 @@ export type ChartRow = { period: string } & Record<string, number | string>;
  * series and the rest are Other; colors follow the sorted model names, so a
  * model keeps its color across filters.
  */
-export function modelChartData(page: Pick<UsagePage, "modelSeries" | "series" | "models">, metric: UsageMetric, bounds: { start?: Date; end?: Date }): { rows: ChartRow[]; series: ChartSeries[]; monthly: boolean } {
+export function modelChartData(page: Pick<UsagePage, "modelSeries" | "series" | "models">, metric: UsageMetric, bounds: { start?: Date; end?: Date }, nameOf = (model: string) => model): { rows: ChartRow[]; series: ChartSeries[]; monthly: boolean } {
   const amount = (point: UsagePage["modelSeries"][number]) => metric === "cost" ? point.costUsd : metric === "tokens" ? point.tokens : point.requests;
   const totals = new Map<string | null, number>();
   for (const point of page.modelSeries) totals.set(point.model, (totals.get(point.model) ?? 0) + amount(point));
@@ -73,10 +68,10 @@ export function modelChartData(page: Pick<UsagePage, "modelSeries" | "series" | 
   const colorDomain = [...new Set([...page.models, ...models.filter((model): model is string => model !== null)])].sort();
   const series: ChartSeries[] = models.slice(0, 10).map((model, index) => ({
     key: `model${index}`,
-    label: model ?? "Unknown model",
+    label: model === null ? t("usage.unknownModel") : nameOf(model),
     color: model === null ? OTHER_COLOR : SERIES_COLORS[colorDomain.indexOf(model) % SERIES_COLORS.length],
   }));
-  if (models.length > 10) series.push({ key: "other", label: "Other", color: OTHER_COLOR });
+  if (models.length > 10) series.push({ key: "other", label: t("usage.other"), color: OTHER_COLOR });
   const keyOf = new Map(models.map((model, index) => [model, index < 10 ? `model${index}` : "other"]));
   const today = startOfDay(new Date());
   // SQLite groups matching requests by the service's local day. At either

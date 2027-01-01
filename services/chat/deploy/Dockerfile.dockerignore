@@ -1,0 +1,17 @@
+*
+!apps/desktop/Cargo.toml
+!apps/desktop/*/Cargo.toml
+!apps/desktop/*/src
+!apps/desktop/cli
+!apps/desktop/aci-client
+!services/chat
+**/node_modules
+**/target
+**/tests
+**/fixtures
+# Cargo reads every member of the workspace. This one is not built.
+!apps/desktop/tests/chat/Cargo.toml
+!apps/desktop/tests/chat/src
+!services/chat/migrations
+# A manifest names this one, and Cargo wants the file.
+!apps/desktop/aci-client/tests/release_list.rs

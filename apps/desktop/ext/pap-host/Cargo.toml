@@ -12,12 +12,14 @@ name = "dock"
 harness = false
 
 [features]
-mac-app-store = ["private-ai-proxy-core/mac-app-store"]
+mac-app-store = ["private-ai-proxy-core/mac-app-store", "apple-native-keyring-store/protected"]
 
 [dependencies]
 private-ai-proxy-core = { path = "../../core" }
-nsh-core = "=0.10.0"
+chat-host = { path = "../chat-host" }
+nsh-core = "=0.12.0"
 base64 = "0.23"
+keyring-core = "1"
 minisign-verify = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 tempfile = "3"
@@ -33,7 +35,8 @@ tracing = "0.1"
 auto-launch = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-updater = "=0.10.0"
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
+nsh-updater = "=0.12.0"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication"] }
 objc2-service-management = "0.3"
 objc2-user-notifications = "0.3"
@@ -43,12 +46,25 @@ objc2 = "0.6"
 block2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = { version = "1", default-features = false }
 windows-registry = "0.101"
 windows = { version = "0.101", features = ["UI_Notifications"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "6"
+zbus-secret-service-keyring-store = { version = "2", features = ["crypto-rust"] }
+
+# Not built from here. NSH asks for any 0.12 of these, and a newer one beside
+# its other crates does not fit. This holds them at one version in the workspace
+# that `nsh` generates, which has no lock of ours.
+[target.'cfg(any())'.dependencies]
+nsh-dev = "=0.12.0"
+nsh-i18n = "=0.12.0"
+nsh-macros = "=0.12.0"
+nsh-package = "=0.12.0"
 
 [dev-dependencies]
+hex = "0.4"
+sha2 = "0.11"
 minisign = "0.11"
-nsh-core = { version = "=0.10.0", features = ["declarations"] }
+nsh-core = { version = "=0.12.0", features = ["declarations"] }

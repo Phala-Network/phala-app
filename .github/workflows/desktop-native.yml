@@ -38,6 +38,9 @@ permissions:
 
 env:
   CARGO_BUILD_JOBS: 2
+  # Nothing here runs a debugger, and a failed test names its file and line without it.
+  # Without debug information the builds are faster and their cache entries smaller.
+  CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_TARGET_DIR: ${{ github.workspace }}/apps/desktop/target
   PAP_RUST_CACHE_NAMESPACE: ubuntu-24.04
 
@@ -72,14 +75,14 @@ jobs:
             ${{ env.CARGO_TARGET_DIR }}/*/*/.fingerprint
             ${{ env.CARGO_TARGET_DIR }}/*/*/deps
             ${{ env.CARGO_TARGET_DIR }}/*/*/build
-          key: pap-rust-v2-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/Cargo.toml', 'apps/desktop/cli/Cargo.toml', 'apps/desktop/core/Cargo.toml', 'apps/desktop/agent-bridge/Cargo.toml', 'apps/desktop/runtime/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.lock') }}
+          key: pap-rust-v3-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/Cargo.toml', 'apps/desktop/cli/Cargo.toml', 'apps/desktop/core/Cargo.toml', 'apps/desktop/agent-bridge/Cargo.toml', 'apps/desktop/runtime/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.lock', 'apps/desktop/ext/chat-host/Cargo.toml', 'apps/desktop/ext/Cargo.lock', 'apps/desktop/ext/pdf-reader/Cargo.toml', 'apps/desktop/ext/pdf-reader/Cargo.lock') }}
           restore-keys: |
-            pap-rust-v2-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/Cargo.toml', 'apps/desktop/cli/Cargo.toml', 'apps/desktop/core/Cargo.toml', 'apps/desktop/agent-bridge/Cargo.toml', 'apps/desktop/runtime/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.lock') }}-partial-
-            pap-rust-v2-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-
+            pap-rust-v3-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/desktop/Cargo.lock', 'apps/desktop/Cargo.toml', 'apps/desktop/cli/Cargo.toml', 'apps/desktop/core/Cargo.toml', 'apps/desktop/agent-bridge/Cargo.toml', 'apps/desktop/runtime/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.toml', 'apps/desktop/ext/pap-host/Cargo.lock', 'apps/desktop/ext/chat-host/Cargo.toml', 'apps/desktop/ext/Cargo.lock', 'apps/desktop/ext/pdf-reader/Cargo.toml', 'apps/desktop/ext/pdf-reader/Cargo.lock') }}-partial-
+            pap-rust-v3-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PAP_RUST_CACHE_NAMESPACE }}-${{ env.PAP_BUILD_TARGET || 'host' }}-${{ steps.rust.outputs.cachekey }}-
       - name: Install Linux desktop dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkitgtk-6.0-dev libgtk-4-dev librsvg2-dev rpm libarchive-tools
+          sudo apt-get install -y --no-install-recommends libwebkitgtk-6.0-dev libgtk-4-dev librsvg2-dev libasound2-dev rpm libarchive-tools
       # nfpm (GoReleaser's packager) builds every Linux package.
       - name: Install nfpm
         if: runner.os == 'Linux'
@@ -89,6 +92,7 @@ jobs:
         working-directory: apps/desktop
         run: |
           npm run check
+          npm run check:features
           npm run build:web
           npm run test:release
       - name: Test Native Shell behavior headlessly
@@ -117,10 +121,39 @@ jobs:
         run: |
           cargo fmt --all -- --check
           cargo clippy --locked --workspace --all-targets -- -D warnings
-          cargo test --locked --workspace
+          # Apart from the chat, as they ship: together they would share its features of serde_json.
+          cargo test --locked --workspace --exclude aci-client --exclude chat-channel --exclude test-hardware
+          cargo test --locked --package aci-client --package chat-channel --package test-hardware --features aci-client/release-list
           cargo fmt --manifest-path ext/pap-host/Cargo.toml -- --check
           cargo clippy --locked --all-targets --manifest-path ext/pap-host/Cargo.toml -- -D warnings
           cargo test --locked --manifest-path ext/pap-host/Cargo.toml
+          cargo fmt --manifest-path ext/chat-host/Cargo.toml -- --check
+          cargo clippy --locked --all-targets --all-features --manifest-path ext/chat-host/Cargo.toml -- -D warnings
+          cargo test --locked --manifest-path ext/chat-host/Cargo.toml
+          cargo fmt --manifest-path ext/pdf-reader/Cargo.toml -- --check
+          cargo clippy --locked --all-targets --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml -- -D warnings
+          cargo test --locked --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml
+      # With what the steps before built. Hardware, models and sign-in are stand-ins.
+      - name: Use the chat in the native and in the desktop app
+        working-directory: apps/desktop
+        timeout-minutes: 15
+        run: |
+          docker run --detach --name chat-db --publish 127.0.0.1:5432:5432 --env POSTGRES_PASSWORD=test postgres:18
+          until docker exec chat-db pg_isready --quiet --host 127.0.0.1; do sleep 1; done
+          # What tests/chat/native/desktop.sh does by itself in a container.
+          echo "127.0.0.1 cloud-api.phala.com" | sudo tee --append /etc/hosts
+          sudo sysctl --quiet net.ipv4.ip_unprivileged_port_start=443
+          DATABASE_URL=postgres://postgres:test@127.0.0.1/postgres tests/chat/native/run.sh
+      - name: Keep a key in a real Secret Service
+        working-directory: apps/desktop
+        run: |
+          test="$(cargo test --locked --manifest-path ext/pap-host/Cargo.toml --lib --no-run --message-format=json | jq -r 'select(.executable) | .executable')"
+          docker run --rm --volume "$test:/host-test:ro" \
+            ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 \
+            bash -ec 'apt-get update -qq && apt-get install -y -qq --no-install-recommends dbus gnome-keyring libasound2t64 >/dev/null
+              dbus-run-session -- bash -ec "printf test | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+                /host-test --ignored --exact chat::tests::the_system_credential_store_keeps_a_key" | tee /tmp/result
+              grep -q "1 passed" /tmp/result'
       # CycloneDX SBOMs that the release job attests. They are generated on
       # every run so that a tool change fails here rather than on a release
       # tag. `--target all` covers every platform's dependencies.
@@ -149,7 +182,8 @@ jobs:
           path: ${{ runner.temp }}/sbom/
       - &save-rust-cache
         name: Save Rust dependencies
-        if: always() && !cancelled() && steps.rust-cache.outputs.cache-primary-key != '' && steps.rust-cache.outputs.cache-hit != 'true'
+        # Pull requests only read: they find the entries of their base branch, and one of their own would push those out.
+        if: always() && !cancelled() && github.event_name != 'pull_request' && steps.rust-cache.outputs.cache-primary-key != '' && steps.rust-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: *rust-cache-paths
@@ -171,7 +205,7 @@ jobs:
       - *restore-rust-cache
       - name: Test desktop libraries
         working-directory: apps/desktop
-        run: cargo test --locked --package private-ai-proxy-core --package private-ai-proxy-runtime --package private-ai-proxy-agent-bridge --lib
+        run: cargo test --locked --package private-ai-proxy-core --package private-ai-proxy-runtime --package account-login --package private-ai-proxy-agent-bridge --lib
       - *save-rust-cache
 
   # Native Windows library tests on every change: the ACL, named-pipe and
@@ -193,7 +227,7 @@ jobs:
       - *restore-rust-cache
       - name: Test desktop libraries
         working-directory: apps/desktop
-        run: cargo test --locked --package private-ai-proxy-core --package private-ai-proxy-runtime --package private-ai-proxy-agent-bridge --lib
+        run: cargo test --locked --package private-ai-proxy-core --package private-ai-proxy-runtime --package account-login --package private-ai-proxy-agent-bridge --lib
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
@@ -206,6 +240,11 @@ jobs:
           cargo clippy --locked --all-targets --package private-ai-proxy -- -D warnings
           cargo clippy --locked --all-targets --manifest-path ext/pap-host/Cargo.toml -- -D warnings
           cargo test --locked --manifest-path ext/pap-host/Cargo.toml
+          cargo test --locked --manifest-path ext/chat-host/Cargo.toml
+          cargo test --locked --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml
+      - name: Keep a key in the Credential Manager
+        working-directory: apps/desktop
+        run: cargo test --locked --manifest-path ext/pap-host/Cargo.toml --lib chat::tests::the_system_credential_store_keeps_a_key -- --ignored --exact
       - *save-rust-cache
 
   version:

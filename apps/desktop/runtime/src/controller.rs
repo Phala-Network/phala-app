@@ -21,6 +21,7 @@ use agent_bridge::{
     proxy::{self, ProxyEvent, ProxyState},
     tokens::{TokenFiles, TokenSet, LOCAL_TOOLS_AGENT},
 };
+use desktop_core::text::{Message, Text};
 use desktop_core::{
     agents::Agent,
     config::{self as settings_config, Config},
@@ -63,7 +64,7 @@ pub struct RuntimeOptions {
 
 pub struct DesktopRuntime {
     balances: crate::balance_cache::BalanceCache,
-    account_login: tokio::sync::Mutex<Option<crate::account_login::PendingLogin>>,
+    account_login: tokio::sync::Mutex<Option<account_login::PendingLogin>>,
     account_save: Mutex<
         Option<(
             String,
@@ -263,7 +264,7 @@ impl EndpointRuntime {
         let task = self.task_runtime.spawn(async move {
             if let Err(error) = proxy::serve(task_proxy, listener, drain_signal, close_signal).await
             {
-                manager.set_endpoint(config, Err(error));
+                manager.set_endpoint(config, Err(error.into()));
             }
         });
         *runtime = Some((proxy, drain, close, task));
@@ -520,7 +521,7 @@ impl DesktopRuntime {
                 .await;
                 if result.is_err() {
                     if let Some(runtime) = weak.upgrade() {
-                        runtime.report_error("Agent reconciliation could not complete; stop protection and retry".to_string());
+                        runtime.report_error(Text::AgentsNotUpdated);
                     }
                 }
             }
@@ -556,6 +557,7 @@ impl DesktopRuntime {
                 if runtime.closing() {
                     break;
                 }
+                runtime.end_unused_keys().await;
                 if runtime
                     .local_state
                     .read()
@@ -618,14 +620,15 @@ impl DesktopRuntime {
             .map_err(|_| "Agent state unavailable".into())
     }
 
-    pub fn report_error(&self, error: impl std::fmt::Display) {
-        self.manager.report_error(error.to_string());
+    pub fn report_error(&self, error: impl Into<Message>) {
+        self.manager.report_error(error.into());
     }
 
     /// Reports `error` unless the state shows it already, so a failure that
     /// repeats on every attempt publishes no new state.
     fn report_once(&self, error: Error) {
-        if self.state().error != Some(error.to_string()) {
+        let error = Message::from(error);
+        if self.state().error.message().as_ref() != Some(&error) {
             self.report_error(error);
         }
     }

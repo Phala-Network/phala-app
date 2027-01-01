@@ -1,0 +1,24 @@
+[package]
+name = "test-hardware"
+version = "0.0.0"
+description = "Machines for tests: recorded TDX evidence, signed again under a root certificate made for the test"
+license = "Apache-2.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+
+[dependencies]
+aci-protocol = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "401472efcf1a779a29a129383a9fd3eee6c750c2" }
+aws-lc-rs = "1"
+axum = "0.8"
+hex = "0.4"
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["net", "rt"] }
+urlencoding = "2"
+x509-parser = "0.18"
+
+[dev-dependencies]
+aci-client = { path = "../aci-client", features = ["test-root"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

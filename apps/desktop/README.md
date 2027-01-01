@@ -182,7 +182,7 @@ Requirements:
 - Node.js 22.22.2 or later in the 22.x series, 24.15.0 or later in the 24.x series, or 26 and newer
 - npm 12.2.3
 - Rust 1.100.1 with rustfmt and clippy
-- [Native Shell 0.10.0](https://nsh.dev/docs/installation), including the web component
+- [Native Shell 0.12.0](https://nsh.dev/docs/installation), including the web component
 - macOS 14+, Windows 10 1809+, or Linux with GTK 4.14+ and WebKitGTK 6 development packages
 - Xcode 26 or newer when generating the adaptive macOS icon
 
@@ -219,7 +219,7 @@ to embed the site. See [Web UI](docs/cli.md#web-ui) for sign-in and
 
 ## Native Shell components
 
-Screens import shared controls from `src/nsh/ui`. The controls use `nsh/base` for keyboard, focus and accessibility behavior. Reuse the icon registry in `ui/icons.ts` and the bundled publisher and provider marks in `ui/Marks.tsx`. Model IDs use the publisher before the first slash, with a generic icon for unknown publishers. Keep neutral surfaces, borders and inputs on the NSH default palette and define app tokens in `src/nsh/theme.json`. The manifest supplies the same light and dark theme on macOS, Windows, Linux and Web. Adapt layout to the available width and gate features on capabilities. Keep API calls in the screens and their domain helpers.
+Screens import shared controls from `src/nsh/ui`. The controls use `nsh/base` for keyboard, focus and accessibility behavior. Reuse the icon registry in `ui/icons.ts` and the bundled agent and provider marks in `ui/Marks.tsx`. Models are named in words, without a mark of their maker. Colors, corners, heights and text sizes are tokens in `src/nsh/theme.json`; use them instead of values of your own. `ui/fonts` bundles Figtree for text and JetBrains Mono for code, both under the SIL Open Font License; scripts they do not have, such as Chinese, come from the system's font. The manifest supplies the same light and dark theme on macOS, Windows, Linux and Web. Adapt layout to the available width and gate features on capabilities. Keep API calls in the screens and their domain helpers.
 
 Run `npm run dev:ui` from `apps/desktop` to open the standalone component preview. The root `Preview.tsx` entry loads the same manifest and theme as the application. Use the appearance selector to compare light and dark modes. CI renders both in Chromium. The examples use local state and work independently of the service. Add examples for new controls and states in `src/nsh/Preview.tsx`.
 
@@ -244,7 +244,7 @@ committed file is stale.
 
 The Rust suites cover protocol verification, local proxy behavior, lifecycle,
 configuration transactions, recovery, usage, and native command boundaries.
-Run `npm run test:ui` with the Chromium build for the locked Playwright version. The tests package the web app and preview, verify sign-in cancellation, compare both appearance screenshots, and exercise keyboard selection, form controls and dialog dismissal at phone width. The desktop workflow uses the pinned Playwright Noble image to keep fonts and browser versions reproducible. For intentional changes, run `npm run build:web` and `npm run build:ui` first. In the workflow’s Playwright image, mount `apps/desktop` as the working directory and run `node_modules/.bin/playwright test --config tests/ui/playwright.config.mjs --update-snapshots`. Inspect the changes in `tests/ui/screenshots` before committing. The WebKit sign-in check runs against the packaged application under its Content Security Policy.
+Run `npm run test:ui` with the Chromium build for the locked Playwright version. The tests package the web app and preview, verify sign-in cancellation, compare both appearance screenshots, and exercise keyboard selection, form controls and dialog dismissal at phone width. They also package the chat's demo, check its main screens with axe-core, open what a reply made, and check that the keyboard keeps its place and that a long list stays short on the page. The home of the app with Chat runs over sample data in the same way. The desktop workflow uses the pinned Playwright Noble image to keep fonts and browser versions reproducible. For intentional changes, run `npm run build:web` and `npm run build:ui` first. In the workflow’s Playwright image, mount `apps/desktop` as the working directory and run `node_modules/.bin/playwright test --config tests/ui/playwright.config.mjs --update-snapshots`. Inspect the changes in `tests/ui/screenshots` before committing. The WebKit sign-in check runs against the packaged application under its Content Security Policy.
 
 ## Overview And Usage
 

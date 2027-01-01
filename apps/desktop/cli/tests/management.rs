@@ -793,7 +793,7 @@ fn assert_desktop_follower(scenario: FollowerScenario) {
     .unwrap();
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&shell, fs::Permissions::from_mode(0o700)).unwrap();
-    let _follower = KillOnDrop::spawn(
+    let follower = KillOnDrop::spawn(
         desktop_command(&backend, "desktop_follow_fixture", &ready)
             .env("SHELL", &shell)
             .env("PAP_TEST_SHELL_STARTED", &shell_started)
@@ -838,29 +838,28 @@ fn assert_desktop_follower(scenario: FollowerScenario) {
         scenario,
         FollowerScenario::EarlyCrashes | FollowerScenario::EarlyStop
     ) {
+        let signal_follower = |signal| {
+            let pid = i32::try_from(follower.0.id()).unwrap();
+            let pid = rustix::process::Pid::from_raw(pid).unwrap();
+            rustix::process::kill_process(pid, signal).unwrap();
+        };
         let original = wait("");
         let mut previous = original.clone();
         kill();
         for _ in 0..4 {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            let gate = loop {
-                let state = backend.run(&["service", "status"]);
-                if let Some(instance) = state["backend"]["instanceId"].as_str() {
-                    if instance != previous {
-                        // Recovery holds this gate until its own version
-                        // handshake succeeds. Keep it held through the exit.
-                        if let Some(gate) = desktop_core::lock::startup(&data).unwrap() {
-                            previous = instance.to_owned();
-                            break gate;
-                        }
-                    }
-                }
-                assert!(
-                    Instant::now() < deadline,
-                    "The follower did not start another replacement"
-                );
-                std::thread::sleep(Duration::from_millis(20));
-            };
+            previous = wait_until("another replacement", 5, || {
+                let record = fs::read_to_string(data.join("backend-lifecycle")).ok()?;
+                let instance = record.strip_prefix("running:")?;
+                (instance != previous).then(|| instance.to_owned())
+            });
+            // Recovery holds this gate until its own version handshake
+            // succeeds. Keep it held through the exit.
+            let gate = wait_until("the end of the recovery", 5, || {
+                desktop_core::lock::startup(&data).unwrap()
+            });
+            // The follower attaches a second later, which the commands below
+            // can outlast on a busy machine. It waits until they are done.
+            signal_follower(rustix::process::Signal::STOP);
             if scenario == FollowerScenario::EarlyStop {
                 backend.run(&["service", "stop", "--yes"]);
             } else {
@@ -871,6 +870,7 @@ fn assert_desktop_follower(scenario: FollowerScenario) {
                 original,
                 "The follower received a replacement's state before it exited"
             );
+            signal_follower(rustix::process::Signal::CONT);
             drop(gate);
             if scenario == FollowerScenario::EarlyStop {
                 break;
@@ -926,11 +926,11 @@ fn outdated_app_fixture() {
         client.disable_login_service(),
         install(),
     ];
-    report(&json!({ "refused": refused.map(Result::unwrap_err) }).to_string());
+    report(&json!({ "refused": refused.map(|result| result.unwrap_err().text) }).to_string());
     // Stopping stays allowed; quitting after it must not install either.
     std::io::stdin().read_exact(&mut [0]).unwrap();
     client.shutdown().unwrap();
-    report(&json!({ "refusedAfterStop": install().unwrap_err() }).to_string());
+    report(&json!({ "refusedAfterStop": install().unwrap_err().text }).to_string());
 }
 
 #[cfg(unix)]

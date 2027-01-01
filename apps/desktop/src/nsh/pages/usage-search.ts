@@ -40,7 +40,7 @@ function text(value: unknown): string {
   return typeof value === "string" ? value : typeof value === "number" && Number.isFinite(value) ? String(value) : "";
 }
 
-const isPreset = (value: unknown): value is DatePreset => typeof value === "string" && Object.hasOwn(DATE_PRESETS, value);
+const isPreset = (value: unknown): value is DatePreset => DATE_PRESETS.some((preset) => preset === value);
 
 /** The filters a query string names; anything invalid falls back to its default. */
 export function parseUsageSearch(search: string): UsageFilters {

@@ -1,0 +1,119 @@
+<!doctype html>
+<!-- Shows what a model wrote, which may be hostile, without running anything of it. Only
+     the script below may run here (its hash is in the policy; `hash.mjs --write` renews it).
+     It takes one message from the app, and sends none. -->
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-7+8GeXL+XCsrcbRkMA3eHMrshl642ynUjMrEibPqu9w=' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width">
+<style>
+html, body { height: 100%; margin: 0; }
+body { background: #fff; color: #171717; font: 14px/1.5 system-ui, sans-serif; }
+body.dark { background: #171717; color: #e5e5e5; }
+iframe { display: block; border: 0; width: 100%; height: 100%; }
+main { box-sizing: border-box; min-height: 100%; padding: 16px; display: grid; place-items: safe center; }
+main img { max-width: 100%; height: auto; }
+p { margin: 0; max-width: 28em; text-align: center; }
+pre { margin: 16px 0 0; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<script>
+"use strict";
+// Parts that could reach out by themselves, or bring such parts in. The policy stops most
+// of it; host names looked up ahead of time are stopped only by there being nothing to look up.
+const PARTS = "script, link, meta, base, iframe, frame, frameset, object, embed, applet, portal, fencedframe, template";
+const ADDRESSES = new Set(["href", "xlink:href", "src", "srcset", "imagesrcset", "action", "formaction", "poster", "background", "data", "ping", "cite", "longdesc", "manifest", "profile", "codebase", "classid", "archive", "attributionsrc"]);
+
+/** Takes them out, and tells how many there were. */
+function strip(root) {
+  let found = 0;
+  for (const part of root.querySelectorAll(PARTS)) { part.remove(); found++; }
+  for (const element of root.querySelectorAll("*")) {
+    for (const { name, value } of [...element.attributes]) {
+      const own = !/^(a|area)$/i.test(element.localName) && (/^\s*data:/i.test(value) || value.trim().startsWith("#"));
+      const animates = name.toLowerCase() === "attributename" && /href|src/i.test(value);
+      if (/^on/i.test(name) || animates || (ADDRESSES.has(name.toLowerCase()) && !own)) { element.removeAttribute(name); found++; }
+    }
+  }
+  return found;
+}
+
+/** The page as text without them. Text can be read anew as something else, so it is good only once reading and writing it changes nothing. */
+function still(page) {
+  for (let turn = 0; turn < 10; turn++) {
+    const read = new DOMParser().parseFromString(page, "text/html");
+    const found = strip(read);
+    const written = "<!doctype html>" + read.documentElement.outerHTML;
+    if (!found && written === page) return page;
+    page = written;
+  }
+  throw new Error("changes with each reading");
+}
+
+/** An image neither runs scripts nor loads anything. */
+function picture(svg, label) {
+  const element = new DOMParser().parseFromString(svg, "text/html").querySelector("svg");
+  const [, , width, height] = (element.getAttribute("viewBox") ?? "").trim().split(/[\s,]+/).map(Number);
+  if (width > 0 && height > 0 && !/^[\d.]+(px)?$/.test(element.getAttribute("width") ?? "")) {
+    element.setAttribute("width", width);
+    element.setAttribute("height", height);
+    element.style.maxWidth = "";
+  }
+  const image = new Image();
+  image.alt = label;
+  image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(element));
+  return image;
+}
+
+/** The greys and the green of the app. Mermaid makes the rest of them, but shades of its own that are too alike for what stands side by side. */
+function colors(dark) {
+  const shades = dark ? ["#4a6a21", "#434c45", "#6d9234", "#2d4413", "#5c675d", "#577c28", "#2f3631", "#80a83f"]
+    : ["#b7dc7c", "#dce1dc", "#8fb84f", "#e3f1cb", "#b3beb4", "#a5cc68", "#eef1ee", "#7da33f"];
+  return {
+    darkMode: dark, fontFamily: "system-ui, sans-serif", useGradient: false, dropShadow: "none", ...(dark
+      ? { background: "#171717", primaryColor: "#262c27", primaryBorderColor: "#8fb84f", primaryTextColor: "#f2f5ee", lineColor: "#b6c0b6", secondaryColor: "#343b35", tertiaryColor: "#1f2420", noteBkgColor: "#2d4413", noteTextColor: "#f2f5ee", noteBorderColor: "#8fb84f", activeTaskBkgColor: "#4a6a21", activeTaskBorderColor: "#8fb84f", doneTaskBkgColor: "#434c45", doneTaskBorderColor: "#b6c0b6" }
+      : { background: "#ffffff", primaryColor: "#f1f4f1", primaryBorderColor: "#5f8a1c", primaryTextColor: "#171717", lineColor: "#59625a", secondaryColor: "#e3e8e3", tertiaryColor: "#f8faf8", noteBkgColor: "#e3f1cb", noteTextColor: "#171717", noteBorderColor: "#5f8a1c", activeTaskBkgColor: "#b7dc7c", activeTaskBorderColor: "#5f8a1c" }),
+    ...Object.fromEntries(shades.flatMap((shade, index) => [[`pie${index + 1}`, shade], [`git${index}`, shade], [`cScale${index}`, shade], [`cScaleInv${index}`, dark ? "#b6c0b6" : "#59625a"], [`gitBranchLabel${index}`, dark ? "#f2f5ee" : "#171717"]])),
+    xyChart: { plotColorPalette: (dark ? ["#a3d234", "#b6c0b6"] : ["#5f8a1c", "#59625a"]).join(",") },
+  };
+}
+
+async function draw(source, library, dark) {
+  // Handed over by the app only for a diagram: it is large. The semicolon undoes its "use strict", which would keep its variables from the page.
+  (0, eval)(";" + library);
+  mermaid.initialize({ startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true, htmlLabels: false, theme: "base", themeVariables: colors(dark) });
+  return (await mermaid.render("diagram", source)).svg;
+}
+
+let done = false;
+addEventListener("message", async ({ source: from, data }) => {
+  // In an app's web view the message comes from the app itself, in a browser from the page around this one.
+  if (done || from !== (parent === window ? null : parent)) return;
+  done = true;
+  const { kind, source, label, failed, library, dark } = JSON.parse(data);
+  const main = document.createElement("main");
+  try {
+    if (kind === "page") {
+      const frame = document.createElement("iframe");
+      frame.setAttribute("sandbox", "");
+      frame.title = label;
+      frame.srcdoc = still(source);
+      return document.body.replaceChildren(frame);
+    }
+    const image = picture(kind === "diagram" ? await draw(source, library, dark) : source, label);
+    await image.decode();
+    document.body.classList.toggle("dark", kind === "diagram" && dark);
+    main.append(image);
+  } catch {
+    document.body.classList.toggle("dark", dark);
+    main.append(Object.assign(document.createElement("p"), { textContent: failed }));
+    main.firstChild.setAttribute("role", "alert");
+    main.append(Object.assign(document.createElement("pre"), { textContent: source }));
+  }
+  document.body.replaceChildren(main);
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,374 @@
+//! Copies of chats that anybody with their link may read.
+
+use crate::*;
+
+const MIB: usize = 1024 * 1024;
+
+pub fn in_days(days: i64) -> String {
+    let format = &time::format_description::well_known::Rfc3339;
+    let time = time::OffsetDateTime::now_utc() + time::Duration::days(days);
+    time.format(format).unwrap()
+}
+
+pub fn path(share: Uuid, chat: Uuid, expires_at: &str) -> String {
+    let link = hex::encode([5; 73]);
+    format!("/v1/shares/{share}?chat={chat}&sealed_link={link}&expires_at={expires_at}&read_to=0")
+}
+
+/// Makes a link to this copy, for a week. The status and the kind of a refusal.
+async fn share(device: &Device, share: Uuid, chat: Uuid, copy: &[u8]) -> (u16, Value) {
+    let made = device
+        .send("PUT", &path(share, chat, &in_days(7)), copy)
+        .await;
+    match made.status {
+        204 => (204, Value::Null),
+        status => (status, made.kind().await),
+    }
+}
+
+/// Somebody with a link and a browser, and nothing else.
+async fn open(instance: &str, share: impl ToString) -> reqwest::Response {
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let address = format!("{instance}/v1/shares/{}/content", share.to_string());
+    let request = client.get(address).header("origin", SHARE_PAGE);
+    request.send().await.unwrap()
+}
+
+async fn listed(device: &Device) -> Vec<Value> {
+    let mut answer = device.get("/v1/shares").await.json().await;
+    std::mem::take(answer["shares"].as_array_mut().unwrap())
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_stranger_reads_a_copy_until_its_link_ends(pool: PgPool) {
+    let logged = logged();
+    let (_, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::made(&device).await;
+    let features = device.get("/v1/features").await.json().await;
+    assert_eq!(features["shares"]["page"], SHARE_PAGE);
+    let copy = b"a sealed copy".repeat(20_000);
+    let id = Uuid::new_v4();
+    let stored = async || {
+        let vault = device.get("/v1/vault").await.json().await;
+        vault["stored_bytes"].as_u64().unwrap() as usize
+    };
+    let before = stored().await;
+    // A second time, as after an answer that was lost, makes no other.
+    let made = path(id, chat.id, &in_days(7));
+    for _ in 0..2 {
+        assert_eq!(device.send("PUT", &made, &copy).await.status, 204);
+    }
+    let seen = open(&device.instance, id).await;
+    assert_eq!(seen.status(), 200);
+    let headers = seen.headers().clone();
+    for (name, value) in [
+        ("access-control-allow-origin", SHARE_PAGE),
+        ("cache-control", "no-store"),
+        ("x-robots-tag", "noindex"),
+        ("x-content-type-options", "nosniff"),
+    ] {
+        assert_eq!(headers[name], value);
+    }
+    assert!(seen.bytes().await.unwrap() == copy);
+    let links = listed(&device).await;
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0]["id"], id.to_string());
+    assert_eq!(links[0]["chat_id"], chat.id.to_string());
+    assert_eq!(links[0]["sealed_link"], hex::encode([5; 73]));
+    assert_eq!(links[0]["bytes"], copy.len());
+    assert_eq!(links[0]["removed"], false);
+
+    // Whatever the reason, a stranger learns nothing of it.
+    let refusal = async |id: String| {
+        let refused = open(&device.instance, id).await;
+        assert_eq!(refused.headers()["cache-control"], "no-store");
+        (refused.status(), refused.text().await.unwrap())
+    };
+    let unknown = refusal(Uuid::new_v4().to_string()).await;
+    assert_eq!(unknown.0, 404);
+    assert_eq!(refusal("nonsense".into()).await, unknown);
+    // Asking for the headers alone gets none of it, and counts as no opening.
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let address = format!("{}/v1/shares/{id}/content", device.instance);
+    let head = client.head(address).header("origin", SHARE_PAGE);
+    assert_eq!(head.send().await.unwrap().status(), 405);
+    for over in ["expires_at", "removed_at"] {
+        let set = |to: &str| format!("update shares set {over} = {to}");
+        let was = if over == "expires_at" {
+            "now() + interval '7 days'"
+        } else {
+            "null"
+        };
+        let change = sqlx::AssertSqlSafe(set("now() - interval '1 second'"));
+        sqlx::query(change).execute(&pool).await.unwrap();
+        assert_eq!(refusal(id.to_string()).await, unknown);
+        // The owner is told if the operator took it away.
+        let left = listed(&device).await;
+        let removed = left.first().map(|link| link["removed"].clone());
+        assert_eq!(removed, (over == "removed_at").then(|| json!(true)));
+        let change = sqlx::AssertSqlSafe(set(was));
+        sqlx::query(change).execute(&pool).await.unwrap();
+        assert_eq!(open(&device.instance, id).await.status(), 200);
+    }
+
+    let end = format!("/v1/shares/{id}");
+    // Only the owner ends it, and it counts as stored until then.
+    let other = Device::new(&device.instance, "redpill", "sk-bob").await;
+    other.make_vault().await;
+    assert_eq!(other.delete(&end).await.status, 204);
+    assert!(listed(&other).await.is_empty());
+    assert_eq!(open(&device.instance, id).await.status(), 200);
+    assert_eq!(stored().await, before + copy.len());
+    for _ in 0..2 {
+        assert_eq!(device.delete(&end).await.status, 204);
+    }
+    assert_eq!(refusal(id.to_string()).await, unknown);
+    assert_eq!(stored().await, before);
+    let left: i64 = sqlx::query_scalar("select count(*) from shares")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+
+    let logs = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+    let lines: Vec<_> = logs
+        .lines()
+        .filter(|line| line.contains("chat_service"))
+        .collect();
+    let route = "/v1/shares/{share}/content";
+    assert!(lines.iter().any(|line| line.contains(route)));
+    assert!(!lines.iter().any(|line| line.contains(&id.to_string())));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_link_ends_for_good_with_the_bin_and_an_erasure(pool: PgPool) {
+    let (_, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::made(&device).await;
+    let id = Uuid::new_v4();
+    assert_eq!(share(&device, id, chat.id, b"copy").await.0, 204);
+    let bin = format!("/v1/chats/{}/bin", chat.id);
+    assert_eq!(device.send("PUT", &bin, b"").await.status, 200);
+    assert_eq!(open(&device.instance, id).await.status(), 404);
+    let late = share(&device, Uuid::new_v4(), chat.id, b"copy").await;
+    assert_eq!(late, (409, json!("binned")));
+    assert_eq!(device.delete(&bin).await.status, 200);
+    assert_eq!(open(&device.instance, id).await.status(), 404);
+
+    let id = Uuid::new_v4();
+    assert_eq!(share(&device, id, chat.id, b"copy").await.0, 204);
+    let message = Uuid::now_v7();
+    let record = format!("/v1/chats/{}/records/{message}", chat.id);
+    let write = |revision: i64| json!({ "revision": revision, "ciphertext": chat.seal(message, revision, &json!({})) });
+    assert_eq!(device.put(&record, &write(1)).await.status, 200);
+    assert_eq!(open(&device.instance, id).await.status(), 200);
+    let mut shell = write(2);
+    shell["id"] = json!(message);
+    let state = device.state_of(chat.id).await;
+    let erasure = json!({ "state": state, "messages": [shell] });
+    let erase = format!("/v1/chats/{}/erase", chat.id);
+    let erased = device.post_json(&erase, &erasure).await;
+    assert_eq!(erased.status, 204);
+    assert_eq!(open(&device.instance, id).await.status(), 404);
+    // A copy from before that may hold the message, and is refused.
+    let next = path(Uuid::new_v4(), chat.id, &in_days(7));
+    assert_eq!(device.send("PUT", &next, b"copy").await.status, 409);
+    let read_to = device.changes("").await["cursor"].clone();
+    let next = next.replace("read_to=0", &format!("read_to={read_to}"));
+    assert_eq!(device.send("PUT", &next, b"copy").await.status, 204);
+}
+
+/// However a link ends, and whoever knows its id and content.
+#[sqlx::test(migrations = false)]
+async fn an_address_is_used_once(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let stranger = Device::new(&device.instance, "redpill", "sk-bob").await;
+    stranger.make_vault().await;
+    let theirs = ChatOnDevice::made(&stranger).await;
+    let run = async |statement: &'static str| {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    };
+    let left = async || -> i64 {
+        let count = sqlx::query_scalar("select count(*) from shares");
+        count.fetch_one(&pool).await.unwrap()
+    };
+    // Every instance begins with it.
+    let upkeep = async || {
+        let _other = Instance::start(&upstream, &pool).await;
+        let done = async {
+            while left().await > 0 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        let done = tokio::time::timeout(PATIENCE, done);
+        done.await.expect("the upkeep removes it");
+    };
+    for end in ["one", "all", "removed", "expiry", "chat", "vault"] {
+        let chat = ChatOnDevice::made(&device).await;
+        let id = Uuid::new_v4();
+        assert_eq!(share(&device, id, chat.id, b"copy").await.0, 204);
+        assert_eq!(open(&device.instance, id).await.status(), 200);
+        let delete = async |path: String| {
+            assert_eq!(device.delete(&path).await.status, 204);
+        };
+        match end {
+            "one" => delete(format!("/v1/shares/{id}")).await,
+            "all" => delete("/v1/shares".into()).await,
+            "removed" => {
+                run("update shares set removed_at = now()").await;
+                let again = share(&device, id, chat.id, b"copy").await;
+                assert_eq!(again, (409, json!("conflict")));
+                delete(format!("/v1/shares/{id}")).await;
+            }
+            "expiry" => {
+                run("update shares set expires_at = now()").await;
+                let again = share(&device, id, chat.id, b"copy").await;
+                assert_eq!(again, (409, json!("conflict")));
+                upkeep().await;
+            }
+            "chat" => assert_eq!(device.delete_chat(chat.id).await.status, 204),
+            _ => delete("/v1/vault".into()).await,
+        }
+        assert_eq!(left().await, 0, "{end}");
+        let taken = share(&stranger, id, theirs.id, b"another").await;
+        assert_eq!(taken, (409, json!("conflict")), "{end}");
+        if end != "vault" {
+            let own = ChatOnDevice::made(&device).await;
+            let taken = share(&device, id, own.id, b"copy").await;
+            assert_eq!(taken, (409, json!("conflict")), "{end}");
+        }
+        assert_eq!(open(&device.instance, id).await.status(), 404, "{end}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn links_have_limits(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::made(&device).await;
+    let id = Uuid::new_v4();
+    let large = vec![7; 20 * MIB + 1];
+    assert_eq!(
+        share(&device, id, chat.id, &large).await,
+        (413, json!("tooLarge"))
+    );
+    let valid = path(id, chat.id, &in_days(30));
+    for (wrong, status) in [
+        (path(id, chat.id, &in_days(31)), 400),
+        (path(id, chat.id, &in_days(-1)), 400),
+        (path(id, Uuid::now_v7(), &in_days(7)), 404),
+        // The settings, which are kept as a chat.
+        (path(id, device.vault, &in_days(7)), 400),
+        (valid.replacen("0505", "", 1), 400),
+        (format!("{valid}&later=1"), 400),
+    ] {
+        assert_eq!(device.send("PUT", &wrong, b"copy").await.status, status);
+    }
+    assert_eq!(device.send("PUT", &valid, b"").await.status, 400);
+    assert_eq!(device.send("PUT", &valid, &large[1..]).await.status, 204);
+    // The id belongs to another link.
+    let taken = share(&device, id, ChatOnDevice::made(&device).await.id, b"copy").await;
+    assert_eq!(taken, (409, json!("conflict")));
+    let other = device.with_other_vault([3; 32]);
+    other.make_vault().await;
+    let foreign = share(&other, Uuid::new_v4(), chat.id, b"copy").await;
+    assert_eq!(foreign, (404, json!("notFound")));
+
+    // Ending them makes no room for more on this day.
+    for _ in 1..20 {
+        let next = Uuid::new_v4();
+        assert_eq!(share(&device, next, chat.id, b"copy").await.0, 204);
+        let end = format!("/v1/shares/{next}");
+        assert_eq!(device.delete(&end).await.status, 204);
+    }
+    let next = async || share(&device, Uuid::new_v4(), chat.id, b"copy").await;
+    assert_eq!(next().await, (429, json!("rateLimit")));
+    let yesterday = "update vaults set shares_made_on = shares_made_on - 1";
+    sqlx::query(yesterday).execute(&pool).await.unwrap();
+    assert_eq!(next().await.0, 204);
+    sqlx::query(
+        "with new as (insert into share_ids select gen_random_uuid() from generate_series(1, 98) returning id)
+         insert into shares (id, vault_id, chat_id, sealed_link, ciphertext, expires_at)
+         select new.id, vault_id, chat_id, sealed_link, 'x', expires_at
+         from new, (select * from shares limit 1) one",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(next().await, (413, json!("storageFull")));
+
+    // An instance without a page for them makes none, and shows none.
+    let without = |config: &mut Config| config.share_page = None;
+    let without = Instance::start_with(&upstream, &pool, without).await;
+    let elsewhere = device.at(without.address).await;
+    let features = elsewhere.get("/v1/features").await.json().await;
+    assert!(features.get("shares").is_none());
+    // A device without the vault's key learns it from the list.
+    for (instance, sharing) in [(&elsewhere, false), (&device, true)] {
+        let vaults = thief_of(instance).get("/v1/vaults").await.json().await;
+        assert_eq!(vaults["sharing"], sharing);
+    }
+    let refused = share(&elsewhere, Uuid::new_v4(), chat.id, b"copy").await;
+    assert_eq!(refused, (404, json!("notFound")));
+    assert_eq!(open(&elsewhere.instance, id).await.status(), 404);
+}
+
+#[sqlx::test(migrations = false)]
+async fn readers_never_hold_up_an_owner(pool: PgPool) {
+    let (_, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::made(&device).await;
+    let id = Uuid::new_v4();
+    assert_eq!(share(&device, id, chat.id, b"copy").await.0, 204);
+    let copy = vec![7; 20 * MIB];
+    sqlx::query("update shares set ciphertext = $1")
+        .bind(&copy)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // An owner who waited for readers would be refused at some point.
+    let served = async || {
+        for _ in 0..5 {
+            ChatOnDevice::made(&device).await;
+        }
+        assert_eq!(start(&device, "quick").await.1, 201);
+    };
+    // They take what they can and read nothing of it.
+    let mut unread = Vec::new();
+    loop {
+        let answer = open(&device.instance, id).await;
+        if answer.status() != 200 {
+            assert_eq!(answer.status(), 429);
+            break;
+        }
+        unread.push(answer);
+    }
+    assert_eq!(unread.len(), 3);
+    served().await;
+    // A vault that is being changed keeps no reader waiting, nor the reverse.
+    unread.clear();
+    let mut busy = pool.begin().await.unwrap();
+    sqlx::query("select from vaults for update")
+        .execute(&mut *busy)
+        .await
+        .unwrap();
+    let whole = open(&device.instance, id).await.bytes().await;
+    assert!(whole.unwrap() == copy);
+    busy.rollback().await.unwrap();
+    // The table does not answer, and many strangers wait for it, again and again.
+    let mut busy = pool.begin().await.unwrap();
+    sqlx::query("lock table shares in access exclusive mode")
+        .execute(&mut *busy)
+        .await
+        .unwrap();
+    let waiting: Vec<_> = (0..60)
+        .map(|_| {
+            let instance = device.instance.clone();
+            tokio::spawn(async move {
+                loop {
+                    assert_eq!(open(&instance, Uuid::new_v4()).await.status(), 503);
+                }
+            })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    served().await;
+    still_wait(waiting);
+}

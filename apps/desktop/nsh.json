@@ -4,6 +4,7 @@
   "version": "0.17.0",
   "entry": "src/nsh/App.tsx",
   "theme": "src/nsh/theme.json",
+  "locales": ["zh"],
   "icon": {
     "macos": "src-tauri/icons/icon.png",
     "windows": "src-tauri/icons/icon.png",
@@ -14,6 +15,18 @@
     "org.dstack.private-ai-proxy"
   ],
   "dependencies": {
+    "chat-host": {
+      "path": "./ext/chat-host",
+      "features": [
+        "microphone",
+        "voices"
+      ],
+      "targets": [
+        "macos",
+        "windows",
+        "linux"
+      ]
+    },
     "pap-host": {
       "path": "./ext/pap-host",
       "version": "0.17.0",

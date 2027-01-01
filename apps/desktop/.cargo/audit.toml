@@ -22,14 +22,19 @@ ignore = [
     # https://github.com/rpgp/rpgp/pull/923
     "RUSTSEC-2026-0620",
 
-    # CLI -> dcap-qvl, runtime -> oauth2 and Native Shell -> nsh-base all still
-    # depend on chrono in their latest releases. This advisory reports maintenance status.
-    # https://github.com/Phala-Network/dcap-qvl/pull/267
+    # runtime -> oauth2 and Native Shell -> nsh-base still depend on chrono in
+    # their latest releases, and the CLI does through the runtime. This advisory reports maintenance status.
     # https://github.com/ramosbugs/oauth2-rs/issues/351
     "RUSTSEC-2026-0543",
 
-    # Native Shell -> nsh-base -> syntect still depends on bincode in its latest
-    # release. This advisory reports maintenance status. It reads syntax
-    # definitions that are part of the program.
+    # pdf-reader -> pdf_oxide still depends on ttf-parser in its latest
+    # release. This advisory reports maintenance status. On the desktop the
+    # reader is a process of its own, with limits on time and memory.
+    # https://github.com/harfbuzz/ttf-parser/issues/217
+    "RUSTSEC-2026-0192",
+
+    # Native Shell -> nsh-base -> syntect and chat-colors -> syntect still depend
+    # on bincode in its latest release. This advisory reports maintenance status.
+    # It reads syntax definitions that are part of the program.
     "RUSTSEC-2025-0141",
 ]

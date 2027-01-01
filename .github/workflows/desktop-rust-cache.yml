@@ -1,0 +1,32 @@
+name: Desktop Rust cache
+
+# Pull requests into the integration branch read its cache entries, and only a push can save them.
+# This is the whole verification, once whenever dependencies change. Delete it with the branch:
+# `desktop-native.yml` does the same for main.
+on:
+  push:
+    branches: [feat/chat-pilot]
+    paths:
+      - .github/workflows/desktop-rust-cache.yml
+      - .github/actions/desktop-rust-toolchain/**
+      - apps/desktop/rust-toolchain.toml
+      - apps/desktop/**/Cargo.toml
+      - apps/desktop/**/Cargo.lock
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    # As much as the release jobs inside ask for, which only run for a tag.
+    # The jobs that run here have the workflow's own `contents: read`.
+    permissions:
+      actions: write
+      artifact-metadata: write
+      attestations: write
+      contents: write
+      id-token: write
+    uses: ./.github/workflows/desktop-native.yml

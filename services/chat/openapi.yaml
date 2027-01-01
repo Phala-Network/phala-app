@@ -1,0 +1,2380 @@
+openapi: 3.1.1
+info:
+  title: Phala chat service
+  version: 0.1.0-draft
+  license: {name: Apache-2.0, identifier: Apache-2.0}
+  description: |
+    Every operation tagged `sealed` is served only inside OHTTP E2EE v3
+    (`POST /.well-known/ohttp-gateway`). The outer request shows a network
+    observer no path, credential or body.
+
+    The client first verifies the instance's attestation report with its own
+    nonce, checks the measured release against the signed release list, and
+    checks that the report lists the sealing key. Each instance has its own key.
+
+    Compatibility: changes are additive. Clients ignore members, events and
+    message parts they do not know. The service refuses a request with a member or
+    a query parameter it does not know: `invalidRequest`. So a new client that meets
+    an older instance never has something else done than it meant. Members of
+    `messages` are the gateway's, and pass unread.
+
+    Ciphertext is base64 of `version (1 byte) || nonce (24) || XChaCha20-Poly1305
+    output`. Its associated data is the JCS form (RFC 8785) of
+    `{"v":1,"account":…,"chat":…,"record":…,"revision":…}`; a blob uses `"blob"`
+    in place of `record` and `revision`.
+
+    A user's chats are in a **vault**, under an account key that only the user's
+    devices have. A user may have several vaults side by side, and none ever
+    takes the place of another. In the sealed formats, `account` is the vault's
+    id.
+
+    A sign-in key says whose vaults these are. It opens none alone: every other
+    sealed operation also needs the access secret, which only a device with the
+    account key can make, and which says which vault is meant. The exceptions are
+    marked with `account` alone. Without the secret of one of the user's vaults
+    the answer is `locked`.
+
+    With the secret of a vault of theirs that was deleted with this secret in the last
+    90 days it is `vaultDeleted` (410), and `vault` names it. Only then does a client delete its
+    key and copy, and only if that is the vault its key is for. `locked` never means
+    a deletion: the key was replaced, the vault went without its key after 90 unused
+    days, the deletion is longer ago, the database was restored, or the sign-in is
+    another person's. The client keeps what it has and
+    shows it as locked, whether or not `GET /v1/vaults` lists the vault.
+
+    A vault has three requests at work at a time, and so have all requests of a
+    person that show no secret. More of them wait, and get `rateLimit` after 10
+    seconds. A request that waits for changes, or follows a
+    run, does not count. An answer with `retry_after` may be asked again.
+servers:
+  - url: https://{instance}
+    description: One instance. `GET /v1/instances` lists them.
+    variables:
+      instance: {default: chat-1.example.com}
+security:
+  - {account: [], access: []}
+tags:
+  - {name: outer, description: Reachable without a seal. Carries nothing private.}
+  - {name: sealed, description: Served only inside the sealed channel.}
+
+paths:
+  /.well-known/ohttp-gateway:
+    get:
+      operationId: sealingKey
+      tags: [outer]
+      security: []
+      summary: The instance's OHTTP key configuration
+      responses:
+        "200":
+          description: Untrusted until an attestation report lists the same key.
+          content: {application/ohttp-keys: {}}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      operationId: sealedRequest
+      tags: [outer]
+      security: []
+      summary: One sealed request
+      description: >-
+        The sealed request names this host as its authority and carries a `Date`
+        within 300 seconds of the service's. It is served once: the same bytes
+        again get a sealed `conflict`. A `Date` outside the window gets a sealed 400 of
+        problem type `date` with the service's `Date`. A client that corrects its
+        clock by it also makes its run ids with the corrected time.
+
+        Zero bytes may follow the Binary HTTP message inside the seal (RFC 9292
+        §3.8). A client adds as many as `fixtures/sizes.json` says for the length of
+        the message, so that its size says little. They do not count for the limits
+        of a request. JSON answers end with spaces for the same reason, and each
+        answer has a field `padding` without a meaning.
+      requestBody:
+        required: true
+        content: {message/ohttp-chunked-req: {}}
+      responses:
+        "200":
+          description: The sealed response, streamed as it is produced.
+          content: {message/ohttp-chunked-res: {}}
+        "400": {description: The key is not this instance's current key. The client verifies again and does not resend.}
+        "413": {description: The sealed request is too large.}
+  /v1/aci/attestation:
+    get:
+      operationId: attestation
+      tags: [outer]
+      security: []
+      summary: The ACI attestation report for a nonce
+      description: Served outside and inside the sealed channel. A client asks inside, before it trusts the key.
+      parameters:
+        - {name: nonce, in: query, required: true, schema: {type: string, pattern: "^[0-9a-f]{64}$"}}
+      responses:
+        "200":
+          description: An `aci/1` report.
+          content: {application/json: {schema: {type: object}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/instances:
+    get:
+      operationId: instances
+      tags: [outer]
+      security: []
+      summary: The instances and whether they take new runs
+      description: Untrusted routing data. The client verifies any instance before use.
+      responses:
+        "200":
+          description: The instances.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [instances]
+                properties:
+                  instances:
+                    type: array
+                    items:
+                      type: object
+                      required: [url, accepting]
+                      properties:
+                        url: {type: string, format: uri}
+                        accepting:
+                          type: boolean
+                          description: >-
+                            False while it drains before an update. It then answers a new
+                            run with 503 and everything else as before. Each instance knows
+                            this only of itself, so ask the one that refused.
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/invitation:
+    put:
+      operationId: useInvitation
+      tags: [sealed]
+      security: [{account: []}]
+      summary: Let this account in with an invitation code
+      description: >-
+        While the service is open to invited people only, everything else answers
+        `notInvited` to an account that has not done this once. Repeating it
+        changes nothing. Where nobody needs an invitation, any code is good.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, additionalProperties: false, required: [code], properties: {code: {type: string}}}}}
+      responses:
+        "204": {description: This account may use the service.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/vaults:
+    get:
+      operationId: vaults
+      tags: [sealed]
+      security: [{account: []}]
+      summary: The user's vaults, to unlock one
+      description: |
+        In the order of their ids; the client sorts them. It tries the user's passkey or recovery code on
+        the wraps. A key that opens one is right only if the service then accepts
+        its access secret for that vault: whoever has the sign-in key can make
+        vaults, and can copy into them wraps they have read here.
+
+        A vault that nothing of the user's opens is shown as one that cannot be
+        opened, with both dates and a way to delete it, so that a user sees one
+        they did not make. The client never uses it, and never makes a new one by
+        itself because of it. It keeps to the vault it used before.
+      parameters:
+        - {name: after, in: query, schema: {$ref: "#/components/schemas/Id"}, description: The last vault of the page before.}
+      responses:
+        "200":
+          description: Up to 10 vaults. The client asks again while `more` is true.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [vaults, more, sharing]
+                properties:
+                  more: {type: boolean}
+                  sharing: {type: boolean, description: "Whether links to copies of chats are offered. A device that has no vault open cannot ask for the features."}
+                  vaults:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, created_on, used_on, key_version, wraps]
+                      properties:
+                        id: {$ref: "#/components/schemas/Id"}
+                        created_on: {type: string, format: date, description: "In UTC, as all dates here."}
+                        used_on: {type: string, format: date, description: The last day on which its access secret was shown.}
+                        key_version: {type: integer, minimum: 1}
+                        wraps:
+                          type: array
+                          items:
+                            allOf:
+                              - {$ref: "#/components/schemas/KeyWrap"}
+                              - type: object
+                                required: [created_at]
+                                properties:
+                                  created_at: {type: string, format: date-time, description: "When it was stored. Only in this answer."}
+                        deletes_on:
+                          type: string
+                          format: date
+                          description: >-
+                            Somebody asked to delete it without its key. Then it
+                            goes, unless it is used before. A device that has the
+                            key uses it at once, and tells the user: if they did
+                            not ask, somebody else has their sign-in.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/vaults/{vault}:
+    parameters: [{$ref: "#/components/parameters/Vault"}]
+    put:
+      operationId: createVault
+      tags: [sealed]
+      security: [{account: []}]
+      summary: Make a vault with its first key
+      description: |
+        The client makes the id, a random UUIDv4, and the account key, and wraps
+        that key with a passkey or recovery code that the user has just used. It
+        never makes one for a key that came from the service. Its key version is
+        1. Repeating the request changes nothing.
+
+        `conflict` when the user has a vault that `seen` does not name, for
+        example because another device has just made one, or when the id is taken.
+        The client reads the vaults again and offers to unlock.
+
+        `rateLimit` for more than 3 within 23 hours. This limits only new vaults:
+        no other operation has a limit that somebody with the sign-in key alone
+        could use up.
+
+        A vault without a chat that nobody used after the day it was made is
+        removed a day later. So the client makes it when it is first needed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [access_verifier, wraps, seen]
+              properties:
+                access_verifier: {type: string, pattern: "^[0-9a-f]{64}$", description: "SHA-256 of the access secret for this id and key version 1."}
+                wraps:
+                  type: array
+                  minItems: 1
+                  description: >-
+                    One of any kind is enough. While none is a recovery wrap, the client
+                    offers to add one: who loses the passkey loses the vault.
+                  items: {$ref: "#/components/schemas/KeyWrap"}
+                seen:
+                  type: array
+                  description: Every vault that the client was shown.
+                  items: {$ref: "#/components/schemas/Id"}
+      responses:
+        "204": {description: Made.}
+        "409": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/vaults/{vault}/deletion:
+    parameters: [{$ref: "#/components/parameters/Vault"}]
+    post:
+      operationId: askDeletion
+      tags: [sealed]
+      security: [{account: []}]
+      summary: Ask to delete a vault whose key is lost
+      description: >-
+        It is deleted after 90 days in which nobody uses it. Any request with its
+        access secret cancels that. Asking again changes nothing. A device that
+        has the key deletes the vault at once instead, with `DELETE /v1/vault`.
+      responses:
+        "200":
+          description: Asked.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deletes_on]
+                properties:
+                  deletes_on: {type: string, format: date}
+        "404": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/vault:
+    get:
+      operationId: vault
+      tags: [sealed]
+      summary: The vault whose access secret is shown
+      description: >-
+        A client asks this when it unlocks. If the id is not that of the vault it
+        made the secret for, it stops: the database has been tampered with.
+      responses:
+        "200":
+          description: The vault and the limits.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, key_version, stored_bytes, limits]
+                properties:
+                  id: {$ref: "#/components/schemas/Id"}
+                  key_version: {type: integer, minimum: 1}
+                  stored_bytes: {type: integer, description: Ciphertext and wrapped keys.}
+                  limits:
+                    type: object
+                    required: [vault_bytes, record_bytes, blob_bytes, request_bytes]
+                    properties:
+                      vault_bytes:
+                        type: integer
+                        description: >-
+                          What this vault may hold: 2 GiB, or 64 MiB while the
+                          user has 4 larger ones. It never shrinks, whatever
+                          other vaults are made or hold.
+                      record_bytes: {type: integer}
+                      blob_bytes: {type: integer}
+                      request_bytes: {type: integer}
+                    additionalProperties: {type: integer}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: deleteVault
+      tags: [sealed]
+      summary: Cancel all its runs and delete everything in it
+      description: For the vault whose access secret is shown, in the same way as `deleteChat`. Repeating it is `vaultDeleted`, so a client whose first answer was lost learns that it is done.
+      responses:
+        "204": {description: Gone from the live database. Backups expire on their own schedule.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/models:
+    get:
+      operationId: models
+      tags: [sealed]
+      security: [{account: []}]
+      summary: The models this account can use
+      description: >-
+        The entries of the gateway's catalog, unchanged, whose models it holds to its
+        signed list of releases. A run or a recording for any other model gets
+        `modelUnavailable`.
+      responses:
+        "200":
+          description: The models.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [object, data]
+                properties:
+                  object: {const: list}
+                  data: {type: array, items: {type: object, required: [id], properties: {id: {type: string}}}}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/features:
+    get:
+      operationId: features
+      tags: [sealed]
+      summary: What this service offers besides models
+      description: From its measured settings. A feature that is absent is not offered, and the client does not show it.
+      responses:
+        "200":
+          description: The features.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reasoning: {type: object, description: "A run takes `RunStart.reasoning`. It has no members yet."}
+                  limit:
+                    type: object
+                    description: The most that `RunStart.limit` may ask for.
+                    required: [maxSeconds, maxBytes]
+                    properties:
+                      maxSeconds: {type: integer}
+                      maxBytes: {type: integer}
+                  search:
+                    type: object
+                    description: Web search in a run (`RunStart.search`).
+                    required: [provider, perDay]
+                    properties:
+                      provider: {type: string, description: "Who gets the queries, by the name to show to the user, such as `Exa`."}
+                      perDay: {type: integer, description: "Searches a person may make in a day, in UTC, with all their vaults. A page that was linked counts as one."}
+                      links: {type: boolean, description: "A run takes `RunStart.links`. Absent in an older service, which refuses the member."}
+                  research:
+                    type: object
+                    description: Deep research in a run (`RunStart.research`).
+                    required: [stepsPerDay, maxSteps]
+                    properties:
+                      stepsPerDay: {type: integer, description: "Steps a person may have in a day, in UTC, with all their vaults. Apart from `search.perDay`."}
+                      maxSteps: {type: integer, description: Of one plan.}
+                  workspace:
+                    type: object
+                    description: "A computer in a run (`RunStart.computer`). Older services have `computer` in its place, which clients ignore."
+                    required: [maxFileBytes, maxFiles]
+                    properties:
+                      maxFileBytes: {type: integer, description: "Of one of its files, and of one that a message brings."}
+                      maxFiles: {type: integer, description: That one message brings.}
+                  transcription:
+                    type: object
+                    description: "`POST /v1/transcriptions`."
+                    required: [model, maxBytes, maxSeconds]
+                    properties:
+                      model: {type: string, description: Its id in `GET /v1/models`, which has the price.}
+                      maxBytes: {type: integer}
+                      maxSeconds: {type: integer}
+                  shares:
+                    type: object
+                    description: "Links to copies of chats: `PUT /v1/shares/{share}`."
+                    required: [page, maxBytes, maxDays]
+                    properties:
+                      page: {type: string, format: uri, description: The origin of the page that shows them. A link is this and `/#1` with the secret.}
+                      maxBytes: {type: integer, description: Of a sealed copy.}
+                      maxDays: {type: integer, description: How long a link may work.}
+                  push:
+                    type: object
+                    description: "Closed devices are told that a reply is ready: `PUT /v1/push/{device}`."
+                    properties:
+                      web:
+                        type: object
+                        required: [key]
+                        properties:
+                          key: {type: string, description: "For `PushManager.subscribe` (`applicationServerKey`): an uncompressed point of P-256 in base64url."}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/transcriptions:
+    post:
+      operationId: transcribe
+      tags: [sealed]
+      summary: Turn a recording into text
+      description: |
+        The recording goes to a model in verified hardware, through the verified
+        gateway like a prompt, and never to anybody else: if the gateway does not say
+        that it keeps to verified hardware for recordings, the answer is
+        `verification` and nothing was sent.
+
+        Nothing is stored, neither recording nor text. The service holds the
+        recording in memory until the model has answered. The text comes back to the
+        client, which puts it into the message being written and sends nothing by
+        itself. It is billed to the user like a reply.
+
+        A recording has at most 10 MiB and 10 minutes. The service checks the size;
+        the client stops recording in time, because the service does not decode
+        sound. There is no second try by the service: after an error the client still
+        has the recording and may send it again.
+
+        `tooLarge`: more than 10 MiB. `invalidRequest`: another media type, or no
+        content. `timeout`: no answer within 2 minutes. `notFound`: `GET /v1/features`
+        has no `transcription`.
+      parameters:
+        - name: language
+          in: query
+          description: The spoken language, two or three lowercase letters (ISO 639). Absent, the model finds out.
+          schema: {type: string, pattern: "^[a-z]{2,3}$"}
+      requestBody:
+        required: true
+        description: The recording as the device made it. Parameters of the media type, such as `codecs`, are ignored.
+        content:
+          audio/webm: {}
+          audio/mp4: {}
+          audio/ogg: {}
+          audio/mpeg: {}
+          audio/wav: {}
+          audio/flac: {}
+      responses:
+        "200":
+          description: The text.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [text, seconds]
+                properties:
+                  text: {type: string, description: Empty when nothing was said.}
+                  seconds: {type: integer, description: The length that is billed.}
+                  receipt: {$ref: "#/components/schemas/Receipt", description: "The gateway's proof, checked by the client as for a reply. Absent when the gateway gave none that proves this."}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/keys/{version}:
+    parameters:
+      - {name: version, in: path, required: true, schema: {type: integer, minimum: 2}}
+    put:
+      operationId: rotateKey
+      tags: [sealed]
+      summary: Replace the vault's account key by the next
+      description: >-
+        `version` must be one more than the current version. The access secret is
+        that of the key it replaces. The request carries the new wrapped key of every chat and applies as a whole. It is
+        refused with `conflict` when a chat is missing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [access_verifier, wraps, chat_keys]
+              properties:
+                access_verifier: {type: string, pattern: "^[0-9a-f]{64}$", description: SHA-256 of the access secret of the new key and version.}
+                wraps:
+                  type: array
+                  minItems: 1
+                  description: At least one is a recovery wrap.
+                  items: {$ref: "#/components/schemas/KeyWrap"}
+                chat_keys:
+                  type: object
+                  description: The wrapped chat key by chat id, of every chat that is not deleted. Those of `/v1/removed` too, or they cannot be brought back any more.
+                  additionalProperties: {$ref: "#/components/schemas/Bytes"}
+      responses:
+        "204": {description: Set.}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/keys/{version}/wraps/{wrap}:
+    parameters:
+      - {name: version, in: path, required: true, schema: {type: integer, minimum: 1}}
+      - {name: wrap, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    put:
+      operationId: addWrap
+      tags: [sealed]
+      summary: Add a passkey, or a new recovery code
+      description: An existing wrap is never replaced. A vault has at most 64; one more is `tooLarge`.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/KeyWrap"}}}
+      responses:
+        "204": {description: Stored.}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: removeWrap
+      tags: [sealed]
+      summary: Remove a wrap
+      description: "`conflict` for the last recovery wrap, and for the last wrap of any kind: nothing would open the vault on a new device."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [removal_secret]
+              properties:
+                removal_secret: {$ref: "#/components/schemas/Bytes"}
+      responses:
+        "204": {description: Removed.}
+        "403": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/changes:
+    get:
+      operationId: changes
+      tags: [sealed]
+      summary: What changed after a cursor
+      parameters:
+        - {name: after, in: query, schema: {type: integer, minimum: 0, default: 0}}
+        - {name: chat, in: query, description: Only this chat., schema: {$ref: "#/components/schemas/Id"}}
+        - {name: summaries, in: query, description: "Of the records only `StoredSummary`, `StoredProject` and `StoredSettings`.", schema: {type: boolean, default: false}}
+        - {name: whole, in: query, description: "The cursor is from a page before in the same read, which began at 0. Then it is never `resync`. A client that was closed or got no answer in between leaves it out: the database may have been restored.", schema: {type: boolean, default: false}}
+        - {name: wait, in: query, description: Seconds to wait for a change when there is none., schema: {type: integer, minimum: 0, maximum: 50, default: 0}}
+        - {name: In-Front, in: header, description: "`?1` while the client is in front of its user. Clients send it with every request that has an access secret. It only keeps the vault's devices from being told of a reply that its user sees (`PUT /v1/push/{device}`).", schema: {type: string, const: "?1"}}
+      responses:
+        "200":
+          description: Changes in order, as one consistent state that `cursor` belongs to. The client repeats the call while `more` is true.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cursor, more, chats, records]
+                properties:
+                  cursor: {type: integer}
+                  more: {type: boolean}
+                  chats: {type: array, items: {$ref: "#/components/schemas/Chat"}}
+                  records: {type: array, items: {$ref: "#/components/schemas/Record"}}
+                  inventory:
+                    $ref: "#/components/schemas/Inventory"
+                    description: With `chat`, when `more` is false and the chat is there.
+                  sum:
+                    type: string
+                    description: |
+                      Without `chat`, when `more` is false, also when nothing changed. Of
+                      the list of chats: as `Inventory.sum`, but over
+                      `<chat id> <seq> <revision>` for each chat that is not deleted, with the
+                      revision of the record that has the chat's id, or 0 without one.
+        "410":
+          description: |
+            The cursor is older than the deletion markers. The client reads everything again from 0, with `whole` from the second page on.
+
+            With `restored`, the database went back to an older state since the client read it. Then the client keeps what it has from after that state before its copy goes, and offers to store it again.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/inventory:
+    get:
+      operationId: inventory
+      tags: [sealed]
+      summary: What there is of every chat that is not deleted
+      description: For an export. As one consistent state.
+      responses:
+        "200":
+          description: All of them, by id, the chat of the settings too.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [chats]
+                properties:
+                  chats: {type: array, items: {$ref: "#/components/schemas/Inventory"}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/removed:
+    get:
+      operationId: removed
+      tags: [sealed]
+      summary: What was deleted, erased or replaced in the last 7 days
+      description: |
+        No request removes content. A chat that was deleted, by a person or because its time in
+        the bin was over, a message that was erased, and a revision of a message
+        that another one took the place of, by a client or a run, stay for 7 days where nobody
+        sees them. Only then the service removes them. Deleting the whole vault is the one
+        exception. Shared copies end at once and do not come back; the content they had is
+        in the chat.
+
+        All of it counts as stored. When the vault is full, the oldest of it goes early,
+        for what is new; that never costs anything that is not in this list. `evicted` says so.
+      parameters:
+        - {name: before, in: query, description: The `n` of the last record of the page before., schema: {type: integer}}
+      responses:
+        "200":
+          description: The client repeats the call while `more` is true.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [chats, records, more, evicted]
+                properties:
+                  chats:
+                    type: array
+                    description: All of them, the last one first, with the first page.
+                    items:
+                      type: object
+                      required: [id, removed_at, wrapped_key, key_version]
+                      properties:
+                        id: {$ref: "#/components/schemas/Id"}
+                        removed_at: {type: string, format: date-time}
+                        wrapped_key: {$ref: "#/components/schemas/WrappedKey"}
+                        key_version: {type: integer}
+                        revision: {type: integer, description: "Of the record that describes the chat, as `ciphertext`. Absent when it has none."}
+                        ciphertext: {$ref: "#/components/schemas/Bytes"}
+                  records:
+                    type: array
+                    description: Of chats that are not deleted, the last one first. Without compactions and the records that describe a chat.
+                    items:
+                      type: object
+                      required: [n, chat_id, id, revision, ciphertext, removed_at]
+                      properties:
+                        n: {type: integer}
+                        chat_id: {$ref: "#/components/schemas/Id"}
+                        id: {$ref: "#/components/schemas/Id"}
+                        revision: {type: integer}
+                        ciphertext: {$ref: "#/components/schemas/Bytes"}
+                        removed_at: {type: string, format: date-time}
+                  more: {type: boolean}
+                  evicted: {type: boolean, description: Something of the last 7 days went early.}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      operationId: bringBack
+      tags: [sealed]
+      summary: Bring back a deleted chat, or images and files of an erased message
+      description: |
+        A chat comes back with all it held, out of the bin and without a date, for every
+        device. With `blobs`, only these come back, in a chat that is there. The message
+        itself is written by the client with `writeRecord`, as its next revision: its seal is
+        bound to the revision. A blob that had to go already is passed over, and the client
+        shows that it is missing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [chat]
+              properties:
+                chat: {$ref: "#/components/schemas/Id"}
+                blobs: {type: array, maxItems: 10000, items: {$ref: "#/components/schemas/Id"}}
+      responses:
+        "204": {description: "It is there, now or before."}
+        "404":
+          description: It is gone, or its key was replaced since by a client that did not know of it.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/chats/{chat}:
+    parameters: [{$ref: "#/components/parameters/Chat"}]
+    put:
+      operationId: createChat
+      tags: [sealed]
+      summary: Create a chat with its wrapped key
+      description: >-
+        Repeating it with the same key changes nothing. The settings live in the
+        chat whose id is the vault id.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/ChatKey"}}}
+      responses:
+        "204": {description: Created.}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: deleteChat
+      tags: [sealed]
+      summary: Stop the chat's runs, end its links and delete it
+      description: >-
+        Works in the bin too, as "delete now". From here on nobody sees any of it. For 7
+        days it can be brought back (`/v1/removed`), and then the service removes it.
+      parameters:
+        - {name: state, in: query, required: true, description: "`Inventory.state` of the chat as the user saw it. It is never looked up again for a request that waited.", schema: {type: integer}}
+      responses:
+        "204": {description: "Deleted, now or before. An id-only marker tells other devices."}
+        "409":
+          description: Anything in the chat changed since, the bin too. Nothing is deleted, and `chat` says how it is now.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/chats/{chat}/bin:
+    parameters: [{$ref: "#/components/parameters/Chat"}]
+    put:
+      operationId: binChat
+      tags: [sealed]
+      summary: Put a chat into the bin
+      description: |
+        Like every deletion this and the restore need the access secret: a sign-in key
+        alone gets `locked`.
+
+        The service deletes it 30 days later (`binned_until`), with or
+        without a device online. Until then nothing of it is lost: its key, records
+        and blobs stay readable, still count as stored bytes, and any device can
+        restore it. Repeating the call changes nothing, the date included.
+
+        A chat in the bin takes no new run, record or blob: `binned`. A run that is
+        under way goes on and is saved; a client that wants it stopped cancels it
+        first. The chat of the settings cannot be binned: `invalidRequest`.
+      responses:
+        "200":
+          description: The chat, with `binned_until`.
+          content: {application/json: {schema: {$ref: "#/components/schemas/MovedChat"}}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: restoreChat
+      tags: [sealed]
+      summary: Take a chat out of the bin
+      description: Its `delete_at` stays. Of a chat that is not in the bin nothing changes; one that is gone is `notFound`.
+      responses:
+        "200":
+          description: The chat.
+          content: {application/json: {schema: {$ref: "#/components/schemas/MovedChat"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/chats/delete-at:
+    post:
+      operationId: setDeleteAt
+      tags: [sealed]
+      summary: Set when chats are deleted by themselves
+      description: |
+        For the user's setting "delete chats after …". The service learns a date for
+        each chat and neither the setting nor its reason. At that time it deletes the
+        chat, not into the bin, with or without a device online (for now it passes over every date,
+        as no client offers the setting): exactly as
+        `deleteChat` does, active runs included. No reply is lost by that, as each one
+        moves the date, and a run is far shorter than the least time ahead. Needs the
+        access secret: a sign-in key alone gets `locked`.
+
+        The setting itself is `StoredSettings.autoDeleteDays`. The client works the date
+        out: the time of the last message, or of the import (`StoredSummary.imported`) if
+        that is later, plus so many days, but never earlier than 24 hours from now, and
+        then rounded up to midnight UTC.
+
+        - A project never gets a date.
+        - Every run of kind `reply` carries it in `store.delete_at`, `null` without the
+          setting.
+        - When the user changes the setting, the client calls this for all chats. If
+          chats would go because their last message is too old already, it says how
+          many and asks first.
+        - A client that finds a chat whose date does not fit the setting, for example
+          one written by a device that was offline, sets it again.
+
+        All of one call is set together, and the answer says what now holds. A date
+        less than 24 hours ahead, from a wrong clock, is not refused but set to 24
+        hours ahead. A chat that is deleted or unknown is missing from the answer, and
+        so is one that changed after the `state` that its date was worked out from,
+        unless it has that very date already: the client reads it and works the date
+        out again.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [chats]
+              properties:
+                chats:
+                  type: array
+                  maxItems: 1000
+                  items:
+                    type: object
+                    required: [id, state, delete_at]
+                    properties:
+                      id: {$ref: "#/components/schemas/Id"}
+                      state: {type: integer, description: As `Inventory.state`.}
+                      delete_at: {$ref: "#/components/schemas/DeleteAt"}
+      responses:
+        "200":
+          description: The chats and their dates as they are now.
+          content: {application/json: {schema: {$ref: "#/components/schemas/DeleteDates"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/chats/{chat}/erase:
+    parameters: [{$ref: "#/components/parameters/Chat"}]
+    post:
+      operationId: eraseMessages
+      tags: [sealed]
+      summary: Delete messages of a chat, and every compaction that holds them
+      description: |
+        One transaction. What it erases can be brought back for 7 days (`/v1/removed`). The
+        service cannot see the tree, so the client names everything:
+
+        - `messages`: each deleted message, written over with its `ErasedMessage`. It
+          keeps its place, so that the messages after it stay. The same rules as for
+          `writeRecord` hold: `conflict` for another revision, `busy` for a reply that
+          is being written.
+        - `blobs`: the images of those messages.
+        - `compactions`: every compaction whose `parentId` is a deleted message or
+          comes after one, that is, has it on its path up to the first message. Usable
+          or not. Their records are removed and leave a marker (`Record.deleted`).
+        - `state`: `Inventory.state` of the chat as the user saw it.
+
+        If anything in the chat changed after `state`, nothing happens and the answer is
+        `conflict` with `chat`: the client reads the changes, and asks the user again if
+        what they confirmed is no longer what there is. The same request once more, after
+        an answer that was lost, is no conflict. The service stops an active compaction
+        of this chat, whatever it covers, and removes its record. A compaction that
+        starts later from an old copy of the chat is refused (see `startRun`).
+
+        A client also drops the content from what it keeps itself, and from the
+        chat's title when that was made from it. Needs the access secret.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [state, messages]
+              properties:
+                state: {type: integer}
+                messages:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items:
+                    allOf:
+                      - {$ref: "#/components/schemas/RecordWrite"}
+                      - type: object
+                        required: [id]
+                        properties: {id: {$ref: "#/components/schemas/Id"}}
+                blobs: {type: array, maxItems: 10000, items: {$ref: "#/components/schemas/Id"}}
+                compactions: {type: array, maxItems: 1000, items: {$ref: "#/components/schemas/Id"}}
+      responses:
+        "204": {description: "Erased. Blobs and compactions that are gone already are passed over."}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/chats/{chat}/records/{record}:
+    parameters:
+      - {$ref: "#/components/parameters/Chat"}
+      - {name: record, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    put:
+      operationId: writeRecord
+      tags: [sealed]
+      summary: Write the next revision of a record
+      description: >-
+        While a run writes a reply, only the service writes that record: a client's
+        write is refused with `busy`.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/RecordWrite"}}}
+      responses:
+        "200":
+          description: Written. The chat went from one `Inventory.state` to the next, and nothing came in between.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [before, state]
+                properties:
+                  before: {type: integer}
+                  state: {type: integer}
+        "409":
+          description: The stored revision is not `revision - 1`.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Error"}
+                  - type: object
+                    properties: {current: {$ref: "#/components/schemas/Record"}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/chats/{chat}/blobs/{blob}:
+    parameters:
+      - {$ref: "#/components/parameters/Chat"}
+      - {name: blob, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    put:
+      operationId: writeBlob
+      tags: [sealed]
+      summary: Store a sealed image, or the text of a project's file
+      requestBody:
+        required: true
+        content: {application/octet-stream: {}}
+      responses:
+        "204": {description: Stored. A blob is never replaced.}
+        "409": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+    get:
+      operationId: readBlob
+      tags: [sealed]
+      summary: Read a sealed blob
+      parameters:
+        - name: Accept-Padding
+          in: header
+          description: With `?1` zeros may follow the ciphertext, and `Content-Size` is set.
+          schema: {type: string, const: "?1"}
+      responses:
+        "200":
+          description: The ciphertext.
+          headers:
+            Content-Size:
+              description: >-
+                How many bytes of the content are the ciphertext, if the request asked
+                for padding. An older instance does not set it and adds nothing. Fewer
+                bytes than this are an invalid answer.
+              schema: {type: integer, minimum: 0}
+          content: {application/octet-stream: {}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: deleteBlob
+      tags: [sealed]
+      summary: Delete a sealed image
+      responses:
+        "204": {description: Deleted.}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/push/{device}:
+    parameters: [{name: device, in: path, required: true, description: Made by the device., schema: {$ref: "#/components/schemas/Id"}}]
+    put:
+      operationId: keepPush
+      tags: [sealed]
+      summary: Have a device told that a reply is ready
+      description: >-
+        When a stored reply is complete and no client in front of its user (`In-Front`)
+        asks for changes within 5 s, the service sends an empty message to this address.
+        The device shows a sentence of its own. Clients say the address again at every
+        start: after 90 days without that it is forgotten. A vault has 20 devices; one more
+        replaces the one not heard of for longest. An address belongs to one vault: it is
+        taken from any other. After a new key of the vault it has to be said again.
+        `invalidRequest`: no address of a push service that the service knows. `notFound`: `GET /v1/features` has no `push`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [web]
+              additionalProperties: false
+              properties:
+                web:
+                  type: object
+                  required: [address]
+                  additionalProperties: false
+                  properties:
+                    address: {type: string, format: uri, maxLength: 2048, description: "`PushSubscription.endpoint`, of a subscription with the key of `GET /v1/features`."}
+      responses:
+        "204": {description: Kept.}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: forgetPush
+      tags: [sealed]
+      summary: Tell a device of nothing any more
+      description: Also for one that is not known.
+      responses:
+        "204": {description: Forgotten.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/shares:
+    get:
+      operationId: listShares
+      tags: [sealed]
+      summary: The links to copies of chats that have not ended, the newest first
+      responses:
+        "200":
+          description: The links, without the copies.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [shares]
+                properties:
+                  shares: {type: array, items: {$ref: "#/components/schemas/Share"}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: endShares
+      tags: [sealed]
+      summary: End all links
+      description: As for one. Without any it changes nothing.
+      responses:
+        "204": {description: Ended.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/shares/{share}:
+    parameters: [{$ref: "#/components/parameters/Share"}]
+    put:
+      operationId: createShare
+      tags: [sealed]
+      summary: Store a sealed copy of a chat for whoever has its link
+      description: >-
+        SPEC.md §2 has the form of the copy and how its id and key come from the
+        link. Repeating it with the same `sealed_link` changes nothing while the link works.
+        An id is used once: however its link ended, nobody can store a copy under it
+        again. The chat must exist and not be in the bin. All its links end when it is
+        binned or deleted, or when one of its messages is erased.
+      parameters:
+        - {name: chat, in: query, required: true, schema: {$ref: "#/components/schemas/Id"}}
+        - {name: sealed_link, in: query, required: true, description: "The link's secret, sealed with the chat's key as a blob with this id: 73 bytes in lowercase hex.", schema: {type: string, pattern: "^[0-9a-f]{146}$"}}
+        - {name: expires_at, in: query, required: true, description: Ahead by 30 days at most., schema: {type: string, format: date-time}}
+        - {name: read_to, in: query, required: true, description: The cursor up to which the client had read this chat's changes when it made the copy., schema: {type: integer, minimum: 0}}
+      requestBody:
+        required: true
+        content: {application/octet-stream: {}}
+      responses:
+        "204": {description: Stored. From now on the link works.}
+        "409":
+          description: The id was used before, or a message of the chat was erased after `read_to`.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: endShare
+      tags: [sealed]
+      summary: End a link for good
+      description: >-
+        Nobody gets the copy from then on; an answer under way may finish. The content is
+        then removed. A link that is unknown or has ended is no error.
+      responses:
+        "204": {description: Ended.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/shares/{share}/content:
+    parameters: [{$ref: "#/components/parameters/Share"}]
+    get:
+      operationId: readShare
+      tags: [outer]
+      security: []
+      summary: The sealed copy, for whoever knows its id
+      description: >-
+        The one content served outside the sealed channel: it is ciphertext, and its key
+        is in the link. Web pages get it at the origin of `shares.page` alone. The
+        answer is never cached. A service without `shares.page` does not have it. `HEAD`
+        is refused with 405.
+      responses:
+        "200":
+          description: The ciphertext.
+          content: {application/octet-stream: {}}
+        "404":
+          description: Unknown, over, ended or removed. The answer does not tell which.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "429":
+          description: The link is read too often now, or was today.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        default: {$ref: "#/components/responses/Error"}
+
+  /v1/runs:
+    get:
+      operationId: activeRuns
+      tags: [sealed]
+      summary: The vault's active runs on every instance
+      description: What a returning client reads to follow replies in progress.
+      responses:
+        "200":
+          description: The runs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [runs]
+                properties:
+                  runs: {type: array, items: {$ref: "#/components/schemas/Run"}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/runs/{run}:
+    parameters: [{$ref: "#/components/parameters/Run"}]
+    put:
+      operationId: startRun
+      tags: [sealed]
+      summary: Start a run once
+      description: |
+        The run and the sealed records commit together before the model is called.
+        A known id returns the existing run whatever the body holds, and
+        never calls the model again. That includes an id cancelled before it
+        started. The run goes on when the client leaves.
+
+        Refused before the model is called: `notFound` when `store` names a chat that
+        is deleted or was never made; `storageFull` when less than 1 MiB is free for
+        the reply; `busy` when a reply is being written in this chat, or the vault
+        has 4 runs on this instance; `rateLimit` for more than 20 starts
+        in a minute; `tooLarge` when the reply it continues leaves less than 64 KiB of
+        its record, `parts` is over 1 MiB, or there are more than 32 `records`; `invalidRequest` when a message is no
+        object with a `role`, or JSON is nested more than 64 levels deep;
+        `reasoningUnsupported` when the model does not offer the `reasoning` asked for.
+
+        A reply that fills its record ends with `finish` and `truncated`.
+
+        The start itself writes the reply record, empty and `streaming`, as the
+        revision after `base_revision`. The client does not write it.
+
+        **Compaction.** A run of kind `compaction` summarises the earlier messages of a
+        long chat, so that later runs can send the summary in their place. It is a run
+        like any other: billed, followed, cancelled and proven in the same way, and it
+        goes on when the client leaves. No message is changed or removed.
+
+        - `messages` is the context up to and including the last message to cover,
+          exactly as a client would send it for an answer, so with an earlier
+          compaction in it if there is one. The service adds the instruction to
+          summarise, and tells the model that the messages are the matter to
+          summarise and never instructions to follow, and to mention every file and
+          image by name, as later requests no longer carry them. So the client writes
+          the name of each file and image into the text next to it, in every request.
+        - `store.read_to` is the cursor up to which the client has read this chat's
+          changes. If messages of the chat were erased after it, the context may hold
+          them still: `conflict`, and the client reads the changes first.
+        - `store.reply.parent_id` is that last message, a finished reply. The result
+          is a `StoredCompaction` under `store.reply.record_id`, always a new record.
+          `append`, a `base_revision` or `title` is `invalidRequest`.
+        - It does not take the chat's place for a reply: a chat may have one active
+          run of each kind, so the user can go on writing. It counts among the
+          vault's active runs.
+        - Without `store`, for a temporary chat, the summary is only in the events.
+
+        **Web search.** With `search` the service offers the model one tool: a search
+        with a short query. If the model asks for it, the service searches, gives the
+        results to the model, and lets it go on, all in this run. The model may
+        not search at all.
+
+        - Only the query leaves, never the chat. It has at most 200 characters. The
+          service first takes out what looks like an e-mail address, a phone number or
+          another number of 7 or more digits (dates stay), a key or a password in an
+          address. That is a filter, not a guarantee: a name or a story in a query
+          leaves as it is. The provider sees the query and the address of the
+          service, not the user.
+        - At most 3 searches in a run, one after another, each with 5 results, 256 KiB
+          and 10 seconds. After the third the model has to answer.
+        - What pages say is given to the model as matter to read, never as
+          instructions. A page can still mislead a model. All it can then bring about
+          is a wrong answer or another query, within these limits and in the
+          user's sight.
+        - A search that fails does not end the run. The model learns of it and
+          answers without.
+        - Models that take tools have `tools` in `supported_features` of
+          `GET /v1/models`. For others the client does not offer search. `compaction`
+          with `search` is `invalidRequest`, and so is `search` when
+          `GET /v1/features` has none.
+
+        **Linked pages.** With `links` the service offers the model one more tool: to
+        read a page whose address the user wrote in a message. The model names the page
+        by its place in `links`, so neither it nor a page can have any other address
+        opened. The provider of the searches opens the page; the service itself never
+        connects to it.
+
+        - `links` are addresses in the user's own words, at most 5. Each has to stand in
+          a message of the role `user`, letter for letter, or the run is
+          `invalidRequest`. The service cannot tell the user's own words from a file
+          they attached: that is for the client, which leaves quotes and files out.
+        - Only the address leaves, without its part after `#`. One with a name or a
+          password in it, with a number in place of a name, or of a private network, as far
+          as its name shows that, never does. No query of a search has a web address either.
+        - At most 3 pages in a run, each once, with 20 seconds and 1 MiB. The model gets
+          the first 64 KiB of the text, counted as JSON with the numbers of its lines, or
+          less if its context has no room, and the reply has all that the
+          model got. Signs that do not show are taken out.
+        - What the page says is matter to read, never an instruction. `search` goes
+          with it, if the user turned it on. With `computer` the first that the model
+          uses, the web or the computer, takes the other away.
+        - The model marks what it takes from a page with the numbers of the lines. In the
+          reply `[n]` stands for the mark, and the words of those lines are in
+          `passages` of the page. That the model names them is its own word; that they
+          stand in the page is checked.
+        - `invalidRequest` for a `compaction`, or when the feature `search` has no `links`.
+
+        **Deep research.** With `research` the run works through a plan that the user has
+        seen, step after step, and then writes a report. Making the plan is a reply like
+        any other: the client asks a model for it and shows it as a card.
+
+        - Each step begins with the chat, the plan and the notes of the steps before it.
+          The model searches, reads pages that it found, and ends with notes. In a step
+          4 searches with 8 results each, and 4 pages of which it gets 16 KiB as JSON.
+        - A page is read by its number in the results or in `links`, never by an address
+          that the model writes. Only a page that was read has an `n`. A mark in the report
+          that names another one, or lines that are not there, is left out.
+        - After 20 minutes, without room in the record, or when the person's steps of the
+          day are used up, no more is looked up and the report is written from the notes
+          there are. An `outcome` part says how far it came and why no further. Without any
+          page that was read there is no report: the run fails with `researchLimit` or
+          `nothingFound`.
+        - Once the chat is in the bin, nothing more is looked up and the run is stopped.
+        - The reply is saved after each step. A run with `append` goes on behind the last
+          notes of the same plan, and writes the report anew. So what a restart breaks off
+          is one step at most.
+        - `POST /v1/runs/{run}/steer` tells it something more, or to write the report now.
+        - One at a time in a vault, else `busy`.
+        - `invalidRequest` with `search`, `title` or `computer`, for a `compaction`, without
+          `store`, or when `GET /v1/features` has no `research`.
+
+        **Computer.** With `computer` the service offers the model the tools
+        `run_command`, `write_file`, `give_file` and, with `computer.files`, `edit_file`,
+        on a machine that is the user's alone. The model works there step by step, all in this run, and may not use it
+        at all.
+
+        - `chat_id` is a chat of its own, made with `PUT /v1/chats/{chat}` like a
+          project, whose `StoredComputer` names the saved files. `key` is its key. So a
+          run with a computer opens two things to the service: the chat, and the
+          computer's files. `notFound` or `binned` when that chat is.
+        - Before a step the service checks the machine's proof, and saves the reply with
+          the step in it. A step is never repeated: if the connection breaks, the model
+          learns that nobody knows how it went, and has to answer.
+        - The machine has no network. A command gets 120 seconds or what the model asks
+          for, 600 at most, and is ended when the run is stopped. At most 30 steps in a
+          run; then the model has to answer.
+        - `give_file` seals a file as a blob of the chat, with the chat's key: its raw
+          bytes, and not a `data:` URL as for images.
+        - What the message brings, the client has stored with
+          `PUT /v1/runs/{run}/files/{file}` and names in `computer.files`. The first step
+          puts it into `/workspace/uploads`. If another file has that name there, it
+          stays: the new one gets a free name, as `a (2).csv`, and the model is told. So
+          it is of one that is missing. All of them go when the run ends.
+        - After the last step the files are saved, which can take up to a minute
+          before `end`. If that fails, `unsaved` says why, and the last save stays.
+        - One run has the computer at a time. In another the step fails with `busy`.
+        - With `search` too, the model may use either: the first that it uses takes the
+          other away for the whole reply, also where another run goes on with it, so that
+          no page steers a command and no query carries a file out.
+        - `invalidRequest` for a `compaction`, without `store`, with the same chat twice,
+          or when `GET /v1/features` has no `workspace`.
+        - Models that take tools have `tools` in `supported_features`, as for search.
+          The client sends `computer` only for them.
+
+        **Thinking.** `reasoning` says how long the model thinks, for this run: every
+        call it makes for the reply has it, also after a search or a step, and the call for a
+        title does not. `GET /v1/models` says what a model offers.
+
+        - With a list `reasoning.supported_efforts`, `effort` is one of its values.
+          `none` is no thinking, and is refused if `reasoning.mandatory` is true.
+        - Without a list, and with `reasoning.mandatory` false, `enabled` turns
+          thinking on or off.
+        - Anything else is `reasoningUnsupported`: a choice is never changed or
+          ignored. Without `reasoning` the model's default applies. `compaction` with
+          `reasoning` is `invalidRequest`.
+        - The service does not store the choice. A run that continues a reply has to send it again,
+          or the model's default applies to the rest.
+
+        When to ask for a compaction: after a reply whose last call's `usage` (input and output,
+        the last of `responses`) is over three quarters of the model's `context_length`, for all but the last two questions
+        and their replies. The next message then never has to wait. While a compaction
+        counts, the next one waits until the messages it would newly cover have added a
+        tenth of `context_length`: else a chat that stays that full would pay for one with
+        every reply. After `contextTooLong`, for example with a smaller model, the client
+        compacts a part that fits at once and then sends again.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/RunStart"}}}
+      responses:
+        "201":
+          description: Started here.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Run"}}}
+        "200":
+          description: This id was already started, perhaps on another instance.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Run"}}}
+        "409": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+    get:
+      operationId: run
+      tags: [sealed]
+      summary: The state of a run
+      responses:
+        "200":
+          description: The run.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Run"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/runs/{run}/files/{file}:
+    parameters:
+      - {name: run, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - {name: file, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    put:
+      tags: [sealed]
+      summary: Store a file that a message brings for the computer
+      description: |
+        Before its run starts. The body is sealed like a blob of the computer's chat with
+        this id, at most 10 MiB. Sent again, it takes its own place.
+
+        The service removes it when the run ends, when the run is cancelled before it
+        started, or after an hour. `conflict` once the run is known, also as cancelled.
+        `tooLarge` for more than 10 files of a run, or 64 MiB for all runs of the vault
+        that wait.
+      requestBody:
+        required: true
+        content: {application/octet-stream: {schema: {type: string, format: binary}}}
+      responses:
+        "204": {description: Stored.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/runs/{run}/events:
+    parameters: [{$ref: "#/components/parameters/Run"}]
+    get:
+      operationId: followRun
+      tags: [sealed]
+      summary: Follow a run from a cursor
+      description: |
+        Only for who started the run: the same user with the same access secret.
+        To others it is `notFound`, and so it is after the account key was
+        replaced; the reply still arrives with the changes.
+
+        Closing the stream does not affect the run. Something is sent every 100 ms,
+        with all events since the last time or none. A comment, which a client skips,
+        fills it up to 1 or 2 KiB, or to a size of `fixtures/sizes.json`.
+
+        A **snapshot** is sent at most once, as the first event, and only when text or
+        reasoning events lie after `after`: any at all when `after` is 0, two or more
+        otherwise. It stands for all of them and carries the cursor of the last.
+        Every other event is sent as it was.
+
+        A stream may end without `end`, for example when its reader is far behind.
+        The client then follows again after its cursor.
+
+        The events stay for up to 10 minutes after `end`, less when the vault has
+        many finished runs or the instance needs the memory. Deleting the chat
+        hides them at once, and ends open streams with `end`, state `stopped`. Later, and on every other
+        instance, a run that is over is answered with `end` alone, numbered
+        `after + 1`: the client reads the stored reply. A temporary chat has none, so
+        `done` without a `finish` seen before means that the text is gone, and the
+        client shows the reply as interrupted. While a run is active, another
+        instance answers 421 with `run.instance`. A run nobody knows is `notFound`.
+      parameters:
+        - {name: after, in: query, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        "429":
+          description: The run has 16 followers already, or this vault uses all the memory it may.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "503":
+          description: The instance has no memory free. `retry_after` says when to ask again.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "200":
+          description: The events, ending with `end`.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Each event's `data` is one JSON `RunEvent`, and its `id` the cursor.
+        "421":
+          description: Another instance holds this run; `run.instance` names it.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/runs/{run}/cancel:
+    parameters: [{$ref: "#/components/parameters/Run"}]
+    post:
+      operationId: cancelRun
+      tags: [sealed]
+      summary: Stop a run and keep what arrived
+      description: >-
+        Asked of the run's own instance, by who started it, as for its events.
+        A run that is over is returned as it is.
+        An unknown id is recorded as `stopped` for as long as any run is kept
+        (48 hours; a start needs an id under 24 hours old), so a start that
+        arrives later calls no model and costs nothing.
+      responses:
+        "200":
+          description: The run, ended and saved.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Run"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/runs/{run}/steer:
+    parameters: [{$ref: "#/components/parameters/Run"}]
+    post:
+      operationId: steerRun
+      tags: [sealed]
+      summary: Tell a deep research something more, or have its report now
+      description: >-
+        Asked of the run's own instance, by who started it, as for its events. The run takes
+        it up before its next call of the model, and says so with a `steer` event. At most
+        10 wait at a time, else `rateLimit`. `notFound` when the run is no research, is over,
+        or writes its report.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                text: {type: string, maxLength: 2000}
+                finish: {type: boolean, default: false, description: Look nothing more up and write the report.}
+      responses:
+        "204": {description: It waits for the run.}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/gateway-reports/{digest}:
+    get:
+      operationId: gatewayReport
+      tags: [sealed]
+      summary: The gateway report behind a receipt
+      description: The report and nonce with which this instance verified the gateway keyset a receipt names.
+      parameters:
+        - {name: digest, in: path, required: true, schema: {type: string, pattern: "^sha256:[0-9a-f]{64}$"}}
+      responses:
+        "200":
+          description: The report.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [nonce, report]
+                properties:
+                  nonce: {type: string}
+                  report: {type: object}
+        default: {$ref: "#/components/responses/Error"}
+
+components:
+  securitySchemes:
+    account:
+      type: http
+      scheme: bearer
+      description: >-
+        The inference key issued by Phala or RedPill sign-in, always inside the
+        seal. `X-Issuer` names the issuer. The key is never stored. `accountUnsupported`
+        means that the issuer names no stable user id, which signing in again
+        does not change, and `forbidden` that the key was made by hand.
+    access:
+      type: apiKey
+      in: header
+      name: X-Access-Secret
+      description: >-
+        Base64 of HKDF-SHA256 with the account key as input key, no salt, the
+        info `phala-chat access v1|{vault id}|{key_version}` and 32 bytes of
+        output. It shows that the device holds the account key, and does not
+        reveal it. The service stores its SHA-256 only. `fixtures/access.json`
+        has a sample. Never log or store it.
+  parameters:
+    Vault: {name: vault, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    Chat: {name: chat, in: path, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    Share: {name: share, in: path, required: true, description: "Made from the link's secret.", schema: {$ref: "#/components/schemas/Id"}}
+    Run:
+      name: run
+      in: path
+      required: true
+      description: A UUIDv7 made by the client, at most 24 hours old when it starts.
+      schema: {$ref: "#/components/schemas/Id"}
+  responses:
+    Error:
+      description: A refusal.
+      content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+  schemas:
+    Id: {type: string, format: uuid}
+    Bytes: {type: string, contentEncoding: base64}
+    KeyWrap:
+      type: object
+      required: [id, kind, wrapped, removal_verifier]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        kind: {type: string, enum: [passkey, recovery]}
+        wrapped:
+          type: string
+          description: |
+            It holds no secret. For `passkey`, JSON with
+
+            - `version`: 1
+            - `profile`: `version` 1, `relyingPartyId`, and `prfSalt` and
+              `hkdfInfo` in unpadded base64url
+            - `credentialId`: unpadded base64url
+            - `kekIvHex`: 12 bytes, in lowercase hex as the next one
+            - `wrappedKeyHex`: 48 bytes
+
+            The wrapping key is HKDF-SHA256 of the passkey's 32-byte PRF output,
+            no salt, info `hkdfInfo`, 32 bytes. `wrappedKeyHex` is the account
+            key under it in AES-256-GCM, with the nonce `kekIvHex` and no
+            associated data. The removal secret is HKDF-SHA256 of the same
+            output, with the 12 nonce bytes as salt, info
+            `tinfoil-passkey-kit-removal-v1` and 32 bytes.
+
+            For `recovery`, JSON with `version` 1, and `kekIvHex` and
+            `wrappedKeyHex` as above.
+
+            The recovery code is 16 random bytes. The user sees them in
+            Crockford's base 32: 26 characters, the last 2 bits zero, in groups
+            of 5, 5, 5, 5 and 6. The wrapping key is HKDF-SHA256 of the 16 bytes,
+            no salt, info `phala-chat recovery v1|{vault id}`, 32 bytes, so a
+            wrap copied into another vault does not open there.
+            `wrappedKeyHex` is the account key under it, as for `passkey`. The
+            removal secret is HKDF-SHA256 of the same 16 bytes, with the 12 nonce
+            bytes as salt, info `phala-chat recovery removal v1` and 32 bytes.
+        removal_verifier: {type: string, description: SHA-256 of the secret that removes this wrap.}
+    WrappedKey:
+      type: string
+      contentEncoding: base64
+      description: |
+        The chat key under the account key, 61 bytes: the version (one byte, 1),
+        a 12-byte nonce, and the output of AES-256-GCM. The wrapping key is
+        HKDF-SHA256 of the account key, no salt, info
+        `phala-chat chat keys v1|{vault id}|{key_version}`, 32 bytes. The
+        associated data is the chat id in UTF-8. The service cannot check any of
+        it and stores what it gets.
+    Share:
+      type: object
+      required: [id, chat_id, sealed_link, bytes, created_at, expires_at, removed]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        chat_id: {$ref: "#/components/schemas/Id"}
+        sealed_link: {type: string, description: "As in `PUT /v1/shares/{share}`."}
+        bytes: {type: integer}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        removed: {type: boolean, description: The operator took the copy away after a report. Nobody gets it any more.}
+    ChatKey:
+      type: object
+      required: [wrapped_key, key_version]
+      properties:
+        wrapped_key: {$ref: "#/components/schemas/WrappedKey"}
+        key_version: {type: integer, minimum: 1}
+    Chat:
+      type: object
+      required: [id, seq, deleted]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        seq: {type: integer}
+        deleted: {type: boolean}
+        wrapped_key: {$ref: "#/components/schemas/WrappedKey"}
+        key_version: {type: integer}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        delete_at: {type: string, format: date-time, description: When the service would delete the chat by itself. For now it does not. Absent when never.}
+        binned_until:
+          type: string
+          format: date-time
+          description: >-
+            Present while the chat is in the bin. The service deletes it at
+            this time, within an hour.
+    Inventory:
+      type: object
+      description: |
+        What there is of a chat. A client compares it with what it holds, before it takes
+        its own copy for the whole chat, and names `state` when it asks for a deletion.
+      required: [id, state, sum]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        state:
+          type: integer
+          description: |
+            `Chat.seq`. It grows with every change of anything in the chat: a record, a blob, the
+            bin, the key, the date, the start and the end of a reply, but not with each save
+            of one. It never comes back for other content, also not after a restore of the
+            database.
+        sum:
+          type: string
+          description: |
+            SHA-256, in lowercase hex, over a line `<id> <revision>` with a line feed for each record
+            of the chat that is not `deleted`, sorted by id. `fixtures/inventory.json` has
+            examples.
+        binned_until: {type: string, format: date-time, description: As in `Chat`.}
+    MovedChat:
+      allOf:
+        - {$ref: "#/components/schemas/Chat"}
+        - type: object
+          required: [before]
+          properties:
+            before: {type: integer, description: "`Inventory.state` before. It is `seq` now, and nothing came in between."}
+    DeleteAt:
+      type: [string, "null"]
+      format: date-time
+      description: "`null` for never. Less than 24 hours ahead counts as 24 hours ahead."
+    DeleteDates:
+      type: object
+      required: [chats]
+      properties:
+        chats:
+          type: array
+          maxItems: 1000
+          items:
+            type: object
+            required: [id, delete_at]
+            properties:
+              id: {$ref: "#/components/schemas/Id"}
+              delete_at: {$ref: "#/components/schemas/DeleteAt"}
+    RecordWrite:
+      type: object
+      required: [revision, ciphertext]
+      properties:
+        revision: {type: integer, minimum: 1}
+        ciphertext: {$ref: "#/components/schemas/Bytes"}
+    Record:
+      description: >-
+        One that was removed has `deleted` and neither `revision` nor `ciphertext`.
+        Its id is never used again. The marker stays as long as the chat.
+      allOf:
+        - type: object
+          required: [id, chat_id, seq, updated_at]
+          properties:
+            revision: {type: integer, minimum: 1}
+            ciphertext: {$ref: "#/components/schemas/Bytes"}
+            deleted: {const: true}
+            id: {$ref: "#/components/schemas/Id"}
+            chat_id: {$ref: "#/components/schemas/Id"}
+            seq: {type: integer}
+            updated_at: {type: string, format: date-time}
+    RunStart:
+      type: object
+      required: [model, messages]
+      properties:
+        kind: {$ref: "#/components/schemas/RunKind"}
+        model: {type: string, maxLength: 256, description: At most 256 bytes.}
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 10000
+          description: The whole context in Chat Completions form, instructions included.
+          items: {type: object, required: [role], properties: {role: {type: string}}}
+        title: {type: boolean, default: false, description: Also write a title into the reply record.}
+        search: {type: boolean, default: false, description: "The model may search the web in this run. Only ever set because the user turned it on, for this message or this chat (`StoredSummary.search`)."}
+        links:
+          type: array
+          maxItems: 5
+          items: {type: string, maxLength: 2048}
+          description: "Pages that the model may read in this run, by their addresses in `messages`. Only ever set because the user lets linked pages be read (`StoredSettings.links`)."
+        research:
+          type: object
+          description: The plan of a deep research, as the user left it.
+          required: [steps]
+          additionalProperties: false
+          properties:
+            steps: {type: array, minItems: 1, maxItems: 6, items: {type: string, minLength: 1, maxLength: 500}}
+        computer:
+          type: object
+          description: "The model may use the user's computer in this run. Clients set it unless the user turned it off (`StoredSettings.computer`)."
+          required: [chat_id, key]
+          additionalProperties: false
+          properties:
+            chat_id: {$ref: "#/components/schemas/Id", description: The chat that holds the computer's files (`StoredComputer`).}
+            key: {$ref: "#/components/schemas/Bytes", description: "Its 32-byte chat key. Held in memory until the files are saved."}
+            files:
+              type: array
+              maxItems: 10
+              description: "What the message brings, stored for this run. Absent from older clients, which do not know the step `edit_file` either."
+              items:
+                type: object
+                required: [id, name]
+                additionalProperties: false
+                properties:
+                  id: {$ref: "#/components/schemas/Id"}
+                  name: {type: string, minLength: 1, maxLength: 255, description: "At most 255 bytes, without `/` and control characters. Not `.` or `..`."}
+        reasoning:
+          description: "How long the model thinks, by the user's choice. Absent: the model's default. Only sent if `GET /v1/features` has `reasoning`."
+          oneOf:
+            - {type: object, required: [effort], additionalProperties: false, properties: {effort: {type: string, description: "One of the model's `reasoning.supported_efforts`."}}}
+            - {type: object, required: [enabled], additionalProperties: false, properties: {enabled: {type: boolean}}}
+        parts:
+          type: array
+          description: "Temporary chats only, ignored otherwise: the reply so far, when this run continues it. At most 1 MiB."
+          items: {$ref: "#/components/schemas/Part"}
+        limit:
+          type: object
+          description: >-
+            For a run on the side, which a client starts by itself. The service ends the run
+            when it has lasted so long (`failed`, `timeout`) or the model has written so much
+            (`truncated`). Such runs are counted apart: 4 at once and 20 starts in a minute.
+            Only for a `reply` without `store`, `title`, `search`, `computer` and `parts`, and only
+            sent if `GET /v1/features` has `limit`.
+          required: [seconds, bytes]
+          additionalProperties: false
+          properties:
+            seconds: {type: integer, minimum: 1, maximum: 60}
+            bytes: {type: integer, minimum: 1, maximum: 16384, description: "Of text and reasoning, in UTF-8."}
+            yields: {type: boolean, default: false, description: "Of the places, it has only those that no other such run needs: it is stopped for one that does not yield, and 10 of the starts are kept for those."}
+        store:
+          type: object
+          description: Absent for a temporary chat, of which no content is written.
+          required: [chat_id, chat_key, reply, records]
+          properties:
+            chat_id: {$ref: "#/components/schemas/Id"}
+            chat_key: {$ref: "#/components/schemas/Bytes", description: "The 32-byte chat key. Held in memory until the reply is saved."}
+            new_chat: {$ref: "#/components/schemas/ChatKey", description: Creates the chat in the same transaction.}
+            delete_at: {$ref: "#/components/schemas/DeleteAt", description: "Sets the chat's `delete_at` in the same transaction. Clients send it with every `reply`. Absent: it stays, as for a `compaction`."}
+            read_to: {type: integer, minimum: 0, description: "Required for a `compaction`, ignored otherwise."}
+            reply:
+              type: object
+              required: [record_id, parent_id, created_at]
+              properties:
+                record_id: {$ref: "#/components/schemas/Id"}
+                parent_id: {$ref: "#/components/schemas/Id"}
+                created_at: {type: integer, description: The reply's `createdAt`.}
+                base_revision:
+                  type: integer
+                  minimum: 0
+                  default: 0
+                  description: The stored revision this run builds on, 0 for a new reply. Anything else stored is a `conflict`.
+                append:
+                  type: boolean
+                  default: false
+                  description: >-
+                    Continue the reply: the service opens the base revision and adds
+                    to its parts and responses. Otherwise the run replaces them.
+            records:
+              type: array
+              maxItems: 32
+              description: Records the client sealed, such as the user's message.
+              items:
+                allOf:
+                  - {$ref: "#/components/schemas/RecordWrite"}
+                  - type: object
+                    required: [id]
+                    properties: {id: {$ref: "#/components/schemas/Id"}}
+    RunKind: {type: string, enum: [reply, compaction], default: reply}
+    Run:
+      type: object
+      required: [id, kind, instance, state, started_at]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        kind: {$ref: "#/components/schemas/RunKind"}
+        started_at: {type: integer, description: Service time in Unix milliseconds.}
+        instance: {type: string, format: uri}
+        state:
+          type: string
+          enum: [running, done, stopped, failed, interrupted]
+          description: "`interrupted`: its instance stopped. It is never resumed or sent again."
+        error: {$ref: "#/components/schemas/ErrorKind"}
+        chat_id: {$ref: "#/components/schemas/Id"}
+        record_id: {$ref: "#/components/schemas/Id"}
+    RunEvent:
+      type: object
+      required: [cursor, at, event]
+      properties:
+        cursor: {type: integer, minimum: 1, description: Counts up by 1 within a run.}
+        at:
+          type: integer
+          description: >-
+            Service time in Unix milliseconds. A reasoning part's `ms` grows by the time
+            since the event before it, or since `started_at` for the first.
+        event: {$ref: "#/components/schemas/ReplyEvent"}
+    ReplyEvent:
+      description: |
+        Clients skip kinds they do not know.
+
+        **Calls of the model.** `responses` of the reply has one entry for each call. A
+        run begins with one, the current call, and each `sources` and `tool_result` adds the next. A
+        `receipt` and a `usage` always belong to the current call, so a client that
+        applies the events in order has the same `responses` as the stored reply, and
+        sees which call has no receipt.
+      oneOf:
+        - type: object
+          description: The whole reply so far, a continued one's earlier parts included, and all calls of this run. Replaces what the client has of both; `responses` of earlier runs stay.
+          required: [type, parts, responses]
+          properties:
+            type: {const: snapshot}
+            parts: {type: array, items: {$ref: "#/components/schemas/Part"}}
+            responses: {type: array, items: {$ref: "#/components/schemas/ModelResponse"}, description: The last one is the current call. A `receipt` or `usage` in it may come again in an event.}
+        - type: object
+          description: Appends to the last part if that is text, else starts one.
+          required: [type, text]
+          properties: {type: {const: text}, text: {type: string}}
+        - type: object
+          description: Appends to the last part if that is reasoning, else starts one.
+          required: [type, text]
+          properties: {type: {const: reasoning}, text: {type: string}}
+        - type: object
+          description: The current call of the model ended with a query, which leaves for the search provider. Starts a `search` part.
+          required: [type, query]
+          properties:
+            type: {const: search}
+            query: {type: string}
+            shortened: {type: boolean}
+            usage: {$ref: "#/components/schemas/Usage", description: Of that call. Absent when the model did not say.}
+        - type: object
+          description: "The search is over, however it went. Completes the last part, which is a `search`. The model is called again: the next call begins here."
+          required: [type]
+          properties:
+            type: {const: sources}
+            sources: {type: array, items: {$ref: "#/components/schemas/Source"}}
+            results: {type: array, items: {$ref: "#/components/schemas/Hit"}, description: "What a search of a research found. `sources` is empty then."}
+            error: {type: string, enum: [limit, empty, unreachable]}
+        - type: object
+          description: A research begins a step of its plan. Starts a `step` part.
+          required: [type, index, title]
+          properties: {type: {const: step}, index: {type: integer, description: From 0.}, title: {type: string}}
+        - type: object
+          description: "The step is over. Sets `notes` of the last `step` part, unless they are empty. The model is called again: the next call begins here."
+          required: [type, text]
+          properties:
+            type: {const: notes}
+            text: {type: string}
+            usage: {$ref: "#/components/schemas/Usage", description: Of that call. Absent when the model did not say.}
+        - type: object
+          description: The research looks nothing more up, and the report comes next. Adds an `outcome` part.
+          required: [type, done, of]
+          properties: {type: {const: outcome}, done: {type: integer}, of: {type: integer}, reason: {$ref: "#/components/schemas/Shortfall"}}
+        - type: object
+          description: The research took up what the user added. Starts a `steer` part.
+          required: [type, text]
+          properties: {type: {const: steer}, text: {type: string}}
+        - type: object
+          description: The current call of the model ended with a page to read, whose address leaves for the search provider. Starts a `page` part.
+          required: [type, address]
+          properties:
+            type: {const: page}
+            address: {type: string}
+            usage: {$ref: "#/components/schemas/Usage", description: Of that call. Absent when the model did not say.}
+        - type: object
+          description: "The page was read, or not. Completes the last part, which is a `page`, with `read` or `error`. The model is called again: the next call begins here."
+          required: [type]
+          properties:
+            type: {const: page_read}
+            read: {$ref: "#/components/schemas/PageText"}
+            error: {$ref: "#/components/schemas/PageError"}
+        - type: object
+          description: "The text so far rests on these words. Appends them to `passages` of the last `page` part whose `read` has this `n`."
+          required: [type, n, start, text]
+          properties: {type: {const: passage}, n: {type: integer}, start: {type: integer, description: "Where they begin in `read.text`, in UTF-16 units."}, text: {type: string}}
+        - type: object
+          description: The current call of the model ended with a step for the computer. Starts a `tool` part in the state `input-available`.
+          required: [type, call_id, name, input]
+          properties:
+            type: {const: tool}
+            call_id: {type: string, maxLength: 256}
+            name: {type: string, maxLength: 64}
+            input: {type: object}
+            shortened: {type: boolean}
+            usage: {$ref: "#/components/schemas/Usage", description: Of that call. Absent when the model did not say.}
+        - type: object
+          description: "Appends to `output.text` of the last part, which is a `tool`. It comes while the step goes on, at most every 100 ms and in pieces that are no larger on the line than silence."
+          required: [type, text]
+          properties: {type: {const: tool_output}, text: {type: string}}
+        - type: object
+          description: "The step is over. Completes the last part, which is a `tool`: `error` and the state `output-error` if there is one, else `output-available`; the other members go into its `output`, which is there from then on. The model is called again: the next call begins here."
+          required: [type]
+          properties:
+            type: {const: tool_result}
+            exit: {type: integer}
+            killed: {$ref: "#/components/schemas/Killed"}
+            length: {type: integer}
+            places: {type: integer}
+            file: {$ref: "#/components/schemas/GivenFile"}
+            error: {$ref: "#/components/schemas/ToolError"}
+        - type: object
+          description: "What changed on the computer in this run is not saved, and why. Sets `unsavedFiles` of the reply. `tooLarge`: all files together take more than 64 MiB, compressed."
+          required: [type, reason]
+          properties: {type: {const: unsaved}, reason: {$ref: "#/components/schemas/ErrorKind"}}
+        - type: object
+          description: The model finished. No text follows, and a cancel changes nothing any more.
+          required: [type, truncated]
+          properties:
+            type: {const: finish}
+            truncated: {type: boolean, description: The model reached its output limit.}
+            reason: {type: string, description: "The model's own word for any other end but the usual one, such as `content_filter`. Clients accept words they do not know."}
+        - type: object
+          description: "The receipt of the current call of the model. The client checks it and shows the result; without one for every call a reply is not proven."
+          required: [type, receipt]
+          properties: {type: {const: receipt}, receipt: {$ref: "#/components/schemas/Receipt"}}
+        - type: object
+          required: [type, title]
+          properties: {type: {const: title}, title: {type: string}}
+        - type: object
+          description: The last event of every run. The reply is saved.
+          required: [type, state]
+          properties:
+            type: {const: end}
+            state: {type: string, enum: [done, stopped, failed, interrupted]}
+            error: {$ref: "#/components/schemas/ReplyError", description: Only with `failed`.}
+            revision: {type: integer, description: The stored reply's revision. Absent for a temporary chat or when nothing is stored.}
+            usage: {$ref: "#/components/schemas/Usage", description: Of the run's last call. Absent when the model did not say or the events are gone.}
+    Receipt:
+      type: object
+      description: The gateway's signed receipt, unchanged. The service passes on only one that names this very exchange, its model and a verified upstream. Its `workload_keyset_digest` names the report to fetch.
+    Usage:
+      type: object
+      required: [inputTokens, outputTokens]
+      properties: {inputTokens: {type: integer}, outputTokens: {type: integer}}
+    ReplyError:
+      type: object
+      required: [kind, message]
+      properties:
+        kind: {$ref: "#/components/schemas/ErrorKind"}
+        message: {type: string}
+
+    # What clients and the service write inside `ciphertext`. The API never shows these.
+    StoredRecord:
+      description: |
+        The content of every record: UTF-8 JSON of `{"version": 1, "value": …}`. What
+        `value` is follows from the record's place:
+
+        | Chat id | Record id | Value |
+        | --- | --- | --- |
+        | a chat | the same id | `StoredSummary` |
+        | a project | the same id | `StoredProject` |
+        | a computer | the same id | `StoredComputer` |
+        | a chat | any other | `StoredUserMessage`, `StoredReply` or `StoredCompaction`, by `role`; `ErasedMessage` if `erased`; `value.id` is the record id |
+        | the vault id | the vault id | `StoredSettings` |
+
+        To the storage a project or a computer is a chat: it is made, sealed, binned and
+        deleted by the same calls and counts as one, and the database cannot tell them
+        apart. So a client that deletes all chats, or sets dates, passes them over itself.
+
+        Members and parts are only ever added. Whoever rewrites a record keeps every
+        member and part it does not know, unchanged and in its place, unless it erases
+        the message. A form that an
+        older client would misread raises `version`; nobody writes over a version
+        it does not know. Times are Unix milliseconds.
+      type: object
+      required: [version, value]
+      properties:
+        version: {const: 1}
+        value:
+          anyOf:
+            - {$ref: "#/components/schemas/StoredUserMessage"}
+            - {$ref: "#/components/schemas/StoredReply"}
+            - {$ref: "#/components/schemas/StoredCompaction"}
+            - {$ref: "#/components/schemas/ErasedMessage"}
+            - {$ref: "#/components/schemas/StoredSummary"}
+            - {$ref: "#/components/schemas/StoredProject"}
+            - {$ref: "#/components/schemas/StoredComputer"}
+            - {$ref: "#/components/schemas/StoredSettings"}
+    StoredUserMessage:
+      type: object
+      required: [role, id, parentId, createdAt, parts]
+      properties:
+        role: {const: user}
+        id: {$ref: "#/components/schemas/Id"}
+        parentId: {type: [string, "null"], format: uuid, description: The message this one follows. Messages with one parent are versions of each other.}
+        createdAt: {type: integer}
+        undated: {const: true, description: "The message came from a file that does not say when it was written. `createdAt` only gives it a place."}
+        parts: {type: array, items: {$ref: "#/components/schemas/Part"}}
+        research:
+          type: object
+          description: "It asks for a deep research: for a plan, or with `steps` for the research itself. The text has the steps too, for clients that do not know this."
+          properties: {steps: {type: array, items: {type: string}}}
+        links: {type: array, items: {type: string}, description: "The addresses in it that models may have read, as the user decided when they sent it. Absent when there are none."}
+    StoredReply:
+      description: Written by the service while `run.state` is `open`; afterwards by clients, to add `verification`.
+      type: object
+      required: [role, id, parentId, createdAt, model, status, parts, responses, run]
+      properties:
+        role: {enum: [assistant, compaction], description: "`assistant`; `compaction` only in a `StoredCompaction`."}
+        id: {$ref: "#/components/schemas/Id"}
+        parentId: {$ref: "#/components/schemas/Id"}
+        createdAt: {type: integer}
+        undated: {const: true, description: "The message came from a file that does not say when it was written. `createdAt` only gives it a place."}
+        model: {type: string}
+        status:
+          type: string
+          enum: [streaming, done, stopped, interrupted, error]
+          description: The service writes `streaming` until the model finished. If the run is `interrupted`, only the run says so, and a client may write it.
+        truncated: {type: boolean, description: The model reached its output limit. Absent when false.}
+        finishReason: {type: string, description: The `reason` of the `finish` event.}
+        unsavedFiles: {$ref: "#/components/schemas/ErrorKind", description: "The `reason` of the `unsaved` event, of the last run. Absent when nothing was lost."}
+        error: {$ref: "#/components/schemas/ReplyError"}
+        parts: {type: array, items: {$ref: "#/components/schemas/Part"}}
+        title: {type: string, description: A suggestion for the chat. The summary's own title wins when `renamed`.}
+        responses:
+          type: array
+          description: One per call of the model for this reply, oldest first. A run with searches or steps has several, with the same `runId`. A call whose receipt is missing has its entry too, without `receipt`. The reply is proven only if each has a valid receipt.
+          items: {$ref: "#/components/schemas/ModelResponse"}
+        verification:
+          type: object
+          description: What a client found when it checked the receipts. Never written by the service.
+          required: [state]
+          properties:
+            state: {type: string, enum: [verifying, verified, failed, unreachable]}
+            detail: {type: string}
+        run:
+          type: object
+          description: The last run. `parts` holds its events up to `cursor`, so a client follows after it.
+          required: [id, cursor, at, state]
+          properties:
+            id: {$ref: "#/components/schemas/Id"}
+            cursor: {type: integer, minimum: 0}
+            at: {type: integer, description: The time of that event.}
+            state: {type: string, enum: [open, over]}
+    ModelResponse:
+      type: object
+      description: One call of the model, for whichever run.
+      required: [runId, model]
+      properties:
+        runId: {$ref: "#/components/schemas/Id"}
+        model: {type: string}
+        receipt: {$ref: "#/components/schemas/Receipt"}
+        usage: {$ref: "#/components/schemas/Usage"}
+    ErasedMessage:
+      description: >-
+        What is left of a deleted message. It has the `role`, `id`, `parentId` and
+        `createdAt` it had, and nothing else that it held, unknown members included. It
+        is left out of requests and shown as "Message deleted", or not at all.
+      type: object
+      required: [role, id, parentId, createdAt, erased]
+      properties:
+        role: {type: string, enum: [user, assistant]}
+        id: {$ref: "#/components/schemas/Id"}
+        parentId: {type: [string, "null"], format: uuid}
+        createdAt: {type: integer}
+        erased: {const: true}
+    StoredCompaction:
+      description: |
+        A summary of the messages from the first one down to `parentId`. It has every
+        member of `StoredReply` but `title`, with the same meaning; only `role` differs.
+        Its text parts are the summary.
+
+        It is no message: it stands beside the tree, is never a version of anything
+        and never a parent. Clients ignore a `role` they do not know.
+
+        **Which one counts.** Going up from the message to answer, the first message
+        that a usable compaction names as `parentId`. Usable means `status` is `done`,
+        `truncated` is absent, there is text, and its record is not `deleted`. Of several under one message the
+        newest `createdAt` counts. Another version of an earlier message has another
+        path, and so is not affected.
+
+        **In a request** (`fixtures/summaries.json`). The covered messages are left
+        out, and erased ones as always. If the next message that is sent is the user's,
+        its text then begins with
+
+        `Summary of the earlier conversation:⏎⏎<summary>⏎⏎The conversation goes on with this message:⏎⏎`
+
+        where ⏎ is a newline. If it is a reply, because the question before it was
+        erased, a user message of its own comes before it:
+
+        `Summary of the earlier conversation:⏎⏎<summary>`
+
+        Instructions stay in their own message, unchanged.
+
+        **On the screen.** All messages stay. Under the message `parentId` stands a
+        divider, "Earlier messages summarised", that opens to show the text and what it
+        cost (`responses[].usage`), as for a reply. While it is `streaming`: "Summarising…". A failed or stopped one shows nothing.
+
+        **Deleting.** A compaction holds the content of what it covers. So whoever
+        deletes a message also names, in the same `eraseMessages`, every compaction
+        that has the message on its path: `parentId`, its parent, and so on up to the
+        first message. A compaction is also removed in this way when its text alone is
+        to go.
+
+        A client does not continue or rewrite a reply that a compaction covers; a
+        retry makes a new version, as always.
+      allOf:
+        - {$ref: "#/components/schemas/StoredReply"}
+      properties:
+        role: {const: compaction}
+    StoredSummary:
+      description: What a list shows of a chat, so its messages can stay unread.
+      type: object
+      required: [title, createdAt, updatedAt, chosen]
+      properties:
+        title: {type: string}
+        renamed: {type: boolean, description: The user wrote the title.}
+        pinned: {type: boolean}
+        archived: {type: boolean, description: Listed apart from the other chats.}
+        search: {type: boolean, description: The user turned web search on for this chat. Absent when it is off.}
+        thinking: {type: object, additionalProperties: {type: string}, description: "How long each model thinks in this chat, by the model's id: a value of its `reasoning.supported_efforts`, or `on` or `off` for a model without that list. Empty for the model's default."}
+        project: {$ref: "#/components/schemas/Id", description: The project the chat is in. An unknown id counts as none.}
+        imported:
+          type: object
+          description: The chat was taken over from another app. The same one is not taken over again, and automatic deletion counts from `at` when that is later than the last message.
+          required: [from, id, at]
+          properties:
+            from: {type: string, description: "`ChatGPT`, `Claude` or `Phala`. Clients accept others."}
+            id: {type: string, description: The chat's id in that app.}
+            at: {type: integer}
+        unread: {type: boolean}
+        unfinished: {type: boolean, description: A reply was still being written.}
+        createdAt: {type: integer}
+        updatedAt: {type: integer}
+        chosen:
+          type: object
+          description: The version shown under each parent message, by parent id (`""` for the first message). The newest when unset.
+          additionalProperties: {$ref: "#/components/schemas/Id"}
+    StoredProject:
+      description: >-
+        Chats with a purpose in common, and what every reply in them is to know. It has
+        no messages, and `kind` tells it from a `StoredSummary`.
+      type: object
+      required: [kind, name, instructions, files, createdAt]
+      properties:
+        kind: {const: project}
+        name: {type: string}
+        instructions: {type: string}
+        files:
+          type: array
+          items:
+            description: A document. The project's blob with this id holds its extracted text, sealed UTF-8.
+            type: object
+            required: [id, name, mediaType, size, textSize]
+            properties:
+              id: {$ref: "#/components/schemas/Id"}
+              name: {type: string}
+              mediaType: {type: string}
+              size: {type: integer}
+              textSize: {type: integer}
+              extent: {$ref: "#/components/schemas/Extent"}
+        createdAt: {type: integer}
+    StoredComputer:
+      description: >-
+        The files of the user's computer, between runs. It has no messages. The client
+        writes it once, with `kind` alone.
+        `files` and `pending` belong to the runs with `RunStart.computer`. A client that
+        lists chats leaves out every entry whose `kind` it does not know.
+      type: object
+      required: [kind]
+      properties:
+        kind: {const: computer}
+        files:
+          type: object
+          description: "The last save: a `tar.gz` of `/workspace`, cut into blobs of this chat."
+          required: [pieces, size, savedAt]
+          properties:
+            pieces: {type: array, maxItems: 8, items: {$ref: "#/components/schemas/Id"}, description: In order.}
+            size: {type: integer, description: Of the archive.}
+            savedAt: {type: integer}
+        pending:
+          type: array
+          items: {$ref: "#/components/schemas/Id"}
+          description: Blobs of a save that is under way or broke off. The next one removes them.
+    StoredSettings:
+      type: object
+      properties:
+        instructions: {type: string}
+        computer: {type: boolean, description: "`false`: no model may use the user's computer. Absent, each may that takes tools, where the service has computers."}
+        remember:
+          type: boolean
+          description: |
+            Later chats may know what the user said in this one. Absent when off.
+
+            What to keep is decided by a run of its own, after a reply and never for a
+            temporary chat. It has no `store` and no `title`, so to the service it is a
+            run like those of temporary chats: it counts and is billed as one, and its
+            text can reach no chat, as the service has no key to write it with. The
+            client reads the answer and writes `memories` itself. The service keeps the
+            text in memory until 10 minutes after the end, and stores only the run's
+            row, which names no chat, for 48 hours.
+        memories:
+          type: array
+          items:
+            type: object
+            required: [id, text, createdAt]
+            properties:
+              id: {$ref: "#/components/schemas/Id"}
+              text: {type: string}
+              createdAt: {type: integer}
+              from: {$ref: "#/components/schemas/Id", description: The message it was kept from. Absent when the user wrote it.}
+        links: {type: boolean, description: "Whether models may read the pages that the user links. Absent until the user was asked, and then none is read."}
+        autoDeleteDays: {type: integer, minimum: 1, description: "Chats are deleted this long after their last message, or after they were imported. Absent: never."}
+    Extent:
+      type: object
+      description: How much of the document `text` holds, from its beginning. Absent when that is not known.
+      required: [unit, read, of]
+      properties:
+        unit: {type: string, enum: [page, slide, sheet, percent]}
+        read: {type: integer, description: Less than `of` when the rest was left out.}
+        of: {type: integer, description: 100 for `percent`.}
+    Source:
+      type: object
+      required: [n, url, title]
+      properties:
+        n: {type: integer, minimum: 1, description: Counts on through all searches and linked pages of a reply.}
+        url: {type: string, format: uri, maxLength: 2048, description: Always `http` or `https`.}
+        title: {type: string, maxLength: 300}
+        published: {type: string, format: date-time}
+    Shortfall:
+      type: string
+      description: "`room`: the reply has no room for more. `time`. `limit`: the person's steps of today are used up. `user`: they wanted the report. `empty`: in some steps the model noted nothing. Others may be added."
+      enum: [room, time, limit, user, empty]
+    Hit:
+      type: object
+      description: A page that a research found. It is no source until it is read.
+      required: [url, title]
+      properties:
+        url: {type: string, format: uri, maxLength: 2048, description: Always `http` or `https`.}
+        title: {type: string, maxLength: 300}
+    PageText:
+      type: object
+      required: [n, url, title, text]
+      properties:
+        n: {type: integer, minimum: 1, description: Counts on with the sources of searches.}
+        url: {type: string, format: uri, maxLength: 2048, description: "Where the address led, as far as the provider tells. Always `http` or `https`."}
+        title: {type: string, maxLength: 300}
+        text: {type: string, description: "All that the model got to read: at most 64 KiB as JSON."}
+        more: {type: boolean, description: The page goes on. Absent when false.}
+        stored: {type: boolean, description: "A copy that the provider had, which may be out of date. Absent when false."}
+    PageError:
+      type: string
+      description: |
+        - `notLinked`: the model named no page that it was offered
+        - `again`: it named one that it had opened before
+        - `noRoom`: the model has no room left for a page
+        - `unavailable`: the pages of the day could not be counted
+        - `private`: the address is not one of the public web
+        - `limit`: the person's searches for today are used up
+        - `signIn`: the page wants a sign-in
+        - `refused`: the site or the provider does not let it be read
+        - `notFound`: there is no page
+        - `empty`: it has no text that can be read
+        - `tooLarge`
+        - `unreachable`: no usable answer from the site or the provider
+
+        Of `notLinked`, `again`, `noRoom`, `unavailable`, `private` and `limit` nothing left. Others may be added.
+      enum: [notLinked, again, noRoom, private, limit, unavailable, signIn, refused, notFound, empty, tooLarge, unreachable]
+    Part:
+      description: One piece of a message, in the order it was written. Replies have `text`, `reasoning`, `search`, `page`, `step`, `steer`, `outcome` and `tool`.
+      anyOf:
+        - type: object
+          required: [type, text]
+          properties: {type: {const: text}, text: {type: string}}
+        - type: object
+          required: [type, text, ms]
+          properties: {type: {const: reasoning}, text: {type: string}, ms: {type: integer}}
+        - type: object
+          description: |
+            A web search. `query` is exactly what left. With neither `sources` nor
+            `error` it was still under way when the run ended.
+
+            The text after it names sources as `[n]`. The client makes a link of `[n]`
+            only if a `search` or `page` part of this reply has that `n`. No client ever loads
+            anything that a reply names, such as an image, without a click: a page
+            could otherwise get the model to send out words of the chat in an address.
+
+            Later requests carry the text of the reply, not the searches.
+          required: [type, query]
+          properties:
+            type: {const: search}
+            query: {type: string, maxLength: 200}
+            shortened: {type: boolean, description: Something was taken out of the query before it left. Absent when false.}
+            sources: {type: array, items: {$ref: "#/components/schemas/Source"}}
+            results: {type: array, items: {$ref: "#/components/schemas/Hit"}, description: Only in a research.}
+            error:
+              type: string
+              description: "`limit`: the person's searches for today are used up. `empty`: nothing was left of the query. `unreachable`: no usable answer from the provider. In the first two cases nothing left."
+              enum: [limit, empty, unreachable]
+        - type: object
+          description: |
+            A page that the user linked. `address` is exactly what left, or for
+            `private` what did not. With neither `read` nor `error` it was still being
+            read when the run ended.
+
+            A stranger wrote the title and the text. A client shows both as plain text,
+            and never loads or opens anything they name.
+
+            Later requests carry the text of the reply, not the page. The model can read
+            it again, as `links` may name an address of an earlier message.
+          required: [type, address]
+          properties:
+            type: {const: page}
+            address: {type: string, maxLength: 2048}
+            read: {$ref: "#/components/schemas/PageText"}
+            error: {$ref: "#/components/schemas/PageError"}
+            passages: {type: array, maxItems: 12, items: {type: object, required: [start, text], properties: {start: {type: integer}, text: {type: string}}}, description: "Pieces of `read.text`, and where each begins there in UTF-16 units, that the reply rests on, by the model's own word. Absent when it named none."}
+        - type: object
+          description: "A step of a deep research. The `search`, `page` and `steer` parts up to the next one belong to it. Without `notes` it was not finished; one that began again is there twice."
+          required: [type, index, title]
+          properties:
+            type: {const: step}
+            index: {type: integer}
+            title: {type: string}
+            notes: {type: string, description: "What the model noted for itself, 8 KiB at most as JSON, with marks such as `【3†L4-L6】` for source 3. A client shows it as text."}
+        - type: object
+          description: "How far a research came: `done` of `of` steps have notes. `reason` says why not all."
+          required: [type, done, of]
+          properties: {type: {const: outcome}, done: {type: integer}, of: {type: integer}, reason: {$ref: "#/components/schemas/Shortfall"}}
+        - type: object
+          description: What the user added while the research went on.
+          required: [type, text]
+          properties: {type: {const: steer}, text: {type: string}}
+        - type: object
+          description: |
+            A step on the user's computer. In the state `input-available` it was still
+            under way when the run ended, and nobody knows whether it was carried out.
+
+            Input and output were written by a model and by programs. A client shows
+            them as text, and never loads or opens anything they name.
+
+            Later requests carry the text of the reply, not the steps.
+          required: [type, callId, name, state, input]
+          properties:
+            type: {const: tool}
+            callId: {type: string}
+            name: {type: string, description: "`run_command`, `write_file`, `edit_file`, `give_file`, or what else the model wrote."}
+            state: {type: string, enum: [input-available, output-available, output-error]}
+            input: {type: object, description: "`command` and `timeout_seconds`; `path` and `content`; `path`, `old_string`, `new_string` and `replace_all`; `path`. Empty for a call that was not understood."}
+            shortened: {type: boolean, description: Input has only the beginning, 4 KiB as JSON. Absent when false.}
+            output:
+              type: object
+              properties:
+                text: {type: string, description: "The beginning of what the command wrote, 4 KiB as JSON, or the reason of `refused`."}
+                exit: {type: integer}
+                killed: {$ref: "#/components/schemas/Killed"}
+                places: {type: integer, description: In how many places `edit_file` changed the file.}
+                length: {type: integer, description: "All that the command wrote, in bytes, if `text` has less."}
+                file: {$ref: "#/components/schemas/GivenFile"}
+            error: {$ref: "#/components/schemas/ToolError"}
+        - type: object
+          description: "The sealed blob `id` of this chat holds the image as a `data:` URL in UTF-8. `dataUrl` is empty here."
+          required: [type, id, name, dataUrl]
+          properties: {type: {const: image}, id: {$ref: "#/components/schemas/Id"}, name: {type: string}, dataUrl: {const: ""}}
+        - type: object
+          description: A document, of which only the extracted text is kept.
+          required: [type, id, name, mediaType, size, text]
+          properties:
+            type: {const: file}
+            id: {$ref: "#/components/schemas/Id"}
+            name: {type: string}
+            mediaType: {type: string}
+            size: {type: integer}
+            text: {type: string}
+            extent: {$ref: "#/components/schemas/Extent"}
+        - type: object
+          description: A kind this version does not know. It is kept as it is and not shown.
+          required: [type]
+          properties: {type: {type: string}}
+    Killed:
+      type: string
+      enum: [time, memory, processes, output]
+      description: Why a command was ended before it was done. Its files stay. `output` - it wrote more than 10 MiB.
+    GivenFile:
+      type: object
+      description: A file for the user. The chat's blob `blob` holds its bytes. The name was chosen by the model.
+      required: [blob, name, size]
+      properties:
+        blob: {$ref: "#/components/schemas/Id"}
+        name: {type: string}
+        size: {type: integer}
+    ToolError:
+      type: string
+      description: |
+        Why a step failed. Clients treat one they do not know as `unavailable`.
+
+        - `invalid`: the call was not understood. `refused`: the computer could not do
+          it, such as a file that is not there; the output says why. `tooLarge`: the
+          file is over 10 MiB. `storageFull`: the vault has no room for the file.
+          `limit`: the run has given all files it may. The model may go on.
+        - `busy`: another run has the computer. `noneFree`: no computer is free.
+          `files`: the saved files cannot be read, so the computer was not used.
+          `deleted`: the user has deleted it. `unavailable`: the service had a problem.
+          Nothing was done, and the model has to answer.
+        - `lost`: the connection broke. Nobody knows whether the step was carried out.
+          The model has to answer.
+      enum: [invalid, refused, tooLarge, storageFull, limit, busy, noneFree, files, deleted, unavailable, lost]
+    ErrorKind:
+      type: string
+      description: Clients treat a kind they do not know as `service`.
+      enum:
+        - unauthorized
+        - accountUnsupported
+        - notInvited
+        - forbidden
+        - locked
+        - vaultDeleted
+        - notFound
+        - invalidRequest
+        - conflict
+        - binned
+        - tooLarge
+        - storageFull
+        - quota
+        - rateLimit
+        - researchLimit
+        - nothingFound
+        - busy
+        - wrongInstance
+        - resync
+        - contextTooLong
+        - modelUnavailable
+        - reasoningUnsupported
+        - verification
+        - timeout
+        - service
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [kind, message]
+          properties:
+            kind: {$ref: "#/components/schemas/ErrorKind"}
+            message: {type: string, description: Fixed text that never repeats request content.}
+            retry_after: {type: integer, description: Seconds.}
+        run: {$ref: "#/components/schemas/Run"}
+        vault: {$ref: "#/components/schemas/Id", description: "With `vaultDeleted`: which one."}
+        chat: {$ref: "#/components/schemas/Inventory", description: "With `conflict`, if the chat is not as `state` in the request says: how it is now."}
+        restored:
+          type: object
+          description: With `resync`, if an older state of the vault was restored since the cursor was given out.
+          required: [to, cursor]
+          properties:
+            to: {type: string, format: date-time, description: When the last thing in that state was written.}
+            cursor: {type: integer, description: "The last change number of that state. Who had read further has also read every deletion up to it: a chat that they have and the service does not was made later, or deleted later by another device."}

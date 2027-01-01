@@ -192,6 +192,9 @@ Options:
       --accept-compose <HEX>
           Compose hash to accept (spec 1.3 verifier policy); repeatable. Without it the compose measurement is verified and reported, and you appraise the provenance yourself
 
+      --accept-measurements <FILE>
+          measurements.json of a gateway release to accept; repeatable. The compose hash, KMS, OS image, boot registers, VM shape and TLS keys must all match one of them
+
       --accept-subject <app-id:0xHEX>
           Measured dstack app-id to accept for key custody (spec 9.1(5)); repeatable. Custody is checked when this and --accept-dstack-kms-root-public-key are given; with neither, id-5 is skipped
 
@@ -247,7 +250,7 @@ Global Options:
     let script = pap().args(["completions", "bash"]).output().unwrap().stdout;
     snapbox::assert_data_eq!(
         hex::encode(Sha256::digest(&script)),
-        str!["eb25442efbb7bb4e00622256a038c76f4db09549d0a9dc706a56f9e38a002df5"]
+        str!["fc72304568fe28324f11207e8117b79edbde362b962892ac55bc6a6ea6a7a63b"]
     );
     let service_help = pap().args(["service", "--help"]).output().unwrap();
     assert!(service_help.status.success());
@@ -619,7 +622,7 @@ error: Confirmation required. Pass --yes to reveal the Local API token nonintera
 
 "#]]);
     fails(1, &[&add[..], &["not a url", "--yes"]].concat()).stderr_eq(str![[r#"
-error: Gateway URL must be a valid HTTP or HTTPS URL
+error: Enter an endpoint URL that starts with https://.
 
 "#]]);
     fails(1, &["profiles", "add", "--id", "t", "--name", "T"]).stderr_eq(str![[r#"
@@ -767,11 +770,11 @@ error: Profile not found
 
 "#]]);
     fails(1, &["profiles", "use", "missing", "--yes", "--json"]).stderr_eq(str![[r#"
-{"error":{"code":"invalid_state","message":"Confidential AI profile not found"}}
+{"error":{"code":"invalid_state","message":"This profile no longer exists. Choose another one."}}
 
 "#]]);
     json(&["profiles", "remove", &profile, "--yes"]).stdout_eq(str![[r#"
-{"backendInstance":"[..]","sequence":[..],"clientKeyRevision":0,[WAKE],"status":"stopped","configurationVerification":false,"proxyUrl":"http://127.0.0.1:[PORT]","checks":[],"activity":[],"reconnecting":false,"verificationFailed":false,"sessionActive":false,"sessionUsage":{"requests":0,"inputTokens":0,"outputTokens":0,"cacheReadTokens":0,"cacheWriteTokens":0,"imageCount":0,"audioSeconds":0,"speechCharacters":0,"costUsd":0.0,"protected":0,"blockedLocally":0,"failedProof":0},"usageRevision":0,"config":{"remoteUrl":"https://rapid.api.redpill.ai"},"profiles":[],"activeProfileId":"","localApi":{"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":[PORT]},"apiKeySaved":false,"webUi":{"enabled":false,"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":4182},"configFiles":{"configPath":"[ROOT]/home/.private-ai-proxy/Config/config.toml","credentialsPath":"[ROOT]/home/.private-ai-proxy/Config/credentials.toml","warnings":[],[REMOVED]},"agentsRevision":0,"protection":{"phase":"profileRequired","title":"Not protected","tone":"neutral","action":{"operation":"setUpProfile","label":"Add Profile…","enabled":true}}}
+{"backendInstance":"[..]","sequence":[..],"clientKeyRevision":0,[WAKE],"status":"stopped","configurationVerification":false,"proxyUrl":"http://127.0.0.1:[PORT]","checks":[],"activity":[],"reconnecting":false,"verificationFailed":false,"sessionActive":false,"sessionUsage":{"requests":0,"inputTokens":0,"outputTokens":0,"cacheReadTokens":0,"cacheWriteTokens":0,"imageCount":0,"audioSeconds":0,"speechCharacters":0,"costUsd":0.0,"protected":0,"blockedLocally":0,"failedProof":0},"usageRevision":0,"config":{"remoteUrl":"https://rapid.api.redpill.ai"},"profiles":[],"activeProfileId":"","localApi":{"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":[PORT]},"apiKeySaved":false,"webUi":{"enabled":false,"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":4182},"configFiles":{"configPath":"[ROOT]/home/.private-ai-proxy/Config/config.toml","credentialsPath":"[ROOT]/home/.private-ai-proxy/Config/credentials.toml","warnings":[],[REMOVED]},"agentsRevision":0,"protection":{"phase":"profileRequired","title":"Not protected","titleCode":{"code":"notProtected"},"tone":"neutral","action":{"operation":"setUpProfile","label":"Add Profile…","labelCode":{"code":"addProfile"},"enabled":true}}}
 
 "#]]);
 
@@ -828,7 +831,7 @@ For more information, try '--help'.
         .assert()
         .success()
         .stdout_eq(str![[r#"
-{"backendInstance":"[..]","sequence":[..],"clientKeyRevision":0,[WAKE],"status":"stopped","configurationVerification":false,"proxyUrl":"http://127.0.0.1:[PORT]","checks":[],"activity":[],"reconnecting":false,"verificationFailed":false,"sessionActive":false,"sessionUsage":{"requests":0,"inputTokens":0,"outputTokens":0,"cacheReadTokens":0,"cacheWriteTokens":0,"imageCount":0,"audioSeconds":0,"speechCharacters":0,"costUsd":0.0,"protected":0,"blockedLocally":0,"failedProof":0},"usageRevision":0,"config":{"remoteUrl":"https://rapid.api.redpill.ai"},"profiles":[],"activeProfileId":"","localApi":{"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":[PORT]},"apiKeySaved":false,"webUi":{"enabled":false,"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":4182},"configFiles":{"configPath":"[ROOT]/home/.private-ai-proxy/Config/config.toml","credentialsPath":"[ROOT]/home/.private-ai-proxy/Config/credentials.toml","warnings":[],[UPDATED]},"agentsRevision":0,"protection":{"phase":"profileRequired","title":"Not protected","tone":"neutral","action":{"operation":"setUpProfile","label":"Add Profile…","enabled":true}}}
+{"backendInstance":"[..]","sequence":[..],"clientKeyRevision":0,[WAKE],"status":"stopped","configurationVerification":false,"proxyUrl":"http://127.0.0.1:[PORT]","checks":[],"activity":[],"reconnecting":false,"verificationFailed":false,"sessionActive":false,"sessionUsage":{"requests":0,"inputTokens":0,"outputTokens":0,"cacheReadTokens":0,"cacheWriteTokens":0,"imageCount":0,"audioSeconds":0,"speechCharacters":0,"costUsd":0.0,"protected":0,"blockedLocally":0,"failedProof":0},"usageRevision":0,"config":{"remoteUrl":"https://rapid.api.redpill.ai"},"profiles":[],"activeProfileId":"","localApi":{"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":[PORT]},"apiKeySaved":false,"webUi":{"enabled":false,"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":4182},"configFiles":{"configPath":"[ROOT]/home/.private-ai-proxy/Config/config.toml","credentialsPath":"[ROOT]/home/.private-ai-proxy/Config/credentials.toml","warnings":[],[UPDATED]},"agentsRevision":0,"protection":{"phase":"profileRequired","title":"Not protected","titleCode":{"code":"notProtected"},"tone":"neutral","action":{"operation":"setUpProfile","label":"Add Profile…","labelCode":{"code":"addProfile"},"enabled":true}}}
 
 "#]]);
 

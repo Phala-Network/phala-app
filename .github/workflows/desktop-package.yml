@@ -155,7 +155,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkitgtk-6.0-dev libgtk-4-dev librsvg2-dev dbus-x11 binutils libarchive-tools rpm xvfb x11-utils musl-tools cmake
+          sudo apt-get install -y --no-install-recommends libwebkitgtk-6.0-dev libgtk-4-dev librsvg2-dev libasound2-dev dbus-x11 binutils libarchive-tools rpm xvfb x11-utils musl-tools cmake
       - name: Install nfpm
         if: runner.os == 'Linux'
         run: bash apps/desktop/scripts/install-nfpm.sh
@@ -542,7 +542,7 @@ jobs:
         run: |
           host="$(rustc -vV | sed -n 's/^host: //p')"
           cargo test --release --locked --package private-ai-proxy-core --target "$host" --lib
-          cargo test --release --locked --package private-ai-proxy-runtime --target "$host" --lib
+          cargo test --release --locked --package private-ai-proxy-runtime --package account-login --target "$host" --lib
 
       # verify-windows-x64 already tested these libraries on x64.
       - name: Test Windows desktop libraries
@@ -554,7 +554,7 @@ jobs:
           if [[ '${{ matrix.cli_arch }}' == arm64 ]]; then
             cargo test --release --locked --package private-ai-proxy-agent-bridge --lib
             cargo test --release --locked --package private-ai-proxy-core --lib
-            cargo test --release --locked --package private-ai-proxy-runtime --lib
+            cargo test --release --locked --package private-ai-proxy-runtime --package account-login --lib
           fi
           cargo test --release --locked --manifest-path ext/pap-host/Cargo.toml --lib
 
@@ -654,7 +654,8 @@ jobs:
             Remove-Item $env:WINDOWS_CERTIFICATE_PATH -Force -ErrorAction SilentlyContinue
           }
       - name: Save Rust dependencies
-        if: always() && !cancelled() && steps.rust-cache.outputs.cache-primary-key != '' && steps.rust-cache.outputs.cache-hit != 'true'
+        # Pull requests only read, as in desktop-native.yml.
+        if: always() && !cancelled() && github.event_name != 'pull_request' && steps.rust-cache.outputs.cache-primary-key != '' && steps.rust-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: *rust-cache-paths

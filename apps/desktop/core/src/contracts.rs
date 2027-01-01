@@ -3,7 +3,11 @@
 
 pub use crate::agents::{AgentPreview, AgentStatus, ConnectOptions};
 pub use crate::protection::{Protection, VerificationStatus};
-use schemars::JsonSchema;
+use crate::text::{EndpointErrorField, ErrorField, Message, ProgressField, Text};
+pub use account_types::{
+    AccountBalance, AccountFunding, AccountImages, AccountLoginDetails, AccountScope,
+    AccountWorkspace, ConfidentialProfileInput, ProfileAuth, ServiceProvider,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -202,54 +206,6 @@ pub struct CatalogSummary {
     pub removed: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub enum ServiceProvider {
-    Phala,
-    Redpill,
-    Custom,
-}
-
-impl ServiceProvider {
-    pub const ALL: [Self; 3] = [Self::Phala, Self::Redpill, Self::Custom];
-    /// The provider a new profile and a fresh installation start with.
-    pub const DEFAULT: Self = Self::Redpill;
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Phala => "Phala",
-            Self::Redpill => "RedPill",
-            Self::Custom => "Custom",
-        }
-    }
-
-    pub const fn preset_url(self) -> Option<&'static str> {
-        match self {
-            Self::Phala => Some("https://rapid.inference.phala.com"),
-            Self::Redpill => Some("https://rapid.api.redpill.ai"),
-            Self::Custom => None,
-        }
-    }
-
-    pub const fn key_label(self) -> &'static str {
-        match self {
-            Self::Phala => "Phala API key",
-            Self::Redpill => "RedPill API key",
-            Self::Custom => "API key",
-        }
-    }
-
-    /// Whether a profile can sign in with an account instead of an API key.
-    pub const fn account_login(self) -> bool {
-        !matches!(self, Self::Custom)
-    }
-
-    /// Whether an account signs in to one of its workspaces.
-    pub const fn workspaces(self) -> bool {
-        matches!(self, Self::Redpill)
-    }
-}
-
 /// A provider as the profile editor presents it.
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -279,66 +235,13 @@ impl From<ServiceProvider> for ServiceProviderInfo {
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum AccountSaveResult {
     Running,
-    Complete { state: Box<AppStateWire> },
-    Failed { error: String },
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountScope {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub organization_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub organization_slug: Option<String>,
-    pub organization: Option<String>,
-    pub workspace: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace_slug: Option<String>,
-    pub workspace_id: Option<i64>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountWorkspace {
-    pub id: i64,
-    pub name: String,
-    pub is_default: bool,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountLoginDetails {
-    pub auth: ProfileAuth,
-    pub workspaces: Vec<AccountWorkspace>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum AccountFunding {
-    Credits,
-    Subscription,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountBalance {
-    pub balance_usd: Option<String>,
-    pub can_top_up: bool,
-    pub organization_id: Option<String>,
-    pub granted_usd: Option<String>,
-    pub scope: AccountScope,
-    pub used_percent: Option<u8>,
-    pub resets_at: Option<String>,
-    pub plan_name: Option<String>,
-    /// Whether the plan has lapsed; absent when the account does not report it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub subscription_inactive: Option<bool>,
-    /// The key's billing method as the account reports it; `None` when unknown.
-    #[serde(default)]
-    pub funding: Option<AccountFunding>,
-    /// Whether the subscription key bills the balance beyond the plan, when reported.
-    #[serde(default)]
-    pub overflow_to_credits: Option<bool>,
+    Complete {
+        state: Box<AppStateWire>,
+    },
+    Failed {
+        #[serde(flatten)]
+        error: ErrorField,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
@@ -351,55 +254,6 @@ pub enum AccountBalanceTarget {
         #[serde(rename = "profileId")]
         profile_id: String,
     },
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
-pub struct AccountImages {
-    pub user: Option<String>,
-    pub organization: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(tag = "kind")]
-pub enum ProfileAuth {
-    #[default]
-    #[serde(rename = "apiKey")]
-    ApiKey,
-    #[serde(rename = "oauth")]
-    OAuth {
-        #[serde(rename = "accountId")]
-        account_id: String,
-        #[serde(
-            rename = "accountName",
-            default,
-            skip_serializing_if = "Option::is_none"
-        )]
-        #[ts(optional)]
-        account_name: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        images: Option<AccountImages>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        scope: Option<Box<AccountScope>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        funding: Option<AccountFunding>,
-        /// Whether a subscription key bills the account balance beyond the plan.
-        #[serde(
-            rename = "overflowToCredits",
-            default,
-            skip_serializing_if = "Option::is_none"
-        )]
-        #[ts(optional)]
-        overflow_to_credits: Option<bool>,
-    },
-}
-
-impl ProfileAuth {
-    pub fn is_api_key(&self) -> bool {
-        matches!(self, Self::ApiKey)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -417,15 +271,6 @@ pub struct ConfidentialProfile {
     pub credential_saved: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verified_at: Option<u64>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct ConfidentialProfileInput {
-    pub id: String,
-    pub name: String,
-    pub provider: ServiceProvider,
-    pub remote_url: String,
 }
 
 /// The backend's state. Clients receive it as [`AppStateWire`].
@@ -459,16 +304,16 @@ pub struct AppState {
     /// opening the forwarding session or turning protection on.
     pub configuration_verification: bool,
     /// What the gateway is doing while `verifying`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub progress: Option<String>,
+    #[serde(flatten)]
+    pub progress: ProgressField,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote_url: Option<String>,
     /// The stable local endpoint agents use; present only while it is bound.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proxy_url: Option<String>,
     /// Why the local endpoint could not be bound; blocks starting and connecting.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub endpoint_error: Option<String>,
+    #[serde(flatten)]
+    pub endpoint_error: EndpointErrorField,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identity: Option<ServiceIdentity>,
     pub checks: Vec<VerificationCheck>,
@@ -493,8 +338,8 @@ pub struct AppState {
     /// Changes only when persisted usage changes; renderer queries can depend
     /// on this instead of the bounded activity preview.
     pub usage_revision: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    #[serde(flatten)]
+    pub error: ErrorField,
     /// The configuration the next start (window or tray toggle) will use.
     pub config: StartConfig,
     pub profiles: Vec<ConfidentialProfile>,
@@ -568,8 +413,8 @@ pub struct WebUiStatus {
     /// Present only while the listener is bound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    #[serde(flatten)]
+    pub error: ErrorField,
 }
 
 impl From<&crate::config::WebUiConfig> for WebUiStatus {
@@ -581,7 +426,7 @@ impl From<&crate::config::WebUiConfig> for WebUiStatus {
             port: config.port,
             client_host: config.client_host.clone(),
             url: None,
-            error: None,
+            error: ErrorField::default(),
         }
     }
 }
@@ -592,15 +437,15 @@ impl AppState {
     }
 
     /// The state a client shows once the backend stopped answering.
-    pub fn disconnect(&mut self, error: String) {
+    pub fn disconnect(&mut self, error: Message) {
         self.status = VerificationStatus::Error;
         self.backend_connected = Some(false);
         self.identity = None;
         self.proxy_url = None;
-        self.error = Some(error);
+        self.error = error.into();
         // Every desktop distribution, the App Store one included, offers to
         // start the service again; not every one has the CLI.
-        self.endpoint_error = Some("The background service stopped.".into());
+        self.endpoint_error = Text::ServiceStopped.into();
     }
 
     pub fn is_protected(&self) -> bool {
@@ -636,10 +481,10 @@ impl Default for AppState {
             client_key_available: None,
             wake_monitor_available: None,
             configuration_verification: false,
-            progress: None,
+            progress: ProgressField::default(),
             remote_url: None,
             proxy_url: None,
-            endpoint_error: None,
+            endpoint_error: EndpointErrorField::default(),
             identity: None,
             checks: Vec::new(),
             activity: Vec::new(),
@@ -650,7 +495,7 @@ impl Default for AppState {
             session_active: false,
             session_usage: UsageSummary::default(),
             usage_revision: 0,
-            error: None,
+            error: ErrorField::default(),
             config: StartConfig::default(),
             profiles: Vec::new(),
             active_profile_id: String::new(),
@@ -925,6 +770,7 @@ mod typescript {
         );
         for declaration in declarations!(
             &config,
+            crate::text::TextCode,
             AppStateWire,
             VerificationStatus,
             Protection,
@@ -1111,6 +957,15 @@ mod typescript {
             "ServiceProvider",
             ServiceProvider::DEFAULT,
         ));
+        output.push_str("/** The texts with a code, in English (`core/src/text.rs`). */\n");
+        let texts: serde_json::Map<_, _> = Text::ALL
+            .iter()
+            .map(|(code, english)| ((*code).to_owned(), (*english).into()))
+            .collect();
+        output.push_str(&format!(
+            "export const SERVICE_TEXTS = {};\n",
+            serde_json::to_string_pretty(&texts).unwrap()
+        ));
         output.push_str(&constant("TAGLINE", "string", crate::brand::TAGLINE));
         // Before the window has read the state it shows the backend starting,
         // so nothing offers an action the real state may not have.
@@ -1124,7 +979,7 @@ mod typescript {
             AppStateWire::from(loading),
         ));
         let mut unavailable = AppState::default();
-        unavailable.disconnect("The background service is unavailable.".into());
+        unavailable.disconnect(Text::ServiceUnavailable.into());
         output.push_str(&constant(
             "UNAVAILABLE_STATE",
             "AppState",
@@ -1205,7 +1060,7 @@ mod tests {
         let changes: [fn(&mut AppState); 4] = [
             |_| {},
             |state| state.status = VerificationStatus::Stopped,
-            |state| state.endpoint_error = Some("Port in use".into()),
+            |state| state.endpoint_error = "Port in use".into(),
             |state| state.disconnect("Connection closed".into()),
         ];
         for change in changes {

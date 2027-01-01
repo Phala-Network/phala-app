@@ -1,0 +1,57 @@
+diff --git a/src/ohttp/client.ts b/src/ohttp/client.ts
+index 8214807..ec7acb4 100644
+--- a/src/ohttp/client.ts
++++ b/src/ohttp/client.ts
+@@ -153,7 +153,9 @@ export function ohttpClient(options: OhttpFetchOptions, accept: Accept): OhttpCl
+       channel: { e2ee: OHTTP_KEY_ALGO, publicKey: key.hex },
+       online: true,
+     });
+-    if (!accept(transcript)) throw new OhttpError('attestation', `the gateway key is not confirmed: ${transcript.verdict.line}`);
++    if (!accept(transcript)) {
++      throw new OhttpError('attestation', `the gateway key is not confirmed: ${transcript.verdict.line}`, undefined, transcript);
++    }
+     // Accepting needs id-6, which needs the decoded keyset.
+     return { key, keyConfig: key.hex, keyset: transcript.verification.keyset!, transcript };
+   };
+diff --git a/src/ohttp/errors.ts b/src/ohttp/errors.ts
+index 5befc42..839fb41 100644
+--- a/src/ohttp/errors.ts
++++ b/src/ohttp/errors.ts
+@@ -1,4 +1,5 @@
+ import { AciError } from '../errors.js';
++import type { ReportTranscript } from '../transcript.js';
+ 
+ /**
+  * Why the client failed an OHTTP exchange. Network and library errors pass
+@@ -28,6 +29,8 @@ export class OhttpError extends AciError {
+     message: string,
+     /** The outer HTTP status of an unsealed answer. */
+     readonly status?: number,
++    /** The checks of a report that did not confirm the key, with `attestation`. */
++    readonly transcript?: ReportTranscript,
+   ) {
+     super(message);
+     this.name = 'OhttpError';
+diff --git a/src/transcript.ts b/src/transcript.ts
+index f1fb4b7..d255e3d 100644
+--- a/src/transcript.ts
++++ b/src/transcript.ts
+@@ -56,6 +56,9 @@ export interface ReportTranscript {
+   lines: TranscriptLine[];
+   verdict: Verdict;
+   verification: ReportVerification;
++  /** What was checked, as it was received, so that anyone can check it again. */
++  report?: AttestationReport;
++  nonce?: string | null;
+   /** RTMR3-bound sha256(app_compose), present only when id-4 measured successfully. */
+   composeHash?: string;
+   /** The channel binding id-6 appraised, when one was supplied. */
+@@ -422,6 +425,8 @@ export async function reportTranscript(
+     lines,
+     verdict: computeVerdict(lines),
+     verification,
++    report,
++    nonce,
+     ...(composeHash === undefined ? {} : { composeHash }),
+     ...(options.channel === undefined ? {} : { channel: options.channel }),
+   };

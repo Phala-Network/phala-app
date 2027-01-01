@@ -74,7 +74,8 @@ are state, not settings; they stay in the app data directory. So does
 `local-state.json` (owner-only), which holds secrets that describe this device
 rather than the user: the values a connected agent's credential fields held
 before the connection took them over (put back on disconnect), replaced
-account keys this device still has to revoke, and verifiers of the browser
+account keys this device still has to revoke, keys of cancelled sign-ins that it
+still has to end, and verifiers of the browser
 sessions signed in to the [web UI](cli.md#web-ui), never their tokens or the
 password. Like `agent-connections.json`
 beside it, it must not be copied to another device.
@@ -329,10 +330,9 @@ helper's DACL may grant modification rights only to those principals.
   one key per line, Codex's `config.toml` has Windows (CRLF) line endings
   rewritten as LF, and an OpenCode object-form `model` written on one line is
   restored across several lines.
-- Clients do not check whether the gateway runs a production or development dstack
-  OS image. A development image permits operator access to the gateway. Users who
-  need assurance about the OS image should verify the quote, event log, and VM
-  configuration with an independent dstack verifier.
+- The app does not check which dstack OS image the gateway runs. A development
+  image permits operator access to the gateway. The CLI checks it against
+  published measurements with `--accept-measurements` ([CLI](cli.md)).
 - **Verification failures fail closed.** When verification fails or is
   blocked, connected agents stay pointed at the Local API, which refuses
   their requests until protection is verified again; they never fall back to

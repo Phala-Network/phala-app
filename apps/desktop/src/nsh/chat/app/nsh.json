@@ -1,0 +1,40 @@
+{
+  "name": "Phala",
+  "id": "com.phala.app.web",
+  "version": "0.0.1",
+  "locales": ["zh"],
+  "entry": "App.tsx",
+  "theme": "src/nsh/theme.json",
+  "web": { "host": "src/nsh/chat/app/host.js" },
+  "window": {
+    "title": "Phala",
+    "defaultSize": {
+      "width": 1052,
+      "height": 844
+    },
+    "minSize": {
+      "width": 360,
+      "height": 560
+    }
+  },
+  "capabilities": {
+    "clipboard": true,
+    "picker": true,
+    "notifications": true,
+    "host": ["asset.url", "page.address", "page.reload", "page.go", "page.dropQuery", "page.canShare", "page.share", "preview.canRun", "microphone.start", "microphone.stop", "microphone.cancel", "voices.languages", "voices.speed", "voices.speak", "voices.stop", "push.offered", "push.start", "push.current", "push.end"],
+    "webview": { "hosts": [], "runtimeOrigin": true },
+    "windows": {
+      "kinds": [
+        "normal"
+      ],
+      "max": 1
+    },
+    "openUrl": {
+      "schemes": [
+        "https",
+        "http",
+        "mailto"
+      ]
+    }
+  }
+}

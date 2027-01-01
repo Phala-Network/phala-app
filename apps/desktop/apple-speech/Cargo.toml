@@ -1,0 +1,18 @@
+[package]
+name = "apple-speech"
+version = "0.0.0"
+description = "Speech to text and text to speech by the iPhone or Mac itself"
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.98"
+publish = false
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+tokio = { version = "1", features = ["sync"] }
+
+[target.'cfg(target_vendor = "apple")'.dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "time"] }
+
+[[test]]
+name = "voices"
+harness = false

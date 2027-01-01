@@ -1,10 +1,12 @@
 //! Account links and the login presentation that cross IPC. Authorization
 //! itself stays in the backend's `account_login`.
 
-use serde::{Deserialize, Serialize};
-use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+pub use account_types::{subscription_reset_at, LoginPresentation};
 
-use crate::contracts::ServiceProvider;
+use crate::{
+    contracts::ServiceProvider,
+    text::{Message, Text},
+};
 
 /// Approved remote image origins for account avatars in the web UI.
 pub const IMAGE_SOURCES: [&str; 3] = [
@@ -13,14 +15,6 @@ pub const IMAGE_SOURCES: [&str; 3] = [
     "https://clerk.redpill.ai",
 ];
 
-#[derive(Clone, Serialize, Deserialize, ts_rs::TS)]
-#[serde(rename_all = "camelCase")]
-pub struct LoginPresentation {
-    pub id: String,
-    pub url: String,
-    pub user_code: Option<String>,
-}
-
 /// The deep link that brings the desktop app forward after browser sign-in.
 pub const ACCOUNT_RETURN_URL: &str = concat!(crate::app_identifier!(), "://oauth/return");
 
@@ -28,16 +22,7 @@ pub fn account_return_url() -> String {
     ACCOUNT_RETURN_URL.to_string()
 }
 
-/// Accept the API's RFC 3339 UTC reset time, retaining its wire representation.
-pub fn subscription_reset_at(value: &str) -> Option<&str> {
-    (OffsetDateTime::parse(value, &Rfc3339)
-        .ok()?
-        .offset()
-        .is_utc())
-    .then_some(value)
-}
-
-pub fn top_up_url(provider: &ServiceProvider, scope_slug: Option<&str>) -> Result<String, String> {
+pub fn top_up_url(provider: &ServiceProvider, scope_slug: Option<&str>) -> Result<String, Message> {
     let slug = validated_scope_slug(scope_slug)?;
     let (base, page) = match provider {
         ServiceProvider::Phala => ("https://cloud.phala.com", "billing"),
@@ -58,12 +43,12 @@ pub const fn api_key_page(provider: ServiceProvider) -> Option<&'static str> {
     }
 }
 
-pub fn organization_url(organization_slug: Option<&str>) -> Result<String, String> {
+pub fn organization_url(organization_slug: Option<&str>) -> Result<String, Message> {
     let slug = validated_scope_slug(organization_slug)?;
     Ok(crate::endpoint("https://redpill.ai/orgs", &[slug])?.into())
 }
 
-fn validated_scope_slug(slug: Option<&str>) -> Result<&str, String> {
+fn validated_scope_slug(slug: Option<&str>) -> Result<&str, Text> {
     slug.filter(|slug| {
         !slug.is_empty()
             && slug.len() <= 255
@@ -74,5 +59,38 @@ fn validated_scope_slug(slug: Option<&str>) -> Result<&str, String> {
                         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
             })
     })
-    .ok_or("Refresh account details or sign in again to open billing.".into())
+    .ok_or(Text::AccountBillingUnknown)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn billing_links_name_only_one_organization() {
+        let top_up = |provider| top_up_url(&provider, Some("research-team")).unwrap();
+        assert_eq!(
+            top_up(ServiceProvider::Phala),
+            "https://cloud.phala.com/research-team/billing"
+        );
+        assert_eq!(
+            top_up(ServiceProvider::Redpill),
+            "https://redpill.ai/orgs/research-team/credits"
+        );
+        assert_eq!(
+            organization_url(Some("research-team")).unwrap(),
+            "https://redpill.ai/orgs/research-team"
+        );
+        for id in [
+            None,
+            Some(""),
+            Some("org_"),
+            Some("org_../other"),
+            Some("org_test?other"),
+        ] {
+            assert!(top_up_url(&ServiceProvider::Redpill, id).is_err());
+            assert!(top_up_url(&ServiceProvider::Phala, id).is_err());
+            assert!(organization_url(id).is_err());
+        }
+    }
 }

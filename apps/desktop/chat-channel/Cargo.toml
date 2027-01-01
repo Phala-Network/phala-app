@@ -1,0 +1,45 @@
+[package]
+name = "chat-channel"
+version = "0.0.0"
+description = "The sealed channel to the chat service, for every app that is not a web page"
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.98"
+publish = false
+
+[features]
+# For tests alone: hardware that a test made, on this computer. No release build compiles it.
+test-root = ["aci-client/test-root"]
+
+[dependencies]
+aci-client = { path = "../aci-client", features = ["release-list"] }
+bhttp = { version = "0.9", features = ["stream"] }
+bytes = "1"
+futures-util = { version = "0.3", features = ["io"] }
+getrandom = "0.4"
+hex = "0.4"
+httpdate = "1"
+# The revision the gateway's service side uses: 0.8.0 has no AES-256-GCM.
+ohttp = { git = "https://github.com/martinthomson/ohttp", rev = "a5c6e6248339be8513479dc81b36d609d65fcc94", default-features = false, features = ["client", "rust-hpke", "stream"] }
+reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls-no-provider", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+url = "2"
+webpki-roots = "1"
+zeroize = { version = "1", features = ["serde"] }
+
+[dev-dependencies]
+aci-ohttp = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "1406b2d5ef3bad32097d691a5ab563a406ab98cf" }
+async-stream = "0.3"
+ed25519-dalek = "3"
+jiff = { version = "1", default-features = false, features = ["std"] }
+sha2 = "0.11"
+sigstore-tuf = { version = "0.18", default-features = false, features = ["aws-lc-rs"] }
+axum = { version = "0.8", features = ["macros"] }
+chat-channel = { path = ".", features = ["test-root"] }
+test-hardware = { path = "../test-hardware" }
+tokio = { version = "1", features = ["macros", "net", "test-util"] }
+tower = { version = "0.5", features = ["util"] }

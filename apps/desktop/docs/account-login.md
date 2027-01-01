@@ -19,16 +19,22 @@ receives presentation and non-secret account metadata.
 Phala uses device authorization at `cloud-api.phala.com`, with
 `client_id=private-ai-proxy` and `scope=redpill:api-key`.
 Polling honors pending, slowdown (five more seconds for every later request,
-RFC 8628 §3.5) and expiry. `temporarily_unavailable` means Cloud could not
+RFC 8628 §3.5) and expiry. After a timeout, a broken connection, or HTTP 502, 503 or 504
+it asks again until the code expires or the user cancels, with pauses that double up to
+30 seconds and are at least the `Retry-After`. Phala reports a used code as expired, so
+when that follows a lost answer while the code should still be valid, the app says that a
+key was issued but not received. `temporarily_unavailable` means Cloud could not
 confirm that it created the key: the approval stands, so polling goes on with the
-same device code, slowed down in the same way. Cloud counts every such attempt
+same device code, slowed down in the same way as by `slow_down` and by at least its
+`Retry-After`. Cloud counts every such attempt
 towards its limit on new keys and may leave an unused key behind. The endpoints take JSON bodies and nest errors under
 `detail`, as Phala's own CLI expects, so this polling is not the `oauth2`
 crate's form-encoded RFC 8628 client. Its returned token is an inference
 key, used as issued. Account metadata must load successfully before the
 authorization is ready. The approval is spent once Cloud returns the key, so the
 runtime keeps the key and repeats only the metadata read after a timeout, a
-connection failure, 429 or a server error, until the authorization expires. Any
+connection failure, 429 or a server error, each time after at least the `Retry-After`, until the
+authorization expires. Who cancels does not wait for it. Any
 other refusal ends the sign-in, even when its body cannot be read. Cloud can hold
 a poll for 25 seconds and then create the key, which it returns only once, so that
 request may take up to two minutes. A Phala sign-in still waiting after 30 seconds
@@ -58,10 +64,20 @@ required. The API rechecks workspace access during issuance.
 ## Stable credentials and saving
 
 Phala uses ordinary inference keys. Each authorization creates a new key named
-with its `client_id`. There is no activation, remote cancellation, automatic key
-expiry or installation binding. Cancelling login, replacing a key or removing a
-profile only discards local credentials; unused keys must be managed in the Phala
-dashboard. New keys do not inherit the previous key's budget.
+with its `client_id`. There is no activation, automatic key expiry or
+installation binding. Cancelling a login, or starting it again, ends the key that
+was made for it, in the background; replacing the key of a profile or
+removing one only discards the local credential, and such a key must be managed in
+the Phala dashboard. The keys of the chat are ended too, and tried again after a
+failure. The background service ends the key of a cancelled sign-in itself, whether the app
+that cancelled it is still there or not. It writes the key to `local-state.json` before it asks
+Phala to end it, and tries again with pauses that grow up to an hour, also after a restart. A key
+that Phala makes while the service itself ends, before it arrived, is not ended: it stays unused
+in the Phala console. The app tells the user to look for an unused
+key where Phala did not end it, or where nobody knows whether one was made: no clear answer came
+after a lost one or after `temporarily_unavailable`. The runtime ends a key with `POST /oauth/revoke` and then checks that
+`/private_ai/self` refuses it, because an older server gives the same answer
+without ending it. New keys do not inherit the previous key's budget.
 
 RedPill device profiles derive an installation UUID from the local installation
 (the owner-only `installation-id` file, written once and atomically) and
@@ -125,8 +141,8 @@ saved RedPill profiles load their workspace options using their managed key.
 Choosing another workspace and clicking Save starts fresh authorization.
 Review the organization and workspace, then click **Save** to finish.
 Only a personal organization with an active plan can choose Subscription
-and optionally use balance beyond the plan. RedPill reports weekly usage
-for these plans, including 0% at the start of a week. Other organizations
+and optionally use balance beyond the plan. RedPill reports the percentage
+used in the fullest allowance window and its reset time. Other organizations
 use Balance. If billing details are unavailable, retry the lookup or choose
 **Save with Balance**. Use **Switch**
 in the account menu to reconnect with a different billing method. Subscription
@@ -159,17 +175,17 @@ refresh:
 | `plan_name` | Plan name |
 | `subscription_inactive` | The subscription no longer covers requests |
 
-Older Phala servers omit them all, and Cloud omits any it does not know; the
-app then shows what it showed before (workspace balance and promotional
-credits) and assumes no billing method. An unknown `funding` value or a
-malformed field stays unknown, including `subscription_inactive`. Plan fields count only for a subscription key.
+Older Phala servers omit these fields. The app leaves the billing method
+unknown in that case. Phala reports only part of the available funds, so the
+app hides the amount and links to Phala Cloud for billing. An unknown
+`funding` value or a malformed field stays unknown, including
+`subscription_inactive`. Plan fields count only for a subscription key.
 The current report takes precedence over the billing method saved with the
 profile, so a stale profile shows the key's actual billing. A key's billing never
 changes, so the last report stays when a later refresh fails or omits it, until
-the credential is replaced. Phala's presentation
-reuses RedPill's: weekly usage and reset for Subscription, the balance button
-for Balance, and **Subscription inactive** when the plan has lapsed. The profile
-editor shows the billing method and balance use as text, with a line saying that
+the credential is replaced. For Subscription the app shows usage and reset
+when available, or **Subscription inactive** when the plan has lapsed. The
+profile editor shows the billing method and balance use as text, explaining that
 they were chosen in Phala Cloud and that signing in again changes them.
 
 Phala refusals name what to do in Phala Cloud. A declined approval, which Cloud
@@ -198,15 +214,27 @@ profile settings or hold the authorization lock during network requests. The ren
 
 Loading and unavailable states never masquerade as a zero balance. Balance
 failures stay local to this display and
-cannot interrupt protection. RedPill shows weekly subscription usage as a
-percentage with the reset time. Balance-funded profiles and older servers
-continue to show the organization's credit balance in USD. The local API
+cannot interrupt protection. Both providers can report subscription usage as a
+percentage with a reset time. RedPill also reports the organization's credit
+balance in USD to members with billing access. The local API
 relays RedPill's subscription refusals and reset times to agents, and the
 Usage view records the documented refusal messages. Saved app keys require current live Clerk
 billing-read and workspace permissions, so a later permission grant no longer
 requires another sign-in. The API limits balance requests to ten per minute per
 bearer credential across workers using Redis; Redis failure only makes balance
-unavailable. Phala shows workspace balance and promotional credits separately.
+unavailable.
+
+In Chat, **Settings › Plan and usage** shows the selected workspace and
+payment method. **Change** opens the approved payers. The selected payer's
+figures refresh independently. When another tab replaces a key, the open
+page reads the new key once. A missing percentage can mean a missing seat
+or allowance window. **Add another** offers the unused payment methods in
+each RedPill workspace even when usage is missing. Only a confirmed absence for that payer warrants
+**No plan yet**. An inactive subscription has no usage or reset display.
+Using Balance after the allowance runs out requires the user's consent.
+The billing link opens the provider's website. Chat hides it on iOS and when
+the provider denies billing access or top-up permission. **Settings › Account ›
+Signed-in devices** opens key management. A device can have several keys.
 
 There is one authorization session per runtime, not per account. Repeated clicks
 are blocked in the hook; another window receives an explicit instruction to
@@ -288,11 +316,11 @@ permission denials. Balance request failures hide the balance entry and retry on
 the normal refresh schedule; they do not add a form error. RedPill account and
 balance responses require organization IDs and slugs; balance responses also
 require explicit billing permissions. Billing links use
-`/{organizationSlug}/credits`,
+`/orgs/{organizationSlug}/credits`,
 so the browser's previously selected organization cannot redirect the user's
 intended billing scope. The billing website still authorizes all mutations.
 
-Manage opens `/{organizationSlug}`. Account and balance responses must supply
+Manage opens `/orgs/{organizationSlug}`. Account and balance responses must supply
 `organization_slug` for these links; missing slugs do not fall back to another tenant.
 
 ## Readiness and returning from authorization

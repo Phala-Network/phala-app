@@ -1,0 +1,177 @@
+[
+  {
+    "name": "user message with an image, a document and a part of a later version",
+    "chat": "01941a00-0000-7000-8000-000000000002",
+    "record": "01941a00-0000-7000-8000-000000000003",
+    "content": {
+      "version": 1,
+      "value": {
+        "role": "user",
+        "id": "01941a00-0000-7000-8000-000000000003",
+        "parentId": null,
+        "createdAt": 1767099999970,
+        "parts": [
+          { "type": "image", "id": "01941a00-0000-7000-8000-000000000007", "name": "photo.png", "dataUrl": "" },
+          {
+            "type": "file",
+            "id": "01941a00-0000-7000-8000-000000000008",
+            "name": "report.pdf",
+            "mediaType": "application/pdf",
+            "size": 48213,
+            "text": "The first pages",
+            "extent": { "unit": "page", "read": 176, "of": 202 }
+          },
+          { "type": "location", "place": "somewhere" },
+          { "type": "text", "text": "Hello" }
+        ]
+      }
+    }
+  },
+  {
+    "name": "reply",
+    "chat": "01941a00-0000-7000-8000-000000000002",
+    "record": "01941a00-0000-7000-8000-000000000004",
+    "content": {
+      "version": 1,
+      "value": {
+        "role": "assistant",
+        "id": "01941a00-0000-7000-8000-000000000004",
+        "parentId": "01941a00-0000-7000-8000-000000000003",
+        "createdAt": 1767099999980,
+        "model": "sample/model",
+        "status": "done",
+        "parts": [{ "type": "reasoning", "text": "The user says hello.", "ms": 650 }, { "type": "text", "text": "Hello 👋" }],
+        "responses": [
+          {
+            "runId": "01941a00-0000-7000-8000-000000000005",
+            "model": "sample/model",
+            "receipt": {
+              "api_version": "aci/1",
+              "receipt_id": "sample-1",
+              "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            },
+            "usage": { "inputTokens": 12, "outputTokens": 7 }
+          }
+        ],
+        "run": { "id": "01941a00-0000-7000-8000-000000000005", "cursor": 8, "at": 1767100001510, "state": "over" },
+        "title": "A greeting"
+      }
+    }
+  },
+  {
+    "name": "compaction of the messages up to the reply",
+    "chat": "01941a00-0000-7000-8000-000000000002",
+    "record": "01941a00-0000-7000-8000-00000000000a",
+    "content": {
+      "version": 1,
+      "value": {
+        "role": "compaction",
+        "id": "01941a00-0000-7000-8000-00000000000a",
+        "parentId": "01941a00-0000-7000-8000-000000000004",
+        "createdAt": 1767100002000,
+        "model": "sample/model",
+        "status": "done",
+        "parts": [{ "type": "text", "text": "The user said hello, and was greeted back." }],
+        "responses": [
+          {
+            "runId": "01941a00-0000-7000-8000-00000000000b",
+            "model": "sample/model",
+            "receipt": {
+              "api_version": "aci/1",
+              "receipt_id": "sample-1",
+              "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            },
+            "usage": { "inputTokens": 40, "outputTokens": 11 }
+          }
+        ],
+        "run": { "id": "01941a00-0000-7000-8000-00000000000b", "cursor": 4, "at": 1767100003000, "state": "over" }
+      }
+    }
+  },
+  {
+    "name": "chat summary",
+    "chat": "01941a00-0000-7000-8000-000000000002",
+    "record": "01941a00-0000-7000-8000-000000000002",
+    "content": {
+      "version": 1,
+      "value": {
+        "title": "A greeting",
+        "pinned": true,
+        "createdAt": 1767099999960,
+        "updatedAt": 1767099999970,
+        "chosen": {
+          "": "01941a00-0000-7000-8000-000000000003",
+          "01941a00-0000-7000-8000-000000000003": "01941a00-0000-7000-8000-000000000004"
+        }
+      }
+    }
+  },
+  {
+    "name": "settings",
+    "chat": "01941a00-0000-7000-8000-000000000001",
+    "record": "01941a00-0000-7000-8000-000000000001",
+    "content": { "version": 1, "value": { "instructions": "Answer briefly." } }
+  },
+  {
+    "name": "message that was deleted",
+    "chat": "01941a00-0000-7000-8000-000000000002",
+    "record": "01941a00-0000-7000-8000-00000000000c",
+    "content": {
+      "version": 1,
+      "value": {
+        "role": "user",
+        "id": "01941a00-0000-7000-8000-00000000000c",
+        "parentId": null,
+        "createdAt": 1767099999000,
+        "erased": true
+      }
+    }
+  },
+  {
+    "name": "reply with steps on the computer",
+    "chat": "01941a00-0000-7000-8000-000000000002",
+    "record": "01941a00-0000-7000-8000-00000000000e",
+    "content": {
+      "version": 1,
+      "value": {
+        "role": "assistant",
+        "id": "01941a00-0000-7000-8000-00000000000e",
+        "parentId": "01941a00-0000-7000-8000-000000000003",
+        "createdAt": 1767099999980,
+        "model": "sample/model",
+        "status": "done",
+        "parts": [
+          {
+            "type": "tool",
+            "callId": "call-2",
+            "name": "run_command",
+            "state": "output-available",
+            "input": { "command": "python sum.py", "timeout_seconds": 120 },
+            "output": { "text": "2\ndone\n", "exit": 0, "length": 9000 }
+          },
+          {
+            "type": "tool",
+            "callId": "call-3",
+            "name": "give_file",
+            "state": "output-error",
+            "input": { "path": "sum.txt" },
+            "output": { "text": "sum.txt: no such file" },
+            "error": "refused"
+          },
+          {
+            "type": "tool",
+            "callId": "call-5",
+            "name": "give_file",
+            "state": "output-available",
+            "input": { "path": "sum.py" },
+            "output": { "file": { "blob": "01941a00-0000-7000-8000-00000000000d", "name": "sum.py", "size": 12 } }
+          },
+          { "type": "text", "text": "Here it is." }
+        ],
+        "responses": [{ "runId": "01941a00-0000-7000-8000-000000000005", "model": "sample/model" }],
+        "run": { "id": "01941a00-0000-7000-8000-000000000005", "cursor": 3, "at": 1767100000900, "state": "over" },
+        "unsavedFiles": "timeout"
+      }
+    }
+  }
+]

@@ -13,6 +13,7 @@ import { packageLinux } from "./nsh-linux.mjs";
 import { checkAuditedCrates, useAuditedCrates } from "./package-crates.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
+const crates = path.join(root, "packaging/nsh/Cargo.lock");
 const { identifier, version } = JSON.parse(await readFile(path.join(root, "src-tauri/tauri.conf.json"), "utf8"));
 const { args, distribution } = takeDistributionArgument(process.argv.slice(2));
 const { values } = parseArgs({ args, options: {
@@ -58,14 +59,14 @@ await mkdir(staging, { recursive: true });
 const scratch = await mkdtemp(path.join(staging, ".package-"));
 try {
   const project = store ? await stageStoreProject(scratch, manifest) : root;
-  await useAuditedCrates(project);
+  await useAuditedCrates(project, crates);
   run(env.NSH_BIN || "nsh", [
     "package", project, "--target", platform, "--out", scratch,
     "--id", identifier, "--app-version", version,
     "--icon", path.join(project, "src-tauri/icons/icon.png"),
     ...(target ? ["--arch", "arm64"] : []),
   ]);
-  await checkAuditedCrates(project);
+  await checkAuditedCrates(project, crates);
   const mac = platform === "macos";
   // The name people see. Tauri names the installed app after `productName`.
   const { name } = manifest;
@@ -75,7 +76,7 @@ try {
   if (info.id !== identifier || info.version !== version || !(await stat(path.join(resources, "bundle.nshc"))).size) {
     throw new Error("Incomplete NSH package or mismatched release metadata");
   }
-  // NSH 0.10 strips punctuation from Unix executable names and keeps spaces on Windows.
+  // NSH 0.12 strips punctuation from Unix executable names and keeps spaces on Windows.
   const executable = name.replace(/[^a-zA-Z0-9]/g, "");
   const runnerName = platform === "windows" ? name + ".exe" : executable;
   const runner = path.join(directory, mac ? "MacOS" : "", runnerName);

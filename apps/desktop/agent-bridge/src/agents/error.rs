@@ -1,6 +1,9 @@
 use std::fmt;
 
-use desktop_core::protocol::{Error, ErrorCode};
+use desktop_core::{
+    protocol::{Error, ErrorCode},
+    text::{Message, Text},
+};
 
 /// Only authored, credential-free diagnostics cross the management boundary.
 #[derive(Clone, Debug)]
@@ -46,26 +49,33 @@ impl AgentError {
     }
 }
 
-impl fmt::Display for AgentError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::ConfigurationRead => "The agent configuration could not be read. Check its file permissions and config location, then retry.",
+impl AgentError {
+    pub fn message(&self) -> Message {
+        match self {
+            Self::ConfigurationRead => Text::AgentConfigUnreadable,
             Self::InvalidConfiguration(message)
             | Self::ConfigurationConflict(message)
             | Self::AuthenticationConflict(message)
-            | Self::MetadataUnavailable(message) => message,
-            Self::ConfigurationWrite => "The agent settings could not be saved. Check file permissions and available disk space, then retry.",
-            Self::ConfigurationLock => "The agent configuration transaction could not start. Check write permissions on the app data directory and retry.",
-            Self::RecordUnavailable => "The agent connection record could not be read or secured. Check the app data directory permissions; do not delete the record because it contains recovery information.",
-            Self::CredentialStore => "The agent credential could not be backed up or restored. Check that local-state.json in the app data directory is valid and writable, then retry.",
-            Self::RestorationFailed => "Agent configuration restoration is incomplete. Stop protection, check file permissions and local-state.json in the app data directory, then retry disconnecting.",
-            Self::HelperUnavailable => super::HELPER_MISSING,
-            Self::NoCompatibleModels => "This profile has no models confirmed available on the agent's API. Choose another profile and retry.",
-            Self::IncompatibleModel => "The selected model is unavailable on this agent's API for the current profile. Choose a supported model in the agent and retry.",
-            Self::RevisionConflict => "The agent settings changed while applying this connection. Try again.",
-            Self::InvalidState => "The agent connection is not ready. Check protection and the selected profile, then retry.",
-            Self::Internal => "The agent operation could not complete. Check the protection status and agent configuration, then retry.",
-        })
+            | Self::MetadataUnavailable(message) => return message.as_str().into(),
+            Self::ConfigurationWrite => Text::AgentConfigNotSaved,
+            Self::ConfigurationLock => Text::AgentConfigLocked,
+            Self::RecordUnavailable => Text::AgentRecordUnavailable,
+            Self::CredentialStore => Text::AgentCredentialNotStored,
+            Self::RestorationFailed => Text::AgentNotRestored,
+            Self::HelperUnavailable => Text::AgentHelperMissing,
+            Self::NoCompatibleModels => Text::AgentNoModels,
+            Self::IncompatibleModel => Text::AgentModelIncompatible,
+            Self::RevisionConflict => Text::AgentSettingsChanged,
+            Self::InvalidState => Text::AgentNotReady,
+            Self::Internal => Text::AgentFailed,
+        }
+        .into()
+    }
+}
+
+impl fmt::Display for AgentError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.message().fmt(f)
     }
 }
 
@@ -79,7 +89,7 @@ impl From<desktop_core::lock::ApplyLockError> for AgentError {
 
 impl From<AgentError> for Error {
     fn from(error: AgentError) -> Self {
-        Self::new(error.code(), error.to_string())
+        Self::new(error.code(), error.message())
     }
 }
 

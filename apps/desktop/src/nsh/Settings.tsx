@@ -1,6 +1,7 @@
 import { View } from "nsh";
 import type { JSX } from "nsh";
-import { capabilities, isWeb, navigate, page, section, setPanel, signOut, state, status, type Destination } from "./session";
+import { capabilities, editorOf, isWeb, navigate, page, section, setPanel, settingsApart, signOut, state, status, type Destination, type Page } from "./session";
+import { type Place, placeHere } from "./settings-window";
 import { Button, providerMark, SheetContent, SheetFrame } from "./ui";
 import { serviceHost } from "../shared/lib/format";
 import { activeProfile, profileIsAvailable } from "../shared/lib/protection";
@@ -12,17 +13,18 @@ import { WebUi, webUiSummary } from "./settings/WebUi";
 import { Privacy } from "./settings/Privacy";
 import { Permissions } from "./settings/Permissions";
 import { About, Advanced } from "./settings/Updates";
+import { t } from "./i18n";
 
 const SETTINGS_DIALOGS = [
-  { id: "profiles", title: "Profiles" },
-  { id: "local-api", title: "Local API settings" },
-  { id: "web-ui", title: "Web UI settings" },
-  { id: "notifications", title: "Notifications" },
-  { id: "privacy", title: "Privacy verification" },
+  { id: "profiles", title: "common.profiles" },
+  { id: "local-api", title: "settings.localApi" },
+  { id: "web-ui", title: "settings.webUi" },
+  { id: "notifications", title: "common.notifications" },
+  { id: "privacy", title: "common.privacy" },
 ] as const;
 
-function activeDialog() {
-  const id = section() === "profile-setup" ? "profiles" : section();
+function activeDialog(place: Place = "main") {
+  const id = editorOf(section(place));
   if (id === "web-ui" && !capabilities.webUi) return;
   if (id === "notifications" && !capabilities.notifications) return;
   return SETTINGS_DIALOGS.find((entry) => entry.id === id);
@@ -30,7 +32,7 @@ function activeDialog() {
 
 /** Defer navigation until the editor closes. Both profile commands share one sheet. */
 export function createMenuNavigation() {
-  let pending: Destination | undefined;
+  let pending: Destination | Page | undefined;
   let pageSheetOpen = false;
   function registerPageSheet() {
     const origin = page();
@@ -41,7 +43,9 @@ export function createMenuNavigation() {
       else pending = undefined;
     };
   }
-  function request(target: Destination) {
+  function request(target: Destination | Page) {
+    // Nothing in this window is in the way of another.
+    if (target === "settings" && settingsApart()) return navigate(target);
     const dialog = activeDialog();
     const profiles = target === "profiles" || target === "profile-setup";
     if (dialog || pageSheetOpen) pending = profiles && dialog?.id === "profiles" ? undefined : target;
@@ -60,29 +64,42 @@ export function createMenuNavigation() {
 function profileSummary(): string {
   const current = state();
   const profile = activeProfile(current);
-  if (!profile) return "No provider configured";
-  const status = current.protection.phase === "protected" ? "Protected" : profileIsAvailable(profile, current) ? "Ready" : "Sign in or add an API key";
+  if (!profile) return t("settings.noProvider");
+  const status = current.protection.phase === "protected" ? t("settings.protected") : profileIsAvailable(profile, current) ? t("settings.ready") : t("settings.needsCredential");
   return `${profile.name} · ${serviceHost(profile.remoteUrl)} · ${status}`;
+}
+
+/** What is wrong with the settings file. */
+export function FileNotices(): JSX.Element {
+  return <>
+    <Notice text={state().configFiles.error && t("settings.fileError", { error: state().configFiles.error ?? "" })} />
+    <Notice tone="warning" text={state().configFiles.warnings.length ? t("settings.fileWarnings", { warnings: state().configFiles.warnings.join("\n") }) : undefined} />
+  </>;
+}
+
+export function Connections(): JSX.Element {
+  const place = placeHere();
+  return <List>
+    <Link title={t("common.profiles")} mark={providerMark(activeProfile(state())?.provider)} description={profileSummary()} disabled={state().protection.phase === "starting"} onPress={() => setPanel("profiles", place)} />
+    <Link title={t("common.localApi")} description={t("settings.localApiAbout")} onPress={() => setPanel("local-api", place)} />
+    <If when={capabilities.webUi}>
+      <Link title={t("common.webUi")} description={webUiSummary(state().webUi)} onPress={() => setPanel("web-ui", place)} />
+    </If>
+    <If when={isWeb}>
+      <Row title={t("settings.browser")} description={t("settings.browserAbout")}><Button label={t("settings.signOut")} onPress={signOut} /></Row>
+    </If>
+  </List>;
 }
 
 export function Settings(): JSX.Element {
   return <View>
-    <Notice text={state().configFiles.error && `Settings file not applied\n${state().configFiles.error}\nThe previous settings stay in effect until the file is fixed.`} />
-    <Notice tone="warning" text={state().configFiles.warnings.length ? `Check your settings\n${state().configFiles.warnings.join("\n")}` : undefined} />
+    <FileNotices />
 
+    <SectionTitle title={t("general.title")} />
     <General />
 
-    <SectionTitle title="Connections" />
-    <List>
-      <Link title="Profiles" mark={providerMark(activeProfile(state())?.provider)} description={profileSummary()} disabled={state().protection.phase === "starting"} onPress={() => setPanel("profiles")} />
-      <Link title="Local API" description="Listener and client access" onPress={() => setPanel("local-api")} />
-      <If when={capabilities.webUi}>
-        <Link title="Web UI" description={webUiSummary(state().webUi)} onPress={() => setPanel("web-ui")} />
-      </If>
-      <If when={isWeb}>
-        <Row title="This browser" description="Signing out ends this browser session. Sign in again with the web UI password."><Button label="Sign Out" onPress={signOut} /></Row>
-      </If>
-    </List>
+    <SectionTitle title={t("settings.connections")} />
+    <Connections />
 
     <Advanced />
 
@@ -91,14 +108,15 @@ export function Settings(): JSX.Element {
 }
 
 export function WorkspaceDialog(): JSX.Element {
-  const close = () => setPanel("");
-  return <If when={activeDialog()}>
+  const place = placeHere();
+  const close = () => setPanel("", place);
+  return <If when={activeDialog(place)}>
     {(dialog) => <If when={dialog().id === "profiles"} else={
-      <SheetFrame open title={dialog().title} onClose={close}>
-        <If when={dialog().id === "local-api"}><LocalApi onClose={close} /></If>
-        <If when={dialog().id === "web-ui"}><WebUi onClose={close} /></If>
+      <SheetFrame open title={t(dialog().title)} onClose={close}>
+        <If when={dialog().id === "local-api"}><LocalApi /></If>
+        <If when={dialog().id === "web-ui"}><WebUi /></If>
         <If when={dialog().id === "notifications" || dialog().id === "privacy"}>
-          <SheetContent footer={<Button label="Done" onPress={close} />}>
+          <SheetContent>
             <If when={dialog().id === "notifications"} else={<Privacy />}><Permissions /></If>
           </SheetContent>
         </If>

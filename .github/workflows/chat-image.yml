@@ -1,0 +1,169 @@
+# The images of the chat service, of its database and of the program that makes the computers, for a tag `chat-service-v<number>`.
+#
+# What is published are the very archives that were compared, and for the database rehearsed, here, and only of a
+# commit that somebody approved: the environment `chat-image` lets nothing through but such
+# tags, needs a reviewer, and names the commit in APPROVED_COMMIT (services/chat/deploy/README.md).
+# A tag that is published already is never given another image. A pull request that touches the
+# build runs everything but the publishing.
+name: Chat image
+
+on:
+  push:
+    tags: ['chat-service-v*']
+  pull_request:
+    paths:
+      - '.github/workflows/chat-image.yml'
+      - 'services/chat/Cargo.lock'
+      - 'services/chat/Cargo.toml'
+      - 'services/chat/database/**'
+      - 'services/chat/deploy/**'
+      - 'services/chat/migrations/**'
+      - 'services/chat/release-list/check-compose.sh'
+      - 'services/chat/src/database.rs'
+      - 'services/chat/src/main.rs'
+      - 'services/computer-pool/**'
+      - 'apps/desktop/Cargo.toml'
+      - 'apps/desktop/*/Cargo.toml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chat-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    # Named, GitHub runs it with `pipefail`. Unnamed, a failure before a pipe is lost.
+    shell: bash
+
+jobs:
+  build:
+    name: Build (${{ matrix.image }}, ${{ matrix.machine }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - { image: service, machine: first }
+          - { image: service, machine: second }
+          - { image: database, machine: first }
+          - { image: pool, machine: first }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: services/chat/deploy/build-image.sh "$IMAGE" "$IMAGE.oci.tar"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.image }}-${{ matrix.machine }}
+          path: ${{ matrix.image }}.oci.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  prove:
+    name: Compare, and lose the database
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      service: ${{ steps.digests.outputs.service }}
+      database: ${{ steps.digests.outputs.database }}
+      pool: ${{ steps.digests.outputs.pool }}
+    services:
+      registry:
+        image: registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+        ports: ['5000:5000']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: images
+      - run: services/chat/deploy/publish-image.test.sh localhost:5000
+      - run: services/chat/database/operate.test.sh
+      - run: services/chat/deploy/make-compose.test.sh
+      - run: services/computer-pool/deploy/make-compose.test.sh
+      - name: The same service from both machines
+        id: digests
+        run: |
+          service=$(services/chat/deploy/image-digest.sh images/service-first/service.oci.tar)
+          again=$(services/chat/deploy/image-digest.sh images/service-second/service.oci.tar)
+          database=$(services/chat/deploy/image-digest.sh images/database-first/database.oci.tar)
+          pool=$(services/chat/deploy/image-digest.sh images/pool-first/pool.oci.tar)
+          [ "$service" = "$again" ]
+          printf 'service=%s\ndatabase=%s\npool=%s\n' "$service" "$database" "$pool" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.98.1
+      - name: Break this image of the database in every way, while the service of this commit saves through it
+        run: |
+          skopeo copy oci-archive:images/database-first/database.oci.tar docker-daemon:chat-database:built
+          skopeo copy oci-archive:images/pool-first/pool.oci.tar docker-daemon:computer-pool:built
+          cargo test --locked --no-run --test service --manifest-path services/chat/Cargo.toml
+          IMAGE=chat-database:built POOL_IMAGE=computer-pool:built SERVICE_TESTS=$PWD/services/chat/target/debug/deps services/chat/database/rehearse/run.sh
+
+  publish:
+    name: Publish
+    if: github.event_name == 'push'
+    needs: prove
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: chat-image
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+      packages: write
+    env:
+      SERVICE: ghcr.io/phala-network/phala-chat-service
+      DATABASE: ghcr.io/phala-network/phala-chat-database
+      POOL: ghcr.io/phala-network/phala-computer-pool
+      SERVICE_DIGEST: ${{ needs.prove.outputs.service }}
+      DATABASE_DIGEST: ${{ needs.prove.outputs.database }}
+      POOL_DIGEST: ${{ needs.prove.outputs.pool }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Only what was approved
+        env:
+          APPROVED_COMMIT: ${{ vars.APPROVED_COMMIT }}
+        run: |
+          [[ $TAG =~ ^chat-service-v[0-9]+$ ]]
+          [[ $APPROVED_COMMIT =~ ^[0-9a-f]{40}$ ]]
+          [ "$APPROVED_COMMIT" = "$GITHUB_SHA" ]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: images
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Push the archives that were proven
+        run: |
+          services/chat/deploy/publish-image.sh images/service-first/service.oci.tar "$SERVICE_DIGEST" "$SERVICE:$TAG"
+          services/chat/deploy/publish-image.sh images/database-first/database.oci.tar "$DATABASE_DIGEST" "$DATABASE:$TAG"
+          services/chat/deploy/publish-image.sh images/pool-first/pool.oci.tar "$POOL_DIGEST" "$POOL:$TAG"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.SERVICE }}
+          subject-digest: ${{ env.SERVICE_DIGEST }}
+          push-to-registry: true
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.DATABASE }}
+          subject-digest: ${{ env.DATABASE_DIGEST }}
+          push-to-registry: true
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.POOL }}
+          subject-digest: ${{ env.POOL_DIGEST }}
+          push-to-registry: true

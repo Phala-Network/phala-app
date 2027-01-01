@@ -8,7 +8,7 @@ async function serveApp(page, overrides = {}, origin = "https://pap.test") {
   const site = resolve(import.meta.dirname, "../../runtime/web-dist");
   const state = {
     ...LOADING_STATE, backendConnected: true,
-    protection: { ...LOADING_STATE.protection, phase: "stopped", title: "Not protected",
+    protection: { ...LOADING_STATE.protection, phase: "stopped", title: "Not protected", titleCode: { code: "notProtected" },
       action: { ...LOADING_STATE.protection.action, enabled: true } },
     ...overrides,
   };
@@ -44,7 +44,7 @@ test("workspace dialogs retain the originating page and its filters", async ({ p
   await button("Privacy verification").click();
   await expect(dialog).toHaveAccessibleName("Privacy verification");
   await expect(page).toHaveURL("https://pap.test/?section=privacy");
-  await button("Done").click();
+  await button("Close").click();
   await expect(dialog).toHaveCount(0);
   await expect(page).toHaveURL("https://pap.test/");
   await button("Local API settings").click();
@@ -116,9 +116,7 @@ test("service recovery actions appear on failure and stay hidden during startup"
   await page.goto("https://pap.test/settings");
   await page.getByRole("button", { name: "Overview", exact: true }).click();
   await expect(page.getByText(LOADING_STATE.protection.title, { exact: true })).toBeVisible();
-  const reconnect = page.getByRole("button", { name: "Reconnect", exact: true });
   const start = page.getByRole("button", { name: "Start Background Service" });
-  await expect(reconnect).toHaveCount(0);
   await expect(start).toHaveCount(0);
   await expect(page.getByText("Detecting agents…", { exact: true })).toBeVisible();
 
@@ -129,15 +127,21 @@ test("service recovery actions appear on failure and stay hidden during startup"
     return route.fallback();
   });
   await page.goto("https://pap.test/settings");
-  await expect(reconnect).toBeVisible();
+  await expect(page.getByText("Background service stopped", { exact: true }).last()).toBeVisible();
+  await expect(start).toBeVisible();
   expect(updateChecks).toBe(0);
   await page.getByRole("button", { name: "Local API", exact: true }).click();
   await expect(page.getByRole("button", { name: "Rotate" })).toBeDisabled();
   await expect(page.getByText(/Rotate it to restore access/)).toHaveCount(0);
   await page.keyboard.press("Escape");
+  // The pages that have nothing to show without the service say only that, and once.
+  for (const [name, second] of [["Models", /No verified catalog/], ["Usage", /Could not load usage|Retry|All agents/], ["Agents", /Detection unavailable/]]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(start).toHaveCount(1);
+    await expect(page.getByText(second).filter({ visible: true })).toHaveCount(0);
+  }
   await page.getByRole("button", { name: "Overview", exact: true }).click();
-  await expect(start).toBeVisible();
-  await expect(reconnect).toHaveCount(0);
+  await expect(start).toHaveCount(1);
   const service = Promise.withResolvers();
   await page.route("**/api/rpc/start_backend_service", async (route) => {
     await service.promise;
@@ -145,16 +149,27 @@ test("service recovery actions appear on failure and stay hidden during startup"
   });
   await start.click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await expect(reconnect).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Starting…" })).toBeDisabled();
   const launch = page.getByRole("switch", { name: "Protect on launch" });
   await expect(page.getByText("Protect on launch", { exact: true })).toBeVisible();
   await expect(launch).toHaveCount(0);
   service.resolve();
-  await expect(reconnect).toHaveCount(0);
+  await expect(start).toHaveCount(0);
   await expect(launch).toBeEnabled();
   await expect(launch).not.toBeChecked();
   await expect(page.getByRole("radio", { name: "System" })).toBeChecked();
   await expect.poll(() => updateChecks).toBe(1);
+});
+
+test("a service that stops while Protection reconnects is said to have stopped", async ({ page }) => {
+  await serveApp(page, { ...UNAVAILABLE_STATE, reconnecting: true, protection: { ...UNAVAILABLE_STATE.protection, phase: "reconnecting", title: "Reconnecting", titleCode: { code: "reconnecting" } } });
+  await page.goto("https://pap.test/");
+  for (const name of ["Models", "Overview"]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(page.getByRole("button", { name: "Start Background Service" })).toBeVisible();
+    await expect(page.getByText("Background service stopped", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("Reconnecting", { exact: true })).toHaveCount(0);
+  }
 });
 
 test("Settings shows the saved launch switch directly on each visit", async ({ page }) => {
@@ -194,10 +209,11 @@ test("a pending protection change cannot lock the next sign-in", async ({ page }
   await page.goto("https://pap.test/settings");
   const toggle = page.getByRole("switch", { name: "Protection", exact: true });
   await toggle.click();
-  await expect(toggle).toBeDisabled();
+  await expect(toggle).toHaveAttribute("aria-busy", "true");
   await page.getByRole("button", { name: "Sign Out" }).click();
   await page.getByRole("textbox", { name: "Password" }).fill("test");
   await page.getByRole("button", { name: "Sign In" }).click();
+  await expect(toggle).not.toHaveAttribute("aria-busy", "true");
   await expect(toggle).toBeEnabled();
   const lateAnswer = page.waitForResponse("**/api/rpc/stop");
   stop.resolve();
@@ -325,6 +341,32 @@ test("changing pages resets scroll and keeps every model filter reachable on a p
   await expect(page).toHaveURL("https://pap.test/settings");
 });
 
+test("a long catalog is drawn whole, and what a search leaves out is neither found nor focused", async ({ page }) => {
+  const models = Array.from({ length: 100 }, (_, at) => ({
+    id: `example/model-${at}`, name: `Model ${at}`, kind: at % 2 ? "chat" : "image", isTee: false, uncensored: false,
+    inputModalities: ["text"], outputModalities: ["text"], capabilities: [], supportedEndpoints: [],
+  }));
+  await serveApp(page, { catalog: { revision: "one", fetchedAt: 1, models, removed: [] } });
+  await page.setViewportSize({ width: 1052, height: 844 });
+  await page.goto("https://pap.test/");
+  await page.getByRole("button", { name: "Models", exact: true }).click();
+  const rows = page.getByRole("row").filter({ hasText: "example/" });
+  const find = (text) => page.evaluate((text) => { getSelection().removeAllRanges(); return window.find(text); }, text);
+  await expect(rows).toHaveCount(100);
+  expect(await find("example/model-98")).toBe(true);
+  const search = page.getByRole("textbox", { name: "Search models" });
+  await search.fill("model 97");
+  await expect(rows).toHaveCount(1);
+  await expect(page.getByRole("table")).toHaveCount(1);
+  expect(await find("example/model-98")).toBe(false);
+  await search.press("Tab");
+  await expect(page.getByRole("button", { name: "Model 97. View details" })).toBeFocused();
+  await search.fill("nothing");
+  await expect(page.getByRole("table")).toHaveCount(0);
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(rows).toHaveCount(100);
+});
+
 test("long model names keep badges together and leave the ID and price columns aligned", async ({ page }) => {
   const models = [
     ["phala/deepseek-v4.1-flash-1214-uncensored", "Phala: DeepSeek V4.1 Flash 1214 Uncensored"],
@@ -428,7 +470,8 @@ test("Overview aligns the controls above recent usage and keeps narrow session c
   await expect(page.getByRole("switch", { name: "OpenCode connection" })).toBeVisible();
 });
 
-test("the example model mark follows the selected model and generated code", async ({ page }) => {
+// Models have no picture of their maker any more: the name says it.
+test("the example follows the selected model", async ({ page }) => {
   const chat = { kind: "chat", supportedEndpoints: ["/v1/chat/completions"], inputModalities: ["text"], outputModalities: ["text"], capabilities: [] };
   const models = [
     { ...chat, id: "deepseek/chat", name: "DeepSeek Chat" },
@@ -443,11 +486,8 @@ test("the example model mark follows the selected model and generated code", asy
   for (const model of [models[1], models[0]]) {
     await picker.click();
     const option = page.getByRole("option", { name: model.name });
-    await expect(option.locator("img")).toBeVisible();
-    const mark = await option.locator("img").getAttribute("src");
     await option.click();
     await expect(picker).toHaveText(model.name);
-    await expect(picker.locator("img").first()).toHaveAttribute("src", mark);
     await expect(sheet).toContainText(model.id);
   }
 });
@@ -517,7 +557,7 @@ test("Usage keeps the selected metric but hides records after a history revision
     await change.promise;
     state.usageRevision++;
     state.sequence++;
-    state.protection = { ...state.protection, title: "Updated" };
+    state.protection = { ...state.protection, title: "Updated", titleCode: undefined };
     await route.fulfill({ contentType: "text/event-stream", body: "retry: 60000\ndata: " + JSON.stringify({ event: STATE_EVENT, payload: state }) + "\n\n" });
   });
   await page.route("**/api/rpc/query_usage", async (route) => {
@@ -545,6 +585,73 @@ test("Usage keeps the selected metric but hides records after a history revision
   refreshed.resolve();
   await expect(page.getByText("0 records · kept on this device")).toBeVisible();
   await expect(metric).toHaveCount(0);
+});
+
+test("later Usage pages ask for their records alone and keep their numbers while new ones arrive", async ({ page }) => {
+  const state = { ...LOADING_STATE, backendConnected: true, backendInstance: "service", usageRevision: 1 };
+  await serveApp(page, state);
+  let count = 45;
+  let change = Promise.withResolvers();
+  await page.route("**/api/rpc/get_state", (route) => route.fulfill({ json: { result: state } }));
+  await page.route("**/api/events", async (route) => {
+    await change.promise;
+    change = Promise.withResolvers();
+    state.usageRevision++;
+    state.sequence++;
+    await route.fulfill({ contentType: "text/event-stream", body: "retry: 50\ndata: " + JSON.stringify({ event: STATE_EVENT, payload: state }) + "\n\n" });
+  });
+  const asked = [];
+  let failing = false;
+  await page.route("**/api/rpc/query_usage", (route) => {
+    if (failing) return route.abort();
+    const { query } = route.request().postDataJSON();
+    asked.push(`${query.cursor ?? "first"}${query.itemsOnly ? " alone" : ""}`);
+    const newest = Math.min(count, query.cursor ? Number(query.cursor) - 1 : count);
+    const items = Array.from({ length: Math.max(0, Math.min(query.limit, newest)) }, (_, at) => ({ id: String(newest - at), at: 1700000000 + newest - at, agent: "codex", model: `model-${newest - at}`, status: 200 }));
+    const last = items.at(-1)?.id;
+    return route.fulfill({ json: { result: {
+      items, nextCursor: last > 1 ? last : null, summary: { ...LOADING_STATE.sessionUsage, requests: query.itemsOnly ? 0 : count },
+      series: [], modelSeries: [], agents: [], models: [],
+    } } });
+  });
+  await page.goto("https://pap.test/usage");
+  const foot = page.getByRole("status").filter({ hasText: / of / });
+  const receipts = page.getByRole("button", { name: /View receipt/ });
+  const next = page.getByRole("button", { name: "Next usage page" });
+  const previous = page.getByRole("button", { name: "Previous usage page" });
+  await expect(foot).toHaveText("1–20 of 45");
+  // After a turn that fails, the records in view are still those before it: there is nothing to go on from.
+  failing = true;
+  await next.click();
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  await expect(foot).toHaveText("1–20 of 45");
+  await expect(next).toBeDisabled();
+  failing = false;
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(foot).toHaveText("21–40 of 45");
+  await expect(receipts.first()).toHaveAccessibleName(/model-25/);
+  expect(asked).toEqual(["first", "26 alone"]);
+
+  count = 47;
+  change.resolve();
+  await expect.poll(() => asked.length).toBe(3);
+  expect(asked[2]).toBe("26 alone");
+  await next.click();
+  await expect(foot).toHaveText("41–45 of 45");
+  await expect(receipts).toHaveCount(5);
+  await previous.click();
+  await expect(foot).toHaveText("21–40 of 45");
+  await previous.click();
+  await expect(foot).toHaveText("1–20 of 47");
+  await expect(receipts.first()).toHaveAccessibleName(/model-47/);
+  await next.click();
+  await expect(foot).toHaveText("21–40 of 47");
+  await expect(receipts.first()).toHaveAccessibleName(/model-27/);
+
+  // Without a history a later page has nothing left to show.
+  count = 0;
+  change.resolve();
+  await expect(page.getByText("0 records · kept on this device")).toBeVisible();
 });
 
 test("cancelling before headers shows an unconfirmed request without an HTTP status", async ({ page }) => {
@@ -587,8 +694,7 @@ test("usage separates agent and model and keeps media, tokens and cost visible o
   await expect(known.getByText("Qwen Coder")).toBeVisible();
   const row = page.getByRole("button", { name: /View receipt/ }).first();
   await expect(row).toHaveAccessibleName(/^Codex, .*deepseek\/mixed/);
-  await expect(row.locator('img[src*="codex-color"]')).toBeVisible();
-  await expect(row.locator('img[src*="deepseek-color"]')).toBeVisible();
+  await expect(row.locator('img[src*="codex"]')).toBeVisible();
   const agent = row.getByText("Codex", { exact: true });
   const model = row.getByText(item.model, { exact: true });
   const name = await agent.boundingBox();
@@ -599,7 +705,7 @@ test("usage separates agent and model and keeps media, tokens and cost visible o
   await page.setViewportSize({ width: 390, height: 650 });
   await expect.poll(async () => (await model.boundingBox()).y - (await agent.boundingBox()).y).toBeGreaterThan(0);
   await row.scrollIntoViewIfNeeded();
-  for (const text of ["2", "images", "90", "tokens", "$0.29"]) {
+  for (const text of ["2", "images", "90", "tokens", "$0.2900"]) {
     await expect(row.getByText(text, { exact: true })).toBeInViewport({ ratio: 1 });
   }
 });
@@ -708,12 +814,11 @@ test("profile editing uses one sheet with its own title and actions", async ({ p
   await button("Edit Work").click();
   await expect(sheet).toHaveAccessibleName("Edit profile");
   await expect(sheet.getByRole("heading")).toHaveCount(1);
-  await expect(button("Done")).toHaveCount(0);
   await expect(button("Save")).toBeInViewport({ ratio: 1 });
   await expect(sheet.getByRole("radio", { name: "Phala" })).toBeChecked();
   await button("Cancel").click();
   await expect(sheet).toHaveAccessibleName("Profiles");
-  await button("Use Work").click();
+  await button("Use Work").click({ force: true });
   await expect(sheet).toHaveCount(0);
   await page.getByRole("button", { name: "Profiles", exact: true }).click();
   await button("Add Profile…").click();
@@ -856,6 +961,35 @@ test("RedPill accounts show the reset time and can manage the saved organization
   expect((await request).postDataJSON()).toEqual({ organizationSlug: "team" });
 });
 
+test("a used-up plan is said on Protection, which stays on, and leads to the profile that it belongs to", async ({ page }) => {
+  const auth = { kind: "oauth", accountId: "work", scope: { organization: "Team" }, funding: "subscription" };
+  const profile = { id: "work", name: "Work", provider: "redpill", remoteUrl: "https://example.test", credentialSaved: true, auth };
+  const protection = { phase: "protected", title: "Protected", tone: "success", action: { operation: "stop", label: "Stop Protection", enabled: true } };
+  await serveApp(page, { profiles: [profile], activeProfileId: profile.id, apiKeySaved: true, status: "verified", protection });
+  const balance = { scope: {}, canTopUp: true, balanceUsd: "7", usedPercent: 100, resetsAt: "2027-01-03T12:00:00Z", funding: "subscription", overflowToCredits: false };
+  await page.route("**/api/rpc/get_account_balance", (route) => route.fulfill({ json: { result: balance } }));
+  await page.goto("https://pap.test/");
+  const status = page.getByRole("region", { name: "Protection status" });
+  await expect(status).toContainText("Protected");
+  await expect(status).toContainText(/Your plan is used up until Jan 3.*Requests are refused, and your balance is not used\./s);
+  await status.getByRole("button", { name: "Open Profile" }).click();
+  await expect(page.getByRole("dialog")).toHaveAccessibleName("Edit profile");
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: "Profile name" })).toHaveValue("Work");
+  await expect(page.getByRole("dialog")).toContainText("press Switch and sign in again");
+});
+
+test("a missing API key is said on Protection with the way to add one", async ({ page }) => {
+  const profile = { id: "work", name: "Work", provider: "redpill", remoteUrl: "https://example.test", credentialSaved: false, auth: { kind: "apiKey" } };
+  const protection = { phase: "apiKeyRequired", title: "API key needed", tone: "warning", action: { operation: "stop", label: "Stop Protection", enabled: true } };
+  await serveApp(page, { profiles: [profile], activeProfileId: profile.id, apiKeySaved: false, status: "verified", protection });
+  await page.goto("https://pap.test/");
+  const status = page.getByRole("region", { name: "Protection status" });
+  await expect(status).toContainText("“Work” has none. Sign in again or add a key.");
+  await status.getByRole("button", { name: "Open Profile" }).click();
+  await expect(page.getByRole("dialog")).toHaveAccessibleName("Edit profile");
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: "RedPill API key" })).toBeVisible();
+});
+
 for (const { name, saved = {}, reported, overview, billing, details = [], hidden = [] } of [
   {
     name: "a plan key over stale saved billing",
@@ -873,9 +1007,9 @@ for (const { name, saved = {}, reported, overview, billing, details = [], hidden
     reported: { funding: "subscription", planName: "Pro", resetsAt: "2027-01-04T12:00:00Z" },
     overview: /Pro.*Resets/s, billing: "Subscription", details: [/Pro.*Resets/s], hidden: ["Weekly usage", "$12.50"],
   },
-  { name: "a Balance key", reported: { funding: "credits" }, overview: "$12.50", billing: "Balance", details: ["$12.50"] },
+  { name: "a Balance key", reported: { funding: "credits" }, overview: "Balance", billing: "Balance", details: ["Balance"], hidden: ["$"] },
   { name: "the saved billing when Cloud reports none", saved: { funding: "subscription" }, reported: {}, billing: "Subscription", hidden: ["$12.50", "Balance use"] },
-  { name: "no billing method when it is unknown", reported: {}, overview: "$12.50", details: ["$12.50"], hidden: ["Billing method", "Chosen in Phala Cloud"] },
+  { name: "no billing method when it is unknown", reported: {}, overview: "Balance", details: ["Balance"], hidden: ["Billing method", "Chosen in Phala Cloud", "$"] },
 ]) {
   test(`Phala shows ${name}`, async ({ page }) => {
     const scope = { workspace: "Research", workspaceSlug: "research" };
@@ -886,6 +1020,7 @@ for (const { name, saved = {}, reported, overview, billing, details = [], hidden
     await page.goto("https://pap.test/");
     const status = page.getByRole("region", { name: "Protection status" });
     if (overview) await expect(status).toContainText(overview);
+    await expect(status).not.toContainText("$");
     await page.goto("https://pap.test/settings?section=profiles");
     const sheet = page.getByRole("dialog");
     await sheet.getByRole("button", { name: "Edit Work", exact: true }).click();
@@ -907,8 +1042,10 @@ for (const refresh of ["fails", "omits the billing"]) {
     const profile = { id: "work", name: "Work", provider: "phala", remoteUrl: "https://example.test", credentialSaved: true, auth: { ...auth, funding: "credits" } };
     await serveApp(page, { profiles: [profile], activeProfileId: profile.id });
     const balance = { scope, canTopUp: true, balanceUsd: "12.5" };
-    let reads = 0;
+    let reads = 0, editing = false;
     await page.route("**/api/rpc/get_account_balance", (route) => {
+      // The list of profiles shows what is left, too.
+      if (!editing) return route.fulfill({ json: { result: balance } });
       // Cloud corrects the saved Balance once; nothing after that confirms any billing.
       if (++reads === 1) return route.fulfill({ json: { result: { ...balance, funding: "subscription", overflowToCredits: true } } });
       return refresh === "fails" ? route.abort() : route.fulfill({ json: { result: balance } });
@@ -919,6 +1056,8 @@ for (const refresh of ["fails", "omits the billing"]) {
     await page.clock.install();
     await page.goto("https://pap.test/settings?section=profiles");
     const sheet = page.getByRole("dialog");
+    await expect(sheet.getByText("Balance", { exact: true })).toBeVisible();
+    editing = true;
     await sheet.getByRole("button", { name: "Edit Work", exact: true }).click();
     const confirmed = sheet.getByText("Subscription · Balance use on", { exact: true });
     await expect(confirmed).toBeVisible();
@@ -934,8 +1073,8 @@ for (const refresh of ["fails", "omits the billing"]) {
     await expect(sheet.getByText("Balance", { exact: true }).first()).toBeVisible();
     await expect(confirmed).toHaveCount(0);
     // Without a workspace slug there is no billing page to open.
-    if (refresh !== "fails") await expect(sheet.getByText("$12.50")).toBeVisible();
     await expect(sheet.getByRole("button", { name: "Billing", exact: true })).toHaveCount(0);
+    await expect(sheet).not.toContainText("$");
   });
 }
 
@@ -955,8 +1094,9 @@ for (const reported of [false, true]) {
     const balance = (workspace, billing) => ({ json: { result: { scope: { workspace }, canTopUp: true, balanceUsd: "12.5", ...billing } } });
     const old = { funding: "subscription", overflowToCredits: true, planName: "Old plan", usedPercent: 90 };
     const late = Promise.withResolvers(), fresh = Promise.withResolvers();
-    let reads = 0;
+    let reads = 0, editing = false;
     await page.route("**/api/rpc/get_account_balance", async (route) => {
+      if (!editing) return route.fulfill(balance("Old team", { funding: "credits" }));
       const read = ++reads;
       if (read === 1) return route.fulfill(balance("Old team", old));
       if (read === 2) {
@@ -969,6 +1109,8 @@ for (const reported of [false, true]) {
     await page.clock.install();
     await page.goto("https://pap.test/settings?section=profiles");
     const sheet = page.getByRole("dialog");
+    await expect(sheet.getByText("Balance", { exact: true })).toBeVisible();
+    editing = true;
     await sheet.getByRole("button", { name: "Edit Work", exact: true }).click();
     await expect(sheet.getByText("Subscription · Balance use on", { exact: true })).toBeVisible();
     await page.clock.fastForward(61_000);
@@ -1046,13 +1188,13 @@ test("a delayed profile switch cannot close the next sheet", async ({ page }) =>
   });
   await page.goto("https://pap.test/settings?section=profiles");
   const button = (name) => page.getByRole("button", { name, exact: true });
-  await button("Use Home").click();
+  await button("Use Home").click({ force: true });
   await button("Close").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await button("Local API").click();
   await expect(page.getByRole("dialog")).toHaveAccessibleName("Local API settings");
   activation.resolve();
-  await expect(page.getByText("Using Home", { exact: true })).toBeAttached();
+  await expect(page.getByText("Using Home", { exact: true }).first()).toBeAttached(); // The message, or what screen readers are told.
   await expect(page.getByRole("dialog")).toHaveAccessibleName("Local API settings");
 });
 
@@ -1270,16 +1412,15 @@ test("listener edits keep one action row and revert validation errors", async ({
   const sheet = page.getByRole("dialog");
   const button = (name) => sheet.getByRole("button", { name, exact: true });
   const port = sheet.getByRole("textbox", { name: "Port" });
-  await expect(button("Done")).toBeVisible();
+  await expect(button("Save")).toHaveCount(0);
   await port.fill("1");
-  await expect(button("Done")).toHaveCount(0);
   await expect(button("Save")).toBeInViewport({ ratio: 1 });
   await button("Save").click();
   await expect(sheet.getByRole("alert")).toContainText("Enter a port");
   await button("Revert").click();
   await expect(sheet.getByRole("alert")).toHaveCount(0);
   await expect(port).toHaveValue(String(LOADING_STATE.localApi.port));
-  await button("Done").click();
+  await button("Close").click();
   await expect(sheet).toHaveCount(0);
 });
 
@@ -1299,7 +1440,7 @@ test("token rotation invalidates the underlying Overview even without a state ev
   await button("Rotate").click();
   await button("Rotate Token").click();
   await expect(page.getByRole("dialog").getByText("after-rotation", { exact: true })).toBeVisible();
-  await button("Done").click();
+  await button("Close").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByText("before-rotation", { exact: true })).toHaveCount(0);
   await expect(page.getByText("after-rotation", { exact: true })).toHaveCount(0);
@@ -1392,7 +1533,7 @@ test("a narrow window keeps the profile, protection and agent actions separate",
   await expect(profile).toBeInViewport({ ratio: 1 });
   await expect(profile.getByText(/^Production/)).toBeInViewport({ ratio: 1 });
   await button("Privacy verification").click();
-  await button("Done").click();
+  await button("Close").click();
   await button("Agents").click();
   await expect(button("Edit Profile…")).toBeInViewport({ ratio: 1 });
   const website = await button("DeepSeek Harness website").boundingBox();
@@ -1440,7 +1581,7 @@ test("reset warns about web access and excludes agent changes across navigation"
   await button("Agents").click();
   await expect(toggle).toBeDisabled();
   reset.resolve();
-  await expect(page.getByText("Reset failed")).toBeVisible();
+  await expect(page.getByRole("alert", { name: "Reset failed", exact: true })).toBeVisible();
   await expect(toggle).toBeEnabled();
   expect(resets).toBe(1);
 });
@@ -1467,6 +1608,18 @@ test("the Web UI shows an unambiguous IPv6 listener and confirms a network chang
   expect(saved).toHaveLength(0);
   await button("Save").click();
   await button("Allow and Save").click();
-  await expect(button("Done")).toBeVisible();
+  await expect(button("Save")).toHaveCount(0);
   expect(saved).toEqual([{ enabled: true, listenAddress: "2001:db8::2", allowNetworkAccess: true, port: 4182 }]);
+});
+
+test("a language picked in Settings shows at once and is kept", async ({ page }) => {
+  await serveApp(page);
+  await page.goto("https://pap.test/settings");
+  await page.getByRole("combobox", { name: "Language" }).click();
+  await page.getByRole("option", { name: "简体中文" }).click();
+  await expect(page).toHaveTitle("设置 · Phala");
+  await page.reload();
+  await page.getByRole("button", { name: "概览", exact: true }).click();
+  await expect(page.getByRole("region", { name: "保护状态" }).getByText("未受保护")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "zh-Hans");
 });

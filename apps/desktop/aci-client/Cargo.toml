@@ -1,0 +1,58 @@
+[package]
+name = "aci-client"
+version = "0.0.0"
+description = "ACI relying party: report appraisal and TLS pinned to an attested key"
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.98"
+publish = false
+
+[features]
+# The signed list of releases. Its library turns on serde_json's `float_roundtrip`, which the
+# agent bridge must not get: a program with both would not know its older connections again.
+release-list = ["dep:sigstore-tuf"]
+# For tests alone: a quote is checked up to a root certificate the test gives.
+# Cannot be built without debug assertions.
+test-root = ["hardware-check/test-root"]
+
+[dependencies]
+aci-protocol = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "401472efcf1a779a29a129383a9fd3eee6c750c2" }
+aci-verify = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "401472efcf1a779a29a129383a9fd3eee6c750c2" }
+anyhow = "1"
+ed25519-dalek = "3"
+hardware-check = { path = "../hardware-check" }
+hex = { version = "0.4", features = ["serde"] }
+jiff = { version = "1", default-features = false, features = ["std"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
+sigstore-tuf = { version = "0.18", default-features = false, features = ["aws-lc-rs"], optional = true }
+thiserror = "2"
+tokio = { version = "1", features = ["time"] }
+url = "2"
+webpki-roots = "1"
+x509-parser = "0.18"
+
+[dev-dependencies]
+axum = "0.8"
+base64 = "0.22"
+k256 = { version = "0.14", features = ["ecdsa"] }
+sha3 = "0.12"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[[test]]
+name = "release_list"
+required-features = ["release-list"]
+
+[[example]]
+name = "release_list"
+required-features = ["release-list"]
+
+[[example]]
+name = "release_entries"
+required-features = ["release-list"]
+
+[lints.rust]
+unused_must_use = "deny"

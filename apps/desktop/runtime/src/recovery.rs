@@ -1,5 +1,6 @@
 use backon::{BackoffBuilder, ExponentialBackoff, ExponentialBuilder};
 use desktop_core::contracts::{AppState, VerificationStatus};
+use desktop_core::text::{Message, Text};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -31,18 +32,27 @@ impl Default for Recovery {
 }
 
 impl Recovery {
-    pub fn start(&self) -> Result<(), String> {
+    pub fn start(&self) -> Result<(), Message> {
         let changed = self.changed.clone();
         let available = self.available.clone();
         let requested = self.requested.clone();
         let watcher = netwatcher::watch_interfaces_with_callback(move |update| {
-            let online = update.interfaces.values().any(|interface| interface.ips.iter().any(|record| !record.ip.is_loopback() && !record.ip.is_unspecified()));
+            let online = update.interfaces.values().any(|interface| {
+                interface
+                    .ips
+                    .iter()
+                    .any(|record| !record.ip.is_loopback() && !record.ip.is_unspecified())
+            });
             available.store(online, Ordering::Release);
-            if !update.is_initial && (update.addrs_added().next().is_some() || update.addrs_removed().next().is_some()) {
+            if !update.is_initial
+                && (update.addrs_added().next().is_some()
+                    || update.addrs_removed().next().is_some())
+            {
                 requested.store(true, Ordering::Release);
                 changed.notify_one();
             }
-        }).map_err(|_| "Network changes could not be monitored. Reconnect protection manually after changing networks.".to_string())?;
+        })
+        .map_err(|_| Text::NetworkUnwatched)?;
         *self
             .watcher
             .lock()

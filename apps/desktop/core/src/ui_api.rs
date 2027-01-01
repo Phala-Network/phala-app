@@ -15,6 +15,7 @@ use crate::{
         ServiceProvider,
     },
     protocol::{self, rpc, Call, Command, Preference},
+    text::Message,
     updates::UpdateNotice,
 };
 
@@ -320,7 +321,7 @@ pub trait Host: Clone + Send + Sync + 'static {
     }
 
     /// May block; callers run it on the blocking pool.
-    fn set_background_at_login(&self, _enabled: bool) -> Result<(), String> {
+    fn set_background_at_login(&self, _enabled: bool) -> Result<(), Message> {
         Err("Running in the background at login is unavailable in this interface".into())
     }
 
@@ -496,7 +497,7 @@ async fn save_account_login(
     loop {
         match outcome {
             AccountSaveResult::Complete { state } => return Ok(*state),
-            AccountSaveResult::Failed { error } => return Err(CallError::Local(error)),
+            AccountSaveResult::Failed { error } => return Err(error.into()),
             AccountSaveResult::Running => tokio::time::sleep(Duration::from_millis(500)).await,
         }
         outcome = call(backend, result(operation_id.clone())).await.map_err(|_| {
@@ -578,7 +579,8 @@ pub async fn launch_preferences(
 ) -> Result<LaunchPreferences, CallError> {
     let reader = host.clone();
     let (open_at_login, background_at_login) =
-        blocking(move || Ok((reader.open_at_login()?, reader.background_at_login()))).await?;
+        blocking(move || Ok::<_, String>((reader.open_at_login()?, reader.background_at_login())))
+            .await?;
     Ok(LaunchPreferences {
         open_at_login,
         background_at_login,
@@ -586,14 +588,16 @@ pub async fn launch_preferences(
     })
 }
 
-pub async fn blocking<T, F>(operation: F) -> Result<T, String>
+pub async fn blocking<T, E, F>(operation: F) -> Result<T, Message>
 where
     T: Send + 'static,
-    F: FnOnce() -> Result<T, String> + Send + 'static,
+    E: Into<Message> + Send + 'static,
+    F: FnOnce() -> Result<T, E> + Send + 'static,
 {
     tokio::task::spawn_blocking(operation)
         .await
-        .map_err(|_| TASK_FAILED.to_string())?
+        .map_err(|_| TASK_FAILED)?
+        .map_err(Into::into)
 }
 
 fn value<T: Serialize>(value: T) -> Result<Value, String> {

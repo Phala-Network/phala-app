@@ -1,0 +1,77 @@
+[package]
+name = "phone-host"
+version = "0.1.0"
+description = "What Phala Chat needs of iPhone and Android beyond its shared UI: where its keys are, the share sheet and the lock"
+license = "Apache-2.0"
+edition = "2021"
+publish = false
+
+[features]
+# The test helpers, and trust in the mock service's test hardware. No release build compiles it.
+mock-service = ["account-login/test-support", "chat-host/test-root"]
+
+[dependencies]
+nsh-core = "=0.12.0"
+account-login = { path = "../../account-login" }
+account-types = { path = "../../account-types" }
+chat-channel = { path = "../../chat-channel" }
+chat-host = { path = "../chat-host" }
+keyring-core = "1"
+nsh-extra = { version = "=0.12.0", default-features = false, features = ["share"] }
+private-fs = { path = "../../private-fs" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "sync"] }
+tracing = "0.1"
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store = "2"
+futures-util = "0.3"
+ndk-context = "0.1"
+nsh-platform-android = "=0.12.0"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["protected"] }
+block2 = "0.6"
+hpke = { version = "0.14", default-features = false, features = ["alloc", "chacha", "getrandom", "x25519"] }
+nsh-platform-ios = "=0.12.0"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext"] }
+objc2-ui-kit = "0.3"
+
+# Not built from here. NSH asks for any 0.12 of these, and a newer one beside
+# its other crates does not fit. This holds them at one version in the workspace
+# that `nsh` generates, which has no lock of ours.
+[target.'cfg(any())'.dependencies]
+nsh-dev = "=0.12.0"
+nsh-i18n = "=0.12.0"
+nsh-macros = "=0.12.0"
+nsh-package = "=0.12.0"
+
+[dev-dependencies]
+aci-ohttp = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "1406b2d5ef3bad32097d691a5ab563a406ab98cf" }
+async-stream = "0.3"
+axum = { version = "0.8", features = ["macros"] }
+base64 = "0.23"
+futures-util = "0.3"
+hex = "0.4"
+hpke = { version = "0.14", default-features = false, features = ["alloc", "chacha", "getrandom", "x25519"] }
+# As in account-login, whose tests need a crypto provider too.
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+tempfile = "3"
+test-hardware = { path = "../../test-hardware" }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }
+tower = { version = "0.5", features = ["util"] }
+
+# iPhone shows this when it first asks for a face, and ends an app that has no such text.
+[package.metadata.nsh.ios.infoPlist]
+NSFaceIDUsageDescription = "Phala unlocks your chats when it sees your face."
+
+[package.metadata.nsh.ios.infoPlistStrings.zh-Hans]
+NSFaceIDUsageDescription = "Phala 通过面容识别解锁你的对话。"
+
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"

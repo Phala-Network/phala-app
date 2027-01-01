@@ -25,7 +25,8 @@ There is one user-facing executable, whose commands and aliases are in
 [CLI](cli.md), and one relying-party verifier. Managed mode adds lifecycle
 events for process integration and post-delivery receipt auditing.
 The Phala package owns the user-facing CLI, its managed service binary,
-and its relying-party ACI modules under `apps/desktop/cli/aci`; shared protocol
+and its relying-party ACI modules in the `aci-client` crate
+(`apps/desktop/aci-client`), which the chat service uses too; shared protocol
 encoding lives in `aci-protocol` and shared policy-neutral verification
 mechanisms in `aci-verify`, both used from
 [Private AI Gateway](https://github.com/Dstack-TEE/private-ai-gateway) at a pinned commit. The CLI always includes its managed
@@ -53,11 +54,14 @@ ships.
 | `cli` | `private-ai-proxy` | Every command-line surface, the ACI verifier, `phala-ai serve`, and the `private-ai-proxy-service` entry point that injects the verifier into the backend |
 | `core` | `private-ai-proxy-core` | Client side shared by every process: renderer contracts, the management API (command table, typed errors) and its HTTP client, the local endpoint, backend launch, shared UI API, release-channel update checks, the `config.toml` model, its validation and JSON Schema, app paths, locks and owner-only file primitives |
 | `runtime` | `private-ai-proxy-runtime` | The backend: controller, the settings files (`config.toml`, `credentials.toml`: in-place edits and live reload), device-local secrets (`local_state`), the management API server and command dispatch, verifier session state machine (`verifier_session`), usage store, account login, web UI, wake monitoring |
+| `account-login` | `account-login` | Sign-in to Phala and RedPill (RFC 8628), their keys and balances. It says why something failed as a `Reason`; each app has its own texts. Nothing of the proxy, so that the phone apps can use it |
+| `account-types` | `account-types` | What `core` and `account-login` both say about accounts. `core` exports it under the old names |
 | `agent-bridge` | `private-ai-proxy-agent-bridge` | Loopback Local API proxy, agent tokens, verified catalog, reversible agent configuration, and `private-ai-proxy-helper` |
 | `ext/pap-host` | `pap-host` | Native Shell module for service access, notifications, updates and platform commands |
+| [`ext/phone-host`](../ext/phone-host/README.md) | `phone-host` | Native Shell module of the [phone app](../phone/README.md) |
 
 Dependencies point one way: `ext/pap-host` → `core`; `agent-bridge` → `core`;
-`runtime` → `agent-bridge`, `core`; `cli` → all three. The desktop shell only
+`account-login`, `core` → `account-types`; `runtime` → `account-login`, `agent-bridge`, `core`; `cli` → all three. The desktop shell only
 talks to the backend over its management API, so it links neither the backend nor the agent
 bridge (no HTTP server, SQLite, keyring, agent config editors or CLI parser). The
 backend binary lives in `cli` because it injects the in-process verifier, which
@@ -76,7 +80,18 @@ once per backend version.
 
 ## Module boundaries
 
-- `src/nsh/App.tsx` composes the window. `session.ts` owns the shared
+- Each build target has its own entry file, and `scripts/features.json` lists
+  the features it may contain; `npm run check:features` builds all five and fails
+  when a bundle has a module of another feature. The released desktop app
+  (`src/nsh/App.tsx`) and the web UI it serves contain the proxy pages alone.
+  `AppWithChat.tsx` adds Chat, for development only (`npm run dev:chat`):
+  `src/nsh/home` puts the proxy's pages beside the list of chats. Chat knows of them
+  only through `chat/surround.ts`. Three apps have Chat and no proxy code: the web app
+  (`src/nsh/chat/app`), the phone app (`phone`) and the page for shared chats
+  (`src/nsh/chat/share/page`), which has no sign-in, keys or stored chats either.
+  `scripts/stage-*.mjs` put each of them into a folder of its own; `stage-home.mjs`
+  makes a web app of the desktop's with sample data, for previews and tests.
+- `src/nsh/shell.tsx` composes the desktop window. `session.ts` owns the shared
   state, browser session and navigation. The browser uses same-origin RPC
   and server-sent events. The desktop app calls the Rust module through
   `native.ts`. Both transports implement the generated UI contract.
@@ -119,6 +134,162 @@ once per backend version.
 - Core tests are grouped by behavior. Layout, color and asset-name assertions are
   excluded; authorization, recovery, ownership, accounting and cache isolation
   remain covered. Self-spawned tests retain explicit, checked test selectors.
+
+## Chat
+
+What the service does, stores and sees, and which claims hold, is in its
+[SPEC](../../../services/chat/SPEC.md). Of the app (`src/nsh/chat`):
+
+- **Hardware proofs.** `hardware-check` decides whether one holds: `dcap-qvl` with a
+  stricter comparison of dates and issuer. `aci-client` uses it for the installed apps,
+  the CLI and the chat service, and `hardware-check/web.sh` builds it as WebAssembly
+  for the web app, where a worker runs it (`chat-web/report-thread.ts`). Only builds for
+  tests, with the feature `test-root`, can trust another root certificate than the
+  vendor's; `chat-web/build.mjs` stops when a build to be shipped could. If it cannot be
+  loaded or breaks, nothing is proven and nothing is sent.
+- **Instances.** The settings name them in `addresses`. The app uses any that answers
+  (`service/service.ts`), and each proves itself before anything is sent to it. The web
+  app can reach no others, so publish it with a new address before that is used.
+- **What stays on the device.** Drafts, queued messages and the account key are sealed:
+  in the browser with a key in IndexedDB that cannot be extracted (`device-web.ts`),
+  elsewhere by Rust with one in the system's key store (`device-native.ts`,
+  `ext/chat-host/src/sealed_values.rs`). Without such a store they stay in memory and
+  the app says so; nothing is written unsealed. The copy of the chats is the service's
+  ciphertext. It may fail or be deleted, and is then read again.
+- **The service decides, the copy is compared.** With each read the service says what there
+  is (`sum`), and the device compares that with what it really holds whenever it matters
+  (`service/chats.ts`), online or not. Nothing remembers that a copy was whole once. A chat
+  that is not whole is read again, and if that does not help it shows what is there, says
+  so (`Conversation.behind`), takes no new message and is marked in an export.
+- **Nothing goes that the person was not shown.** Every change in a chat raises its number at the
+  service (`Conversation.state`). It changes here only once all that came with it is on the screen. A
+  question about a deletion takes it when it is put (`engine.asked`, `askedMessage`), and the
+  deletion names it, also when it waited for a connection, and never a later one but for
+  what this device wrote itself. If the chat is in another state by then, it is back in the
+  list and the app says so. Deleting messages never deletes a chat: one with nothing left
+  goes into the bin.
+- **A mistake can be repaired.** What is deleted, erased or replaced stays at the service for 7
+  days (SPEC, section 4), and Settings > Privacy and security > "Recently deleted" brings it back (`RemovedSheet.tsx`).
+  Texts say "deleted", how long it can be brought back, and how long backups have it, and
+  never that something is gone at once.
+- **Few ways to delete.** `engine/trial.ts` has those that are not offered yet: by date, all chats,
+  the whole bin, a message with all that follow. Each comes back after a review of its own.
+  Whoever changes any of this runs more seeds of `service/no-loss.test.ts` than the tests do by
+  themselves: it lets three devices do what people do while everything goes wrong that can.
+- **Queue** (`unsent.ts`). A message written during a reply goes once that reply is whole,
+  or once it was stopped before the message was written. Otherwise it waits for the user. One sent while the connection is being proven goes
+  by itself after the proof. That permission belongs to the one message, is never
+  stored, and ends with a failed proof, a stopped reply or a reload. The device
+  notes that a message is on its way before it goes, so that it does not go twice.
+  What was not sent for a chat stays on the device, sealed, as long as the chat can be
+  brought back, and waits for the user then. It goes once the service has the chat no more.
+- **What to ask next** (`next-questions.ts`). Under a reply that ended in front of the
+  user, up to three questions. Only the device that sent the message asks for them, once
+  the reply is proven, and only where a message could be sent. It asks the reply's model in
+  a run like those of temporary chats, which the service does not store, with a limit that
+  the service keeps to (`Turn.limit`): one that offers none is not asked. The model reads
+  the beginning of the user's own words, without quotes, and the end of the answer; the
+  answer stays out if the chat has files, a search or commands in it. The run is no part of
+  the chat, so nothing waits for it. It counts for nothing that a message needs, and it is
+  cancelled once the user writes, sends or leaves. Without a receipt that holds nothing
+  shows, and nothing is tried again. The switch is a setting of the device, on until it is
+  turned off, as each run costs a little.
+- **Notices on a closed device** (`push.ts`, `push-web.ts`, `app/host.js`, `app/notice.js`).
+  Where the service offers it, a press on the switch for notices makes an address at the
+  browser's push service and gives it to the service, which hears it again at every start.
+  The note `chat.push` says whose it is, account and vault, and is there from before the
+  address until it is certain that there is none: for that long a hidden page tells of
+  nothing by itself. Whatever ends the address ends it in the browser first; `Chat.tsx` does
+  so for a page that is locked, or has another account. The worker `notice.js` shows the one
+  sentence; it answers no requests, so the page loads without it. An iPhone offers this only
+  to a page on its home screen.
+- **Changes to the list and to memory** are noted on the device, sealed, until the
+  service has them (`HeadNote`, `SettingsNote` in `engine/stored.ts`). Only the fields
+  that changed are sent, and of two changes the one that reaches the service last
+  counts. A note that does not open is set aside, never replaced, and the settings say so. The id of a deleted memory stays for a year (`forgotten`), so that no other
+  device brings it back. Unsaved edits in Memory stay in the open chat store when
+  Settings closes. App lock closes that store, so Memory warns about losing edits
+  when the lock is enabled.
+- **Ways to pay** ("Paid by", `account-store.ts`, `Payers.tsx`). Each has a key of its
+  own; a switch counts from the next request, and the app never pays from the balance
+  by itself. On the desktop the keys stay in Rust (`ext/chat-host/src/sign_in.rs`), and
+  the sign-in is that of the profiles (`account-login`). A key
+  that is given up ends at the provider once no reply can be using it, on signing out at
+  once; where that fails the app says so. RedPill gives the same key again for the same
+  person, workspace, payment and installation, so one that is still used anywhere is
+  never ended, and none ends while one is made.
+- **Signing out** deletes the account's keys, drafts, queue and copy of the chats from the
+  device; the installed apps delete the copies of all accounts. An expired sign-in deletes
+  nothing, and a vault's key goes by itself only when the service says `vaultDeleted`.
+- **Files and pictures.** Documents are read on the device, and models get only their text. Where a model may use the user's
+  computer, the originals go to the service too, sealed, for that one reply (SPEC §5).
+  PDFs are parsed apart from the chat: by pdf.js in a worker, on phones in a thread, and
+  on the desktop by the program `ext/pdf-reader`, which gives up files and network on
+  Linux. On macOS it asks for the same, which no test has confirmed yet, and on Windows
+  nothing keeps it from either, so do not claim a sandbox for these two. Releases do not contain
+  it. Pictures go out upright, without their metadata and with at most 2048 pixels on
+  the longer side (`attachments.ts`).
+- **Preview** (`preview`). What a reply made is hostile. `frame.html` shows it without an origin,
+  scripts or anything that could load. Scripts run only in `run.html`, after the user
+  asks, and only where the server sends `Connection-Allowlist` and the browser obeys it
+  (Chromium 152 on a computer): a policy alone stops neither WebRTC nor name lookups, so
+  do not offer scripts anywhere else. After a change to the script in `frame.html` run
+  `node src/nsh/chat/preview/hash.mjs --write`.
+- **Files beside the chat** (`preview/file.ts`, `FileView.tsx`). A file that a model gave, or that
+  was attached, is as hostile as its page. It is judged by its bytes, every kind has a limit, and
+  what can be framed goes into the same closed frame. In a browser pdf.js draws the pages of a PDF
+  as pictures, in the worker that also reads its text (`documents/pdf-thread.js`); it gets the file
+  and no address, runs nothing of it, and is ended when a page takes 20 seconds. The installed
+  apps show a PDF's text alone. Of Word, PowerPoint and Excel files the text or the values show,
+  and the view says so. Never show them as if that were their look. `tests/preview/pdf.spec.mjs`
+  has the hostile PDFs. Where pdf.js leaves a part of a page out it only warns in the console;
+  `pdf-warnings.js` stands before its worker and passes that on, so that the page says it. The
+  reader of Excel files (`documents/office.ts`) is the same for the model and for the eye: a cell
+  keeps its column or names it, and a formula without a saved result says so.
+- **Colors of code** come from NSH, and in a browser from a worker with the same parser
+  (`chat-colors`). A new version of NSH needs `chat-colors` and `code-language.ts` to
+  follow; `chat-web/build.mjs` stops until they do.
+- **Web server.** `stage-chat.mjs --service` and `stage-share.mjs` write `_headers` and
+  `404.html`. After `nsh package`, `finish-web.mjs` puts them into the served folder and lets
+  the browser load NSH's start files side by side, with a few words for who waits over a second.
+  It also puts `notice.js` beside the page of the chats.
+
+## Texts and languages
+
+Every text on a screen comes from a locale file: `src/nsh/locales/` for the
+proxy pages, `src/nsh/chat/locales/` for Chat, which phones carry alone. Names
+such as Phala and GitHub are the only exception.
+
+To add a text:
+
+1. Look for a text that already says it. If there is none, add the key to
+   `en.json` and `zh.json` of that part, at the same place.
+2. Write whole sentences with places for values, `"Resets %{date}"`. Never join
+   translated pieces: other languages order and space them differently. A part
+   in the foreground color is marked `**so**` and shown with `LeadText`.
+3. Give a text with a count the keys `name.one` and `name.other`, and show it
+   with `countText("name", count)`.
+4. Write dates, figures, money and lists with `src/shared/lib/intl.ts`, which
+   follows the shown language.
+
+`npm run check` fails for a text written into the code
+(`scripts/screen-texts.test.mjs`), and the locale tests for a key or a value
+that one language lacks. `tests/ui/languages.spec.mjs` opens the main pages in a
+made-up language with longer texts; the preview shows it with `?lang=en-XA`.
+
+To add a language:
+
+1. Copy both `en.json` files to the language's tag, such as `pl.json`, and
+   translate them. Besides `one` and `other`, a count may have the forms the
+   language needs, such as `name.few` and `name.many`.
+2. Add the file to `addTranslations` and to the test in both `i18n.ts` and
+   `i18n.test.ts`; the test then has to allow the extra count forms.
+3. Add the language to `src/nsh/language.ts`, under its own name, and to
+   `locales` in every `nsh.json`, so that the native app carries its dates.
+
+The native app's engine has no `Intl.PluralRules` (NSH 0.12) and knows only
+`one` and `other` there, which is enough for English and Chinese. A language
+with more forms needs them added in `pluralForm` first; the web has them all.
 
 ## Lifecycle
 

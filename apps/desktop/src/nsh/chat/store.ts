@@ -1,0 +1,484 @@
+import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked } from "nsh";
+import { createDictations, type Speech } from "./dictation";
+import { type AllDone, type Asked, createChatEngine, type ChatEngine } from "./engine/engine";
+import { isRefused, type Link, linksIn, mayHoldSecret } from "./engine/links";
+import { LEAST_CONTEXT } from "./engine/research";
+import type { ChatStorage, KeyValues } from "./engine/storage";
+import { allowsComputer } from "./engine/state";
+import { activePath } from "./engine/tree";
+import type { PhoneUser } from "./AppLock";
+import { originalOf, type ShrinkPicture, type TakePhoto } from "./attachments";
+import { createPush, type PushDevice } from "./push";
+import { noticeReply, noticesOn, noticesWanted } from "./reply-notice";
+import type { ReadPdf } from "./documents/document";
+import type { DrawPdf } from "./documents/pdf-pages";
+import type { AskWindow } from "./AskWindow";
+import { downloadFile, type SaveFile } from "./save-file";
+import type { Shares } from "./service/shares";
+import { createSharedLinks } from "./share/links";
+import { createReadAloud, type Voices } from "./read-aloud";
+import { createUnsent, type ErasedNews, NEW } from "./unsent";
+import { type Attachment, ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type WholeProject } from "./engine/types";
+import { t } from "./i18n";
+import { defaultModel } from "./models";
+import { createNextQuestions } from "./next-questions";
+import { nextQuestionsOn } from "./preferences";
+import { createThinking, startThinking, thinkingLevels } from "./thinking";
+import { notify } from "../ui/Notifications";
+
+/** What a platform does for the chat. What it cannot do, the app does not offer. */
+export interface ChatHost {
+  /** Saves a file where the user chooses. */
+  saveFile?: SaveFile;
+  /** Copies what no clipboard history may keep. Without it the text is copied as any other. */
+  copySecret?: (text: string) => Promise<void>;
+  /** Opens the system's share menu with a link. Without it there is none. Closing the menu is no error. */
+  shareLink?: (link: string) => Promise<void>;
+  readPdf?: ReadPdf;
+  /** Without it a PDF is shown as its text. */
+  drawPdf?: DrawPdf;
+  shrinkPicture?: ShrinkPicture;
+  /** Without it there is no camera to use. An error with the code `EACCES` says that the user does not allow it. */
+  takePhoto?: TakePhoto;
+  /** Lets the user lock the app. */
+  lock?: PhoneUser;
+  /** Hands over what another app shares. What comes before anybody listens waits. Returns how to stop. */
+  incoming?: (receive: (shared: { text?: string; files: readonly File[] }) => void) => () => void;
+  /** Without it there is no dictation. */
+  speech?: Speech;
+  /** A small window that takes a question from anywhere. */
+  askWindow?: AskWindow;
+  /** Without it nothing is read aloud. */
+  voices?: Voices;
+  /** Without it this device is told of no reply while Phala is closed. */
+  push?: PushDevice;
+  /**
+   * Opens this device's encrypted storage for an account, for what the service
+   * does not get, such as drafts. Called once at each start of the chat.
+   *
+   * - Return `sealedStorage(plainStorage(values, `${account}.`), key)`. It does
+   *   all the sealing; the platform supplies `key` and `values`. Where native code
+   *   seals each value itself, as on the desktop, `plainStorage` over that is enough.
+   * - `key`: AES-256-GCM, random, one for each account, imported as not
+   *   extractable. Its bytes rest only in the system's key store, bound to this
+   *   device: not synced and in no backup. The first call makes it; calls at the
+   *   same time, from two windows too, get the same one.
+   * - `values`: files private to the app, out of backups, without a small limit,
+   *   as they hold pictures. `setItem` replaces a value whole or not at all, and
+   *   resolves once it would survive the app being killed.
+   * - Make a new key only when the key store says that there is none. When it is
+   *   locked, refuses or fails, reject. Never replace a key that may still be
+   *   there, and never keep one anywhere else.
+   * - When there are values and the store says that their key is gone, reject with
+   *   `KeyLost`. The settings then offer to delete them and start over. Nothing
+   *   does so by itself: the key may be in a key store that is not in use now.
+   * - After a rejection, or without this function, drafts and queued messages
+   *   last until the app closes and nothing is written. The app says so by itself.
+   * - Log neither key nor values.
+   */
+  openDevice?: (account: string) => Promise<ChatStorage>;
+  /** Where the app can be open in several tabs. */
+  tabs?: ErasedNews;
+}
+
+/** How long a message with links waits for the settings when the app has just opened. */
+const LINKS_WAIT = 5_000;
+
+interface ChatStoreOptions {
+  transport: ChatTransport;
+  storage: ChatStorage;
+  shares?: Shares;
+  /** The account's id at the service. */
+  account: string;
+  /** The account of the sign-in, if that is another name. */
+  signedIn?: string;
+  /** This device's own storage. It holds no content. */
+  device: KeyValues;
+  /** The model chosen last, for a new chat. */
+  model?: string;
+  onModelChange?: (id: string) => void;
+  /** The chat to open first, once the saved ones are read. */
+  selected?: string;
+  /** Whether the device has a connection. */
+  online?: () => boolean;
+  host?: ChatHost;
+}
+
+export type ChatStore = ReturnType<typeof createChatStore>;
+
+/** The engine as signals, for one mounted page. */
+export function createChatStore(options: ChatStoreOptions) {
+  const online = computed(options.online ?? (() => network().online));
+  let publish = (_state: ChatState) => {};
+  const engine: ChatEngine = createChatEngine({
+    transport: {
+      ...options.transport,
+      start: startThinking(options.transport.start, (model, level) => thinking.canHave(model, level), () => notify(t("thinking.unset"), "passing")),
+    },
+    storage: options.storage,
+    account: options.account,
+    device: options.device,
+    contextLength: (model) => untracked(() => models().find(({ id }) => id === model)?.contextLength),
+    onChange: (state) => publish(state),
+    searches: (model) => untracked(() => searches(model)),
+    readsLinks: (model) => untracked(() => readsLinks(model)),
+    researches: (model) => untracked(() => researches(model)),
+    linksToOpen: (text) => untracked(() => {
+      if (!state().settings.links || !features()?.search?.links) return [];
+      return linksIn(text).flatMap((found) => {
+        if (isRefused(found.link)) return [];
+        if (!isUnsure(found)) return found.link;
+        const decided = decidedLinks.get(found.link);
+        // It was said of this message. The next one with the address is asked about again.
+        decidedLinks.delete(found.link);
+        return decided || [];
+      });
+    }),
+    computerFor: (model) => untracked(() => takesTools(model) ? features()?.workspace : undefined),
+    originalOf,
+    nameOf: (model) => untracked(() => models().find(({ id }) => id === model)?.name),
+    thinking: (model, chat) => untracked(() => thinking.wanted(chat, model)),
+    limit: () => untracked(() => { const most = features()?.limit; return most && { seconds: most.maxSeconds, bytes: most.maxBytes }; }),
+    onStored: (messageId) => unsent.noteStored(messageId),
+    // What was written for them and not sent waits as long as they can come back.
+    onGone: (chats) => void unsent.leave(chats),
+    onBack: () => notify(t("delete.changed"), "neutral"),
+    onErase: (messages) => unsent.erase(messages),
+    // Where the service may tell of it, nothing here does.
+    onReply: (id, whole) => void push.mayTell().then((may) => untracked(() => { if (!may) noticeReply(id, whole); })),
+    onAnswered: (id, replyId) => untracked(() => next.answered(id, replyId)),
+    awaited: (id) => untracked(() => noticesOn() && !push.active() || unsent.waiting(id)),
+    // Text that arrives within one frame renders once.
+    schedule: (apply) => void requestAnimationFrame(apply),
+  });
+  const state = signal(engine.state());
+  publish = state.set;
+
+  const models = signal<readonly ChatModel[]>([]);
+  /** Unset until the service has said it. */
+  const features = signal<Features | undefined>(undefined);
+  /** The service does not take the sign-in any more. */
+  const expired = signal(false);
+  const push = createPush({ device: options.host?.push, account: options.signedIn ?? options.account, vault: options.account, transport: options.transport, features, on: noticesWanted });
+  const links = createSharedLinks(options.shares, () => features()?.shares);
+  const lifetime = new AbortController();
+  cleanup(() => {
+    lifetime.abort();
+    engine.dispose();
+    void unsent.flush();
+  });
+
+  const askFeatures = async () => {
+    // A message may wait for it.
+    const answer = await options.transport.features(AbortSignal.timeout(10_000)).catch(() => undefined);
+    if (!answer || lifetime.signal.aborted) return;
+    features.set(answer);
+    // Known in time for the question before a chat goes.
+    if (answer.shares) void links.refresh().catch(() => {});
+  };
+  /** How many times the models are being read now. */
+  const listings = signal(0);
+  /** Proves the channel, then reads the models over it. */
+  const connect = (again = true) => connecting = connectNow(again);
+  let connecting = Promise.resolve();
+  const connectNow = async (again: boolean) => {
+    await engine.verify(again);
+    if (engine.state().channel.state !== "verified") return;
+    listings.update((count) => count + 1);
+    try {
+      const [listed] = await Promise.all([options.transport.listModels(lifetime.signal), askFeatures()]);
+      batch(() => { models.set(listed); expired.set(false); });
+    } catch (error) {
+      expired.set(error instanceof ChatError && error.kind === "unauthorized");
+      // The picker keeps what it had; checking again reads them again.
+    } finally {
+      listings.update((count) => count - 1);
+    }
+  };
+  const loaded = engine.load();
+  // At the start, and when the connection comes back. Only at the start the proof counts that opened the chats.
+  let again = false;
+  effect(() => {
+    if (!online()) {
+      again = true;
+      untracked(engine.disconnected);
+      return;
+    }
+    untracked(() => {
+      if (engine.state().channel.state === "verified") engine.reconnect();
+      else void connect(again);
+      again = true;
+    });
+  });
+
+  /** The windows that show it and can be seen. */
+  const seen = signal(0);
+  const watch = () => effect(() => {
+    if (lifecycle() === "background") return;
+    untracked(() => seen.update((count) => count + 1));
+    return () => untracked(() => seen.update((count) => count - 1));
+  });
+  watch();
+  effect(() => engine.rest(!seen()));
+
+  const selected = computed(() => state().conversations.find(({ id }) => id === state().selectedId)!);
+  const messages = computed(() => activePath(selected()));
+
+  const projects = computed(() => [...state().projects].sort((a, b) => a.createdAt - b.createdAt));
+  const project = computed(() => projects().find(({ id }) => id === selected().project));
+
+  // A conversation keeps its model. A new one starts with the last choice.
+  const preferred = signal(options.model ?? "");
+  const picked = signal<Readonly<Record<string, string>>>({});
+  const newModel = computed(() => {
+    const listed = models();
+    return listed.some(({ id }) => id === preferred()) ? preferred() : defaultModel(listed);
+  });
+  const modelOf = (chat: Conversation) => {
+    const own = picked()[chat.id];
+    if (own) return own;
+    const last = activePath(chat).findLast((message) => message.role === "assistant" && !message.erased);
+    if (last?.role !== "assistant") return newModel();
+    // The model of an imported chat is another service's.
+    return chat.imported && !models().some(({ id }) => id === last.model) ? newModel() : last.model;
+  };
+  const model = computed(() => modelOf(selected()));
+  /** The one a chat goes on with, while the service has it. */
+  const modelIn = (chat: Conversation) => models().find(({ id }) => id === modelOf(chat));
+  const selectedModel = computed(() => modelIn(selected()));
+
+  const conversationOf = (id: string) => state().conversations.find((conversation) => conversation.id === id);
+  const open = () => online() && state().channel.state === "verified";
+  /** Whether this model can search the web, and the service does it. */
+  const takesTools = (id: string) => Boolean(models().find((listed) => listed.id === id)?.takesTools);
+  const searches = (id: string) => Boolean(features()?.search) && takesTools(id);
+  /** Whether it can do a research, which takes more room than other work. */
+  const researches = (id: string) => Boolean(features()?.research) && takesTools(id) && (models().find((listed) => listed.id === id)?.contextLength ?? 0) >= LEAST_CONTEXT;
+  /** Whether it can read the pages that the user links, and may. */
+  const readsLinks = (id: string) => Boolean(features()?.search?.links && state().settings.links) && takesTools(id);
+  /** Whether the user is to see the address before it leaves. */
+  const isUnsure = ({ link, longer }: Link) => Boolean(longer) || mayHoldSecret(link);
+  /** What the user said of addresses in the message that is about to go: the one to open, or none. Forgotten with the page: then such a one stays closed. */
+  const decidedLinks = new Map<string, string | false>();
+  /** Whether a message waited long enough for what is not known yet. */
+  let linksGivenUp = false;
+  /** The addresses of a text that the user is to be asked about before it goes. */
+  const linksToAsk = (text: string): Link[] => {
+    const { links } = state().settings;
+    // An answer that could not be kept would be asked for each time.
+    if (links === false || !features()?.search?.links || !takesTools(model()) || state().history.state !== "ready" || state().history.settingsUnreadable) return [];
+    return linksIn(text).filter((found) => !isRefused(found.link) && (links === undefined || (isUnsure(found) && !decidedLinks.has(found.link))));
+  };
+  /** Whether the model of the open chat can use the user's computer there. */
+  const mayCompute = computed(() => Boolean(features()?.workspace) && allowsComputer(state()));
+  const canCompute = () => mayCompute() && Boolean(state().computerReady) && !selected().temporary && !unsent.draft().research && takesTools(model());
+  // Ahead of the first question, which does not wait for it.
+  effect(() => { if (mayCompute()) untracked(() => void engine.makeComputer()); });
+
+  const thinking = createThinking({ models, offered: () => features() && Boolean(features()!.reasoning), ask: askFeatures, device: options.device });
+
+  const unsent = createUnsent({
+    engine, state, loaded, storage: options.storage, signal: lifetime.signal,
+    open,
+    modelFor: (id) => { const chat = conversationOf(id); return chat && modelIn(chat)?.id; },
+    takes: (id, attachments) => { const chat = conversationOf(id); return !chat || Boolean(chat.body) || !unreadableIn(chat, attachments); },
+    onLeft: () => notify(t("queue.left"), "neutral"),
+    onHeld: () => notify(t("composer.unsent"), "neutral"),
+    device: options.host?.openDevice?.(options.account) ?? Promise.resolve(undefined),
+    tabs: options.host?.tabs,
+    onForget: (chats) => dictations.forget(chats),
+  });
+
+  /** Whether the user wrote something or asked for a new chat since the app opened. That stays in view, and not the chat from before. */
+  const begun = () => Boolean(state().created) || unsent.written();
+  const decided = signal(!options.selected);
+  /** Whether the chat from before is still to open: nothing else is shown until then, as what is written would not be for that chat. */
+  const opening = computed(() => !decided() && !begun() && !messages().length && !selected().body);
+  effect(() => {
+    const { state: read, behind } = state().history;
+    const there = state().conversations.some(({ id }) => id === options.selected);
+    // One that this device does not know may come from the service.
+    if (decided() || read === "loading" || (read === "ready" && !there && behind)) return;
+    untracked(() => batch(() => {
+      if (opening()) engine.select(options.selected!);
+      decided.set(true);
+    }));
+  });
+
+  const dictations = createDictations({
+    speech: options.host?.speech,
+    language: () => t("language.tag"),
+    model: () => open() ? features()?.transcription?.model : undefined,
+    transcribe: options.transport.transcribe,
+    check: options.transport.check,
+  });
+
+  const aloud = createReadAloud(options.host?.voices, () => notify(t("aloud.failed"), "passing"));
+
+  // What was written for a temporary chat goes with it.
+  let temporary: string | undefined;
+  effect(() => {
+    const { id } = selected();
+    const left = temporary;
+    if (left && left !== id) untracked(() => unsent.forget([left]));
+    temporary = selected().temporary ? id : undefined;
+  });
+
+  const importing = signal<{ count: number; all: number; stop: () => void } | undefined>(undefined);
+  const readyIn = (chat: Conversation) => open() && !chat.body && !chat.behind && !chat.binnedUntil && Boolean(modelIn(chat));
+  const ready = computed(() => readyIn(selected()));
+  const next = createNextQuestions({
+    transport: options.transport, chat: selected, readsFiles: () => Boolean(project()?.files.length), on: nextQuestionsOn, limit: () => features()?.limit,
+    open: () => ready() && !expired() && seen() > 0,
+    goesOn: () => {
+      const { text, attachments, reading } = unsent.draft();
+      return Boolean(text || attachments.length || reading.length || unsent.queue().length || dictations.of((field) => field === selected().id));
+    },
+    least: (id) => {
+      const model = features()?.reasoning && models().find((listed) => listed.id === id);
+      return model ? thinkingLevels(model).find(({ value }) => value)?.value : undefined;
+    },
+  });
+  /** The connection is being proven, or the models are being read. What is sent now waits on this device for that. */
+  const proving = () => online() && !selected().binnedUntil && (state().channel.state === "verifying" || (open() && !models().length && listings() > 0));
+  /** The rest of a chat is still being read. What is sent to it now waits on this device for that. */
+  const readingIn = (chat: Conversation) => open() && !chat.binnedUntil && (chat.body === "absent" || Boolean(!chat.body && chat.behind));
+  const unreadableIn = (chat: Conversation, attachments: readonly Attachment[]) => attachments.some(({ type }) => type === "image") && modelIn(chat)?.acceptsImages === false;
+
+  const sendDraft = (id = selected().id): "sent" | "queued" | "proving" | "waits" | undefined => {
+    const chat = conversationOf(id);
+    if (!chat || chat.binnedUntil || unreadableIn(chat, unsent.draft(id).attachments)) return undefined;
+    const queues = unsent.writing(id);
+    const canGo = readyIn(chat);
+    if (!queues && !canGo && !proving() && !readingIn(chat)) return undefined;
+    // One that overtook the first message of a new chat would leave that behind.
+    const waits = !queues && (!canGo || unsent.going(id));
+    if (unsent.draft(id).reading.length) {
+      unsent.sendWhenRead(id);
+      return "waits";
+    }
+    if (queues) return unsent.enqueueDraft(modelOf(chat), id) ? "queued" : undefined;
+    if (waits) return unsent.sendWhenProven(id) ? "proving" : undefined;
+    return unsent.sendDraft(modelOf(chat), id) ? "sent" : undefined;
+  };
+  effect(() => {
+    for (const chat of unsent.whole()) untracked(() => {
+      unsent.holdBack(chat);
+      if (!sendDraft(chat)) notify(t("composer.unsent"), "neutral");
+    });
+  });
+
+  /** Does it to all chats, once the service told which those are. `unasked`: it could not, so nothing was done. The others are those of the engine. */
+  const toAll = async (task: () => Promise<AllDone>): Promise<AllDone | "unasked"> =>
+    await engine.sync() ? task() : "unasked";
+
+  return {
+    saveFile: options.host?.saveFile ?? downloadFile,
+    projects,
+    /** That of the open chat. */
+    project,
+    incoming: options.host?.incoming,
+    lock: options.host?.lock,
+    askWindow: options.host?.askWindow,
+    /** Keeps the chats up to date while the window of the view that calls this can be seen, as the chat's page does for its own. */
+    watch,
+    engine, loaded, begun, opening, connect, online, expired, models, model, selected, messages, selectedModel, modelIn,
+    conversations: computed(() => state().conversations.filter(({ temporary, binnedUntil, messages: { length }, body }) => !temporary && !binnedUntil && (body || length))),
+    /** The archived chats, the newest first. */
+    archived: computed(() => state().conversations.filter(({ archived, binnedUntil }) => archived && !binnedUntil).sort((a, b) => b.updatedAt - a.updatedAt)),
+    /** The chats in the bin, the last one put there first. */
+    bin: computed(() => state().conversations.filter(({ binnedUntil }) => binnedUntil).sort((a, b) => b.binnedUntil! - a.binnedUntil!)),
+    channel: () => state().channel,
+    /** Whether the models are being read. */
+    listing: () => listings() > 0,
+    settings: () => state().settings,
+    // Unsubmitted text belongs to this open account, even while its settings are closed.
+    memoryDraft: { added: signal(""), editing: signal<string | undefined>(undefined), edited: signal("") },
+    /** Whether `settings` are the stored ones. Until then nothing may be written over them. */
+    settingsState: (): "loading" | "ready" | "failed" | "unreadable" => {
+      const { state: read, settingsUnreadable, behind } = state().history;
+      if (read !== "ready") return read;
+      // The service may have newer ones, and is about to tell.
+      return behind ? "loading" : settingsUnreadable ? "unreadable" : "ready";
+    },
+    history: () => state().history,
+    chooseModel(id: string) {
+      batch(() => {
+        picked.update((all) => ({ ...all, [selected().id]: id }));
+        preferred.set(id);
+      });
+      options.onModelChange?.(id);
+    },
+    /** Whether the model of the open chat cannot read them. */
+    unreadable: (attachments: readonly Attachment[]) => unreadableIn(selected(), attachments),
+    thinking: computed(() => thinking.of(selected(), model())),
+    /** For the open chat and its model, and for later chats with that model. */
+    chooseThinking(value: string) {
+      const level = value === thinking.of(selected(), model())?.usual ? "" : value;
+      engine.setThinking(model(), level);
+      thinking.note(model(), level);
+    },
+    copySecret: options.host?.copySecret,
+    shareLink: options.host?.shareLink,
+    readPdf: options.host?.readPdf,
+    drawPdf: options.host?.drawPdf,
+    shrinkPicture: options.host?.shrinkPicture,
+    takePhoto: options.host?.takePhoto,
+    /** The import under way: it goes on when its sheet is closed. */
+    importing,
+    /** Saves chats from a file, and tells how many it could and which it could not. */
+    async importChats(chats: readonly Conversation[], wholeProjects: readonly WholeProject[]) {
+      const stopped = new AbortController();
+      const all = chats.length;
+      const progress = (count: number) => importing.set({ count, all, stop: () => stopped.abort() });
+      progress(0);
+      const result = await engine.importChats(chats, wholeProjects, stopped.signal, progress);
+      importing.set(undefined);
+      return result;
+    },
+    push,
+    /** What the user may want to ask next. `ask` sends one of them, and the draft stays. */
+    next: { ...next, ask: (question: string) => next.usable() && !unsent.writing() && unsent.sendTo(selected().id, question, model(), selected().id, true) },
+    unsent, dictations, aloud, features: () => features() ?? {}, searches, linksToAsk, researches,
+    /** Whether the next message of the open chat asks for a research. */
+    researching: () => Boolean(unsent.draft().research),
+    setResearching: (on: boolean) => unsent.writeDraft(({ research: _, ...draft }) => on ? { ...draft, research: true } : draft),
+    /** For a message with links while it is not known yet what the service does or what the user said of links: resolves once it is, or after a while without. */
+    linksWait: (text: string) => ((!features() && proving()) || state().history.state === "loading") && !linksGivenUp && linksIn(text).length
+      ? Promise.race([Promise.all([connecting, loaded]), new Promise((resolve) => setTimeout(resolve, LINKS_WAIT))]).then(() => { linksGivenUp = true; }, () => { linksGivenUp = true; }) : undefined,
+    decideLink: ({ link }: Link, opens: string | false) => void decidedLinks.set(link, opens), canCompute, computer: () => state().computer, computerWaits: () => state().computerWaits, links,
+    /** Sends the draft of a chat, or puts it in the queue while a reply is written there, the connection is being proven or the chat is being read. While its files are being read it waits for them. Returns which, or nothing when it cannot go now. */
+    sendDraft, proving,
+    /** Whether a message to the open chat goes, or waits to go by itself. */
+    takesMessage: () => ready() || proving() || readingIn(selected()),
+    /** Asks beside the open chat: in `chat`, or a new one. Returns that chat's id, or nothing when it cannot be sent now. */
+    ask(question: string, chat?: Conversation) {
+      const asked = chat ? modelOf(chat) : newModel();
+      if (!open() || !models().some(({ id }) => id === asked)) return undefined;
+      const id = chat?.id ?? engine.add();
+      return unsent.sendTo(id, question, asked) ? id : undefined;
+    },
+    /** Puts all chats into the bin. What was written and not sent goes for good, once they are there. */
+    binAll: () => toAll(async () => {
+      const result = await engine.binAll();
+      if (result !== "left") await unsent.clear().catch(() => {});
+      return result;
+    }),
+    /** What a question about `all` chats or the `bin` is about, as the service has it now. Nothing when it cannot be asked. */
+    asked: async (which: "all" | "bin"): Promise<Asked | undefined> => await engine.refreshList() ? engine.asked(which) : undefined,
+    /** Deletes the chats for good that the user was asked about. What was written for each goes once the service has done it, and for all of them at the end. */
+    async removeAll(asked: Asked): Promise<AllDone> {
+      const result = await engine.removeAll(asked);
+      if (result === "left") return result;
+      return unsent.clear([NEW, ...asked.chats.map(({ chat }) => chat)]).then(() => result, () => "left");
+    },
+    emptyBin: (asked: Asked) => engine.emptyBin(asked),
+    reconnecting: () => state().reconnecting,
+    /** Whether a reply ended in a chat that is not open. */
+    unread: computed(() => state().conversations.some(({ unread, archived, binnedUntil }) => unread && !archived && !binnedUntil)),
+    streaming: computed(() => messages().some((message) => message.role === "assistant" && message.status === "streaming")),
+    /** Whether the service has yet to confirm a stop. */
+    stopping: computed(() => messages().some((message) => message.role === "assistant" && message.run.state === "cancelling")),
+    ready,
+  };
+}

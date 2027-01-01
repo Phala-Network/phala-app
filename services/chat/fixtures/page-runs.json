@@ -1,0 +1,550 @@
+[
+  {
+    "name": "two pages that the user linked: one is read, and one wants a sign-in",
+    "run": "01941a00-0000-7000-8000-000000000021",
+    "startedAt": 1767100000000,
+    "model": "sample/model",
+    "base": null,
+    "events": [
+      {
+        "cursor": 1,
+        "at": 1767100000300,
+        "event": {
+          "type": "page",
+          "address": "https://example.com/tides",
+          "usage": {
+            "inputTokens": 120,
+            "outputTokens": 14
+          }
+        }
+      },
+      {
+        "cursor": 2,
+        "at": 1767100000500,
+        "event": {
+          "type": "receipt",
+          "receipt": {
+            "api_version": "aci/1",
+            "receipt_id": "page-1",
+            "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "cursor": 3,
+        "at": 1767100000900,
+        "event": {
+          "type": "page_read",
+          "read": {
+            "n": 1,
+            "url": "https://example.com/tides/2027",
+            "title": "Tide tables",
+            "text": "Tides\n\nHigh at noon.\nLow at six.",
+            "more": true,
+            "stored": true
+          }
+        }
+      },
+      {
+        "cursor": 4,
+        "at": 1767100001100,
+        "event": {
+          "type": "text",
+          "text": "At noon[1]"
+        }
+      },
+      {
+        "cursor": 5,
+        "at": 1767100001100,
+        "event": {
+          "type": "passage",
+          "n": 1,
+          "start": 7,
+          "text": "High at noon."
+        }
+      },
+      {
+        "cursor": 6,
+        "at": 1767100001200,
+        "event": {
+          "type": "text",
+          "text": "."
+        }
+      },
+      {
+        "cursor": 7,
+        "at": 1767100001300,
+        "event": {
+          "type": "page",
+          "address": "https://example.com/private",
+          "usage": {
+            "inputTokens": 900,
+            "outputTokens": 21
+          }
+        }
+      },
+      {
+        "cursor": 8,
+        "at": 1767100001400,
+        "event": {
+          "type": "receipt",
+          "receipt": {
+            "api_version": "aci/1",
+            "receipt_id": "page-2",
+            "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "cursor": 9,
+        "at": 1767100001500,
+        "event": {
+          "type": "page_read",
+          "error": "signIn"
+        }
+      },
+      {
+        "cursor": 10,
+        "at": 1767100001700,
+        "event": {
+          "type": "text",
+          "text": "The other page wants a sign-in."
+        }
+      },
+      {
+        "cursor": 11,
+        "at": 1767100001700,
+        "event": {
+          "type": "passage",
+          "n": 1,
+          "start": 21,
+          "text": "Low at six."
+        }
+      },
+      {
+        "cursor": 12,
+        "at": 1767100001800,
+        "event": {
+          "type": "finish",
+          "truncated": false
+        }
+      },
+      {
+        "cursor": 13,
+        "at": 1767100001900,
+        "event": {
+          "type": "receipt",
+          "receipt": {
+            "api_version": "aci/1",
+            "receipt_id": "page-3",
+            "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "cursor": 14,
+        "at": 1767100002000,
+        "event": {
+          "type": "end",
+          "state": "done",
+          "revision": 3,
+          "usage": {
+            "inputTokens": 960,
+            "outputTokens": 33
+          }
+        }
+      }
+    ],
+    "follow": [
+      {
+        "after": 0,
+        "events": [
+          {
+            "cursor": 11,
+            "at": 1767100001700,
+            "event": {
+              "type": "snapshot",
+              "parts": [
+                {
+                  "type": "page",
+                  "address": "https://example.com/tides",
+                  "read": {
+                    "n": 1,
+                    "url": "https://example.com/tides/2027",
+                    "title": "Tide tables",
+                    "text": "Tides\n\nHigh at noon.\nLow at six.",
+                    "more": true,
+                    "stored": true
+                  },
+                  "passages": [
+                    {
+                      "start": 7,
+                      "text": "High at noon."
+                    },
+                    {
+                      "start": 21,
+                      "text": "Low at six."
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": "At noon[1]."
+                },
+                {
+                  "type": "page",
+                  "address": "https://example.com/private",
+                  "error": "signIn"
+                },
+                {
+                  "type": "text",
+                  "text": "The other page wants a sign-in."
+                }
+              ],
+              "responses": [
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000021",
+                  "model": "sample/model",
+                  "receipt": {
+                    "api_version": "aci/1",
+                    "receipt_id": "page-1",
+                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "usage": {
+                    "inputTokens": 120,
+                    "outputTokens": 14
+                  }
+                },
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000021",
+                  "model": "sample/model",
+                  "receipt": {
+                    "api_version": "aci/1",
+                    "receipt_id": "page-2",
+                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "usage": {
+                    "inputTokens": 900,
+                    "outputTokens": 21
+                  }
+                },
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000021",
+                  "model": "sample/model",
+                  "receipt": {
+                    "api_version": "aci/1",
+                    "receipt_id": "page-3",
+                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "usage": {
+                    "inputTokens": 960,
+                    "outputTokens": 33
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "cursor": 12,
+            "at": 1767100001800,
+            "event": {
+              "type": "finish",
+              "truncated": false
+            }
+          },
+          {
+            "cursor": 13,
+            "at": 1767100001900,
+            "event": {
+              "type": "receipt",
+              "receipt": {
+                "api_version": "aci/1",
+                "receipt_id": "page-3",
+                "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          },
+          {
+            "cursor": 14,
+            "at": 1767100002000,
+            "event": {
+              "type": "end",
+              "state": "done",
+              "revision": 3,
+              "usage": {
+                "inputTokens": 960,
+                "outputTokens": 33
+              }
+            }
+          }
+        ]
+      },
+      {
+        "after": 9,
+        "events": [
+          {
+            "cursor": 11,
+            "at": 1767100001700,
+            "event": {
+              "type": "snapshot",
+              "parts": [
+                {
+                  "type": "page",
+                  "address": "https://example.com/tides",
+                  "read": {
+                    "n": 1,
+                    "url": "https://example.com/tides/2027",
+                    "title": "Tide tables",
+                    "text": "Tides\n\nHigh at noon.\nLow at six.",
+                    "more": true,
+                    "stored": true
+                  },
+                  "passages": [
+                    {
+                      "start": 7,
+                      "text": "High at noon."
+                    },
+                    {
+                      "start": 21,
+                      "text": "Low at six."
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": "At noon[1]."
+                },
+                {
+                  "type": "page",
+                  "address": "https://example.com/private",
+                  "error": "signIn"
+                },
+                {
+                  "type": "text",
+                  "text": "The other page wants a sign-in."
+                }
+              ],
+              "responses": [
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000021",
+                  "model": "sample/model",
+                  "receipt": {
+                    "api_version": "aci/1",
+                    "receipt_id": "page-1",
+                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "usage": {
+                    "inputTokens": 120,
+                    "outputTokens": 14
+                  }
+                },
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000021",
+                  "model": "sample/model",
+                  "receipt": {
+                    "api_version": "aci/1",
+                    "receipt_id": "page-2",
+                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "usage": {
+                    "inputTokens": 900,
+                    "outputTokens": 21
+                  }
+                },
+                {
+                  "runId": "01941a00-0000-7000-8000-000000000021",
+                  "model": "sample/model",
+                  "receipt": {
+                    "api_version": "aci/1",
+                    "receipt_id": "page-3",
+                    "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                  },
+                  "usage": {
+                    "inputTokens": 960,
+                    "outputTokens": 33
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "cursor": 12,
+            "at": 1767100001800,
+            "event": {
+              "type": "finish",
+              "truncated": false
+            }
+          },
+          {
+            "cursor": 13,
+            "at": 1767100001900,
+            "event": {
+              "type": "receipt",
+              "receipt": {
+                "api_version": "aci/1",
+                "receipt_id": "page-3",
+                "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          },
+          {
+            "cursor": 14,
+            "at": 1767100002000,
+            "event": {
+              "type": "end",
+              "state": "done",
+              "revision": 3,
+              "usage": {
+                "inputTokens": 960,
+                "outputTokens": 33
+              }
+            }
+          }
+        ]
+      },
+      {
+        "after": 10,
+        "events": [
+          {
+            "cursor": 11,
+            "at": 1767100001700,
+            "event": {
+              "type": "passage",
+              "n": 1,
+              "start": 21,
+              "text": "Low at six."
+            }
+          },
+          {
+            "cursor": 12,
+            "at": 1767100001800,
+            "event": {
+              "type": "finish",
+              "truncated": false
+            }
+          },
+          {
+            "cursor": 13,
+            "at": 1767100001900,
+            "event": {
+              "type": "receipt",
+              "receipt": {
+                "api_version": "aci/1",
+                "receipt_id": "page-3",
+                "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+              }
+            }
+          },
+          {
+            "cursor": 14,
+            "at": 1767100002000,
+            "event": {
+              "type": "end",
+              "state": "done",
+              "revision": 3,
+              "usage": {
+                "inputTokens": 960,
+                "outputTokens": 33
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "record": {
+      "version": 1,
+      "value": {
+        "role": "assistant",
+        "id": "01941a00-0000-7000-8000-000000000022",
+        "parentId": "01941a00-0000-7000-8000-000000000023",
+        "createdAt": 1767100000000,
+        "model": "sample/model",
+        "status": "done",
+        "parts": [
+          {
+            "type": "page",
+            "address": "https://example.com/tides",
+            "read": {
+              "n": 1,
+              "url": "https://example.com/tides/2027",
+              "title": "Tide tables",
+              "text": "Tides\n\nHigh at noon.\nLow at six.",
+              "more": true,
+              "stored": true
+            },
+            "passages": [
+              {
+                "start": 7,
+                "text": "High at noon."
+              },
+              {
+                "start": 21,
+                "text": "Low at six."
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "At noon[1]."
+          },
+          {
+            "type": "page",
+            "address": "https://example.com/private",
+            "error": "signIn"
+          },
+          {
+            "type": "text",
+            "text": "The other page wants a sign-in."
+          }
+        ],
+        "responses": [
+          {
+            "runId": "01941a00-0000-7000-8000-000000000021",
+            "model": "sample/model",
+            "receipt": {
+              "api_version": "aci/1",
+              "receipt_id": "page-1",
+              "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            },
+            "usage": {
+              "inputTokens": 120,
+              "outputTokens": 14
+            }
+          },
+          {
+            "runId": "01941a00-0000-7000-8000-000000000021",
+            "model": "sample/model",
+            "receipt": {
+              "api_version": "aci/1",
+              "receipt_id": "page-2",
+              "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            },
+            "usage": {
+              "inputTokens": 900,
+              "outputTokens": 21
+            }
+          },
+          {
+            "runId": "01941a00-0000-7000-8000-000000000021",
+            "model": "sample/model",
+            "receipt": {
+              "api_version": "aci/1",
+              "receipt_id": "page-3",
+              "workload_keyset_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            },
+            "usage": {
+              "inputTokens": 960,
+              "outputTokens": 33
+            }
+          }
+        ],
+        "run": {
+          "id": "01941a00-0000-7000-8000-000000000021",
+          "cursor": 14,
+          "at": 1767100002000,
+          "state": "over"
+        }
+      }
+    }
+  }
+]

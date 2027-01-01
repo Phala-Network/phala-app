@@ -1,13 +1,16 @@
 //! NSH operations run on the UI executor. Phala's client and timers run on Tokio.
+use chat_host::account;
 #[cfg(all(target_os = "macos", feature = "mac-app-store"))]
 use desktop_core::agent_access;
 mod alerts;
 mod autostart;
+mod chat;
 mod cli;
 mod clipboard;
 mod distribution;
 #[cfg(target_os = "macos")]
 mod dock;
+mod pdf;
 mod permission;
 mod supervision;
 mod tray;
@@ -22,12 +25,13 @@ use desktop_core::{
     maintenance,
     protocol::{rpc, BUILD_VERSION},
     supervisor,
+    text::{self, Message, Text, TextCode},
     ui_api::{self, blocking, Backend, Event, Host, Method, StateEventProjection},
 };
 use distribution::CAPABILITIES;
 use nsh_core::{
     element::desktop,
-    file_dialog::{FileFilter, OpenDialog, SaveDialog},
+    file_dialog::{FileDialog, FileFilter},
     prelude::*,
 };
 use serde::de::DeserializeOwned;
@@ -44,6 +48,7 @@ fn native(registry: &mut Registry) {
     // executable before Restart App. Linux then reports its path as "(deleted)".
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     nsh_core::restart::remember_program();
+    chat_host::keep_values_with(chat::values);
     registry.module::<PapHost>();
 }
 
@@ -85,15 +90,32 @@ impl PapHost {
         Ok(reply.to_string())
     }
 
+    /// The pages of a PDF as a JSON array of reports, until their text is longer than `room` bytes.
+    pub async fn read_pdf(file: Vec<u8>, room: u32) -> Result<String, String> {
+        let work = runtime()?.spawn(pdf::read(file, room));
+        work.await.map_err(|_| FAILED)?
+    }
+
+    /// The picture with at most `side` pixels on its longer side.
+    pub async fn shrink_picture(file: Vec<u8>, side: u32) -> Result<Vec<u8>, String> {
+        let work = runtime()?.spawn(pdf::shrink(file, side));
+        work.await.map_err(|_| FAILED)?
+    }
+
+    /// Saves a file where the user chooses. False when they cancel.
+    pub async fn save_file(name: String, content: Vec<u8>) -> Result<bool, String> {
+        let saved = save(file_dialog().file_name(name), content).await;
+        saved.map_err(|error| shown(&error))
+    }
+
     /// Returns queued events for the desktop session as a JSON array.
     pub async fn drain_events(background: bool) -> Result<String, String> {
         BACKGROUND.store(background, std::sync::atomic::Ordering::Relaxed);
         let alerts = std::mem::take(&mut *ALERTS.lock().map_err(|_| FAILED)?);
         if background {
-            for (title, body) in alerts {
-                let notification = nsh_core::notifications::Notification::new(title, title, body);
-                if !show_notification(notification).await {
-                    tracing::warn!(title, "Cannot submit desktop notification");
+            for alert in alerts {
+                if !show_notification(alert.notification()).await {
+                    tracing::warn!("Cannot submit desktop notification");
                 }
             }
         }
@@ -104,13 +126,24 @@ impl PapHost {
     }
 }
 
+/// A text of the service or this host in the app's language. Call it on the
+/// engine thread, which has the language.
+fn shown(message: &Message) -> String {
+    match &message.code {
+        Some(TextCode { code, values }) if Text::ALL.iter().any(|(known, _)| known == code) => {
+            text::fill(&t!(&format!("app.service.{code}")), values)
+        }
+        _ => message.text.clone(),
+    }
+}
+
 const FAILED: &str = "The background operation could not complete.";
 const INVALID: &str = "Invalid desktop request.";
 static PREFERENCES: Mutex<Option<NotificationPreferences>> = Mutex::new(None);
-static ALERTS: Mutex<Vec<(&'static str, String)>> = Mutex::new(Vec::new());
+static ALERTS: Mutex<Vec<alerts::Alert>> = Mutex::new(Vec::new());
 static BACKGROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
-static NOTICE: tokio::sync::Mutex<Option<oneshot::Receiver<Option<String>>>> =
+static NOTICE: tokio::sync::Mutex<Option<oneshot::Receiver<Option<Message>>>> =
     tokio::sync::Mutex::const_new(None);
 
 fn runtime() -> Result<&'static Runtime, String> {
@@ -147,7 +180,7 @@ impl Host for Native {
     fn background_at_login(&self) -> bool {
         CAPABILITIES.background_at_login && supervisor::enabled()
     }
-    fn set_background_at_login(&self, enabled: bool) -> Result<(), String> {
+    fn set_background_at_login(&self, enabled: bool) -> Result<(), Message> {
         if !CAPABILITIES.background_at_login {
             return Err("Background startup is unavailable in this distribution".into());
         }
@@ -199,7 +232,7 @@ async fn prepare_exit() {
                     if client.is_running()? {
                         client.shutdown()?;
                     }
-                    Ok(())
+                    Ok::<_, Message>(())
                 }),
             )
             .await
@@ -275,11 +308,11 @@ async fn watch(host: Native) {
             }
             let background = BACKGROUND.load(std::sync::atomic::Ordering::Relaxed);
             if let Ok(mut alerts) = ALERTS.lock() {
-                for (title, body) in
-                    observer.next(&state, background, config, std::time::Instant::now())
-                {
-                    alerts.retain(|(previous, _)| *previous != title);
-                    alerts.push((title, body));
+                for alert in observer.next(&state, background, config, std::time::Instant::now()) {
+                    alerts.retain(|previous| {
+                        std::mem::discriminant(previous) != std::mem::discriminant(&alert)
+                    });
+                    alerts.push(alert);
                 }
             }
         }
@@ -323,20 +356,20 @@ fn authorize(name: &str) -> Result<(), String> {
 fn field<T: DeserializeOwned>(params: &Value, name: &str) -> Result<T, String> {
     serde_json::from_value(params[name].clone()).map_err(|_| INVALID.into())
 }
-async fn browse(url: &str) -> Result<(), String> {
+async fn browse(url: &str) -> Result<(), Message> {
     if open_url(url.to_owned()).await {
         Ok(())
     } else {
-        Err("Cannot open the page in your browser".into())
+        Err(Text::PageNotOpened.into())
     }
 }
-async fn open_notification_settings() -> Result<(), String> {
+async fn open_notification_settings() -> Result<(), Message> {
     if cfg!(target_os = "macos") {
         browse("x-apple.systempreferences:com.apple.Notifications-Settings.extension").await
     } else if cfg!(windows) {
         browse("ms-settings:notifications").await
     } else {
-        Err("Open Notifications in your desktop environment's settings.".into())
+        Err(Text::NotificationSettingsManual.into())
     }
 }
 async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
@@ -387,14 +420,20 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
             prepare_exit().await;
             desktop::restart();
         }
+        "take_supervision_notice" => {
+            if let Some(notice) = NOTICE.lock().await.take() {
+                let notice = notice.await.ok().flatten();
+                return Ok(json!(notice.map(|notice| shown(&notice))));
+            }
+        }
         "select_profile_backup" => {
-            let dialog = OpenDialog::files()
-                .title("Import Profile Configurations")
+            let dialog = file_dialog()
+                .title(t!("app.files.importProfiles"))
                 .filter(FileFilter::new("JSON", ["json"]));
-            let Some(path) = pick_paths(dialog)
+            let Some(path) = dialog
+                .open_file()
                 .await
                 .map_err(|_| "Cannot open file picker")?
-                .and_then(|paths| paths.into_iter().next())
             else {
                 return Ok(Value::Null);
             };
@@ -427,7 +466,24 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
                 "reveal_settings_file" => reveal_path(value.as_str().ok_or(FAILED)?)
                     .await
                     .map_err(|_| "Cannot show the settings file")?,
-                "export_profiles" | "export_diagnostics" => save(&name, value).await?,
+                "export_profiles" | "export_diagnostics" => {
+                    let (title, file) = if name == "export_profiles" {
+                        (
+                            t!("app.files.exportProfiles"),
+                            "private-ai-proxy-profiles.json",
+                        )
+                    } else {
+                        (
+                            t!("app.files.exportDiagnostics"),
+                            "private-ai-proxy-diagnostics.json",
+                        )
+                    };
+                    let dialog = file_dialog()
+                        .title(title)
+                        .file_name(file)
+                        .filter(FileFilter::new("JSON", ["json"]));
+                    save(dialog, value.as_str().ok_or(FAILED)?.into()).await?;
+                }
                 "stop_all_and_quit" => {
                     clipboard::release();
                     desktop::quit();
@@ -448,43 +504,27 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
     }
     Ok(Value::Null)
 }
-async fn save(name: &str, value: Value) -> Result<(), String> {
-    let (title, file) = if name == "export_profiles" {
-        (
-            "Export Profiles (No Keys)",
-            "private-ai-proxy-profiles.json",
-        )
-    } else {
-        (
-            "Export Redacted Diagnostics",
-            "private-ai-proxy-diagnostics.json",
-        )
-    };
-    let dialog = SaveDialog::new()
-        .title(title)
-        .file_name(file)
-        .filter(FileFilter::new("JSON", ["json"]));
-    if let Some(path) = pick_save_path(dialog)
+/// Writes where the user chooses, and tells whether they did. NSH's `writeFile` stops at 8 MiB.
+async fn save(dialog: FileDialog, content: Vec<u8>) -> Result<bool, Message> {
+    let Some(path) = dialog
+        .save_file()
         .await
         .map_err(|_| "Cannot open save panel")?
-    {
-        runtime()?
-            .spawn_blocking(move || {
-                let mut output = std::fs::File::create(path)?;
-                output.write_all(
-                    value
-                        .as_str()
-                        .ok_or(std::io::ErrorKind::InvalidData)?
-                        .as_bytes(),
-                )?;
-                output.sync_all()
-            })
-            .await
-            .map_err(|_| FAILED)?
-            .map_err(|_| "Could not save the file. Check that the folder is writable.")?;
-    }
-    Ok(())
+    else {
+        return Ok(false);
+    };
+    runtime()?
+        .spawn_blocking(move || {
+            let mut output = std::fs::File::create(path)?;
+            output.write_all(&content)?;
+            output.sync_all()
+        })
+        .await
+        .map_err(|_| FAILED)?
+        .map_err(|_| Text::FileNotSaved)?;
+    Ok(true)
 }
+
 async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
     let host = host().await;
     let client = host.0.clone();
@@ -502,16 +542,19 @@ async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
             };
             return Ok(json!(cli::registration(client, installed).await?));
         }
-        "take_supervision_notice" => {
-            if let Some(notice) = NOTICE.lock().await.take() {
-                return Ok(json!(notice.await.ok().flatten()));
-            }
-        }
         "stop_all_and_quit" => {
             blocking(move || client.shutdown()).await?;
             #[cfg(any(windows, target_os = "macos"))]
             update::install_at_quit(host.0).await;
         }
+        "chat_sign_in" => return Ok(json!(chat::finish_login(&client, &params).await?)),
+        "chat_cancel_sign_in" => chat::cancel_login(&client, &params).await?,
+        "chat_payers" => return Ok(json!(account::payers().await?)),
+        "chat_use_payer" => account::use_payer(field(&params, "payer")?).await?,
+        "chat_remove_payer" => account::remove_payer(field(&params, "payer")?).await?,
+        "chat_balance" => return Ok(json!(chat::balance(&client, &params).await?)),
+        "chat_end_keys" => return Ok(json!(chat::end_keys(&client).await?)),
+        "chat_sign_out" => return Ok(json!(chat::sign_out(&client).await?)),
         "export_profiles" => {
             return Ok(json!(
                 ui_api::call(&client, rpc::ExportProfilesContent).await?
@@ -528,7 +571,8 @@ async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
         }
         "reveal_settings_file" => {
             return Ok(json!(
-                blocking(move || Ok(client.state()?.config_files.config_path)).await?
+                blocking(move || client.state().map(|state| state.config_files.config_path))
+                    .await?
             ))
         }
         "open_web_ui" => {
@@ -537,7 +581,7 @@ async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
                     .state()?
                     .web_ui
                     .url
-                    .ok_or_else(|| "The web UI is not listening".into()))
+                    .ok_or_else(|| Message::from("The web UI is not listening")))
                 .await?
             ))
         }
@@ -561,19 +605,19 @@ async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
     Ok(Value::Null)
 }
 #[cfg(all(target_os = "macos", feature = "mac-app-store"))]
-async fn request_access() -> Result<Value, String> {
+async fn request_access() -> Result<Value, Message> {
     static REQUEST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = REQUEST
         .try_lock()
         .map_err(|_| "A folder request is already open")?;
     let selected = if agent_access::status() != agent_access::AgentAccessStatus::Authorized {
-        let dialog = OpenDialog::folders()
-            .title("Choose Home Folder")
+        let dialog = file_dialog()
+            .title(t!("app.files.homeFolder"))
             .directory(agent_access::expected_home()?);
-        let Some(folder) = pick_paths(dialog)
+        let Some(folder) = dialog
+            .open_folder()
             .await
             .map_err(|_| "Cannot open folder picker")?
-            .and_then(|paths| paths.into_iter().next())
         else {
             return Ok(json!(agent_access::status()));
         };
@@ -591,7 +635,7 @@ async fn request_access() -> Result<Value, String> {
                 agent_access::prepare_for_service()?;
                 host.0.restart_service()?;
                 host.emit(Event::new(ui_api::AGENTS_CHANGED_EVENT, Value::Null))?;
-                Ok(json!(agent_access::status()))
+                Ok::<_, Message>(json!(agent_access::status()))
             })
             .await
         })

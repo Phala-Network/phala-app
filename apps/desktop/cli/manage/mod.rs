@@ -12,6 +12,7 @@ use desktop_core::{
     contracts::*,
     protocol::{self, export_path, rpc, NotificationKind, Preference},
     supervisor::{self, AutomaticBlockers},
+    text::Message,
     usage::UsageQuery,
 };
 use serde::{de::DeserializeOwned, Serialize};
@@ -555,7 +556,7 @@ fn missing_profile_credential(profile: &ConfidentialProfile) -> String {
 /// Why `start` ended without verified protection: the backend's reason,
 /// typed as a verification failure when the service did not pass.
 fn unverified(state: &AppState) -> CallError {
-    let Some(error) = &state.error else {
+    let Some(error) = &*state.error else {
         return "Protection did not become verified. Inspect phala-ai status.".into();
     };
     let mut message = format!("Protection did not become verified. {error}");
@@ -995,6 +996,7 @@ fn usage(client: &Client, global: &Global, command: &Usage) -> Result<Value, Cal
         until: filter.until,
         cursor: page.and_then(|page| page.cursor.clone()),
         limit: page.map(|page| page.limit as usize),
+        items_only: None,
     };
     match command {
         Usage::List { filter, page } => value(client.call(rpc::QueryUsage {
@@ -1262,7 +1264,8 @@ fn open_web_ui(client: &Client, global: &Global) -> Result<Value, CallError> {
             "Web UI is not listening: {}",
             status
                 .error
-                .unwrap_or_else(|| "the listener is unavailable".into())
+                .as_deref()
+                .unwrap_or("the listener is unavailable")
         )
     })?;
     let opened = graphical_session() && open_browser(&url).is_ok();
@@ -1286,7 +1289,11 @@ fn new_export_path(path: &Path) -> Result<PathBuf, String> {
 
 fn doctor(client: &Client) -> Value {
     let mut errors = Map::new();
-    let backend_running = doctor_check(&mut errors, "backendRunning", client.is_running());
+    let backend_running = doctor_check(
+        &mut errors,
+        "backendRunning",
+        client.is_running().map_err(String::from),
+    );
     let cli = doctor_check(&mut errors, "cli", install::status());
     let backend_executable = doctor_check(
         &mut errors,
@@ -1311,8 +1318,10 @@ fn doctor(client: &Client) -> Value {
     }
     let settings = settings_diagnostics(client, &mut errors, &mut warnings);
     // Update availability is advisory: an offline check never fails the doctor.
-    let update =
-        update_notice().map_or_else(|error| json!({ "error": error }), |notice| json!(notice));
+    let update = update_notice().map_or_else(
+        |error| json!({ "error": error.text }),
+        |notice| json!(notice),
+    );
     json!({
         "version": desktop_core::protocol::BUILD_VERSION,
         "update": update,
@@ -1468,7 +1477,7 @@ fn update(client: &Client) -> Result<Value, CallError> {
     let running = client.is_running()?;
     let protecting = running && client.state()?.session_active;
     client
-        .install_update(|| prepared.apply())
+        .install_update(|| Ok(prepared.apply()?))
         .map_err(|error| format!("The update was not installed: {error}"))?;
     // The installed release takes the session up again.
     if running {
@@ -1489,13 +1498,13 @@ fn update(client: &Client) -> Result<Value, CallError> {
     Ok(updated)
 }
 
-fn update_notice() -> Result<desktop_core::updates::UpdateNotice, String> {
+fn update_notice() -> Result<desktop_core::updates::UpdateNotice, Message> {
     on_update_thread(desktop_core::updates::check_installation())
 }
 
-fn on_update_thread<T: Send + 'static>(
-    task: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
-) -> Result<T, String> {
+fn on_update_thread<T: Send + 'static, E: From<String> + Send + 'static>(
+    task: impl std::future::Future<Output = Result<T, E>> + Send + 'static,
+) -> Result<T, E> {
     // The CLI dispatches synchronously inside the async entry point.
     std::thread::spawn(|| {
         tokio::runtime::Builder::new_current_thread()
@@ -1573,7 +1582,7 @@ fn read_key(global: &Global, stdin: bool) -> Result<String, String> {
         return Err("Use --key-stdin for noninteractive credential input".into());
     }
     let key = rpassword::prompt_password("API key: ").map_err(|_| "Cannot read credential")?;
-    desktop_core::config::validate_api_key(&key)
+    desktop_core::config::validate_api_key(&key).map_err(String::from)
 }
 
 /// Reads a new web UI password from stdin or a hidden prompt. A command-line
@@ -1744,7 +1753,7 @@ mod tests {
             status: VerificationStatus::Error,
             reconnecting: true,
             verification_failed: true,
-            error: Some("Service verification failed: id-6 … protection stays off.".into()),
+            error: "Service verification failed: id-6 … protection stays off.".into(),
             ..AppState::default()
         };
         let CallError::Api(error) = unverified(&state) else {

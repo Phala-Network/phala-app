@@ -37,6 +37,7 @@ use crate::{
     paths::agent_environment::{self, ClientEnvironment},
     protocol::{self, rpc, Call, Command, ErrorCode, ShutdownMode, Version},
     sse::DataLines,
+    text::{ErrorField, Message, Text},
     transport,
 };
 
@@ -47,6 +48,9 @@ use crate::{
 mod shell_environment;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+/// Cancelling the chat's sign-in tells whether a key that is still on its way is ended. It can
+/// come until `account_login::GIVING_UP`.
+pub const CANCEL_TIMEOUT: Duration = Duration::from_secs(140);
 /// Bounds the initial version handshake, including response headers and body.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// Bounds the response headers when opening an event stream.
@@ -65,15 +69,6 @@ const STARTUP_GATE_WAIT: Duration = Duration::from_secs(5);
 const RESTART_WINDOW: Duration = Duration::from_secs(60);
 const RESTART_LIMIT: usize = 4;
 const SUPERVISION_RECHECK: Duration = Duration::from_secs(10);
-const STARTUP_IN_PROGRESS: &str = "Background service startup or an update is already in progress.";
-const OTHER_BUILD: &str = "A background service of another Phala version is running. Run phala-ai service start to replace it.";
-const OTHER_INSTALLATION: &str = "The running background service belongs to another installation. Update it through its owning package manager.";
-/// A package manager updated this installation while an older client was
-/// open: the newer backend stays, and only restarting the client catches up.
-const APP_UPDATED: &str = concat!(
-    crate::product_name!(),
-    " was updated. Restart it to use the new version."
-);
 /// Set once this process, the desktop app, had a backend of its own build.
 /// From then on a newer backend means the installation was updated under it.
 /// A process that just launched is the installed build, even after a
@@ -86,7 +81,7 @@ pub enum CallError {
     /// The backend's typed answer.
     Api(protocol::Error),
     /// Reported locally: the backend could not be reached, or the shell failed.
-    Local(String),
+    Local(Message),
 }
 
 impl CallError {
@@ -111,14 +106,39 @@ impl fmt::Display for CallError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Api(error) => error.fmt(formatter),
-            Self::Local(message) => formatter.write_str(message),
+            Self::Local(message) => message.fmt(formatter),
         }
+    }
+}
+
+impl From<Message> for CallError {
+    fn from(message: Message) -> Self {
+        Self::Local(message)
+    }
+}
+
+impl From<CallError> for Message {
+    fn from(error: CallError) -> Self {
+        error.into_api().into()
+    }
+}
+
+impl From<ErrorField> for CallError {
+    fn from(error: ErrorField) -> Self {
+        let message = error.message();
+        Self::Local(message.unwrap_or_else(|| Text::OperationFailed.into()))
+    }
+}
+
+impl From<Text> for CallError {
+    fn from(text: Text) -> Self {
+        Self::Local(text.into())
     }
 }
 
 impl From<String> for CallError {
     fn from(message: String) -> Self {
-        Self::Local(message)
+        Self::Local(message.into())
     }
 }
 
@@ -175,11 +195,11 @@ impl Client {
         }
     }
 
-    pub fn version(&self) -> Result<Version, String> {
+    pub fn version(&self) -> Result<Version, Message> {
         block_on(open_current())?.map(|connection| connection.version)
     }
 
-    pub fn is_running(&self) -> Result<bool, String> {
+    pub fn is_running(&self) -> Result<bool, Message> {
         block_on(async {
             match open().await {
                 Ok(_) => Ok(true),
@@ -189,16 +209,16 @@ impl Client {
         })?
     }
 
-    pub fn ensure_service() -> Result<(), String> {
+    pub fn ensure_service() -> Result<(), Message> {
         Self::start_service_if_needed().map(|_| ())
     }
 
     /// Ensures the backend is available. True when startup was needed.
-    pub fn start_service_if_needed() -> Result<bool, String> {
+    pub fn start_service_if_needed() -> Result<bool, Message> {
         Self::ensure_service_in_mode(StartMode::Normal)
     }
 
-    fn ensure_service_in_mode(mode: StartMode) -> Result<bool, String> {
+    fn ensure_service_in_mode(mode: StartMode) -> Result<bool, Message> {
         let current = |version: &Version| version.version == protocol::BUILD_VERSION;
         if block_on(open())?.is_ok_and(|connection| current(&connection.version)) {
             return Ok(false);
@@ -209,7 +229,7 @@ impl Client {
     }
 
     /// Returns the backend instance ID and whether it needed to start.
-    fn ensure_service_locked(mode: StartMode) -> Result<(String, bool), String> {
+    fn ensure_service_locked(mode: StartMode) -> Result<(String, bool), Message> {
         let current = |version: &Version| version.version == protocol::BUILD_VERSION;
         match block_on(open())? {
             Ok(connection) if current(&connection.version) => {
@@ -222,7 +242,7 @@ impl Client {
                 }
                 let expected = installed_backend()?;
                 if !executable_matches(&connection.version.executable, &expected)? {
-                    return Err(OTHER_INSTALLATION.into());
+                    return Err(Text::ServiceOtherInstallation.into());
                 }
                 drop(connection);
                 Client::new().shutdown_owned(Some(&expected), ShutdownMode::UpdateRestart)?;
@@ -246,7 +266,7 @@ impl Client {
                     tracing::warn!("Cannot start the Phala login service: {error}");
                     Some(crate::launch::spawn_background()?)
                 }
-                Err(error) => return Err(error),
+                Err(error) => return Err(error.into()),
             },
         };
         Self::wait_for_service(child).map(|instance| (instance, true))
@@ -254,7 +274,7 @@ impl Client {
 
     fn wait_for_service(
         mut child: Option<crate::launch::BackgroundService>,
-    ) -> Result<String, String> {
+    ) -> Result<String, Message> {
         // A backend that exits is reported immediately below; this only bounds a
         // live but slow start.
         let deadline = Instant::now() + BACKEND_START_TIMEOUT;
@@ -302,7 +322,8 @@ impl Client {
                                 format!("Background service exited during startup ({status}): {diagnostic}")
                             }
                             None => format!("Background service exited during startup ({status})"),
-                        });
+                        }
+                        .into());
                     }
                 }
             }
@@ -318,6 +339,7 @@ impl Client {
                         format!(
                             "Background service readiness timed out: {diagnostic}. Run phala-ai doctor."
                         )
+                        .into()
                     }
                     None => "Background service readiness timed out. Run phala-ai doctor.".into(),
                 });
@@ -359,7 +381,7 @@ impl Client {
             before_start(&client);
             match Self::ensure_service_in_mode(StartMode::AppStartup)
                 .inspect(|_| APP_STARTED.store(true, Ordering::Release))
-                .and_then(|_| client.state().map_err(String::from))
+                .and_then(|_| client.state().map_err(Message::from))
             {
                 Ok(state) => {
                     client.states.send_replace(state);
@@ -410,7 +432,7 @@ impl Client {
             };
             if let Err(error) = result {
                 // A newer backend of this installation is not this client's to restart.
-                let updated = error == APP_UPDATED;
+                let updated = error == Text::AppUpdated;
                 recovering = recovering
                     .take()
                     .or_else(|| {
@@ -440,7 +462,7 @@ impl Client {
         recovering: &mut Option<String>,
         attempts: &mut VecDeque<Instant>,
         supervised_until: &mut Option<Instant>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Message> {
         let Some(disconnected) = recovering.as_deref() else {
             return Ok(());
         };
@@ -493,13 +515,13 @@ impl Client {
             .is_ok_and(|expected| instance.is_some() && expected.as_deref() == instance)
     }
 
-    fn report_disconnect(&self, error: String) {
+    fn report_disconnect(&self, error: Message) {
         let mut state = self.states.borrow().clone();
         // Only a shutdown initiated by this client for this exact instance is expected.
         if self.expected_shutdown_of(state.backend_instance.as_deref()) {
             return;
         }
-        let updated = error == APP_UPDATED;
+        let updated = error == Text::AppUpdated;
         // An update outranks the disconnection it followed.
         if state.backend_connected == Some(false)
             && state.error.is_some()
@@ -516,7 +538,7 @@ impl Client {
 
     /// Streams the backend's state from `GET /api/events` until `receive`
     /// returns `false`; each state names the backend instance it came from.
-    pub fn watch_connection(mut receive: impl FnMut(Watched) -> bool) -> Result<(), String> {
+    pub fn watch_connection(mut receive: impl FnMut(Watched) -> bool) -> Result<(), Message> {
         #[derive(Deserialize)]
         struct Event {
             event: String,
@@ -755,24 +777,24 @@ impl Client {
         }
     }
 
-    pub fn shutdown(&self) -> Result<(), String> {
+    pub fn shutdown(&self) -> Result<(), Message> {
         self.shutdown_owned(None, ShutdownMode::Quit)
     }
 
     /// Stops this installation's backend and ends its protection session.
-    pub fn shutdown_installed(&self) -> Result<(), String> {
+    pub fn shutdown_installed(&self) -> Result<(), Message> {
         self.shutdown_owned(Some(&installed_backend()?), ShutdownMode::Quit)
     }
 
     /// Stops this installation for an uninstall, removing Phala-created agent
     /// provider entries while restoring the rest of each configuration.
-    pub fn shutdown_installed_for_uninstall(&self) -> Result<(), String> {
+    pub fn shutdown_installed_for_uninstall(&self) -> Result<(), Message> {
         self.shutdown_owned(Some(&installed_backend()?), ShutdownMode::Uninstall)
     }
 
     /// Turns off backend login startup and gives the open app a detached
     /// backend without starting a new protection session in this operation.
-    pub fn disable_login_service(&self) -> Result<(), String> {
+    pub fn disable_login_service(&self) -> Result<(), Message> {
         let data = crate::paths::app_data_dir()?;
         let _startup = acquire_startup(&data, STARTUP_GATE_WAIT, crate::lock::startup)?;
         self.refuse_if_outdated()?;
@@ -784,11 +806,11 @@ impl Client {
     /// Stops this installation's backend as a restart does: the protection
     /// session stays for the next backend to resume, and connected agents
     /// stay pointed at the Local API.
-    pub fn stop_for_restart(&self) -> Result<(), String> {
+    pub fn stop_for_restart(&self) -> Result<(), Message> {
         self.shutdown_owned(Some(&installed_backend()?), ShutdownMode::UpdateRestart)
     }
 
-    pub fn restart_service(&self) -> Result<(), String> {
+    pub fn restart_service(&self) -> Result<(), Message> {
         self.refuse_if_outdated()?;
         let expected = installed_backend()?;
         if self.is_running()? {
@@ -799,7 +821,7 @@ impl Client {
 
     /// Stops the owned NSIS backend for an upgrade and records that the
     /// installer should resume it after replacing its files.
-    pub fn stop_for_installer(&self, resume_marker: &Path) -> Result<bool, String> {
+    pub fn stop_for_installer(&self, resume_marker: &Path) -> Result<bool, Message> {
         let data = crate::paths::app_data_dir()?;
         // NSIS already holds the gate when it calls the installed CLI.
         let _startup = crate::lock::startup(&data)
@@ -824,7 +846,7 @@ impl Client {
 
     /// Restarts an already-running script installation. Windows leaves the
     /// backend stopped until the installer has replaced the locked directory.
-    pub fn restart_for_installer(&self, install_dir: Option<&Path>) -> Result<bool, String> {
+    pub fn restart_for_installer(&self, install_dir: Option<&Path>) -> Result<bool, Message> {
         let data = crate::paths::app_data_dir()?;
         let _startup = acquire_startup(&data, STARTUP_GATE_WAIT, crate::lock::startup)?;
         let running = match block_on(open())? {
@@ -834,7 +856,7 @@ impl Client {
         };
         let expected =
             crate::updates::installer_backend(&installed_backend()?, &running.version, install_dir)
-                .ok_or(OTHER_INSTALLATION)?;
+                .ok_or(Text::ServiceOtherInstallation)?;
         self.shutdown_matching(
             Some(&expected),
             ShutdownMode::UpdateRestart,
@@ -848,7 +870,7 @@ impl Client {
     /// Moves a detached backend to its enabled login service. Checking the
     /// manager and replacing the process share the startup gate so another
     /// Phala command cannot make the same handoff a second time.
-    pub fn handoff_to_supervisor(&self) -> Result<bool, String> {
+    pub fn handoff_to_supervisor(&self) -> Result<bool, Message> {
         let data = crate::paths::app_data_dir()?;
         let _startup = acquire_startup(&data, STARTUP_GATE_WAIT, crate::lock::startup)?;
         let instance = match block_on(open())? {
@@ -876,14 +898,15 @@ impl Client {
                 Ok(()) => Err(manager_error),
                 Err(recovery_error) => Err(format!(
                     "{manager_error} Cannot restart the detached background service: {recovery_error}"
-                )),
+                )
+                .into()),
             },
         }
     }
 
     /// Runs under the exclusive startup gate. The supervisor can still start a
     /// backend itself, so also check IPC and the backend's own instance lock.
-    fn recover_detached(data: &Path) -> Result<(), String> {
+    fn recover_detached(data: &Path) -> Result<(), Message> {
         match block_on(open())? {
             Ok(_) => return Ok(()),
             Err(error) if absent(&error) || error.kind() == io::ErrorKind::TimedOut => {}
@@ -903,7 +926,7 @@ impl Client {
 
     /// Stops the running backend, of this build or another, and waits for it
     /// to exit. With `expected`, only a backend of that installation.
-    fn shutdown_owned(&self, expected: Option<&Path>, mode: ShutdownMode) -> Result<(), String> {
+    fn shutdown_owned(&self, expected: Option<&Path>, mode: ShutdownMode) -> Result<(), Message> {
         self.shutdown_matching(expected, mode, None)
     }
 
@@ -912,7 +935,7 @@ impl Client {
         expected: Option<&Path>,
         mode: ShutdownMode,
         instance: Option<&str>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Message> {
         let process = block_on(async {
             let mut connection = match open().await {
                 Ok(connection) => connection,
@@ -924,7 +947,7 @@ impl Client {
             }
             if let Some(expected) = expected {
                 if !executable_matches(&before.executable, expected)? {
-                    return Err(OTHER_INSTALLATION.into());
+                    return Err(Text::ServiceOtherInstallation.into());
                 }
             }
             let process = crate::launch::observe_exit(before.process_id)?;
@@ -939,12 +962,13 @@ impl Client {
                 Err(CallError::Api(error)) if error.code == ErrorCode::Busy => Ok(process),
                 Err(error) => {
                     self.expect_shutdown(None)?;
-                    Err(error.to_string())
+                    Err(Message::from(error))
                 }
             }
         })??;
         let stopped = process
             .wait(crate::launch::BACKEND_SHUTDOWN_TIMEOUT)
+            .map_err(Message::from)
             .and_then(|()| match block_on(open())? {
                 Err(error) if absent(&error) => Ok(()),
                 Err(error) => Err(connection_error(error)),
@@ -958,9 +982,9 @@ impl Client {
 
     /// Keeps an app left open across an update from restarting or updating the
     /// newer backend, also after the user stopped that backend.
-    fn refuse_if_outdated(&self) -> Result<(), String> {
+    fn refuse_if_outdated(&self) -> Result<(), Message> {
         if self.states.borrow().app_outdated == Some(true) {
-            return Err(APP_UPDATED.into());
+            return Err(Text::AppUpdated.into());
         }
         // A backend that cannot be reached is reported by the operation itself.
         match block_on(open())?
@@ -972,7 +996,7 @@ impl Client {
         }
     }
 
-    fn expect_shutdown(&self, instance: Option<String>) -> Result<(), String> {
+    fn expect_shutdown(&self, instance: Option<String>) -> Result<(), Message> {
         *self
             .expected_shutdown
             .lock()
@@ -982,8 +1006,8 @@ impl Client {
 
     pub fn install_update(
         &self,
-        install: impl FnOnce() -> Result<(), String>,
-    ) -> Result<(), String> {
+        install: impl FnOnce() -> Result<(), Message>,
+    ) -> Result<(), Message> {
         let data = crate::paths::app_data_dir()?;
         let startup = crate::lock::startup(&data)
             .map_err(|_| "Cannot secure update startup gate")?
@@ -1005,17 +1029,19 @@ impl Client {
 
         match result {
             Ok(()) => Ok(()),
-            Err(error) if !was_running => Err(format!("{error} Retry the update.")),
+            Err(error) if !was_running => Err(format!("{error} Retry the update.").into()),
             Err(error) => match Self::ensure_service() {
                 Ok(()) => Err(format!(
                     "{error} The background service restarted; retry the update."
-                )),
+                )
+                .into()),
                 Err(restart_error) => {
                     let _ = self.expect_shutdown(None);
                     self.report_disconnect(restart_error.clone());
                     Err(format!(
                         "{error} The background service could not restart: {restart_error}"
-                    ))
+                    )
+                    .into())
                 }
             },
         }
@@ -1027,7 +1053,7 @@ fn acquire_startup(
     data: &Path,
     gate_wait: Duration,
     try_lock: fn(&Path) -> io::Result<Option<crate::lock::StartupLock>>,
-) -> Result<crate::lock::StartupLock, String> {
+) -> Result<crate::lock::StartupLock, Message> {
     let deadline = Instant::now() + gate_wait;
     loop {
         if let Some(startup) = try_lock(data)
@@ -1036,7 +1062,7 @@ fn acquire_startup(
             return Ok(startup);
         }
         if Instant::now() >= deadline {
-            return Err(STARTUP_IN_PROGRESS.into());
+            return Err(Text::ServiceStarting.into());
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -1072,7 +1098,7 @@ impl Connection {
             let response = send(&mut self.sender, Method::POST, &path, Some(body)).await?;
             read(response).await
         };
-        let (status, bytes) = tokio::time::timeout(REQUEST_TIMEOUT, exchange)
+        let (status, bytes) = tokio::time::timeout(patience(command), exchange)
             .await
             .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))
             .and_then(|result| result)
@@ -1084,6 +1110,13 @@ impl Connection {
                 "Unexpected management response shape".into(),
             )),
         }
+    }
+}
+
+fn patience(command: &Command) -> Duration {
+    match command {
+        Command::CancelChatLogin { .. } => CANCEL_TIMEOUT,
+        _ => REQUEST_TIMEOUT,
     }
 }
 
@@ -1130,11 +1163,11 @@ async fn open_at(endpoint: &Path, timeout: Duration) -> io::Result<Connection> {
 
 /// A connection to a backend of this build. A backend of another build is
 /// reported with the command that replaces it.
-async fn open_current() -> Result<Connection, String> {
+async fn open_current() -> Result<Connection, Message> {
     match open().await {
         Ok(connection) if connection.version.version == protocol::BUILD_VERSION => Ok(connection),
         Ok(connection) => Err(newer_backend(&connection.version)
-            .unwrap_or(OTHER_BUILD)
+            .unwrap_or(Text::ServiceOtherBuild)
             .into()),
         Err(error) => Err(connection_error(error)),
     }
@@ -1203,7 +1236,7 @@ pub fn agent_environment_hint(name: &str, supervised: bool) -> String {
 /// replaced this installation also replaced the app's executable, which then
 /// no longer resolves (Linux reports it as "… (deleted)"), so only a backend
 /// positively identified as another installation's is reported as one.
-fn newer_backend(running: &Version) -> Option<&'static str> {
+fn newer_backend(running: &Version) -> Option<Text> {
     if !APP_STARTED.load(Ordering::Acquire) {
         return None;
     }
@@ -1214,7 +1247,7 @@ fn newer_backend_of(
     running: &Version,
     current: &str,
     installed: Result<PathBuf, String>,
-) -> Option<&'static str> {
+) -> Option<Text> {
     if !is_newer(&running.version, current) {
         return None;
     }
@@ -1222,9 +1255,9 @@ fn newer_backend_of(
         .and_then(|expected| executable_matches(&running.executable, &expected))
         .is_ok_and(|matches| !matches);
     Some(if other {
-        OTHER_INSTALLATION
+        Text::ServiceOtherInstallation
     } else {
-        APP_UPDATED
+        Text::AppUpdated
     })
 }
 
@@ -1240,7 +1273,7 @@ fn is_newer(running: &str, current: &str) -> bool {
     }
 }
 
-fn block_on<F: Future>(future: F) -> Result<F::Output, String> {
+fn block_on<F: Future>(future: F) -> Result<F::Output, Message> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -1282,28 +1315,26 @@ fn absent(error: &io::Error) -> bool {
     )
 }
 
-fn connection_error(error: io::Error) -> String {
+fn connection_error(error: io::Error) -> Message {
     #[cfg(unix)]
     if error
         .get_ref()
         .is_some_and(|inner| inner.is::<transport::RuntimeDirectoryOwnerError>())
     {
-        return error.to_string();
+        return error.to_string().into();
     }
     match error.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
-            "Background service is not running. Run phala-ai service start.".into()
+            Text::ServiceNotRunning.into()
         }
         io::ErrorKind::PermissionDenied => {
-            "Management endpoint access denied. Use the same OS user as the background service.".into()
+            Text::ServiceAccessDenied.into()
         }
         io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => {
-            "Management request timed out; its outcome may be unknown. Check state before retrying."
-                .into()
+            Text::ServiceTimedOut.into()
         }
         io::ErrorKind::InvalidData => {
-            "Incompatible or invalid management protocol. Update the client and background service together."
-                .into()
+            Text::ServiceIncompatible.into()
         }
         _ => "Management connection failed. Run phala-ai doctor; do not automatically retry mutations."
             .into(),
@@ -1319,7 +1350,7 @@ mod tests {
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    use super::{acquire_startup, open_at, STARTUP_IN_PROGRESS};
+    use super::{acquire_startup, open_at, Command, Text};
 
     fn local_endpoint() -> (tempfile::TempDir, PathBuf, tokio::net::UnixListener) {
         let temp = tempfile::tempdir().unwrap();
@@ -1333,7 +1364,8 @@ mod tests {
     async fn request_headers(stream: &mut tokio::net::UnixStream) {
         let mut bytes = Vec::new();
         let mut chunk = [0u8; 256];
-        while !bytes.ends_with(b"\r\n\r\n") {
+        // A call has a body, which may come along.
+        while !bytes.windows(4).any(|end| end == b"\r\n\r\n") {
             let read = stream.read(&mut chunk).await.unwrap();
             assert_ne!(read, 0, "client closed before sending request headers");
             bytes.extend_from_slice(&chunk[..read]);
@@ -1369,29 +1401,34 @@ mod tests {
         assert!(server.await.unwrap_err().is_cancelled());
     }
 
+    /// Answers `GET /api/version` as a backend of this build.
+    async fn answer_version(stream: &mut tokio::net::UnixStream) {
+        request_headers(stream).await;
+        let version = serde_json::json!({
+            "apiVersion": crate::protocol::API_VERSION,
+            "product": crate::brand::APP_IDENTIFIER,
+            "version": crate::protocol::BUILD_VERSION,
+            "instanceId": "test-instance",
+            "processId": 1,
+            "executable": "test-backend"
+        });
+        let body = serde_json::to_vec(&version).unwrap();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: keep-alive\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(response.as_bytes()).await.unwrap();
+        stream.write_all(&body).await.unwrap();
+        stream.flush().await.unwrap();
+    }
+
     #[tokio::test]
     async fn events_headers_timeout_after_a_successful_version_exchange() {
         let (_temp, endpoint, listener) = local_endpoint();
         let (requested, mut received) = tokio::sync::oneshot::channel();
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
-            request_headers(&mut stream).await;
-            let version = serde_json::json!({
-                "apiVersion": crate::protocol::API_VERSION,
-                "product": crate::brand::APP_IDENTIFIER,
-                "version": crate::protocol::BUILD_VERSION,
-                "instanceId": "test-instance",
-                "processId": 1,
-                "executable": "test-backend"
-            });
-            let body = serde_json::to_vec(&version).unwrap();
-            let response = format!(
-                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: keep-alive\r\n\r\n",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).await.unwrap();
-            stream.write_all(&body).await.unwrap();
-            stream.flush().await.unwrap();
+            answer_version(&mut stream).await;
             request_headers(&mut stream).await;
             requested.send(()).unwrap();
             std::future::pending::<()>().await;
@@ -1413,6 +1450,35 @@ mod tests {
         assert!(server.await.unwrap_err().is_cancelled());
     }
 
+    /// Its answer says whether the user has to delete a key.
+    #[tokio::test]
+    async fn cancelling_the_chats_sign_in_waits_for_a_key_that_is_on_its_way() {
+        let (_temp, endpoint, listener) = local_endpoint();
+        let (asked, on_its_way) = tokio::sync::oneshot::channel();
+        let (go_on, made) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            answer_version(&mut stream).await;
+            request_headers(&mut stream).await;
+            asked.send(()).unwrap();
+            made.await.unwrap();
+            let response = "HTTP/1.1 200 OK\r\ncontent-length: 15\r\n\r\n{\"result\":null}";
+            stream.write_all(response.as_bytes()).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let mut connection = open_at(&endpoint, Duration::from_secs(1)).await.unwrap();
+        let cancel = Command::CancelChatLogin { id: "login".into() };
+        let call = tokio::spawn(async move { connection.call(&cancel).await.is_ok() });
+        on_its_way.await.unwrap();
+        tokio::time::pause();
+        // As long as the provider may take, and the last look after it.
+        tokio::time::advance(Duration::from_secs(126)).await;
+        tokio::time::resume();
+        go_on.send(()).unwrap();
+        assert!(call.await.unwrap());
+        server.abort();
+    }
+
     #[test]
     fn startup_reports_an_installer_gate() {
         let dir = tempfile::tempdir().unwrap();
@@ -1423,7 +1489,7 @@ mod tests {
             Duration::from_millis(200),
             crate::lock::startup_shared,
         );
-        assert_eq!(result.err().as_deref(), Some(STARTUP_IN_PROGRESS));
+        assert_eq!(result.err(), Some(Text::ServiceStarting.into()));
         assert!(started.elapsed() < Duration::from_secs(5));
         drop(gate);
     }
@@ -1444,10 +1510,8 @@ mod tests {
         let _handoff = acquire_startup(dir.path(), Duration::ZERO, crate::lock::startup).unwrap();
         for try_lock in [crate::lock::startup_shared, crate::lock::startup] {
             assert_eq!(
-                acquire_startup(dir.path(), Duration::ZERO, try_lock)
-                    .err()
-                    .as_deref(),
-                Some(STARTUP_IN_PROGRESS)
+                acquire_startup(dir.path(), Duration::ZERO, try_lock).err(),
+                Some(Text::ServiceStarting.into())
             );
         }
     }
@@ -1518,7 +1582,7 @@ mod tests {
 
     #[test]
     fn a_newer_backend_is_kept_and_named_by_its_installation() {
-        use super::{newer_backend_of, APP_UPDATED, OTHER_INSTALLATION};
+        use super::{newer_backend_of, Text};
         let root = tempfile::tempdir().unwrap();
         let ours = root.path().join("pap-service");
         let theirs = root.path().join("other").join("pap-service");
@@ -1538,12 +1602,12 @@ mod tests {
         // A newer backend of this installation: restart the client.
         assert_eq!(
             newer_backend_of(&backend("0.14.0", &ours), "0.13.0", installed()),
-            Some(APP_UPDATED)
+            Some(Text::AppUpdated)
         );
         // A newer backend positively identified as another installation's.
         assert_eq!(
             newer_backend_of(&backend("0.14.0", &theirs), "0.13.0", installed()),
-            Some(OTHER_INSTALLATION)
+            Some(Text::ServiceOtherInstallation)
         );
         // The package manager replaced this client's executable, so Linux
         // reports it "(deleted)" and the installed backend cannot be resolved.
@@ -1553,18 +1617,18 @@ mod tests {
             .map_err(|_| "Cannot identify the installed background service".to_string());
         assert_eq!(
             newer_backend_of(&backend("0.14.0", &ours), "0.13.0", unresolved),
-            Some(APP_UPDATED)
+            Some(Text::AppUpdated)
         );
     }
 
     #[test]
     fn another_installation_is_not_reported_as_an_update() {
         let client = super::Client::new();
-        client.report_disconnect(super::OTHER_INSTALLATION.into());
-        client.report_disconnect(super::OTHER_INSTALLATION.into());
+        client.report_disconnect(Text::ServiceOtherInstallation.into());
+        client.report_disconnect(Text::ServiceOtherInstallation.into());
         let state = client.cached_state();
         assert_eq!(state.app_outdated, None);
-        assert_eq!(state.error.as_deref(), Some(super::OTHER_INSTALLATION));
+        assert_eq!(state.error, Text::ServiceOtherInstallation.into());
         assert_ne!(
             state.protection().phase,
             crate::protection::ProtectionPhase::AppUpdated
@@ -1575,20 +1639,17 @@ mod tests {
     fn a_newer_backend_replaces_any_disconnection_with_a_restart_request() {
         let client = super::Client::new();
         client.report_disconnect("Background service is not running.".into());
-        client.report_disconnect(super::APP_UPDATED.into());
+        client.report_disconnect(Text::AppUpdated.into());
         let state = client.cached_state();
         assert_eq!(state.app_outdated, Some(true));
-        assert_eq!(state.error.as_deref(), Some(super::APP_UPDATED));
+        assert_eq!(state.error, Text::AppUpdated.into());
         assert_eq!(
             state.protection().phase,
             crate::protection::ProtectionPhase::AppUpdated
         );
         // Later failures do not hide it.
         client.report_disconnect("Management connection failed.".into());
-        assert_eq!(
-            client.cached_state().error.as_deref(),
-            Some(super::APP_UPDATED)
-        );
+        assert_eq!(client.cached_state().error, Text::AppUpdated.into());
     }
 
     #[test]

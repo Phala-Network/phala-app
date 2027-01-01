@@ -1,0 +1,62 @@
+# A test machine for deploy/README.md: throwaway database, no secrets. Never for
+# real chats. INSTANCE, COMMIT and GATEWAY_RELEASE are replaced by hand, not from
+# the environment, so that they are measured.
+services:
+  chat:
+    image: phala-chat-service:test
+    # It is loaded by hand after the first boot.
+    pull_policy: never
+    profiles: [chat]
+    command: [/settings.json]
+    configs:
+      - source: settings
+        target: /settings.json
+    environment:
+      DATABASE_URL: postgres://postgres:test@database/postgres
+    ports:
+      - "8080:8080"
+    volumes:
+      - /var/run/dstack.sock:/var/run/dstack.sock
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ulimits:
+      core: 0
+      # The default of 1024 is reached by 500 replies with a reader each.
+      nofile: 16384
+    # More than the service needs to let its replies finish.
+    stop_grace_period: 80s
+    depends_on:
+      database:
+        condition: service_healthy
+
+  database:
+    image: postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+    environment:
+      POSTGRES_PASSWORD: test
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: [CMD, pg_isready, -h, localhost, -U, postgres]
+      interval: 2s
+      retries: 30
+
+configs:
+  settings:
+    content: |
+      {
+        "listen": "0.0.0.0:8080",
+        "test_machine": true,
+        "instance": "https://INSTANCE",
+        "instances": [
+          "https://INSTANCE"
+        ],
+        "guest": "/var/run/dstack.sock",
+        "source": {
+          "repo_url": "https://github.com/Phala-Network/phala-app",
+          "repo_commit": "COMMIT"
+        },
+        "gateway": "https://openrouter-us.phala.com/v1",
+        "transcription_model": "qwen/qwen3-asr-1.7b",
+        "origins": [],
+        "gateway_releases": {"named": [GATEWAY_RELEASE]}
+      }

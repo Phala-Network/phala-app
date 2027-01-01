@@ -1,0 +1,7 @@
+"ok" = "OK";
+"ready.title" = "Ready in Phala";
+"ready.text" = "Open Phala to add it to a message.";
+"first.title" = "Open Phala first";
+"first.text" = "Open Phala once, then share this again.";
+"failed.title" = "Not shared";
+"failed.text" = "Phala could not read this. A file may have up to 50 MB.";

@@ -30,6 +30,7 @@ use desktop_core::contracts::{
 };
 use desktop_core::listen::ResolvedListen;
 use desktop_core::now_secs;
+use desktop_core::text::{EndpointErrorField, ErrorField, Message, ProgressField, Text};
 use serde_json::{Map, Value};
 use tokio::{runtime::Handle, sync::watch};
 
@@ -125,7 +126,7 @@ pub type VerifierEventSink = Arc<dyn Fn(VerifierEvent) + Send + Sync>;
 #[must_use]
 struct StateLog {
     status: Option<VerificationStatus>,
-    error: Option<String>,
+    error: Option<Message>,
 }
 
 impl StateLog {
@@ -194,7 +195,7 @@ impl RuntimeState {
         self.identity_ready = false;
         self.state.status = VerificationStatus::Error;
         self.state.reconnecting = crate::recovery::connection_intended(&self.state);
-        self.state.progress = None;
+        self.state.progress = ProgressField::default();
         self.state.catalog = None;
     }
 
@@ -203,7 +204,7 @@ impl RuntimeState {
         self.state.identity = Some(parse_identity(identity));
         self.state.checks = parse_checks(Some(&identity.verification));
         self.state.verification_failed = false;
-        self.state.error = None;
+        self.state.error = ErrorField::default();
         self.identity_ready = true;
     }
 
@@ -212,7 +213,7 @@ impl RuntimeState {
         self.show_identity(identity);
         self.epoch += 1;
         self.state.status = VerificationStatus::Verifying;
-        self.state.progress = Some("Reading the verified model list".to_string());
+        self.state.progress = Text::ReadingModels.into();
         self.state.catalog = None;
     }
 
@@ -238,17 +239,17 @@ impl SessionManager {
             Ok(Some((id, started_at))) => {
                 match usage.session_summary(&id) {
                     Ok(summary) => state.session_usage = summary,
-                    Err(error) => state.error = Some(error),
+                    Err(error) => state.error = Message::from(error).into(),
                 }
                 state.session_id = Some(id);
                 state.protected_since = Some(started_at);
                 state.session_active = true;
                 state.reconnecting = true;
                 if state.error.is_none() {
-                    state.error = Some("The previous protection session was interrupted. Protection will resume after verification.".into());
+                    state.error = Text::SessionInterrupted.into();
                 }
             }
-            Err(error) => state.error = Some(error),
+            Err(error) => state.error = Message::from(error).into(),
             Ok(None) => {}
         }
         let session_id = state
@@ -322,10 +323,10 @@ impl SessionManager {
         let remote_url = config.remote_url.clone();
 
         let mut runtime = self.lock()?;
-        if let Some(error) = &runtime.state.endpoint_error {
-            return Err(Error::invalid_state(format!(
-                "The Local API is unavailable: {error}. Free the port or choose another with `phala-ai settings set local-api.port <port>`."
-            )));
+        if let Some(error) = &*runtime.state.endpoint_error {
+            return Err(Error::invalid_state(Text::LocalApiBlocked {
+                reason: error.clone(),
+            }));
         }
         if runtime.task.is_some() {
             return Err(Error::already_running(&runtime.state));
@@ -360,7 +361,7 @@ impl SessionManager {
         runtime.state = AppState {
             status: VerificationStatus::Verifying,
             configuration_verification: verification_only,
-            progress: Some("Starting the verifier".to_string()),
+            progress: Text::StartingVerifier.into(),
             remote_url: Some(remote_url.clone()),
             session_id: Some(session_id.clone()),
             reconnecting: continuing && !verification_only,
@@ -444,7 +445,7 @@ impl SessionManager {
                 let _ = manager.fail_if(
                     generation,
                     Some(VerificationStatus::Verifying),
-                    error.to_string(),
+                    error.into(),
                 );
             }
         });
@@ -470,6 +471,7 @@ impl SessionManager {
                         return Err(failure.unwrap_or_else(|| {
                             state
                                 .error
+                                .message()
                                 .unwrap_or_else(|| "Configuration verification failed".into())
                                 .into()
                         }));
@@ -518,7 +520,7 @@ impl SessionManager {
                 if let Some(session) = &state.session_id {
                     match self.usage.session_summary(session) {
                         Ok(summary) => state.session_usage = summary,
-                        Err(error) => state.error = Some(error),
+                        Err(error) => state.error = Message::from(error).into(),
                     }
                 }
             }
@@ -643,7 +645,7 @@ impl SessionManager {
         runtime.state.remote_url = None;
         runtime.state.identity = None;
         runtime.state.checks.clear();
-        runtime.state.error = None;
+        runtime.state.error = ErrorField::default();
         // The previous service's embedding models are not the new one's.
         runtime.embedding_models.clear();
         runtime.embedding_read += 1;
@@ -673,12 +675,12 @@ impl SessionManager {
 
     /// Record whether the stable local endpoint is bound. A failure blocks
     /// starting and connecting until the listener is successfully rebound.
-    pub fn set_endpoint(&self, config: ListenConfig, bound: Result<String, String>) {
+    pub fn set_endpoint(&self, config: ListenConfig, bound: Result<String, Message>) {
         self.update(|state| {
             state.local_api = config;
             (state.proxy_url, state.endpoint_error) = match bound {
-                Ok(endpoint) => (Some(endpoint), None),
-                Err(error) => (None, Some(error)),
+                Ok(endpoint) => (Some(endpoint), EndpointErrorField::default()),
+                Err(error) => (None, error.into()),
             };
         });
     }
@@ -687,7 +689,7 @@ impl SessionManager {
         self.update(|state| state.web_ui = status);
     }
 
-    pub fn local_api(&self) -> Result<ResolvedListen, String> {
+    pub fn local_api(&self) -> Result<ResolvedListen, Message> {
         settings_config::resolve_local_api(self.lock()?.state.local_api.clone())
     }
 
@@ -695,8 +697,9 @@ impl SessionManager {
         Ok(self.lock()?.task.is_some())
     }
 
-    pub fn report_error(&self, message: String) {
-        self.update(|state| state.error = Some(message));
+    pub fn report_error(&self, message: impl Into<Message>) {
+        let message = message.into();
+        self.update(|state| state.error = message.into());
     }
 
     pub fn cancel_reconnection(&self) {
@@ -869,9 +872,7 @@ impl SessionManager {
         let (generation, epoch) = {
             let runtime = self.lock()?;
             if !runtime.identity_ready {
-                return Err(Error::invalid_state(
-                    "Start protection and wait for verification first",
-                ));
+                return Err(Error::invalid_state(Text::ProtectionNeeded));
             }
             (runtime.generation, runtime.epoch)
         };
@@ -906,11 +907,11 @@ impl SessionManager {
             Ok(catalog) => {
                 // A refresh leaves an error other work reported in place.
                 if runtime.state.status != VerificationStatus::Verified {
-                    runtime.state.error = None;
+                    runtime.state.error = ErrorField::default();
                 }
                 runtime.state.status = VerificationStatus::Verified;
                 runtime.state.reconnecting = false;
-                runtime.state.progress = None;
+                runtime.state.progress = ProgressField::default();
                 let combined = if runtime.embedding_models.is_empty() {
                     None
                 } else {
@@ -1037,7 +1038,7 @@ impl SessionManager {
         let previous = self.state_tx.send_replace(state);
         StateLog {
             status: (status != previous.status).then_some(status),
-            error: error.filter(|error| previous.error.as_ref() != Some(error)),
+            error: error.message().filter(|_| previous.error != error),
         }
     }
 
@@ -1048,25 +1049,28 @@ impl SessionManager {
         }
         runtime.task = None;
         if runtime.state.status != VerificationStatus::Error {
-            runtime.state.error = Some(match error {
-                Some(error) => format!("Verifier task stopped unexpectedly: {error}"),
-                None => "Verifier stopped unexpectedly".to_string(),
-            });
+            runtime.state.error = match error {
+                Some(error) => {
+                    Message::from(format!("Verifier task stopped unexpectedly: {error}"))
+                }
+                None => "Verifier stopped unexpectedly".into(),
+            }
+            .into();
             runtime.end_failed_verification();
         }
         self.end_verifier(runtime, generation, None);
         Ok(())
     }
 
-    fn fail(&self, generation: u64, message: String) -> Result<(), String> {
-        self.fail_if(generation, None, message)
+    fn fail(&self, generation: u64, message: impl Into<Message>) -> Result<(), String> {
+        self.fail_if(generation, None, message.into())
     }
 
     fn fail_if(
         &self,
         generation: u64,
         status: Option<VerificationStatus>,
-        message: String,
+        message: Message,
     ) -> Result<(), String> {
         let mut runtime = self.lock()?;
         if runtime.generation != generation
@@ -1075,7 +1079,7 @@ impl SessionManager {
             return Ok(());
         }
         let task = runtime.task.take();
-        runtime.state.error = Some(message);
+        runtime.state.error = message.into();
         runtime.end_failed_verification();
         runtime.failure = None;
         self.end_verifier(runtime, generation, task);

@@ -4,11 +4,13 @@ import protectedIcon from "../../assets/tray/protected.svg";
 import idleIcon from "../../assets/tray/unprotected.svg";
 import protectedLinuxIcon from "../../assets/tray/protected-linux.png";
 import idleLinuxIcon from "../../assets/tray/unprotected-linux.png";
-import { AuthoredError, errorMessage } from "../shared/lib/error-message";
-import { api, applyState, capabilities, notify, pages, protectionPending, state, titles, toggleProtection, type Destination, type Page } from "./session";
+import { AuthoredError } from "../shared/lib/error-message";
+import { api, applyState, capabilities, notify, openPane, pages, protectionPending, settingsApart, state, titleOf, toggleProtection, type Destination, type Page } from "./session";
 import { ask } from "./confirm";
+import type { Chat } from "./shell";
 import { agentsView, setConnection } from "./pages/agents";
 import { checkForUpdates, checks, ready, restartable, restartToUpdate, updates } from "./settings/update-state";
+import { errorText, serviceText, t } from "./i18n";
 
 const PRODUCT = "Phala";
 
@@ -19,11 +21,11 @@ function trayIcon(protectedNow: boolean) {
 }
 
 /** Install the desktop tray and macOS application menus for this workspace. */
-export function DesktopMenus(focus: () => void, request: (target: Destination) => void) {
+export function DesktopMenus(focus: () => void, request: (target: Destination | Page) => void, chat?: Pick<Chat, "menu" | "tray">) {
   /** A tray or menu action that failed shows the window, which reports it. */
   function fail(title: string, error: unknown) {
     focus();
-    notify(`${title} · ${errorMessage(error)}`, "danger");
+    notify(`${title} · ${errorText(error)}`, "danger");
   }
 
   function run(title: string, action: () => Promise<unknown>) {
@@ -38,11 +40,11 @@ export function DesktopMenus(focus: () => void, request: (target: Destination) =
     try {
       const access = await api.getAgentAccess().catch(() => undefined);
       const confirmed = await ask({
-        title: "Stop the background service and quit?",
+        title: t("menus.stopTitle"),
         message: access === "authorized"
-          ? "This stops protection, restores managed agent configurations, shuts down the background service, and quits the app. In-flight requests may be interrupted."
-          : "This stops protection, shuts down the background service, and quits the app. In-flight requests may be interrupted.",
-        confirmLabel: "Stop Background Service and Quit",
+          ? t("menus.stopTextAgents")
+          : t("menus.stopText"),
+        confirmLabel: t("menus.stopConfirm"),
         destructive: true,
       });
       if (confirmed) await api.stopAllAndQuit();
@@ -51,8 +53,9 @@ export function DesktopMenus(focus: () => void, request: (target: Destination) =
     }
   }
 
-  function show(target: Destination) {
-    focus();
+  function show(target: Destination | Page) {
+    // The settings bring their own window forward.
+    if (target !== "settings" || !settingsApart()) focus();
     request(target);
   }
   const openAtLogin = signal<boolean | undefined>(undefined);
@@ -71,41 +74,42 @@ export function DesktopMenus(focus: () => void, request: (target: Destination) =
   const protectionItem = (): MenuItem => {
     const { action } = state().protection;
     return {
-      label: action.label,
+      label: serviceText(action.label, action.labelCode),
       disabled: protectionPending() || !action.enabled,
       onSelect: () => {
         if (action.operation === "setUpProfile") show("profile-setup");
-        else run("Could not change protection", toggleProtection);
+        else run(t("menus.protectionFailed"), toggleProtection);
       },
     };
   };
   const copyEndpoint = (): MenuItem => ({
-    label: "Copy Local API Endpoint",
+    label: t("menus.copyEndpoint"),
     disabled: !state().proxyUrl,
-    onSelect: () => run("Could not copy the Local API endpoint", async () => {
+    onSelect: () => run(t("menus.copyEndpointFailed"), async () => {
       const endpoint = state().proxyUrl;
-      if (!endpoint) throw new AuthoredError("The Local API is unavailable.");
+      if (!endpoint) throw new AuthoredError(t("menus.localApiUnavailable"));
       await api.copyText(endpoint);
     }),
   });
   const copyToken = (): MenuItem => ({
-    label: "Copy Local API Token",
+    label: t("menus.copyToken"),
     disabled: state().clientKeyAvailable === false || state().backendConnected === false,
-    onSelect: () => run("Could not copy the Local API token", async () => {
+    onSelect: () => run(t("menus.copyTokenFailed"), async () => {
       const key = await api.getClientKey();
-      if (!key) throw new AuthoredError("The Local API token is unavailable.");
+      if (!key) throw new AuthoredError(t("menus.tokenUnavailable"));
       await api.copyText(key, true);
     }),
   });
   const restart = (): MenuItem | false => {
     const version = updates.info()?.version;
     return ready() && restartable() && !!version && {
-      label: "Restart to Update",
-      onSelect: () => run("Could not restart to update", () => restartToUpdate(version)),
+      label: t("menus.restart"),
+      onSelect: () => run(t("menus.restartFailed"), () => restartToUpdate(version)),
     };
   };
-  const stopAll: MenuItem = { label: "Stop Background Service and Quit…", onSelect: () => run("Could not stop the background service", confirmStopAll) };
+  const stopAll = (): MenuItem => ({ label: t("menus.stopAll"), onSelect: () => run(t("menus.stopFailed"), confirmStopAll) });
 
+  const chatEntry = chat?.tray(() => show("chat"));
   effect(() => {
     const current = state();
     const protection = current.protection;
@@ -115,61 +119,62 @@ export function DesktopMenus(focus: () => void, request: (target: Destination) =
     const update = restart();
     Tray.set({
       icon: trayIcon(protectedShown),
-      tooltip: `${PRODUCT} – ${protection.title}`,
+      tooltip: `${PRODUCT} – ${serviceText(protection.title, protection.titleCode)}`,
       // Windows opens a notification area app's window on a left click; macOS and Linux show the menu.
       ...(platform.os === "windows" ? { onClick: focus } : {}),
       menu: [
         update,
         update && { type: "separator" },
-        { label: protection.title, disabled: true },
+        { label: serviceText(protection.title, protection.titleCode), disabled: true },
         protectionItem(),
         { type: "separator" },
-        { label: `Open ${PRODUCT}`, onSelect: focus },
-        { label: "Settings…", onSelect: () => show("settings") },
+        chatEntry?.(),
+        { label: t("menus.open", { app: PRODUCT }), onSelect: focus },
+        { label: t("menus.settings"), onSelect: () => show("settings") },
         { type: "separator" },
         copyEndpoint(),
         copyToken(),
         { type: "separator" },
         {
-          label: "Profiles",
+          label: t("common.profiles"),
           disabled: protection.phase === "starting",
           submenu: [
             ...profiles.map((profile): MenuItem => ({
               label: profile.name,
               checked: profile.id === current.activeProfileId,
               disabled: current.status === "verifying" || !profile.credentialSaved,
-              onSelect: () => run("Could not switch profiles", () => applyState(api.activateProfile(profile.id))),
+              onSelect: () => run(t("menus.switchFailed"), () => applyState(api.activateProfile(profile.id))),
             })),
             profiles.length > 0 && { type: "separator" },
-            { label: profiles.length ? "Manage Profiles…" : "Add Profile…", onSelect: () => show(profiles.length ? "profiles" : "profile-setup") },
+            { label: profiles.length ? t("menus.manageProfiles") : t("common.addProfile"), onSelect: () => show(profiles.length ? "profiles" : "profile-setup") },
           ],
         },
         {
-          label: "Agents",
+          label: t("common.agents"),
           // Only detected agents, and connected ones whose folder is gone; Manage Agents… shows all.
           submenu: [
             ...listedAgents.map((agent): MenuItem => ({
-              label: agent.name + (agent.attention || agent.error ? " – Needs Attention" : ""),
+              label: agent.attention || agent.error ? t("menus.agentAttention", { agent: agent.name }) : agent.name,
               checked: agent.recorded,
               disabled: agentsView.locked() || agent.id in agentsView.pending() || (!agent.recorded && !!agent.error),
               onSelect: () => void setConnection(agent, !agent.recorded, focus),
             })),
             listedAgents.length > 0 && { type: "separator" },
-            { label: "Manage Agents…", onSelect: () => show("agents") },
+            { label: t("menus.manageAgents"), onSelect: () => show("agents") },
           ],
         },
         openAtLogin() !== undefined && { type: "separator" },
         openAtLogin() !== undefined && {
-          label: "Open at Login",
+          label: t("menus.openAtLogin"),
           checked: openAtLogin(),
-          onSelect: () => run("Could not change Open at Login", async () => {
+          onSelect: () => run(t("menus.openAtLoginFailed"), async () => {
             const next = !openAtLogin();
             openAtLogin.set((await api.setLaunchPreference("openAtLogin", next)).openAtLogin);
           }),
         },
         { type: "separator" },
-        { label: `Quit ${PRODUCT}`, onSelect: () => run("Could not quit", async () => api.quit?.()) },
-        stopAll,
+        { label: t("menus.quit", { app: PRODUCT }), onSelect: () => run(t("menus.quitFailed"), async () => api.quit?.()) },
+        stopAll(),
       ],
     });
   });
@@ -181,46 +186,47 @@ export function DesktopMenus(focus: () => void, request: (target: Destination) =
     pages.forEach((target, index) => keymap.bind(`mod+${index + 1}`, () => show(target)));
     return;
   }
-  const page = (target: Page, key: number): MenuItem => ({ label: titles[target], shortcut: `mod+${key}`, onSelect: () => show(target) });
+  const page = (target: Page, key: number): MenuItem => ({ label: titleOf(target), shortcut: `mod+${key}`, onSelect: () => show(target) });
   effect(() => {
     Menu.setApplicationMenu([
       {
         label: PRODUCT,
         submenu: [
           { role: "about" },
-          checks() && { label: "Check for Updates…", onSelect: () => { show("settings"); void checkForUpdates(); } },
+          checks() && { label: t("menus.checkUpdates"), onSelect: () => { openPane("advanced"); show("settings"); void checkForUpdates(); } },
           { type: "separator" },
-          { label: "Settings…", shortcut: "mod+,", onSelect: () => show("settings") },
+          { label: t("menus.settings"), shortcut: "mod+,", onSelect: () => show("settings") },
           { type: "separator" },
           { role: "hide" },
           { role: "hideOthers" },
           { role: "showAll" },
           { type: "separator" },
-          stopAll,
+          stopAll(),
           { role: "quit" },
         ],
       },
       {
-        label: "View",
-        submenu: [page("overview", 1), page("agents", 2), page("usage", 3), page("models", 4), page("settings", 5), { type: "separator" }, { role: "toggleFullScreen" }],
+        label: t("menus.view"),
+        submenu: [chat && { label: titleOf("chat"), onSelect: () => show("chat") }, ...pages.map((target, index) => page(target, index + 1)), { type: "separator" }, { role: "toggleFullScreen" }],
       },
+      chat?.menu(() => show("chat")),
       {
-        label: "Protection",
+        label: t("menus.protection"),
         submenu: [
           protectionItem(),
           { type: "separator" },
-          { label: "Profiles…", onSelect: () => show(state().profiles.length ? "profiles" : "profile-setup") },
+          { label: t("menus.profiles"), onSelect: () => show(state().profiles.length ? "profiles" : "profile-setup") },
           { type: "separator" },
           copyEndpoint(),
           copyToken(),
         ],
       },
-      { label: "Window", submenu: [{ role: "minimize" }, { role: "zoom" }, { type: "separator" }, { role: "close" }] },
+      { label: t("menus.window"), submenu: [{ role: "minimize" }, { role: "zoom" }, { type: "separator" }, { role: "close" }] },
       {
-        label: "Help",
+        label: t("menus.help"),
         submenu: [
-          { label: `${PRODUCT} Help`, onSelect: () => run("Could not open the link", () => api.openAboutLink("documentation")) },
-          { label: "GitHub", onSelect: () => run("Could not open the link", () => api.openAboutLink("github")) },
+          { label: t("menus.appHelp", { app: PRODUCT }), onSelect: () => run(t("menus.linkFailed"), () => api.openAboutLink("documentation")) },
+          { label: "GitHub", onSelect: () => run(t("menus.linkFailed"), () => api.openAboutLink("github")) },
         ],
       },
     ]);

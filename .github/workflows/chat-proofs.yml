@@ -1,0 +1,78 @@
+name: Chat proofs
+
+on:
+  pull_request:
+    paths: &paths
+      - '.github/workflows/chat-proofs.yml'
+      - 'apps/desktop/Cargo.lock'
+      - 'apps/desktop/Cargo.toml'
+      - 'apps/desktop/aci-client/**'
+      - 'apps/desktop/chat-web/hardware*'
+      - 'apps/desktop/hardware-check/**'
+      - 'services/chat/release-list/**'
+  push:
+    branches:
+      - main
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chat-proofs-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  hardware-check:
+    name: Check hardware proofs as the web app ships it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.98.1
+          # Here, not by the two builds below: at the same moment they would take each other's download away.
+          targets: wasm32-unknown-unknown
+      - uses: ./.github/actions/desktop-node
+      - name: Install wasm-bindgen in the version of Cargo.lock
+        working-directory: apps/desktop
+        run: cargo install --locked --root "$RUNNER_TEMP/tools" "wasm-bindgen-cli@$(cargo metadata --locked --format-version 1 | jq -r '.packages[] | select(.name == "wasm-bindgen").version')"
+      - name: Build it twice, in different places, and compare
+        run: |
+          copy="$RUNNER_TEMP/another/place"
+          mkdir -p "$copy" && git archive HEAD apps/desktop | tar -x -C "$copy"
+          apps/desktop/hardware-check/web.sh apps/desktop/.nsh/hardware "$RUNNER_TEMP/tools/bin/wasm-bindgen" &
+          "$copy/apps/desktop/hardware-check/web.sh" "$copy/built" "$RUNNER_TEMP/tools/bin/wasm-bindgen"
+          wait $!
+          diff -r apps/desktop/.nsh/hardware "$copy/built"
+          sha256sum apps/desktop/.nsh/hardware/*
+      - run: node --test chat-web/hardware.test.mjs
+        working-directory: apps/desktop
+
+  release-list:
+    name: Rehearse the release list
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: theupdateframework/tuf-on-ci
+          ref: 93b976c27af00668cb89da60672a51319ed0d595 # v0.22.0
+          path: tuf-on-ci
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: 1.98.1
+      - run: cargo build --locked -p aci-client --features release-list --example release_list --example release_entries
+        working-directory: apps/desktop
+      - run: sudo apt-get update && sudo apt-get install --yes faketime jq softhsm2 swig
+      - run: pipx install uv==0.14.0 && uv sync --frozen --no-dev
+        working-directory: tuf-on-ci
+      - name: Sign, publish, expire, withdraw and replace keys, with test keys
+        run: PATH="$PWD/tuf-on-ci/.venv/bin:$PATH" services/chat/release-list/rehearse.sh tuf-on-ci apps/desktop/target/debug/examples

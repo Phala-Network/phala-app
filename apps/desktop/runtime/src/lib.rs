@@ -6,7 +6,7 @@
 //! The NSH shell owns window, menu, tray, clipboard, file-picker, and
 //! autostart integration; clients reach this crate only through the API.
 
-pub mod account_login;
+mod account_texts;
 mod api;
 mod balance_cache;
 pub mod controller;
@@ -14,6 +14,7 @@ mod dispatch;
 mod error;
 #[cfg(all(unix, not(all(target_os = "macos", feature = "mac-app-store"))))]
 mod helper_staging;
+mod key_usage;
 pub mod local_state;
 pub mod power;
 mod recovery;

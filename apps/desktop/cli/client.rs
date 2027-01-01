@@ -10,8 +10,12 @@ use std::{
     time::Duration,
 };
 
+pub use crate::aci::tls::host_of;
 use crate::aci::tls::{error_chain, error_chain_message, observing_spki_client, SpkiObservations};
-use desktop_core::endpoint;
+use desktop_core::{
+    endpoint,
+    text::{Message, Text},
+};
 use futures_util::StreamExt;
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use url::Url;
@@ -37,27 +41,6 @@ pub fn attestation_url(base_url: &str, nonce: &str) -> Result<Url, String> {
     let mut url = endpoint(base_url, &["v1", "aci", "attestation"])?;
     url.query_pairs_mut().append_pair("nonce", nonce);
     Ok(url)
-}
-
-/// The URL's host in the form the TLS verifier keys pins and observations
-/// by (a rustls `ServerName`): a lowercase DNS name, or an IP address without
-/// the brackets an IPv6 literal carries in a URL.
-pub fn host_of(url: &str) -> Result<String, String> {
-    let parsed = reqwest::Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err(
-            "base URL must not contain credentials; use an API key input instead".to_string(),
-        );
-    }
-    if parsed.query().is_some() || parsed.fragment().is_some() {
-        return Err("base URL must not contain a query or fragment".to_string());
-    }
-    match parsed.host() {
-        Some(url::Host::Domain(domain)) => Ok(domain.to_ascii_lowercase()),
-        Some(url::Host::Ipv4(ip)) => Ok(ip.to_string()),
-        Some(url::Host::Ipv6(ip)) => Ok(ip.to_string()),
-        None => Err("URL has no host".to_string()),
-    }
 }
 
 /// The largest receipt document read. A §7.3 receipt is a few fixed members
@@ -99,29 +82,66 @@ impl From<GetError> for String {
 }
 
 /// Why a service could not be verified at all: its host could not be reached
-/// or did not answer as an ACI service. Authored for the user; it names only
-/// the host, never a URL, nonce or transport error.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+/// or did not answer as an ACI service. Its text names only the host, never a
+/// URL, nonce or transport error.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ServiceError {
-    #[error("Cannot reach {host}. Check the endpoint URL and your network connection.")]
-    Unreachable { host: String },
-    #[error("{host} refused the connection. Check the endpoint URL and port.")]
-    Refused { host: String },
-    #[error("{host} did not respond in time. Check the endpoint URL and your network connection.")]
-    TimedOut { host: String },
-    #[error("A secure connection to {host} could not be established. Check the endpoint URL.")]
-    Tls { host: String },
+    Unreachable {
+        host: String,
+    },
+    Refused {
+        host: String,
+    },
+    TimedOut {
+        host: String,
+    },
+    Tls {
+        host: String,
+    },
     /// It answered without an attestation report: HTTP 404, or another body.
-    #[error("{host} is not a Confidential AI service: it has no attestation report. Check the endpoint URL.")]
-    NotAci { host: String },
-    #[error("{host} is unavailable right now (HTTP {status}). Try again later.")]
-    Unavailable { host: String, status: u16 },
-    #[error(
-        "{host} answered HTTP {status} instead of an attestation report. Check the endpoint URL."
-    )]
-    Status { host: String, status: u16 },
-    #[error("{host} sent an attestation or session document that is too large to verify safely.")]
-    ResponseTooLarge { host: String },
+    NotAci {
+        host: String,
+    },
+    Unavailable {
+        host: String,
+        status: u16,
+    },
+    Status {
+        host: String,
+        status: u16,
+    },
+    ResponseTooLarge {
+        host: String,
+    },
+}
+
+impl std::error::Error for ServiceError {}
+
+impl std::fmt::Display for ServiceError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        Message::from(Text::from(self.clone())).fmt(formatter)
+    }
+}
+
+impl From<ServiceError> for Text {
+    fn from(error: ServiceError) -> Self {
+        match error {
+            ServiceError::Unreachable { host } => Self::HostUnreachable { host },
+            ServiceError::Refused { host } => Self::HostRefused { host },
+            ServiceError::TimedOut { host } => Self::HostTimedOut { host },
+            ServiceError::Tls { host } => Self::HostInsecure { host },
+            ServiceError::NotAci { host } => Self::HostNotAci { host },
+            ServiceError::Unavailable { host, status } => Self::HostUnavailable {
+                host,
+                status: status.to_string(),
+            },
+            ServiceError::Status { host, status } => Self::HostStatus {
+                host,
+                status: status.to_string(),
+            },
+            ServiceError::ResponseTooLarge { host } => Self::HostResponseTooLarge { host },
+        }
+    }
 }
 
 impl ServiceError {

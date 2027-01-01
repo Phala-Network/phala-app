@@ -1,6 +1,7 @@
-import { AlertDialog } from "nsh/base";
 import { createDialogQueue } from "../shared/lib/dialog-queue";
 import { report } from "./session";
+import { choose } from "./ui/alert";
+import { t } from "./i18n";
 
 interface Question {
   title: string;
@@ -20,15 +21,10 @@ const queue = createDialogQueue<Question>((question) => {
 async function present(question: Question) {
   let confirmed = false;
   try {
-    const { action } = await AlertDialog.show({
-      title: question.title,
-      description: question.message,
-      actions: [
-        { label: question.cancelLabel ?? "Cancel", role: "cancel", id: "cancel" },
-        { label: question.confirmLabel, role: question.destructive ? "destructive" : undefined, id: "confirm" },
-      ],
-    });
-    confirmed = action === "confirm";
+    confirmed = await choose({
+      title: question.title, description: question.message, cancel: question.cancelLabel ?? t("common.cancel"),
+      answers: [{ id: "confirm", label: question.confirmLabel, destructive: question.destructive }],
+    }) === "confirm";
   } catch (error) {
     if (active === question) report(error);
   }

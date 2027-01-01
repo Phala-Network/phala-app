@@ -1,0 +1,21 @@
+{
+  "name": "Shared chat · Phala",
+  "id": "com.phala.share.web",
+  "version": "0.0.1",
+  "locales": ["zh"],
+  "entry": "App.tsx",
+  "theme": "src/nsh/theme.json",
+  "web": { "host": "src/nsh/chat/share/page/host.js", "history": false },
+  "window": {
+    "title": "Shared chat · Phala",
+    "minSize": {
+      "width": 320,
+      "height": 480
+    }
+  },
+  "capabilities": {
+    "clipboard": true,
+    "host": ["asset.url", "page.address"],
+    "openUrl": { "schemes": ["https", "http", "mailto"] }
+  }
+}

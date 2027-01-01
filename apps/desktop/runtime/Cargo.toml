@@ -17,6 +17,7 @@ path = "src/lib.rs"
 
 [dependencies]
 aci-protocol = { git = "https://github.com/Dstack-TEE/private-ai-gateway", rev = "401472efcf1a779a29a129383a9fd3eee6c750c2" }
+account-login = { path = "../account-login" }
 agent-bridge = { package = "private-ai-proxy-agent-bridge", path = "../agent-bridge" }
 desktop-core = { package = "private-ai-proxy-core", path = "../core", features = ["server"] }
 axum = "0.8"
@@ -30,14 +31,12 @@ hex = "0.4"
 hmac = "0.13"
 indexmap = { version = "2", features = ["serde"] }
 notify-debouncer-mini = "0.8"
-oauth2 = { version = "5", default-features = false }
 rand = "0.10"
 mime = { version = "0.3", optional = true }
 rust-embed = { version = "8", features = ["mime-guess"], optional = true }
 sha2 = "0.11"
 subtle = "2.6"
 thiserror = "2"
-reqwest = { version = "0.13", default-features = false, features = ["form", "json", "rustls-no-provider"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 tower = { version = "0.5", features = ["limit"] }
 tower-http = { version = "0.7.1", features = ["timeout"] }
@@ -71,6 +70,7 @@ zbus = { version = "6", default-features = false, features = ["proxy", "tokio"] 
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Power", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
+account-login = { path = "../account-login", features = ["test-support"] }
 futures-util = "0.3"
 tempfile = "3"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }

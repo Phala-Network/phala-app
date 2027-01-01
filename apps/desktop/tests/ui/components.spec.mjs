@@ -32,7 +32,7 @@ test("keyboard, form values and modal dismissal at narrow width", async ({ page 
   await expect(toggle).not.toBeChecked();
   await page.getByRole("textbox", { name: "Profile name" }).fill("Work");
   await page.getByRole("combobox", { name: "Provider" }).click();
-  await page.getByText("Phala", { exact: true }).click();
+  await page.getByRole("option", { name: "Phala", exact: true }).click();
   await page.getByRole("button", { name: "Open dialog" }).press("Enter");
   const dialog = page.getByRole("dialog", { name: "Connection details" });
   await expect(dialog.getByText("Work")).toBeInViewport();
@@ -40,6 +40,27 @@ test("keyboard, form values and modal dismissal at narrow width", async ({ page 
   await expect(dialog.getByText("Connection disabled")).toBeInViewport();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
+});
+
+test("a dialog comes in and goes where it stands", async ({ page }) => {
+  await page.evaluate(() => {
+    const tops = (globalThis.dialogTops = []);
+    const look = () => {
+      const box = document.querySelector('[role="dialog"]')?.getBoundingClientRect();
+      if (box) tops.push(box.top + box.height / 2);
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await page.getByRole("button", { name: "Open dialog" }).click();
+  const dialog = page.getByRole("dialog", { name: "Connection details" });
+  await expect(dialog.getByRole("button").first()).toBeInViewport({ ratio: 1 });
+  await page.waitForTimeout(400);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  const tops = await page.evaluate(() => globalThis.dialogTops);
+  expect(tops.length).toBeGreaterThan(5);
+  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(2);
 });
 
 test("model copy stays separate from price clicks and keyboard activation", async ({ page }) => {
@@ -61,4 +82,19 @@ test("model copy stays separate from price clicks and keyboard activation", asyn
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await table.getByRole("button", { name: "Example. View details" }).press("Space");
   await expect(page.getByRole("dialog", { name: "Model details" })).toBeVisible();
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("fields have room for a finger, and text that Safari does not zoom in on", async ({ page }) => {
+    const height = async (locator) => (await locator.boundingBox()).height;
+    const name = page.getByRole("textbox", { name: "Profile name" });
+    const provider = page.getByRole("combobox", { name: "Provider" });
+    await expect(name).toHaveCSS("font-size", "16px");
+    expect(await height(name.locator(".."))).toBe(44);
+    expect(await height(provider)).toBe(44);
+    await provider.tap();
+    expect(await height(page.getByRole("option", { name: "Phala" }))).toBeGreaterThanOrEqual(44);
+  });
 });

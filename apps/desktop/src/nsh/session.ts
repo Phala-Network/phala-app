@@ -1,33 +1,63 @@
 import { UrlScheme, batch, computed, platform, setColorScheme, signal } from "nsh";
-import { LOADING_STATE, type Appearance, type AppState, type DesktopApi, type DistributionCapabilities, type NavigationTarget } from "../shared/contracts";
+import { LOADING_STATE, type Appearance, type AppState, type DesktopApi, type DistributionCapabilities, type NavigationTarget, type ServiceProvider } from "../shared/contracts";
 import type { WebSession } from "../shared/backends/create-api";
-import { errorMessage, SessionEndedError } from "../shared/lib/error-message";
+import { SessionEndedError } from "../shared/lib/error-message";
 import { newerState, readState } from "../shared/lib/app-state";
 import { returnPath } from "../shared/lib/return-path";
 import { unavailableState } from "../shared/lib/protection";
 import { notify } from "./ui/Notifications";
 import { formatUsageSearch, type UsageFilters } from "./pages/usage-search";
+import { errorText, t } from "./i18n";
+import { deviceChoice } from "./device-choice";
+import { bringForward, type Place } from "./settings-window";
 
 export { notify };
 export const isWeb = platform.os === "web";
-export const pages = ["overview", "agents", "usage", "models", "settings"] as const;
-export type Page = typeof pages[number];
+const appPages = ["overview", "agents", "usage", "models", "settings"] as const;
+export type Page = "chat" | typeof appPages[number];
+/** The pages of this build. It opens with the first one, at the address "/". */
+export const pages: readonly Page[] = appPages;
+/** The page to open with beside Chat, empty until one was chosen. Who uses only the proxy is not sent to a new chat each time. */
+export const lastPage = deviceChoice("page", ["", "chat", "overview", "agents", "usage", "models", "settings"]);
+/** The part of the settings to open them with, where they have parts. */
+const settingsPanes = ["general", "account", "plan", "chat", "memory", "privacy", "connections", "advanced"] as const;
+export type SettingsPane = typeof settingsPanes[number];
+export const settingsPane = deviceChoice("settings-pane", settingsPanes, undefined, { data: "privacy" });
+/** In a narrow window, whether the list of the parts is there in place of the open one. */
+export const settingsListed = signal(false);
+/** Who the account in Chat is with, while somebody is signed in there. */
+export const chatProvider = signal<ServiceProvider | undefined>(undefined);
+export function openPane(name: SettingsPane) {
+  settingsPane.set(name);
+  settingsListed.set(false);
+}
+/** Whether the sidebar shows the pages of Protection. At first the chats have the room. */
+export const protectionPages = deviceChoice("protection-pages", ["hidden", "shown"]);
+/** Where the user was. The entry calls it before the app is mounted. */
+export const restorePlace = () => Promise.all([lastPage.restore(), protectionPages.restore(), settingsPane.restore()]);
+/** Chat is in this build: it opens with a new chat, and the overview is the page of Protection. Called by the entry, before the app is mounted. */
+export function addChat() {
+  besideChat = true;
+  currentPage.set({ name: lastPage.value() || "chat" });
+}
+let besideChat = false;
 export type Destination = Exclude<NavigationTarget, "confirm-stop-all" | "confirm-codex-service-stop">;
 export type Panel = "profiles" | "profile-setup" | "local-api" | "web-ui" | "notifications" | "privacy";
 const currentPage = signal<{ name: Page; usageFilters?: UsageFilters }>({ name: "overview" });
-const currentSection = signal("");
+/** The open panel of each window. None closes that of the other: what is written in it would be lost. */
+const panels = { main: signal(""), settings: signal("") };
 const appState = signal<AppState>(LOADING_STATE);
 const currentAppearance = signal<Appearance | undefined>(undefined);
 export const appearance = () => currentAppearance();
 const connectionStatus = signal<"loading" | "signIn" | "ready" | "failed">("loading");
 export const page = computed(() => currentPage().name);
 export const desktopUsageFilters = () => currentPage().usageFilters;
-export const section = () => currentSection();
+export const section = (place: Place = "main") => panels[place]();
 export const state = () => appState();
 export const backendConnected = computed(() => state().backendConnected !== false);
 export const backendUnavailable = () => !backendConnected() && state().protection.phase !== "starting";
 export const status = () => connectionStatus();
-export const titles: Record<Page, string> = { overview: "Overview", agents: "Agents", usage: "Usage", models: "Models", settings: "Settings" };
+export const titleOf = (page: Page) => t(besideChat && page === "overview" ? "page.protection" : `page.${page}`);
 
 export let api: DesktopApi;
 export let capabilities: DistributionCapabilities;
@@ -36,7 +66,7 @@ let generation = 0;
 let removeListeners: (() => void)[] = [];
 
 export function report(error: unknown) {
-  if (!(error instanceof SessionEndedError)) notify(errorMessage(error), "danger");
+  if (!(error instanceof SessionEndedError)) notify(errorText(error), "danger");
 }
 
 export function webAddress() {
@@ -52,8 +82,8 @@ function readLocation() {
   }
   const route = address.pathname.slice(1);
   batch(() => {
-    currentPage.set({ name: pages.find((candidate) => candidate === route) ?? "overview" });
-    currentSection.set(address.searchParams.get("section") ?? "");
+    currentPage.set({ name: pages.find((candidate) => candidate === route) ?? pages[0]! });
+    panels.main.set(address.searchParams.get("section") ?? "");
   });
 }
 
@@ -64,27 +94,47 @@ function writePanelAddress(panel: string) {
   UrlScheme.setUrl(address.pathname + address.search + address.hash, { history: panel ? "push" : "replace" });
 }
 
+/** The sheet that shows a panel. */
+export const editorOf = (panel: string) => panel === "profile-setup" ? "profiles" : panel;
+
 // A sheet belongs to the page that opened it, including its filters and scroll position.
-export function setPanel(panel: Panel | "") {
-  if (panel === section()) return;
+export function setPanel(panel: Panel | "", place: Place = "main") {
+  if (panel === section(place)) return;
+  const other = place === "main" ? "settings" : "main";
+  // Two of one editor would overwrite each other. The profiles have one for both of their commands.
+  if (panel && editorOf(panel) === editorOf(section(other))) {
+    void bringForward(other)?.catch(report);
+    return;
+  }
   if (isWeb) writePanelAddress(panel);
-  currentSection.set(panel);
+  panels[place].set(panel);
 }
 
-export function navigate(next: Page, usageFilters?: UsageFilters) {
-  if (next === page()) {
+/** Opens the settings where they are a window and not a page. */
+let openSettingsWindow: (() => void) | undefined;
+export const settingsApart = () => Boolean(openSettingsWindow);
+/** Returns how to have them as a page again. */
+export function setSettingsWindow(open: () => void) {
+  openSettingsWindow = open;
+  return () => { if (openSettingsWindow === open) openSettingsWindow = undefined; };
+}
+
+export function navigate(target: Page, usageFilters?: UsageFilters) {
+  if (target === "settings" && openSettingsWindow) return openSettingsWindow();
+  if (target === page()) {
     setPanel("");
     return;
   }
   if (isWeb) {
-    const path = next === "overview" ? "/" : "/" + next;
+    const path = target === pages[0] ? "/" : "/" + target;
     // Closing a Dialog already pops its own entry. Keep the originating page behind the new one.
-    const search = next === "usage" && usageFilters ? formatUsageSearch(usageFilters) : "";
+    const search = target === "usage" && usageFilters ? formatUsageSearch(usageFilters) : "";
     UrlScheme.setUrl(path + search, { history: "push" });
   }
+  if (besideChat) lastPage.set(target);
   batch(() => {
-    currentSection.set("");
-    currentPage.set({ name: next, usageFilters: isWeb ? undefined : usageFilters });
+    panels.main.set("");
+    currentPage.set({ name: target, usageFilters: isWeb ? undefined : usageFilters });
     notify("");
   });
 }
@@ -98,7 +148,7 @@ function receive(next: AppState) {
 export async function applyState(request: Promise<AppState>) {
   const started = generation;
   const next = await readState(state, request);
-  if (started !== generation) throw new SessionEndedError("Your session ended. Sign in again.");
+  if (started !== generation) throw new SessionEndedError(t("session.ended"));
   receive(next);
   return state();
 }
@@ -145,7 +195,7 @@ export async function resetSettings(onSettled: () => void) {
   resetting.set(true);
   try {
     await applyState(api.resetSettings());
-    if (started === generation) notify("Settings reset");
+    if (started === generation) notify(t("session.reset"));
   } catch (error) {
     if (started !== generation) return;
     // Login registration can fail after the service has reset its settings.
@@ -250,12 +300,11 @@ export function initialize() {
   let disposed = false;
   let removeHistory: (() => void) | undefined;
   async function load() {
-    const backend = isWeb ? await import("./web") : await import("./native");
-    if (disposed) return;
     if (isWeb) {
       readLocation();
       removeHistory = UrlScheme.on("change", readLocation);
     }
+    const backend = isWeb ? await import("./web") : await import("./native");
     const instance = await backend.createBackend();
     if (disposed) {
       instance.dispose?.();

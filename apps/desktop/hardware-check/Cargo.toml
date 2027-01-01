@@ -1,0 +1,38 @@
+[package]
+name = "hardware-check"
+version = "0.0.0"
+description = "Whether a machine's hardware proof holds, the same on every platform"
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.98"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# For tests alone: a proof is checked up to a root certificate the test gives.
+# Cannot be built without debug assertions.
+test-root = []
+
+[dependencies]
+anyhow = "1"
+# Not a release: after 0.7.1 the vendor's statements can be fetched without the library's
+# own HTTP client, which the web app cannot carry. To go back to a release as soon as a newer one has it.
+dcap-qvl = { git = "https://github.com/Phala-Network/dcap-qvl", rev = "f9a862bbf2b90209750e4fb1b8b727dc7689335f", default-features = false, features = ["std", "report", "rustcrypto"] }
+pem = "4"
+x509-cert = { version = "0.3", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+serde-wasm-bindgen = "0.6"
+# The web build takes the version in Cargo.lock.
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+
+[dev-dependencies]
+flate2 = "1"
+hardware-check = { path = ".", features = ["test-root"] }
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -64,6 +64,27 @@ pub(crate) async fn dispatch(
         Command::CancelAccountLogin { id } => {
             respond::<rpc::CancelAccountLogin, _>(runtime.cancel_account_login(id).await)
         }
+        Command::FinishChatLogin {
+            id,
+            profile,
+            workspace_id,
+            funding,
+        } => respond::<rpc::FinishChatLogin, _>(
+            runtime
+                .finish_chat_login(id, profile, workspace_id, funding)
+                .await,
+        ),
+        Command::CancelChatLogin { id } => {
+            respond::<rpc::CancelChatLogin, _>(runtime.cancel_chat_login(&id).await)
+        }
+        Command::GetChatBalance { provider, key } => {
+            respond::<rpc::GetChatBalance, _>(account_login::account_balance(&provider, &key).await)
+        }
+        Command::EndChatKey { provider, key } => respond::<rpc::EndChatKey, _>(
+            runtime
+                .end_key(provider, &key, account_login::PHALA_API)
+                .await,
+        ),
         Command::ActivateProfile { profile_id } => {
             respond_state::<rpc::ActivateProfile, _>(runtime.activate_profile(profile_id))
         }

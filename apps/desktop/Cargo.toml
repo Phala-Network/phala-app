@@ -1,10 +1,21 @@
 [workspace]
 members = [
+    "account-login",
+    "account-types",
+    "aci-client",
     "agent-bridge",
+    "apple-speech",
+    "chat-channel",
+    "chat-colors",
+    "chat-recorder",
+    "chat-records",
     "cli",
     "core",
+    "hardware-check",
+    "private-fs",
     "runtime",
     "src-tauri",
+    "test-hardware",
 ]
 resolver = "2"
 

@@ -19,6 +19,7 @@ name = "desktop_core"
 path = "src/lib.rs"
 
 [dependencies]
+account-types = { path = "../account-types", features = ["schema"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"], optional = true }
 hex = "0.4"
 http-body-util = "0.1"
@@ -28,6 +29,7 @@ if-addrs = "0.16"
 indexmap = { version = "2", features = ["serde"] }
 pgp = { version = "0.22", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
+private-fs = { path = "../private-fs" }
 schemars = { version = "1", features = ["indexmap2"] }
 semver = "1"
 serde = { version = "1.0", features = ["derive"] }
@@ -37,7 +39,6 @@ sha2 = "0.11"
 shlex = "2"
 tempfile = "3"
 thiserror = "2"
-time = { version = "0.3", default-features = false, features = ["parsing"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["codec"] }
 toml_edit = { version = "0.25", features = ["serde"] }
@@ -57,8 +58,7 @@ objc2 = { version = "0.6", optional = true }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSError", "NSString", "NSURL"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
-backon = { version = "1", default-features = false, features = ["std", "std-blocking-sleep"] }
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_Threading"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_Threading"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }

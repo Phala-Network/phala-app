@@ -19,7 +19,10 @@ test("only complete manifests advance a channel feed", () => {
   assert.deepEqual(feeds(beta), { "latest.json": beta });
   const stable = manifest("0.3.0", "stable");
   assert.deepEqual(feeds(stable), { "latest.json": stable });
-  const withIntelMac = manifest("0.16.0", "stable", [...desktopTargets, "darwin-x86_64"]);
+  // Releases before the macOS app took its new name hold one macOS package.
+  const oneMacPackage = desktopTargets.filter((target) => target !== "darwin-aarch64-phala");
+  assert.deepEqual(feeds(manifest("0.17.1", "stable", oneMacPackage)), {});
+  const withIntelMac = manifest("0.16.0", "stable", [...oneMacPackage, "darwin-x86_64"]);
   assert.deepEqual(feeds(withIntelMac), { "latest.json": withIntelMac });
   const partial = manifest("0.3.0-beta.3", "beta", ["darwin-aarch64"]);
   assert.deepEqual(feeds(partial), {});
@@ -32,7 +35,7 @@ for (const [channel, version] of [["stable", "0.1.2"], ["beta", "0.1.2-beta.10"]
     try {
       const published = releaseAssetNames(version);
       const staged = published.filter((name) => !releaseChecksumAssets.includes(name));
-      assert.equal(published.length, 30);
+      assert.equal(published.length, 31);
       assert.ok(published.includes("SHA256SUMS.asc"));
       const assets = staged.filter((name) => name !== "latest.json");
       for (const file of assets) await writeFile(path.join(directory, file), "fixture");
@@ -68,6 +71,7 @@ for (const [channel, version] of [["stable", "0.1.2"], ["beta", "0.1.2-beta.10"]
       assert.deepEqual(Object.keys(manifest.platforms), desktopTargets);
       assert.equal(manifest.platforms["windows-aarch64"].url, `https://github.com/Dstack-TEE/private-ai-gateway/releases/download/desktop-v${version}/private-ai-proxy-${version}-windows-arm64.exe`);
       assert.equal(manifest.platforms["darwin-aarch64"].signature, `private-ai-proxy-${version}-macos-arm64.app.tar.gz-signature`);
+      assert.equal(manifest.platforms["darwin-aarch64-phala"].signature, `private-ai-proxy-${version}-macos-arm64.phala.app.tar.gz-signature`);
       assert.deepEqual((await readdir(directory)).sort(), staged);
       assert.equal(await readFile(archSignature, "utf8"), "Arch signature");
     } finally {

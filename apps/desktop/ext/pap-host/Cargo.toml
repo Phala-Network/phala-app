@@ -11,6 +11,11 @@ publish = false
 name = "dock"
 harness = false
 
+# The test's executable is also the app that it updates.
+[[test]]
+name = "update_reopen"
+harness = false
+
 [features]
 mac-app-store = ["private-ai-proxy-core/mac-app-store", "apple-native-keyring-store/protected"]
 

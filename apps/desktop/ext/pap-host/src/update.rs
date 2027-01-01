@@ -436,10 +436,14 @@ fn target() -> Option<String> {
     }
     None
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
 fn target() -> Option<String> {
-    let platform = if cfg!(windows) { "windows" } else { "darwin" };
-    Some(format!("{platform}-{}", std::env::consts::ARCH))
+    Some(format!("windows-{}", std::env::consts::ARCH))
+}
+// `darwin-<arch>` is the package for 0.17.0 and earlier.
+#[cfg(target_os = "macos")]
+fn target() -> Option<String> {
+    Some(format!("darwin-{}-phala", std::env::consts::ARCH))
 }
 
 #[cfg(target_os = "linux")]

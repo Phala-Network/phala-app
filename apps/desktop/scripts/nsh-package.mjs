@@ -11,10 +11,11 @@ import { releaseConfig } from "./release-config.mjs";
 import { stageStoreProject } from "./package-app-store.mjs";
 import { packageLinux } from "./nsh-linux.mjs";
 import { checkAuditedCrates, useAuditedCrates } from "./package-crates.mjs";
+import { packageRenamedApp } from "./macos-update.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const crates = path.join(root, "packaging/nsh/Cargo.lock");
-const { identifier, version } = JSON.parse(await readFile(path.join(root, "src-tauri/tauri.conf.json"), "utf8"));
+const { identifier, version, productName } = JSON.parse(await readFile(path.join(root, "src-tauri/tauri.conf.json"), "utf8"));
 const { args, distribution } = takeDistributionArgument(process.argv.slice(2));
 const { values } = parseArgs({ args, options: {
   target: { type: "string", short: "t" },
@@ -104,6 +105,11 @@ try {
       ...(store ? ["--config", "src-tauri/tauri.appstore.conf.json", "--no-sign"] : []),
       "--config", config, ...(target ? ["--target", target] : []),
     ], { ...env, CARGO_TARGET_DIR: staging });
+    if (mac && release.plugins?.updater) {
+      await packageRenamedApp({
+        directory: path.join(output, "bundle/macos"), app: `${name}.app`, renamed: `${productName}.app`, version, env,
+      });
+    }
   }
 } finally {
   await rm(scratch, { recursive: true, force: true });

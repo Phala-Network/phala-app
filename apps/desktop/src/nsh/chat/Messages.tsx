@@ -1,5 +1,5 @@
-import { type ClipboardItem, computed, effect, type InputRef, linkedSignal, platform, signal, Text, untracked, View, type ViewRef, type JSX } from "nsh";
-import { ActionMenu, type ActionSection, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, toneColor, type IconSource, Unfold, WorkingMark, WRITING } from "../ui";
+import { type ClipboardItem, computed, createMotion, effect, type InputRef, linkedSignal, platform, signal, Text, untracked, View, type ViewRef, type JSX } from "nsh";
+import { ActionMenu, type ActionSection, BUBBLE, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, SENT, toneColor, type IconSource, Unfold, WorkingMark, WRITING } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
@@ -86,14 +86,14 @@ export interface Version {
 }
 
 function Action(props: { ref?: (button: ViewRef) => void; label: string; about?: string; icon: IconSource; disabled?: boolean; onPress: () => void }) {
-  return <IconButton ref={props.ref} ghost size="sm" label={props.label} about={props.about} icon={props.icon} disabled={props.disabled} onPress={props.onPress} />;
+  return <IconButton ref={props.ref} ghost muted size="sm" label={props.label} about={props.about} icon={props.icon} disabled={props.disabled} onPress={props.onPress} />;
 }
 
 function ActionsButton(props: { label: string; icon: IconSource; sections: readonly ActionSection[] }) {
   return (
     <ActionMenu label={props.label} sections={props.sections}
       class={`size-(--height-icon) pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) ${LIT_QUIET} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-foreground/8`}>
-      <Icon source={props.icon} />
+      <Icon source={props.icon} size={16} muted />
     </ActionMenu>
   );
 }
@@ -211,8 +211,10 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
     props.edits.end(props.message.id);
     requestAnimationFrame(() => back ? back() : pencil?.focus());
   };
+  /** One that was just sent comes up from the message box. */
+  const motion = createMotion(untracked(() => Date.now() - props.message.createdAt < 1200) ? { enter: SENT } : {});
   return (
-    <View class="group/message items-end gap-1 py-2">
+    <View style={motion.style} class="group/message items-end gap-1 pb-1 pt-2">
       <If when={attachmentsOf(props.message).length}>
         <View class="mb-1 max-w-full flex-row flex-wrap items-end justify-end gap-2">
           <Each of={attachmentsOf(props.message)} key={({ id }) => id}>{(item) => <AttachmentChip attachment={item()} onOpen={() => props.actions.openAttachment(item())} />}</Each>
@@ -220,7 +222,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
       </If>
       <If when={!editing()} else={<EditedMessage message={props.message} edits={props.edits} actions={props.actions} onCancel={cancel} />}>
       <If when={text()}>
-        <View class="max-w-[85%] gap-2 rounded-(--radius-bubble) bg-accent px-4 py-2.5">
+        <View class={BUBBLE}>
           <Each of={passagesOf(text())}>
             {(passage, index) => (
               <View classList={{ "border-l-2 border-input pl-3": passage().quote }}>
@@ -419,10 +421,8 @@ export function Reply(props: {
   /** The last reply shows what can be done with it, one that is read aloud how to stop that, and one without a proof that it lacks it. */
   const revealed = () => props.last || reading() || (proof() && proof()?.state !== "verified") ? "" : REVEALED;
   return (
-    <View class="group/message gap-2 py-2">
-      <View class="min-h-8 justify-center">
-        <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
-      </View>
+    <View class="group/message gap-2 pb-2">
+      <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
       <If when={work()}><WorkLine message={props.message} of={props.research && plannedFor(props.research.chat, props.message)?.length} cost={streaming() || !price() ? undefined : costOf(props.message, price()!)} open={workOpen()} onToggle={() => props.unfolded.toggle(props.message.id, WORK)} /></If>
       <Each of={shown().map(({ index }) => index)}>
         {(index, place) => <Part part={shown()[place()]?.part} broken={brokenStep(index())} sources={sources()} active={active(place())} complete={props.message.status === "done"} onFlow={place() === shown().length - 1 ? flows.set : undefined} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} onText={props.actions && ((page) => props.actions!.preview(readingOf(props.message.id, page)))} found={props.found?.(index())} instead={instead} />}
@@ -456,7 +456,7 @@ export function Reply(props: {
       <If when={waiting()}><View role="status"><Note text={t("compact.waiting")} /></View></If>
       <If when={waiting() ? undefined : props.message.error}>
         {(error) => (
-          <View role="alert" class="flex-row items-start gap-2 rounded-(--radius-group) border border-destructive/30 bg-destructive/10 px-3 py-2.5">
+          <View role="alert" class="flex-row items-start gap-2 rounded-(--radius-group) bg-destructive/10 px-4 py-3">
             <View class="pt-0.5"><Icon source={error().kind === "verification" ? icons.shieldX : icons.triangleAlert} color={toneColor("danger")} /></View>
             <View class="min-w-0 flex-1 gap-2">
               <Text class="text-sm leading-5 text-foreground">{errorText(error().kind)}</Text>
@@ -592,7 +592,7 @@ function Reasoning(props: { part: ReasoningPart; /** As much of it as shows now.
         <If when={seconds()}>{(passed) => <Unfold><Text accessibilityElementsHidden class="text-xs text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{t("message.seconds", { seconds: passed() })}</Text></Unfold>}</If>
       </PressTarget>
       <If when={props.open}>
-        <Unfold class="border-l-2 border-border pl-3">
+        <Unfold class="rounded-(--radius-group) bg-muted px-4 py-3">
           <Text class="select-text text-sm leading-6 text-muted-foreground">{props.text}</Text>
         </Unfold>
       </If>

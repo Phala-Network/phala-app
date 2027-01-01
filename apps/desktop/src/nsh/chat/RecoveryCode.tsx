@@ -40,7 +40,7 @@ export function CodeBox(props: { code: string; kept: Signal<Kept> } & Pick<ChatH
   const shown = () => hidden() ? props.code.replace(/[^-]/g, "•") : props.code;
   return (
     <View class="gap-3">
-      <View class="items-center rounded-(--radius-group) border border-border bg-card px-3 py-4">
+      <View class="items-center rounded-(--radius-group) bg-muted px-3 py-4">
         <Text accessibilityLabel={t("common.pair", { name: t("vault.codeLabel"), value: shown() })} class="select-text text-center font-mono text-base leading-6 text-foreground">{shown()}</Text>
       </View>
       <View class="flex-row justify-center gap-2">

@@ -79,6 +79,49 @@ test("an account that the service cannot have chats for is told as that, and not
   expect([...fresh.lost, ...known.lost]).toEqual([]);
 });
 
+test("who is not invited is asked for a code, and goes on with a good one", async () => {
+  const { store, settled, lost, take, end } = await setup({ key: false, refusal: { status: 403, kind: "notInvited" } });
+  expect(await settled()).toBe("uninvited");
+  await store.invite("wrong");
+  expect(store.state()).toEqual({ state: "uninvited", refused: true });
+  take();
+  await store.invite("good");
+  expect(await settled()).toBe("new");
+  expect(lost).toEqual([]);
+  end();
+});
+
+test("who is no longer invited is asked for a code also where a key is, and loses neither key nor copy", async () => {
+  const { store, settled, lost, end } = await setup({ key: true, refusal: { status: 403, kind: "notInvited" } });
+  expect(await settled()).toBe("uninvited");
+  expect(store.state()).toEqual({ state: "uninvited", hasCopy: true });
+  // So signing out asks first.
+  expect(store.onlyHere()).toBe(true);
+  await store.readCopy();
+  const read = store.state();
+  expect(read.state === "open" && read.reading).toBe(true);
+  store.retry();
+  expect(await settled()).toBe("uninvited");
+  expect(lost).toEqual([]);
+  end();
+});
+
+test("chats that are shown already give way to the question for a code", async () => {
+  const device = await byHand({ read: true });
+  await device.until(() => device.opened.length === 1);
+  (await device.next("/v1/vaults"))(403, { error: { kind: "notInvited", message: "No." } });
+  await device.until(() => device.store.state().state === "uninvited");
+  void device.store.invite("good");
+  (await device.next("/v1/invitation"))(200, {});
+  // The service that went back to an older state does not know the chats. The device still has them.
+  (await device.next("/v1/vaults"))(200, device.list());
+  (await device.next("/v1/vault"))(403, LOCKED);
+  await device.until(() => device.store.state().state === "locked");
+  expect([device.store.onlyHere(), device.vault()]).toEqual([true, FIRST]);
+  device.leave();
+  device.end();
+});
+
 test("a request under way while somebody signs in to another account takes nothing from the first one", async () => {
   const { store, settled, lost, hold, take, signIn, end } = await setup({ key: true });
   await settled();

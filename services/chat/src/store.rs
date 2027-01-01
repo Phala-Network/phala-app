@@ -35,6 +35,7 @@ pub use runs::*;
 pub use shares::*;
 pub use vaults::*;
 
+use crate::database::{DatabaseIdentity, prove};
 use crate::error::{ErrorKind, Result};
 
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!();
@@ -68,7 +69,8 @@ pub struct Database {
 }
 
 impl Database {
-    pub fn new(options: PgConnectOptions) -> Self {
+    /// With an identity, a connection is used only after the database has proven it.
+    pub fn new(options: PgConnectOptions, identity: Option<DatabaseIdentity>) -> Self {
         // Whoever keeps others from a row or a connection does so for a short time.
         let options = options.options([("lock_timeout", "5s")]);
         let hurried = options.clone().options([("transaction_timeout", "30s")]);
@@ -76,6 +78,18 @@ impl Database {
             PgPoolOptions::new()
                 .max_connections(connections)
                 .acquire_timeout(Duration::from_secs(5))
+                .after_connect({
+                    let identity = identity.clone();
+                    move |connection, _| {
+                        let identity = identity.clone();
+                        Box::pin(async move {
+                            match &identity {
+                                Some(identity) => prove(connection, identity).await,
+                                None => Ok(()),
+                            }
+                        })
+                    }
+                })
                 .connect_lazy_with(options)
         };
         Self {
@@ -295,7 +309,7 @@ mod tests {
     #[sqlx::test(migrations = false)]
     async fn requests_are_hurried_and_upkeep_is_not(pool: PgPool) {
         let options = (*pool.connect_options()).clone();
-        let database = Database::new(options.options([("transaction_timeout", "1min")]));
+        let database = Database::new(options.options([("transaction_timeout", "1min")]), None);
         for (pool, time) in [(&database.requests, "30s"), (&database.upkeep, "1min")] {
             let set: String = sqlx::query_scalar("show transaction_timeout")
                 .fetch_one(pool)

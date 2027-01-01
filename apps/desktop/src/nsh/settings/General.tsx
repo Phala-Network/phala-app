@@ -10,7 +10,7 @@ import { t } from "../i18n";
 import { language, languageOptions } from "../language";
 
 /** Language and appearance, then what starts with the system. */
-export function General(props: { bare?: boolean }): JSX.Element {
+export function General(): JSX.Element {
   const place = placeHere();
   const preferences = signal<LaunchPreferences | undefined>(undefined);
   const saving = operation();
@@ -43,7 +43,7 @@ export function General(props: { bare?: boolean }): JSX.Element {
   const unavailable = () => !preferences() || saving.busy() || resettingSettings();
 
   return <View>
-    <List bare={props.bare}>
+    <List>
       <LanguageRow />
       <AppearanceRow />
       <If when={capabilities.launchAtLogin}>

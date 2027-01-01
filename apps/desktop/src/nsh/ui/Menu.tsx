@@ -4,11 +4,11 @@ import { toneColor } from "./Display";
 import { Layer } from "./Layer";
 import { Icon } from "./Icon";
 import { icons, type IconSource } from "./icons";
-import { popup } from "./motion";
+import { FLOATING, popup } from "./motion";
 import { isPhone } from "./platform";
 
 /** The look of a menu. On a phone it is a sheet at the bottom, with the corners of the others. */
-export const MENU = `max-h-[80%] min-w-52 max-w-full gap-0.5 bg-popover shadow-lg ${isPhone ? "rounded-t-(--radius-sheet) px-1 pb-1 pt-3" : "rounded-(--radius-popup) border border-border p-1"}`;
+export const MENU = `max-h-[80%] min-w-52 max-w-full gap-0.5 ${FLOATING} ${isPhone ? "rounded-t-(--radius-sheet) px-1 pb-1 pt-3" : "rounded-(--radius-popup) p-1"}`;
 
 /** A list of actions: a popup at its trigger, or a sheet from the bottom on phones. */
 export function Menu(props: {

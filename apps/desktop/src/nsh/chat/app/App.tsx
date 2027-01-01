@@ -26,17 +26,20 @@ interface ServiceConfig {
   addresses: readonly string[];
   /** The signed list, or for a test the releases themselves. */
   releases: Releases | ReleaseList;
-  signIn: SignInConfig;
+  /** Where one can sign in. What is missing has no button. */
+  signIn: Partial<SignInConfig>;
+  /** `false` at an address that the page will not keep: a passkey made there opens nothing at the next one. */
+  passkeys?: boolean;
 }
 
-export async function startWeb({ addresses, releases, signIn }: ServiceConfig) {
+export async function startWeb({ addresses, releases, signIn, passkeys = true }: ServiceConfig) {
   const page = new URL(String(await host.call("page.address")));
   const accounts = webSignIn(signIn, page, openDevice("sign-in"));
   const accepted = webReleases(releases, releaseValues);
   loadAhead(accepted);
   const setup = {
     addresses, accounts, platform: webPlatform(accepted, accounts.credential), device: vaultDevice, host: { readPdf, drawPdf, shrinkPicture, speech, voices, shareLink: await shareMenu(), push: await webPush() },
-    passkeys: passkeysOf(page.hostname),
+    passkeys: passkeys ? passkeysOf(page.hostname) : undefined,
   };
   setCodeColors(workerColors);
   await start((appearance) => {

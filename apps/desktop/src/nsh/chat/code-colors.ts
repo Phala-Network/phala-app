@@ -1,11 +1,12 @@
 // The colors of code. Where nothing is set here, NSH finds and paints them itself.
 import { cleanup, colorScheme, effect, signal } from "nsh";
 import type { TextViewDocument, TextViewInline } from "nsh/base";
+import theme from "../theme.json";
 import { coloredAs, languageOf } from "./code-language";
 
-/** In the order of `Kind` in chat-colors/src/lib.rs, light and dark: the colors of NSH's own code blocks. */
+/** In the order of `Kind` in chat-colors/src/lib.rs, light and dark: the colors of NSH's own code blocks, but for comments, which the theme sets for both. */
 const KINDS: readonly (readonly [light: string, dark: string] | "strong" | "emphasis")[] = [
-  ["#6e7781", "#7d7a72"], // Comment
+  [theme.cssVars.light["syntax-comment"], theme.cssVars.dark["syntax-comment"]], // Comment
   ["#8250df", "#c4a7ff"], // Keyword
   ["#116329", "#9fd68a"], // String
   ["#953800", "#f5b27a"], // Number

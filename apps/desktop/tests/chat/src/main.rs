@@ -71,6 +71,8 @@ async fn main() {
     let identity = |path: &str| format!("http://{issuers}{path}").parse().unwrap();
     for (listener, instance) in listeners.into_iter().zip(&instances) {
         let config = Config {
+            identity: None,
+            guests: None,
             instance: instance.clone(),
             instances: instances.clone(),
             guest: socket.to_str().unwrap().into(),

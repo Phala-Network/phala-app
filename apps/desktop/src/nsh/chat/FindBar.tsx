@@ -31,12 +31,12 @@ export function FindBar(props: {
   const count = () => props.query.trim() ? props.count ? t("find.count", { index: props.index, count: props.count }) : t("find.none") : "";
   return (
     <View role="group" accessibilityLabel={t("find.title")}
-      class="h-12 flex-row items-center gap-0.5 border-b border-border pl-4 pr-2">
+      class="mx-3.5 mb-1 h-12 flex-row items-center gap-0.5 rounded-(--radius-popup) bg-muted pl-4 pr-2">
       <Icon source={icons.search} muted />
       <Input ref={input} autoFocus={props.autoFocus} accessibilityLabel={t("find.title")} placeholder={t("find.title")} value={props.query} onChange={({ value }) => props.onChange(value)}
         autoCapitalize="none" autoCorrect={false} submitBehavior="submit" onSubmit={() => props.onStep(1)}
         onFocus={() => focused.set(true)} onBlur={() => focused.set(false)}
-        class="ml-2 h-10 min-w-0 flex-1 text-sm pointer-coarse:text-base text-foreground placeholder:text-muted-foreground" />
+        class="ml-2 h-10 min-w-0 flex-1 text-sm pointer-coarse:text-[16px] text-foreground placeholder:text-muted-foreground" />
       <Text accessibilityLiveRegion="polite" class="px-1.5 text-xs text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{count()}</Text>
       <IconButton ghost size="sm" label={t("find.previous")} icon={icons.chevronUp} disabled={!props.count} onPress={() => props.onStep(-1)} />
       <IconButton ghost size="sm" label={t("find.next")} icon={icons.chevronDown} disabled={!props.count} onPress={() => props.onStep(1)} />

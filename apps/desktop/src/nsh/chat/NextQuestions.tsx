@@ -18,7 +18,7 @@ export function NextQuestions(props: { offered: OfferedQuestions; reply: string 
         <Each of={texts()}>
           {(text) => (
             <PressTarget disabled={props.offered.disabled()} onPress={() => props.offered.ask(text())}
-              class={`min-h-9 pointer-coarse:min-h-(--touch) max-w-full justify-center rounded-(--radius-control) border border-border px-3 py-1.5 ${LIT}`}>
+              class={`min-h-9 pointer-coarse:min-h-(--touch) max-w-full justify-center rounded-(--radius-control) bg-muted px-4 py-1.5 ${LIT}`}>
               <Text class="text-sm leading-5 text-foreground">{text()}</Text>
             </PressTarget>
           )}

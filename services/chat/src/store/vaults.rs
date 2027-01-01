@@ -1032,7 +1032,7 @@ mod tests {
             .unwrap();
         }
         // All of this ends while the lock is held. What waited for it would fail.
-        let database = Database::new((*pool.connect_options()).clone());
+        let database = Database::new((*pool.connect_options()).clone(), None);
         let upkeep = tokio::spawn(async move { purge(&database.upkeep).await });
         while !upkeep.is_finished() {
             for &vault in &vaults {

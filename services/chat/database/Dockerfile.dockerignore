@@ -1,0 +1,5 @@
+*
+!database/*.sh
+!database/*.sql
+!deploy/after-restore.sql
+!migrations/*.sql

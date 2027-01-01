@@ -49,7 +49,7 @@ function ChatPart(props: { settings: (pane: ChatPane) => JSX.Element; pane: Chat
 }
 
 /** `width`: of the place they are in. `inset`: beside a part, given what the column takes. */
-export function SettingsPanes(props: SettingsProps & { width: number; inset: (column: number) => number }) {
+export function SettingsPanes(props: SettingsProps & { width: number; inset: (column: number) => number; /** They are in a window of their own, without the sidebar of the app beside them. */ ownWindow?: boolean }) {
   const column = () => panesFit(props.width);
   const chatSettings = (pane: ChatPane) => (
     <If when={props.chat()} else={
@@ -62,11 +62,11 @@ export function SettingsPanes(props: SettingsProps & { width: number; inset: (co
     </If>
   );
   return (
-    <Panes label={chatText("settings.panes")} panes={PARTS} column={column()} value={settingsListed() && !column() ? undefined : settingsPane.value()}
+    <Panes label={chatText("settings.panes")} panes={PARTS} toned={props.ownWindow} column={column()} value={settingsListed() && !column() ? undefined : settingsPane.value()}
       onChange={(name) => { if (name) openPane(name); else settingsListed.set(true); }} view={(name) => (
         <PageContent inset={props.inset(column() ? PANES : 0)}>
           <FileNotices />
-          {name === "general" ? <General bare /> : name === "connections" ? <Connections bare /> : name === "advanced" ? <><Advanced bare /><About /></> : chatSettings(name)}
+          {name === "general" ? <General /> : name === "connections" ? <Connections /> : name === "advanced" ? <><Advanced bare /><About /></> : chatSettings(name)}
         </PageContent>
       )} />
   );
@@ -99,7 +99,7 @@ function SettingsWindow(props: SettingsProps) {
     <NoticeWindow.Provider value={SETTINGS_WINDOW}>
       <View class="flex-1 bg-background">
         {/* A size kept from before can be smaller, and there is no way back to a list here. */}
-        <SettingsPanes {...props} width={Math.max(WINDOW_WIDTH, windowSize().width)} inset={() => 24} />
+        <SettingsPanes {...props} width={Math.max(WINDOW_WIDTH, windowSize().width)} inset={() => 24} ownWindow />
         <WorkspaceDialog />
         <Notifications noField />
       </View>

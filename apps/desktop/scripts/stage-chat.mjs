@@ -70,7 +70,7 @@ if (service) {
   const settings = JSON.parse(await readFile(service, "utf8"));
   // The page may reach nothing else: the service, the list of releases, the sign-ins, and the certificates that the verifier checks the hardware with.
   // The apps for phones have a sign-in of their own.
-  const { addresses, releases, signIn = {} } = settings;
+  const { addresses, releases, signIn = {}, passkeys } = settings;
   if (!Array.isArray(addresses) || !addresses.length) throw new Error("`addresses` names at least one instance of the service.");
   const reached = [...addresses, ...(releases.url ? [releases.url] : []), ...Object.values(signIn).flatMap(({ token, account, key, balance, revoke }) => [token, account, key, balance, revoke].filter(Boolean))];
   const manifest = path.join(app, "nsh.json");
@@ -97,6 +97,6 @@ if (service) {
   // Its tests use the demo's samples.
   await rm(path.join(chat, "demo"), { recursive: true });
   for (const file of await readdir(chat, { recursive: true })) if (/\.test\.tsx?$/.test(file)) await rm(path.join(chat, file));
-  await writeFile(path.join(app, "App.tsx"), `import { startWeb } from "./src/nsh/chat/app/App";\nvoid startWeb(${JSON.stringify({ addresses, releases, signIn })});\n`);
+  await writeFile(path.join(app, "App.tsx"), `import { startWeb } from "./src/nsh/chat/app/App";\nvoid startWeb(${JSON.stringify({ addresses, releases, signIn, passkeys })});\n`);
 } else await writeFile(path.join(app, "App.tsx"), 'import "./src/nsh/chat/demo/App";\n');
 console.log(app);

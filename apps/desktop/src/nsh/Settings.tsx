@@ -77,9 +77,9 @@ export function FileNotices(): JSX.Element {
   </>;
 }
 
-export function Connections(props: { bare?: boolean }): JSX.Element {
+export function Connections(): JSX.Element {
   const place = placeHere();
-  return <List bare={props.bare}>
+  return <List>
     <Link title={t("common.profiles")} mark={providerMark(activeProfile(state())?.provider)} description={profileSummary()} disabled={state().protection.phase === "starting"} onPress={() => setPanel("profiles", place)} />
     <Link title={t("common.localApi")} description={t("settings.localApiAbout")} onPress={() => setPanel("local-api", place)} />
     <If when={capabilities.webUi}>

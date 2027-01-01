@@ -2,7 +2,7 @@ import { cleanup, computed, linkedSignal, resource, Scroll, signal, Text, UrlSch
 import { Calendar, Popover, type CalendarEntry, type CalendarValue } from "nsh/base";
 import type { UsagePage, UsageQuery } from "../shared/contracts";
 import { api, backendUnavailable, desktopUsageFilters, isWeb, state, webAddress } from "./session";
-import { PICKER, AgentMark, Button, Card, CardHeader, Empty, Icon, IconButton, icons, ModelMark, popup, SECTION_TITLE, Segmented, Select, Stat, SURFACE } from "./ui";
+import { PICKER, AgentMark, Button, Card, CardHeader, Empty, FLOATING, Icon, IconButton, icons, popup, SECTION_TITLE, Segmented, Select, Stat, SURFACE } from "./ui";
 import { protectedShare, type UsageMetric } from "../shared/lib/format";
 import { formatCount, inLanguage } from "../shared/lib/intl";
 import { agentName, formatMediaUsage, formatMoney, formatTokens } from "./pages/format";
@@ -170,7 +170,7 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
             options={[{ value: "", label: t("usage.allAgents") }, ...agentOptions().map((entry) => ({ value: entry, label: agentName(entry) }))]} />
         </View>
         <View class="max-w-72 @max-[480px]/usage:max-w-none @max-[480px]/usage:basis-[40%] @max-[480px]/usage:grow">
-          <Select inline label={t("common.model")} renderMark={(id) => <ModelMark id={id()} />} value={modelFilter()} onChange={(value) => update({ model: value })} searchable={modelOptions().length >= 8}
+          <Select inline label={t("common.model")} value={modelFilter()} onChange={(value) => update({ model: value })} searchable={modelOptions().length >= 8}
             options={[{ value: "", label: t("usage.allModels") }, ...modelOptions().map((entry) => ({ value: entry, label: modelNames(state().catalog?.models)(entry) }))]} />
         </View>
         <View class="@max-[480px]/usage:w-full">
@@ -181,10 +181,10 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
             }}
             onPosition={({ available }) => calendarHeight.set(available.height)}
             popupStyle={{ maxHeight: calendarHeight() }}
-            {...popup("w-[312px] rounded-(--radius-group) border border-border bg-popover p-3 shadow-lg lg:w-[560px]")}
+            {...popup(`w-[312px] rounded-(--radius-popup) ${FLOATING} p-3 lg:w-[560px]`)}
             trigger={<View class={PICKER} accessibilityLabel={t("usage.dateRange", { range: usageDateLabel(range()) })}>
               <Icon source={icons.calendarRange} />
-              <Text class="min-w-0 shrink truncate text-sm pointer-coarse:text-base text-foreground">{usageDateLabel(range())}</Text>
+              <Text class="min-w-0 shrink truncate text-sm pointer-coarse:text-[16px] text-foreground">{usageDateLabel(range())}</Text>
               <View class="ml-auto"><Icon source={icons.chevronDown} muted /></View>
             </View>}>
             <Scroll class="min-h-0 shrink">
@@ -204,10 +204,12 @@ export function Usage(props: { cache: UsageCache }): JSX.Element {
                   disabledMatcher={{ before: "1970-01-01", after: dayKey(new Date()) }} />
               </View>
             </Scroll>
-            <View class="mt-3 flex-row items-center justify-between gap-2">
-              <Text class="min-w-0 flex-1 text-xs text-muted-foreground">{Intl.DateTimeFormat().resolvedOptions().timeZone}</Text>
-              <Button label={t("common.cancel")} onPress={() => calendarOpen.set(false)} />
-              <Button label={t("usage.apply")} disabled={!complete()} variant="primary" onPress={applyRange} />
+            <View class="mt-3 flex-row flex-wrap items-center justify-end gap-2">
+              <Text class="max-w-full grow text-xs text-muted-foreground">{Intl.DateTimeFormat().resolvedOptions().timeZone}</Text>
+              <View class="flex-row gap-2">
+                <Button label={t("common.cancel")} onPress={() => calendarOpen.set(false)} />
+                <Button label={t("usage.apply")} disabled={!complete()} variant="primary" onPress={applyRange} />
+              </View>
             </View>
           </Popover>
         </View>

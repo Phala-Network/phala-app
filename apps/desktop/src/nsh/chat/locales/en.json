@@ -887,6 +887,7 @@
   "vault.insteadAbout": "All your passkeys stop opening these chats. Your other devices will ask for the new code. A reply being written now is still saved, but you will not see it finish here.",
   "vault.insteadPasskey": "You can add a new passkey after.",
   "vault.codeOffer": "It opens your chats if you lose your passkey. Without either, you may lose them after you sign out, or on another device: nobody can recover them for you.",
+  "vault.codeLine": "Your recovery code opens your chats if you lose your passkey. Without either, you may lose them.",
   "vault.codeSpare": "It opens your chats if you lose your passkey. Without either, you may lose them after you sign out, or on another device: nobody can recover them for you. Once you have saved it, it is not shown again.",
   "vault.codeMissing": "Not saved yet",
   "vault.codeThere": "Saved",

@@ -1891,26 +1891,40 @@ test.describe("before the chats", () => {
     await expect(page.getByRole("heading", { name: "Unlock with a passkey next time" })).toBeFocused();
   });
 
-  test("the recovery code is offered after the first finished answer, not while one writes, and copying it comes before going on", async ({ page }) => {
-    await show(page, "First sign-in");
-    await button(page, "Continue with Face ID, fingerprint or passkey").click();
-    const message = page.getByRole("textbox", { name: "Message", exact: true });
-    await message.fill("Hello");
-    await expect(button(page, "Later")).toHaveCount(0);
-    await message.press("Enter");
-    await message.fill("And");
-    await expect(button(page, "Regenerate")).toBeVisible();
-    await page.waitForTimeout(500);
-    await expect(button(page, "Later")).toHaveCount(0);
-    await message.fill("");
+  test("the recovery code is offered in a line after the first answer, which leaves the focus alone and stays until it is answered", async ({ page }) => {
+    const code = page.getByText("SAMP1-ECODE-N0TRE-A1234-56789A");
+    const begin = async () => {
+      await show(page, "First sign-in");
+      await button(page, "Continue with Face ID, fingerprint or passkey").click();
+      const message = page.getByRole("textbox", { name: "Message", exact: true });
+      await message.fill("Hello");
+      await expect(button(page, "Later")).toHaveCount(0);
+      await message.press("Enter");
+      await message.fill("And");
+      await expect(button(page, "Later")).toBeVisible();
+      await expect(message).toBeFocused();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      return message;
+    };
+    let message = await begin();
+    await button(page, "New chat").first().click();
     await expect(button(page, "Later")).toBeVisible();
-    await expect(page.getByText("SAMP1-ECODE-N0TRE-A1234-56789A")).toHaveCount(0);
+    await button(page, "Later").click();
+    await expect(button(page, "Later")).toHaveCount(0);
+    await expect(message).toBeFocused();
+
+    await page.evaluate(() => localStorage.clear());
+    message = await begin();
     await button(page, "Show recovery code").click();
-    await expect(page.getByText("SAMP1-ECODE-N0TRE-A1234-56789A")).toBeVisible();
+    const sheet = page.getByRole("dialog");
+    await expect(sheet.getByText("SAMP1-ECODE-N0TRE-A1234-56789A")).toBeVisible();
+    await expect(sheet.locator(":focus")).toHaveCount(1);
     await expect(button(page, "Continue")).toHaveCount(0);
     await expect(button(page, "I wrote it down")).toBeVisible();
     await button(page, "Copy").click();
     await button(page, "Continue").click();
-    await expect(page.getByText("SAMP1-ECODE-N0TRE-A1234-56789A")).toHaveCount(0);
+    await expect(code).toHaveCount(0);
+    await expect(button(page, "Later")).toHaveCount(0);
+    await expect(message).toHaveValue("And");
   });
 });

@@ -76,7 +76,7 @@ Four rules stand behind the table:
 | **Runs** | 4 | Vault | `busy` | `a_vault_has_so_many_runs` |
 | Runs in a chat | 1 of each kind | Chat | `busy` | `only_the_service_writes_a_reply_in_progress` |
 | Starts, and stops of unknown runs | 20 a minute, on all instances | Vault | `rateLimit` | `a_vault_has_so_many_runs` |
-| **Runs with a limit of their own** | 2 at once, 10 starts a minute on all instances. They take no place from the others | Vault | `busy`, `rateLimit` | `a_run_keeps_to_its_own_limit_and_takes_no_place_from_messages` |
+| **Runs with a limit of their own** | 4 at once, 20 starts a minute on all instances. They take no place from the others. One that yields, for what to ask next, ends when another needs its place, and has 10 of the starts | Vault | `busy`, `rateLimit` | `a_run_keeps_to_its_own_limit_and_takes_no_place_from_messages`, `what_is_only_offered_gives_way` |
 | What one may ask for | 60 s and 16 KiB of what the model writes, its reasoning included; nothing stored, no title, no tool | Run | `invalidRequest`. At its limit it ends: as failed, `timeout`, or cut off | The same, `only_a_small_run_on_the_side_has_a_limit` |
 | **Web searches** | 50 a day in UTC, a measured setting, on all instances | Person | The model answers without | `a_search_that_is_not_made_ends_no_run` |
 | | 3, each with 10 s, 256 KiB and 5 pages of 3000 characters; 2 MiB of the run's memory | Run | The same | `a_model_searches_three_times_and_answers`; none for the time |

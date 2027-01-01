@@ -40,6 +40,9 @@ pub struct Limit {
     pub seconds: u64,
     /// Of all that the model writes, its reasoning included.
     pub bytes: usize,
+    /// It ends when one that does not say so needs its place.
+    #[serde(default)]
+    pub yields: bool,
 }
 
 impl Limit {

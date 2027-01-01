@@ -81,7 +81,7 @@ export function createNextQuestions({ transport, chat, readsFiles, on, limit, op
       const { maxSeconds, maxBytes } = limit()!;
       await transport.start({
         id, model: reply.model, instructions: ASK, thinking: least(reply.model),
-        limit: { seconds: Math.min(LIMIT.seconds, maxSeconds), bytes: Math.min(LIMIT.bytes, maxBytes) },
+        limit: { seconds: Math.min(LIMIT.seconds, maxSeconds), bytes: Math.min(LIMIT.bytes, maxBytes), yields: true },
         messages: [{ role: "user", id: question.id, parentId: null, createdAt: question.createdAt, parts: [{ type: "text", text }] }],
       }, until);
       runs = true;

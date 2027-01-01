@@ -128,7 +128,10 @@ async fn a_run_keeps_to_its_own_limit_and_takes_no_place_from_messages(pool: PgP
     assert_eq!(status, 201);
     let (filled, status, _) = begin(&limited("endless", 60, 1000)).await;
     assert_eq!(status, 201);
-    // Two at once, beside the four of messages.
+    for _ in 0..2 {
+        assert_eq!(begin(&limited("endless", 3, 16384)).await.1, 201);
+    }
+    // Four at once, beside the four of messages.
     let small = limited("quick", 60, 1000);
     let (_, status, kind) = begin(&small).await;
     assert_eq!((status, kind), (409, json!("busy")));
@@ -166,8 +169,8 @@ async fn a_run_keeps_to_its_own_limit_and_takes_no_place_from_messages(pool: PgP
             .any(|event| event["event"]["truncated"] == true)
     );
 
-    // Ten a minute, and none of them counts for a message. Three were started.
-    for number in 3..10 {
+    // Twenty a minute, and none of them counts for a message. Five were started.
+    for number in 5..20 {
         let (run, status, _) = begin(&small).await;
         assert_eq!(status, 201, "{number}");
         ended(run).await;
@@ -177,6 +180,51 @@ async fn a_run_keeps_to_its_own_limit_and_takes_no_place_from_messages(pool: PgP
         assert_eq!(stop_unknown(&device).await, 200, "{number}");
     }
     assert_eq!(stop_unknown(&device).await, 429);
+}
+
+#[sqlx::test(migrations = false)]
+async fn what_is_only_offered_gives_way(pool: PgPool) {
+    let (_upstream, _home, device) = setup(&pool).await;
+    let begin = async |model: &str, yields: bool| {
+        let run = Uuid::now_v7();
+        let start = json!({
+            "model": model,
+            "messages": [{ "role": "user", "content": "Hello" }],
+            "limit": { "seconds": 60, "bytes": 16384, "yields": yields },
+        });
+        (run, device.put_run(run, &start).await.status)
+    };
+    let state = async |run: Uuid| {
+        let run = device.get(&format!("/v1/runs/{run}")).await.json().await;
+        run["state"].clone()
+    };
+    let (needed, _) = begin("stuck", false).await;
+    let mut offered = Vec::new();
+    for _ in 0..3 {
+        offered.push(begin("stuck", true).await.0);
+    }
+    // One more of its kind finds no place, and one that is needed takes the oldest's.
+    assert_eq!(begin("stuck", true).await.1, 409);
+    assert_eq!(begin("stuck", false).await.1, 201);
+    assert_eq!(state(offered[0]).await, "stopped");
+    for run in [needed, offered[1], offered[2]] {
+        assert_eq!(state(run).await, "running");
+    }
+    for _ in 0..2 {
+        assert_eq!(begin("stuck", false).await.1, 201);
+    }
+    // Now nobody is left who would yield.
+    assert_eq!(begin("quick", false).await.1, 409);
+    assert_eq!(device.cancel(needed).await.status, 200);
+
+    // Seven were started. The last ten of a minute are kept.
+    for number in 7..10 {
+        let (run, status) = begin("quick", true).await;
+        assert_eq!(status, 201, "{number}");
+        device.ended(run).await;
+    }
+    assert_eq!(begin("quick", true).await.1, 429);
+    assert_eq!(begin("quick", false).await.1, 201);
 }
 
 #[sqlx::test(migrations = false)]

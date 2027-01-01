@@ -48,7 +48,7 @@ test("a reply that ends here gets up to three questions, by a short run that is 
   expect(turns).toEqual([]);
   await end();
   expect(next.of("r")).toEqual(["And at new moon?", "Why twice a day?"]);
-  expect([turns.length, cancelled, turns[0]!.limit]).toEqual([1, [], { seconds: 30, bytes: 8000 }]);
+  expect([turns.length, cancelled, turns[0]!.limit]).toEqual([1, [], { seconds: 30, bytes: 8000, yields: true }]);
   const [asked] = turns;
   expect([asked!.store, asked!.title, asked!.search, asked!.computer, asked!.thinking, isNextAsk(asked!.instructions)]).toEqual([undefined, undefined, undefined, undefined, "none", true]);
   expect(asked!.messages.length).toBe(1);

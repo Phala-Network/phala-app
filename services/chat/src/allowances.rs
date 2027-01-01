@@ -8,13 +8,14 @@
 //! instance's own total, and the more of it is in use, the less one allowance may hold.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
 
 use crate::error::{Error, ErrorKind, Result};
+use crate::registry::ActiveRun;
 
 const MIB: usize = 1024 * 1024;
 /// Memory is counted in these units.
@@ -25,7 +26,9 @@ const TURN_WAIT: Duration = Duration::from_secs(10);
 /// Those active now.
 const RUNS: usize = 4;
 /// The same of runs with a limit of their own, which take no place from the others.
-const LIMITED_RUNS: usize = 2;
+const LIMITED_RUNS: usize = 4;
+/// How long one of them may wait for the place of another that yields.
+const PLACE_WAIT: Duration = Duration::from_secs(2);
 /// For runs and those who follow them, and for answers on their way.
 const RUN_BYTES: usize = 512 * MIB;
 const ANSWER_BYTES: usize = 128 * MIB;
@@ -148,6 +151,8 @@ pub struct Allowance {
     turns: Arc<Semaphore>,
     runs: Arc<Semaphore>,
     limited_runs: Arc<Semaphore>,
+    /// Those of them that yield, the oldest first.
+    yielding: Mutex<Vec<Weak<ActiveRun>>>,
     pub run_bytes: Budget,
     pub answer_bytes: Budget,
 }
@@ -158,6 +163,7 @@ impl Default for Allowance {
             turns: Arc::new(Semaphore::new(TURNS)),
             runs: Arc::new(Semaphore::new(RUNS)),
             limited_runs: Arc::new(Semaphore::new(LIMITED_RUNS)),
+            yielding: Mutex::default(),
             run_bytes: Budget::new(RUN_BYTES),
             answer_bytes: Budget::new(ANSWER_BYTES),
         }
@@ -182,15 +188,43 @@ impl Allowance {
         }
     }
 
-    /// A place for one more run, among those with a limit of their own or the others.
-    pub fn run(&self, limited: bool) -> Result<OwnedSemaphorePermit> {
-        let runs = if limited {
-            &self.limited_runs
-        } else {
-            &self.runs
-        };
-        let place = runs.clone().try_acquire_owned();
+    /// A place for one more run.
+    pub fn run(&self) -> Result<OwnedSemaphorePermit> {
+        let place = self.runs.clone().try_acquire_owned();
         place.map_err(|_| ErrorKind::Busy.into())
+    }
+
+    /// The same for one with a limit of its own. Where all places are taken, a run that
+    /// yields ends for one that does not.
+    pub async fn limited_run(&self, yields: bool) -> Result<OwnedSemaphorePermit> {
+        let places = &self.limited_runs;
+        if let Ok(place) = places.clone().try_acquire_owned() {
+            return Ok(place);
+        }
+        let Some(run) = (!yields).then(|| self.oldest_yielding()).flatten() else {
+            return Err(ErrorKind::Busy.into());
+        };
+        run.stop.cancel();
+        match timeout(PLACE_WAIT, places.clone().acquire_owned()).await {
+            Ok(Ok(place)) => Ok(place),
+            _ => Err(ErrorKind::Busy.into()),
+        }
+    }
+
+    pub fn note_yielding(&self, run: &Arc<ActiveRun>) {
+        self.yielding().push(Arc::downgrade(run));
+    }
+
+    fn oldest_yielding(&self) -> Option<Arc<ActiveRun>> {
+        let mut yielding = self.yielding();
+        (!yielding.is_empty()).then(|| yielding.remove(0).upgrade())?
+    }
+
+    /// Those that have not ended.
+    fn yielding(&self) -> MutexGuard<'_, Vec<Weak<ActiveRun>>> {
+        let mut yielding = self.yielding.lock().expect("the lock is never poisoned");
+        yielding.retain(|run| run.upgrade().is_some_and(|run| !run.log.borrow().ended()));
+        yielding
     }
 }
 
@@ -230,25 +264,25 @@ mod tests {
         for _ in 0..TURNS {
             turns.push(thief.turn().await.unwrap());
         }
-        let runs: Vec<_> = (0..RUNS).map(|_| thief.run(false).unwrap()).collect();
+        let runs: Vec<_> = (0..RUNS).map(|_| thief.run().unwrap()).collect();
         let room = thief.run_bytes.take(RUN_BYTES).unwrap();
         // Another request with the same secret finds the same limits.
         let again = of("redpill", "alice", 1);
         assert_eq!(again.turn().await.err().unwrap().kind, ErrorKind::RateLimit);
-        assert_eq!(again.run(false).unwrap_err().kind, ErrorKind::Busy);
+        assert_eq!(again.run().unwrap_err().kind, ErrorKind::Busy);
         assert!(again.run_bytes.take(1).is_none());
         for other in [
             of("redpill", "alice", 2),
             of("redpill", "bob", 1),
             of("phala", "alice", 1),
         ] {
-            assert!(other.turn().await.is_ok() && other.run(false).is_ok());
+            assert!(other.turn().await.is_ok() && other.run().is_ok());
             assert!(other.run_bytes.take(RUN_BYTES).is_some());
         }
         turns.pop();
         assert!(again.turn().await.is_ok());
         drop((runs, room));
-        assert!(again.run(false).is_ok() && again.run_bytes.take(RUN_BYTES).is_some());
+        assert!(again.run().is_ok() && again.run_bytes.take(RUN_BYTES).is_some());
     }
 
     #[test]

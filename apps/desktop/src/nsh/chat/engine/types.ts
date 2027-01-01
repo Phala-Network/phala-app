@@ -470,7 +470,7 @@ export interface Turn {
   /** Also give the conversation a short title. */
   title?: boolean;
   /** The service ends the run when it has lasted or written so much. Only for one that is not stored and does nothing but write. */
-  limit?: { seconds: number; bytes: number };
+  limit?: { seconds: number; bytes: number; /** It ends when another such run needs its place. */ yields?: boolean };
   /** Absent for a temporary chat, of which the service stores nothing. */
   store?: TurnStore;
 }

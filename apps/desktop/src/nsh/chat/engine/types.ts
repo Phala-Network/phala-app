@@ -571,8 +571,8 @@ export interface ChatTransport {
   features(signal: AbortSignal): Promise<Features>;
   /** Turns a recording into text in the verified hardware. The service keeps neither. */
   transcribe(recording: Recording, signal: AbortSignal): Promise<Transcript>;
-  /** Has this device told of replies at the address of its push service. */
-  keepPush(device: string, address: string): Promise<void>;
+  /** Has this device told of replies at the address of its push service. Aborted, it is not tried again. */
+  keepPush(device: string, address: string, signal: AbortSignal): Promise<void>;
   /** Tells it of nothing any more. */
   forgetPush(device: string): Promise<void>;
   /** Starts the turn's run and stores its records with it. With an id the service already knows, cancelled ones included, it does nothing. */

@@ -120,7 +120,7 @@ async function saved() {
   };
   const open = async () => {
     const life = new AbortController();
-    const editor = createEditor("account", host, () => true);
+    const editor = createEditor("account", host, () => false);
     const writing = createWriter("account", host, () => true, undefined, editor);
     const folders = createFolders("account", host, service.transport, () => true, undefined, undefined, undefined, writing);
     const state = signal<ChatState | undefined>(undefined);

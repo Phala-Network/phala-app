@@ -103,7 +103,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
     };
     const rewind = async (chat: string, messageId: string) => {
       const current = find(chat);
-      if (!enabled() || blocked(chat) || !current || current.temporary || current.binnedUntil || current.body || current.behind ||
+      if (blocked(chat) || !current || current.temporary || current.binnedUntil || current.body || current.behind ||
         current.state === undefined || box.waiting(chat) || current.messages.some((m) => m.role === "assistant" && m.status === "streaming")) throw unavailable();
       const path = activePath(current);
       const index = path.findIndex((m) => m.id === messageId);
@@ -115,7 +115,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
         await engine.saved();
         await box.flush();
         const draft = box.draft(chat);
-        if (!enabled() || !box.lasting() || draft.reading.length || draft.goesTo) throw unavailable();
+        if (!box.lasting() || draft.reading.length || draft.goesTo) throw unavailable();
         const data: Point = {
           revision: current.state, parent: message.parentId, draft: draftOf(draft),
           message: { id: message.id, text: textOf(message), attachments: attachmentsOf(message) },

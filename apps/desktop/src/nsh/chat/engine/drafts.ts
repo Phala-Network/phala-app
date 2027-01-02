@@ -8,7 +8,7 @@ import { utf8 } from "../service/bytes";
 import { decode, encode } from "./stored";
 import { type Attachment, ChatError } from "./types";
 
-type Draft = Required<Omit<OwnDraft, "research" | "computer">> & Pick<OwnDraft, "research" | "computer">;
+type Draft = Required<Omit<OwnDraft, "research" | "computer" | "withComputer">> & Pick<OwnDraft, "research">;
 
 export interface Unsent extends Draft {
   /** The id that the message has in its chat too. */
@@ -18,8 +18,12 @@ export interface Unsent extends Draft {
   /** The chat it goes to, as far as that is known. */
   chat?: string;
   order: number;
+  /** Of a draft, `false` turns the computer off for the new chat that it begins. Once sent it is what was chosen then, and unset only while the settings were not read. */
+  computer?: boolean;
   /** Empty when the models were not known yet. */
   model?: string;
+  /** The reply this question waits for. */
+  queued?: { after: string };
   /** Written in a window that closed, beside the draft here. Only the user can send it. */
   held?: true;
   /** The message that this is another wording of. */
@@ -39,7 +43,7 @@ export const takenOf = ({ id, chat, text, attachments }: Unsent): Taken => ({ id
 
 const GAP = "\n\n";
 /** One after the other, as when a message that was not sent comes back into a field already written in. */
-export const joinDrafts = (first: OwnDraft, second: OwnDraft) => ({
+export const joinDrafts = (first: Pick<OwnDraft, "text" | "attachments" | "research">, second: Pick<OwnDraft, "text" | "attachments" | "research">) => ({
   text: [first.text, second.text].filter((text) => text.trim()).join(GAP),
   attachments: [...first.attachments ?? [], ...second.attachments ?? []],
   ...(first.research || second.research) && { research: true as const },
@@ -87,9 +91,9 @@ async function messagesIn({ chat: place, revision, data }: ChatRecord): Promise<
 /** A window holds its own lock for life. A second window can take what it left only under that same lock. */
 export function draftWindow(storage: ChatStorage, window: string) {
   const alone = storage.alone ?? inTurns();
-  const take = (other: string, work: () => Promise<void>, ifFree?: true) => alone(lockOf(other), work, ifFree);
+  const take = (other: string, work: () => Promise<void>, ifFree?: true) => (storage.recover ?? alone)(lockOf(other), work, ifFree);
   const hold = (until: Promise<void>, ifFree?: true) => new Promise<boolean>((resolve, reject) => {
-    take(window, () => { resolve(true); return until; }, ifFree).then(() => resolve(false), reject);
+    alone(lockOf(window), () => { resolve(true); return until; }, ifFree).then(() => resolve(false), reject);
   });
   return { alone, take, hold, holder: storage.holder };
 }
@@ -227,7 +231,7 @@ export function createRecords(storage: ChatStorage, window: string) {
     },
     /** Whether a start after this one could offer something else than a message that has gone, if that is not noted first: what it took in, what it said before it was changed in the queue, or all of it as nobody would look for it in its chat. */
     mustNote(message: Unsent) {
-      return [known.get(message.id)?.item, writing].some((before) => before?.id === message.id && (before.chat !== message.chat || (before.state === "waiting" && !sameWords(before, message))))
+      return [known.get(message.id)?.item, writing].some((before) => before?.id === message.id && (before.chat !== message.chat || (before.state === "waiting" && (before.queued || !sameWords(before, message)))))
         || Boolean(message.replaces?.some((taken) => known.has(taken.id)));
     },
 

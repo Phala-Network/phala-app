@@ -75,6 +75,8 @@ export function createAsking(options: AskingOptions) {
   const { lifetime, state, publish, whileTrue, find, change, updateReply, replyOf, open, streaming } = options.chats;
   /** How replies were asked for that are written in place of another. */
   const wishes = new Map<string, Again>();
+  /** Whether the computer was chosen as each reply was asked for. */
+  const computers = new Map<string, boolean | undefined>();
   /** Replies that a model refused as too long, by the compaction that makes room for them. */
   const waiting = new Map<string, string>();
   /** Texts of the projects' files, by file. */
@@ -91,19 +93,19 @@ export function createAsking(options: AskingOptions) {
       return { ...file, type: "file" as const, text: await text };
     })) : undefined;
   };
-  /** A temporary chat has no computer, nor one where the user turned it off. */
-  const isWithout = (id: string) => { const chat = find(id); return chat?.temporary === true || chat?.computer === false; };
+  /** A temporary chat has no computer, nor one where the user turned it off. `chosen`: what was said of this question, which counts instead. */
+  const isWithout = (id: string, chosen?: boolean) => { const chat = find(id); return chat?.temporary === true || !(chosen ?? chat?.computer !== false); };
   /** What this model may use of the computer in this chat now. */
-  const computerNow = (id: string, model: string) => !isWithout(id) && allowsComputer(state()) ? options.computerFor?.(model) : undefined;
+  const computerNow = (id: string, model: string, chosen?: boolean) => !isWithout(id, chosen) && allowsComputer(state()) ? options.computerFor?.(model) : undefined;
   /** Aborts when no question waits for the computer any more. */
   let patience: AbortController | undefined;
   /**
    * Waits a little for the computer where there is no place for it yet, as in the first question of a new person: until
    * the settings are read and the place is made. It ends at once when the computer is off, and with the signal.
    */
-  const awaitComputer = (id: string, model: string, signal: AbortSignal): Promise<void> | undefined => {
+  const awaitComputer = (id: string, model: string, signal: AbortSignal, chosen?: boolean): Promise<void> | undefined => {
     const isUnknown = () => state().history.state === "loading" || (state().history.state === "ready" && !state().history.settingsHeard);
-    const isAwaited = () => !records.computerPlace() && !isWithout(id) && state().settings.computer !== false && (isUnknown() || Boolean(computerNow(id, model)));
+    const isAwaited = () => !records.computerPlace() && !isWithout(id, chosen) && state().settings.computer !== false && (isUnknown() || Boolean(computerNow(id, model, chosen)));
     if (patience?.signal.aborted || signal.aborted || !options.computerFor?.(model) || !isAwaited()) return undefined;
     if (!patience) {
       const begun = patience = new AbortController();
@@ -121,7 +123,7 @@ export function createAsking(options: AskingOptions) {
       };
       for (const over of ends) over.addEventListener("abort", end);
       // It goes on when the wait is over. What fails is tried again with the next question.
-      const make = () => { if (computerNow(id, model)) void options.makeComputer().then(end); };
+      const make = () => { if (computerNow(id, model, chosen)) void options.makeComputer().then(end); };
       if (unknown.signal.aborted) make();
       else unknown.signal.addEventListener("abort", make);
     });
@@ -130,8 +132,8 @@ export function createAsking(options: AskingOptions) {
    * Sends the documents of the question to the service, for this run alone, as they were attached. Of one that is not
    * at hand any more it gets the text. It ends with each of the signals. Whatever goes wrong, the question goes without the computer.
    */
-  const prepareComputer = async (id: string, { parentId, model }: AssistantMessage, run: string, signals: readonly AbortSignal[]): Promise<Turn["computer"]> => {
-    const offered = computerNow(id, model);
+  const prepareComputer = async (id: string, { parentId, model }: AssistantMessage, run: string, signals: readonly AbortSignal[], chosen?: boolean): Promise<Turn["computer"]> => {
+    const offered = computerNow(id, model, chosen);
     const question = find(id)?.messages.find((message) => message.id === parentId);
     if (!offered || !question) return undefined;
     const chat = records.computerPlace();
@@ -244,7 +246,8 @@ export function createAsking(options: AskingOptions) {
   };
 
   /** Starts a run that writes a reply already in the conversation. */
-  const run = (id: string, before: AssistantMessage, { resume, again }: { resume?: boolean; again?: Again } = {}) => {
+  const run = (id: string, before: AssistantMessage, { resume, again, withComputer = find(id)?.computer }: { resume?: boolean; again?: Again; withComputer?: boolean } = {}) => {
+    computers.set(before.id, withComputer);
     const research = again ? undefined : plannedFor(find(id)!, before);
     if (research && resume) before = withoutReport(before);
     const begun = beginRun(before, { id: uuidv7(now()), startedAt: now() });
@@ -255,7 +258,7 @@ export function createAsking(options: AskingOptions) {
     const { messages, compaction } = shortened(conversation, resume && !research ? path : again?.messages ?? path.slice(0, -1));
     const plan = (!again && !research && isPlan(conversation, before)) || undefined;
     const alone = Boolean(plan || research);
-    void follow(id, before.id, { before, turn: {
+    void follow(id, before.id, { before, withComputer, turn: {
       id: begun.run.id, model: before.model, resume, instructions: instructionsFor(conversation, alone),
       messages, summary: compaction && textOf(compaction), wish: again?.wish,
       search: (!alone && conversation.search && options.searches?.(before.model)) || undefined,
@@ -298,13 +301,14 @@ export function createAsking(options: AskingOptions) {
     const reply = replyOf(id, waiting.get(compaction.id) ?? "");
     waiting.delete(compaction.id);
     if (!reply || !isUsable(compaction) || reply.error?.kind !== "contextTooLong" || activePath(find(id)!).at(-1)?.id !== reply.id || !free(id)) return;
+    const withComputer = computers.get(reply.id);
     // A research has its finished steps, and repeats none of them.
-    if (plannedFor(find(id)!, reply)) run(id, reply, { resume: true });
-    else run(id, { ...reply, parts: [], responses: [] }, { again: wishes.get(reply.id) });
+    if (plannedFor(find(id)!, reply)) run(id, reply, { resume: true, withComputer });
+    else run(id, { ...reply, parts: [], responses: [] }, { again: wishes.get(reply.id), withComputer });
   };
 
   /** Asks for a reply to the message shown last. */
-  const answer = (id: string, parentId: string, model: string, again?: Again) => {
+  const answer = (id: string, parentId: string, model: string, again?: Again, withComputer?: boolean) => {
     const reply: AssistantMessage = {
       role: "assistant", id: newId(), parentId, createdAt: now(), model, status: "streaming", parts: [], responses: [],
       run: { id: uuidv7(now()), cursor: 0, at: now(), state: "open" },
@@ -316,7 +320,7 @@ export function createAsking(options: AskingOptions) {
     if (name && find(id)!.names?.[model] !== name) change(id, (conversation) => ({ ...conversation, names: { ...conversation.names, [model]: name } }));
     change(id, (conversation) => ({ ...append(conversation, reply), updatedAt: now(), archived: undefined }));
     if (again) wishes.set(reply.id, again);
-    run(id, reply, { again });
+    run(id, reply, { again, withComputer });
   };
 
   /** Whether a new run may start here. While one is still open, its stream is tried again instead. */

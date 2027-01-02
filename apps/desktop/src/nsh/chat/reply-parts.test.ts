@@ -17,3 +17,16 @@ test("thinking before and after an answer stays apart", () => {
   const parts = [thought("One"), text("Hello"), thought("two")];
   expect(shownParts(parts)).toEqual(parts.map((part, index) => ({ index, part })));
 });
+
+test("a later read of the requested page resolves only the earlier attempt with no valid page", () => {
+  const address = "https://example.org/park";
+  const missed: MessagePart = { type: "page", address: "", error: "notLinked" };
+  const read: MessagePart = { type: "page", address, read: { url: address, title: "Park", text: "Open", n: 1 } };
+  const failed: MessagePart = { type: "page", address, error: "unreachable" };
+  const indices = (parts: MessagePart[], links = [address]) => shownParts(parts, links).map(({ index }) => index);
+  expect(indices([missed, text("Checking"), read], [address + "#top"])).toEqual([1, 2]);
+  expect(indices([missed, failed])).toEqual([0, 1]);
+  expect(indices([failed, read, missed])).toEqual([0, 1, 2]);
+  expect(indices([missed, read], ["https://example.org/other"])).toEqual([0, 1]);
+  expect(indices([missed, read], [])).toEqual([0, 1]);
+});

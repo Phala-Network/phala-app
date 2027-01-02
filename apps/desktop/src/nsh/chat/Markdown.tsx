@@ -185,6 +185,11 @@ function Written(props: MarkdownProps & { /** What of it shows while it is writt
       // NSH 0.12 cannot hand out a table with a match in it ("Inline::SearchMatch cannot be serialized"). Its room goes too.
       renderTableActions={props.found ? undefined : (table) => <TableMenu table={table} saveFile={props.saveFile} />}
       onLinkPress={({ url }) => openLink(url)}
+      renderCustom={({ name, text }) => name === "url" && text ? (
+        <View copyText={text} accessibilityLabel={text} role="link" onPress={() => openLink(text)} class="flex-row flex-wrap">
+          <Each of={text.split(/(?<=\/)(?!\/)/)}>{(part) => <Text class="max-w-full text-success underline">{part()}</Text>}</Each>
+        </View>
+      ) : null}
       markdown={shown().markdown}
       options={{ streaming: Boolean(props.live) }}
       renderMath={(formula) => <Formula formula={formula} inWords={inWords()} width={props.width} />}
@@ -215,7 +220,7 @@ function Written(props: MarkdownProps & { /** What of it shows while it is writt
   // One that is too long to be read anew in each frame is read by NSH as it grows, and its sources become links at its
   // end. What is looked for has its places in the whole reading.
   const whole = computed(() => inPieces() ? {} : props.live && !props.found ? { markdown: props.live.shown }
-    : { document: readReply(props.live?.shown ?? props.text, props.sources, { streaming: Boolean(props.live) }) });
+    : { document: readReply(props.live?.shown ?? props.text, props.sources, { streaming: Boolean(props.live), groupUrls: !props.found }) });
   return (
     <If when={inPieces()} else={view(whole)}><Each of={places()}>{pieceAt}</Each></If>
   );

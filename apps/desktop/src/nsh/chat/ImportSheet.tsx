@@ -178,6 +178,7 @@ export function ImportSheet(props: { store: ChatStore; account?: Account; /** No
               <Text class="text-sm text-foreground">{t("import.fromChatGpt")}</Text>
               <Text class="text-sm text-foreground">{t("import.fromClaude")}</Text>
               <Text class="text-sm text-foreground">{t("import.fromPhala")}</Text>
+              <If when={offered.oldChats}><Text class="text-sm text-foreground">{t("import.fromRedPill")}</Text></If>
             </View>
             <If when={trouble()}>{(text) => <Text role="alert" class="text-sm text-destructive">{text()}</Text>}</If>
           </View>

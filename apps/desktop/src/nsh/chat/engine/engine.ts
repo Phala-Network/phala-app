@@ -56,6 +56,8 @@ export interface Draft {
   research?: true;
   /** `false`: the computer was turned off for the new chat that this begins. */
   computer?: false;
+  /** Whether the computer was chosen for this question as it was sent. Without it the chat says so. */
+  withComputer?: boolean;
 }
 
 /** Where the device notes the runs that the user stopped and the service has not confirmed. */
@@ -120,7 +122,7 @@ export function createChatEngine(options: EngineOptions) {
     filesFor: (conversation) => asking.filesFor(conversation),
     prepareComputer: (...question) => asking.prepareComputer(...question),
     awaitComputer: (...question) => asking.awaitComputer(...question),
-    computerNow: (id, model) => asking.computerNow(id, model),
+    computerNow: (...given) => asking.computerNow(...given),
     onLost: () => { doubtSettings(); void hearSettings(); },
     remember: (id, replyId) => asking.remember(id, replyId),
     goOn: (id, compaction) => asking.goOn(id, compaction),
@@ -831,7 +833,7 @@ export function createChatEngine(options: EngineOptions) {
         research: draft.research && options.researches?.(model) ? {} : needsResearchAnswer(conversation) ? { answered: true } : undefined,
       };
       change(id, (current) => append({ ...current, title: current.title || firstLine(message), ...draft.computer === false && !current.messages.length && { computer: false } }, message));
-      answer(id, message.id, model);
+      answer(id, message.id, model, undefined, draft.withComputer);
       return true;
     },
 
@@ -878,7 +880,7 @@ export function createChatEngine(options: EngineOptions) {
     },
 
     /** Sends another version of a message, in the selected chat unless another is named. Its attachments stay. Returns whether it was accepted. */
-    edit(messageId: string, { id: newVersion = newId(), text }: Pick<Draft, "id" | "text">, model: string, id = state().selectedId): boolean {
+    edit(messageId: string, { id: newVersion = newId(), text, withComputer }: Pick<Draft, "id" | "text" | "withComputer">, model: string, id = state().selectedId): boolean {
       const original = messageOf(id, messageId);
       if (original?.role !== "user") return false;
       const parts = draftParts({ text, attachments: attachmentsOf(original) });
@@ -887,7 +889,7 @@ export function createChatEngine(options: EngineOptions) {
         // The steps are those of the old text. With another one it is a message like any other.
         research: original.research?.steps ? undefined : original.research };
       change(id, (current) => append(current, message));
-      answer(id, message.id, model);
+      answer(id, message.id, model, undefined, withComputer);
       return true;
     },
 

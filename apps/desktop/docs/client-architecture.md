@@ -177,7 +177,11 @@ What the service does, stores and sees, and which claims hold, is in its
   Whoever changes any of this runs more seeds of `service/no-loss.test.ts` than the tests do by
   themselves: it lets three devices do what people do while everything goes wrong that can.
 - **Queue** (`unsent.ts`). A message written during a reply goes once that reply is whole,
-  or once it was stopped before the message was written. Otherwise it waits for the user. One sent while the connection is being proven goes
+  or once it was stopped before the message was written. On reload it keeps the id of the
+  reply, the chosen model, attachments and computer choice. It uses the chat's project when
+  it leaves. Turning the computer off for all chats takes effect immediately. A second device
+  can finish the reply but has no copy of the queue.
+  One sent while the connection is being proven goes
   by itself after the proof. That permission belongs to the one message, is never
   stored, and ends with a failed proof, a stopped reply or a reload.
 - **One record for each unsent message** (`engine/drafts.ts`, written by `unsent.ts`). From the
@@ -186,8 +190,11 @@ What the service does, stores and sees, and which claims hold, is in its
   step writes one record, so closing the app between two steps loses and doubles nothing.
   - *One owner.* Each record names its window, which holds the browser lock `window/<id>`
     while it lives. Only that window shows, writes, sends and removes it. When it ends, one
-    other window gets the lock, goes on with its records, writes each with its own name, and
-    then frees the lock. A draft goes into the field if that is empty, otherwise into the
+    other window at a time can recover its records. Tabs wait together for the window to
+    close, then take an exclusive recovery lock. A waiting question stays available to
+    a reloading tab until a tab opens its chat or sees the reply end. Other tabs follow
+    that reply without switching chats. Each owner writes the records it took under
+    its own name before freeing the lock. A draft goes into the field if that is empty, otherwise into the
     queue for the user. Windows tell each other when they open, so each waits for the end of
     every other. Phones and the desktop app have one window; who opens an account again there
     waits in the same way for the last words of the one before. No record is written without
@@ -196,7 +203,7 @@ What the service does, stores and sees, and which claims hold, is in its
     only the request waits for that note. If the device fails, or does not answer for 2
     seconds, the page says so, and the message goes all the same. It stays and waits for the
     user only if something else could come back: what it took in, or the old words of a
-    waiting message that was changed. After a restart the chat is asked for the id of every message, also of
+    waiting message that was changed, or a question that can resume automatically. After a restart the chat is asked for the id of every message, also of
     drafts. What it has is removed here; what it does not have is shown as not sent, and
     never goes by itself.
   - *A lock that was lost.* Each write and removal names the revision that it follows, in one

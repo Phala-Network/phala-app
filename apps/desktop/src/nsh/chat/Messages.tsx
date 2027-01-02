@@ -399,6 +399,7 @@ export function Reply(props: {
   const moreAtError = () => Boolean(props.message.error) && props.message.error?.kind !== "verification" && !waiting();
   /** As they are stored. What one shows may be less: `shown`. */
   const parts = () => props.message.parts;
+  const requested = () => props.research ? linksFor(props.research.chat, props.message) : [];
   const planned = () => props.research?.offer && openPlan(props.research.chat, props.message, text());
   const work = computed(() => workIn(parts()));
   /** Open while it goes on, and folded behind its line once the report is there, unless the user says otherwise. */
@@ -407,13 +408,13 @@ export function Reply(props: {
   const onlyPlan = () => Boolean(planned()) && text().split("\n").filter((line) => line.trim()).length === planned()!.length;
   const started = () => Boolean(props.research?.chat && startedPlan(props.research.chat, props.message));
   /** Each part that shows, with its place among all. */
-  const shown = computed(() => onlyPlan() ? [] : shownParts(parts()).filter(({ index }) => index >= work() || workOpen()).filter(({ part }) => !started() || part.type !== "text"));
+  const shown = computed(() => onlyPlan() ? [] : shownParts(parts(), requested()).filter(({ index }) => index >= work() || workOpen()).filter(({ part }) => !started() || part.type !== "text"));
   const brokenStep = (index: number) => {
     const step = parts()[index];
     return step?.type === "step" && step.notes === undefined && (!streaming() || parts().slice(index + 1).some(({ type }) => type === "step"));
   };
   /** The linked pages that the finished reply was written without. */
-  const unread = () => { const chat = props.research?.chat; return chat && props.message.status === "done" && !isPlan(chat, props.message) ? unreadLinks(linksFor(chat, props.message), parts()) : []; };
+  const unread = () => { const chat = props.research?.chat; return chat && props.message.status === "done" && !isPlan(chat, props.message) ? unreadLinks(requested(), parts()) : []; };
   const price = () => props.research?.offer?.().price;
   /** A research that broke off goes on behind its last notes. */
   const goesOn = () => props.last && work() > 0 && !streaming() && props.message.status !== "done";

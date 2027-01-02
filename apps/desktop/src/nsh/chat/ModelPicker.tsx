@@ -29,8 +29,9 @@ export function ModelPicker(props: { store: ChatStore; /** Whether the list is o
   const uncensored = () => store.selectedModel()?.uncensored ? t("models.uncensored") : undefined;
   const label = () => store.models().length ? modelName(store.models(), store.model(), store.selected().names) : t(areComing(store) ? "models.loading" : "models.none");
   /** Said only when it is not the usual one. */
+  const choice = () => store.thinking()?.levels.find(({ value }) => value === store.thinking()?.chosen);
   const thinking = () => {
-    const level = store.thinking()?.levels.find(({ value }) => value === store.thinking()?.chosen);
+    const level = choice();
     return level && t(level.name === "thinking.off" ? "thinking.none" : level.name === "thinking.on" ? "thinking.title" : level.name);
   };
   const narrow = () => windowSize().width < 480;
@@ -56,8 +57,16 @@ export function ModelPicker(props: { store: ChatStore; /** Whether the list is o
       <View class="min-w-0 shrink" classList={{ "flex-row items-center gap-1.5": !narrow() }}>
         <Text class="min-w-0 shrink text-xs leading-4 text-foreground" style={{ numberOfLines: 1 }}>{store.selectedModel() ? plainName(store.selectedModel()!) : label()}</Text>
         {/* Apart from the name, so that a long name is cut before this is. */}
-        <If when={[uncensored(), thinking()].filter(Boolean).join(" · ")}>
-          {(more) => <Text class={`text-xs leading-4 text-muted-foreground ${narrow() ? "min-w-0" : "shrink-0"}`} style={{ numberOfLines: 1 }}>{narrow() ? more() : `· ${more()}`}</Text>}
+        <If when={narrow() && uncensored() && choice()?.name === "thinking.off"} else={
+          <If when={[uncensored(), thinking()].filter(Boolean).join(" · ")}>
+            {(more) => <Text class={`text-xs leading-4 text-muted-foreground ${narrow() ? "min-w-0" : "shrink-0"}`} style={{ numberOfLines: 1 }}>{narrow() ? more() : `· ${more()}`}</Text>}
+          </If>
+        }>
+          <View class="flex-row items-center gap-1">
+            <Text class="text-xs leading-4 text-muted-foreground">{uncensored()} ·</Text>
+            <Icon source={icons.brain} size={12} muted />
+            <Text class="text-xs leading-4 text-muted-foreground">{t("thinking.off")}</Text>
+          </View>
         </If>
       </View>
       <If when={store.selectedModel()}><TeeMark /></If>

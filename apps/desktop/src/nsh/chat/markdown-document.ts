@@ -179,12 +179,13 @@ const trimmed = (content: TextViewInline[]): TextViewInline[] => content.flatMap
  * The Markdown as NSH reads it, with a link for each `[n]` that names a source, and with formulas that are alone on
  * their line on their own. Both are put into what was read and never into the text, so code stays as it was written.
  */
-export function readReply(text: string, sources: readonly Source[] = [], options?: { streaming: boolean }): TextViewDocument {
+export function readReply(text: string, sources: readonly Source[] = [], options?: { streaming: boolean; groupUrls?: boolean }): TextViewDocument {
   const links = new Map(sources.filter(({ url }) => /^https?:/i.test(url)).map((source) => [source.n, source]));
   const alone = aloneOnLine(text);
   // At the end of a text that is still written NSH leaves out the marks of what could become a link.
   const document = TextView.parse(options?.streaming && text.endsWith("]") ? `${text}\n` : text, options);
-  if (!links.size && !alone.size) return document;
+  const groupUrls = options?.groupUrls && /https?:\/\//i.test(text);
+  if (!links.size && !alone.size && !groupUrls) return document;
   const large = new Set<TextViewInline>();
   const citedText = (words: string): TextViewInline[] => {
     const parts: TextViewInline[] = [];
@@ -203,6 +204,11 @@ export function readReply(text: string, sources: readonly Source[] = [], options
   };
   const cited = (content: TextViewInline[]): TextViewInline[] => content.flatMap((part): TextViewInline[] => {
     if (part.type === "text") return citedText(part.text);
+    // A bare URL is one inline box. A named link and a citation still flow with the sentence.
+    if (groupUrls && part.type === "link" && /^https?:/i.test(part.url) && part.content.length === 1) {
+      const [label] = part.content;
+      if (label?.type === "text" && label.text === part.url) return [{ type: "custom", name: "url", text: part.url, content: part.content }];
+    }
     if (part.type === "math" && alone.get(part.tex.trim())?.shift()) large.add(part);
     return [part.type !== "link" && "content" in part && part.content ? { ...part, content: cited(part.content) } : part];
   });

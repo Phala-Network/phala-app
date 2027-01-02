@@ -237,7 +237,6 @@ export function createChatStore(options: ChatStoreOptions) {
     return () => untracked(() => seen.update((count) => count - 1));
   });
   watch();
-  effect(() => engine.rest(!seen()));
 
   const selected = computed(() => state().conversations.find(({ id }) => id === state().selectedId)!);
   const messages = computed(() => activePath(selected()));
@@ -308,6 +307,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const unsent = createUnsent({
     engine, state, loaded, storage: options.storage, signal: lifetime.signal,
     open,
+    readyFor: (model) => models().some(({ id }) => id === model) && Boolean(state().history.settingsHeard),
     modelFor: (id) => { const chat = conversationOf(id); return chat && modelIn(chat)?.id; },
     takes: (id, attachments) => { const chat = conversationOf(id); return !chat || Boolean(chat.body) || !unreadableIn(chat, attachments); },
     onLeft: () => notify(t("queue.left"), "neutral"),
@@ -317,6 +317,7 @@ export function createChatStore(options: ChatStoreOptions) {
     tabs: options.host?.tabs,
     onForget: (chats) => dictations.forget(chats),
   });
+  effect(() => engine.rest(!seen() && !unsent.following()));
   effect(() => {
     if (lifecycle() === "background") void unsent.flush();
     else void unsent.back();

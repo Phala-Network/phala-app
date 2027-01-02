@@ -1019,12 +1019,13 @@ test("a chat edit accepts just one exact passage, including overlapping matches"
   expect(replaceOnce("A 💧 B", "💧", "$&")).toBe("A $& B");
 });
 
-async function writingRun(open = true) {
+async function writingRun(open = true, unsaved = false) {
   const world = await model();
   const original = await initial(world);
   const disk = device();
   const page = world.open(disk);
-  const pen = page.docs.open(original);
+  const pen = unsaved ? page.docs.open(source) : page.docs.open(original);
+  if (unsaved) pen.change(source.text, original.value.text);
   const turn: Turn = { id: crypto.randomUUID(), model: "writer", messages: [{
     role: "user", id: "question", parentId: null, createdAt: 2,
     parts: [{ type: "file", id: "attached", name: "Letter.md", text: original.value.text, size: 12, mediaType: "text/markdown" }],
@@ -1209,4 +1210,14 @@ test("a pending edit waits until the input method commits the word", async () =>
   pen.composition({ composing: false });
   await pending;
   expect(first(await world.live()).value.text).toBe("Letter first edited 中文");
+});
+
+test("a draft first saved and then deleted after Send cannot be reopened by the reply", async () => {
+  const { owner, world, pen, control, page, results } = await writingRun(true, true);
+  await pen.save();
+  expect(await world.erase(pen.current())).toBe(true);
+  control.showing = page.docs.open(first(await world.live()));
+  await owner.answer();
+  expect(first(results).error).toBe("unavailable");
+  expect(page.docs.pending().length).toBe(0);
 });

@@ -96,7 +96,7 @@ export function createWrites(device: Promise<ChatStorage | undefined>, transport
     if (!base || (!base.revision && all.length >= MAX_DOCUMENTS)) return unavailable;
     // Closing and reopening the same document can give it a new editor.
     if (!create && owner.pen && owner.pen.current().value.id !== target?.value.id) return unavailable;
-    const pen = page.pen(base);
+    const pen = create || current ? page.pen(base) : owner.pen;
     if (!pen || pen.deleted()) return unavailable;
     const waiting = pen.waitForInput(until, signal);
     if (waiting) await waiting;

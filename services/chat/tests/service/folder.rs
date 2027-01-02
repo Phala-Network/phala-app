@@ -32,7 +32,7 @@ async fn pending(device: &Device) -> (ChatOnDevice, Uuid, Uuid, Value) {
     loop {
         let event = stream.event().await.unwrap();
         let kind = &event["event"]["type"];
-        if kind == "tool" || kind == "snapshot" {
+        if kind == "tool" || (kind == "snapshot" && event["event"]["parts"][1]["type"] == "tool") {
             break;
         }
     }
@@ -41,8 +41,8 @@ async fn pending(device: &Device) -> (ChatOnDevice, Uuid, Uuid, Value) {
     let step = fetch(device, run).await.json().await["pending"].take();
     assert_eq!(step["name"], "folder_read");
     assert_eq!(step["input"]["path"], "note.txt");
-    assert_eq!(step["step"], stored["parts"][0]["callId"]);
-    assert_eq!(stored["parts"][0]["state"], "input-available");
+    assert_eq!(step["step"], stored["parts"][1]["callId"]);
+    assert_eq!(stored["parts"][1]["state"], "input-available");
     assert!(!stored.to_string().contains(&"a".repeat(64)));
     (chat, run, reply, step["step"].clone())
 }
@@ -106,8 +106,8 @@ async fn only_the_starting_device_can_answer_once(pool: PgPool) {
     assert_eq!(there.post_json(&path, &result).await.status, 404);
     assert_eq!(there.ended(run).await["state"], "done");
     let answer = chat.read(&device, reply).await;
-    assert_eq!(answer["parts"][0]["output"]["text"], "two apples");
-    assert_eq!(answer["parts"][1]["text"], "Two.");
+    assert_eq!(answer["parts"][1]["output"]["text"], "two apples");
+    assert_eq!(text_of(&answer), "Two.");
     let calls = upstream.calls.lock().unwrap();
     let next = &calls.replies[1];
     assert!(next.to_string().contains("two apples"));
@@ -149,8 +149,39 @@ async fn stop_silence_lost_lease_and_restart_end_dispatch(pool: PgPool) {
     assert_eq!(device.ended(run).await["state"], "interrupted");
     assert_eq!(fetch(&device, run).await.status, 404);
     assert_eq!(
-        chat.read(&device, reply).await["parts"][0]["state"],
+        chat.read(&device, reply).await["parts"][1]["state"],
         "input-available"
     );
     assert_eq!(replies(&upstream), 4);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_failed_pending_write_never_announces_a_step(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let enabled = Instance::start_with(&upstream, &pool, enable).await;
+    let there = device.at(enabled.address).await;
+    let chat = ChatOnDevice::new(&device);
+    let (run, reply, body) = start(&chat);
+    // Fail just the first update of the reply. A sequence survives rollback.
+    for sql in [
+        "create sequence updates",
+        "create function reject_step() returns trigger language plpgsql as
+         $$ begin if nextval('updates') = 1 then raise exception 'write failed'; end if; return new; end $$",
+        "create trigger fail before update on records for each row when (new.revision = 2) execute function reject_step()",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    assert_eq!(there.put_run(run, &body).await.status, 201);
+    let events = there.follow(run, 0).await.events().await;
+    assert_eq!(there.ended(run).await["state"], "failed");
+    assert!(!json!(events).to_string().contains("folder_read"));
+    assert!(
+        !chat
+            .read(&device, reply)
+            .await
+            .to_string()
+            .contains("folder_read")
+    );
+    assert_eq!(fetch(&there, run).await.status, 404);
+    assert_eq!(replies(&upstream), 1);
 }

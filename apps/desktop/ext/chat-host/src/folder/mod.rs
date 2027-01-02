@@ -48,6 +48,8 @@ struct Run {
     key: [u8; 32],
     until: SystemTime,
     results: HashMap<String, Value>,
+    #[serde(default)]
+    versions: HashMap<String, String>,
 }
 
 impl Run {
@@ -87,6 +89,7 @@ enum Action {
         run: String,
         step: String,
         result: Value,
+        version: Option<(String, String)>,
     },
     Finish {
         run: String,
@@ -272,6 +275,7 @@ impl Permissions {
                     key: Key::generate().into(),
                     until: SystemTime::now() + Duration::from_secs(31 * 60),
                     results: HashMap::new(),
+                    versions: HashMap::new(),
                 });
                 if entry.chat != chat || entry.grants != grants {
                     return Err(denied());
@@ -282,14 +286,31 @@ impl Permissions {
                 let Some(run) = self.runs.get(&run).filter(|r| r.chat == chat) else {
                     return Ok(Value::Null);
                 };
-                return Ok(json!({"token":run.token(),"results":run.results}));
+                return Ok(
+                    json!({"token":run.token(),"results":run.results,"versions":run.versions}),
+                );
             }
-            Action::Remember { run, step, result } => {
+            Action::Remember {
+                run,
+                step,
+                result,
+                version,
+            } => {
                 let run = self.runs.get_mut(&run).ok_or_else(denied)?;
-                if result.to_string().len() > 34 * 1024 || run.results.len() >= 10 {
+                if let Some(saved) = run.results.get(&step) {
+                    return Ok(saved.clone());
+                }
+                if result.to_string().len() > 34 * 1024
+                    || run.results.len() >= 32
+                    || version
+                        .as_ref()
+                        .is_some_and(|(key, digest)| key.len() > 2310 || digest.len() != 64)
+                {
                     return Err(denied());
                 }
-                return Ok(run.results.entry(step).or_insert(result).clone());
+                run.versions.extend(version);
+                run.results.insert(step, result.clone());
+                return Ok(result);
             }
             Action::Finish { run } => {
                 self.runs.remove(&run);

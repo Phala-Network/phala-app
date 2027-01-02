@@ -3,7 +3,7 @@
 import { signal } from "nsh";
 import { choose as ask } from "../../ui/alert";
 import { t } from "../i18n";
-import { readSource } from "../attachments";
+import { documentCache, range, textSearch } from "./folder-text";
 import { fit } from "../documents/document";
 import type { ReadPdf } from "../documents/document";
 import { ChatError, type ChatTransport, type FolderStep, type FolderResult, type Turn } from "./types";
@@ -17,7 +17,8 @@ export interface NativeFolders {
 interface Chosen { id: string; name: string; path: string }
 interface Trusted extends Chosen { chats: string[] }
 interface List { paths: string[]; truncated: boolean }
-interface Session { token: string; results: Record<string, FolderResult> }
+type LocalResult = FolderResult & { version?: [string, string] };
+interface Session { token: string; results: Record<string, FolderResult>; versions?: Record<string, string> }
 
 const permission = async ({ name, path }: Chosen) => await ask({
   title: t("folder.allowTitle", { name }), description: path, note: t("folder.notice"),
@@ -32,12 +33,14 @@ const limited = (text: string, more = false) => {
 };
 
 export function createFolders(account: string, host: NativeFolders, transport: ChatTransport, enabled: (model?: string) => boolean, readPdf?: ReadPdf, connected?: () => Promise<void>) {
+  const documents = documentCache(readPdf);
   const trusted = signal<readonly Trusted[]>([]);
   const control = async <T>(action: string, args: object = {}): Promise<T> => JSON.parse(await host.control(account, JSON.stringify({ action, ...args })));
   const refresh = async () => trusted.set(await control<Trusted[]>("folders"));
   const selected = (chat: string) => trusted().filter((g) => g.chats.includes(chat));
   const change = async (action: string, id: string, chat?: string) => {
     await control(action, { id, chat });
+    if (action === "remove") documents.clear();
     await refresh();
   };
   const add = async (chat: string, id: string) => {
@@ -74,9 +77,9 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     }
   };
 
-  const perform = async (run: string, pending: FolderStep, until: number, signal: AbortSignal): Promise<FolderResult> => {
+  const perform = async (run: string, pending: FolderStep, until: number, signal: AbortSignal, versions: Record<string, string>): Promise<LocalResult> => {
     const { step, name, input } = pending;
-    const { folder, path, by, query } = input;
+    const { folder, path, by, query, offset = 0 } = input;
     const invalid: FolderResult = { step, text: "Invalid folder request.", error: "invalid" };
     if (!Number.isInteger(folder) || typeof path !== "string") return invalid;
     const check = () => {
@@ -89,35 +92,38 @@ export function createFolders(account: string, host: NativeFolders, transport: C
       const bytes = await host.read(account, JSON.stringify({ run, folder, path, until }));
       budget -= bytes.length;
       check();
-      const file = await readSource({ name: path, type: "", size: bytes.length, read: async () => bytes }, { room: name === "folder_search" ? 1024 * 1024 : cap, signal, readPdf });
-      if (typeof file === "string" || file.type !== "file") throw unavailable();
-      return { text: file.text, partial: Boolean(file.extent && file.extent.read < file.extent.of) };
+      return documents.get(run, folder + "/" + path, path, bytes, signal);
     };
     check();
     if (name === "folder_read") {
       const file = await read(path);
-      return { step, text: limited(file.text, file.partial) };
+      const key = folder + "/" + path;
+      const previous = versions[key];
+      const changed = previous !== undefined && previous !== file.digest;
+      const text = range(file, input, changed);
+      if (!text) return changed ? { step, text: "File changed. Read again from the start.", error: "invalid" } : invalid;
+      return { step, text, version: [key, file.digest] };
     }
     if (name !== "folder_list" && name !== "folder_search") return invalid;
     const search = name === "folder_search";
     if (search && (typeof query !== "string" || !query.trim() || query.length > 256 || (by !== "name" && by !== "text"))) return invalid;
     const listed = await control<List>("list", { run, folder, path, until, search: search ? by === "name" ? query : "" : undefined });
     if (!search || by !== "text" || typeof query !== "string") return { step, text: limited(listed.paths.join("\n"), listed.truncated) };
-    const matches: string[] = [];
+    if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) return invalid;
+    const matches = textSearch(query, offset);
     let partial = listed.truncated;
     for (const candidate of listed.paths) {
       check();
       if (budget <= 0) { partial = true; break; }
       try {
         const file = await read(candidate);
-        partial ||= file.partial;
-        if (file.text.toLowerCase().includes(query.toLowerCase())) matches.push(candidate);
+        if (!matches.add(candidate, file)) break;
       } catch {
         check();
         partial = true;
       }
     }
-    return { step, text: limited(matches.join("\n"), partial) };
+    return { step, text: matches.result(partial) };
   };
 
   /** Called on a hint and when a stream resumes with an unfinished step. The sealed
@@ -136,12 +142,12 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     const until = sent + pending.remaining_ms;
     if (signal.aborted || Date.now() >= until) return;
     const saved = session.results[pending.step];
-    const result = saved ?? await perform(run, pending, until, signal).catch((): FolderResult => ({
+    const { version, ...result }: LocalResult = saved ?? await perform(run, pending, until, signal, session.versions ?? {}).catch((): FolderResult => ({
       step: pending.step, text: "Could not read this document or folder.", error: "refused",
     }));
     signal.throwIfAborted();
     if (Date.now() >= until || !enabled()) return;
-    const noted = saved ?? await control<FolderResult>("remember", { run, step: pending.step, result });
+    const noted = saved ?? await control<FolderResult>("remember", { run, step: pending.step, result, version });
     signal.throwIfAborted();
     await exchange(run, session.token, signal, noted);
   };
@@ -149,7 +155,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
   return {
     trusted, selected, refresh, enabled, choose, add, remove: (chat: string, id: string) => change("remove", id, chat),
     forget: (id: string) => change("remove", id), prepare, answer,
-    finish: (run: string) => control("finish", { run }),
+    finish: (run: string) => { documents.clear(run); return control("finish", { run }); },
   };
 }
 

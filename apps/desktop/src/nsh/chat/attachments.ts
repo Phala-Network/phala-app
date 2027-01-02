@@ -170,7 +170,7 @@ async function read(source: Source, { readPdf, shrinkPicture, original, ...optio
 }
 
 /** `undefined` for anything that is not UTF-8 text: judging by content accepts every code file, whatever its extension. */
-function decodeText(bytes: Uint8Array): string | undefined {
+export function decodeText(bytes: Uint8Array): string | undefined {
   if (bytes.includes(0)) return undefined;
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);

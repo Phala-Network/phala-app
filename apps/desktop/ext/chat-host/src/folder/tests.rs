@@ -158,6 +158,7 @@ fn approval_is_local_to_this_chat_and_the_result_survives_restart_until_revocati
         run: "r".into(),
         step: "s".into(),
         result: json!({"text":text}),
+        version: Some(("0/note.txt".to_string(), "a".repeat(64))),
     };
     permissions
         .action(&mut handles, "account", note("first"))
@@ -183,6 +184,7 @@ fn approval_is_local_to_this_chat_and_the_result_survives_restart_until_revocati
             .unwrap()["text"],
         "first"
     );
+    assert_eq!(restored.runs["r"].versions["0/note.txt"], "a".repeat(64));
     assert!(restored.grant("r", 0, 0).is_err());
     assert!(restored.grant("r", 1, 4_000_000_000_000).is_err());
     assert!(restored.grant("r", 0, 4_000_000_000_000).is_ok());

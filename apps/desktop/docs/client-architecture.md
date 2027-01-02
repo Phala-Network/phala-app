@@ -108,8 +108,13 @@ once per backend version.
   the ordinary tool steps. The native picker, grants, open directories and
   per-run keys stay on the desktop. Reads are limited to 10 MiB per document.
   Lists and searches examine up to 2,000 entries and return up to 128 paths.
-  Text search checks extracted text and marks partial results. The service
-  waits two minutes per step. See `services/chat/openapi.yaml`.
+  A run has 32 folder steps, counted separately from web lookups. Reads use
+  one-based extracted lines within a file, PDF page or Excel sheet. A long
+  line continues by Unicode character. Text search shows matching excerpts
+  and their read positions. The app checks fresh bytes before reusing parsed
+  text in a bounded memory cache. Only digests and the ordinary step results
+  join the local sealed journal. The service waits two minutes per step.
+  See `services/chat/openapi.yaml`.
 - `src/nsh/shell.tsx` composes the desktop window. `session.ts` owns the shared
   state, browser session and navigation. The browser uses same-origin RPC
   and server-sent events. The desktop app calls the Rust module through

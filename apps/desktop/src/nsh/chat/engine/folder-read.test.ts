@@ -47,7 +47,7 @@ test("allow once, attach per chat, revoke locally and refuse a missing batch", a
   await expect(folders.prepare("a", { ...turn, folder })).rejects.toThrow("unavailable");
 });
 
-test("the document readers handle folder data and text search only returns matching names", async () => {
+test("the document readers handle folder data and text search returns matching lines", async () => {
   const host = sampleFolders({
     "agenda.md": utf8("Thursday"),
     "schedule.csv": utf8("room,seats\nStudio,12"),
@@ -80,7 +80,7 @@ test("the document readers handle folder data and text search only returns match
   for (const [path, expected] of Object.entries({ "agenda.md":"Thursday", "schedule.csv":"Studio", "note.txt":"hello", "word.docx":"Thursday", "costs.xlsx":"420", "dates.pdf":"Thursday" })) {
     expect((await ask(step(path))).text).toContain(expected);
   }
-  expect((await ask(step("", "folder_search", { by: "text", query: "thuRsDAY" }))).text).toBe("agenda.md\nword.docx\ndates.pdf");
+  expect((await ask(step("", "folder_search", { by: "text", query: "thuRsDAY" }))).text).toBe('agenda.md {"start":1} | Thursday\nword.docx {"start":1} | Thursday\ndates.pdf {"page":1,"start":1} | Thursday');
   expect((await ask(step("", "folder_search", { by: "name", query: "costs" }))).text).toBe("costs.xlsx");
   const big = (await ask(step("big.txt"))).text;
   expect(utf8(JSON.stringify(big)).length <= 32768).toBe(true);
@@ -185,4 +185,97 @@ test("an older service refusing a folder never gets a second question without it
   const sending = transport.start({ ...turn, folder, links: ["https://example.com"] }, new AbortController().signal);
   await expect(sending).rejects.toThrow(transport.folder ? "refused the folder" : "cannot use folders");
   expect(asked).toEqual(transport.folder ? [folder] : []);
+});
+
+test("continuations cover a Unicode line once, detect changes across restart and refuse invalid positions", async () => {
+  const original = '🦆"\t好'.repeat(7600);
+  const files = { "long.txt": utf8(original + "\r\nend") };
+  const host = sampleFolders(files);
+  const results: FolderResult[] = [];
+  let pending = step("long.txt");
+  const transport = idleService({ folder: async (_run, _token, _signal, result) => {
+    if (result) results.push(result);
+    return { pending };
+  } });
+  let folders = createFolders("account", host, transport, () => true);
+  await folders.choose("chat", pick);
+  await folders.prepare("chat", turn);
+  const read = async (args: object) => {
+    pending = step("long.txt", "folder_read", args);
+    await folders.answer("chat", turn.id, new AbortController().signal);
+    const result = results.at(-1);
+    if (result?.step !== pending.step) throw new Error("Missing result");
+    expect(utf8(JSON.stringify(result.text)).length <= 32768).toBe(true);
+    return result;
+  };
+  let next = { start: 1 };
+  let text = "";
+  for (let i = 0; i < 10 && next.start === 1; i++) {
+    const part = await read({ ...next, length: 1 });
+    const more = /with (\{.+\})\./.exec(part.text)?.[1];
+    if (!more) throw new Error("Missing next range");
+    expect(part.text).toContain("of 30400]");
+    expect(Object.keys(part)).toEqual(["step", "text"]);
+    text += part.text.split(" | ")[1];
+    next = JSON.parse(more);
+  }
+  expect(text === original).toBe(true);
+  expect(next).toEqual({ start: 2 });
+  expect((await read(next)).text).toContain("2 | end");
+  folders = createFolders("account", host, transport, () => true);
+  files["long.txt"] = utf8(original + "\r\nnew");
+  const changed = await read(next);
+  expect(changed.text).toContain("File changed");
+  expect(changed.text).toContain("2 | new");
+  for (const args of [{ start: 0 }, { start: 3 }, { length: -1 }, { column: 0.5 }, { page: 1 }, { sheet: null }]) {
+    expect((await read(args)).error).toBe("invalid");
+  }
+});
+
+test("one-based PDF and Excel ranges agree with text search and cache only unchanged bytes", async () => {
+  const files = {
+    "report.pdf": utf8("%PDF1"),
+    "book.xlsx": zip({
+      "xl/workbook.xml": '<sheets><sheet name="A" r:id="x"/><sheet name="B" r:id="y"/></sheets>',
+      "xl/_rels/workbook.xml.rels": '<Relationships><Relationship Id="x" Type="http://x/worksheet" Target="worksheets/first.xml"/><Relationship Id="y" Type="http://x/worksheet" Target="worksheets/second.xml"/></Relationships>',
+      "xl/worksheets/first.xml": '<row><c r="A1"><v>420</v></c></row>',
+      "xl/worksheets/second.xml": '<row><c r="A1"><v>350</v></c></row><row><c r="A2"><v>719</v></c></row>',
+    }),
+    "many.csv": utf8("row,price\n" + "item,$5\n".repeat(52)),
+  };
+  let parses = 0;
+  const host = sampleFolders(files);
+  let pending = step("");
+  const results: FolderResult[] = [];
+  const folders = createFolders("account", host, idleService({ folder: async (_run, _token, _signal, result) => {
+    if (result) results.push(result);
+    return { pending };
+  } }), () => true, async () => {
+    parses++;
+    return { pages: ["first", "second\n🦆 719"], of: 2 };
+  });
+  await folders.choose("chat", pick);
+  await folders.prepare("chat", turn);
+  const ask = async (request: FolderStep) => {
+    pending = request;
+    await folders.answer("chat", turn.id, new AbortController().signal);
+    const result = results.at(-1);
+    if (result?.step !== pending.step) throw new Error("Missing result");
+    return result.text;
+  };
+  const search = (query: string, offset = 0) => ask(step("", "folder_search", { query, offset, by: "text" }));
+  const hits = await search("719");
+  expect(hits).toContain('report.pdf {"page":2,"start":2,"column":3} | 🦆 719');
+  expect(hits).toContain('book.xlsx {"sheet":2,"start":2} | 719');
+  expect(await ask(step("book.xlsx", "folder_read", { sheet: 2, start: 2 }))).toContain("2 | 719");
+  expect(await ask(step("report.pdf", "folder_read", { length: 1 }))).toContain('{"page":2,"start":1}');
+  expect(await ask(step("report.pdf", "folder_read", { page: 2, start: 2, column: 3 }))).toContain("2:3 | 719");
+  expect(parses).toBe(1);
+  files["report.pdf"] = utf8("%PDF2");
+  expect(await ask(step("report.pdf"))).toContain("File changed");
+  expect(parses).toBe(2);
+  expect(await search("$5")).toContain("offset 50");
+  const tail = await search("$5", 50);
+  expect(tail.split("\n").length).toBe(2);
+  expect(tail).toContain('"start":53');
 });

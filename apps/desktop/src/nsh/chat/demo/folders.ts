@@ -10,11 +10,11 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
   const picked = { id: "workshop", name: "Workshop", path: "/Samples/Workshop" };
   const attached = new Set<string>();
   let trusted = false;
-  const runs = new Map<string, { chat: string; token: string; results: Record<string, FolderResult> }>();
+  const runs = new Map<string, { chat: string; token: string; versions: Record<string, string>; results: Record<string, FolderResult> }>();
   return {
     choose: async () => JSON.stringify(picked),
     async control(_account, request) {
-      const { action, chat, run, step, result, search } = JSON.parse(request);
+      const { action, chat, run, step, result, search, version } = JSON.parse(request);
       switch (action) {
         case "folders": return JSON.stringify(trusted ? [{ ...picked, chats: [...attached] }] : []);
         case "allow":
@@ -26,7 +26,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           break;
         case "begin":
           if (!attached.has(chat)) return "null";
-          if (!runs.has(run)) runs.set(run, { chat, token: "d".repeat(64), results: {} });
+          if (!runs.has(run)) runs.set(run, { chat, token: "d".repeat(64), results: {}, versions: {} });
           return JSON.stringify({ token: runs.get(run)?.token, names: [picked.name] });
         case "list": return JSON.stringify({ paths: Object.keys(files).filter((path) => path.includes(search ?? "")), truncated: false });
         case "resume": return JSON.stringify(runs.get(run)?.chat === chat ? runs.get(run) : null);
@@ -34,6 +34,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           const session = runs.get(run);
           if (!session) throw new Error("Closed");
           session.results[step] ??= result;
+          if (version) session.versions[version[0]] = version[1];
           return JSON.stringify(session.results[step]);
         }
         case "finish": runs.delete(run); break;

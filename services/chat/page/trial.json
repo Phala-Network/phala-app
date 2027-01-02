@@ -1,0 +1,86 @@
+{
+  "addresses": [
+    "https://852662251d3469317105871f58a1f54a9b85d3e2-8080.dstack-pha1-prod3.phala.network",
+    "https://263e8e68ba5bfb7321a8bb808e22faa690ab39a3-8080.dstack-pha1-prod2.phala.network"
+  ],
+  "passkeys": false,
+  "releases": {
+    "url": "https://chat.phala.team/list",
+    "root": {
+      "signatures": [
+        {
+          "keyid": "f921f9ba93dd3ccde81a27a8d371b81dc70885bd6efed8f17dac225d5231e8f6",
+          "sig": "306402306b33186cf8a6db298920f9cdfaee77557c2c0c0dd2bff56e0799380884be005d292133cf644c33d78a269b7d1e97f91e02301f1cb11dfb073b5d19cd25a533ab4f2ba238d944538765b4e8d9aeccf005892f6375c4e2dd8ec2d03aa29c1cd31a8874"
+        }
+      ],
+      "signed": {
+        "_type": "root",
+        "consistent_snapshot": true,
+        "expires": "2028-01-01T23:42:15Z",
+        "keys": {
+          "3fd2f372dd35b6b60c75eaff7661c43b1fa333c89afa0596d3b98e78fac36a4f": {
+            "keytype": "ed25519",
+            "keyval": {
+              "public": "beadafdc7aac52f9e96d2601e0b9366e281fc0b257e337f4de43d57bfe22616b"
+            },
+            "scheme": "ed25519",
+            "x-tuf-on-ci-online-uri": "file2:online-key"
+          },
+          "f921f9ba93dd3ccde81a27a8d371b81dc70885bd6efed8f17dac225d5231e8f6": {
+            "keytype": "ecdsa",
+            "keyval": {
+              "public": "-----BEGIN PUBLIC KEY-----\nMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAERHCxrnlyO+8VPP5zolGBNH5dhZG9lPk0\nzHP7IeN+ogqsPxSDblcZu600rFpU5lTXgXrEnNCJBt9CENCFEIxOK/STau+C8jXD\n0x2C4/w07JmmNaIcqSjCs2qaWpNITuhX\n-----END PUBLIC KEY-----\n"
+            },
+            "scheme": "ecdsa-sha2-nistp384",
+            "x-tuf-on-ci-keyowner": "@trial"
+          }
+        },
+        "roles": {
+          "root": {
+            "keyids": [
+              "f921f9ba93dd3ccde81a27a8d371b81dc70885bd6efed8f17dac225d5231e8f6"
+            ],
+            "threshold": 1
+          },
+          "snapshot": {
+            "keyids": [
+              "3fd2f372dd35b6b60c75eaff7661c43b1fa333c89afa0596d3b98e78fac36a4f"
+            ],
+            "threshold": 1,
+            "x-tuf-on-ci-expiry-period": 14,
+            "x-tuf-on-ci-signing-period": 13
+          },
+          "targets": {
+            "keyids": [
+              "f921f9ba93dd3ccde81a27a8d371b81dc70885bd6efed8f17dac225d5231e8f6"
+            ],
+            "threshold": 1
+          },
+          "timestamp": {
+            "keyids": [
+              "3fd2f372dd35b6b60c75eaff7661c43b1fa333c89afa0596d3b98e78fac36a4f"
+            ],
+            "threshold": 1,
+            "x-tuf-on-ci-expiry-period": 14,
+            "x-tuf-on-ci-signing-period": 13
+          }
+        },
+        "spec_version": "1.0.31",
+        "version": 1,
+        "x-tuf-on-ci-expiry-period": 365,
+        "x-tuf-on-ci-signing-period": 60
+      }
+    }
+  },
+  "signIn": {
+    "redpill": {
+      "client": "GMwVD6PdJFcYohEI",
+      "scope": "openid profile user:org:read",
+      "authorize": "https://clerk.redpill.ai/oauth/authorize",
+      "token": "https://clerk.redpill.ai/oauth/token",
+      "account": "https://service.redpill.ai/api/oauth/account",
+      "key": "https://service.redpill.ai/api/oauth/key",
+      "balance": "https://service.redpill.ai/api/oauth/balance"
+    }
+  }
+}

@@ -274,6 +274,19 @@ export const computerSample: Sample & { steps: readonly SampleStep[] } = {
   ],
 };
 
+/** What a question in a chat with a folder gets. */
+export const folderSample: Sample & { steps: readonly SampleStep[] } = {
+  prompt: "When is the workshop?", title: "Workshop notes",
+  text: "The workshop starts at 10 am on Thursday. The studio has 12 seats.",
+  steps: [
+    { name: "folder_list", input: { folder: 0, path: "" }, printed: ["agenda.md\nschedule.csv\nold/"] },
+    { name: "folder_search", input: { folder: 0, path: "", by: "text", query: "workshop" }, printed: ["agenda.md"] },
+    { name: "folder_read", input: { folder: 0, path: "agenda.md" }, printed: ["Thursday, 10 am — workshop"] },
+    { name: "folder_read", input: { folder: 0, path: "schedule.csv" }, printed: ["room,seats\nStudio,12"] },
+    { name: "folder_read", input: { folder: 0, path: "old/plan.pdf" }, printed: ["Could not read this document or folder."], error: "refused" },
+  ],
+};
+
 const known: readonly Sample[] = Object.values(samples);
 
 const fallback: Sample = {

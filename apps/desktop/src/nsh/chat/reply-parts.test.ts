@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import type { MessagePart } from "./engine/types";
-import { shownParts } from "./reply-parts";
+import { replyRows, shownParts } from "./reply-parts";
 
 const thought = (text: string, ms = 1): MessagePart => ({ type: "reasoning", text, ms });
 const text = (words: string): MessagePart => ({ type: "text", text: words });
@@ -16,4 +16,10 @@ test("an empty line in the middle of thinking neither ends it nor begins an answ
 test("thinking before and after an answer stays apart", () => {
   const parts = [thought("One"), text("Hello"), thought("two")];
   expect(shownParts(parts)).toEqual(parts.map((part, index) => ({ index, part })));
+});
+
+test("steps in a folder that follow one another are one row, with the thoughts between them", () => {
+  const step = (name: string): MessagePart => ({ type: "tool", callId: name, name, state: "output-available", input: {} });
+  const parts = [thought("One"), step("folder_list"), thought("two"), step("folder_read"), thought("three"), text("Hello"), step("folder_read"), step("run_command"), step("folder_read")];
+  expect(replyRows(shownParts(parts)).map(({ index, work }) => work ? work.map((item) => item.index) : index)).toEqual([0, [1, 2, 3], 4, 5, [6], 7, [8]]);
 });

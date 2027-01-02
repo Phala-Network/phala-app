@@ -1,5 +1,5 @@
 // What of a reply's parts has a place on the page.
-import type { MessagePart } from "./engine/types";
+import type { MessagePart, ToolPart } from "./engine/types";
 
 /** A part and its place in the reply. */
 export interface ShownPart { index: number; part: MessagePart }
@@ -18,4 +18,22 @@ export function shownParts(parts: readonly MessagePart[]): ShownPart[] {
     } else shown.push({ index, part });
   });
   return shown;
+}
+
+/** A step in a folder of the user's computer. Every device shows it, also those without access to folders. */
+export const isFolderStep = (part: MessagePart | undefined): part is ToolPart => part?.type === "tool" && part.name.startsWith("folder_");
+
+/** What has a row of its own in the reply. `work`: the steps in a folder that follow one another, with the thoughts between them. */
+export interface ReplyRow extends ShownPart { work?: readonly ShownPart[] }
+
+export function replyRows(shown: readonly ShownPart[]): ReplyRow[] {
+  const rows: ReplyRow[] = [];
+  for (const item of shown) {
+    if (!isFolderStep(item.part)) { rows.push(item); continue; }
+    const before = rows.findLastIndex(({ part }) => part.type !== "reasoning");
+    const work = rows[before]?.work;
+    if (work) rows.splice(before, rows.length, { ...rows[before]!, work: [...work, ...rows.slice(before + 1), item] });
+    else rows.push({ ...item, work: [item] });
+  }
+  return rows;
 }

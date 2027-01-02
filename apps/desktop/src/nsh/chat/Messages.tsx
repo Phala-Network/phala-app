@@ -20,12 +20,12 @@ import { FileCards } from "./preview/FileCards";
 import { PreviewCard, PreviewCards } from "./preview/Preview";
 import type { ReadAloud } from "./read-aloud";
 import { cutShort, endedBy, shownProof } from "./reply-end";
-import { shownParts } from "./reply-parts";
+import { isFolderStep, replyRows, type ShownPart, shownParts } from "./reply-parts";
 import type { SaveFile } from "./save-file";
 import { smoothText } from "./smooth-text";
 import type { ThinkingLevel } from "./thinking";
 import type { ReturnedEdit } from "./unsent";
-import { ComputerStep, ComputerUse, filesNote } from "./Computer";
+import { ComputerStep, ComputerUse, filesNote, FolderWork } from "./Computer";
 import { LinkedPage, readingOf, UnreadLinks } from "./LinkedPage";
 import { unreadLinks } from "./engine/links";
 import { costOf, isPlan, linksFor, openPlan, plannedFor, workIn } from "./engine/research";
@@ -404,7 +404,7 @@ export function Reply(props: {
   /** Where the model wrote more than the plan, that shows above the card. */
   const onlyPlan = () => Boolean(planned()) && text().split("\n").filter((line) => line.trim()).length === planned()!.length;
   /** Each part that shows, with its place among all. */
-  const shown = computed(() => onlyPlan() ? [] : shownParts(parts()).filter(({ index }) => index >= work() || workOpen()));
+  const shown = computed(() => onlyPlan() ? [] : replyRows(shownParts(parts()).filter(({ index }) => index >= work() || workOpen())));
   const brokenStep = (index: number) => {
     const step = parts()[index];
     return step?.type === "step" && step.notes === undefined && (!streaming() || parts().slice(index + 1).some(({ type }) => type === "step"));
@@ -455,7 +455,9 @@ export function Reply(props: {
       <Text role="header" accessibilityLevel={2} accessibilityLabel={t("message.from", { model: props.modelName })} class="truncate text-sm font-medium text-muted-foreground">{props.modelName}</Text>
       <If when={work()}><WorkLine message={props.message} of={props.research && plannedFor(props.research.chat, props.message)?.length} cost={streaming() || !price() ? undefined : costOf(props.message, price()!)} open={workOpen()} onToggle={() => props.unfolded.toggle(props.message.id, WORK)} /></If>
       <Each of={shown().map(({ index }) => index)}>
-        {(index, place) => <Part part={shown()[place()]?.part} broken={brokenStep(index())} sources={sources()} active={active(place())} complete={props.message.status === "done"} onFlow={place() === shown().length - 1 ? flows.set : undefined} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} onText={props.actions && ((page) => props.actions!.preview(readingOf(props.message.id, page)))} found={props.found?.(index())} instead={instead} />}
+        {(index, place) => <If when={shown()[place()]?.work} else={<Part part={shown()[place()]?.part} broken={brokenStep(index())} sources={sources()} active={active(place())} complete={props.message.status === "done"} onFlow={place() === shown().length - 1 ? flows.set : undefined} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} onText={props.actions && ((page) => props.actions!.preview(readingOf(props.message.id, page)))} found={props.found?.(index())} instead={instead} />}>
+          {(steps) => <FolderSteps steps={steps()} active={active(place())} isOpen={(index) => props.unfolded.has(props.message.id, index)} onToggle={(index) => props.unfolded.toggle(props.message.id, index)} />}
+        </If>}
       </Each>
       <If when={planned()}>{(steps) => <PlanCard id={props.message.id} steps={steps()} offer={props.research!.offer!()} />}</If>
       <If when={settled() && props.last && !planned() && props.research && isPlan(props.research.chat, props.message) && props.message.status === "done"}><Note text={t("research.noPlan")} /></If>
@@ -558,6 +560,25 @@ function Again(props: { message: AssistantMessage; actions: MessageActions }) {
   return (
     <If when={!disabled()} else={<Action label={t("message.regenerate")} icon={icons.refreshCw} disabled onPress={() => {}} />}>
       <ActionsButton label={t("message.regenerate")} icon={icons.refreshCw} sections={sections()} />
+    </If>
+  );
+}
+
+/** One step in a folder stands for itself. More of them are folded into one line. */
+function FolderSteps(props: { steps: readonly ShownPart[]; active: boolean; /** By place among the reply's parts. */ isOpen: (index: number) => boolean; onToggle: (index: number) => void }) {
+  /** Apart from those of its steps, and from `WORK`. */
+  const all = () => -2 - props.steps[0]!.index;
+  const step = (place: number) => { const item = props.steps[place]; return item && isFolderStep(item.part) ? item.part : undefined; };
+  const thought = (place: number) => { const item = props.steps[place]; return item?.part.type === "reasoning" ? item.part : undefined; };
+  const row = (index: number, place: () => number) => <>
+    <If when={step(place())}>{(part) => <ComputerStep part={part()} active={props.active && place() === props.steps.length - 1} open={props.isOpen(index)} onToggle={() => props.onToggle(index)} />}</If>
+    <If when={thought(place())}>{(part) => <Reasoning part={part()} text={part().text} active={false} open={props.isOpen(index)} onToggle={() => props.onToggle(index)} />}</If>
+  </>;
+  return (
+    <If when={props.steps.length > 1} else={row(props.steps[0]!.index, () => 0)}>
+      <FolderWork steps={props.steps.flatMap(({ part }) => isFolderStep(part) ? part : [])} active={props.active} open={props.isOpen(all())} onToggle={() => props.onToggle(all())}>
+        <Each of={props.steps.map(({ index }) => index)}>{(index, place) => row(index(), place)}</Each>
+      </FolderWork>
     </If>
   );
 }

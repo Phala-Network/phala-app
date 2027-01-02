@@ -4,6 +4,7 @@ import { Button, icons, Muted, type Pane, PaneBack, Panes, panesFit, Section, Se
 import type { Account, AccountStore } from "./account-store";
 import { AccountAvatar } from "./Account";
 import { ComputerSetting, ComputerSwitch } from "./package/computer-ui";
+import { FolderSetting } from "./package/folder-ui";
 import { setLock } from "./AppLock";
 import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dialogs";
 import { offered } from "./engine/trial";
@@ -299,6 +300,7 @@ export function ChatSettings(props: ChatSettingsProps) {
             </SettingRow>
           </If>
         </Section>
+        <FolderSetting store={store} />
         <If when={props.vault}>{(vault) => <VaultSettings vault={vault()} onDelete={() => store.unsent.clear(undefined, true)} />}</If>
       </If>
     </View>

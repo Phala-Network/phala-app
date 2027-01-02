@@ -115,6 +115,11 @@ once per backend version.
   text in a bounded memory cache. Only digests and the ordinary step results
   join the local sealed journal. The service waits two minutes per step.
   See `services/chat/openapi.yaml`.
+  A reply works either in the cloud computer or in folders, so choosing one in
+  the line under the message box takes the other off. The list of trusted
+  folders in the settings is staged like the engine, by `package/folder-ui.ts`.
+  Where the last reply read a folder that this device does not have, a line
+  above the message box says that the question goes without it.
 - `src/nsh/shell.tsx` composes the desktop window. `session.ts` owns the shared
   state, browser session and navigation. The browser uses same-origin RPC
   and server-sent events. The desktop app calls the Rust module through

@@ -1,5 +1,5 @@
 import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked } from "nsh";
-import type { NativeFolders } from "./engine/folder-read";
+import type { NativeFolders, Trusted } from "./engine/folder-read";
 import { folderEngine } from "./package/folder-read";
 import { usesComputer } from "./package/computer";
 import { editsDocuments } from "./package/documents";
@@ -23,6 +23,7 @@ import type { AskWindow } from "./AskWindow";
 import { downloadFile, type SaveFile } from "./save-file";
 import type { Shares } from "./service/shares";
 import { createSharedLinks } from "./share/links";
+import { isFolderStep } from "./reply-parts";
 import { createReadAloud, type Voices } from "./read-aloud";
 import { createUnsent, type ErasedNews, NEW } from "./unsent";
 import { type Attachment, ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type Message, type WholeProject } from "./engine/types";
@@ -117,6 +118,9 @@ export type ChatStore = ReturnType<typeof createChatStore>;
 /** The engine as signals, for one mounted page. */
 /** What decides which tools a message may use, beside its chat. */
 export interface Asks { model: string; /** It asks for the plan of a research. */ research: boolean }
+
+/** What the folders of the open chat are to its next message. The first six say why none can be used. */
+export type FolderUse = "unavailable" | "noKeyStore" | "lostKey" | "temporary" | "otherModel" | "research" | "offline" | "gone" | "on";
 
 export type ComputerUse = "on" | "preparing" | "offline" | "off" | "temporary" | "otherModel" | "settings" | "unavailable" | "research";
 
@@ -251,6 +255,27 @@ export function createChatStore(options: ChatStoreOptions) {
 
   const selected = computed(() => state().conversations.find(({ id }) => id === state().selectedId)!);
   const messages = computed(() => activePath(selected()));
+
+  /** The folders of the open chat. */
+  const foldersOn = (): readonly Trusted[] => !selected().temporary && folders?.selected(selected().id) || [];
+  const usedFolder = () => {
+    const last = messages().at(-1);
+    return last?.role === "assistant" && (last.parts.some(isFolderStep) || last.error?.kind === "folderKeyLost" || last.error?.kind === "folderNoKeyStore");
+  };
+  // A new chat that is left ends, but what is written there comes back in the next one, and so do its folders.
+  let blank: string | undefined;
+  if (folders) effect(() => {
+    const { id, messages, body, temporary } = selected();
+    if (messages.length || body || temporary) return;
+    untracked(() => {
+      const before = blank;
+      blank = id;
+      if (!before || before === id || conversationOf(before)) return;
+      for (const folder of folders.selected(before)) void folders.add(id, folder.id).then(() => folders.remove(before, folder.id)).catch(() => {});
+    });
+  });
+  // They may have been moved while the user was elsewhere.
+  if (folders) effect(() => { if (lifecycle() === "active" && features()?.folder) untracked(() => void folders.refresh().catch(() => {})); });
 
   const projects = computed(() => [...state().projects].sort((a, b) => a.createdAt - b.createdAt));
   const project = computed(() => projects().find(({ id }) => id === selected().project));
@@ -506,6 +531,22 @@ export function createChatStore(options: ChatStoreOptions) {
       if (history.settingsUnreadable || history.state === "failed" || (models().length && !listed)) return "unavailable";
       if (mayCompute() && computerReady) return listed ? "on" : "preparing";
       return computerFailed ? "unavailable" : "preparing";
+    },
+    foldersOn,
+    /** Why this computer cannot open what it keeps of folders, where the open chat has used one. */
+    foldersBlocked: () => foldersOn().length || usedFolder() ? folders?.blocked() : undefined,
+    /** The last reply read a folder that is not added here: it was on another device, or is taken off. */
+    folderElsewhere: () => !foldersOn().length && usedFolder(),
+    /** What such a message of the open chat may do with its folders. */
+    folderUse({ model, research }: Asks): FolderUse {
+      if (features() && !features()!.folder) return "unavailable";
+      const blocked = folders?.blocked();
+      if (blocked) return blocked;
+      if (selected().temporary) return "temporary";
+      if (models().some(({ id }) => id === model) && !takesTools(model)) return "otherModel";
+      if (research) return "research";
+      if (!online() || state().channel.state === "failed") return "offline";
+      return foldersOn().some(({ available }) => !available) ? "gone" : "on";
     },
     setChatComputer: (on: boolean) => batch(() => { engine.setChatComputer(on); unsent.noteComputer(on); }),
     /** Whether the next message of the open chat asks for a research. */

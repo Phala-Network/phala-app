@@ -31,6 +31,8 @@ const permission = async ({ name, path }: Chosen) => await ask({
 }) === "allow";
 const unavailable = () => new ChatError("folderUnavailable", "The folder is unavailable.");
 const batch = "folder-read";
+/** In one chat, as the native part keeps it. */
+const MAX_FOLDERS = 8;
 const cap = 32 * 1024;
 const limited = (text: string, more = false) => {
   const result = fit({ unit: "percent", pieces: [text], of: 1 }, cap - 64);
@@ -179,7 +181,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
   };
 
   return {
-    blocked, startOver, trusted, selected, refresh, enabled, choose, add, remove: (chat: string, id: string) => change("remove", id, chat),
+    blocked, startOver, trusted, selected, full: (chat: string) => selected(chat).length >= MAX_FOLDERS, refresh, enabled, choose, add, remove: (chat: string, id: string) => change("remove", id, chat),
     forget: (id: string) => change("remove", id), prepare, answer,
     finish: (run: string) => { documents.clear(run); return control("finish", { run }); },
   };

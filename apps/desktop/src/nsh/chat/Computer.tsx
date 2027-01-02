@@ -1,10 +1,11 @@
 // The user's computer: what a reply shows of each step there, whether models may use it, and its files.
-import { effect, signal, Storage, Text, untracked, View } from "nsh";
-import { Button, Icon, icons, PressTarget, Unfold, WorkingMark } from "../ui";
+import { effect, type JSX, signal, Storage, Text, untracked, View } from "nsh";
+import { Button, Icon, icons, LIT_QUIET, PressTarget, Unfold, WorkingMark } from "../ui";
 import type { AssistantMessage, GivenFile, Message, ToolPart } from "./engine/types";
 import { countText, sentences, t, type TextKey } from "./i18n";
 import { savedAs } from "./preview/FileCards";
 import { saveItem } from "./preview/save";
+import { isFolderStep } from "./reply-parts";
 import type { ChatStore } from "./store";
 
 const TOLD = "chat.computerStep";
@@ -20,8 +21,7 @@ const known = <T extends string>(all: readonly T[], one: string | undefined) => 
 const words = (value: unknown) => typeof value === "string" ? value : "";
 const nameOf = (part: ToolPart) => words(part.input.path).split("/").filter(Boolean).at(-1) ?? "";
 
-/** Folder steps are display-only on every device, including builds without folder access. */
-const folderStep = (part: ToolPart) => part.name.startsWith("folder_");
+const folderStep = (part: ToolPart): boolean => isFolderStep(part);
 
 /** Of a tool of another app, in a chat that was taken over. */
 const isOthers = ({ name, error }: ToolPart) => !error && !["run_command", "write_file", "edit_file", "give_file"].includes(name);
@@ -29,15 +29,12 @@ const isOthers = ({ name, error }: ToolPart) => !error && !["run_command", "writ
 /** One line that says what was done, or why not. */
 function labelOf(part: ToolPart, active: boolean): string {
   const { name, state, error, output } = part;
+  const stage = state !== "input-available" ? error ? "failed" : "done" : active ? "running" : "unfinished";
   if (folderStep(part)) {
-    const action = name === "folder_list" ? "list" : name === "folder_search" ? "search" : name === "folder_read" ? "read" : "step";
-    const label = t(`folderStep.${action}`, { path: words(part.input.path) || t("folderStep.root") });
-    if (error) return t("folderStep.failed", { label });
-    if (state === "input-available" && !active) return t("folderStep.unfinished", { label });
-    return label;
+    const action = known(["list", "search", "read"], name.slice("folder_".length));
+    return action ? t(`folderStep.${action}.${stage}`, { path: words(part.input.path) || t("folderStep.root"), query: words(part.input.query) }) : t("folderStep.step");
   }
   if (error && !["invalid", "refused", "tooLarge", "storageFull", "limit"].includes(error)) return t(`computer.${known(ENDS, error) ?? "unavailable"}`);
-  const stage = state !== "input-available" ? error ? "failed" : "done" : active ? "running" : "unfinished";
   const [command] = words(part.input.command).trim().split("\n");
   if (name === "run_command" && command) return t(stage === "done" && (output?.killed || output?.exit) ? "computer.run.failed" : `computer.run.${stage}`, { command });
   const file = nameOf(part);
@@ -63,8 +60,9 @@ function noteOf({ error, output, shortened }: ToolPart): string {
 /** One step of a reply. Models and programs wrote what is in it, so it is shown as text and nothing else. */
 export function ComputerStep(props: { part: ToolPart; active: boolean; open: boolean; onToggle: () => void }) {
   const label = () => labelOf(props.part, props.active);
-  const input = () => (folderStep(props.part) || isOthers(props.part) ? Object.keys(props.part.input).length ? JSON.stringify(props.part.input, null, 2) : "" : words(props.part.input.command) || words(props.part.input.content) || (Object.keys(props.part.input).length && !nameOf(props.part) ? JSON.stringify(props.part.input, null, 2) : "")).trimEnd();
-  const written = () => props.part.output?.text?.replace(/\n$/, "") ?? "";
+  const input = () => folderStep(props.part) ? "" : (isOthers(props.part) ? Object.keys(props.part.input).length ? JSON.stringify(props.part.input, null, 2) : "" : words(props.part.input.command) || words(props.part.input.content) || (Object.keys(props.part.input).length && !nameOf(props.part) ? JSON.stringify(props.part.input, null, 2) : "")).trimEnd();
+  /** Why a folder step failed is told to the model in fixed words. */
+  const written = () => folderStep(props.part) && props.part.error ? "" : props.part.output?.text?.replace(/\n$/, "") ?? "";
   const note = () => noteOf(props.part);
   const edit = () => props.part.name === "edit_file" && words(props.part.input.old_string) ? { before: words(props.part.input.old_string), after: words(props.part.input.new_string) } : undefined;
   const opens = () => Boolean(input() || edit() || written() || note());
@@ -74,7 +72,7 @@ export function ComputerStep(props: { part: ToolPart; active: boolean; open: boo
       <View class="gap-2">
         <PressTarget disabled={!opens()} accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
           class="min-h-7 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control)">
-          <If when={props.active && props.part.state === "input-available"} else={<Icon source={icons.monitor} size={14} muted />}><WorkingMark working /></If>
+          <If when={props.active && props.part.state === "input-available"} else={<Icon source={folderStep(props.part) ? icons.folder : icons.monitor} size={14} muted />}><WorkingMark working /></If>
           <Text class="line-clamp-2 min-w-0 shrink text-sm text-muted-foreground">{label()}</Text>
           <If when={opens()}><Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted /></If>
         </PressTarget>
@@ -82,12 +80,37 @@ export function ComputerStep(props: { part: ToolPart; active: boolean; open: boo
           <Unfold class="gap-3 rounded-(--radius-group) bg-muted px-4 py-3">
             <If when={input()}><Passage title={t(props.part.name === "run_command" ? "computer.command" : "computer.content")} text={input()} /></If>
             <If when={edit()}>{(edit) => <><Passage title={t("computer.before")} text={edit().before} /><Passage title={t("computer.after")} text={edit().after} /></>}</If>
-            <If when={written()}><Passage title={t("computer.output")} text={written()} /></If>
+            <If when={written()}><Passage title={t(!folderStep(props.part) ? "computer.output" : props.part.name === "folder_read" ? "computer.content" : "folder.files")} text={written()} /></If>
             <If when={note()}><Text class="text-xs leading-4 text-muted-foreground">{note()}</Text></If>
           </Unfold>
         </If>
       </View>
     </If>
+  );
+}
+
+/** Steps in a folder that follow one another: what goes on now, then what was done. Opens to the steps. */
+export function FolderWork(props: { steps: readonly ToolPart[]; active: boolean; open: boolean; onToggle: () => void; children: JSX.Element }) {
+  const running = () => { const last = props.steps.at(-1); return props.active && last?.state === "input-available" ? last : undefined; };
+  const label = () => {
+    const now = running();
+    if (now) return labelOf(now, true);
+    const done = props.steps.filter(({ state }) => state === "output-available");
+    const read = new Set(done.filter(({ name }) => name === "folder_read").map(({ input }) => `${input.folder} ${words(input.path)}`)).size;
+    const searched = done.filter(({ name }) => name === "folder_search").length;
+    const missed = props.steps.length - done.length;
+    return [read ? countText("folder.read", read) : !searched && done.length && t("folder.looked"), searched && countText("folder.searched", searched), missed && countText("folder.missed", missed)].filter(Boolean).join(" · ");
+  };
+  return (
+    <View class="gap-2">
+      <PressTarget accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
+        class={`-ml-2 min-h-7 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
+        <If when={running()} else={<Icon source={icons.folder} size={14} muted />}><WorkingMark working /></If>
+        <Text class="line-clamp-2 min-w-0 shrink text-sm text-muted-foreground">{label()}</Text>
+        <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted />
+      </PressTarget>
+      <If when={props.open}><Unfold class="gap-2 pl-5">{props.children}</Unfold></If>
+    </View>
   );
 }
 

@@ -15,6 +15,7 @@ import { ModelName, ModelPicker } from "./ModelPicker";
 import { notify } from "../ui/Notifications";
 import { binDate, restore } from "./dialogs";
 import { textSizeOf } from "./Projects";
+import { startFoldersOver } from "./folders-over";
 import { Queue } from "./Queue";
 import type { Asks, ChatStore } from "./store";
 import { Trouble } from "./Trouble";
@@ -307,7 +308,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     else if (full) notify(t("dictation.full"), "neutral");
     else if (wanted) notify(t("composer.unsent"), "neutral");
   };
-  const canResearch = () => store.researches(store.model()) && !store.selected().temporary;
+  const canResearch = () => store.researches(store.model()) && !store.selected().temporary && !store.foldersOn().length;
   const researches = () => store.researching() && canResearch();
   const choosing = signal(false);
   /** A phone on its side with the keyboard up has room for one row: a line of the field, and sending. The rest is back when the keyboard goes, and stays while the list of models is open: that is part of it, and the keyboard is for its search. */
@@ -333,7 +334,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
           { label: t("composer.images"), icon: icons.image, symbol: "photo", disabled: full(), onSelect: () => void addAttachments(store, t("attach.images"), pickImages).then(refocusAfter) },
           { label: t("composer.files"), icon: icons.paperclip, symbol: "paperclip", disabled: full(), onSelect: () => void addAttachments(store, t("attach.files"), pickFiles).then(refocusAfter) },
         ] }, ...(store.features().research ? [{ actions: [
-          { label: t(store.selected().temporary ? "research.temporary" : !canResearch() ? "research.otherModel" : researches() ? "research.turnOff" : "research.title"), icon: icons.listChecks, symbol: "checklist" as const, disabled: !canResearch(), onSelect: () => { store.setResearching(!researches()); refocusAfter(); } },
+          { label: t(store.selected().temporary ? "research.temporary" : store.foldersOn().length ? "folder.research" : !canResearch() ? "research.otherModel" : researches() ? "research.turnOff" : "research.title"), icon: icons.listChecks, symbol: "checklist" as const, disabled: !canResearch(), onSelect: () => { store.setResearching(!researches()); refocusAfter(); } },
         ] }] : [])]}>
         <Icon source={icons.plus} />
       </ActionMenu>
@@ -503,9 +504,20 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; 
     if (state === "verified" && store.models().length && !store.selectedModel()) {
       return { tone: "warning", icon: icons.triangleAlert, text: t("composer.modelGone"), retry: t("composer.chooseModel"), act: props.onChooseModel };
     }
+    const blocked = store.foldersBlocked();
+    if (state === "verified" && blocked) return { tone: "warning", icon: icons.triangleAlert, text: t(`folder.${blocked}`), ...blocked === "lostKey" && { retry: t("folder.startOver"), act: () => void startFoldersOver(store) } };
+    const folders = store.foldersOn();
+    if (state === "verified" && folders.length) {
+      const use = store.folderUse(store.asks());
+      if (use === "otherModel") return { tone: "warning", icon: icons.triangleAlert, text: t("folder.otherModel"), retry: t("composer.chooseModel"), act: props.onChooseModel };
+      if (use === "unavailable") return { tone: "warning", icon: icons.triangleAlert, text: t("folder.unavailableAbout"), retry: t("folder.takeOff"), act: () => { for (const { id } of folders) void store.folders!.remove(selected.id, id).catch(() => {}); } };
+      const gone = folders.find(({ available }) => !available);
+      if (gone) return { tone: "warning", icon: icons.triangleAlert, text: t("folder.goneAbout", { name: gone.name }), retry: t("folder.takeOff"), act: () => void store.folders!.remove(selected.id, gone.id).catch(() => {}) };
+    }
     if (state === "verified" && tooLong(store, props.attachments, selected)) {
       return { tone: "warning", icon: icons.triangleAlert, text: t("composer.filesTooLong") };
     }
+    if (store.folderElsewhere()) return { tone: "neutral", icon: icons.folder, text: t("folder.elsewhere") };
     if (store.unsent.lasting() === false && !told()) return { tone: "neutral", icon: icons.info, text: t("drafts.unkept"), retry: t("common.ok"), act: tell };
     return undefined;
   };

@@ -64,6 +64,7 @@ impl Run {
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 enum Action {
     Clear,
+    StartOver,
     Folders {
         chat: Option<String>,
     },
@@ -125,7 +126,11 @@ impl Grant {
             .and_then(|s| s.to_str())
             .ok_or_else(denied)?
             .to_owned();
-        if !path.is_absolute() || name.contains(['/', '\\']) || name.contains(char::is_control) {
+        if path.to_str().is_none()
+            || !path.is_absolute()
+            || name.contains(['/', '\\'])
+            || name.contains(char::is_control)
+        {
             return Err(denied());
         }
         let root = Root::open(&path)?;
@@ -163,13 +168,18 @@ impl Handles {
 
 impl Permissions {
     fn load(values: &SealedValues, place: &str) -> io::Result<Self> {
+        Self::opened(values, place, values.open(place)?)
+    }
+
+    fn opened(values: &SealedValues, place: &str, opened: Opened) -> io::Result<Self> {
         let Opened::Ready {
-            items,
+            mut items,
             unreadable: 0,
-        } = values.open(place)?
+        } = opened
         else {
             return Err(denied());
         };
+        items.retain(|(key, _)| !key.starts_with("attached."));
         let mut saved = match items.as_slice() {
             [] => Self::default(),
             [(key, text)] if key == "permissions" => serde_json::from_str(text)?,
@@ -211,7 +221,7 @@ impl Permissions {
         action: Action,
     ) -> io::Result<Value> {
         match action {
-            Action::Clear => return Err(denied()),
+            Action::Clear | Action::StartOver => return Err(denied()),
             Action::Folders { .. } | Action::List { .. } => return Err(denied()),
             Action::Dismiss { id } => {
                 if handles.chosen.get(account).is_some_and(|g| g.id == id) {
@@ -404,6 +414,9 @@ impl ChatFolders {
             if matches!(action, Action::Clear) {
                 clear_account(&account)?;
                 return Ok("null".into());
+            }
+            if matches!(action, Action::Folders { .. }) && values().ok().flatten().is_none() {
+                return Ok(json!({"blocked":"noKeyStore","attached":false}).to_string());
             }
             if matches!(action, Action::List { .. }) {
                 return bounded(move || Ok(Store::new(&account)?.control(action)?.to_string()));

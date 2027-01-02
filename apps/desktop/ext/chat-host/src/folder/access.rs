@@ -1,7 +1,7 @@
 //! The permissions lock never spans I/O on a user's drive. A slow drive can
 //! keep an OS thread, but cannot hold up revocation or unrelated chats.
 use super::*;
-use std::{sync::mpsc, thread, time::Instant};
+use std::{collections::HashSet, sync::mpsc, thread, time::Instant};
 use tokio::sync::Semaphore;
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -75,21 +75,69 @@ impl<'a> Store<'a> {
         let mut handles = self.handles.lock().map_err(|_| denied())?;
         let place = format!("chat folders.{}", self.account);
         let mut permissions = Permissions::load(self.values, &place)?;
+        let attached = |p: &Permissions| {
+            p.grants
+                .iter()
+                .flat_map(|g| g.chats.iter().cloned())
+                .collect::<HashSet<_>>()
+        };
+        let before = save.then(|| attached(&permissions));
         let answer = work(&mut handles, &mut permissions)?;
-        if save {
+        if let Some(before) = before {
+            // A key loss on restart must not turn a folder question into a plain
+            // one. Only the presence of a sealed, hash-named marker is needed.
+            let after = attached(&permissions);
+            for chat in after.difference(&before) {
+                self.values.set(&place, &format!("attached.{chat}"), "")?;
+            }
             self.values
                 .set(&place, "permissions", &serde_json::to_string(&permissions)?)?;
+            for chat in before.difference(&after) {
+                self.values.remove(&place, &format!("attached.{chat}"))?;
+            }
         }
         handles.schedule(self.account, &permissions);
         Ok(answer)
     }
 
+    fn folders(&self, chat: Option<String>, reset: bool) -> io::Result<Value> {
+        let mut handles = self.handles.lock().map_err(|_| denied())?;
+        let place = format!("chat folders.{}", self.account);
+        let opened = self.values.open(&place)?;
+        let lost = matches!(
+            opened,
+            Opened::KeyMissing
+                | Opened::Ready {
+                    unreadable: 1..,
+                    ..
+                }
+        );
+        if reset {
+            if !lost {
+                return Err(denied());
+            }
+            handles.clear(self.account, self.values)?;
+            return Ok(Value::Null);
+        }
+        if !matches!(opened, Opened::Ready { unreadable: 0, .. }) {
+            let attached = chat
+                .map(|id| self.values.contains(&place, &format!("attached.{id}")))
+                .transpose()?
+                .unwrap_or(false);
+            return Ok(
+                json!({"blocked":if lost { "lostKey" } else { "noKeyStore" }, "attached":attached}),
+            );
+        }
+        let p = Permissions::opened(self.values, &place, opened)?;
+        handles.schedule(self.account, &p);
+        drop(handles);
+        Ok(display(p.grants, chat.is_none()))
+    }
+
     pub fn control(&self, action: Action) -> io::Result<Value> {
         match action {
-            Action::Folders { chat } => {
-                let grants = self.with(false, |_, p| Ok(p.grants.clone()))?;
-                return Ok(display(grants, chat.is_none()));
-            }
+            Action::Folders { chat } => return self.folders(chat, false),
+            Action::StartOver => return self.folders(None, true),
             Action::List {
                 run,
                 folder,

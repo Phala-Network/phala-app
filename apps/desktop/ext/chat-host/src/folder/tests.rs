@@ -373,3 +373,69 @@ fn a_stuck_read_holds_neither_permissions_nor_other_files_and_is_rechecked() {
     fs::rename(docs.path(), &moved).unwrap();
     fs::rename(moved, docs.path()).unwrap();
 }
+
+#[test]
+fn a_lost_key_blocks_only_attached_chats_until_an_explicit_reset() {
+    let top = tempfile::tempdir().unwrap();
+    let handles = Mutex::new(Handles::default());
+    let no_store = SealedValues::new(top.path().into(), || None);
+    let mut store = Store {
+        account: "a",
+        values: &no_store,
+        handles: &handles,
+    };
+    let list = |chat: &str| Action::Folders {
+        chat: Some(chat.to_string()),
+    };
+    assert_eq!(
+        store.control(list("plain")).unwrap(),
+        json!({"blocked":"noKeyStore","attached":false})
+    );
+    assert!(store.control(Action::StartOver).is_err());
+    let first = sealed(top.path());
+    store.values = &first;
+    let picked = handles
+        .lock()
+        .unwrap()
+        .choose("a".into(), top.path().into())
+        .unwrap();
+    let id = picked["id"].as_str().unwrap().to_owned();
+    store
+        .control(Action::Allow {
+            id,
+            chat: "bound".into(),
+        })
+        .unwrap();
+    assert!(store.control(Action::StartOver).is_err());
+    let lost = sealed(top.path());
+    store.values = &lost;
+    assert_eq!(
+        store.control(list("bound")).unwrap(),
+        json!({"blocked":"lostKey","attached":true})
+    );
+    assert_eq!(
+        store.control(list("plain")).unwrap(),
+        json!({"blocked":"lostKey","attached":false})
+    );
+    store.control(Action::StartOver).unwrap();
+    assert_eq!(store.control(list("bound")).unwrap(), json!([]));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_non_unicode_parent_fails_without_poisoning_the_picker() {
+    use std::os::unix::ffi::OsStrExt;
+    let top = tempfile::tempdir().unwrap();
+    let dir = top
+        .path()
+        .join(std::ffi::OsStr::from_bytes(b"bad\xff"))
+        .join("Reports");
+    fs::create_dir_all(&dir).unwrap();
+    let handles = Mutex::new(Handles::default());
+    assert!(handles.lock().unwrap().choose("a".into(), dir).is_err());
+    assert!(handles
+        .lock()
+        .unwrap()
+        .choose("a".into(), top.path().into())
+        .is_ok());
+}

@@ -381,6 +381,10 @@ paths:
                       provider: {type: string, description: "Who gets the queries, by the name to show to the user, such as `Exa`."}
                       perDay: {type: integer, description: "Searches a person may make in a day, in UTC, with all their vaults. A page that was linked counts as one."}
                       links: {type: boolean, description: "A run takes `RunStart.links`. Absent in an older service, which refuses the member."}
+                  folder:
+                    type: array
+                    description: Enabled batches. Absent by default. Ignore unknown batches and batches with missing prerequisites.
+                    items: {type: string, examples: [folder-read]}
                   research:
                     type: object
                     description: Deep research in a run (`RunStart.research`).
@@ -1199,6 +1203,21 @@ paths:
         - `invalidRequest` with `search`, `title` or `computer`, for a `compaction`, without
           `store`, or when `GET /v1/features` has no `research`.
 
+        **Folder.** Only for stored replies, without research or computer. Web search
+        and links remain as requested. Refuse with `invalidRequest` if any requested
+        batch or prerequisite is missing, including on a service without folders.
+        Never retry without the folder. Only `folder-read` exists today.
+        The model can ask for `folder_list`, `folder_search` (name or text), or
+        `folder_read`. Each request names a folder by its zero-based index in
+        `folder.names`. Paths are relative. The app enforces all permissions.
+
+        The service commits the pending step inside the sealed reply as a `tool`
+        part before announcing it. Its `callId` is the service's fresh step UUID.
+        The event is only a hint. The desktop fetches the step, also when following
+        again. It journals the result by run and step before sending it. A repeated
+        fetch never authorizes a second action. A writing step must also journal
+        intent before acting and precludes automatic rerun of the answer.
+
         **Computer.** With `computer` the service offers the model the tools
         `run_command`, `write_file`, `give_file` and, with `computer.files`, `edit_file`,
         on a machine that is the user's alone. The model works there step by step, all in this run, and may not use it
@@ -1348,6 +1367,55 @@ paths:
         "421":
           description: Another instance holds this run; `run.instance` names it.
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/runs/{run}/folder:
+    parameters: [{$ref: "#/components/parameters/Run"}]
+    post:
+      operationId: folderStep
+      tags: [sealed]
+      summary: Fetch the pending step or give its result
+      description: |
+        Same owner and instance as events, plus the start token. Wrong token,
+        disabled or ended run or no such step gives `notFound`. Fetch again
+        after reconnect. Stop, lease loss, restart or expiry ends dispatch.
+        Two minutes without a result fails the reply with `timeout`. Never
+        start work after Stop or expiry. A result already accepted is kept
+        even on Stop. Only the first result counts. Results are shown as
+        plain text using the existing tool_output and tool_result events.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              additionalProperties: false
+              properties:
+                token: {$ref: "#/components/schemas/FolderToken"}
+                result:
+                  type: object
+                  additionalProperties: false
+                  required: [step, text]
+                  properties:
+                    step: {$ref: "#/components/schemas/Id"}
+                    text: {type: string, description: Up to 32 KiB as a JSON string.}
+                    error: {type: string, enum: [refused, invalid, tooLarge, unavailable]}
+      responses:
+        "200":
+          description: The pending step, if any. Empty object on successful submission or while no step waits.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pending:
+                    type: object
+                    required: [step, name, input, remaining_ms]
+                    properties:
+                      step: {$ref: "#/components/schemas/Id"}
+                      name: {type: string}
+                      input: {type: object, description: "folder (index), path (relative, empty for root), and for search, query and by (name or text)."}
+                      remaining_ms: {type: integer, minimum: 1, description: Subtract elapsed time since sending the fetch before starting.}
         default: {$ref: "#/components/responses/Error"}
   /v1/runs/{run}/cancel:
     parameters: [{$ref: "#/components/parameters/Run"}]
@@ -1597,6 +1665,10 @@ components:
             chat_id: {$ref: "#/components/schemas/Id"}
             seq: {type: integer}
             updated_at: {type: string, format: date-time}
+    FolderToken:
+      type: string
+      pattern: '^[a-f0-9]{64}$'
+      description: Per-run proof derived from a device secret. Only in sealed requests, never in events, records or model input.
     RunStart:
       type: object
       required: [model, messages]
@@ -1623,6 +1695,14 @@ components:
           additionalProperties: false
           properties:
             steps: {type: array, minItems: 1, maxItems: 6, items: {type: string, minLength: 1, maxLength: 500}}
+        folder:
+          type: object
+          additionalProperties: false
+          required: [batches, names, token]
+          properties:
+            batches: {type: array, minItems: 1, uniqueItems: true, items: {type: string}}
+            names: {type: array, minItems: 1, maxItems: 8, items: {type: string, minLength: 1, maxLength: 255}, description: Display names only. Never absolute paths.}
+            token: {$ref: "#/components/schemas/FolderToken"}
         computer:
           type: object
           description: "The model may use the user's computer in this run. Clients set it unless the user turned it off (`StoredSettings.computer`)."
@@ -2324,7 +2404,7 @@ components:
           properties: {type: {const: steer}, text: {type: string}}
         - type: object
           description: |
-            A step on the user's computer. In the state `input-available` it was still
+            A step on the user's computer or in a local folder. In the state `input-available` it was still
             under way when the run ended, and nobody knows whether it was carried out.
 
             Input and output were written by a model and by programs. A client shows
@@ -2342,7 +2422,7 @@ components:
             output:
               type: object
               properties:
-                text: {type: string, description: "The beginning of what the command wrote, 4 KiB as JSON, or the reason of `refused`."}
+                text: {type: string, description: "Folder result, or the beginning of what the command wrote, 4 KiB as JSON, or the reason of `refused`."}
                 exit: {type: integer}
                 killed: {$ref: "#/components/schemas/Killed"}
                 places: {type: integer, description: In how many places `edit_file` changed the file.}

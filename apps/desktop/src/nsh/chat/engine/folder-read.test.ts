@@ -279,3 +279,36 @@ test("one-based PDF and Excel ranges agree with text search and cache only uncha
   expect(tail.split("\n").length).toBe(2);
   expect(tail).toContain('"start":53');
 });
+
+test("Stop closes folder access before confirmation, even after offline restart", async () => {
+  const service = fakeService({});
+  const device = memoryValues();
+  const host = sampleFolders();
+  const pending = step("agenda.md");
+  const sent: FolderResult[] = [];
+  const { transport } = service;
+  let attempts = 0;
+  transport.cancel = async () => { attempts++; throw new ChatError("network", "Offline"); };
+  transport.folder = async (_run, _token, _signal, result) => {
+    if (result) sent.push(result);
+    return { pending };
+  };
+  const open = () => createFolders("account", host, transport, () => true);
+  const folders = open();
+  const engine = createChatEngine({ transport, storage: service.storage, account: "account", folders, device, onChange: () => {}, searches: () => false });
+  await Promise.all([engine.verify(), engine.load()]);
+  const chat = engine.state().selectedId;
+  await folders.choose(chat, pick);
+  engine.send({ text: "When?", attachments: [] }, "m");
+  await wait(() => service.requests.length === 1);
+  const request = service.requests[0];
+  if (!request?.turn.folder) throw new Error("Missing request");
+  engine.stop();
+  await wait(() => attempts > 0);
+  engine.dispose();
+  const restarted = open();
+  await restarted.refresh();
+  await restarted.answer(chat, request.turn.id, new AbortController().signal);
+  expect(sent).toEqual([]);
+  expect(restarted.selected(chat).length).toBe(1);
+});

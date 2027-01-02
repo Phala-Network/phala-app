@@ -266,6 +266,10 @@ export function createRuns(options: RunsOptions) {
           if (options.folders && !unconfirmed.turn.compaction) {
             // Keep the request on the turn through an uncertain start. No retry can drop it.
             unconfirmed.turn.folder = await options.folders.prepare(id, unconfirmed.turn, find(id)?.temporary);
+            if (signal.aborted && unconfirmed.turn.folder) {
+              await options.folders.finish(progress.id);
+              return;
+            }
           }
           const files = unconfirmed.turn.compaction ? undefined : filesFor(find(id));
           const turn = { ...unconfirmed.turn, files: files && await answered(files) };
@@ -375,6 +379,8 @@ export function createRuns(options: RunsOptions) {
     if (cancelling.has(runId)) return;
     let wake = () => {};
     cancelling.set(runId, () => wake());
+    // Revoke locally even when the chat is not loaded or Stop cannot reach the service.
+    const revoked = options.folders?.finish(runId).then(() => true, () => false);
     const noted = options.device.setItem(stopKey + runId, "").catch(() => {});
     for (let attempts = 0; !lifetime.signal.aborted;) {
       if (open()) {
@@ -384,10 +390,9 @@ export function createRuns(options: RunsOptions) {
           const place = placeOf(runId);
           const stored = place && await answered(recall(place.id, place.replyId));
           cancelling.delete(runId);
-          if (place && options.folders?.selected(place.id).length) void options.folders.finish(runId).catch(() => {});
           if (place) setReconnecting(place.replyId, false);
           await noted;
-          void options.device.removeItem(stopKey + runId).catch(() => {});
+          if (!revoked || await revoked) void options.device.removeItem(stopKey + runId).catch(() => {});
           if (place && replyOf(place.id, place.replyId)?.run.id === runId) {
             finishReply(place.id, place.replyId, (reply) => ended(reply, stored, { type: "end", state: "stopped" }));
           }

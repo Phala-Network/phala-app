@@ -365,7 +365,7 @@ paths:
                 type: object
                 properties:
                   reasoning: {type: object, description: "A run takes `RunStart.reasoning`. It has no members yet."}
-                  documents: {type: object, description: "The client enforces document editing because sealed records hide their type from the service. Enable only after updating clients."}
+                  documents: {type: object, properties: {write: {type: boolean}}, description: "The client enforces document editing because sealed records hide their type from the service. Enable only after updating clients."}
                   limit:
                     type: object
                     description: The most that `RunStart.limit` may ask for.
@@ -1206,7 +1206,18 @@ paths:
         **Folder.** Only for stored replies, without research or computer. Web search
         and links remain as requested. Refuse with `invalidRequest` if any requested
         batch or prerequisite is missing, including on a service without folders.
-        Never retry without the folder. Only `folder-read` exists today.
+        Never retry without the folder. Request `folder-read`, optionally followed by
+        `folder-create`. The latter adds `folder_create` for an existing directory,
+        with `content` for .txt or .md, or `rows` (arrays of strings) for
+        .csv or .xlsx. XLSX stores plain integers and decimals with an optional
+        minus and at most 15 significant digits as numbers. Leading zeros,
+        longer numbers, dates, percentages, currency, and cells starting with
+        =, +, @ or tab stay text. No formulas. Prefer XLSX for spreadsheet
+        readers. CSV quotes fields and prefixes potential formula signs with
+        an apostrophe. Hidden paths, app bundles, automatic instruction files
+        and reserved device names are refused. No replacement. At most eight
+        new files and 32 folder steps per run. Both the file and the complete
+        JSON arguments are limited to 64 KiB.
         The model can ask for `folder_list`, `folder_search` (name or text), or
         `folder_read`. Each request names a folder by its zero-based index in
         `folder.names`. Paths are relative. The app enforces all permissions.
@@ -1390,7 +1401,10 @@ paths:
         Same owner and instance as events, plus the start token. Wrong token,
         disabled or ended run or no such step gives `notFound`. Fetch again
         after reconnect. Stop, lease loss, restart or expiry ends dispatch.
-        Two minutes without a result fails the reply with `timeout`. Never
+        Two minutes of silence fails the reply with `timeout`. While showing a
+        Manual creation question fetch the step every 30 seconds and again at
+        approval. Each fetch of a live creation renews its two minutes within
+        the original run deadline. Reads keep their fixed deadline. Never
         start work after Stop or expiry. A result already accepted is kept
         even on Stop. Only the first result counts. Results are shown as
         plain text using the existing tool_output and tool_result events.
@@ -1410,7 +1424,7 @@ paths:
                   required: [step, text]
                   properties:
                     step: {$ref: "#/components/schemas/Id"}
-                    text: {type: string, description: Up to 32 KiB as a JSON string.}
+                    text: {type: string, description: Up to 32 KiB as a JSON string or 384 KiB for document_read.}
                     error: {type: string, enum: [refused, invalid, tooLarge, unavailable]}
       responses:
         "200":
@@ -1426,7 +1440,7 @@ paths:
                     properties:
                       step: {$ref: "#/components/schemas/Id"}
                       name: {type: string}
-                      input: {type: object, description: "folder (index), path (relative, empty for root), and for search, query and by (name or text)."}
+                      input: {type: object, description: "Document arguments as in RunStart.document, or folder (index), path (relative, empty for root), and for search, query and by (name or text)."}
                       remaining_ms: {type: integer, minimum: 1, description: Subtract elapsed time since sending the fetch before starting.}
         default: {$ref: "#/components/responses/Error"}
   /v1/runs/{run}/cancel:
@@ -1707,6 +1721,22 @@ components:
           additionalProperties: false
           properties:
             steps: {type: array, minItems: 1, maxItems: 6, items: {type: string, minLength: 1, maxLength: 500}}
+        document:
+          type: object
+          additionalProperties: false
+          required: [open, token]
+          description: |
+            Requires documents.write and a stored ordinary reply without folder access.
+            The issuing app binds the token to this question, never to a model-supplied id.
+            document_create takes Markdown text. When open, document_edit replaces
+            exactly one old passage with text, document_write replaces an unchanged
+            draft with text and document_read refreshes the draft after a conflict.
+            Document arguments and reads are transient, up to 384 KiB each.
+            Fetch and answer via folderStep. The saved tool has empty input and
+            successful writes return the saved document id to open from chat.
+          properties:
+            open: {type: boolean, description: The last attachment is the document at Send.}
+            token: {$ref: "#/components/schemas/FolderToken"}
         folder:
           type: object
           additionalProperties: false
@@ -1901,6 +1931,10 @@ components:
           required: [type, n, start, text]
           properties: {type: {const: passage}, n: {type: integer}, start: {type: integer, description: "Where they begin in `read.text`, in UTF-16 units."}, text: {type: string}}
         - type: object
+          description: The model is composing a document change. Show progress until the next event. Only a completed tool step can be applied.
+          required: [type]
+          properties: {type: {const: document_writing}}
+        - type: object
           description: The current call of the model ended with a step for the computer. Starts a `tool` part in the state `input-available`.
           required: [type, call_id, name, input]
           properties:
@@ -2026,6 +2060,7 @@ components:
         from: {type: string, description: Source reply id.}
         session: {type: string, description: Id of the writing session.}
         text: {type: string, maxLength: 300000}
+        step: {type: string, description: Last app write step for interruption recovery.}
         copy: {const: true, description: This text was saved separately after a conflict.}
         erased: {const: true}
       oneOf:
@@ -2089,6 +2124,7 @@ components:
             cursor: {type: integer, minimum: 0}
             at: {type: integer, description: The time of that event.}
             state: {type: string, enum: [open, over]}
+            writingDocument: {type: boolean, description: The last event of this open run was document_writing.}
     ModelResponse:
       type: object
       description: One call of the model, for whichever run.
@@ -2429,7 +2465,14 @@ components:
             callId: {type: string}
             name: {type: string, description: "`run_command`, `write_file`, `edit_file`, `give_file`, or what else the model wrote."}
             state: {type: string, enum: [input-available, output-available, output-error]}
-            input: {type: object, description: "`command` and `timeout_seconds`; `path` and `content`; `path`, `old_string`, `new_string` and `replace_all`; `path`. Empty for a call that was not understood."}
+            input:
+              type: object
+              description: "`command`, `timeout_seconds` and optional `description`; `path` and `content`; `path`, `old_string`, `new_string` and `replace_all`; `path`. Empty for a call that was not understood."
+              properties:
+                description:
+                  type: string
+                  maxLength: 200
+                  description: What the model says the command does. Show as plain text.
             shortened: {type: boolean, description: Input has only the beginning, 4 KiB as JSON. Absent when false.}
             output:
               type: object

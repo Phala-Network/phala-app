@@ -156,8 +156,24 @@ async function slowly() {
   const ask = async (text: string) => { store.unsent.writeDraft((draft) => ({ ...draft, text })); const gone = store.sendDraft(); await settle(); return gone; };
   const end = async () => { const run = service.requests.at(-1)!; run.push({ type: "text", text: "Yes." }, { type: "finish", truncated: false }); run.end(); await run.stored; await settle(); };
   const had = () => service.requests.map(({ turn }) => Boolean(turn.computer));
-  return { store, ask, end, had, pass: async () => { pass(); await settle(); await settle(); } };
+  return { store, ask, end, had, requests: service.requests, pass: async () => { pass(); await settle(); await settle(); } };
 }
+
+test("a queued question keeps its file, uses the current project and respects turning the computer off for all chats", async () => {
+  const { store, ask, end, had, pass, requests } = await slowly();
+  await pass();
+  expect(await ask("One")).toBe("sent");
+  const file = { type: "file", id: "f", name: "notes.txt", mediaType: "text/plain", size: 3, text: "abc" } as const;
+  store.unsent.writeDraft((draft) => ({ ...draft, attachments: [file] }));
+  expect(await ask("Two")).toBe("queued");
+  const project = await store.engine.saveProject({ name: "Kitchen", instructions: "Metric units.", files: [] });
+  store.engine.setProject(store.selected().id, project.id);
+  store.engine.setComputer(false);
+  await end();
+  expect(had()).toEqual([true, false]);
+  expect(requests[1]?.turn.instructions).toBe("Metric units.");
+  expect(requests[1]?.turn.messages.at(-1)?.parts.filter((part) => part.type === "file")).toEqual([file]);
+});
 
 for (const on of [false, true]) {
   test(`a question sent ${on ? "with" : "without"} the computer stays so when the menu is changed before it goes`, async () => {

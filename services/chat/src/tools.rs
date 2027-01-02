@@ -26,6 +26,7 @@ pub enum Tool {
         edits: bool,
     },
     Folder,
+    Document,
 }
 
 /// The tools of a run. A page from the web must not steer commands, and no query may
@@ -35,6 +36,7 @@ pub enum Tool {
 pub struct Tools {
     first: Tool,
     second: Option<Tool>,
+    third: Option<Tool>,
 }
 
 /// What the model is told with the first tool, if it has both.
@@ -102,7 +104,7 @@ impl Web {
 impl Tool {
     fn offer(self, links: &Links) -> Vec<Value> {
         match self {
-            Self::Folder => vec![], // Job adds the tools with the run's folder names.
+            Self::Folder | Self::Document => vec![], // Job adds the tools with the run's folder names.
             Self::Web(web) => web.offer(links),
             Self::Computer { edits } => workspace::tools(edits),
         }
@@ -112,7 +114,7 @@ impl Tool {
         match self {
             // What opened nothing takes no page away, but a step.
             Self::Web(Web { searches, pages }) => (searches > 0 || pages > 0) && taken < LOOKUPS,
-            Self::Folder => taken < FOLDER_STEPS,
+            Self::Folder | Self::Document => taken < FOLDER_STEPS,
             Self::Computer { .. } => taken < workspace::STEPS,
         }
     }
@@ -127,13 +129,15 @@ impl Tool {
             Self::Computer { .. } => 0,
             // The log charges every escaped argument and result to the same
             // reply limit. Reserve copies for the model and serialization.
-            Self::Folder => 4 * crate::reply::TEXT_LIMIT,
+            Self::Folder | Self::Document => 4 * crate::reply::TEXT_LIMIT,
         }
     }
 
     fn arguments_length(self) -> usize {
         match self {
-            Self::Web(_) | Self::Folder => 4096,
+            Self::Web(_) => 4096,
+            Self::Folder => crate::folder::INPUT_BYTES,
+            Self::Document => crate::folder::DOCUMENT_BYTES,
             Self::Computer { .. } => workspace::ARGUMENTS_LENGTH,
         }
     }
@@ -144,7 +148,23 @@ impl Tools {
         let web = web.map(Tool::Web);
         let first = web.or(computer)?;
         let second = web.and(computer);
-        Some(Self { first, second })
+        Some(Self {
+            first,
+            second,
+            third: None,
+        })
+    }
+
+    pub fn with_document(tools: Option<Self>) -> Self {
+        let mut all = tools
+            .into_iter()
+            .flat_map(Self::all)
+            .chain([Tool::Document]);
+        Self {
+            first: all.next().expect("at least document"),
+            second: all.next(),
+            third: all.next(),
+        }
     }
 
     /// What a reply that goes on has of them: what it used before took the other away for
@@ -157,30 +177,41 @@ impl Tools {
         let web = used(&["search", "page"]);
         let computer = parts.iter().any(|part| {
             part["type"] == "tool"
-                && !part["name"]
-                    .as_str()
-                    .is_some_and(|name| name.starts_with("folder_"))
+                && !part["name"].as_str().is_some_and(|name| {
+                    name.starts_with("folder_") || name.starts_with("document_")
+                })
         });
         let mut left = self.all().filter(|tool| match tool {
             Tool::Folder => !computer,
+            Tool::Document => true,
             Tool::Web(_) => !computer,
             Tool::Computer { .. } => !web,
         });
         let first = left.next()?;
-        let second = left.next();
-        Some(Self { first, second })
+        Some(Self {
+            first,
+            second: left.next(),
+            third: left.next(),
+        })
     }
 
     pub fn all(self) -> impl Iterator<Item = Tool> {
-        [Some(self.first), self.second].into_iter().flatten()
+        [Some(self.first), self.second, self.third]
+            .into_iter()
+            .flatten()
     }
 
     /// Which of them the model means. What it gets wrong is for the tool to say.
     pub fn named(self, name: &str) -> Tool {
-        match self.second {
-            Some(second) if ![search::NAME, page::NAME].contains(&name) => second,
-            _ => self.first,
+        if name.starts_with("document_") && self.all().any(|t| t == Tool::Document) {
+            return Tool::Document;
         }
+        if [search::NAME, page::NAME].contains(&name) {
+            return self.first;
+        }
+        self.all()
+            .find(|tool| !matches!(tool, Tool::Web(_)))
+            .unwrap_or(self.first)
     }
 
     /// As the model is told of them.
@@ -195,12 +226,17 @@ impl Tools {
 
     /// Folder calls never use a web lookup, and vice versa.
     pub fn remaining(self, other: usize, folder: usize) -> Option<Self> {
-        let mut left = self
-            .all()
-            .filter(|tool| tool.has_step(if *tool == Tool::Folder { folder } else { other }));
+        let mut left = self.all().filter(|tool| {
+            tool.has_step(if matches!(tool, Tool::Folder | Tool::Document) {
+                folder
+            } else {
+                other
+            })
+        });
         Some(Self {
             first: left.next()?,
             second: left.next(),
+            third: left.next(),
         })
     }
 
@@ -211,7 +247,10 @@ impl Tools {
 
     /// What a run with them holds more from its start, besides its request.
     pub fn memory(self) -> usize {
-        if self.all().any(|tool| tool == Tool::Folder) {
+        if self
+            .all()
+            .any(|tool| matches!(tool, Tool::Folder | Tool::Document))
+        {
             return self.all().map(Tool::memory).sum();
         }
         self.most(Tool::memory)
@@ -232,6 +271,7 @@ impl From<Tool> for Tools {
         Self {
             first: tool,
             second: None,
+            third: None,
         }
     }
 }
@@ -342,6 +382,19 @@ mod tests {
         assert_eq!(both.remaining(10, 1), Some(Tool::Folder.into()));
         assert_eq!(both.remaining(1, 32), Some(both.first.into()));
         assert_eq!(both.remaining(10, 32), None);
+    }
+
+    #[test]
+    fn offering_document_creation_keeps_commands_on_the_computer() {
+        let computer = Tool::Computer { edits: true };
+        for web in [None, Web::new(true, true)] {
+            let tools = Tools::with_document(Tools::new(web, Some(computer)));
+            assert_eq!(tools.named("run_command"), computer);
+            assert_eq!(tools.named("document_create"), Tool::Document);
+            if let Some(web) = web {
+                assert_eq!(tools.named("web_search"), Tool::Web(web));
+            }
+        }
     }
 
     #[test]

@@ -119,6 +119,17 @@ test("what a tab of the version before writes later is turned over too, and repl
   expect(messages.find(({ text }) => text === "queued 2")?.held).toBe(true);
 });
 
+test("an older tab writing the same draft again cannot put it in the queue after an edit", async () => {
+  const disk = memoryStorage();
+  await before(disk);
+  const { records, messages } = await owner(disk, "a");
+  const original = messages.find((message) => message.state === "draft");
+  if (!original) throw new Error("Missing draft");
+  await records.save(original.id, { ...original, text: "edited" });
+  await before(disk);
+  expect(textsOf((await opened(disk, "b", "old")).messages)).toEqual([converted[0]]);
+});
+
 test("what a tab of the version before writes during the turning over is not removed with what was read, also with the same revision", async () => {
   for (const revision of [5, 4]) {
     const values = memoryValues();

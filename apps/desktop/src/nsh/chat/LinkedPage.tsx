@@ -1,6 +1,6 @@
 // Pages that the user linked: whether they may be read, and what a reply shows of each one.
 import { Text, View } from "nsh";
-import { Button, Icon, icons, LIT_QUIET, PressTarget } from "../ui";
+import { Button, icons, Unfold } from "../ui";
 import { choose } from "../ui/alert";
 import { mayHoldSecret, siteOf } from "./engine/links";
 import type { PagePart } from "./engine/types";
@@ -57,42 +57,33 @@ export const readingOf = (messageId: string, { read, passages }: PagePart): Prev
 export const UnreadLinks = (props: { links: readonly string[] }) =>
   <Text class="select-text text-xs leading-4 text-muted-foreground">{countText("links.unread", props.links.length, { links: props.links.join(", ") })}</Text>;
 
-/** One linked page of a reply. A stranger wrote its title and its text, so both are shown as text and nothing else. */
-export function LinkedPage(props: { part: PagePart; active: boolean; open: boolean; onToggle: () => void; /** Opens the text beside the chat. */ onText?: () => void }) {
-  const site = () => siteOf(props.part.read?.url ?? props.part.address);
-  const label = () => {
-    const { read, error } = props.part;
-    if (error) return t(`links.${ERRORS.find((known) => known === error) ?? "unreachable"}`, { site: site() });
-    if (!read) return t(props.active ? "links.running" : "links.unfinished", { site: site() });
-    return read.title ? t("links.done", { title: read.title, site: site() }) : t("links.doneUntitled", { site: site() });
-  };
-  const sent = () => !UNSENT.includes(props.part.error ?? "");
+export const pageSent = (part: PagePart) => !UNSENT.includes(part.error ?? "");
+
+export function pageLabel({ read, error, address }: PagePart, active: boolean) {
+  const site = siteOf(read?.url ?? address);
+  if (error) return t(`links.${ERRORS.find((known) => known === error) ?? "unreachable"}`, { site });
+  if (!read) return t(active ? "links.running" : "links.unfinished", { site });
+  return read.title ? t("links.done", { title: read.title, site }) : t("links.doneUntitled", { site });
+}
+
+export const pageDescription = (part?: PagePart) => part?.read && [pageLabel(part, false), amountOf(part.read)].join(", ");
+
+/** A stranger wrote the page, so its contents are shown as text and nothing else. */
+export function PageDetails(props: { part: PagePart; onText?: (page: PagePart) => void }) {
   return (
-    <View class="gap-2">
-      <PressTarget disabled={!sent()} accessibilityLabel={[label(), props.part.read && amountOf(props.part.read)].filter(Boolean).join(", ")} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-        class={`-ml-2 min-h-7 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
-        <Icon source={icons.link} size={14} muted />
-        <View class="min-w-0 shrink py-1">
-          <Text class="text-sm text-muted-foreground">{label()}</Text>
-          <If when={props.part.read}>{(read) => <Text class="text-xs leading-4 text-muted-foreground">{amountOf(read())}</Text>}</If>
-        </View>
-        <If when={sent()}><Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted /></If>
-      </PressTarget>
-      <If when={props.open && sent()}>
-        <View class="gap-3 rounded-(--radius-group) bg-muted px-4 py-3">
-          <View class="gap-1">
-            <Text class="text-xs font-medium text-muted-foreground">{t("webSearch.sent")}</Text>
-            <Text class="select-text text-sm text-foreground">{props.part.address}</Text>
-          </View>
-          <If when={props.part.passages?.length}>
-            <View class="gap-2">
-              <Text class="text-xs font-medium text-muted-foreground">{t("links.passages")}</Text>
-              <Each of={props.part.passages!}>{(passage) => <Text class="select-text border-l-2 border-input pl-2.5 text-sm text-foreground">{passage().text}</Text>}</Each>
-            </View>
-          </If>
-          <If when={props.part.read && props.onText}>{(open) => <View class="items-start"><Button size="xs" label={t("links.open")} icon={icons.fileText} onPress={() => open()()} /></View>}</If>
+    <Unfold class="gap-3 rounded-(--radius-group) bg-muted px-4 py-3">
+      <View class="gap-1">
+        <Text class="text-xs font-medium text-muted-foreground">{t("webSearch.sent")}</Text>
+        <Text class="select-text text-sm text-foreground">{props.part.address}</Text>
+      </View>
+      <If when={props.part.read}>{(read) => <Text class="text-xs leading-4 text-muted-foreground">{amountOf(read())}</Text>}</If>
+      <If when={props.part.passages?.length}>
+        <View class="gap-2">
+          <Text class="text-xs font-medium text-muted-foreground">{t("links.passages")}</Text>
+          <Each of={props.part.passages!}>{(passage) => <Text class="select-text border-l-2 border-input pl-2.5 text-sm text-foreground">{passage().text}</Text>}</Each>
         </View>
       </If>
-    </View>
+      <If when={props.part.read && props.onText}>{(open) => <View class="items-start"><Button size="xs" label={t("links.open")} icon={icons.fileText} onPress={() => open()(props.part)} /></View>}</If>
+    </Unfold>
   );
 }

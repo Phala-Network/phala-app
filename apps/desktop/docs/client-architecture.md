@@ -92,17 +92,29 @@ once per backend version.
   `scripts/stage-*.mjs` put each of them into a folder of its own; `stage-home.mjs`
   makes a web app of the desktop's with sample data, for previews and tests.
 - The staged `web`, `phone`, `phone-service` and `desktop-service` targets can omit
-  `documents` and `computer` independently. Remove the name from that target in
+  `documents`, `document-writes` and `computer`. Remove the name from that target in
   `scripts/features.json`. Staging selects static imports under `chat/package`.
   The development entry `AppWithChat.tsx` uses the full sources. The source map
   check also builds every combination for the web and reads a saved chat with
-  both features omitted.
+  all three omitted. The folder demo also builds with all three enabled.
+- Between passages of an answer, each kind of work has one expandable line.
+  Steps keep their original indexes when the model switches between the computer,
+  folders, linked pages and documents. A single document action opens the saved
+  draft directly. Only the last change to each draft appears.
+  - The editor keeps inline and display equations as NSH atoms with their original
+    Markdown and uses the reply renderer. A document that cannot round-trip still
+    opens as Markdown. Word exports keep the TeX text of each formula.
   - Without `documents`, the editor, draft writer and rewrite requests stay out.
     Every Chat app still understands, syncs, imports and backs up those records,
     including drafts left by an earlier package on the device.
+  - `document-writes` requires `documents`. With `documents.write` from the service,
+    questions can create a draft or change the one sent with the question. The app
+    fetches pending steps using a sealed run proof. It journals intent and result
+    on the sending device. Only a saved draft id goes into a successful tool step.
+    Old services still get the Markdown attachment. Selection editing is independent.
   - Without `computer`, settings and run preparation including uploads stay out.
     Old tool steps, files given by replies and removal of stored data still work.
-- Only the `desktop-folder-read` test variant includes `folder-read`. Staging
+- Only the `desktop-folder-read` and `desktop-folder-create` test variants include `folder-read`. Staging
   selects both the renderer and the matching Cargo feature of `chat-host`.
   The service must separately advertise `folder-read`. All clients can render
   the ordinary tool steps. The native picker, grants, open directories and
@@ -112,8 +124,42 @@ once per backend version.
   one-based extracted lines within a file, PDF page or Excel sheet. A long
   line continues by Unicode character. Text search shows matching excerpts
   and their read positions. The app checks fresh bytes before reusing parsed
-  text in a bounded memory cache. Only digests and the ordinary step results
-  join the local sealed journal. The service waits two minutes per step.
+  text in a bounded memory cache. Reads keep digests and step results in
+  the local sealed journal. The service waits two minutes per read.
+- Only `desktop-folder-create` also includes `folder-create`, which requires
+  both batches on the service and in the package. It creates up to eight
+  documents per reply in existing directories, at most 64 KiB each. Plain
+  XLSX integers and decimals with an optional minus and up to 15 significant
+  digits are numeric. Padded identifiers, explicit plus signs and other
+  formatted values stay text. The writer never creates formulas. CSV guards
+  formula signs after alternate separators, line breaks and opening quotes.
+  Manual and cards show the resulting cells and numeric XLSX columns.
+  Hidden character offsets use UTF-16 in text (`invisible`) and in each
+  displayed cell (`cellInvisible[row][column]`). Picked roots can contain
+  emoji joiners. Model-supplied names must remain visible. Hidden paths,
+  app bundles, automatic instructions, reserved names and Windows network
+  destinations are refused. Windows checks the long names of opened folders
+  before staging and publishing. Failed attempts count toward the 32-step limit.
+  The staged file is flushed, read back and published exclusively. Sealed
+  receipts record its grant, relative path, identity and SHA-256 digest.
+  On opening the journal, discard a chat’s receipts after 30 days without
+  a creation attempt. Removing a folder drops the affected receipts. For
+  an interrupted reply only its status can survive for another 31 minutes.
+  Permanent chat deletion drops that chat’s grants, receipts and settings.
+  Opening a card checks the grant, identity and bytes.
+  A repeated step reconciles the receipt and never repeats the write.
+  If a folder is taken off during a reply, the app refuses its open and later
+  steps at the service at once, or reports a file that was made just before.
+  Until the journal was asked, the reply says that the file is being checked.
+  Auto is initially selected. Manual waits for a decision on the complete
+  document and polls every 30 seconds until the run deadline. A finished
+  write can be reconciled into the existing tool part even after Stop.
+  `package/folder-create-ui.ts` selects its screens: Auto or Manual in the line
+  under the message box, the question above the box, and the cards below the
+  reply. `StepQuestion` in `FolderQuestion.tsx` is the frame of a question, and
+  takes what is written as its children. Allow works only while all of it is
+  drawn and its folder is known, and after half a second. A key held on a
+  button answers once it is released. Every client can show the steps themselves.
   Stop revokes access locally before confirmation. Revocation or expiry
   discards cached text. Sign-out and account changes forget all permissions.
   A missing key requires explicit recovery. A sealed marker for each attached
@@ -217,7 +263,11 @@ What the service does, stores and sees, and which claims hold, is in its
   Whoever changes any of this runs more seeds of `service/no-loss.test.ts` than the tests do by
   themselves: it lets three devices do what people do while everything goes wrong that can.
 - **Queue** (`unsent.ts`). A message written during a reply goes once that reply is whole,
-  or once it was stopped before the message was written. Otherwise it waits for the user. One sent while the connection is being proven goes
+  or once it was stopped before the message was written. On reload it keeps the id of the
+  reply, the chosen model, attachments and computer choice. It uses the chat's project when
+  it leaves. Turning the computer off for all chats takes effect immediately. A second device
+  can finish the reply but has no copy of the queue.
+  One sent while the connection is being proven goes
   by itself after the proof. That permission belongs to the one message, is never
   stored, and ends with a failed proof, a stopped reply or a reload.
 - **One record for each unsent message** (`engine/drafts.ts`, written by `unsent.ts`). From the
@@ -226,8 +276,11 @@ What the service does, stores and sees, and which claims hold, is in its
   step writes one record, so closing the app between two steps loses and doubles nothing.
   - *One owner.* Each record names its window, which holds the browser lock `window/<id>`
     while it lives. Only that window shows, writes, sends and removes it. When it ends, one
-    other window gets the lock, goes on with its records, writes each with its own name, and
-    then frees the lock. A draft goes into the field if that is empty, otherwise into the
+    other window at a time can recover its records. Tabs wait together for the window to
+    close, then take an exclusive recovery lock. A waiting question stays available to
+    a reloading tab until a tab opens its chat or sees the reply end. Other tabs follow
+    that reply without switching chats. Each owner writes the records it took under
+    its own name before freeing the lock. A draft goes into the field if that is empty, otherwise into the
     queue for the user. Windows tell each other when they open, so each waits for the end of
     every other. Phones and the desktop app have one window; who opens an account again there
     waits in the same way for the last words of the one before. No record is written without
@@ -236,7 +289,7 @@ What the service does, stores and sees, and which claims hold, is in its
     only the request waits for that note. If the device fails, or does not answer for 2
     seconds, the page says so, and the message goes all the same. It stays and waits for the
     user only if something else could come back: what it took in, or the old words of a
-    waiting message that was changed. After a restart the chat is asked for the id of every message, also of
+    waiting message that was changed, or a question that can resume automatically. After a restart the chat is asked for the id of every message, also of
     drafts. What it has is removed here; what it does not have is shown as not sent, and
     never goes by itself.
   - *A lock that was lost.* Each write and removal names the revision that it follows, in one

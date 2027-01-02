@@ -1,16 +1,18 @@
 // Deep research: a plan that the user can change, then a run of its own that works
 // through it. Here is what that means for the messages of a chat.
 import { tokensOf } from "./compaction";
-import { activePath } from "./tree";
-import type { AssistantMessage, ChatModel, Conversation, MessagePart, PagePart, SearchPart, StepPart, UserMessage } from "./types";
+import { activePath, textOf } from "./tree";
+import type { AssistantMessage, ChatModel, Conversation, Message, MessagePart, PagePart, SearchPart, StepPart, UserMessage } from "./types";
 
 export const MOST_STEPS = 6;
 export const STEP_LENGTH = 500;
 /** A model that reads less has no room for the pages of a step. */
 export const LEAST_CONTEXT = 64_000;
 
-/** Asked for behind the question, in place of an answer. */
-export const PLAN = `The user wants a thorough report on this from a research on the web. Do not answer yet, and do not search. Write the plan of the research: two to ${MOST_STEPS} steps, each one question or topic to find out, in an order in which later steps can build on earlier ones. Write each in one sentence on a line of its own, numbered like "1. ", in the language of the user, and nothing else.`;
+/** The planning turn never searches. Only the first one can ask for clarification. */
+const STEPS = `Give two to ${MOST_STEPS} steps, each one question or topic to find out, in an order in which later steps can build on earlier ones. Write each in one sentence on a line of its own, numbered like "1. ", in the language of the user, and nothing else.`;
+export const PLAN = `The user wants a thorough report based on web research. Do not search yet. If a material detail is missing, ask one message with at most three short questions that could change the research, in the user's language. Use plain questions without numbering. Do not suggest answers, choices or prompts to press, and do not write a plan in that message. Otherwise write the research plan. ${STEPS}`;
+export const AFTER_ANSWER = `The user has answered your questions. Do not search yet or ask the user anything else. Write the research plan now using the details given. ${STEPS}`;
 
 /** The steps that a model wrote: its numbered lines, without what stands below one. A single one counts only alone, as an answer may have one too. */
 export function stepsIn(text: string): string[] | undefined {
@@ -41,9 +43,38 @@ export const isPlan = (conversation: Conversation, reply: AssistantMessage): boo
   return Boolean(asked && !asked.steps);
 };
 
+/** A user record that carries the plan to the research run. Its text is protocol, not a person's words. */
+export const isResearchStart = (message: Message): message is UserMessage => message.role === "user" && message.research?.steps !== undefined;
+
+/** Whether the plan reply has a research start below it, so its numbered text is already shown there. */
+export const startedPlan = (conversation: Conversation, reply: AssistantMessage): boolean =>
+  isPlan(conversation, reply) && (() => {
+    const path = activePath(conversation);
+    const next = path[path.findIndex(({ id }) => id === reply.id) + 1];
+    return next?.role === "user" && next.research?.steps !== undefined;
+  })();
+
+/** Whether the next user message answers a clarification before the plan. */
+export const needsResearchAnswer = (conversation: Conversation): boolean => {
+  const reply = activePath(conversation).at(-1);
+  if (reply?.role !== "assistant" || reply.status !== "done" || !isPlan(conversation, reply)) return false;
+  const text = textOf(reply);
+  return !afterAnswer(conversation, reply) && !stepsIn(text) && /[?？]/.test(text);
+};
+
+/** After clarification only the editable plan is shown, even if the model asks again. */
+export const afterAnswer = (conversation: Conversation, reply: AssistantMessage) => question(conversation, reply)?.research?.answered;
+
 /** The steps of a plan that can still be started, which is so until something follows it. */
 export function openPlan(conversation: Conversation, reply: AssistantMessage, text: string): string[] | undefined {
-  return reply.status === "done" && activePath(conversation).at(-1)?.id === reply.id && isPlan(conversation, reply) ? stepsIn(text) : undefined;
+  if (reply.status !== "done" || !isPlan(conversation, reply)) return;
+  const path = activePath(conversation);
+  if (path.at(-1)?.id !== reply.id) return;
+  const steps = stepsIn(text);
+  if (steps || !afterAnswer(conversation, reply)) return steps;
+  // A second question is no plan. Keep the user's own scope as one editable step.
+  const scope = path.slice(-4).filter((message) => message.role === "user" && !message.erased && message.research).map(textOf).join(" ").trim();
+  return scope ? [scope.slice(0, STEP_LENGTH)] : undefined;
 }
 
 const WORK: ReadonlySet<MessagePart["type"]> = new Set(["step", "search", "page", "steer", "outcome"]);

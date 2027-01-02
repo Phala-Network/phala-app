@@ -12,7 +12,7 @@ import { chatModels } from "./engine/wire";
 import { createChatStore } from "./store";
 
 const settle = (wait = 40) => new Promise((resolve) => setTimeout(resolve, wait));
-const models = chatModels({ data: [{ id: "m", context_length: 100_000 }] });
+const models = chatModels({ data: [{ id: "m", context_length: 100_000, supported_features: ["tools"] }] });
 const LETTER = "# Letter\n\nDear Mr. Wang,";
 const CHAT: Conversation = {
   id: "c", title: "Water", createdAt: 1, updatedAt: 1, chosen: {}, messages: [
@@ -28,6 +28,7 @@ async function opened(features: Features | Promise<Features> | "unheard" = { doc
     account: "account", storage, device, selected: "c", online: () => true, host: { openDevice: async () => kept },
     transport: {
       ...fakeService({ chats: storage, answer: (turn) => { turns.push(turn); return {}; } }).transport, listModels: async () => models,
+      document: async () => ({}),
       features: async () => { if (features === "unheard") throw new ChatError("network", "No answer."); return { ...await features }; },
     },
   });
@@ -299,6 +300,28 @@ const left = async () => {
   return { ...first, kept: await first.kept, write };
 };
 
+test("a recovered document stays in the list when it saves before the first list arrives", async () => {
+  const { store, kept, storage, device } = await opened();
+  store.beside.begin("r", LETTER);
+  const pen = store.beside.shown();
+  if (!pen) throw new Error("The document did not open.");
+  pen.change(LETTER, "One");
+  await pen.save();
+  pen.change("One", "One two");
+  await pen.note();
+
+  // The chat loads, and the recovered edit can be saved even when listing documents fails.
+  const next = await opened({ documents: {} }, kept, {
+    ...storage,
+    records: async (...asked) => {
+      if (!asked[1]) throw new ChatError("network", "No list yet.");
+      return storage.records(...asked);
+    },
+  }, device);
+  expect((await store.engine.documents.list("c")).map(({ value }) => value.text)).toEqual(["One two"]);
+  expect(next.store.beside.entries().map(({ record }) => record.value.text)).toEqual(["One two"]);
+});
+
 test("a backup waits for the words that a closed window left, and says so when that takes too long", async () => {
   const { kept, storage, device } = await left();
   const { heads } = kept;
@@ -320,4 +343,77 @@ test("what was offered last writes nothing before the service has said what it o
   answer({ documents: {} });
   await settle(200);
   expect(await texts()).toEqual(["Left behind"]);
+});
+
+test("two changes while another chat is open keep Undo back to the original draft", async () => {
+  const { store: { beside, engine } } = await opened();
+  beside.begin("r", LETTER);
+  const pen = beside.shown();
+  if (!pen) throw new Error("No open letter");
+  pen.change(LETTER, "First");
+  await pen.save();
+  beside.close();
+  engine.create();
+  for (const [before, after] of [["First", "Second"], ["Second", "Third"]] as const) {
+    const writer = beside.writing.pen(pen.current());
+    if (!writer) throw new Error("No writer");
+    expect(writer.apply(before, after, after.length, crypto.randomUUID())).toBe(true);
+    beside.writing.show(writer, pen);
+    await writer.save();
+    pen.receive(writer.current());
+  }
+  engine.select("c");
+  await beside.refresh();
+  beside.open({ record: pen.current() });
+  expect(beside.shown()?.previousEdit()).toBe("First");
+});
+
+test("regenerating a reply and editing its question keep the document bound at Send", async () => {
+  const { store, turns, ask } = await opened({ documents: { write: true } });
+  store.beside.begin("r", LETTER);
+  await ask("Shorter");
+  const reply = store.messages().at(-1);
+  if (!reply?.parentId) throw new Error("Missing reply");
+  store.beside.close();
+  store.engine.retry(reply.id, "m");
+  await settle();
+  store.engine.edit(reply.parentId, { text: "Make it shorter" }, "m");
+  await settle();
+  expect(turns.map((turn) => turn.document?.open)).toEqual([true, true, true]);
+});
+
+test("opening a document keeps the enabled cloud computer available on the same question", async () => {
+  const storage = { ...memoryStorage(), sendRunFile: async () => {} };
+  const { store, turns, ask } = await opened({ documents: { write: true }, workspace: { maxFileBytes: 1000, maxFiles: 2 } }, undefined, storage);
+  await store.engine.makeComputer();
+  store.beside.begin("r", LETTER);
+  await ask("Calculate and update");
+  const sent = turns.at(-1);
+  expect([sent?.document?.open, sent?.computer?.files.length]).toEqual([true, 1]);
+});
+
+test("an unseen edit saved as a conflict copy opens separately from the other device’s version", async () => {
+  const { store: { beside, engine } } = await opened();
+  beside.begin("r", LETTER);
+  const pen = beside.shown();
+  if (!pen) throw new Error("No letter");
+  pen.change(LETTER, "First");
+  await pen.save();
+  beside.close();
+  engine.create();
+  const writer = beside.writing.pen(pen.current());
+  if (!writer) throw new Error("No writer");
+  const before = writer.current();
+  await beside.service.write({ ...before, value: { ...before.value, session: "other", text: "Elsewhere" } });
+  writer.apply("First", "First edited", 12, crypto.randomUUID());
+  beside.writing.show(writer, pen);
+  await writer.save();
+  engine.select("c");
+  await beside.refresh();
+  const other = beside.entries().find(({ record }) => record.value.id === before.value.id);
+  if (!other) throw new Error("Missing original");
+  beside.open(other);
+  expect(beside.shown()?.current().value.text).toBe("Elsewhere");
+  beside.open({ record: writer.current() });
+  expect(beside.shown()?.previousEdit()).toBe("First");
 });

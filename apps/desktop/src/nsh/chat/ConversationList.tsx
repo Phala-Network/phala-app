@@ -232,8 +232,10 @@ function ProjectRow(props: { store: ChatStore; project: Project; open: boolean; 
 function Row(props: { ref: (row: ViewRef) => void; store: ChatStore; conversation: Conversation; wide: boolean; elsewhere?: boolean; onRename: (conversation: Conversation) => void; onMove: (conversation: Conversation) => void; onShare: (conversation: Conversation) => void; onChosen?: () => void; onLeave: () => void; onSelect: () => void }) {
   // On a page of its own the list shows where to go, not where the user is.
   const selected = () => props.wide && !props.elsewhere && props.store.selected().id === props.conversation.id;
+  /** A step there waits for the user's word. */
+  const asks = () => !selected() && Boolean(props.store.folderWriter()?.questions().some(({ chat }) => chat === props.conversation.id));
   const row = pressRow({
-    label: () => props.conversation.unread ? t("list.unreadChat", { title: props.conversation.title }) : props.conversation.title,
+    label: () => asks() ? t("list.askingChat", { title: props.conversation.title }) : props.conversation.unread ? t("list.unreadChat", { title: props.conversation.title }) : props.conversation.title,
     state: () => ({ current: selected() ? "page" : undefined }), current: selected,
     onPress: () => { props.store.engine.select(props.conversation.id); props.onChosen?.(); },
   });
@@ -243,7 +245,7 @@ function Row(props: { ref: (row: ViewRef) => void; store: ChatStore; conversatio
       <View tooltip={<Hint beside={BESIDE_LIST} label={exactly().format(props.conversation.updatedAt)} />} class="h-full min-w-0 flex-1 flex-row items-center gap-2 pl-2.5">
         <row.Target ref={props.ref} />
         <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": Boolean(props.conversation.unread) }}>{props.conversation.title}</Text>
-        <If when={props.conversation.unread}><UnreadDot /></If>
+        <If when={props.conversation.unread || asks()}><UnreadDot /></If>
       </View>
       <ConversationMenu store={props.store} conversation={props.conversation} onRename={props.onRename} onMove={props.onMove} onShare={props.onShare} onLeave={props.onLeave} onSelect={props.onSelect}
         class={props.wide && !selected() ? REVEALED : ""} />

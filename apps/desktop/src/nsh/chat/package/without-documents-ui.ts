@@ -17,6 +17,8 @@ export const createBeside: typeof import("../beside").createBeside = ({ service,
   return {
     service, able: () => false, shown: nothing, behind: signal(false), entries: () => [],
     close: nothing, refresh: async () => {}, hasRoom: () => false, begin: nothing, open: nothing,
+    target: nothing, sentFiles: new WeakMap(),
+    writing: { service, letters: () => 0, source: nothing, pen: nothing, show: nothing },
     forget: nothing, taken: signal({}), discard: async () => false, unsafe: () => false,
     file: nothing, takeOff: nothing, sent: nothing,
     waits: async () => (await drafts())?.length !== 0,

@@ -35,13 +35,13 @@ test("a package reads and backs up a chat with a document even without its edito
   store.engine.dispose();
 });
 
-test("a folder step survives sync as part of the answer, without taking the remote computer", async () => {
+for (const name of ["folder_read", "document_edit"]) test(`a ${name} step survives sync as part of the answer without taking the remote computer`, async () => {
   const storage = memoryStorage();
   const message: AssistantMessage = {
     id: "answer", role: "assistant", parentId: "question", createdAt: 2, model: "m", parts: [],
     run: { id: "run", at: 2, cursor: 0, state: "open" }, responses: [{ runId: "run", model: "m" }], status: "streaming",
   };
-  const pending = applyEvent(message, { cursor: 1, at: 3, event: { type: "tool", call_id: "step", name: "folder_read", input: { folder: 0, path: "note.txt" } } });
+  const pending = applyEvent(message, { cursor: 1, at: 3, event: { type: "tool", call_id: "step", name, input: name === "folder_read" ? { folder: 0, path: "note.txt" } : {} } });
   expect(hasComputer(pending)).toBe(false);
   const read = applyEvent(pending, { cursor: 2, at: 4, event: { type: "tool_output", text: "two" } });
   const done = applyEvent(read, { cursor: 3, at: 5, event: { type: "tool_result" } });
@@ -60,6 +60,6 @@ test("a folder step survives sync as part of the answer, without taking the remo
   await store.engine.readAll([chat]);
   expect(store.messages().map(textOf)).toEqual(["How many?", "Two."]);
   const step = store.messages()[1]?.parts[0];
-  expect(step?.type === "tool" && [step.name, step.state, step.output?.text]).toEqual(["folder_read", "output-available", "two"]);
+  expect(step?.type === "tool" && [step.name, step.state, step.output?.text]).toEqual([name, "output-available", "two"]);
   store.engine.dispose();
 });

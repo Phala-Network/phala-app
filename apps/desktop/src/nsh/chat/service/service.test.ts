@@ -202,7 +202,7 @@ test("a vault is deleted only when that is certain", async () => {
   expect(await remove(lost(), lost())).toEqual({ result: false, requests: 2 });
 });
 
-test("a message with links goes out without them when an instance cannot read pages yet", async () => {
+for (const feature of ["links", "document"] as const) test(`a message goes out without ${feature} when an older instance rejects it`, async () => {
   const asked: unknown[] = [];
   const answers = [
     { status: 400, body: new Response(JSON.stringify({ error: { kind: "invalidRequest", message: "" } })).body! },
@@ -211,11 +211,11 @@ test("a message with links goes out without them when an instance cannot read pa
   const vault = inVault(answering(...answers).service, Promise.resolve("secret"), () => {});
   const transport = serviceTransport({
     service: {} as Service, chats: {} as VaultChats, platform: {} as ServicePlatform,
-    inVault: { ...vault, open: (ask) => { asked.push((ask.body as { links?: unknown }).links); return vault.open({ ...ask, instance }); } } as VaultService,
+    inVault: { ...vault, open: (ask) => { asked.push((ask.body as { links?: unknown; document?: unknown })[feature]); return vault.open({ ...ask, instance }); } } as VaultService,
   });
-  const links = ["https://example.com/"];
-  expect(await transport.start({ id: "run", model: "m", messages: [], links }, new AbortController().signal)).toEqual({ startedAt: 5, created: true, withoutThinking: false });
-  expect(asked).toEqual([links, undefined]);
+  const options = feature === "links" ? { links: ["https://example.com/"] } : { document: { open: true, token: "a".repeat(64) } };
+  expect(await transport.start({ id: "run", model: "m", messages: [], ...options }, new AbortController().signal)).toEqual({ startedAt: 5, created: true, withoutThinking: false });
+  expect(asked).toEqual([options[feature], undefined]);
 });
 
 test("a message goes out without its level of thinking when an instance does not know that yet, and any other refusal stands", async () => {

@@ -22,7 +22,7 @@ function roomFor(tex: string) {
   return { width: signs * 9, height: rows * (/\\(?:d?frac|sum|int|prod|begin)/.test(tex) ? 56 : 28) };
 }
 
-export function Formula(props: { formula: TextViewMath; /** Put it into words for a screen reader, which else gets the TeX. */ inWords: boolean; /** Of the text around it: NSH gives it none, and TeX that cannot be drawn would not wrap. */ width: number }) {
+export function Formula(props: { formula: TextViewMath; /** Put it into words for a screen reader, which else gets the TeX. */ inWords: boolean; /** Of the text around it: NSH gives it none, and TeX that cannot be drawn would not wrap. */ width: number | "100%" }) {
   const { tex, display } = props.formula;
   effect(() => { if (props.inWords) words().then((module) => wordsOf.set(module.wordsOf), () => {}); });
   if (!drawn() && !waiting) {
@@ -32,7 +32,7 @@ export function Formula(props: { formula: TextViewMath; /** Put it into words fo
   const room = () => {
     if (drawn()) return { maxWidth: props.width };
     const { width, height } = roomFor(tex);
-    return display ? { maxWidth: props.width, height, overflow: "hidden" as const, opacity: 0 } : { maxWidth: Math.min(props.width, width), height: 24, overflow: "hidden" as const, opacity: 0 };
+    return display ? { maxWidth: props.width, height, overflow: "hidden" as const, opacity: 0 } : { maxWidth: typeof props.width === "number" ? Math.min(props.width, width) : width, height: 24, overflow: "hidden" as const, opacity: 0 };
   };
   return (
     // The picture has nothing to say within it: Orca goes into one that does, and skips its name.

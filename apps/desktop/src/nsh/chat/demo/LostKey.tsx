@@ -3,4 +3,4 @@ import { start } from "../app/start";
 import { ChatDemo } from "./Demo";
 import { sampleFolders } from "./folders";
 
-void start((appearance) => <ChatDemo host={{ folders: sampleFolders(undefined, ["Workshop"], undefined, "lostKey") }} model="" appearance={appearance} folder />);
+void start((appearance) => <ChatDemo host={{ folders: sampleFolders(undefined, ["Workshop"], undefined, "lostKey") }} model="" appearance={appearance} folder={["folder-read"]} />);

@@ -281,11 +281,19 @@ async fn completions(State(gateway): State<Gateway>, headers: HeaderMap, body: B
             word.map_or(String::new(), |word| format!(" I know the word {word}")),
         )
     };
-    // What `curious` wants to search for, until it has found something.
+    // Give the person time to type while the model works on the letter.
+    let photo = asked.contains("Add the photo.");
     let query = (model == "curious"
         && request["tools"].is_array()
         && sent.last().is_some_and(|last| last["role"] == "user"))
-    .then(|| json!({ "query": asked }).to_string());
+    .then(|| {
+        if photo {
+            json!({"old":"Dear Sam,", "text":"Dear Sam,\n\n![Photo](photo.jpg)"})
+        } else {
+            json!({ "query": asked })
+        }
+        .to_string()
+    });
     let id = new_id();
     let receipt_id = id.clone();
     let stream = async_stream::stream! {
@@ -322,7 +330,13 @@ async fn completions(State(gateway): State<Gateway>, headers: HeaderMap, body: B
                 yield event(delta(json!({ "content": format!("n{number} ") })));
             }
         } else if let Some(query) = &query {
-            let call = json!({ "index": 0, "id": "call", "type": "function", "function": { "name": "web_search", "arguments": query } });
+            let name = if photo {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                "document_edit"
+            } else {
+                "web_search"
+            };
+            let call = json!({ "index": 0, "id": "call", "type": "function", "function": { "name": name, "arguments": query } });
             yield event(delta(json!({ "tool_calls": [call] })));
         } else if let Some((_, passage)) = asked.split_once("<passage>\n") {
             // A passage of a document, to be written anew.

@@ -11,7 +11,7 @@ import { createProof } from "./proof";
 import { passagesOf } from "./quote";
 import { createRecords, documentRecords, type RemovedEntry, type RemovedList, whyUnread } from "./records";
 import { cutTitle } from "./reply";
-import { planText, plannedFor, workIn } from "./research";
+import { needsResearchAnswer, planText, plannedFor, workIn } from "./research";
 import { offered } from "./trial";
 import { createRuns, type RunsOptions } from "./runs";
 import { createState, type NewChat } from "./state";
@@ -23,7 +23,7 @@ import {
   type Message, type MessagePart, type Project, type ProjectFile, type UserMessage, type WholeProject,
 } from "./types";
 
-interface EngineOptions extends Pick<RunsOptions, "folders" | "device" | "onReply" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "readsLinks" | "thinking" | "limit" | "nameOf">, Pick<ComputerOptions, "computerFor" | "originalOf"> {
+interface EngineOptions extends Pick<RunsOptions, "folders" | "writes" | "device" | "onReply" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "readsLinks" | "thinking" | "limit" | "nameOf">, Pick<ComputerOptions, "computerFor" | "originalOf"> {
   transport: ChatTransport;
   storage: ChatStorage;
   /** The account's id at the service, under which the settings are stored. */
@@ -128,7 +128,7 @@ export function createChatEngine(options: EngineOptions) {
   const { verify, prove } = proof;
   const runs = createRuns({
     transport, chats, records, proof, stopKey, now, answered, retryDelay, resting: () => resting,
-    folders: options.folders,
+    folders: options.folders, writes: options.writes,
     device: options.device, onReply: options.onReply, awaited: options.awaited, schedule: options.schedule,
     filesFor: (conversation) => asking.filesFor(conversation),
     ...createComputer({ chats, records, computerFor: options.computerFor, originalOf: options.originalOf, makeComputer: () => makeComputer() }),
@@ -349,6 +349,7 @@ export function createChatEngine(options: EngineOptions) {
     for (const message of [...messages, ...compactions]) {
       if (message.role !== "assistant") continue;
       if (message.run.state === "open") void follow(id, message.id);
+      else if (message.run.state === "over") void runs.recover(id, message);
       // Tried again now, as only now it is known which reply waits for it.
       else if (message.run.state === "cancelling") cancelling.get(message.run.id)?.();
     }
@@ -848,7 +849,7 @@ export function createChatEngine(options: EngineOptions) {
       const { id } = conversation;
       const message: UserMessage = {
         role: "user", id: draft.id ?? newId(), parentId: activePath(conversation).at(-1)?.id ?? null, createdAt: now(), parts, links: linksOf(draft.text),
-        research: draft.research && options.researches?.(model) ? {} : undefined,
+        research: needsResearchAnswer(conversation) ? { answered: true } : draft.research && options.researches?.(model) ? {} : undefined,
       };
       change(id, (current) => append({ ...current, title: current.title || firstLine(message), ...draft.computer === false && !current.messages.length && { computer: false } }, message));
       answer(id, message.id, model, undefined, draft);

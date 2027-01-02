@@ -12,10 +12,10 @@ import { Markdown } from "../Markdown";
 import { type SaveFile, savedName } from "../save-file";
 import { DocumentEditor, documentTitle, saveActions } from "../package/documents-ui";
 import { MORE } from "../ConversationMenu";
-import type { WrittenItem } from "./DocumentEditor";
+import type { EditorFocus, WrittenItem } from "./DocumentEditor";
 import { fileName, hasScripts, itemsOf, needsOthers, type PreviewItem, type PreviewKind, replacesCode, sameItem, tooLarge, versionsOfItem } from "./find";
 import type { FileItem } from "./file";
-import { FileActions, FileBody, type FileReaders } from "./FileView";
+import { Bar, FileActions, FileBody, type FileReaders } from "./FileView";
 import { canRun, Frame } from "./Frame";
 import { Reading } from "./Reading";
 import { shortName } from "./name";
@@ -41,7 +41,7 @@ const iconOf = (item: Opened) => item.kind === "file" || item.kind === "written"
 const titleOf = (item: Opened) => item.kind === "written" ? shortTitle(nameOfWritten(item)) : item.kind === "file" ? shortName(item.name, windowSize().width < NARROW ? 26 : 48) : nameOf(item);
 /** In full, whatever there is room for. */
 const regionOf = (item: Opened) => item.kind === "written" ? t("document.region", { title: nameOfWritten(item) }) : item.kind === "file" ? t("preview.region", { title: item.name }) : headingOf(item);
-const aboutOf = (item: Opened) => item.kind === "file" ? formatBytes(item.size) : undefined;
+const aboutOf = (item: Opened) => item.kind === "file" ? item.about ?? (item.size === undefined ? undefined : formatBytes(item.size)) : undefined;
 
 /** Opens what a reply made. */
 export function PreviewCard(props: { item: PreviewItem; onOpen: (item: PreviewItem) => void }) {
@@ -80,8 +80,17 @@ interface PreviewProps {
   onWrite?: (item: PreviewItem) => void;
 }
 
+interface Versions {
+  /** From 0. */
+  index: number;
+  count: number;
+  go: (index: number) => void;
+}
+
 interface WithPreviewProps extends Omit<PreviewProps, "item"> {
   item?: Opened;
+  /** Of a file that the chat has several versions of, and how to open another one. */
+  versions?: Versions;
   readers: FileReaders;
   onClose: () => void;
   children: JSX.Element;
@@ -94,6 +103,8 @@ export function WithPreview(props: WithPreviewProps) {
   const made = () => props.item?.kind === "file" || props.item?.kind === "written" ? undefined : props.item;
   const file = () => props.item?.kind === "file" ? props.item : undefined;
   const written = () => props.item?.kind === "written" ? props.item : undefined;
+  const focused: EditorFocus = new WeakMap();
+  const focusClose = () => { const item = written(); return !item || !focused.has(item.pen); };
   const actions = () => <>
     <If when={made()}>{(item) => <Actions item={item()} saveFile={props.saveFile} onWrite={props.onWrite} />}</If>
     <If when={file()}>{(item) => <FileActions item={item()} saveFile={props.saveFile} />}</If>
@@ -101,6 +112,7 @@ export function WithPreview(props: WithPreviewProps) {
   </>;
   const body = () => <>
     <If when={made()}>{(item) => <If when={item().kind === "reading"} else={<Body messages={props.messages} saveFile={props.saveFile} onItem={props.onItem} item={item()} />}><Reading item={item()} /></If>}</If>
+    <If when={file() ? props.versions : undefined}>{(versions) => <Bar><Text class="pl-1 text-xs text-muted-foreground">{t(versions().index === versions().count - 1 ? "file.isNewest" : "file.isEarlier")}</Text><View class="flex-1" /><VersionButtons {...versions()} /></Bar>}</If>
     <Each of={file() ? [file()!] : []} key={({ messageId, id }) => `${messageId} ${id}`}>
       {(item) => (
         <FileBody item={item()} readers={props.readers} saveFile={props.saveFile}
@@ -108,7 +120,7 @@ export function WithPreview(props: WithPreviewProps) {
           made={(part) => <Body messages={[]} saveFile={props.saveFile} onItem={() => {}} item={part} />} />
       )}
     </Each>
-    <Each of={written() ? [written()!] : []} key={({ pen }) => pen}>{(item) => <DocumentEditor {...item()} onClose={props.onClose} />}</Each>
+    <Each of={written() ? [written()!] : []} key={({ pen }) => pen}>{(item) => <DocumentEditor {...item()} focused={focused} onClose={props.onClose} />}</Each>
   </>;
   return (
     <View class="min-h-0 flex-1 flex-row">
@@ -116,14 +128,14 @@ export function WithPreview(props: WithPreviewProps) {
       <If when={props.item}>
         {(item) => (
           <If when={isBeside()} else={
-            <SheetFrame open full={narrow()} title={regionOf(item())} heading={titleOf(item())} description={aboutOf(item())} mark={<Icon source={iconOf(item())} muted />} actions={actions()} onClose={props.onClose}>
+            <SheetFrame open autoFocusClose={focusClose()} full={narrow()} title={regionOf(item())} heading={titleOf(item())} description={aboutOf(item())} mark={<Icon source={iconOf(item())} muted />} actions={actions()} onClose={props.onClose}>
               <View class="min-h-0" classList={{ "flex-1": fills(), shrink: !fills() }} style={{ height: fills() ? undefined : Math.round(windowSize().height * 0.75) }}>
                 {body()}
               </View>
             </SheetFrame>
           }>
             <View role="region" accessibilityLabel={regionOf(item())} class="w-[42%] border-l border-border bg-background">
-              <Heading item={item()} actions={actions()} onClose={props.onClose} />
+              <Heading item={item()} autoFocusClose={focusClose()} actions={actions()} onClose={props.onClose} />
               {body()}
             </View>
           </If>
@@ -133,10 +145,10 @@ export function WithPreview(props: WithPreviewProps) {
   );
 }
 
-function Heading(props: { item: Opened; actions: JSX.Element; onClose: () => void }) {
+function Heading(props: { item: Opened; autoFocusClose: boolean; actions: JSX.Element; onClose: () => void }) {
   let close: ViewRef | undefined;
   // For a keyboard and a screen reader the preview begins here.
-  requestAnimationFrame(() => close?.focus());
+  requestAnimationFrame(() => { if (props.autoFocusClose) close?.focus(); });
   return (
     <View desktop={{ windowDrag: true }} class="h-(--height-bar) flex-row items-center gap-1 pl-5" style={{ paddingRight: titleBar().right + 14 }}>
       <Icon source={iconOf(props.item)} muted />
@@ -176,6 +188,16 @@ function Actions(props: { item: PreviewItem; saveFile?: SaveFile; onWrite?: (ite
   </>;
 }
 
+function VersionButtons(props: Versions) {
+  return (
+    <View role="group" accessibilityLabel={t("preview.version", { index: props.index + 1, count: props.count })} class="flex-row items-center">
+      <IconButton ghost size="sm" label={t("preview.earlier")} icon={icons.chevronLeft} disabled={props.index === 0} onPress={() => props.go(props.index - 1)} />
+      <Text accessibilityLiveRegion="polite" class="text-xs text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{`${props.index + 1}/${props.count}`}</Text>
+      <IconButton ghost size="sm" label={t("preview.later")} icon={icons.chevronRight} disabled={props.index === props.count - 1} onPress={() => props.go(props.index + 1)} />
+    </View>
+  );
+}
+
 function Body(props: PreviewProps) {
   const view = signal<"shown" | "source">("shown");
   const unavailable = signal<"unavailable" | "unloaded" | undefined>(undefined);
@@ -186,7 +208,7 @@ function Body(props: PreviewProps) {
   const running = () => { const item = started(); return Boolean(item && sameItem(item, props.item)); };
   const versions = () => versionsOfItem(props.messages, props.item);
   const index = () => versions().findIndex((item) => sameItem(item, props.item));
-  const go = (step: number) => { const item = versions()[index() + step]; if (item) { started.set(undefined); props.onItem(item); } };
+  const go = (to: number) => { const item = versions()[to]; if (item) { started.set(undefined); props.onItem(item); } };
   const framed = () => props.item.kind !== "document";
   const onlySource = () => {
     const why = tooLarge(props.item) ? "large" : framed() ? unavailable() : undefined;
@@ -201,11 +223,7 @@ function Body(props: PreviewProps) {
           options={[{ value: "shown", label: t("preview.shown") }, { value: "source", label: t("preview.source") }]} />
         <View class="flex-1" />
         <If when={versions().length > 1}>
-          <View role="group" accessibilityLabel={t("preview.version", { index: index() + 1, count: versions().length })} class="flex-row items-center">
-            <IconButton ghost size="sm" label={t("preview.earlier")} icon={icons.chevronLeft} disabled={index() === 0} onPress={() => go(-1)} />
-            <Text accessibilityLiveRegion="polite" class="text-xs text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{`${index() + 1}/${versions().length}`}</Text>
-            <IconButton ghost size="sm" label={t("preview.later")} icon={icons.chevronRight} disabled={index() === versions().length - 1} onPress={() => go(1)} />
-          </View>
+          <VersionButtons index={index()} count={versions().length} go={go} />
         </If>
       </View>
       <If when={onlySource()}>{(why) => <Notice text={why()} />}</If>

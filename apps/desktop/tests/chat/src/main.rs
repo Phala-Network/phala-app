@@ -102,6 +102,7 @@ async fn main() {
             computer: None,
             limited_runs: true,
             documents: true,
+            document_writes: true,
             folder: vec![],
             push: Some(PushConfig {
                 key: "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"

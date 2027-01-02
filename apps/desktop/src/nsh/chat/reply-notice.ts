@@ -1,5 +1,5 @@
 // Tells who asked that a reply is ready while they look at something else. It never says what about: others may see the screen.
-import { batch, cleanup, computed, effect, lifecycle, type NotificationPermission, Notifications, signal } from "nsh";
+import { batch, cleanup, computed, effect, lifecycle, type NotificationPermission, Notifications, signal, untracked } from "nsh";
 import { isMobileApp } from "../ui";
 import { deviceChoice } from "../device-choice";
 import { t } from "./i18n";
@@ -39,6 +39,16 @@ export function followNotices(store: ChatStore, show: () => void) {
   const chosen = computed(() => store.selected().id);
   effect(() => {
     if (lifecycle() === "active") void Notifications.close(PREFIX + chosen()).catch(() => {});
+  });
+  /** The steps that wait for the user's word, each told of once. */
+  const told = new Set<string>();
+  effect(() => {
+    for (const { chat, step } of store.folderWriter()?.questions() ?? []) {
+      if (told.has(step)) continue;
+      told.add(step);
+      if (untracked(() => lifecycle() === "active" || !noticesOn())) continue;
+      void Notifications.show({ id: PREFIX + chat, title: t("notice.asks") }).catch(() => {});
+    }
   });
   const pressed = signal<string | undefined>(undefined);
   cleanup(Notifications.on("press", ({ id }) => { if (id.startsWith(PREFIX)) pressed.set(id.slice(PREFIX.length)); }));

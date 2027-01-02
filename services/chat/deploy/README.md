@@ -27,7 +27,8 @@ Measured on dstack 0.6.7 with 4 CPUs and 8 GB, as a guide for planning. The mach
 
 ## Chat features
 
-- `folder` lists enabled desktop folder batches. Omit for none. Only `["folder-read"]` is supported. Enable only after all clients can display folder steps. Opened text reaches the model and can enter search queries if web search is on.
+- `folder` lists enabled desktop folder batches. Omit for none. Use `["folder-read"]` for reading, or `["folder-read","folder-create"]` to permit new documents too. Enable only after all clients can display folder steps. Opened text reaches the model and can enter search queries if web search is on.
+- `document_writes` defaults to false and needs `documents`. Enables creating and editing a document from chat on supporting clients. Update all apps first, then every service instance, then enable document steps.
 - `documents` defaults to false. The app enforces document editing because sealed records hide saves and erasures from the service. Existing documents still sync, export, import and accept deletion. Enable editing only after clients can read document records.
 - `computer` enables both the workspace and uploads for a run. Without it, normal chat attachments still work.
 - `search.links` defaults to true when search is configured, preserving deployments that predate this setting. To refuse user-supplied pages in replies and research, set it to false (`links: false` in the input to `make-compose.sh`). Search and research can still use their own results. Older service binaries reject unknown settings, so omit the new key when running one.
@@ -37,6 +38,7 @@ Measured on dstack 0.6.7 with 4 CPUs and 8 GB, as a guide for planning. The mach
 1. Somebody other than its author approves the commit: in the repository's environment `chat-image` they set `APPROVED_COMMIT` to it. That environment lets in tags `chat-service-v*` alone and asks for a reviewer, a rule of the repository lets nobody change or delete such a tag, and only this workflow may write these packages: the look whether a name is taken comes before the push, and another writer could come between.
 2. Tag the commit `chat-service-v<number>`. The workflow [Chat image](../../../.github/workflows/chat-image.yml) builds the service and the [agent computer](../../computer/README.md) twice on separate runners and compares both pairs of digests. It runs real boxes in the compared computer image and rehearses database failures with the [pool manager](../../computer-pool/README.md). Only after approval does it publish and attest those four archives. Whoever signs the release rebuilds the service and computer with [build-image.sh](build-image.sh) and compares the digests.
 3. Write the compose of each instance with [make-compose.sh](make-compose.sh). The address of an instance is known only after its machine exists, so a new machine first runs any small image, made with the same options as below.
+   Set the optional `research_steps` setting when the release should offer deep research. Leave it out to keep deep research off.
 4. Ask the platform what it would run. `phala deploy --help` explains the options; three of them undo a default of the platform:
 
    ```sh

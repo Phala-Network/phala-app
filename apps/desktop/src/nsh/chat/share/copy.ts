@@ -3,6 +3,7 @@
 import { type Bytes, fromBase64, fromUtf8, toBase64, utf8 } from "../service/bytes";
 import { cleanName } from "../engine/names";
 import { attachmentsOf, sourcesOf, textOf } from "../engine/tree";
+import { isResearchStart } from "../engine/research";
 import type { Attachment, Message, Source } from "../engine/types";
 import { canShow } from "../image-metadata";
 
@@ -44,7 +45,7 @@ function attachmentIn(part: Attachment, { pictures, files }: Choice): SharedAtta
 /** What a copy has of the messages on screen, and nothing else: each field is named here. It ends before a reply that is still being written. */
 export function sharedMessages(messages: readonly Message[], choice: Choice): SharedMessage[] {
   const end = messages.findIndex((message) => message.role === "assistant" && message.status === "streaming");
-  return messages.slice(0, end < 0 ? undefined : end).filter(({ erased }) => !erased).map((message): SharedMessage => ({
+  return messages.slice(0, end < 0 ? undefined : end).filter(({ erased }) => !erased).filter((message) => !isResearchStart(message)).map((message): SharedMessage => ({
     role: message.role,
     ...(message.role === "assistant" && { model: choice.modelName(message.model) }),
     text: textOf(message),

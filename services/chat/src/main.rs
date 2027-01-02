@@ -46,6 +46,8 @@ struct Settings {
     #[serde(default)]
     documents: bool,
     #[serde(default)]
+    document_writes: bool,
+    #[serde(default)]
     folder: Vec<chat_service::FolderBatch>,
     /// Without it no device is told of a reply while it is closed.
     push: Option<PushSettings>,
@@ -213,6 +215,7 @@ async fn serve() -> Result<(), Failure> {
         computer,
         limited_runs: settings.limited_runs,
         documents: settings.documents,
+        document_writes: settings.document_writes,
         folder: settings.folder,
         push,
         origins: origins

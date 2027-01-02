@@ -12,6 +12,7 @@ export function Queue(props: { store: ChatStore }) {
   const { unsent } = props.store;
   const about = () => {
     const hold = unsent.hold();
+    if (hold === "saving") return t("vault.codeMissing");
     if (hold) return hold === "images" || hold === "picture" || hold === "folder" ? t(`queue.${hold}`) : countText(`queue.${hold}`, unsent.queue().length);
     return unsent.writing() ? t("queue.next") : t(props.store.proving() ? "queue.proving" : "queue.due");
   };

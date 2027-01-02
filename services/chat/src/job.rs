@@ -248,10 +248,13 @@ impl Job {
                 .filter(|_| !gone && has_room(self))
                 .and_then(|tools| tools.remaining(steps - folder_steps, folder_steps));
             let mut offer = tools.map_or_else(Vec::new, |tools| tools.offer(&self.links));
-            if tools.is_some_and(|tools| tools.all().any(|tool| tool == Tool::Folder))
-                && let Some(folder) = &self.active.folder
+            if tools.is_some_and(|tools| {
+                tools
+                    .all()
+                    .any(|tool| matches!(tool, Tool::Folder | Tool::Document))
+            }) && let Some(folder) = &self.active.folder
             {
-                offer.extend(folder.tools());
+                offer.extend(folder.tools(self.active.log.borrow().parts()));
             }
             let body = self.request.body(&added, offer, &cache_key);
             if tools.is_none() {
@@ -269,8 +272,8 @@ impl Job {
             let tool = tools.named(&wish.name);
             // An exhausted folder search must never become a web search.
             if self.active.folder.is_some()
-                && wish.name.starts_with("folder_")
-                && tool != Tool::Folder
+                && ((wish.name.starts_with("folder_") && tool != Tool::Folder)
+                    || (wish.name.starts_with("document_") && tool != Tool::Document))
             {
                 return self.cut_off();
             }
@@ -278,10 +281,18 @@ impl Job {
                 return self.cut_off();
             }
             // Only the remote computer and web exclude each other.
-            let folder = tools.all().find(|tool| *tool == Tool::Folder);
-            self.tools = Some(if folder.is_some() { tools } else { tool.into() });
+            let folder = tools
+                .all()
+                .find(|tool| matches!(tool, Tool::Folder | Tool::Document));
+            self.tools = match tool {
+                Tool::Folder | Tool::Document => Some(tools),
+                Tool::Computer { .. } if folder == Some(Tool::Document) => {
+                    Some(Tools::with_document(Some(tool.into())))
+                }
+                _ => Some(tool.into()),
+            };
             let step = match (tool, &mut *workspace) {
-                (Tool::Folder, _) => {
+                (Tool::Folder | Tool::Document, _) => {
                     folder_steps += 1;
                     self.folder_step(wish, &exchange, deadline).await
                 }
@@ -395,12 +406,19 @@ impl Job {
             if finished {
                 continue;
             }
+            let mut writing = false;
             if let Some(tools) = tools {
                 said.reasoning += chunk.reasoning.as_deref().unwrap_or_default();
                 said.text += chunk.text.as_deref().unwrap_or_default();
                 if let Some(call) = chunk.call {
                     wishes = true;
                     said.add(tools, &call);
+                    writing = !call.name.is_empty()
+                        && tools.named(&said.name) == Tool::Document
+                        && active
+                            .folder
+                            .as_ref()
+                            .is_some_and(|folder| folder.writes_document(&said.name));
                 }
             }
             if let Some(quiet) = &mut self.quiet {
@@ -429,6 +447,10 @@ impl Job {
             // With nothing left, it does not wait for what the model does next.
             if !fits || (left == 0 && chunk.finished.is_none()) {
                 return Err(self.cut_off());
+            }
+            // Only the completed call may publish a step the app can apply.
+            if writing {
+                self.push(Event::DocumentWriting);
             }
             if let Some(finish) = chunk.finished {
                 finished = true;

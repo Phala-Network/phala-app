@@ -163,6 +163,8 @@ export interface ToolPart {
   output?: StepOutput;
   /** Why it failed: `ToolError` in services/chat/openapi.yaml. */
   error?: string;
+  /** Only on this device and never stored: its folder was taken off, and whether its file was made is not known yet. */
+  checking?: boolean;
 }
 
 /** One piece of a message, in the order it was written. A later version may add kinds: they are kept as they are, and whoever reads parts skips them. */
@@ -327,7 +329,7 @@ export interface UserMessage extends MessageBase {
   /** The addresses in it that models may have opened, as the user decided when they sent it. */
   links?: readonly string[];
   /** It asks for a research: for a plan, or with these steps for the research itself. */
-  research?: { steps?: readonly string[] };
+  research?: { steps?: readonly string[]; /** This message answers the model's clarification before its plan. */ answered?: true };
 }
 
 /** `stopped` is the user's own choice; `interrupted` means that the service lost the run. */
@@ -345,6 +347,8 @@ interface RunProgress {
    * `cancelling`: the user stopped the reply here, and the service has not confirmed it yet. Never stored with the reply.
    */
   state: "open" | "cancelling" | "over";
+  /** The model is composing a document step. Nothing can be applied yet. */
+  writingDocument?: boolean;
 }
 
 /** The service writes it while its run goes on, and this device afterwards, to add the verification. */
@@ -556,6 +560,7 @@ export interface FolderStep {
 
 /** One question to a model. The service answers it in a run of its own. */
 export interface Turn {
+  document?: { token: string; open: boolean };
   folder?: { names: readonly string[]; batches: readonly string[]; token: string };
   /** The run's id, a UUIDv7 made on this device. */
   id: string;
@@ -616,6 +621,7 @@ export type ReplyEvent =
   | { type: "steer"; text: string }
   /** The text so far rests on these words of page `n`. */
   | { type: "passage"; n: number; start: number; text: string }
+  | { type: "document_writing" }
   /** The current call of the model ended with a step for the computer. `usage` is that call's. */
   | { type: "tool"; call_id: string; name: string; input: ToolPart["input"]; shortened?: boolean; usage?: Usage }
   /** More of what the command writes. */
@@ -676,7 +682,7 @@ export interface Features {
   /** A run may say how long the model thinks. */
   reasoning?: object;
   /** Documents may be written beside a chat. */
-  documents?: object;
+  documents?: { write?: boolean };
   /** A run on the side may have a limit of its own, up to this. */
   limit?: { maxSeconds: number; maxBytes: number };
   /** It tells closed devices that a reply is ready. `web`: by the push services of browsers, which need its key. */
@@ -697,6 +703,7 @@ export interface Features {
  * content or report analytics.
  */
 export interface ChatTransport {
+  document?: ChatTransport["folder"];
   folder?: (run: string, token: string, signal: AbortSignal, result?: FolderResult) => Promise<{ pending?: FolderStep }>;
   /**
    * Makes the checks before anything is encrypted to the service, and reports

@@ -4,6 +4,7 @@ import { ActionMenu, type ActionSection, Hint, Icon, icons, LIT_QUIET, PressTarg
 import { notify } from "../ui/Notifications";
 import { hasComputer } from "./Computer";
 import { t } from "./i18n";
+import { FolderMode } from "./package/folder-create-ui";
 import { folderPlaces } from "./package/folder-ui";
 import type { Asks, ChatStore } from "./store";
 import { turnSearchOn } from "./WebSearch";
@@ -32,6 +33,7 @@ export function WorkLine(props: LineProps & { /** The model. */ children?: JSX.E
     // It is as high before the service has said what it offers.
     <View role="group" accessibilityLabel={t("place.line")} class="min-h-7 pointer-coarse:min-h-(--touch) w-full cursor-default flex-row items-center gap-1 px-1">
       <If when={store.features().workspace || store.features().folder || store.foldersOn().length}><Place {...props} /></If>
+      <FolderMode store={store} class={PART} onDone={props.onDone} />
       <If when={store.features().search}><Search {...props} /></If>
       <View class="min-w-0 flex-1 items-end">{props.children}</View>
     </View>
@@ -73,7 +75,7 @@ function Place(props: LineProps) {
     props.onDone();
   };
   /** Of what is checked. */
-  const about = () => on().length ? folderBar() ?? t("folder.about") : bar() ?? (isCloud() ? t(NOTES[use() as keyof typeof NOTES]) : undefined);
+  const about = () => on().length ? folderBar() ?? t(store.folderWriter() ? "folder.aboutWrite" : "folder.about") : bar() ?? (isCloud() ? t(NOTES[use() as keyof typeof NOTES]) : undefined);
   const places = (): ActionSection[] => [{ title: t("place.title"), detail: about(), actions: [
     ...hasCloud() ? [{ label: t("place.cloud"), value: FOLDER, icon: icons.monitor, symbol: "desktopcomputer", checked: isCloud(), disabled: use() in BARS, onSelect: () => void choose(true) }] : [],
     ...folders()?.known() ?? [],

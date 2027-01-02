@@ -157,3 +157,14 @@ test("code is shown and copied as it was written, whatever stands around it", ()
   // To NSH the rest is no code of its own: a formula in `\\[ … \\]` or other code began before it and takes it in.
   expect(whole > 300).toBe(true);
 });
+
+test("only bare addresses are grouped for layout, leaving exports, code and named links intact", () => {
+  const url = "https://example.org/park";
+  const markdown = `Read ${url} or [the park](${url}) and \`${url}\``;
+  const link = { type: "link" as const, url, content: [{ type: "text" as const, text: url }] };
+  const named = { ...link, content: [{ type: "text" as const, text: "the park" }] };
+  const code = { type: "code" as const, code: url };
+  expect(readMarkdown(markdown).blocks).toEqual([words("Read ", link, " or ", named, " and ", code)]);
+  const grouped = { type: "custom" as const, name: "url", text: url, content: link.content };
+  expect(readReply(markdown, [], { streaming: false, groupUrls: true }).blocks).toEqual([words("Read ", grouped, " or ", named, " and ", code)]);
+});

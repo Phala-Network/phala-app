@@ -22,7 +22,11 @@ export interface FileItem {
   id: string;
   /** As it would be saved. */
   name: string;
-  size: number;
+  size?: number;
+  /** What is said of it instead of its size. */
+  about?: string;
+  /** Why it cannot be read, where that is known. */
+  failed?: string;
   load: () => Promise<Uint8Array>;
   /** The chat has only the text that the model got, not the file. It says how much if that is not all. */
   extract?: string;
@@ -52,8 +56,7 @@ export interface Table {
   titles?: readonly string[];
   /** There is more in the file. */
   cut: boolean;
-  /** Some cells show the results of formulas that were saved, and others formulas without one. */
-  formulas?: boolean;
+  /** Some cells show a formula, as it has no result. */
   unsaved?: boolean;
 }
 

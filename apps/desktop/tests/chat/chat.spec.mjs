@@ -490,14 +490,17 @@ for (const [key, before] of [["PageUp", "the focus on the text"], ["PageUp", "a 
     const transcript = page.getByTestId("transcript");
     const toEnd = () => transcript.evaluate((list) => list.scrollHeight - list.clientHeight - list.scrollTop);
     await latest.click();
+    await expect(latest).toBeHidden();
     // Far enough down that a page back is away from the end.
     await expect.poll(() => transcript.evaluate((list) => list.scrollTop)).toBeGreaterThan(500);
     if (before === "the focus on the text") await transcript.focus();
     if (before === "a click into the text") await page.mouse.click(700, 200);
+    const height = () => transcript.evaluate((list) => list.scrollHeight);
+    const beforeKey = await height();
     await page.keyboard.press(key);
+    // A late scroll used to resume following. Check again once more lines have arrived.
     await expect(latest).toBeVisible();
-    await page.waitForTimeout(500);
-    // A reply that is still followed stays at its end.
+    await expect.poll(height).toBeGreaterThan(beforeKey + 200);
     await expect.poll(toEnd).toBeGreaterThan(200);
     await context.close();
   });
@@ -541,10 +544,13 @@ for (const [which, how] of [[0, "hangs"], [1, "is refused"]]) {
     await alone(async () => {
       await send(other, "Meanwhile");
       await expect(other.getByText("You said: Meanwhile")).toBeVisible();
+      // The words can appear while the second reply is still streaming.
+      await expect(reply(other, "Encrypted")).toHaveCount(2);
     });
     await other.reload();
-    await expect(other.getByText("You said: Meanwhile")).toBeVisible(which === 0 ? { timeout: 30_000 } : {});
-    await expect(encrypted(other)).toBeVisible();
+    // Reconnecting can include another five-second wait for the first instance.
+    await encrypted(other).waitFor();
+    await expect(other.getByText("You said: Meanwhile")).toBeVisible();
   });
 }
 
@@ -2912,14 +2918,19 @@ test("a document beside the chat is there after a reload and in another tab, als
   await typeAtEnd(page, " two");
   await saved(page, "Only on this device");
   await page.reload();
-  const open = (at, list) => list.getByRole("button", { name: "Open You said: Dear Mr. Wang one two" }).click();
-  await open(page, await documentsOf(page));
-  await expect(paper(page)).toHaveText("You said: Dear Mr. Wang one two");
+  const open = async (at) => {
+    const list = await documentsOf(at);
+    // The recovered row must open even while the last words are being saved.
+    await list.getByRole("button", { name: "Open You said: Dear Mr. Wang one two" }).click();
+    await expect(list).toBeHidden();
+    await expect(paper(at)).toHaveText("You said: Dear Mr. Wang one two");
+  };
+  await open(page);
   await saved(page, "Saved");
   // The one without words of its own shows the newer text.
   const other = await context.newPage();
   await other.goto(page.url());
-  await open(other, await documentsOf(other));
+  await open(other);
   await typeAtEnd(other, " three");
   await other.getByRole("button", { name: "Done", exact: true }).click();
   await expect(paper(page)).toHaveText("You said: Dear Mr. Wang one two three", { timeout: 30_000 });
@@ -2932,6 +2943,78 @@ test("a document beside the chat is there after a reload and in another tab, als
   await expect(list.getByRole("button", { name: /^Open / })).toHaveCount(2, { timeout: 30_000 });
   await expect(list.getByRole("button", { name: /^Open .* \(copy\)$/ })).toHaveCount(1);
   for (const end of ["here", "there"]) await expect(list.getByRole("button", { name: new RegExp(`^Open .* three ${end}( \\(copy\\))?$`) })).toHaveCount(1);
+});
+
+/** Type before the full stop. The next keys must land there without a second click. */
+async function signing(page) {
+  await paper(page).click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.type(" A");
+}
+
+test("typing in a document continues when a newer text arrives from another device", async ({ page, browser }) => {
+  const user = newUser();
+  const code = await setUp(page, user);
+  const url = await startChat(page, "Dear Sam, from Kim.");
+  await editReply(page);
+  await signing(page);
+  await saved(page, "Saved");
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await other.goto(url);
+  await (await documentsOf(other)).getByRole("button", { name: /^Open You said/ }).click();
+  await paper(other).click();
+  await other.keyboard.press("ControlOrMeta+Home");
+  await other.keyboard.type("New ");
+  await other.getByRole("button", { name: "Done", exact: true }).click();
+  // Retype the same letter so the document stays clean and can take the other device’s text.
+  await expect.poll(async () => {
+    await page.keyboard.press("Shift+ArrowLeft");
+    await page.keyboard.type("A");
+    return paper(page).textContent();
+  }, { intervals: [25], timeout: 30_000 }).toBe("New You said: Dear Sam, from Kim A.");
+  await page.keyboard.type("BC");
+  await expect(paper(page)).toHaveText("New You said: Dear Sam, from Kim ABC.");
+  await other.context().close();
+});
+
+test("typing in a document continues when a picture needs plain Markdown", async ({ page }) => {
+  await setUp(page, newUser());
+  await startChat(page, "Dear Sam, from Kim_file.");
+  await editReply(page);
+  await useModel(page, "Curious");
+  await send(page, "Add the photo.");
+  await signing(page);
+  const source = page.getByTestId("document-source").getByRole("textbox");
+  let typed = "A";
+  while (!await source.count() && typed.length < 300) {
+    const key = String.fromCharCode(97 + typed.length % 26);
+    await page.keyboard.type(key, { delay: 25 });
+    typed += key;
+  }
+  await expect(source).toBeVisible();
+  await page.keyboard.type("BC");
+  await expect(source).toHaveValue("You said: Dear Sam,\n\n![Photo](photo.jpg) from Kim\\_file " + typed + "BC.");
+});
+
+test("typing in a document continues when resizing reopens it beside the chat", async ({ page }) => {
+  await setUp(page, newUser());
+  await startChat(page, "Dear Sam, from Kim.");
+  await page.setViewportSize({ width: 980, height: 844 });
+  await editReply(page);
+  await signing(page);
+  await Promise.all([
+    page.keyboard.type("BCDEFGHI", { delay: 30 }),
+    page.setViewportSize({ width: 1280, height: 844 }),
+  ]);
+  await Promise.all([
+    page.keyboard.type("JKLMN", { delay: 30 }),
+    page.setViewportSize({ width: 980, height: 844 }),
+  ]);
+  await page.keyboard.type("O");
+  await expect(paper(page)).toHaveText("You said: Dear Sam, from Kim ABCDEFGHIJKLMNO.");
 });
 
 test("a document beside the chat is written on without a connection, and saved once it is back", async ({ page }) => {
@@ -2963,7 +3046,9 @@ test("a passage of a document beside the chat is written anew by the model as on
   const ask = async () => {
     await paper(page).click();
     await page.keyboard.press("ControlOrMeta+A");
-    await page.getByRole("button", { name: "Shorter" }).click();
+    await page.getByRole("button", { name: "Edit with Phala…" }).click();
+    await page.getByRole("textbox", { name: "What should be different?" }).fill("Make it shorter.");
+    await page.getByRole("button", { name: "Change it" }).click();
   };
   await ask();
   await expect(page.getByText("Writing…")).toBeVisible();

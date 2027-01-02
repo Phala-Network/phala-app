@@ -270,6 +270,7 @@ export interface StoredDocument {
   session: string;
   text: string;
   copy?: true;
+  step?: string;
   erased?: never;
 }
 type Deleted = Pick<StoredDocument, "role" | "id"> & { erased: true };

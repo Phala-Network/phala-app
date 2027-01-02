@@ -3133,9 +3133,11 @@ for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]]) {
     await expectAccessible(page, "a document");
     await text.getByText("Please send somebody").click({ clickCount: 3 });
     const menu = page.getByRole("toolbar", { name: "Change the selected text" });
-    await expect(menu.getByRole("button")).toHaveText(["Shorter", "More polite", "Reword", "Own wish…"]);
+    await expect(menu.getByRole("button")).toHaveText(["Edit with Phala…"]);
     await expectAccessible(page, "a document with a selection");
-    await menu.getByRole("button", { name: "More polite" }).click();
+    await menu.getByRole("button", { name: "Edit with Phala…" }).click();
+    await page.getByRole("textbox", { name: "What should be different?" }).fill("Make it more polite.");
+    await menu.getByRole("button", { name: "Change it" }).click();
     await expect(text.getByText("Could you please send somebody to repair it this week?")).toBeVisible();
     await panel.getByRole("button", { name: "Save the file" }).click();
     const word = page.waitForEvent("download");
@@ -3199,4 +3201,34 @@ test("the last words in a long document are kept when it is closed at once", asy
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await page.getByRole("button", { name: "Documents", exact: true }).click();
   await expect(page.getByRole("button", { name: /^Open Last words Line 0/ })).toBeVisible();
+});
+
+for (const width of [1280, 390]) test(`chat edits the same document and explains the change at ${width}`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 });
+  await open(page);
+  const editor = page.getByTestId("document");
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const ask = async (text) => {
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill(text);
+    await button("Send").click();
+  };
+  await ask("Write me a letter");
+  await expect(editor.getByText("Dear Mr. Wang,")).toBeVisible();
+  if (width === 390) await button("Done").click();
+  await expect(button("Document created")).toBeVisible();
+  await expect(button("Regenerate")).toBeVisible();
+  await ask("Make the second paragraph shorter.");
+  if (width === 1280) {
+    await editor.getByText("Alex Chen").click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" Jr.");
+  }
+  await expect(editor.getByText("There’s been no hot water since Monday.")).toBeVisible();
+  await button("Undo").click();
+  await expect(editor.getByText(/^The water heater in the kitchen/)).toBeVisible();
+  if (width === 1280) await expect(editor.getByText("Alex Chen Jr.")).toBeVisible();
+  await button("Done").click();
+  await expect(page.getByText(/I shortened the second paragraph/)).toBeVisible();
+  await button("Document updated").click();
+  await expect(editor.getByText(/^The water heater in the kitchen/)).toBeVisible();
 });

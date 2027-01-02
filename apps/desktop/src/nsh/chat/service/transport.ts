@@ -1,5 +1,6 @@
 // The engine's transport, over the chat service.
-import { folderTransport } from "../package/folder-read";
+import { folderEngine } from "../package/folder-read";
+import { writesDocuments } from "../package/document-writes";
 import { sseData } from "../engine/sse";
 import { ChatError, type ChatTransport, type Receipt, type RunEvent } from "../engine/types";
 import { chatModels, contextOf, reasoningOf } from "../engine/wire";
@@ -54,9 +55,13 @@ export function serviceTransport({ service, inVault, chats, platform }: {
     return report;
   };
 
-  const folder = folderTransport(askRun);
+  const exchange: ChatTransport["folder"] = async (id, token, signal, result) => {
+    const reply = await askRun(id, { method: "POST", body: { token, result }, signal }, "/folder");
+    return JSON.parse(fromUtf8(await readAll(reply.body)));
+  };
   return {
-    folder,
+    folder: folderEngine && exchange,
+    document: writesDocuments ? exchange : undefined,
     verify: service.verify,
     listModels: async (signal) => chatModels(await service.ask({ method: "GET", path: "/v1/models", signal })),
     features: (signal) => inVault.ask({ method: "GET", path: "/v1/features", signal }),
@@ -64,12 +69,12 @@ export function serviceTransport({ service, inVault, chats, platform }: {
     keepPush: (device, address, signal) => inVault.send({ method: "PUT", path: `/v1/push/${device}`, body: { web: { address } }, signal: AbortSignal.any([signal, AbortSignal.timeout(PUSH_TIME)]) }),
     forgetPush: (device) => inVault.send({ method: "DELETE", path: `/v1/push/${device}`, signal: AbortSignal.timeout(PUSH_TIME) }),
     async start(turn, signal, computerOff) {
-      if (turn.folder && !folder) throw new ChatError("folderUnavailable", "This app cannot use folders.");
+      if (turn.folder && !folderEngine) throw new ChatError("folderUnavailable", "This app cannot use folders.");
       const store = turn.store && await chats.sealTurn(turn.store, turn.resume ?? false);
       const key = turn.computer && await chats.keyOf(turn.computer.chat);
       // Without a key it was deleted meanwhile.
       let computer = key && { chat_id: turn.computer!.chat, key: toBase64(key), files: turn.computer!.files };
-      let { thinking, links } = turn;
+      let { document, thinking, links } = turn;
       // What is being sealed or sent with the computer ends when that is turned off. If it had left, the service
       // has the run, and answers the next try with it.
       const withComputer = new AbortController();
@@ -78,7 +83,7 @@ export function serviceTransport({ service, inVault, chats, platform }: {
         method: "PUT", signal: computer ? withComputer.signal : signal,
         body: {
           kind: turn.compaction ? "compaction" : undefined, model: turn.model, messages: contextOf(turn), title: turn.title, search: turn.search, links, limit: turn.limit, store, research: turn.research && { steps: turn.research },
-          folder: turn.folder, computer, reasoning: thinking && reasoningOf(thinking),
+          document, folder: turn.folder, computer, reasoning: thinking && reasoningOf(thinking),
           parts: turn.resume && !store ? turn.messages.at(-1)!.parts : undefined,
         },
       });
@@ -95,6 +100,7 @@ export function serviceTransport({ service, inVault, chats, platform }: {
             if (!moved && refusedWith(error, "service") && await service.leaveDraining()) moved = true;
             // While the service is updated, an older instance may not know the computer as it is now, the setting, or links. The message matters more.
             else if (turn.folder && refusedWith(error, "invalidRequest")) throw new ChatError("folderUnavailable", "This service refused the folder.");
+            else if (document && refusedWith(error, "invalidRequest")) document = undefined;
             else if (computer && refusedWith(error, "invalidRequest")) computer = undefined;
             else if ((thinking || links) && refusedWith(error, "invalidRequest")) thinking = links = undefined;
             else throw error;

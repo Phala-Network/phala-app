@@ -150,6 +150,7 @@ export function createBeside({ service, storage, device, offered, confirmed, rea
     return [...stored.map((record) => ({ record })), ...own.map((one) => ({ record: one.current(), pen: one }))]
       .sort((a, b) => documentTitle(a.record.value).localeCompare(documentTitle(b.record.value)));
   });
+  const sentFiles = new WeakMap<FilePart, Pen>();
   const show = (pen: Pen) => chosen.set({ pen, shows: true, goes: true });
   /** Whether another may be added. If not it says so. */
   const hasRoom = () => {
@@ -171,7 +172,22 @@ export function createBeside({ service, storage, device, offered, confirmed, rea
       const open = chosen()?.pen;
       show(pen ?? (open?.current().value.id === record.value.id ? open : core()!.open(record, lettersIn(record.value.text))));
     },
-    forget, service, taken,
+    forget, service, taken, sentFiles,
+    writing: {
+      service, letters: lettersIn,
+      source(id: FilePart) {
+        const pen = sentFiles.get(id);
+        sentFiles.delete(id);
+        return pen;
+      },
+      pen(record: DocumentRecord) {
+        const pen = chosen()?.pen;
+        return pen && pen.current().chat === record.chat && pen.current().value.id === record.value.id
+          ? pen : core()?.open(record, lettersIn(record.value.text));
+      },
+      show(pen: Pen, previous?: Pen) { if (here() === pen.current().chat && (!shown() || shown() === previous && pen !== previous)) show(pen); },
+    },
+    target: () => chosen()?.pen,
     /** Ends the words of one that was deleted elsewhere. Tells whether it could. */
     discard: (one: Pen) => one.discard().then(() => { forget(one.current().value.id); return true; }, () => { notify(t("document.notDiscarded"), "danger"); return false; }),
     /** Whether words are on this page alone. */
@@ -213,10 +229,16 @@ export function documentDraft(beside: ReturnType<typeof createBeside>, unsent: R
     const { id } = chat;
     const take = (change: (attachments: readonly Attachment[]) => readonly Attachment[]) => unsent.writeDraft((draft) => ({ ...draft, attachments: change(draft.attachments) }), id);
     const files = file && documentFits(file, chat) ? [{ ...file, id: crypto.randomUUID() }] : [];
+    const pen = beside.target();
+    const attached = files[0];
+    if (attached && pen && pen.current().value.id === file?.id) beside.sentFiles.set(attached, pen);
     if (files.length) take((before) => [...before, ...files]);
     const gone = send();
     if (gone) beside.sent(file);
-    else if (files.length) take((after) => after.filter((part) => part.id !== files[0]?.id));
+    else if (attached) {
+      beside.sentFiles.delete(attached);
+      take((after) => after.filter((part) => part.id !== attached.id));
+    }
     return gone;
   }
   return { along, documentFits, hold, withDocument };

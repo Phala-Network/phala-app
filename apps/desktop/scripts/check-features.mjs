@@ -15,6 +15,7 @@ const SHARED = [/^src\/nsh\/(ui\/|theme\.json$|(count-text|device-choice|downloa
 const featureOf = (module) => SHARED.some((shared) => shared.test(module)) ? undefined
   : /^src\/nsh\/chat\/(beside|DocumentsSheet|engine\/(documents|rewrite)|preview\/(DocumentEditor|writing)|documents\/docx)\.tsx?$/.test(module) ? "documents"
   : /^src\/nsh\/chat\/(engine\/folder-(read|text)|package\/with-folder-read)\.ts$/.test(module) ? "folder-read"
+  : module === "src/nsh/chat/engine/document-writes.ts" ? "document-writes"
   : /^src\/nsh\/chat\/(ComputerSettings|engine\/computer|service\/run-file)\.tsx?$/.test(module) ? "computer"
   : /^src\/nsh\/chat\/(Ask|ask-)/.test(module) ? "quick window"
   : /^(src\/nsh\/chat|node_modules\/(katex|pdfjs-dist|@mermaid-js))\//.test(module) ? "chat" : "proxy";
@@ -96,7 +97,7 @@ for (const read of [false, true]) {
 // Exercise both independent omissions even while every release still includes both.
 const web = path.join(root, path.dirname(targets.web.entry));
 try {
-  for (const features of [["chat"], ["chat", "documents"], ["chat", "computer"], ["chat", "documents", "computer"]]) {
+  for (const features of [["chat"], ["chat", "documents"], ["chat", "documents", "document-writes"], ["chat", "computer"], ["chat", "documents", "computer"]]) {
     if (features.join() === targets.web.features.join()) continue;
     await selectFeatures(web, "web", features);
     await check("web variant", { ...targets.web, features });

@@ -21,6 +21,7 @@ const words = (value: unknown) => typeof value === "string" ? value : "";
 const nameOf = (part: ToolPart) => words(part.input.path).split("/").filter(Boolean).at(-1) ?? "";
 
 /** Folder steps are display-only on every device, including builds without folder access. */
+const documentStep = (part: ToolPart) => part.name.startsWith("document_");
 const folderStep = (part: ToolPart) => part.name.startsWith("folder_");
 
 /** Of a tool of another app, in a chat that was taken over. */
@@ -29,6 +30,11 @@ const isOthers = ({ name, error }: ToolPart) => !error && !["run_command", "writ
 /** One line that says what was done, or why not. */
 function labelOf(part: ToolPart, active: boolean): string {
   const { name, state, error, output } = part;
+  if (documentStep(part)) {
+    if (error) return t("document.writeFailed");
+    if (state === "input-available") return t(!active ? "document.interrupted" : name === "document_read" ? "document.reading" : "document.changing");
+    return t(name === "document_read" ? "document.read" : name === "document_create" ? "document.created" : "document.updated");
+  }
   if (folderStep(part)) {
     const action = name === "folder_list" ? "list" : name === "folder_search" ? "search" : name === "folder_read" ? "read" : "step";
     const label = t(`folderStep.${action}`, { path: words(part.input.path) || t("folderStep.root") });
@@ -61,21 +67,24 @@ function noteOf({ error, output, shortened }: ToolPart): string {
 }
 
 /** One step of a reply. Models and programs wrote what is in it, so it is shown as text and nothing else. */
-export function ComputerStep(props: { part: ToolPart; active: boolean; open: boolean; onToggle: () => void }) {
+export function ComputerStep(props: { onDocument?: (id: string) => void; part: ToolPart; active: boolean; open: boolean; onToggle: () => void }) {
   const label = () => labelOf(props.part, props.active);
   const input = () => (folderStep(props.part) || isOthers(props.part) ? Object.keys(props.part.input).length ? JSON.stringify(props.part.input, null, 2) : "" : words(props.part.input.command) || words(props.part.input.content) || (Object.keys(props.part.input).length && !nameOf(props.part) ? JSON.stringify(props.part.input, null, 2) : "")).trimEnd();
   const written = () => props.part.output?.text?.replace(/\n$/, "") ?? "";
   const note = () => noteOf(props.part);
   const edit = () => props.part.name === "edit_file" && words(props.part.input.old_string) ? { before: words(props.part.input.old_string), after: words(props.part.input.new_string) } : undefined;
-  const opens = () => Boolean(input() || edit() || written() || note());
+  const document = () => documentStep(props.part) && props.part.state === "output-available" && props.part.name !== "document_read" && props.part.output?.text;
+  const opens = () => !documentStep(props.part) && Boolean(input() || edit() || written() || note());
   return (
     // A file that it gave is among those below the reply.
     <If when={!props.part.output?.file}>
       <View class="gap-2">
-        <PressTarget disabled={!opens()} accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
+        <PressTarget disabled={!opens() && !(document() && props.onDocument)} accessibilityLabel={label()} accessibilityState={opens() ? { expanded: props.open } : undefined}
+          onPress={() => { const id = document(); if (id) props.onDocument?.(id); else props.onToggle(); }}
           class="min-h-7 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control)">
-          <If when={props.active && props.part.state === "input-available"} else={<Icon source={icons.monitor} size={14} muted />}><WorkingMark working /></If>
+          <If when={props.active && props.part.state === "input-available"} else={<Icon source={documentStep(props.part) ? icons.fileText : icons.monitor} size={14} muted />}><WorkingMark working /></If>
           <Text class="line-clamp-2 min-w-0 shrink text-sm text-muted-foreground">{label()}</Text>
+          <If when={document() && props.onDocument}><Icon source={icons.chevronRight} size={14} muted /></If>
           <If when={opens()}><Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted /></If>
         </PressTarget>
         <If when={props.open && opens()}>
@@ -107,7 +116,7 @@ export async function saveGiven(store: ChatStore, file: GivenFile) {
 
 /** Whether the service saves the files after this reply: it had the computer to the end. */
 const saves = ({ parts }: AssistantMessage) => {
-  const steps = parts.filter((part): part is ToolPart => part.type === "tool" && !folderStep(part));
+  const steps = parts.filter((part): part is ToolPart => part.type === "tool" && !folderStep(part) && !documentStep(part));
   return steps.length > 0 && !steps.some(({ error }) => known(ENDS, error));
 };
 
@@ -122,13 +131,13 @@ export const hasComputer = (message: Message | undefined) => message?.role === "
   && (message.responses.every(({ runId }) => runId === message.run.id) || message.parts.at(-1)?.type === "tool")
   && (message.status === "streaming" || (message.status === "done" && message.run.state === "open"));
 
-const hasStep = ({ parts }: AssistantMessage) => parts.some((part) => part.type === "tool" && !folderStep(part) && !isOthers(part));
+const hasStep = ({ parts }: AssistantMessage) => parts.some((part) => part.type === "tool" && !folderStep(part) && !documentStep(part) && !isOthers(part));
 
 /** Under a reply: while a step is under way, that it is, with a way to stop it, and under the first one with a step what it is. */
 export function ComputerUse(props: { message: AssistantMessage; working: boolean; onStop?: () => void }) {
   const inUse = () => {
     const last = props.message.parts.at(-1);
-    return props.working && last?.type === "tool" && !folderStep(last) && last.state === "input-available";
+    return props.working && last?.type === "tool" && !folderStep(last) && !documentStep(last) && last.state === "input-available";
   };
   effect(() => {
     const { message } = props;

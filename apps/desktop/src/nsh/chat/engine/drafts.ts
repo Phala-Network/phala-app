@@ -62,7 +62,7 @@ const images = (item?: Draft) => item?.attachments.filter((part) => part.type ==
 
 const ITEM = "item-";
 export const SESSION = "session-";
-const earlier = (key: string) => !key.startsWith(ITEM) && !key.startsWith(SESSION);
+const earlier = (key: string) => !key.startsWith(ITEM) && !key.startsWith(SESSION) && !key.startsWith("write-");
 const keyOf = (id: string) => ITEM + id;
 /** Held by a window while it lives. */
 export const lockOf = (window: string) => `window/${window}`;

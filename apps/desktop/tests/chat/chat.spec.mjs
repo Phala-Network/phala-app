@@ -2963,7 +2963,9 @@ test("a passage of a document beside the chat is written anew by the model as on
   const ask = async () => {
     await paper(page).click();
     await page.keyboard.press("ControlOrMeta+A");
-    await page.getByRole("button", { name: "Shorter" }).click();
+    await page.getByRole("button", { name: "Edit with Phala…" }).click();
+    await page.getByRole("textbox", { name: "What should be different?" }).fill("Make it shorter.");
+    await page.getByRole("button", { name: "Change it" }).click();
   };
   await ask();
   await expect(page.getByText("Writing…")).toBeVisible();

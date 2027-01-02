@@ -3,7 +3,7 @@
 // Show current().value.text. Feed receive(record) newer revisions of a clean pen.
 // change(before, markdown, letters?) rejects stale or oversized edits with false.
 // On false show current text again and keep the refused passage for the user.
-// save on Done, leaving and before AI. Lock input and retain the text sent to AI.
+// Save on Done, leaving and before a selection rewrite. Chat edits keep typing enabled.
 // A conflict or keep() can change current().value.id. Offer keep or discard if deleted().
 // status() is saved, device or unsafe. Ask before closing if unsafe. flush before abort.
 // Await waits() before sign-out. It cannot see words only in another window's memory.
@@ -197,12 +197,34 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
       }
     });
     const later = () => void save();
+    let editor: { settle: () => void; apply: (text: string) => boolean } | undefined;
+    let applying: string | undefined;
+    // On small screens the document is closed while the question is sent.
+    let previousEdit: string | undefined;
     const pen = {
+      connect(view: NonNullable<typeof editor>) {
+        editor = view;
+        return () => { if (editor === view) editor = undefined; };
+      },
+      previousEdit: () => previousEdit,
+      settle: () => editor?.settle(),
+      apply(before: string, text: string, letters: number, step: string): boolean {
+        if (current().value.text !== before || deleted() || lifetime.aborted) return false;
+        applying = step;
+        try {
+          if (editor) return editor.apply(text);
+          if (!pen.change(before, text, letters)) return false;
+          previousEdit = before || undefined;
+          return true;
+        }
+        finally { applying = undefined; }
+      },
       current, status, deleted, full, save, note, stop,
       holds: (key: string) => disk?.chat === key || previous?.chat === key || SESSION + current().value.session === key,
       receive(next: DocumentRecord) {
         if (!dirty() && next.value.id === current().value.id && next.revision > current().revision) {
           visible = undefined;
+          previousEdit = undefined;
           replace({ ...next, value: { ...next.value, session: id() } });
         }
       },
@@ -213,7 +235,8 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
         if ((count > MAX_DOCUMENT && count >= prior) || text.length > MAX_STORED) return false;
         visible = letters;
         if (text === current().value.text) return true;
-        replace({ ...current(), value: { ...current().value, text } });
+        previousEdit = undefined;
+        replace({ ...current(), value: { ...current().value, text, ...applying && { step: applying } } });
         if (!dirty()) {
           dirty.set(true);
           pending.update((all) => [...all, pen]);

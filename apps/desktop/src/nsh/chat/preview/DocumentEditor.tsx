@@ -7,12 +7,12 @@ import { FLOATING } from "../../ui/motion";
 import { notify } from "../../ui/Notifications";
 import { copyDocument } from "../clipboard";
 import { MAX_DOCUMENT, MAX_DOCUMENTS, type Pen } from "../engine/documents";
-import { MAX_PASSAGE, type Passage, REWRITE } from "../engine/rewrite";
+import { MAX_PASSAGE, type Passage } from "../engine/rewrite";
 import { ChatError } from "../engine/types";
 import { errorText, t } from "../i18n";
 import { MessageInput } from "../MessageInput";
 import { Notice } from "./parts";
-import { openWriting, rangeOf, type Writing } from "./writing";
+import { openWriting, positionMap, rangeOf, type Writing } from "./writing";
 
 /** A document that is written in. */
 export interface WrittenItem {
@@ -94,7 +94,13 @@ export function DocumentEditor(given: WrittenItem & { onClose: () => void }) {
       )}</If>
       <Each of={[round()]}>{() => {
         const { text } = untracked(pen.current).value;
-        const writing = openWriting(text, tooLong), change = changeFrom(text);
+        const previous = pen.previousEdit();
+        let writing = openWriting(previous ?? text, tooLong);
+        if (previous && !writing?.revise(text)) {
+          writing?.dispose();
+          writing = openWriting(text, tooLong);
+        }
+        const change = changeFrom(text);
         return writing ? <Editor {...editor} change={change} writing={writing} /> : <PlainEditor {...editor} change={change} />;
       }}</Each>
     </View>
@@ -116,7 +122,6 @@ function Bar(props: { pen: Pen; behind?: boolean; canUndo: boolean; onUndo: () =
   );
 }
 
-/** On a phone all four choices have to fit into one line. */
 const SMALL = isPhone ? "xs" : "sm";
 
 /** Typing within this time is one step to undo. */
@@ -125,8 +130,12 @@ const STEP = 1000;
 /** The Markdown itself. A screen reader knows it as any other field. */
 function PlainEditor(props: EditorProps) {
   const text = signal(untracked(props.pen.current).value.text);
-  const past = signal<readonly string[]>([]);
+  const previous = props.pen.previousEdit();
+  const past = signal<readonly string[]>(previous ? [previous] : []);
   let last = 0;
+  let input: InputRef | undefined;
+  let selection = { start: 0, end: 0 };
+  let composing = false;
   const write = (value: string) => {
     const before = text();
     text.set(value);
@@ -134,10 +143,23 @@ function PlainEditor(props: EditorProps) {
     requestAnimationFrame(() => text.set(before));
     return false;
   };
+  cleanup(props.pen.connect({
+    settle: () => {},
+    apply(value) {
+      const before = text(), { start, end } = selection;
+      if (composing || !write(value)) return false;
+      const map = positionMap(before, value);
+      input?.setSelection(map(start), map(end));
+      last = 0;
+      past.update((all) => [...all, before]);
+      return true;
+    },
+  }));
   return <>
     <Bar pen={props.pen} canUndo={past().length > 0} onUndo={() => { last = 0; if (write(past().at(-1)!)) past.update((all) => all.slice(0, -1)); }} onClose={props.onClose} />
     <Notice text={t("document.onlyPlain")} />
-    <Input multiline value={text()} accessibilityLabel={t("document.text")} testID="document-source" autoCorrect={false} class="min-h-0 flex-1 px-5 py-5 font-mono text-sm leading-6 text-foreground"
+    <Input multiline ref={(field) => { input = field; }} onSelectionChange={(range) => { selection = range; }}
+      onCompositionChange={(event) => { composing = event.composing; }} value={text()} accessibilityLabel={t("document.text")} testID="document-source" autoCorrect={false} class="min-h-0 flex-1 px-5 py-5 font-mono text-sm leading-6 text-foreground"
       onChange={({ value }) => {
         const before = text(), now = Date.now();
         if (!write(value)) return;
@@ -154,7 +176,7 @@ function Editor(props: EditorProps & { writing: Writing }): JSX.Element {
     if (timer) { take(); void props.pen.save(); }
     writing.dispose();
   }));
-  const steps = signal(0);
+  const steps = signal(session.undoDepth);
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** How long the last look at the whole text took. */
   let cost = 0;
@@ -178,6 +200,8 @@ function Editor(props: EditorProps & { writing: Writing }): JSX.Element {
   });
   const settle = () => { if (timer) take(); };
   session.on("blur", settle);
+  // The native session can be a key ahead of its next update notification.
+  cleanup(props.pen.connect({ settle: take, apply: (text) => writing.revise(text) && take() }));
 
   const selected = signal(false);
   session.on("selectionUpdate", () => { const { from, to } = rangeOf(session); selected.set(to > from); });
@@ -235,7 +259,6 @@ function Editor(props: EditorProps & { writing: Writing }): JSX.Element {
             <IconButton size="sm" label={t("document.change")} icon={icons.arrowUp} disabled={!wish().trim()} onPress={() => void ask(wish().trim())} />
           </View>
         }>
-          {(Object.keys(REWRITE) as (keyof typeof REWRITE)[]).map((key) => <Button size={SMALL} label={t(`document.${key}`)} onPress={() => void ask(REWRITE[key])} />)}
           <Button size={SMALL} label={t("document.own")} onPress={() => { wishing.set(true); requestAnimationFrame(() => field?.focus()); }} />
         </If>
       </If>

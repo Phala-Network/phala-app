@@ -204,3 +204,24 @@ test("a line break that a model writes into a cell is still there when it is ope
   writing.dispose();
   again.dispose();
 });
+
+test("a chat edit leaves the cursor after the user's text and has its own Undo", () => {
+  const writing = openWriting(LETTER);
+  if (!writing) throw new Error("Expected an editable letter");
+  const { session } = writing;
+  typeAfter(writing, "Thank you,", " again");
+  const typed = writing.read();
+  const shortened = typed.replace("Dear Mr. Wang,", "Hi,");
+  const cursor = rangeOf(session).from;
+  expect(writing.revise(shortened)).toBe(true);
+  expect(writing.read()).toBe(shortened);
+  expect(rangeOf(session).from).toBe(cursor - 11);
+  session.run(undo());
+  expect(writing.read()).toBe(typed);
+  expect(rangeOf(session).from).toBe(cursor);
+  expect(writing.revise("A new letter.\n\nThanks.\n")).toBe(true);
+  expect(writing.read()).toBe("A new letter.\n\nThanks.\n");
+  session.run(undo());
+  expect(writing.read()).toBe(typed);
+  writing.dispose();
+});

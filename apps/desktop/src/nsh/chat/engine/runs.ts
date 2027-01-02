@@ -219,13 +219,14 @@ export function createRuns(options: RunsOptions) {
         await options.folders.answer(id, progress.id, signal);
       } catch (error) {
         // It may already have accepted the result. The stream tells how it ended.
-        if (error instanceof ChatError && error.kind !== "notFound") throw error;
+        if (signal.aborted || error instanceof ChatError && error.kind === "notFound") return;
+        throw error instanceof ChatError ? error : new ChatError("interrupted", "The folder step could not be confirmed.");
       }
     };
     const finish = async (end: End) => {
       const stored = await answered(recall(id, replyId));
       if (signal.aborted) return;
-      if (pendingFolder() || replyOf(id, replyId)?.parts.some((p) => p.type === "tool" && p.name.startsWith("folder_"))) {
+      if (begin?.turn.folder || replyOf(id, replyId)?.parts.some((p) => p.type === "tool" && p.name.startsWith("folder_"))) {
         void options.folders?.finish(progress.id).catch(() => {});
       }
       settle(run, (reply) => ended(reply, stored, end));
@@ -383,6 +384,7 @@ export function createRuns(options: RunsOptions) {
           const place = placeOf(runId);
           const stored = place && await answered(recall(place.id, place.replyId));
           cancelling.delete(runId);
+          if (place && options.folders?.selected(place.id).length) void options.folders.finish(runId).catch(() => {});
           if (place) setReconnecting(place.replyId, false);
           await noted;
           void options.device.removeItem(stopKey + runId).catch(() => {});

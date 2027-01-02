@@ -127,6 +127,25 @@ test("a hint fetches the real step, a lost submission reuses the journal, and th
   engine.dispose();
 });
 
+test("on restart a saved step waits for features and uses the original local permission", async () => {
+  const host = sampleFolders();
+  const results: FolderResult[] = [];
+  const transport = idleService({ folder: async (_run, _token, _signal, result) => {
+    if (result) results.push(result);
+    return { pending: step("agenda.md") };
+  } });
+  const first = createFolders("account", host, transport, () => true);
+  await first.choose("chat", pick);
+  await first.prepare("chat", turn);
+  let enabled = false;
+  const restarted = createFolders("account", host, transport, () => enabled, undefined, async () => { enabled = true; });
+  await restarted.answer("chat", turn.id, new AbortController().signal);
+  expect(results[0]?.text).toContain("Thursday");
+  await restarted.finish(turn.id);
+  await restarted.answer("chat", turn.id, new AbortController().signal);
+  expect(results.length).toBe(1);
+});
+
 test("an expired step, a stopped run and a different chat never open a file", async () => {
   let reads = 0;
   const host = sampleFolders();
@@ -162,6 +181,7 @@ test("an older service refusing a folder never gets a second question without it
     service: copyOnly, inVault: service, chats, platform: { cipher, openChannel: () => { throw new Error("Unused"); }, refuteReceipt: unused },
   });
   const folder = { names: ["Workshop"], token: "d".repeat(64), batches: ["folder-read"] };
-  await expect(transport.start({ ...turn, folder, links: ["https://example.com"] }, new AbortController().signal)).rejects.toThrow("refused the folder");
-  expect(asked).toEqual([folder]);
+  const sending = transport.start({ ...turn, folder, links: ["https://example.com"] }, new AbortController().signal);
+  await expect(sending).rejects.toThrow(transport.folder ? "refused the folder" : "cannot use folders");
+  expect(asked).toEqual(transport.folder ? [folder] : []);
 });

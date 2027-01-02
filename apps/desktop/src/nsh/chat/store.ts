@@ -135,7 +135,7 @@ export function createChatStore(options: ChatStoreOptions) {
     return news;
   } } : options.storage;
   const folders = options.host?.folders && folderEngine?.(options.account, options.host.folders, options.transport,
-    (model) => untracked(() => Boolean(features()?.folder?.includes("folder-read") && (!model || takesTools(model)))), options.host.readPdf);
+    (model) => untracked(() => Boolean(features()?.folder?.includes("folder-read") && (!model || takesTools(model)))), options.host.readPdf, () => connecting);
   const engine: ChatEngine = createChatEngine({
     folders,
     transport: {

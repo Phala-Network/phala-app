@@ -54,8 +54,9 @@ export function serviceTransport({ service, inVault, chats, platform }: {
     return report;
   };
 
+  const folder = folderTransport(askRun);
   return {
-    folder: folderTransport(askRun),
+    folder,
     verify: service.verify,
     listModels: async (signal) => chatModels(await service.ask({ method: "GET", path: "/v1/models", signal })),
     features: (signal) => inVault.ask({ method: "GET", path: "/v1/features", signal }),
@@ -63,6 +64,7 @@ export function serviceTransport({ service, inVault, chats, platform }: {
     keepPush: (device, address, signal) => inVault.send({ method: "PUT", path: `/v1/push/${device}`, body: { web: { address } }, signal: AbortSignal.any([signal, AbortSignal.timeout(PUSH_TIME)]) }),
     forgetPush: (device) => inVault.send({ method: "DELETE", path: `/v1/push/${device}`, signal: AbortSignal.timeout(PUSH_TIME) }),
     async start(turn, signal, computerOff) {
+      if (turn.folder && !folder) throw new ChatError("folderUnavailable", "This app cannot use folders.");
       const store = turn.store && await chats.sealTurn(turn.store, turn.resume ?? false);
       const key = turn.computer && await chats.keyOf(turn.computer.chat);
       // Without a key it was deleted meanwhile.

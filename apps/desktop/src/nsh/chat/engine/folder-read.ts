@@ -31,7 +31,7 @@ const limited = (text: string, more = false) => {
   return result.text + (more || result.extent ? "\n[Partial result]" : "");
 };
 
-export function createFolders(account: string, host: NativeFolders, transport: ChatTransport, enabled: (model?: string) => boolean, readPdf?: ReadPdf) {
+export function createFolders(account: string, host: NativeFolders, transport: ChatTransport, enabled: (model?: string) => boolean, readPdf?: ReadPdf, connected?: () => Promise<void>) {
   const trusted = signal<readonly Trusted[]>([]);
   const control = async <T>(action: string, args: object = {}): Promise<T> => JSON.parse(await host.control(account, JSON.stringify({ action, ...args })));
   const refresh = async () => trusted.set(await control<Trusted[]>("folders"));
@@ -63,6 +63,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
       const attached = selected(chat).length > 0;
       await refresh();
       if (!selected(chat).length && !attached && !turn.folder) return undefined;
+      if (!enabled(turn.model)) await connected?.();
       if (!enabled(turn.model) || !transport.folder || turn.plan || turn.research) throw unavailable();
       const start = await control<{ token: string; names: string[] } | null>("begin", { chat, run: turn.id });
       if (!start || (turn.folder && turn.folder.token !== start.token)) throw unavailable();
@@ -121,6 +122,8 @@ export function createFolders(account: string, host: NativeFolders, transport: C
   /** Called on a hint and when a stream resumes with an unfinished step. The sealed
    * journal wins if the result was lost on its way back or another window got there first. */
   const answer = async (chat: string, run: string, signal: AbortSignal) => {
+    // On restart the saved reply can arrive before the service's features.
+    if (!enabled() && !signal.aborted) await connected?.();
     if (!enabled() || !transport.folder || signal.aborted) return;
     const session = await control<Session | null>("resume", { chat, run });
     if (!session) return;

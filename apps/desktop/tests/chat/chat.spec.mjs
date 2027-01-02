@@ -744,19 +744,24 @@ test("a lost connection does not stop the reply, Stop does", async ({ page }) =>
 test("a stop without a connection is said to wait for it, also after a reload, and what is written after it goes once the reply has stopped", async ({ page }) => {
   // Keep the outstanding changes request from filling in the reply on this device before Stop.
   let sending = false;
+  let outstanding = 0;
   let held = false;
   await page.route("**/ohttp-gateway", async (route) => {
     if (sending) return route.fallback();
-    const response = await route.fetch();
+    outstanding++;
+    // The service waits up to 50 seconds for a change.
+    const response = await route.fetch({ timeout: 60_000 });
+    outstanding--;
     if (sending) held = true;
     else await route.fulfill({ response });
   });
   await setUp(page, newUser());
   await useModel(page, "Slow");
+  await expect.poll(() => outstanding).toBeGreaterThan(0);
   sending = true;
   await send(page, "Count");
   await expect(page.getByText(/\bn3\b/).first()).toBeVisible();
-  expect(held).toBe(true);
+  await expect.poll(() => held).toBe(true);
   const connect = await cutOff(page);
   await page.getByRole("button", { name: "Stop the reply" }).click();
   const waits = page.getByText("This reply will stop once the connection is back. It may go on until then.");
@@ -1985,11 +1990,7 @@ test("neither the account key nor the recovery code ever leaves a device", async
   if (passkeys) await page.getByRole("button", { name: "Add a passkey" }).click();
   else await declinePasskey(page);
   await expect(encrypted(page)).toBeVisible();
-  const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "Add", exact: true }).click();
-  await page.getByText("Add files").click();
-  await (await chooser).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("The code word is lantern.") });
-  await expect(page.getByText("notes.txt", { exact: true })).toBeVisible();
+  await attachNotes(page);
   await send(page, "First");
   await expect(reply(page, "Encrypted")).toBeVisible();
   await shareChat(page);
@@ -3038,8 +3039,15 @@ test("a deleted document beside the chat comes back, stays when its reply goes, 
   // A chat without a message still leads to its document, also on a phone.
   await list.getByRole("button", { name: `Restore ${title}`, exact: true }).click();
   await expect(page.getByRole("button", { name: "Documents", exact: true })).toBeVisible({ timeout: 30_000 });
-  await (await remove()).getByRole("button", { name: "Delete", exact: true }).click();
-  await expect(page.getByRole("button", { name: "More actions" })).toHaveCount(0);
+  const dialog = await remove();
+  const confirm = dialog.getByRole("button", { name: "Delete", exact: true });
+  await confirm.click();
+  // The restore can reach the document list before the chat. Then it asks again.
+  const changed = dialog.filter({ hasText: "This chat has changed in the meantime" });
+  const actions = page.getByRole("button", { name: "More actions" });
+  await expect.poll(async () => await changed.isVisible() || await actions.count() === 0).toBe(true);
+  if (await changed.isVisible()) await confirm.click();
+  await expect(actions).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("navigation", { name: "Chats" })).toHaveCount(0);
   await page.getByRole("button", { name: /^Options for/ }).click();

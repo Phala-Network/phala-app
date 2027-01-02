@@ -87,7 +87,7 @@ export function RecoveryCodeSheet(props: Pick<ChatHost, "saveFile" | "copySecret
       <Button size="md" variant={code() && !kept() ? "outline" : "primary"} label={code() ? codeDone(kept()) : t("vault.showCode")} loading={vault.busy()} onPress={() => void (code() ? vault.codeSaved() : vault.offerCode())} />
     </>}>
       <View class="gap-4">
-        <Text class="text-sm leading-5 text-muted-foreground">{t(instead() ? "vault.codeInstead" : replaces() ? "vault.codeNew" : code() ? "vault.codeSpare" : "vault.codeOffer")}</Text>
+        <Text class="text-sm text-muted-foreground">{t(instead() ? "vault.codeInstead" : replaces() ? "vault.codeNew" : code() ? "vault.codeSpare" : "vault.codeOffer")}</Text>
         <If when={code()}>{(shown) => <CodeBox code={shown()} kept={kept} saveFile={props.saveFile} copySecret={props.copySecret} />}</If>
         <VaultError vault={vault} />
         <If when={passkeyFails()}><View class="items-center"><Button size="md" label={t("vault.passkeyFails")} disabled={vault.busy()} onPress={() => void makeInstead()} /></View></If>

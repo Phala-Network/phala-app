@@ -7,6 +7,7 @@ const state: AppState = { ...LOADING_STATE, backendConnected: true, protection: 
 async function start(platform: "macos" | "windows", storage?: Record<string, string>) {
   let launch = { openAtLogin: true, backgroundAtLogin: true, connectOnLaunch: true };
   const answers: Record<string, (params: never) => unknown> = {
+    chat_short_tokens: () => ({ phala: false, redpill: false }),
     get_state: () => state, tray_available: () => true, get_appearance: () => "system", get_launch_preferences: () => launch, list_agents: () => [],
     set_launch_preference: ({ name, enabled }: { name: string; enabled: boolean }) => (launch = { ...launch, [name]: enabled }), get_app_version: () => "1.0.0",
   };

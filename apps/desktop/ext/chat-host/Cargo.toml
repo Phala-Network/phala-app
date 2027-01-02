@@ -17,6 +17,7 @@ test-root = ["chat-channel/test-root", "dep:base64", "test-folder"]
 test-folder = ["uuid/v4"]
 
 [dependencies]
+account-login = { path = "../../account-login" }
 base64 = { version = "0.23", optional = true }
 chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 chat-channel = { path = "../../chat-channel" }
@@ -41,6 +42,9 @@ apple-speech = { path = "../../apple-speech", optional = true }
 nsh-platform-android = { version = "=0.12.0", optional = true }
 
 [dev-dependencies]
+account-login = { path = "../../account-login", features = ["test-support"] }
+axum = "0.8"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 

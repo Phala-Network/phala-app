@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
 import { nativeVaultDevice, openNativeDevice, type SealedValues } from "./device-native";
 import { KeyLost } from "./engine/sealed";
-import { createDrafts } from "./engine/drafts";
+import { createRecords, type Unsent } from "./engine/drafts";
 import { holdKey, newAccountKey } from "./service/keys";
 import type { ChatHostModule } from "./service/platform-native";
 
@@ -18,19 +18,15 @@ function host(state = "ready") {
   return { files, saved, cleared };
 }
 
-const kept = (text: string) => ({ text, attachments: [{ type: "image" as const, id: "one", name: "one.png", dataUrl: "data:image/png;base64,AA" }], sending: [], queue: [] });
-
 test("drafts go to the sealed files of their account and come back after a restart", async () => {
   const { files, saved } = host();
-  const start = async (account: string) => createDrafts({ storage: await openNativeDevice(files)(account), isStored: async () => false, isThere: async () => false });
+  const start = async (account: string, window = "window") => createRecords(await openNativeDevice(files)(account), window);
+  const draft: Unsent = { id: "one", state: "draft", place: "chat", order: 1, text: "a plan", attachments: [{ type: "image", id: "pic", name: "one.png", dataUrl: "data:image/png;base64,AA" }] };
   const drafts = await start("alice");
-  drafts.keep("chat", kept("a plan"));
-  await drafts.flush();
-  const found = await (await start("alice")).load();
-  expect(found.get("chat")).toEqual({ text: "a plan", attachments: kept("").attachments, queue: [], edits: [], joined: [] });
-  expect((await (await start("bob")).load()).size).toBe(0);
-  drafts.keep("chat", { text: "", attachments: [], sending: [], queue: [] });
-  await drafts.flush();
+  await drafts.save("one", draft);
+  expect((await (await start("alice", "next")).left("window")).messages).toEqual([{ ...draft, window: "window" }]);
+  expect([...await (await start("bob", "next")).windows()]).toEqual([]);
+  await drafts.save("one", { ...draft, text: "", attachments: [] });
   expect(saved.get("drafts.alice")!.size).toBe(0);
 });
 
@@ -77,4 +73,24 @@ test("signing out leaves nothing of the account: no key, copy or draft, and no l
   await device.forget("alice");
   await writing;
   expect([[...saved.keys()], await device.readKey("alice")]).toEqual([["vault.bob"], undefined]);
+});
+
+test("who opens an account again on a phone waits for the last words of the one before", async () => {
+  const { files } = host();
+  const open = openNativeDevice(files);
+  const first = await open("alice");
+  let end = () => {};
+  const before = createRecords(first, "one");
+  void before.alone("window/one", () => new Promise<void>((resolve) => { end = resolve; }));
+  const draft: Unsent = { id: "one", state: "draft", place: "chat", order: 1, text: "half", attachments: [] };
+  await before.save("one", draft);
+  const next = createRecords(await open("alice"), "two");
+  let isFree = false;
+  await next.alone("window/one", async () => { isFree = true; }, true);
+  const waits = next.alone("window/one", async () => { isFree = true; });
+  expect(isFree).toBe(false);
+  await before.save("one", { ...draft, text: "half a thought" });
+  end();
+  await waits;
+  expect([isFree, (await next.left("one")).messages.map(({ text }) => text)]).toEqual([true, ["half a thought"]]);
 });

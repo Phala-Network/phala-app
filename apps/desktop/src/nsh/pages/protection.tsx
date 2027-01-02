@@ -59,7 +59,7 @@ export function ProtectionStatus(props: { card?: boolean }) {
     <View class={props.card ? "flex-row items-center justify-between gap-3" : "max-w-full flex-row items-center gap-2"}>
       <View class={props.card ? "min-w-0 flex-1 gap-3" : "min-w-0 shrink items-end"}>
         <View class={props.card ? "min-h-8 flex-row items-center gap-2" : "flex-row items-center gap-1.5"}>
-          <Icon source={statusIcon()} size={props.card ? 18 : 14} color={toneColor(protectionTone())} />
+          <Icon source={statusIcon()} size={props.card ? undefined : 14} color={toneColor(protectionTone())} />
           <If when={props.card} else={
             <Text accessibilityLiveRegion="polite" class={`min-w-0 shrink text-xs font-semibold ${TONE_TEXT[protectionTone()]}`}>{protectionTitle()}</Text>
           }>

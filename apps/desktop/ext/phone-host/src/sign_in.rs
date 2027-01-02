@@ -120,6 +120,7 @@ impl PhoneSignIn {
                 );
                 let made = made.await?;
                 Ok::<_, Error>(Made {
+                    pair: None,
                     credential: credential(profile.provider, made.key)?,
                     account_id: made.account_id,
                     active: made.active,
@@ -176,7 +177,7 @@ impl PhoneSignIn {
     /// What is left for this payer, or null.
     pub async fn balance(payer: String) -> Result<String, JsError> {
         json(async move {
-            let Some(key) = account::payer_credential(payer).await? else {
+            let Some((key, _)) = account::payer_access(payer).await? else {
                 return Ok(None);
             };
             account_login::account_balance(&provider(&key)?, &key.token).await
@@ -257,12 +258,12 @@ async fn forget() {
 }
 
 /// The key that was made for a cancelled sign-in, if any.
-async fn unused(pending: Option<PendingLogin>) -> Result<Option<Credential>, Error> {
+async fn unused(pending: Option<PendingLogin>) -> Result<Option<(Credential, bool)>, Error> {
     let Some(pending) = pending else {
         return Ok(None);
     };
     let key = pending.unused_key().await?;
-    key.map(|(provider, key)| credential(provider, key))
+    key.map(|(provider, key)| credential(provider, key).map(|key| (key, false)))
         .transpose()
 }
 

@@ -1,8 +1,8 @@
 // Deep research: a plan that the user can change, then a run of its own that works
 // through it. Here is what that means for the messages of a chat.
 import { tokensOf } from "./compaction";
-import { activePath } from "./tree";
-import type { AssistantMessage, ChatModel, Conversation, MessagePart, PagePart, SearchPart, StepPart, UserMessage } from "./types";
+import { activePath, textOf } from "./tree";
+import type { AssistantMessage, ChatModel, Conversation, Message, MessagePart, PagePart, SearchPart, StepPart, UserMessage } from "./types";
 
 export const MOST_STEPS = 6;
 export const STEP_LENGTH = 500;
@@ -10,7 +10,7 @@ export const STEP_LENGTH = 500;
 export const LEAST_CONTEXT = 64_000;
 
 /** Asked for behind the question, in place of an answer. */
-export const PLAN = `The user wants a thorough report on this from a research on the web. Do not answer yet, and do not search. Write the plan of the research: two to ${MOST_STEPS} steps, each one question or topic to find out, in an order in which later steps can build on earlier ones. Write each in one sentence on a line of its own, numbered like "1. ", in the language of the user, and nothing else.`;
+export const PLAN = `The user wants a thorough report on this from a research on the web. Do not search yet. First decide whether a material detail is missing. If one is missing, ask one message with at most three short questions that could change the research, in the user's language. Use plain questions without numbering. Do not suggest answers, choices or prompts to press, and do not write a plan in that message. If the user has just answered your questions in this conversation, write the plan now. When no material detail is missing, write the plan of the research: two to ${MOST_STEPS} steps, each one question or topic to find out, in an order in which later steps can build on earlier ones. Write each in one sentence on a line of its own, numbered like "1. ", in the language of the user, and nothing else.`;
 
 /** The steps that a model wrote: its numbered lines, without what stands below one. A single one counts only alone, as an answer may have one too. */
 export function stepsIn(text: string): string[] | undefined {
@@ -39,6 +39,25 @@ export function linksFor(conversation: Conversation, reply: AssistantMessage): r
 export const isPlan = (conversation: Conversation, reply: AssistantMessage): boolean => {
   const asked = question(conversation, reply)?.research;
   return Boolean(asked && !asked.steps);
+};
+
+/** A user record that carries the plan to the research run. Its text is protocol, not a person's words. */
+export const isResearchStart = (message: Message): message is UserMessage => message.role === "user" && message.research?.steps !== undefined;
+
+/** Whether the plan reply has a research start below it, so its numbered text is already shown there. */
+export const startedPlan = (conversation: Conversation, reply: AssistantMessage): boolean =>
+  isPlan(conversation, reply) && (() => {
+    const path = activePath(conversation);
+    const next = path[path.findIndex(({ id }) => id === reply.id) + 1];
+    return next?.role === "user" && next.research?.steps !== undefined;
+  })();
+
+/** Whether the next user message answers a clarification before the plan. */
+export const needsResearchAnswer = (conversation: Conversation): boolean => {
+  const reply = activePath(conversation).at(-1);
+  const asked = reply?.role === "assistant" ? conversation.messages.find(({ id }) => id === reply.parentId) : undefined;
+  return reply?.role === "assistant" && asked?.role === "user" && !asked.research?.answered
+    && isPlan(conversation, reply) && !stepsIn(textOf(reply)) && /[?？]/.test(textOf(reply));
 };
 
 /** The steps of a plan that can still be started, which is so until something follows it. */

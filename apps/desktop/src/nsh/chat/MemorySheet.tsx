@@ -95,7 +95,7 @@ export function MemoryList(props: { store: ChatStore; /** How to keep what is wr
             {(memory) => (
               <If when={editing() === memory().id} else={
                 <View class="min-h-(--height-row) flex-row items-center gap-1 border-b border-border py-1.5 last:border-b-0">
-                  <Text class="min-w-0 flex-1 select-text text-sm leading-5 text-foreground">{memory().text}</Text>
+                  <Text class="min-w-0 flex-1 select-text text-sm text-foreground">{memory().text}</Text>
                   <IconButton ghost label={t("memory.edit", { text: memory().text })} icon={icons.pencil} disabled={unknown()} onPress={() => edit(memory())}
                     ref={(button) => {
                       rows.ref(() => memory().id)(button);
@@ -134,14 +134,14 @@ export function MemorySheet(props: { store: ChatStore; onClose: () => void }) {
 }
 
 function Twice(props: { shown: boolean }) {
-  return <If when={props.shown}><Text role="alert" class="text-sm leading-5 text-destructive">{t("memory.twice")}</Text></If>;
+  return <If when={props.shown}><Text role="alert" class="text-sm text-destructive">{t("memory.twice")}</Text></If>;
 }
 
 /** Below a reply: what was kept of its question. */
 export function Remembered(props: { texts: readonly string[]; onOpen: () => void }) {
   return (
     <If when={props.texts.length}>
-      <PressTarget accessibilityLabel={sentences(t("memory.kept", { text: props.texts.join(" ") }), t("memory.open"))} onPress={props.onOpen} class={`-ml-2 min-h-8 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 py-1.5 ${LIT_QUIET}`}>
+      <PressTarget accessibilityLabel={sentences(t("memory.kept", { text: props.texts.join(" ") }), t("memory.open"))} onPress={props.onOpen} class={`-ml-2 min-h-7 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 py-1.5 ${LIT_QUIET}`}>
         <Icon source={icons.brain} size={14} muted />
         <Text class="min-w-0 shrink text-xs leading-4 text-muted-foreground">{t("memory.kept", { text: props.texts.join(" ") })}</Text>
       </PressTarget>

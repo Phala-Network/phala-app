@@ -14,8 +14,6 @@ export interface RunsOptions {
   device: KeyValues;
   /** Called when a reply ends and the user did not stop it. `whole`: nothing of it is missing. */
   onReply?: (id: string, whole: boolean) => void;
-  /** Called when the whole reply to a message that was sent from here is there. */
-  onAnswered?: (id: string, replyId: string) => void;
   /** Whether something on this device waits for the reply of a chat, though nobody looks. */
   awaited?: (id: string) => boolean;
   /**
@@ -35,10 +33,12 @@ export interface RunsOptions {
   retryDelay: (attempts: number) => number;
   /** The documents a reply of this chat reads. */
   filesFor: (conversation: Conversation | undefined) => Promise<FilePart[]> | undefined;
+  /** Waits a little where it is not known yet whether there is a computer. */
+  awaitComputer: (id: string, model: string, signal: AbortSignal, chosen?: boolean) => Promise<void> | undefined;
   /** Brings what the question has for the user's computer, unless that cannot be used. */
-  prepareComputer: (id: string, before: AssistantMessage, run: string, signals: readonly AbortSignal[]) => Promise<Turn["computer"]>;
+  prepareComputer: (id: string, before: AssistantMessage, run: string, signals: readonly AbortSignal[], chosen?: boolean) => Promise<Turn["computer"]>;
   /** Whether it may still be used. */
-  computerNow: (id: string, model: string) => unknown;
+  computerNow: (id: string, model: string, chosen?: boolean) => unknown;
   /** Called when a request found no connection. */
   onLost: () => void;
   /** Called when the reply to a question is whole. */
@@ -66,7 +66,7 @@ interface Follower {
 }
 
 /** Failures that say nothing about a run that has started: its events are asked for again. */
-const PASSING: ReadonlySet<ChatErrorKind> = new Set(["clock", "network", "interrupted", "service", "timeout", "busy", "rateLimit"]);
+const PASSING: ReadonlySet<ChatErrorKind> = new Set(["clock", "network", "interrupted", "renewal", "service", "timeout", "busy", "rateLimit"]);
 
 type End = Extract<ReplyEvent, { type: "end" }>;
 
@@ -74,10 +74,12 @@ type End = Extract<ReplyEvent, { type: "end" }>;
 export interface Start {
   turn: Turn;
   before: AssistantMessage;
+  /** Whether the computer was chosen as it was asked for. Without it the chat says so. */
+  withComputer?: boolean;
 }
 
 export function createRuns(options: RunsOptions) {
-  const { transport, records, stopKey, resting, now, answered, retryDelay, filesFor, prepareComputer, computerNow, onLost, remember, goOn, makeRoom } = options;
+  const { transport, records, stopKey, resting, now, answered, retryDelay, filesFor, awaitComputer, prepareComputer, computerNow, onLost, remember, goOn, makeRoom } = options;
   const { lifetime, state, publish, whileTrue, find, change, updateReply, replyOf, open } = options.chats;
   const { fail, prove } = options.proof;
   const { save } = records;
@@ -213,7 +215,6 @@ export function createRuns(options: RunsOptions) {
       settle(run, (reply) => ended(reply, stored, end));
       if (!run.begun || end.state !== "done") return;
       void remember(id, replyId);
-      options.onAnswered?.(id, replyId);
     };
     /** Set until the service has confirmed the start. */
     let unconfirmed = begin;
@@ -237,7 +238,7 @@ export function createRuns(options: RunsOptions) {
       try {
         if (gone) return await finish({ type: "end", state: "interrupted" });
         if (start && unconfirmed) {
-          const { before } = unconfirmed;
+          const { before, withComputer } = unconfirmed;
           if (conflict) {
             const stored = await answered(recall(id, replyId));
             if (signal.aborted) return;
@@ -250,8 +251,12 @@ export function createRuns(options: RunsOptions) {
           // A research has none: pages of strangers would steer it, and queries could carry its files out.
           // Neither has a reply that goes on after it used the web: the service would not let it, and its files need not leave.
           const usedWeb = before.parts.some(({ type }) => type === "search" || type === "page");
-          if (!turn.compaction && !turn.plan && !turn.research && !usedWeb && computerNow(id, turn.model)) allowed = whileTrue(() => Boolean(computerNow(id, turn.model)));
-          const computer = allowed && await prepareComputer(id, before, turn.id, [attempt.signal, allowed.signal]);
+          const mayCompute = !turn.compaction && !turn.plan && !turn.research && !usedWeb;
+          const computerKnown = mayCompute && awaitComputer(id, turn.model, attempt.signal, withComputer);
+          if (computerKnown) await computerKnown;
+          if (signal.aborted) return;
+          if (mayCompute && computerNow(id, turn.model, withComputer)) allowed = whileTrue(() => Boolean(computerNow(id, turn.model, withComputer)));
+          const computer = allowed && await prepareComputer(id, before, turn.id, [attempt.signal, allowed.signal], withComputer);
           if (signal.aborted) return;
           const { startedAt } = await answered(find(id)?.temporary ? transport.start(turn, attempt.signal) : turn.compaction ? records.compact(id, before, turn.messages, async (store) => {
             attempt.signal.throwIfAborted();

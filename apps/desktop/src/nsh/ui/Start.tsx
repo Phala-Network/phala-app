@@ -68,14 +68,14 @@ const light = (() => {
  * The mark where an icon stands: while `working` a light goes through its pieces in the
  * order they are written, and rests before it starts again. After that it is an icon like the others.
  */
-export function WorkingMark(props: { working: boolean; size?: number }) {
-  const size = () => props.size ?? 14;
-  const at = (value: number) => value * size() / SPAN;
+export function WorkingMark(props: { working: boolean }) {
+  const size = 14;
+  const at = (value: number) => value * size / SPAN;
   /** Stays the same while what is worked on changes. */
   const lit = computed(() => props.working && !reduceMotion());
   effect(() => { if (lit()) cleanup(light.keep()); });
   return (
-    <View accessibilityElementsHidden class="shrink-0" style={{ width: size(), height: size() }}>
+    <View accessibilityElementsHidden class="shrink-0" style={{ width: size, height: size }}>
       {STROKES.map(([x, y, width, height], index) =>
         <View class={`absolute ${props.working ? "bg-signal" : "bg-muted-foreground"}`} style={{ left: at(x - LEFT), top: at(y - TOP), width: at(width), height: at(height), opacity: lit() ? light.pieces[PIECE[index]!]!.opacity : 1 }} />)}
     </View>

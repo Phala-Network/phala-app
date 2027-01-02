@@ -981,7 +981,9 @@ dependencies = [
 name = "chat-host"
 version = "0.1.0"
 dependencies = [
+ "account-login",
  "apple-speech",
+ "axum",
  "base64 0.23.1",
  "chacha20poly1305",
  "chat-channel",
@@ -992,6 +994,7 @@ dependencies = [
  "nsh-core",
  "nsh-platform-android",
  "private-fs",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.3",

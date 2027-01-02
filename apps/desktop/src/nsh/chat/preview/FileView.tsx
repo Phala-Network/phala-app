@@ -59,7 +59,7 @@ export function FileBody(props: FileBodyProps) {
       <If when={!content()}><Loading text={t("preview.loading")} /></If>
       <If when={content() === "failed"}>
         <View class="flex-1 items-center justify-center gap-3 px-6">
-          <Text role="alert" class="max-w-sm text-center text-sm leading-5 text-muted-foreground">{t("file.failed")}</Text>
+          <Text role="alert" class="max-w-sm text-center text-sm text-muted-foreground">{t("file.failed")}</Text>
           <Button label={t("common.tryAgain")} icon={icons.rotateCw} onPress={() => void load()} />
         </View>
       </If>
@@ -94,7 +94,7 @@ function Nothing(props: { why: Why; item: FileItem; saveFile?: SaveFile }) {
   return (
     <View class="flex-1 items-center justify-center gap-4 px-6">
       <Icon source={icons.fileText} size={32} muted />
-      <Text role="status" class="max-w-sm text-center text-sm leading-5 text-muted-foreground">{text()}</Text>
+      <Text role="status" class="max-w-sm text-center text-sm text-muted-foreground">{text()}</Text>
       <If when={props.saveFile}>{(saveFile) => <Button label={t("file.download")} icon={icons.download} onPress={() => void saveItem(props.item, saveFile())} />}</If>
     </View>
   );
@@ -104,7 +104,7 @@ function Written(props: { name: string; children: JSX.Element }) {
   return <Scroll focusable role="group" accessibilityLabel={props.name} class="min-h-0 flex-1" contentClass="px-4 py-4">{props.children}</Scroll>;
 }
 
-const Prose = (props: { text: string }) => <Text class="select-text text-sm leading-6 text-foreground">{props.text}</Text>;
+const Prose = (props: { text: string }) => <Text class="select-text text-sm leading-normal text-foreground">{props.text}</Text>;
 
 function Bar(props: { children: JSX.Element }) {
   return <View class="min-h-11 flex-row flex-wrap items-center gap-1 border-b border-border px-3 py-1.5">{props.children}</View>;
@@ -187,7 +187,7 @@ function Grid(props: { name: string; columns: readonly Column[]; rows: Table["ro
     const fills = last && !numbers;
     return (
       <View role={head ? "columnheader" : "cell"} class={`h-full shrink-0 justify-center px-3 ${fills ? "flex-1" : ""}`} style={fills ? undefined : { width }}>
-        <Text class={`truncate select-text ${head ? "text-xs font-semibold" : "text-[13px]"} text-foreground ${numbers ? "text-right" : ""}`}>{text}</Text>
+        <Text class={`truncate select-text ${head ? "text-xs font-medium" : "text-sm"} text-foreground ${numbers ? "text-right" : ""}`}>{text}</Text>
       </View>
     );
   };
@@ -199,9 +199,9 @@ function Grid(props: { name: string; columns: readonly Column[]; rows: Table["ro
           return (
             <View role="table" accessibilityLabel={props.name} class="min-h-0 flex-1" onLayout={({ bounds }) => room.set(bounds.size.width)}>
               <Scroll horizontal class="min-h-0 flex-1" contentStyle={{ width: width(), height: "100%" }}>
-                <View role="row" class="h-9 flex-row border-b border-border bg-muted">{shown.map((each, at) => cell(each, at === last, each.title, true))}</View>
+                <View role="row" class="h-8 flex-row border-b border-border bg-muted">{shown.map((each, at) => cell(each, at === last, each.title, true))}</View>
                 <Scroll class="min-h-0 flex-1">
-                  {untracked(rows).map((cells) => <View role="row" class="h-[34px] flex-row border-b border-border">{shown.map((each, at) => cell(each, at === last, cells[first + at] ?? ""))}</View>)}
+                  {untracked(rows).map((cells) => <View role="row" class="h-8 flex-row border-b border-border">{shown.map((each, at) => cell(each, at === last, cells[first + at] ?? ""))}</View>)}
                   <If when={!props.rows.length}><Text class="p-4 text-sm text-muted-foreground">{t("file.noRows")}</Text></If>
                 </Scroll>
               </Scroll>

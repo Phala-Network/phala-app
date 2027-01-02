@@ -41,7 +41,7 @@ export function growingDocument(least = PIECE) {
   let now: Grown | undefined;
   /** It is too long to be read anew in each frame, and cannot be taken apart. */
   let beyond = false;
-  const parse = (text: string, streaming: boolean) => readReply(text, cited, { streaming });
+  const parse = (text: string, streaming: boolean) => readReply(text, cited, { streaming, groupUrls: true });
   return {
     /** While it is written. */
     grow({ shown, settled }: LiveText, sources: readonly Source[] = []): Grown | undefined {

@@ -455,7 +455,7 @@ async fn dispatch(name: String, params: Value) -> Result<Value, CallError> {
                 "open_top_up" | "open_organization" | "open_web_ui" => {
                     browse(value.as_str().ok_or(FAILED)?).await?
                 }
-                "begin_account_login" => {
+                "begin_account_login" | "chat_begin_phala" => {
                     if let Some(url) = value["url"].as_str() {
                         if browse(url).await.is_err() {
                             tracing::warn!("Cannot open the sign-in page. Use Copy Sign-In Link.");
@@ -547,6 +547,9 @@ async fn execute(name: &str, params: Value) -> Result<Value, CallError> {
             #[cfg(any(windows, target_os = "macos"))]
             update::install_at_quit(host.0).await;
         }
+        "chat_short_tokens" => return Ok(chat::switches()),
+        "chat_begin_phala" => return chat::begin(&params).await,
+        "chat_poll_phala" => return chat::poll(&params).await,
         "chat_sign_in" => return Ok(json!(chat::finish_login(&client, &params).await?)),
         "chat_cancel_sign_in" => chat::cancel_login(&client, &params).await?,
         "chat_payers" => return Ok(json!(account::payers().await?)),

@@ -87,6 +87,8 @@
   "menus.openAtLoginFailed": "无法更改“登录时打开”",
   "menus.quit": "退出 %{app}",
   "menus.quitFailed": "无法退出",
+  "quit.title": "退出并丢失刚写的内容？",
+  "quit.text": "文档中最后写的内容尚未保存到服务，也未保存到此设备。",
   "menus.checkUpdates": "检查更新…",
   "menus.view": "显示",
   "menus.protection": "保护",

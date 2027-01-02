@@ -1516,6 +1516,19 @@ async fn a_key_has_ended_only_when_the_provider_says_so() {
             axum::routing::delete(|| async { StatusCode::NO_CONTENT }),
         )
         .route(
+            "/gone",
+            axum::routing::delete(|| async {
+                (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({"detail":{"error":"device_unavailable"}})),
+                )
+            }),
+        )
+        .route(
+            "/denied",
+            axum::routing::delete(|| async { StatusCode::UNAUTHORIZED }),
+        )
+        .route(
             "/away",
             axum::routing::delete(|| async { StatusCode::SERVICE_UNAVAILABLE }),
         )
@@ -1556,6 +1569,8 @@ async fn a_key_has_ended_only_when_the_provider_says_so() {
     let redpill = |path| end_at(client().unwrap().delete(format!("{base}/{path}")), None);
     assert!(redpill("key").await.is_ok());
     assert!(redpill("away").await.is_err());
+    assert!(redpill("denied").await.is_err());
+    assert!(redpill("gone").await.is_ok());
 }
 
 /// Phala has made the key by then, and only its owner can end it.

@@ -66,7 +66,7 @@ const HEADER_ITEM = `flex-row items-center ${platform.os === "ios" ? "h-9 ps-1" 
 /** The header of a page where the system draws none. `edge`: nothing is beside it, so the buttons of the window are over it. */
 export function Bar(props: { edge?: boolean; children?: JSX.Element }) {
   return (
-    <View desktop={{ windowDrag: true }} class="h-14 flex-row items-center gap-1" style={{ paddingLeft: (props.edge ? titleBar().left : 0) + 14, paddingRight: titleBar().right + 14 }}>
+    <View desktop={{ windowDrag: true }} class="h-(--height-bar) flex-row items-center gap-1" style={{ paddingLeft: (props.edge ? titleBar().left : 0) + 14, paddingRight: titleBar().right + 14 }}>
       {props.children}
     </View>
   );
@@ -82,7 +82,7 @@ const AttentionDot = (props: { class?: string }) => <View accessibilityElementsH
 /** Above a sidebar: whose app this is, after the buttons of the window, and what puts the sidebar away. */
 export function SidebarTop(props: { children?: JSX.Element }) {
   return (
-    <View desktop={{ windowDrag: true }} class="h-14 flex-row items-center gap-2 pr-2.5" style={{ paddingLeft: titleBar().left ? titleBar().left + 8 : 20 }}>
+    <View desktop={{ windowDrag: true }} class="h-(--height-bar) flex-row items-center gap-2 pr-2.5" style={{ paddingLeft: titleBar().left ? titleBar().left + 8 : 20 }}>
       <Image src={phala} accessibilityElementsHidden class="size-5" />
       <Text class="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">Phala</Text>
       {props.children}

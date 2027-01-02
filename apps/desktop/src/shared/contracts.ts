@@ -89,6 +89,9 @@ export interface DesktopApi {
   shrinkPicture: ((file: Uint8Array, side: number) => Promise<Uint8Array>) | undefined;
   /** The chat's own keys, one for each way to pay, which stay on the native side; desktop only. */
   chatSignIn: {
+    retryRevocations?: boolean;
+    beginAccountLogin?: DesktopApi["beginAccountLogin"];
+    pollAccountLogin?: DesktopApi["pollAccountLogin"];
     /** Takes the key of an account login that was authorized into use, for the requests of this account alone.
         False when the login was cancelled first: then nothing has changed. */
     finish(login: { id: string; account: string; /** As the user knows it. */ name?: string; payer: string; profile: ConfidentialProfileInput; workspaceId?: number; funding?: AccountFunding }): Promise<boolean>;

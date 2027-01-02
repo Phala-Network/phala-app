@@ -19,7 +19,7 @@ export function SignInPage(props: { account: AccountStore; corner?: JSX.Element 
     <StartPage corner={props.corner}>
       <Step icon={icons.lock} title={t("signIn.title")} text={t("page.welcomeAbout")}>
         <SignInChoices account={props.account} />
-        <Text class="text-pretty pt-1 text-center text-sm leading-5 text-muted-foreground">{t(props.account.providers.length > 1 ? "signIn.choose" : "signIn.onlyOne")}</Text>
+        <Text class="text-pretty pt-1 text-center text-sm text-muted-foreground">{t(props.account.providers.length > 1 ? "signIn.choose" : "signIn.onlyOne")}</Text>
       </Step>
     </StartPage>
   );
@@ -67,7 +67,7 @@ export function AccountAvatar(props: { account: Account; small?: boolean }) {
   // Grows with the initials.
   const size = () => (props.small ? 24 : 32) * Math.min(2, fontScale());
   return <Avatar name={props.account.name} accessibilityLabel="" class="shrink-0 rounded-full" style={{ width: size(), height: size() }}
-    fallbackClass={`items-center justify-center rounded-full font-medium text-muted-foreground ${props.small ? "bg-accent pt-0.5 text-[10px] leading-4" : "bg-muted text-xs"}`} />;
+    fallbackClass={`items-center justify-center rounded-full font-medium text-muted-foreground ${props.small ? "bg-accent text-xs" : "bg-muted text-xs"}`} />;
 }
 
 export function AccountMenu(props: { store: AccountStore; account: Account; onSettings: () => void; onPlan: () => void; onSignOut: () => void; onShortcuts?: () => void }) {

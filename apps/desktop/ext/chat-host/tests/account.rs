@@ -63,6 +63,7 @@ fn login(id: &str, account: &str, name: &str, payer: &str) -> Login {
 
 async fn made(issuer: &str, key: &str, user: &str, active: bool) -> Result<Made> {
     Ok(Made {
+        pair: None,
         credential: credential(issuer, key),
         account_id: user.to_owned(),
         active,
@@ -139,7 +140,7 @@ async fn sign_ins() {
     assert!(provider.sign_out().await.is_empty());
     assert_eq!(provider.ended(), ["first"]);
     // A sign-in was still open, and its key comes after the sign-out.
-    let late = async { Ok::<_, String>(Some(credential("phala", "fifth"))) };
+    let late = async { Ok::<_, String>(Some((credential("phala", "fifth"), false))) };
     cancel_login("f".to_owned(), late).await.unwrap();
     let nameless = json!(away.end_keys().await);
     assert_eq!(nameless, json!([{ "provider": "phala" }]));
@@ -177,7 +178,7 @@ async fn sign_ins() {
             made("redpill", "next", "1", true),
         );
         assert_eq!(next.await, Ok(Finished::InUse));
-        Ok::<_, String>(Some(credential("redpill", "late")))
+        Ok::<_, String>(Some((credential("redpill", "late"), false)))
     };
     cancel_login("given up".to_owned(), late).await.unwrap();
     assert_eq!(payers().await.unwrap(), ["2/credits", "1/credits"]);

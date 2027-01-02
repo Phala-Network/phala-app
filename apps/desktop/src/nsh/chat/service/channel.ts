@@ -143,6 +143,9 @@ export function channelError({ code, status, message }: { code?: unknown; status
       return new ChatError("clock", message);
     case "unsupported-request":
       return new ChatError("invalidRequest", message);
+    case "deviceDisabled":
+    case "renewal":
+      return new ChatError(code, message);
     case "signed-out":
       return new ChatError("unauthorized", message);
     // The new key is checked before the next request.

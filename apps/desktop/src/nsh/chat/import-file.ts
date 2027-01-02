@@ -3,6 +3,8 @@
 import { DocumentError } from "./documents/document";
 import { openZip } from "./documents/zip";
 import { type ImportedChats, type ImportOptions, readExport } from "./engine/import";
+import { offered } from "./engine/trial";
+import { MANIFEST, type OldChats, type OldOptions, PackageError, readOldPackage } from "./engine/import-redpill";
 
 /** The text of all chats, unpacked. */
 const MAX_TEXT = 512 * 1024 * 1024;
@@ -27,6 +29,19 @@ export async function readExportFile(file: Uint8Array, options: ImportOptions): 
     return error instanceof DocumentError && error.trouble === "unpacked" ? "tooLarge" : "unknown";
   }
   return whole ?? "unknown";
+}
+
+/** The same for the package of the old RedPill Chat. Nothing when the file is none or that is switched off, `newer` for one of a later form. A damaged manifest rejects the file. Individual bad entries are reported separately. */
+export async function readOldChats(file: Uint8Array, options: OldOptions): Promise<OldChats | "newer" | "damaged" | "tooLarge" | undefined> {
+  if (!offered.oldChats || file[0] !== 0x50 || file[1] !== 0x4b) return undefined;
+  const zip = (() => { try { return openZip(file, options.budget ?? MAX_TEXT); } catch { return undefined; } })();
+  if (!zip?.names.includes(MANIFEST)) return undefined;
+  try {
+    return await readOldPackage(zip, options);
+  } catch (error) {
+    if (error instanceof PackageError) return error.trouble;
+    throw error;
+  }
 }
 
 async function* contents(file: Uint8Array): AsyncGenerator<Uint8Array> {

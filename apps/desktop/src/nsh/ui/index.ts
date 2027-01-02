@@ -11,7 +11,7 @@ export { Hint } from "./Hint";
 export { isCovered, Layer } from "./Layer";
 export { Icon } from "./Icon";
 export { fetchIcons, icons, type IconSource } from "./icons";
-export { applyPlatform, isMobileApp, isPhone } from "./platform";
+export { applyPlatform, isMobileApp, isPhone, sizeOf } from "./platform";
 export { LeadText } from "./LeadText";
 export { Menu, MenuItem, MenuSeparator, MenuText } from "./Menu";
 export { FLOATING, PANEL, popup, SENT, SLIDE, slideNext, SWAP } from "./motion";

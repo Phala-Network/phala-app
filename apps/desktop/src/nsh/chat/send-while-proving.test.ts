@@ -1,3 +1,4 @@
+import { mount } from "nsh";
 import { expect, test } from "nsh/test";
 import { fakeService } from "./engine/fake-service";
 import { type ChatStorage, memoryStorage, memoryValues } from "./engine/storage";
@@ -11,7 +12,7 @@ const MODELS = chatModels({ data: [{ id: "first" }, { id: "second" }] }).map((mo
 const image: Attachment = { type: "image", id: "picture", name: "a.png", dataUrl: "data:image/png;base64,AA==" };
 
 /** The app on one device. The test ends each proof, and the reading of the models. */
-async function setup({ kept = memoryStorage(), chats = memoryStorage(), answers = true }: { kept?: ChatStorage; chats?: ChatStorage; /** Else the test ends each reply. */ answers?: boolean } = {}) {
+async function setup({ kept = memoryStorage(), chats = memoryStorage(), answers = true, computer = false }: { kept?: ChatStorage; chats?: ChatStorage; /** Else the test ends each reply. */ answers?: boolean; computer?: boolean } = {}) {
   /** All that was asked of the service, but the proof. */
   const asked: string[] = [];
   const turns: Turn[] = [];
@@ -32,18 +33,26 @@ async function setup({ kept = memoryStorage(), chats = memoryStorage(), answers 
         await transport.verify(...given);
       },
       listModels: noted("models", async () => { await new Promise<void>((resolve) => { lists.push(resolve); }); return MODELS; }),
-      features: noted("features", async () => ({ search: { provider: "Search", perDay: 9 } })),
+      features: noted("features", async () => ({ search: { provider: "Search", perDay: 9 }, ...(computer && { workspace: { maxFiles: 2, maxFileBytes: 1000 } }) })),
     },
   });
   await settle();
   const write = (text: string, attachments: readonly Attachment[] = []) => store.unsent.writeDraft((draft) => ({ ...draft, text, attachments }));
   const waiting = () => store.unsent.queue().map(({ text }) => text);
+  const going = () => store.unsent.departing(store.selected().id).map((message) => textOf(message));
   const shown = () => activePath(store.selected()).filter(({ role }) => role === "user").map((message) => textOf(message));
   const pass = async () => { proofs.at(-1)!.pass(); await settle(); lists.at(-1)?.(); await settle(); };
   const fail = async (error = new ChatError("verification", "Not genuine.")) => { proofs.at(-1)!.fail(error); await settle(); };
   const send = (text: string, attachments?: readonly Attachment[]) => { write(text, attachments); return store.sendDraft(); };
-  return { store, service, asked, turns, proofs, lists, kept, chats, write, waiting, shown, pass, fail, send };
+  return { store, service, asked, turns, proofs, lists, kept, chats, write, waiting, going, shown, pass, fail, send };
 }
+
+test("a queued picture keeps its own model even when it is no longer listed", async () => {
+  const { store, pass } = await setup();
+  await pass();
+  expect(store.unreadable([image])).toBe(true);
+  expect(store.unreadable([image], "unlisted")).toBe(false);
+});
 
 test("a message sent during the proof waits here with its picture, and goes once the proof has passed and the models are known", async () => {
   const { store, asked, turns, proofs, lists, waiting, shown, send, write } = await setup();
@@ -245,21 +254,59 @@ async function noted() {
   await app.store.unsent.flush();
   device.hold();
   await app.pass();
-  expect([app.turns.length, app.asked.includes("write"), app.waiting()]).toEqual([0, false, ["On its way"]]);
+  // It is shown as sent at once.
+  expect([app.turns.length, app.asked.includes("write"), app.waiting(), app.going(), app.store.messages().map((message) => textOf(message))]).toEqual([0, false, [], ["On its way"], ["On its way"]]);
   return { ...app, ...device };
 }
 
-test("when the app closes after a message was noted and before it is sent, the text is back in the field and nothing goes", async () => {
+test("closing between the note and the request keeps the message separate until the user takes it back", async () => {
   const { base, chats, turns } = await noted();
   const { store, waiting, turns: later, pass } = await setup({ kept: base, chats });
   await pass();
+  const [message] = store.unsent.pending();
+  if (!message) throw new Error("Missing send");
+  expect([store.unsent.draft().text, message.text, message.missing]).toEqual(["", "On its way", true]);
+  await store.unsent.takeBack(message.id);
   expect([store.unsent.draft().text, store.unsent.draft().attachments.length, waiting(), later.length, turns.length]).toEqual(["On its way", 1, [], 0, 0]);
+});
+
+test("closing while the first question waits for the computer keeps it, the queue and the draft", async () => {
+  const chats = memoryStorage();
+  const slow: ChatStorage = {
+    ...chats,
+    async write(record) {
+      if (record.data.includes('"kind":"computer"')) await new Promise<void>(() => {});
+      return chats.write(record);
+    },
+  };
+  let opening: ReturnType<typeof setup> | undefined;
+  const close = mount(() => {
+    opening = setup({ computer: true, chats: slow });
+    return null;
+  });
+  if (!opening) throw new Error("The page did not open.");
+  const before = await opening;
+  await before.pass();
+  expect(before.send("First")).toBe("sent");
+  await settle();
+  expect([before.shown(), before.asked.includes("start")]).toEqual([["First"], false]);
+  expect(before.send("Second")).toBe("queued");
+  before.write("Third");
+  close();
+  await before.store.unsent.flush();
+
+  const next = await setup({ kept: before.kept, chats });
+  await next.pass();
+  const { unsent } = next.store;
+  expect(unsent.pending().map(({ text, missing }) => [text, missing])).toEqual([["First", true]]);
+  expect([next.waiting(), unsent.hold(), unsent.draft().text]).toEqual([["Second"], "closed", "Third"]);
+  expect([before.turns.length, next.turns.length]).toEqual([0, 0]);
 });
 
 test("a message goes nowhere when it is taken back, changed or its new chat is left while it is noted, and is kept as it then is", async () => {
   const cases: [(app: Awaited<ReturnType<typeof noted>>) => void, string[]][] = [
-    [({ store }) => store.unsent.removeQueued(store.unsent.queue()[0]!.id), []],
-    [({ store }) => store.unsent.editing.set(store.unsent.queue()[0]!.id), ["On its way"]],
+    [({ store }) => store.unsent.removeQueued(store.unsent.departing(store.selected().id)[0]!.id), []],
+    [({ store }) => store.unsent.editing.set(store.unsent.departing(store.selected().id)[0]!.id), ["On its way"]],
     [({ store }) => { store.engine.create({ temporary: true }); }, ["On its way"]],
   ];
   for (const [change, left] of cases) {
@@ -288,9 +335,9 @@ test("a message goes nowhere when the proof is lost while it is noted, and waits
 });
 
 test("a message sent while the first of a new chat is noted goes after it, in the same chat", async () => {
-  const { store, turns, waiting, shown, send, release } = await noted();
+  const { store, turns, waiting, going, shown, send, release } = await noted();
   expect(send("Second")).toBe("proving");
-  expect([turns.length, waiting()]).toEqual([0, ["On its way", "Second"]]);
+  expect([turns.length, going(), waiting()]).toEqual([0, ["On its way"], ["Second"]]);
   await release();
   expect([shown(), turns.length, waiting()]).toEqual([["On its way", "Second"], 2, []]);
   expect(store.unsent.any()).toBe(false);

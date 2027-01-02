@@ -117,6 +117,10 @@ test("on its side with the keyboard up, a phone shows the field and not the file
   await app.setKeyboardHeight(0);
   await app.waitFor("role:button[Remove Pasted text.txt]");
   await app.waitFor("label:/^Model/");
+  const model = app.layout("label:/^Model/");
+  if (!model || model.clipped) throw new Error("The model is out of view");
+  expect(model.y + model.height).toBeLessThanOrEqual(393);
+  expect(app.value("id:composer")).toBe("One.\n\nTwo.\n\nThree.");
 }, 60_000);
 
 test("a long message in a new chat keeps Send above the keyboard", async () => {

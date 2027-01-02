@@ -35,16 +35,16 @@ export function WebSearch(props: { part: SearchPart; active: boolean; open: bool
   return (
     <View class="gap-2">
       <PressTarget disabled={!sent()} accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-        class={`-ml-2 min-h-8 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
+        class={`-ml-2 min-h-7 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
         <If when={props.active && !props.part.sources && !props.part.error} else={<Icon source={icons.globe} size={14} muted />}><WorkingMark working /></If>
-        <Text class="min-w-0 shrink text-sm leading-5 text-muted-foreground">{label()}</Text>
+        <Text class="min-w-0 shrink text-sm text-muted-foreground">{label()}</Text>
         <If when={sent()}><Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted /></If>
       </PressTarget>
       <If when={props.open && sent()}>
         <Unfold class="gap-3 rounded-(--radius-group) bg-muted px-4 py-3">
           <View class="gap-1">
             <Text class="text-xs font-medium text-muted-foreground">{t("webSearch.sent")}</Text>
-            <Text class="select-text text-sm leading-5 text-foreground">{props.part.query}</Text>
+            <Text class="select-text text-sm text-foreground">{props.part.query}</Text>
             <If when={props.part.shortened}><Text class="text-xs leading-4 text-muted-foreground">{t("webSearch.shortened")}</Text></If>
           </View>
           <If when={props.part.sources?.length}>

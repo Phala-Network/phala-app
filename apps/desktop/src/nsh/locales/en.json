@@ -87,6 +87,8 @@
   "menus.openAtLoginFailed": "Could not change Open at Login",
   "menus.quit": "Quit %{app}",
   "menus.quitFailed": "Could not quit",
+  "quit.title": "Quit and lose what you just wrote?",
+  "quit.text": "Your last words in a document are not saved yet, neither at the service nor on this device.",
   "menus.checkUpdates": "Check for Updates…",
   "menus.view": "View",
   "menus.protection": "Protection",

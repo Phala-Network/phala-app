@@ -70,11 +70,11 @@ export function LinkedPage(props: { part: PagePart; active: boolean; open: boole
   return (
     <View class="gap-2">
       <PressTarget disabled={!sent()} accessibilityLabel={[label(), props.part.read && amountOf(props.part.read)].filter(Boolean).join(", ")} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-        class={`-ml-2 min-h-8 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
+        class={`-ml-2 min-h-7 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
         <Icon source={icons.link} size={14} muted />
         <View class="min-w-0 shrink py-1">
-          <Text class="text-sm leading-5 text-muted-foreground">{label()}</Text>
-          <If when={props.part.read}>{(read) => <Text class="text-xs leading-4 text-muted-foreground">{amountOf(read())}</Text>}</If>
+          <Text class="text-sm text-muted-foreground">{label()}</Text>
+          <If when={props.part.read?.more}><Text class="text-xs leading-4 text-muted-foreground">{t("links.shortened")}</Text></If>
         </View>
         <If when={sent()}><Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted /></If>
       </PressTarget>
@@ -82,12 +82,13 @@ export function LinkedPage(props: { part: PagePart; active: boolean; open: boole
         <View class="gap-3 rounded-(--radius-group) bg-muted px-4 py-3">
           <View class="gap-1">
             <Text class="text-xs font-medium text-muted-foreground">{t("webSearch.sent")}</Text>
-            <Text class="select-text text-sm leading-5 text-foreground">{props.part.address}</Text>
+            <Text class="select-text text-sm text-foreground">{props.part.address}</Text>
           </View>
+          <If when={props.part.read}>{(read) => <Text class="text-xs leading-4 text-muted-foreground">{amountOf(read())}</Text>}</If>
           <If when={props.part.passages?.length}>
             <View class="gap-2">
               <Text class="text-xs font-medium text-muted-foreground">{t("links.passages")}</Text>
-              <Each of={props.part.passages!}>{(passage) => <Text class="select-text border-l-2 border-input pl-2.5 text-sm leading-5 text-foreground">{passage().text}</Text>}</Each>
+              <Each of={props.part.passages!}>{(passage) => <Text class="select-text border-l-2 border-input pl-2.5 text-sm text-foreground">{passage().text}</Text>}</Each>
             </View>
           </If>
           <If when={props.part.read && props.onText}>{(open) => <View class="items-start"><Button size="xs" label={t("links.open")} icon={icons.fileText} onPress={() => open()()} /></View>}</If>

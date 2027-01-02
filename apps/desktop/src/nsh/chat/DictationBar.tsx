@@ -50,7 +50,7 @@ export function DictationBar(props: { dictation: Dictation; /** Whether the fiel
       <IconButton ghost label={t(failed() ? "common.dismiss" : "dictation.cancel")} icon={icons.x} onPress={cancel} />
       <If when={failed()} else={<>
         <View class="h-6 min-w-0 flex-1 flex-row items-center gap-2">
-          <If when={recording()} else={<Swapped><Text role="status" class="truncate text-sm leading-5 text-muted-foreground">{t(state().step === "starting" ? "dictation.starting" : "dictation.writing")}</Text></Swapped>}>
+          <If when={recording()} else={<Swapped><Text role="status" class="truncate text-sm text-muted-foreground">{t(state().step === "starting" ? "dictation.starting" : "dictation.writing")}</Text></Swapped>}>
             {(now) => <>
               <Swapped><Wave began={now().began} levels={now().levels} /></Swapped>
               <Text class="text-sm tabular-nums text-foreground">{time().text}</Text>
@@ -61,7 +61,7 @@ export function DictationBar(props: { dictation: Dictation; /** Whether the fiel
         <If when={props.sends}><IconButton primary label={t("composer.send")} icon={icons.arrowUp} disabled={!recording()} onPress={() => finish(true)} /></If>
       </>}>
         {(now) => <>
-          <Text role="alert" class="min-w-0 flex-1 text-sm leading-5 text-destructive">{reasonOf(now().reason)}</Text>
+          <Text role="alert" class="min-w-0 flex-1 text-sm text-destructive">{reasonOf(now().reason)}</Text>
           <If when={now().again}>{(again) => <Button label={t("common.tryAgain")} icon={icons.rotateCw} onPress={again()} />}</If>
         </>}
       </If>

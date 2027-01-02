@@ -5,6 +5,7 @@ mod error;
 mod http;
 mod phala;
 mod redpill;
+pub mod short;
 #[cfg(test)]
 use billing::*;
 pub use billing::{account_balance, account_details};
@@ -198,6 +199,8 @@ impl Drop for LoginState {
 #[derive(Clone, Default)]
 struct Making {
     key: Arc<OnceLock<String>>,
+    pair: Arc<OnceLock<short::Pair>>,
+    short: bool,
     /// Asks no more, or once where an answer was lost. A request on its way still gets its
     /// answer, which can be the key.
     stop: CancellationToken,
@@ -386,7 +389,16 @@ impl PendingLogin {
 
     /// Gives the sign-in up, and tells the key that Phala made for it. RedPill makes one only
     /// for `credential`. Fails when Phala can have made one that does not come.
-    pub async fn unused_key(mut self) -> Result<Option<(ServiceProvider, String)>, Error> {
+    pub async fn unused_key(self) -> Result<Option<(ServiceProvider, String)>, Error> {
+        let provider = self.profile.provider;
+        Ok(self
+            .unused_chat_key()
+            .await?
+            .map(|(key, _)| (provider, key)))
+    }
+
+    /// Wait for the final device poll before deciding whether to revoke a refresh token.
+    pub async fn unused_chat_key(mut self) -> Result<Option<(String, bool)>, Error> {
         let provider = self.profile.provider;
         if self.saved || provider != ServiceProvider::Phala {
             return Ok(None);
@@ -398,7 +410,11 @@ impl PendingLogin {
                 return Err(lost);
             }
         }
-        Ok(self.making.key.get().map(|key| (provider, key.clone())))
+        Ok(self
+            .making
+            .key
+            .get()
+            .map(|key| (key.clone(), self.making.pair.get().is_some())))
     }
 
     pub async fn cancel(&mut self) -> Result<(), Error> {
@@ -451,8 +467,7 @@ pub async fn end_key(provider: ServiceProvider, key: &str, phala: &str) -> Resul
                 Some(http.get(account).bearer_auth(key)),
             )
         }
-        // Its answer comes when it is done. What is asked with an ended key says 403, as for a
-        // key that may not see the account.
+        // RedPill reports an already ended key with device_unavailable.
         _ => (http.delete(KEY_URL).bearer_auth(key), None),
     };
     timeout(Duration::from_secs(5), end_at(revoke, account))
@@ -465,16 +480,28 @@ async fn end_at(
     revoke: reqwest::RequestBuilder,
     account: Option<reqwest::RequestBuilder>,
 ) -> Result<(), Error> {
-    let status = |request: reqwest::RequestBuilder| async {
-        let sent = request.send().await.ok().map(|answer| answer.status());
-        let status = sent
-            .filter(|status| !status.is_server_error() && *status != StatusCode::TOO_MANY_REQUESTS);
-        status.ok_or("The provider could not be asked to end the key.")
+    let status = |status: StatusCode| {
+        if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {
+            Err("The provider could not be asked to end the key.")
+        } else {
+            Ok(status)
+        }
     };
-    let revoked = status(revoke).await?;
+    let (revoked, _, body) = receive(revoke).await?;
+    let revoked = status(revoked)?;
     let ended = match account {
-        Some(account) => status(account).await? == StatusCode::UNAUTHORIZED,
-        None => revoked.is_success(),
+        Some(account) => {
+            let reply = account
+                .send()
+                .await
+                .map_err(|_| "The provider could not be asked to end the key.")?;
+            status(reply.status())? == StatusCode::UNAUTHORIZED
+        }
+        None => {
+            revoked.is_success()
+                || (revoked == StatusCode::UNAUTHORIZED
+                    && refusal(body)["detail"]["error"] == "device_unavailable")
+        }
     };
     ended
         .then_some(())
@@ -483,6 +510,7 @@ async fn end_at(
 
 /// A key that the app keeps itself, in no profile.
 pub struct Issued {
+    pub pair: Option<short::Pair>,
     pub key: String,
     pub account_id: String,
     /// Whether the provider still takes it.
@@ -513,9 +541,11 @@ pub async fn finish(
         .await
         .map_err(|_| Error::Refused(Reason::TimedOut))??
         .key;
+    let pair = pending.making.pair.get().cloned();
     *slot = None;
     let active = keep_key(profile.provider, &key).await.is_ok();
     Ok(Issued {
+        pair,
         key,
         account_id,
         active,
@@ -544,6 +574,8 @@ pub struct Waiting {
 #[derive(Clone, Serialize, Deserialize)]
 enum Codes {
     Phala {
+        #[serde(default)]
+        short: bool,
         device: String,
         interval: u64,
     },
@@ -558,6 +590,14 @@ impl Waiting {
     /// Asks the provider for a code. `app` is the app's name at Phala, whose approval page and
     /// list of keys show it.
     pub async fn ask(profile: ConfidentialProfileInput, app: &str) -> Result<Self, Error> {
+        Self::request(profile, app, "redpill:api-key").await
+    }
+
+    async fn request(
+        profile: ConfidentialProfileInput,
+        app: &str,
+        scope: &str,
+    ) -> Result<Self, Error> {
         let client = client()?;
         let requested = SystemTime::now();
         let (url, user_code, expires, codes) = match profile.provider {
@@ -566,7 +606,7 @@ impl Waiting {
                 let (status, data) = request_json(
                     client
                         .post(endpoint(api, &["api", "v1", "auth", "device", "code"])?)
-                        .json(&json!({"client_id":app, "scope":"redpill:api-key"})),
+                        .json(&json!({"client_id":app, "scope":scope})),
                 )
                 .await?;
                 if !status.is_success() {
@@ -582,7 +622,16 @@ impl Waiting {
                 let url = trusted_url(url, page)?;
                 let expires = Duration::from_secs(seconds(&data, "expires_in", 900)?);
                 let interval = seconds(&data, "interval", 30)?;
-                (url, code, expires, Codes::Phala { device, interval })
+                (
+                    url,
+                    code,
+                    expires,
+                    Codes::Phala {
+                        device,
+                        interval,
+                        short: scope.contains("offline_access"),
+                    },
+                )
             }
             ServiceProvider::Redpill => {
                 let discovery = response(
@@ -638,11 +687,14 @@ impl Waiting {
         let left = left.map_err(|_| Error::Account(Reason::Expired))?;
         let client = client()?;
         let making = Making {
+            short: matches!(&self.codes, Codes::Phala { short: true, .. }),
             again,
             ..Making::default()
         };
         let worker = match self.codes {
-            Codes::Phala { device, interval } => {
+            Codes::Phala {
+                device, interval, ..
+            } => {
                 let (making, expires) = (making.clone(), self.expires);
                 tokio::spawn(async move {
                     let (api, _) = phala_at();
@@ -682,6 +734,22 @@ pub async fn begin(
     Waiting::ask(profile, app).await?.follow(app, false)
 }
 
+/// The desktop Chat host alone asks for a refresh token. Proxy profiles use begin.
+pub async fn begin_chat(
+    profile: ConfidentialProfileInput,
+    can_store: bool,
+) -> Result<PendingLogin, Error> {
+    if profile.provider != ServiceProvider::Phala || !short::enabled("phala") {
+        return Err("Chat tokens are unavailable.".into());
+    }
+    if !can_store {
+        return begin(profile, short::APP).await;
+    }
+    Waiting::request(profile, short::APP, "redpill:api-key offline_access")
+        .await?
+        .follow(short::APP, false)
+}
+
 /// A sign-in at a stand-in for Phala.
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
@@ -689,6 +757,7 @@ pub mod test_support {
 
     /// Where the stand-in for Phala is, for all that this process asks of Phala.
     pub static PHALA: OnceLock<String> = OnceLock::new();
+    pub static REDPILL_KEY: OnceLock<String> = OnceLock::new();
 
     pub fn valid() -> SystemTime {
         SystemTime::now() + Duration::from_secs(900)

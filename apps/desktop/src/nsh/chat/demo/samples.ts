@@ -191,6 +191,11 @@ export const samples = {
     title: "Tip calculator",
     text: "From the writer to the reader:\n\n```mermaid\nflowchart TD\n  A[Write the letter] --> B{Stamp on it?}\n  B -- yes --> C[Letter box]\n  B -- no --> D[Buy a stamp]\n  D --> C\n  C --> E[Sorting office]\n  E --> F[Reader]\n```\n\nAnd its stamp:\n\n```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 80\"><title>A stamp</title><rect x=\"4\" y=\"4\" width=\"112\" height=\"72\" rx=\"6\" fill=\"#cdfa50\" stroke=\"#1c1c1c\" stroke-dasharray=\"4 3\"/><circle cx=\"60\" cy=\"40\" r=\"20\" fill=\"#1c1c1c\"/></svg>\n```",
   },
+  letter: {
+    prompt: "Write a letter that asks my landlord to repair the water heater",
+    title: "Letter to the landlord",
+    text: "Here is the letter. You can write in it, or select a sentence and say what should be different.\n\n```markdown\n# Letter to the landlord\n\nDear Mr. Wang,\n\nThe water heater in the kitchen has had no hot water since Monday. I switched it off and on again, which did not help.\n\nPlease send somebody to repair it as soon as possible.\n\n| Day | I am at home |\n|---|---|\n| Wednesday | from 2 pm |\n| Thursday | from 4 pm |\n\nThank you,\n\nAlex Chen\n```",
+  },
   picture: {
     prompt: "Find me a diagram of the water cycle",
     title: "Water cycle diagram",
@@ -253,9 +258,9 @@ export const researchSample = {
 
 type SampleStep = Pick<ToolPart, "name" | "input" | "error"> & { printed?: readonly string[]; output?: Omit<StepOutput, "text"> };
 
-/** What a chat with the computer answers, whatever the question. */
+/** A sales report that exercises the computer and file previews. */
 export const computerSample: Sample & { steps: readonly SampleStep[] } = {
-  prompt: "", title: "",
+  prompt: "Make a sales report.", title: "",
   text: "This is a sample reply. No computer was used, and nothing left this device. The numbers and the files are made up.",
   steps: [
     { name: "write_file", input: { path: "/workspace/report.py", content: "import csv\n\ntotal = 0\nfor row in csv.DictReader(open(\"uploads/sales.csv\")):\n    total += float(row[\"amount\"])\n    print(row[\"month\"], row[\"amount\"])\nprint(\"Total\", total)\nopen(\"report.csv\", \"w\").write(f\"total\\n{total}\\n\")\n" } },

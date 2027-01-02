@@ -1,16 +1,17 @@
-# The images of the chat service, of its database and of the program that makes the computers, for a tag `chat-service-v<number>`.
+# Chat service, database, pool manager and agent computer for a tag `chat-service-v<number>`.
 #
 # What is published are the very archives that were compared, and for the database rehearsed, here, and only of a
 # commit that somebody approved: the environment `chat-image` lets nothing through but such
 # tags, needs a reviewer, and names the commit in APPROVED_COMMIT (services/chat/deploy/README.md).
-# A tag that is published already is never given another image. A pull request that touches the
-# build runs everything but the publishing.
+# A tag that is published already is never given another image. Check image changes
+# when a stack reaches an integration branch, without publishing.
 name: Chat image
 
 on:
   push:
     tags: ['chat-service-v*']
   pull_request:
+    branches: [main, feat/chat-next, feat/chat-pilot]
     paths:
       - '.github/workflows/chat-image.yml'
       - 'services/chat/Cargo.lock'
@@ -22,6 +23,7 @@ on:
       - 'services/chat/src/database.rs'
       - 'services/chat/src/main.rs'
       - 'services/computer-pool/**'
+      - 'services/computer/**'
       - 'apps/desktop/Cargo.toml'
       - 'apps/desktop/*/Cargo.toml'
 
@@ -49,6 +51,8 @@ jobs:
           - { image: service, machine: second }
           - { image: database, machine: first }
           - { image: pool, machine: first }
+          - { image: computer, machine: first }
+          - { image: computer, machine: second }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,6 +78,7 @@ jobs:
       service: ${{ steps.digests.outputs.service }}
       database: ${{ steps.digests.outputs.database }}
       pool: ${{ steps.digests.outputs.pool }}
+      computer: ${{ steps.digests.outputs.computer }}
     services:
       registry:
         image: registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
@@ -89,18 +94,25 @@ jobs:
       - run: services/chat/database/operate.test.sh
       - run: services/chat/deploy/make-compose.test.sh
       - run: services/computer-pool/deploy/make-compose.test.sh
-      - name: The same service from both machines
+      - name: The same service and computer from both machines
         id: digests
         run: |
           service=$(services/chat/deploy/image-digest.sh images/service-first/service.oci.tar)
-          again=$(services/chat/deploy/image-digest.sh images/service-second/service.oci.tar)
+          [ "$service" = "$(services/chat/deploy/image-digest.sh images/service-second/service.oci.tar)" ]
+          computer=$(services/chat/deploy/image-digest.sh images/computer-first/computer.oci.tar)
+          [ "$computer" = "$(services/chat/deploy/image-digest.sh images/computer-second/computer.oci.tar)" ]
           database=$(services/chat/deploy/image-digest.sh images/database-first/database.oci.tar)
           pool=$(services/chat/deploy/image-digest.sh images/pool-first/pool.oci.tar)
-          [ "$service" = "$again" ]
-          printf 'service=%s\ndatabase=%s\npool=%s\n' "$service" "$database" "$pool" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+          printf 'service=%s\ndatabase=%s\npool=%s\ncomputer=%s\n' "$service" "$database" "$pool" "$computer" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: 1.98.1
+      - name: Run real boxes in the compared computer image
+        working-directory: services/computer
+        run: |
+          skopeo copy oci-archive:../../images/computer-first/computer.oci.tar docker-daemon:chat-computer:built
+          test=$(cargo test --locked --no-run --test computer --message-format json | jq -r 'select(.target.name == "computer" and .profile.test) | .executable')
+          COMPUTER_IMAGE=chat-computer:built tests/run.sh "$test" "$PWD/target:$PWD/target"
       - name: Break this image of the database in every way, while the service of this commit saves through it
         run: |
           skopeo copy oci-archive:images/database-first/database.oci.tar docker-daemon:chat-database:built
@@ -124,9 +136,11 @@ jobs:
       SERVICE: ghcr.io/phala-network/phala-chat-service
       DATABASE: ghcr.io/phala-network/phala-chat-database
       POOL: ghcr.io/phala-network/phala-computer-pool
+      COMPUTER: ghcr.io/phala-network/phala-chat-computer
       SERVICE_DIGEST: ${{ needs.prove.outputs.service }}
       DATABASE_DIGEST: ${{ needs.prove.outputs.database }}
       POOL_DIGEST: ${{ needs.prove.outputs.pool }}
+      COMPUTER_DIGEST: ${{ needs.prove.outputs.computer }}
       TAG: ${{ github.ref_name }}
     steps:
       - name: Only what was approved
@@ -152,6 +166,7 @@ jobs:
           services/chat/deploy/publish-image.sh images/service-first/service.oci.tar "$SERVICE_DIGEST" "$SERVICE:$TAG"
           services/chat/deploy/publish-image.sh images/database-first/database.oci.tar "$DATABASE_DIGEST" "$DATABASE:$TAG"
           services/chat/deploy/publish-image.sh images/pool-first/pool.oci.tar "$POOL_DIGEST" "$POOL:$TAG"
+          services/chat/deploy/publish-image.sh images/computer-first/computer.oci.tar "$COMPUTER_DIGEST" "$COMPUTER:$TAG"
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.SERVICE }}
@@ -166,4 +181,9 @@ jobs:
         with:
           subject-name: ${{ env.POOL }}
           subject-digest: ${{ env.POOL_DIGEST }}
+          push-to-registry: true
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.COMPUTER }}
+          subject-digest: ${{ env.COMPUTER_DIGEST }}
           push-to-registry: true

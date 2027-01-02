@@ -18,7 +18,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
   let lastManual = false;
   const modes = new Map<string, boolean>();
   /** What was done, the last one last. `before`: the text that was changed. */
-  const created = new Map<string, { chat: string; grant: string; path: string; result: FolderResult; run?: string; before?: string; left?: string; undone?: boolean; decided?: boolean }>();
+  const created = new Map<string, { chat: string; grant: string; path: string; /** Also once it is not opened any more. */ file?: string; result: FolderResult; run?: string; before?: string; left?: string; undone?: boolean; decided?: boolean }>();
   const rewinds: Record<string, { id: string; phase: string; data: { runs: string[] }; pristine: boolean; skipped: string[] }> = {};
   const doneIn = (chat: string, of: readonly string[]) => [...created].filter(([, one]) => one.chat === chat && one.run && of.includes(one.run) && !one.undone && !one.result.error).reverse();
   const textOf = (path: string) => files[path] && fromUtf8(files[path]);
@@ -49,7 +49,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
             for (const folder of all) folder.chats.delete(one);
             modes.delete(one);
             for (const [key, session] of runs) if (session.chat === one) runs.delete(key);
-            for (const [key, receipt] of created) if (receipt.chat === one) created.delete(key);
+            for (const [key, receipt] of created) if (receipt.chat === one && (!receipt.result.error || receipt.decided)) created.delete(key);
           }
           break;
         case "remove":
@@ -66,8 +66,12 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
         case "outcome": return JSON.stringify(created.get(step)?.result ?? null);
         case "recovery": {
           const review: Record<string, { run?: string; step: string; path: string }[]> = {};
-          for (const [step, one] of created) if (one.before !== undefined && one.result.error && !one.decided) (review[one.chat] ??= []).push({ run: one.run, step, path: one.path });
-          return JSON.stringify({ rewinds, review, waiting: {} });
+          const backups = [];
+          for (const [step, one] of created) if (one.before !== undefined && one.result.error && !one.decided) {
+            (review[one.chat] ??= []).push({ run: one.run, step, path: one.file });
+            backups.push({ grant: one.grant, folder: find(one.grant).path, chat: one.chat, run: one.run, step, path: one.file, waiting: false });
+          }
+          return JSON.stringify({ rewinds, review, waiting: {}, backups });
         }
         case "dismissBackup": created.get(step)!.decided = true; break;
         case "preview": {
@@ -111,7 +115,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           const left = text.replace(input.before, () => input.after);
           files[input.path] = utf8(left);
           const result: FolderResult = unsure.includes(input.path) ? { step, error: "refused", text: "Could not verify this change. Backup kept. Check the file." } : { step, text: "Changed." };
-          created.set(step, { chat: session.chat, grant: session.grants[input.folder]!, path: input.path, result, run, before: text, left });
+          created.set(step, { chat: session.chat, grant: session.grants[input.folder]!, path: input.path, file: input.path, result, run, before: text, left });
           return JSON.stringify(result);
         }
         case "create": {

@@ -485,7 +485,7 @@ interface CodeOffer {
   later: () => void;
 }
 
-export interface Reason { tone: Tone; icon: IconSource; text: string; retry?: string; act?: () => void; /** Puts it off. */ later?: () => void; /** What the bar above the chat says of it. */ mark?: string }
+export interface Reason { tone: Tone; icon: IconSource; text: string; retry?: string; act?: () => void; /** Puts it off. */ later?: () => void; /** Another way out. */ other?: { label: string; act: () => void }; /** What the bar above the chat says of it. */ mark?: string }
 
 /** Why nothing can be sent now, or soon, when the reason is not in the composer itself, and what is wrong with the saved chats. */
 function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; onSignIn: () => void; onUnlock?: () => void; usedUp?: UsedUp; unread?: boolean; codeOffer?: CodeOffer; onChooseModel: () => void; onDone: () => void; /** Beside the button that sends, where there is room for a sign alone. A press shows the rest: it puts the keyboard away. */ brief?: () => void }) {
@@ -550,8 +550,9 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; 
             <Icon source={current().icon} color={toneColor(current().tone)} />
             <Text class="min-w-0 flex-1 basis-48 text-sm text-foreground">{current().text}</Text>
             <If when={current().retry}>{(label) => (
-              <View class="flex-row items-center gap-2" classList={{ "ml-auto": Boolean(current().later) }}>
+              <View class="flex-row items-center gap-2" classList={{ "ml-auto": Boolean(current().later ?? current().other) }}>
                 <If when={current().later}>{(later) => <Button size="xs" variant="ghost" label={t("vault.later")} onPress={() => { later()(); props.onDone(); }} />}</If>
+                <If when={current().other}>{(other) => <Button size="xs" variant="ghost" label={other().label} onPress={() => { other().act(); props.onDone(); }} />}</If>
                 <Button size="xs" label={label()} icon={current().act ? undefined : icons.rotateCw} onPress={() => { if (current().act) current().act!(); else void store.connect(); props.onDone(); }} />
               </View>
             )}</If>

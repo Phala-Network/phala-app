@@ -13,8 +13,8 @@ const start = async (page = "Changes") => {
   return app;
 };
 type App = Awaited<ReturnType<typeof start>>;
-const ask = async (app: App) => {
-  await app.type("id:composer", "Move the workshop to Friday.");
+const ask = async (app: App, text = "Move the workshop to Friday.") => {
+  await app.type("id:composer", text);
   await app.press("role:button[Send]");
 };
 const DONE = "text:The workshop is on Friday now.";
@@ -95,7 +95,7 @@ else {
     await ask(app);
     // Auto asks too, as this is more than the folder was allowed for.
     await asked(app, "Change this file? plan.md");
-    expect(app.count("text:/^Until now Chat could not change files in this folder\\./")).toBe(1);
+    expect(app.count("text:Until now Chat could not change files in this folder. Allow also lets it create files and change text files there from now on, in every chat with this folder. Auto then does not ask.")).toBe(1);
     await ready();
     await app.press("role:button[Allow]");
     await app.waitFor(DONE, { timeout: 30_000 });
@@ -114,7 +114,20 @@ else {
     await rewind(app);
     await app.waitFor("text:/^Stay as they are/");
     await app.press("role:button[Cancel]");
-    await app.press(save);
-    await app.waitUntil(() => app.count(FORMER) === 0);
+    // At its folder too, for a chat that is gone.
+    await app.press("label:/^Account/");
+    await app.press("text:Settings");
+    await app.press("role:tab[Privacy and security]");
+    await app.waitFor("text:/^A change could not be verified\\./");
+    await app.press(`${save} >> nth=-1`);
+    await app.waitUntil(() => app.count("text:/^A change could not be verified\\./") === 0);
+    expect(app.count(FORMER)).toBe(0);
   }, 90_000);
+
+  test("a folder that could only be read is asked about before the first new file, for every chat with it", async () => {
+    const app = await start("FormerText");
+    await ask(app, "Save a summary and a budget of the workshop.");
+    await app.waitFor("label:/^Create this file\\? /", { timeout: 20_000 });
+    expect(app.count("text:Until now Chat could only read this folder. Allow also lets it create files there from now on, in every chat with this folder. Auto then does not ask.")).toBe(1);
+  }, 60_000);
 }

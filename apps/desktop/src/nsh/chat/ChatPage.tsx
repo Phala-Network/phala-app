@@ -17,7 +17,7 @@ import { attachmentsOf, textOf } from "./engine/tree";
 import type { AssistantMessage, Attachment, Conversation, Project, UserMessage } from "./engine/types";
 import type { Sought } from "./find";
 import { AttachmentSheet } from "./AttachmentSheet";
-import { t } from "./i18n";
+import { sentences, t } from "./i18n";
 import { ModelList } from "./ModelPicker";
 import { copyReply, createEdits } from "./Messages";
 import { NewChat } from "./NewChat";
@@ -28,7 +28,7 @@ import { offerAt, PlanCard } from "./Research";
 import { plannedFor } from "./engine/research";
 import { DocumentsSheet } from "./package/documents-ui";
 import { createdFiles } from "./package/folder-create-ui";
-import { RewindSheet } from "./package/folder-edit-ui";
+import { formerLost, RewindSheet } from "./package/folder-edit-ui";
 import type { WrittenItem } from "./preview/DocumentEditor";
 import { editedOf, type PreviewItem } from "./preview/find";
 import { isBeside, WithPreview } from "./preview/Preview";
@@ -252,7 +252,7 @@ export function ChatPage(props: {
   const openChosen = () => { forgetPlace(); endEditing(); navigation.openChat(); };
   const closePart = () => { part.set(undefined); if (place.list) settings.set(true); };
   const leaving = signal<Leaving | undefined>(undefined);
-  const askLeaving = async (onSaveCode: () => void) => askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any() || store.engine.waits() || await beside.waits(), copies: copiesGo(store, [...store.conversations(), ...store.bin()]), links: store.links, onSaveCode });
+  const askLeaving = async (onSaveCode: () => void) => askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any() || store.engine.waits() || await beside.waits(), copies: sentences(copiesGo(store, [...store.conversations(), ...store.bin()]), formerLost(store)) || undefined, links: store.links, onSaveCode });
   const signOut = () => void askLeaving(() => savingCode.set(true)).then(leaving.set);
   const askAgain = () => {
     props.show?.();

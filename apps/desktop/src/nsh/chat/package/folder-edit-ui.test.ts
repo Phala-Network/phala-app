@@ -1,5 +1,6 @@
-// Changes of texts in a folder, and "Rewind to here": what is asked, what the reply says, and what goes back.
+// Changes of texts in a folder, and "Rewind to here": what is asked, what the reply says, and what goes back. A package without them shows nothing of it.
 import { expect, open, test } from "nsh/test";
+import { changeOf } from "./folder-edit-ui";
 
 const start = async (page = "Changes") => {
   const app = await open(`../demo/${page}.tsx`, { platform: "windows", width: 1280, height: 800 });
@@ -24,84 +25,96 @@ const rewind = async (app: App) => {
   await app.press("text:Rewind to here…");
 };
 
-test("Manual shows a change in its place, whole, by sign and word, and waits for its own press", async () => {
-  const app = await start();
-  await app.press("label:New files and changes: Auto. Auto creates files and changes text files without asking.");
-  await app.press("role:menuitemradio[Manual]");
-  await app.waitFor("label:/^New files and changes: Manual/");
+if (!changeOf) test("an app without changes of texts offers no Rewind", async () => {
+  const app = await open("../demo/Changes.tsx", { platform: "windows", width: 1280, height: 800 });
+  await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });
   await ask(app);
-  await asked(app, "Change this file? plan.md");
-  await app.keyboard.press("enter");
-  await app.press("role:button[Allow]").catch(() => {});
-  expect(app.count("label:Change this file? plan.md")).toBe(1);
-  expect(app.count("text:From line 4 · 1 line removed · 2 lines added · 1 hidden character, marked")).toBe(1);
-  expect(app.count("text:− Removed")).toBe(1);
-  expect(app.count("text:+ Added")).toBe(1);
-  // Markdown stays source, with the lines around it.
-  expect(app.count("text:/^# Workshop\\n\\n<!-- Ask Kim before this changes -->$/")).toBe(1);
-  expect(app.count("text:/^- 12 seats, all taken\\n- \\[Register\\]/")).toBe(1);
-  await ready();
-  await app.press("role:button[Allow]");
-  await asked(app, "Change this file? schedule.csv");
-  await ready();
-  await app.press("role:button[Deny]");
-  await asked(app, "Create this file? invitation.md");
-  await ready();
-  await app.press("role:button[Allow]");
-  await app.waitFor(DONE, { timeout: 30_000 });
-  await app.press("label:/^Created invitation\\.md · Changed plan\\.md · You did not allow the change to schedule\\.csv · Read 2 files/");
-  await app.press("label:Changed plan.md");
-  await app.waitFor("text:/^- Friday, 11 am⟨U\\+200B⟩\\n- Doors open at half past ten$/");
-  expect(app.count("label:Open schedule.csv")).toBe(0);
-  await app.press("label:Open plan.md");
-  await app.waitFor("label:Preview: plan.md");
-  await app.waitFor("text:What was changed");
-}, 90_000);
+  await app.waitFor("text:/^This is a sample reply\\./", { timeout: 20_000 });
+  await app.press("label:More actions >> nth=0");
+  await app.waitFor("text:Delete…");
+  expect(app.count("text:Rewind to here…")).toBe(0);
+  expect(app.count("label:/^New files and changes: /")).toBe(0);
+}, 60_000);
+else {
+  test("Manual shows a change in its place, whole, by sign and word, and waits for its own press", async () => {
+    const app = await start();
+    await app.press("label:New files and changes: Auto. Auto creates files and changes text files without asking.");
+    await app.press("role:menuitemradio[Manual]");
+    await app.waitFor("label:/^New files and changes: Manual/");
+    await ask(app);
+    await asked(app, "Change this file? plan.md");
+    await app.keyboard.press("enter");
+    await app.press("role:button[Allow]").catch(() => {});
+    expect(app.count("label:Change this file? plan.md")).toBe(1);
+    expect(app.count("text:From line 4 · 1 line removed · 2 lines added · 1 hidden character, marked")).toBe(1);
+    expect(app.count("text:− Removed")).toBe(1);
+    expect(app.count("text:+ Added")).toBe(1);
+    // Markdown stays source, with the lines around it.
+    expect(app.count("text:/^# Workshop\\n\\n<!-- Ask Kim before this changes -->$/")).toBe(1);
+    expect(app.count("text:/^- 12 seats, all taken\\n- \\[Register\\]/")).toBe(1);
+    await ready();
+    await app.press("role:button[Allow]");
+    await asked(app, "Change this file? schedule.csv");
+    await ready();
+    await app.press("role:button[Deny]");
+    await asked(app, "Create this file? invitation.md");
+    await ready();
+    await app.press("role:button[Allow]");
+    await app.waitFor(DONE, { timeout: 30_000 });
+    await app.press("label:/^Created invitation\\.md · Changed plan\\.md · You did not allow the change to schedule\\.csv · Read 2 files/");
+    await app.press("label:Changed plan.md");
+    await app.waitFor("text:/^- Friday, 11 am⟨U\\+200B⟩\\n- Doors open at half past ten$/");
+    expect(app.count("label:Open schedule.csv")).toBe(0);
+    await app.press("label:Open plan.md");
+    await app.waitFor("label:Preview: plan.md");
+    await app.waitFor("text:What was changed");
+  }, 90_000);
 
-test("Rewind says first what goes back, then does it and returns the message unsent above the draft", async () => {
-  const app = await start();
-  await ask(app);
-  await app.waitFor(DONE, { timeout: 30_000 });
-  await app.type("id:composer", "A later thought");
-  await rewind(app);
-  await app.waitFor("text:Go back to how they were");
-  for (const text of ["plan.md", "schedule.csv", "invitation.md"]) expect(app.count(`text:${text}`) > 0).toBe(true);
-  expect(app.count("text:New files go to the trash")).toBe(1);
-  expect(app.count("text:/^Stay as they are/")).toBe(0);
-  await app.press("role:button[Rewind]");
-  await app.waitFor("text:This is how it was before your message, which is in the box again.", { timeout: 10_000 });
-  expect(app.count(DONE)).toBe(0);
-  expect(app.value("id:composer")).toBe("Move the workshop to Friday.\n\nA later thought");
-  // It can be asked again, and finds the files as they were.
-  await app.press("role:button[OK]");
-  await app.press("role:button[Send]");
-  await app.waitUntil(() => app.count("text:/^This is how it was before/") === 0);
-}, 90_000);
+  test("Rewind says first what goes back, then does it and returns the message unsent above the draft", async () => {
+    const app = await start();
+    await ask(app);
+    await app.waitFor(DONE, { timeout: 30_000 });
+    await app.type("id:composer", "A later thought");
+    await rewind(app);
+    await app.waitFor("text:Go back to how they were");
+    for (const text of ["plan.md", "schedule.csv", "invitation.md"]) expect(app.count(`text:${text}`) > 0).toBe(true);
+    expect(app.count("text:New files go to the trash")).toBe(1);
+    expect(app.count("text:/^Stay as they are/")).toBe(0);
+    await app.press("role:button[Rewind]");
+    await app.waitFor("text:This is how it was before your message, which is in the box again.", { timeout: 10_000 });
+    expect(app.count(DONE)).toBe(0);
+    expect(app.value("id:composer")).toBe("Move the workshop to Friday.\n\nA later thought");
+    // It can be asked again, and finds the files as they were.
+    await app.press("role:button[OK]");
+    await app.press("role:button[Send]");
+    await app.waitUntil(() => app.count("text:/^This is how it was before/") === 0);
+  }, 90_000);
 
-test("a folder allowed for less is asked about once, and a former text is kept until it is saved or given up", async () => {
-  const app = await start("FormerText");
-  await ask(app);
-  // Auto asks too, as this is more than the folder was allowed for.
-  await asked(app, "Change this file? plan.md");
-  expect(app.count("text:/^Until now Chat could not change files in this folder\\./")).toBe(1);
-  await ready();
-  await app.press("role:button[Allow]");
-  await app.waitFor(DONE, { timeout: 30_000 });
-  await app.waitFor("label:/^Changed schedule\\.csv · Created invitation\\.md|Could not verify the change to plan\\.md/");
-  expect(app.count("label:Open plan.md")).toBe(0);
-  const FORMER = "text:/^A change to plan\\.md could not be verified\\./";
-  await app.waitFor(FORMER);
-  const save = "label:Save the former text of plan.md as a new file";
-  // Nothing was saved, so nothing is given up.
-  await app.press(save);
-  await ready();
-  expect(app.count(FORMER)).toBe(1);
-  await app.press("label:Discard the former text of plan.md");
-  await app.press("role:button[Cancel]");
-  expect(app.count(FORMER)).toBe(1);
-  await rewind(app);
-  await app.waitFor("text:/^Stay as they are/");
-  await app.press("role:button[Cancel]");
-  await app.press(save);
-  await app.waitUntil(() => app.count(FORMER) === 0);
-}, 90_000);
+  test("a folder allowed for less is asked about once, and a former text is kept until it is saved or given up", async () => {
+    const app = await start("FormerText");
+    await ask(app);
+    // Auto asks too, as this is more than the folder was allowed for.
+    await asked(app, "Change this file? plan.md");
+    expect(app.count("text:/^Until now Chat could not change files in this folder\\./")).toBe(1);
+    await ready();
+    await app.press("role:button[Allow]");
+    await app.waitFor(DONE, { timeout: 30_000 });
+    await app.waitFor("label:/^Changed schedule\\.csv · Created invitation\\.md|Could not verify the change to plan\\.md/");
+    expect(app.count("label:Open plan.md")).toBe(0);
+    const FORMER = "text:/^A change to plan\\.md could not be verified\\./";
+    await app.waitFor(FORMER);
+    const save = "label:Save the former text of plan.md as a new file";
+    // Nothing was saved, so nothing is given up.
+    await app.press(save);
+    await ready();
+    expect(app.count(FORMER)).toBe(1);
+    await app.press("label:Discard the former text of plan.md");
+    await app.press("role:button[Cancel]");
+    expect(app.count(FORMER)).toBe(1);
+    await rewind(app);
+    await app.waitFor("text:/^Stay as they are/");
+    await app.press("role:button[Cancel]");
+    await app.press(save);
+    await app.waitUntil(() => app.count(FORMER) === 0);
+  }, 90_000);
+}

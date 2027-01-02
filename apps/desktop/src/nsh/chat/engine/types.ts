@@ -556,6 +556,7 @@ export interface FolderStep {
 
 /** One question to a model. The service answers it in a run of its own. */
 export interface Turn {
+  document?: { token: string; open: boolean };
   folder?: { names: readonly string[]; batches: readonly string[]; token: string };
   /** The run's id, a UUIDv7 made on this device. */
   id: string;
@@ -676,7 +677,7 @@ export interface Features {
   /** A run may say how long the model thinks. */
   reasoning?: object;
   /** Documents may be written beside a chat. */
-  documents?: object;
+  documents?: { write?: boolean };
   /** A run on the side may have a limit of its own, up to this. */
   limit?: { maxSeconds: number; maxBytes: number };
   /** It tells closed devices that a reply is ready. `web`: by the push services of browsers, which need its key. */
@@ -697,6 +698,7 @@ export interface Features {
  * content or report analytics.
  */
 export interface ChatTransport {
+  document?: ChatTransport["folder"];
   folder?: (run: string, token: string, signal: AbortSignal, result?: FolderResult) => Promise<{ pending?: FolderStep }>;
   /**
    * Makes the checks before anything is encrypted to the service, and reports

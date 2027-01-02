@@ -1,5 +1,6 @@
 import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked } from "nsh";
 import type { NativeFolders } from "./engine/folder-read";
+import { createWrites } from "./package/document-writes";
 import { folderEngine } from "./package/folder-read";
 import { usesComputer } from "./package/computer";
 import { editsDocuments } from "./package/documents";
@@ -138,7 +139,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const folders = options.host?.folders && folderEngine?.(options.signedIn ?? options.account, options.host.folders, options.transport,
     (model) => untracked(() => Boolean(features()?.folder?.includes("folder-read") && (!model || takesTools(model)))), options.host.readPdf, () => connecting, lifetime.signal);
   const engine: ChatEngine = createChatEngine({
-    folders,
+    folders, writes: () => writes,
     transport: {
       ...options.transport,
       start: startThinking(options.transport.start, (model, level) => thinking.canHave(model, level), () => notify(t("thinking.unset"), "passing")),
@@ -313,6 +314,8 @@ export function createChatStore(options: ChatStoreOptions) {
   effect(() => { const now = features(); if (editsDocuments && now) void (now.documents ? options.device.setItem(offeredKey, "1") : options.device.removeItem(offeredKey)).catch(() => {}); });
   const offered = () => { const now = features(); return now ? Boolean(now.documents) : offeredBefore(); };
   const beside = createBeside({ service: engine.documents, storage, device, changed, chat: selected, offered, confirmed: () => Boolean(features()?.documents), reachable: () => open() && !lost() });
+  const writes = createWrites?.(device, options.transport,
+    (model) => untracked(() => features()?.documents?.write === true && (!model || takesTools(model))), beside.writing, lifetime.signal, () => connecting);
   options.host?.guardClose?.(beside.unsafe);
 
   const unsent = createUnsent({

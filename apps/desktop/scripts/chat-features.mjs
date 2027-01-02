@@ -7,6 +7,9 @@ const root = path.resolve(import.meta.dirname, "..");
 /** Select static imports in the staged copy. A phone starts with the web copy but has its own selection. */
 export async function selectFeatures(directory, target, features = targets[target].features) {
   const folder = "src/nsh/chat/package";
+  const writes = features.includes("document-writes");
+  if (writes && !features.includes("documents")) throw new Error("Writing from chat needs documents");
+  await copyFile(path.join(root, folder, writes ? "document-writes.ts" : "without-document-writes.ts"), path.join(directory, folder, "document-writes.ts"));
   const read = features.includes("folder-read");
   if (read && (!features.includes("chat") || !target.startsWith("desktop-"))) throw new Error("Folder access needs desktop Chat");
   await copyFile(path.join(root, folder, read ? "with-folder-read.ts" : "folder-read.ts"), path.join(directory, folder, "folder-read.ts"));

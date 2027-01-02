@@ -207,3 +207,17 @@ test("a file of ours proves nothing, turns nothing on, and loses the searches it
   const longer = [{ type: "receipt", receipt }, { type: "end", state: "done" }].reduce((all, event, at) => applyEvent(all, { cursor: at + 1, at, event } as RunEvent), beginRun(reply, { id: "next", startedAt: 0 }));
   expect([proofOf(longer)?.state, receiptsToCheck(longer)]).toEqual(["imported", []]);
 });
+
+test("a document step opens its restored document after importing a backup", () => {
+  const [plain] = readExport([tides], options)?.chats ?? [];
+  if (!plain) throw new Error("No chat");
+  const document = { role: "document", id: "letter", session: "one", text: "Letter", from: "reply" } as const;
+  const step = { type: "tool", name: "document_edit", state: "output-available", input: {}, callId: "step", output: { text: document.id } } as const;
+  const messages = plain.messages.map((message) => message.role === "assistant" ? { ...message, parts: [step] } : message);
+  const file = toJson([{ ...plain, messages, documents: [document] }], [], { instructions: "" }, 0);
+  const restored = readExport(JSON.parse(file), options)?.chats[0];
+  const part = restored?.messages.find(({ role }) => role === "assistant")?.parts[0];
+  const id = restored?.documents?.[0]?.id;
+  expect(Boolean(id && id !== document.id)).toBe(true);
+  expect(part?.type === "tool" && part.output?.text).toBe(id);
+});

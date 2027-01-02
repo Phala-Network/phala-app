@@ -2934,6 +2934,78 @@ test("a document beside the chat is there after a reload and in another tab, als
   for (const end of ["here", "there"]) await expect(list.getByRole("button", { name: new RegExp(`^Open .* three ${end}( \\(copy\\))?$`) })).toHaveCount(1);
 });
 
+/** Type before the full stop. The next keys must land there without a second click. */
+async function signing(page) {
+  await paper(page).click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.type(" A");
+}
+
+test("typing in a document continues when a newer text arrives from another device", async ({ page, browser }) => {
+  const user = newUser();
+  const code = await setUp(page, user);
+  const url = await startChat(page, "Dear Sam, from Kim.");
+  await editReply(page);
+  await signing(page);
+  await saved(page, "Saved");
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await other.goto(url);
+  await (await documentsOf(other)).getByRole("button", { name: /^Open You said/ }).click();
+  await paper(other).click();
+  await other.keyboard.press("ControlOrMeta+Home");
+  await other.keyboard.type("New ");
+  await other.getByRole("button", { name: "Done", exact: true }).click();
+  // Retype the same letter so the document stays clean and can take the other device’s text.
+  await expect.poll(async () => {
+    await page.keyboard.press("Shift+ArrowLeft");
+    await page.keyboard.type("A");
+    return paper(page).textContent();
+  }, { intervals: [25], timeout: 30_000 }).toBe("New You said: Dear Sam, from Kim A.");
+  await page.keyboard.type("BC");
+  await expect(paper(page)).toHaveText("New You said: Dear Sam, from Kim ABC.");
+  await other.context().close();
+});
+
+test("typing in a document continues when a picture needs plain Markdown", async ({ page }) => {
+  await setUp(page, newUser());
+  await startChat(page, "Dear Sam, from Kim_file.");
+  await editReply(page);
+  await useModel(page, "Curious");
+  await send(page, "Add the photo.");
+  await signing(page);
+  const source = page.getByTestId("document-source").getByRole("textbox");
+  let typed = "A";
+  while (!await source.count() && typed.length < 300) {
+    const key = String.fromCharCode(97 + typed.length % 26);
+    await page.keyboard.type(key, { delay: 25 });
+    typed += key;
+  }
+  await expect(source).toBeVisible();
+  await page.keyboard.type("BC");
+  await expect(source).toHaveValue("You said: Dear Sam,\n\n![Photo](photo.jpg) from Kim\\_file " + typed + "BC.");
+});
+
+test("typing in a document continues when resizing reopens it beside the chat", async ({ page }) => {
+  await setUp(page, newUser());
+  await startChat(page, "Dear Sam, from Kim.");
+  await page.setViewportSize({ width: 980, height: 844 });
+  await editReply(page);
+  await signing(page);
+  await Promise.all([
+    page.keyboard.type("BCDEFGHI", { delay: 30 }),
+    page.setViewportSize({ width: 1280, height: 844 }),
+  ]);
+  await Promise.all([
+    page.keyboard.type("JKLMN", { delay: 30 }),
+    page.setViewportSize({ width: 980, height: 844 }),
+  ]);
+  await page.keyboard.type("O");
+  await expect(paper(page)).toHaveText("You said: Dear Sam, from Kim ABCDEFGHIJKLMNO.");
+});
+
 test("a document beside the chat is written on without a connection, and saved once it is back", async ({ page }) => {
   await setUp(page, newUser());
   await startChat(page, "Dear Mr. Wang");
@@ -2963,7 +3035,9 @@ test("a passage of a document beside the chat is written anew by the model as on
   const ask = async () => {
     await paper(page).click();
     await page.keyboard.press("ControlOrMeta+A");
-    await page.getByRole("button", { name: "Shorter" }).click();
+    await page.getByRole("button", { name: "Edit with Phala…" }).click();
+    await page.getByRole("textbox", { name: "What should be different?" }).fill("Make it shorter.");
+    await page.getByRole("button", { name: "Change it" }).click();
   };
   await ask();
   await expect(page.getByText("Writing…")).toBeVisible();

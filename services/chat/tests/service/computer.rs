@@ -1047,3 +1047,51 @@ async fn real_computers_do_what_the_stand_ins_do(pool: PgPool) {
     let sum = parts[7]["output"]["text"].as_str().unwrap();
     assert_eq!(loaded, [format!("{sum}result.txt\nlate\n")]);
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_document_and_the_computer_work_in_one_reply_without_reopening_the_web(pool: PgPool) {
+    let (upstream, _home, device, files) = setup(&pool).await;
+    let server = Instance::start_with(&upstream, &pool, |config| {
+        with_computers(config);
+        config.documents = true;
+        config.document_writes = true;
+    })
+    .await;
+    let there = device.at(server.address).await;
+    add(&pool, Fault::None).await;
+    let steps = json!([
+        command("say hello"),
+        ["document_edit", {"old":"long","text":"short"}],
+        command("say done"),
+        ["say", "Updated."]
+    ]);
+    let (chat, run, reply, mut start) = files.run(&there, &steps);
+    start["document"] = json!({"open":true,"token":"a".repeat(64)});
+    start["search"] = true.into();
+    assert_eq!(there.put_run(run, &start).await.status, 201);
+    let mut stream = there.follow(run, 0).await;
+    let path = format!("/v1/runs/{run}/folder");
+    let mut request = json!({"token":"a".repeat(64)});
+    loop {
+        let event = stream.event().await.unwrap();
+        let hint = &event["event"];
+        assert_ne!(hint["type"], "end");
+        if hint["name"] == "document_edit" || hint["type"] == "snapshot" {
+            let step = there.post_json(&path, &request).await.json().await;
+            if step["pending"]["name"] == "document_edit" {
+                request["result"] = json!({"step":step["pending"]["step"], "text":"letter"});
+                break;
+            }
+        }
+    }
+    assert_eq!(there.post_json(&path, &request).await.status, 200);
+    assert_eq!(there.ended(run).await["state"], "done");
+    assert_eq!(
+        outcomes(&chat.read(&there, reply).await),
+        ["hello", "letter", "done"]
+    );
+    let calls = upstream.calls.lock().unwrap();
+    for call in &calls.replies[1..] {
+        assert!(!call["tools"].to_string().contains("web_search"));
+    }
+}

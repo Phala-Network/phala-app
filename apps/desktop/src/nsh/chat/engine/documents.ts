@@ -3,7 +3,7 @@
 // Show current().value.text. Feed receive(record) newer revisions of a clean pen.
 // change(before, markdown, letters?) rejects stale or oversized edits with false.
 // On false show current text again and keep the refused passage for the user.
-// save on Done, leaving and before AI. Lock input and retain the text sent to AI.
+// Save on Done, leaving and before a selection rewrite. Chat edits keep typing enabled.
 // A conflict or keep() can change current().value.id. Offer keep or discard if deleted().
 // status() is saved, device or unsafe. Ask before closing if unsafe. flush before abort.
 // Await waits() before sign-out. It cannot see words only in another window's memory.
@@ -23,7 +23,7 @@ type Reply = { chat: string; from: string; text: string };
 export type Pen = ReturnType<ReturnType<typeof createDocuments>["open"]>;
 
 /** Keep the device write in order even if we stop waiting for it. */
-async function timely<T>(work: Promise<T>) {
+export async function timely<T>(work: Promise<T>) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const slow = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error("The device did not answer.")), 2000);
@@ -197,12 +197,68 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
       }
     });
     const later = () => void save();
+    let editor: { settle: () => void; apply: (text: string) => boolean | "plain" } | undefined;
+    let composing = false;
+    const waiting = new Set<() => void>();
+    const composition = (event: { composing: boolean }) => {
+      composing = event.composing;
+      if (!composing) for (const done of waiting) done();
+    };
+    let applying: string | undefined;
+    // On small screens the document is closed while the question is sent.
+    let previousEdit: string | undefined;
     const pen = {
+      connect(view: NonNullable<typeof editor>) {
+        editor = view;
+        return () => {
+          if (editor !== view) return;
+          editor = undefined;
+          composition({ composing: false });
+        };
+      },
+      composition,
+      waitForInput(until: number, signal: AbortSignal) {
+        if (!composing || signal.aborted) return;
+        return new Promise<void>((resolve) => {
+          const done = () => {
+            clearTimeout(timer);
+            waiting.delete(done);
+            signal.removeEventListener("abort", done);
+            resolve();
+          };
+          const timer = setTimeout(done, Math.max(0, until - Date.now()));
+          signal.addEventListener("abort", done, { once: true });
+          waiting.add(done);
+        });
+      },
+      previousEdit: () => previousEdit,
+      settle: () => editor?.settle(),
+      apply(before: string, text: string, letters: number, step: string): boolean {
+        if (current().value.text !== before || deleted() || lifetime.aborted) return false;
+        applying = step;
+        try {
+          if (editor) {
+            const edited = editor.apply(text);
+            if (edited !== "plain") return edited;
+          }
+          // A plain editor can mount as soon as change publishes the Markdown.
+          const earlier = previousEdit;
+          if (editor || !previousEdit) previousEdit = before || undefined;
+          if (pen.change(before, text, letters)) return true;
+          previousEdit = earlier;
+          return false;
+        }
+        finally { applying = undefined; }
+      },
       current, status, deleted, full, save, note, stop,
       holds: (key: string) => disk?.chat === key || previous?.chat === key || SESSION + current().value.session === key,
       receive(next: DocumentRecord) {
-        if (!dirty() && next.value.id === current().value.id && next.revision > current().revision) {
+        if (!dirty() && !composing && next.value.id === current().value.id && next.revision > current().revision) {
+          // A key can still be in the editor. Let the usual conflict save keep both texts.
+          editor?.settle();
+          if (dirty()) return;
           visible = undefined;
+          previousEdit = undefined;
           replace({ ...next, value: { ...next.value, session: id() } });
         }
       },
@@ -213,7 +269,8 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
         if ((count > MAX_DOCUMENT && count >= prior) || text.length > MAX_STORED) return false;
         visible = letters;
         if (text === current().value.text) return true;
-        replace({ ...current(), value: { ...current().value, text } });
+        if (!applying) previousEdit = undefined;
+        replace({ ...current(), value: { ...current().value, text, ...applying && { step: applying } } });
         if (!dirty()) {
           dirty.set(true);
           pending.update((all) => [...all, pen]);

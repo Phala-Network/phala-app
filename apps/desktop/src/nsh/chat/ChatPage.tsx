@@ -1,3 +1,4 @@
+import { notify } from "../ui/Notifications";
 import { announce, cleanup, computed, effect, keyboardFrame, platform, safeAreaInsets, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
 import { Button, fetchIcons, Icon, IconButton, icons, isMobileApp, isPhone, SheetFrame, SheetScroll } from "../ui";
 import { hasMenu } from "../ui/Layer";
@@ -394,6 +395,19 @@ export function ChatPage(props: {
               },
               openMemory: () => part.set("memory"),
               preview: opened.set,
+              documentFor: (step, id) => {
+                const all = beside.entries();
+                return (all.find(({ record }) => record.value.step === step)
+                  ?? all.find(({ record }) => record.value.id === id))?.record.value;
+              },
+              openDocument: beside.able() ? async (id) => {
+                const chat = selected().id;
+                await beside.refresh();
+                if (selected().id !== chat) return;
+                const entry = beside.entries().find(({ record }) => record.value.id === id);
+                if (entry) beside.open(entry);
+                else notify(t("document.goneElsewhere"), "neutral");
+              } : undefined,
               write: beside.able() ? (message) => beside.begin(message.id, editedOf(message)) : undefined,
               openGiven: (message, file) => opened.set(givenItem(message.id, file, () => store.engine.givenFile(file.blob!))),
               saveGiven: (file) => saveGiven(store, file),

@@ -27,7 +27,8 @@ export function RewindSheet(props: { store: ChatStore; message: UserMessage; onC
   const problem = signal<string | undefined>(undefined);
   const look = () => {
     problem.set(undefined);
-    void store.rewind!.look(chat, message.id).then(files.set, () => problem.set(t("rewind.unread")));
+    // Another device may have gone on with the chat.
+    void store.engine.refresh(chat).then(() => store.rewind!.look(chat, message.id)).then(files.set, () => problem.set(t("rewind.unread")));
   };
   look();
   /** Something would be sent, or added to the message, while it runs. */

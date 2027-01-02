@@ -37,13 +37,15 @@ export function FolderChange(props: { of: Change }) {
   const Around = (own: { lines: readonly string[] }) => (
     <If when={own.lines.some(Boolean)}><Text class={`${WRITTEN} px-3 opacity-80`}>{own.lines.map((line) => marked(keepStart(line))).join("\n")}</Text></If>
   );
+  /** A change within a line is easily missed, so there it is marked too. */
+  const isWithin = () => [removed(), added()].every((text) => text && !text.includes("\n"));
   const Side = (own: { lines: number; text: string; other: string; isNew?: boolean }) => {
     const shown = () => parts(own.text, own.other);
     return (
       <If when={own.lines}>
         <View role="group" accessibilityLabel={t(own.isNew ? "edit.in" : "edit.out")} class="gap-0.5 border-l-4 px-3 py-1.5" classList={{ "border-destructive bg-destructive/8": !own.isNew, "border-success bg-success/8": Boolean(own.isNew) }}>
           <Text class="text-xs font-medium text-foreground">{`${own.isNew ? "+" : "−"} ${t(own.isNew ? "edit.in" : "edit.out")}`}</Text>
-          <Text testID={own.isNew ? "added" : "removed"} class={WRITTEN}>{marked(keepEnd(shown()[0]))}<Text class="font-semibold underline">{marked(shown()[1])}</Text>{marked(keepStart(shown()[2]))}</Text>
+          <Text testID={own.isNew ? "added" : "removed"} class={WRITTEN}>{marked(keepEnd(shown()[0]))}<Text classList={{ "font-semibold underline": isWithin() }}>{marked(shown()[1])}</Text>{marked(keepStart(shown()[2]))}</Text>
         </View>
       </If>
     );

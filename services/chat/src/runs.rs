@@ -92,6 +92,7 @@ pub async fn start(
     let offered = |tool| match tool {
         Tool::Web(_) => app.search.is_some(),
         Tool::Computer { .. } => app.computers.is_some(),
+        Tool::Document => app.documents && app.document_writes,
         Tool::Folder => app.folder.contains(&crate::FolderBatch::Read),
     };
     // Off means refused, whatever the client was told before.
@@ -183,7 +184,12 @@ pub async fn start(
         None => log.continue_parts(parts),
     }
     let tools = tools.and_then(|tools| tools.after(log.parts()));
-    if folder.is_some() && !tools.is_some_and(|tools| tools.all().any(|tool| tool == Tool::Folder))
+    if folder.is_some()
+        && !tools.is_some_and(|tools| {
+            tools
+                .all()
+                .any(|tool| matches!(tool, Tool::Folder | Tool::Document))
+        })
     {
         return Err(ErrorKind::InvalidRequest.into());
     }

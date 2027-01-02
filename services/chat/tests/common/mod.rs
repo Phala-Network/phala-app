@@ -859,6 +859,7 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
         computer: None,
         limited_runs: true,
         documents: false,
+        document_writes: false,
         folder: vec![],
         push: None,
         origins: Vec::new(),

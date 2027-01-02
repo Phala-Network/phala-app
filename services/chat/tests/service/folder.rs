@@ -302,3 +302,77 @@ async fn out_of_folder_steps_never_sends_a_folder_query_to_the_web(pool: PgPool)
     assert!(!last.contains("folder_search") && last.contains("web_search"));
     assert!(calls.searches.is_empty());
 }
+
+#[sqlx::test(migrations = false)]
+async fn document_steps_are_scoped_to_this_question(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&device);
+    let script = json!([
+        ["document_edit", {"old":"missing","text":"short"}],
+        ["document_read", {}],
+        ["document_write", {"text":"a fresh draft"}],
+        ["say", "I shortened the letter."]
+    ]);
+    let (run, reply, mut body) = chat.first_run("worker", &script.to_string());
+    body["title"] = false.into();
+    body["document"] = json!({"open":true,"token":"a".repeat(64)});
+    for (docs, writes) in [(false, true), (true, false), (true, true)] {
+        let instance = Instance::start_with(&upstream, &pool, move |config| {
+            config.documents = docs;
+            config.document_writes = writes;
+        })
+        .await;
+        let there = device.at(instance.address).await;
+        let features = there.get("/v1/features").await.json().await;
+        assert_eq!(features["documents"]["write"] == true, docs && writes);
+        if !docs || !writes {
+            assert_eq!(
+                there.put_run(run, &body).await.kind().await,
+                "invalidRequest"
+            );
+            continue;
+        }
+        assert_eq!(there.put_run(run, &body).await.status, 201);
+        let mut stream = there.follow(run, 0).await;
+        let path = format!("/v1/runs/{run}/folder");
+        for (name, text) in [
+            ("document_edit", "Read again"),
+            ("document_read", "recent typing"),
+            ("document_write", "saved"),
+        ] {
+            loop {
+                let event = stream.event().await.unwrap();
+                if event["event"]["type"] == "tool" || event["event"]["type"] == "snapshot" {
+                    break;
+                }
+            }
+            let pending = fetch(&there, run).await.json().await["pending"].take();
+            assert_eq!(pending["name"], name);
+            let mut answer =
+                json!({"token":"a".repeat(64),"result":{"step":pending["step"],"text":text}});
+            if name == "document_edit" {
+                assert_eq!(pending["input"]["old"], "missing");
+                answer["result"]["error"] = "invalid".into();
+            }
+            assert_eq!(there.post_json(&path, &answer).await.status, 200);
+            assert_eq!(there.post_json(&path, &answer).await.status, 404);
+        }
+        assert_eq!(there.ended(run).await["state"], "done");
+        let stored = chat.read(&there, reply).await;
+        assert_eq!(text_of(&stored), "I shortened the letter.");
+        for private in ["recent typing", "a fresh draft", "missing"] {
+            assert!(!stored["parts"].to_string().contains(private));
+        }
+        let calls = upstream.calls.lock().unwrap();
+        assert!(
+            calls.replies[2]["messages"]
+                .to_string()
+                .contains("recent typing")
+        );
+        assert!(
+            !calls.replies[0]["tools"]
+                .to_string()
+                .contains("folder_read")
+        );
+    }
+}

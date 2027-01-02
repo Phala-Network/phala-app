@@ -534,6 +534,13 @@ impl ReplyLog {
         self.room >= RESEARCH_ROOM
     }
 
+    // Document text stays in this question, but must count against its memory budget.
+    pub fn charge_document(&mut self, input: &Value, output: &str) {
+        self.room = self
+            .room
+            .saturating_sub(room_of(input) + escaped_length(output));
+    }
+
     pub fn has_step_room(&self) -> bool {
         self.room >= STEP_ROOM
     }

@@ -28,6 +28,7 @@ Measured on dstack 0.6.7 with 4 CPUs and 8 GB, as a guide for planning. The mach
 ## Chat features
 
 - `folder` lists enabled desktop folder batches. Omit for none. Only `["folder-read"]` is supported. Enable only after all clients can display folder steps. Opened text reaches the model and can enter search queries if web search is on.
+- `document_writes` defaults to false and needs `documents`. Enables creating and editing a document from chat on supporting clients. Enable only after every instance supports document steps.
 - `documents` defaults to false. The app enforces document editing because sealed records hide saves and erasures from the service. Existing documents still sync, export, import and accept deletion. Enable editing only after clients can read document records.
 - `computer` enables both the workspace and uploads for a run. Without it, normal chat attachments still work.
 - `search.links` defaults to true when search is configured, preserving deployments that predate this setting. To refuse user-supplied pages in replies and research, set it to false (`links: false` in the input to `make-compose.sh`). Search and research can still use their own results. Older service binaries reject unknown settings, so omit the new key when running one.

@@ -111,6 +111,7 @@ pub struct Config {
     pub limited_runs: bool,
     /// Offer documents beside chats.
     pub documents: bool,
+    pub document_writes: bool,
     pub folder: Vec<FolderBatch>,
     /// Without it no closed device is told of anything.
     pub push: Option<PushConfig>,
@@ -203,6 +204,7 @@ struct State {
     computers: Option<computer::Computers>,
     limited_runs: bool,
     documents: bool,
+    document_writes: bool,
     folder: Vec<FolderBatch>,
     push: Option<push::Push>,
     /// Notices that wait or are on their way.
@@ -268,6 +270,7 @@ impl App {
             computers: None,
             limited_runs: false,
             documents: false,
+            document_writes: false,
             folder: vec![],
             push: None,
             notices: TaskTracker::new(),
@@ -340,6 +343,7 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
         computers,
         limited_runs: config.limited_runs,
         documents: config.documents,
+        document_writes: config.document_writes,
         folder: config.folder,
         push,
         notices: TaskTracker::new(),

@@ -248,8 +248,11 @@ impl Job {
                 .filter(|_| !gone && has_room(self))
                 .and_then(|tools| tools.remaining(steps - folder_steps, folder_steps));
             let mut offer = tools.map_or_else(Vec::new, |tools| tools.offer(&self.links));
-            if tools.is_some_and(|tools| tools.all().any(|tool| tool == Tool::Folder))
-                && let Some(folder) = &self.active.folder
+            if tools.is_some_and(|tools| {
+                tools
+                    .all()
+                    .any(|tool| matches!(tool, Tool::Folder | Tool::Document))
+            }) && let Some(folder) = &self.active.folder
             {
                 offer.extend(folder.tools());
             }
@@ -269,8 +272,8 @@ impl Job {
             let tool = tools.named(&wish.name);
             // An exhausted folder search must never become a web search.
             if self.active.folder.is_some()
-                && wish.name.starts_with("folder_")
-                && tool != Tool::Folder
+                && ((wish.name.starts_with("folder_") && tool != Tool::Folder)
+                    || (wish.name.starts_with("document_") && tool != Tool::Document))
             {
                 return self.cut_off();
             }
@@ -278,10 +281,22 @@ impl Job {
                 return self.cut_off();
             }
             // Only the remote computer and web exclude each other.
-            let folder = tools.all().find(|tool| *tool == Tool::Folder);
-            self.tools = Some(if folder.is_some() { tools } else { tool.into() });
+            let folder = tools
+                .all()
+                .find(|tool| matches!(tool, Tool::Folder | Tool::Document));
+            self.tools = if matches!(tool, Tool::Folder | Tool::Document) {
+                Tools::new(
+                    tools.all().find_map(|t| match t {
+                        Tool::Web(web) => Some(web),
+                        _ => None,
+                    }),
+                    folder,
+                )
+            } else {
+                Some(tool.into())
+            };
             let step = match (tool, &mut *workspace) {
-                (Tool::Folder, _) => {
+                (Tool::Folder | Tool::Document, _) => {
                     folder_steps += 1;
                     self.folder_step(wish, &exchange, deadline).await
                 }

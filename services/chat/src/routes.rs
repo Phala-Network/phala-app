@@ -497,6 +497,9 @@ async fn features(State(app): State<App>, _member: Member) -> Json<Value> {
     }
     if app.documents {
         features["documents"] = json!({});
+        if app.document_writes {
+            features["documents"]["write"] = true.into();
+        }
     }
     if app.limited_runs {
         features["limit"] = json!({ "maxSeconds": LIMIT_SECONDS, "maxBytes": LIMIT_BYTES });

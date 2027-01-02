@@ -385,12 +385,28 @@ impl Store<'_> {
         Ok(answer)
     }
 
-    pub fn backup(&self, chat: &str, run: &str, step: &str) -> io::Result<Vec<u8>> {
+    pub fn original(
+        &self,
+        chat: &str,
+        run: &str,
+        step: &str,
+        context: bool,
+    ) -> io::Result<Vec<u8>> {
         self.with(false, |_, p| {
             let e = p
                 .journal
                 .find(run, step)
-                .filter(|e| e.chat == chat && e.uncertain)
+                .filter(|e| {
+                    e.chat == chat
+                        && if context {
+                            !e.undone
+                                && !e.uncertain
+                                && e.result.as_ref().is_some_and(|r| r["error"].is_null())
+                                && p.selected(chat).iter().any(|g| g.id == e.grant)
+                        } else {
+                            e.uncertain
+                        }
+                })
                 .ok_or_else(denied)?;
             Ok(self.snapshot(e, false)?.into_bytes())
         })

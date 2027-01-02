@@ -179,7 +179,10 @@ fn uncertain_copy_survives_rewind_expiry_and_removal_until_dismissed() {
             store.recovery().unwrap()["review"]["one"],
             json!([{"path":"mine.md","run":"r","step":"s"}])
         );
-        assert_eq!(store.backup("one", "r", "s").unwrap(), b"my own text");
+        assert_eq!(
+            store.original("one", "r", "s", false).unwrap(),
+            b"my own text"
+        );
         store
             .control(
                 serde_json::from_value(
@@ -188,7 +191,7 @@ fn uncertain_copy_survives_rewind_expiry_and_removal_until_dismissed() {
                 .unwrap(),
             )
             .unwrap();
-        assert!(store.backup("one", "r", "s").is_err());
+        assert!(store.original("one", "r", "s", false).is_err());
         assert_eq!(store.recovery().unwrap()["review"], json!({}));
         assert_eq!(fs::read(file).unwrap(), b"other editor");
     });

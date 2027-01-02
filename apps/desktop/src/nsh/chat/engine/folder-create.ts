@@ -2,12 +2,13 @@
 // and renew the same step, and Rust checks the grant again before publication.
 import { signal } from "nsh";
 import { utf8 } from "../service/bytes";
-import type { Editor } from "./folder-edit";
+import type { Change, Editor } from "./folder-edit";
 import type { FolderCleanup, NativeFolders } from "./folder-read";
 import { ChatError, type AssistantMessage, type FolderResult, type FolderStep, type ToolPart } from "./types";
 
 type Mode = "auto" | "manual";
-interface Document {
+export interface Document {
+  change?: Change;
   folder: number;
   path: string;
   content?: string;
@@ -121,9 +122,16 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
     check();
     const approved = selected === "manual";
     if (approved) {
+      const shown: Document = { ...doc };
+      if (edit) {
+        shown.change = await host.read(account, JSON.stringify({ run, folder: doc.folder, path: doc.path, until }))
+          .then((bytes) => editor?.located(bytes, { before: doc.before ?? "", after: doc.after ?? "" })).catch(() => undefined);
+        check();
+        if (!shown.change) return { step, text: "Cannot locate this passage. Read again.", error: "refused" } satisfies FolderResult;
+      }
       let decide = (_answer: boolean) => {};
       const choice = new Promise<boolean>((resolve) => { decide = resolve; });
-      const question = { ...doc, chat, run, grant, step, allow: () => decide(true), deny: () => decide(false) };
+      const question = { ...shown, chat, run, grant, step, allow: () => decide(true), deny: () => decide(false) };
       questions.update((all) => [...all, question]);
       signal.addEventListener("abort", question.deny);
       try {
@@ -161,9 +169,13 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
     if (part.state !== "output-available" || part.error) return;
     const doc = part.name === "folder_edit" ? editor?.proposal(part.input) : part.name === "folder_create" ? document(part.input) : undefined;
     if (!doc) return;
-    return { ...doc, step: part.callId, open: () => host.read(account, JSON.stringify({ chat, run, step: part.callId })) };
+    const context = part.name === "folder_edit" && editor ? async () => {
+      const bytes = await host.read(account, JSON.stringify({ chat, run, step: part.callId, context: true }));
+      return editor.located(bytes, { before: doc.before ?? "", after: doc.after ?? "" });
+    } : undefined;
+    return { ...doc, context, step: part.callId, open: () => host.read(account, JSON.stringify({ chat, run, step: part.callId })) };
   };
-  return { editor, enabled, mode, setMode, questions, card, answer, recover };
+  return { editor, enabled, mode, setMode, questions, card, answer, outcome, recover };
 }
 
 export type Writer = ReturnType<typeof createWriter>;

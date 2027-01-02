@@ -9,6 +9,15 @@ import { ChatError, type Message, type ToolPart } from "./types";
 
 type Composer = Pick<ReturnType<typeof createUnsent>, "draft" | "writeDraft" | "flush" | "lasting" | "waiting">;
 type Engine = Pick<ChatEngine, "refresh" | "checkpoint" | "state" | "saved">;
+/** What a change takes out of a text and puts in, as whole lines, with those around it. */
+export interface Change {
+  /** Of the first line that differs, counted from 1. */
+  line: number;
+  above: readonly string[];
+  removed: readonly string[];
+  added: readonly string[];
+  below: readonly string[];
+}
 /** A file that a rewind would touch. `kept`: it stays as it is. */
 export interface Rewound { path: string; created: boolean; kept: boolean }
 /** How a rewind ended: what stayed as it was, that it is not finished, or that it never began. */
@@ -35,6 +44,30 @@ function proposal({ folder, path, before, after }: Record<string, unknown>) {
   if (typeof folder !== "number" || !Number.isSafeInteger(folder) || folder < 0 || typeof path !== "string" ||
     !/\.(md|txt|csv)$/i.test(path) || typeof before !== "string" || !before || typeof after !== "string") return;
   return { folder, path, before, after, beforeInvisible: invisibleOffsets(before), afterInvisible: invisibleOffsets(after) };
+}
+
+/** As many lines show on each side as in a unified diff. */
+const AROUND = 3;
+
+export function changeOf(from: string, to: string): Change {
+  const [old, next] = [from.split("\n"), to.split("\n")];
+  const most = Math.min(old.length, next.length);
+  let start = 0;
+  while (start < most && old[start] === next[start]) start++;
+  let end = 0;
+  while (end < most - start && old[old.length - 1 - end] === next[next.length - 1 - end]) end++;
+  return {
+    line: start + 1, above: old.slice(Math.max(0, start - AROUND), start),
+    removed: old.slice(start, old.length - end), added: next.slice(start, next.length - end),
+    below: old.slice(old.length - end, old.length - end + AROUND),
+  };
+}
+
+/** The change as it stands in the file now. Nothing where the host would refuse it. */
+function located(bytes: Uint8Array, { before, after }: { before: string; after: string }): Change | undefined {
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/\r\n?/g, "\n");
+  const parts = text.split(before);
+  return parts.length === 2 && before !== after ? changeOf(text, parts.join(after)) : undefined;
 }
 
 /** Whether a step wrote to a file, or may have. */
@@ -209,7 +242,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
   };
   /** The text from before a change that could not be verified. */
   const copy = (chat: string, run: string, step: string) => host.read(account, JSON.stringify({ chat, run, step, backup: true }));
-  return { attach, enabled, proposal, copy, blocked };
+  return { attach, enabled, proposal, located, copy, blocked };
 }
 
 export type Editor = ReturnType<typeof createEditor>;

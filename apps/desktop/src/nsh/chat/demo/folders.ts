@@ -12,7 +12,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
   let trusted = false;
   let lastManual = false;
   const modes = new Map<string, boolean>();
-  const created = new Map<string, { chat: string; path: string; result: FolderResult }>();
+  const created = new Map<string, { chat: string; path: string; before?: string; result: FolderResult }>();
   const runs = new Map<string, { chat: string; create: boolean; edit: boolean; grants: string[]; token: string; versions: Record<string, string>; results: Record<string, FolderResult> }>();
   return {
     choose: async () => JSON.stringify(picked),
@@ -53,7 +53,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           }
           files[input.path] = utf8(text.replace(input.before, () => input.after));
           const result = { step, text: "Changed." };
-          created.set(step, { chat: session.chat, path: input.path, result });
+          created.set(step, { chat: session.chat, path: input.path, result, before: text });
           return JSON.stringify(result);
         }
         case "create": {
@@ -85,7 +85,12 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
       return "null";
     },
     async read(_account, request) {
-      const { path, step } = JSON.parse(request);
+      const { path, step, context } = JSON.parse(request);
+      if (context) {
+        const before = step === "sample-edited" ? "Thursday, 10 am — workshop" : created.get(step)?.before;
+        if (before === undefined) throw new Error("Missing");
+        return utf8(before);
+      }
       if (step === "sample-edited") return utf8("Thursday, 11 am — workshop");
       if (step === "sample-created") return utf8("Workshop starts Thursday at 10 am.");
       const bytes = files[created.get(step)?.path ?? path];

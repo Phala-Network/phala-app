@@ -689,14 +689,17 @@ impl ChatFolders {
                     #[cfg(feature = "folder-edit")]
                     #[serde(default)]
                     backup: bool,
+                    #[cfg(feature = "folder-edit")]
+                    #[serde(default)]
+                    context: bool,
                 }
                 if let Ok(card) = serde_json::from_str::<Card>(&request) {
                     let Card {
                         chat, run, step, ..
                     } = card;
                     #[cfg(feature = "folder-edit")]
-                    if card.backup {
-                        return Store::new(&account)?.backup(&chat, &run, &step);
+                    if card.backup || card.context {
+                        return Store::new(&account)?.original(&chat, &run, &step, card.context);
                     }
                     return bounded(move || Store::new(&account)?.card(&chat, &run, &step));
                 }

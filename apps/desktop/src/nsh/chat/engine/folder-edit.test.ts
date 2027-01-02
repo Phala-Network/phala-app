@@ -6,7 +6,7 @@ import { createUnsent } from "../unsent";
 import { createChatEngine } from "./engine";
 import { fakeService, idleService } from "./fake-service";
 import { createWriter } from "./folder-create";
-import { createEditor } from "./folder-edit";
+import { changeOf, createEditor } from "./folder-edit";
 import { createFolders } from "./folder-read";
 import { memoryStorage, memoryValues, type ChatStorage } from "./storage";
 import { recordsOf } from "./stored";
@@ -54,12 +54,23 @@ test("only an enabled run can edit, Manual shows exact passages and Allow refuse
   if (!change) throw new Error("No Manual review");
   expect(change.before).toBe("one");
   expect(change.after).toBe("two\u200b");
-  expect(change.afterInvisible).toEqual([3]);
+  // In its place, as whole lines.
+  expect(change.change).toEqual({ line: 1, above: [], removed: ["one,two"], added: ["two\u200b,two"], below: ["3,4"] });
   files["day.csv"] = utf8("one,other");
   change.allow();
   await work;
   expect(answers.at(-1)?.error).toBe("refused");
   expect(fromUtf8(files["day.csv"])).toBe("one,other");
+  // Nobody is asked about a passage that is not there once, or a file that is gone.
+  files["day.csv"] = utf8("one,one");
+  await read();
+  for (const lost of [false, true]) {
+    if (lost) delete (files as Record<string, Uint8Array>)["day.csv"];
+    pending = edit();
+    await answer();
+    expect(answers.at(-1)?.error).toBe("refused");
+  }
+  files["day.csv"] = utf8("one,other");
   await read();
   await writing.setMode(chat, "auto");
   pending = edit();
@@ -67,6 +78,7 @@ test("only an enabled run can edit, Manual shows exact passages and Allow refuse
   expect(answers.at(-1)?.text).toBe("Changed.");
   const card = writing.card(chat, turn.id, { type: "tool", callId: pending.step, name: pending.name, input, state: "output-available" });
   if (!card) throw new Error("No card");
+  expect(await card.context?.()).toEqual({ line: 1, above: [], removed: ["one,other"], added: ["two\u200b,other"], below: [] });
   expect(fromUtf8(await card.open())).toBe("two\u200b,other");
   await folders.finish(turn.id);
 });
@@ -157,6 +169,14 @@ async function saved() {
   return { open, order, service, branch: () => branch, crash: (at: string) => { stop = at; },
     changeBefore: () => { before = () => { revision++; }; }, changeAfter: () => { after = () => { revision++; }; } };
 }
+
+test("a change is told by whole lines, with three around it", () => {
+  const lines = (...all: string[]) => all.join("\n");
+  expect(changeOf(lines("a", "b", "c", "d", "e", "f", "g", "h", "i"), lines("a", "b", "c", "d", "X", "Y", "f", "g", "h", "i")))
+    .toEqual({ line: 5, above: ["b", "c", "d"], removed: ["e"], added: ["X", "Y"], below: ["f", "g", "h"] });
+  expect(changeOf(lines("a", "a"), lines("a", "a", "a"))).toEqual({ line: 3, above: ["a", "a"], removed: [], added: ["a"], below: [] });
+  expect(changeOf("a\n", "a")).toEqual({ line: 2, above: ["a"], removed: [""], added: [], below: [] });
+});
 
 test("return to before the first question, preserve versions, and wait for an explicit send", async () => {
   const data = await saved();

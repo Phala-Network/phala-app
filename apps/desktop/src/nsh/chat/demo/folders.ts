@@ -41,6 +41,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           return JSON.stringify(modes.get(chat));
         case "outcome": return JSON.stringify(created.get(step)?.result ?? null);
         case "recovery": return JSON.stringify({ rewinds: {}, review: {} });
+        case "preview": return "[]";
         case "edit": {
           const session = runs.get(run);
           const bytes = files[input.path];

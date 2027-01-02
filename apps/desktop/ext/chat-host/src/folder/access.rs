@@ -168,6 +168,8 @@ impl<'a> Store<'a> {
             } => return self.rewind(&chat, &id, &phase, data),
             #[cfg(feature = "folder-edit")]
             Action::Recovery => return self.recovery(),
+            #[cfg(feature = "folder-edit")]
+            Action::Preview { chat, runs } => return self.preview(&chat, &runs),
             Action::Folders { chat } => return self.folders(chat, false),
             Action::StartOver => return self.folders(None, true),
             Action::List {

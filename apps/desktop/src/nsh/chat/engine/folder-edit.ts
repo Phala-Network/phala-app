@@ -5,16 +5,23 @@ import type { ChatEngine, Draft } from "./engine";
 import { invisibleOffsets } from "./folder-create";
 import type { NativeFolders } from "./folder-read";
 import { activePath, attachmentsOf, textOf } from "./tree";
-import { ChatError } from "./types";
+import { ChatError, type Message, type ToolPart } from "./types";
 
 type Composer = Pick<ReturnType<typeof createUnsent>, "draft" | "writeDraft" | "flush" | "lasting" | "waiting">;
 type Engine = Pick<ChatEngine, "refresh" | "checkpoint" | "state" | "saved">;
+/** A file that a rewind would touch. `kept`: it stays as it is. */
+export interface Rewound { path: string; created: boolean; kept: boolean }
+/** How a rewind ended: what stayed as it was, that it is not finished, or that it never began. */
+export type Outcome = readonly string[] | "stopped" | "changed";
+
 interface Point {
   revision: number;
   parent: string | null;
   message: Draft;
   draft: Draft;
   runs: string[];
+  /** Files of this chat that this computer cannot put back. */
+  left?: string[];
 }
 interface Pending {
   id: string;
@@ -30,16 +37,22 @@ function proposal({ folder, path, before, after }: Record<string, unknown>) {
   return { folder, path, before, after, beforeInvisible: invisibleOffsets(before), afterInvisible: invisibleOffsets(after) };
 }
 
+/** Whether a step wrote to a file, or may have. */
+const mayHaveWritten = ({ name, state, error, output }: ToolPart) => (name === "folder_create" || name === "folder_edit")
+  && (state === "input-available" || !error || Boolean(output?.text?.startsWith("Could not verify")));
+
 const draftOf = ({ text, attachments, research }: ComposerDraft): Draft => ({ text, attachments, research });
 const conflict = () => new ChatError("conflict", "The conversation changed. Check it before rewinding.");
 const unavailable = () => new ChatError("folderUnavailable", "Rewind is unavailable.");
 
 export function createEditor(account: string, host: NativeFolders, enabled: () => boolean) {
   const pending = signal<ReadonlySet<string>>(new Set());
-  const skipped = signal<ReadonlyMap<string, readonly string[]>>(new Map());
-  const review = signal<ReadonlyMap<string, readonly string[]>>(new Map());
-  let starting = true;
-  const blocked = (chat: string) => starting || pending().has(chat);
+  type Backup = { path: string; run: string; step: string };
+  const review = signal<ReadonlyMap<string, readonly Backup[]>>(new Map());
+  const waiting = signal<ReadonlyMap<string, readonly string[]>>(new Map());
+  const outcomes = signal<ReadonlyMap<string, Outcome>>(new Map());
+  const starting = signal(true);
+  const blocked = (chat: string) => starting() || pending().has(chat);
   const attach = (engine: Engine, box: Composer, lifetime: AbortSignal) => {
     const control = async <T>(action: string, args: object = {}): Promise<T> => {
       lifetime.throwIfAborted();
@@ -48,6 +61,11 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       return JSON.parse(reply);
     };
     const find = (id: string) => engine.state().conversations.find((chat) => chat.id === id);
+    const note = (chat: string, outcome?: Outcome) => outcomes.update((all) => {
+      const next = new Map(all);
+      if (outcome) next.set(chat, outcome); else next.delete(chat);
+      return next;
+    });
     const release = (chat: string) => pending.update((all) => {
       const next = new Set(all);
       next.delete(chat);
@@ -88,27 +106,86 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       }, chat);
       await box.flush();
       if (!box.lasting()) throw unavailable();
-      skipped.update((all) => new Map(all).set(chat, record.skipped));
+      const stayed = [...new Set([...record.skipped, ...data.left ?? []])];
       await advance("done");
+      note(chat, stayed);
       release(chat);
-      return record.skipped;
+      return stayed;
+    };
+    const finish = async (chat: string, record: Pending) => {
+      note(chat);
+      try {
+        return await resume(chat, record);
+      } catch (error) {
+        note(chat, pending().has(chat) ? "stopped" : "changed");
+        throw error;
+      }
+    };
+    const status = async () => {
+      const { rewinds, review: copies, waiting: drives } = await control<{
+        rewinds: Record<string, Pending>; review: Record<string, Backup[]>; waiting: Record<string, string[]>;
+      }>("recovery");
+      review.set(new Map(Object.entries(copies ?? {})));
+      waiting.set(new Map(Object.entries(drives ?? {})));
+      return rewinds;
+    };
+    const dismiss = async (chat: string, run: string, step: string) => {
+      await control("dismissBackup", { chat, run, step });
+      await status();
+    };
+    /** Goes on with one that could not be finished. */
+    const again = async (chat: string) => {
+      if (outcomes().get(chat) !== "stopped") return;
+      note(chat);
+      try {
+        const record = (await status())[chat];
+        if (record) await finish(chat, record);
+        else release(chat);
+      } catch {
+        if (pending().has(chat)) note(chat, "stopped");
+      }
     };
     const recover = async () => {
-      const { rewinds: work, review: alerts } = await control<{ rewinds: Record<string, Pending>; review: Record<string, string[]> }>("recovery")
-        .finally(() => { starting = false; });
-      review.set(new Map(Object.entries(alerts)));
-      pending.set(new Set(Object.keys(work)));
-      const results = await Promise.allSettled(Object.entries(work).map(([chat, record]) => resume(chat, record)));
-      if (results.some((result) => result.status === "rejected")) throw unavailable();
+      try {
+        const rewinds = await status();
+        pending.set(new Set(Object.keys(rewinds)));
+        starting.set(false);
+        // How each ended stands in its chat.
+        await Promise.allSettled(Object.entries(rewinds).map(([chat, record]) => finish(chat, record)));
+      } finally {
+        starting.set(false);
+      }
+    };
+    /** The messages from this one on, and the runs that wrote them. */
+    const from = (chat: string, messageId: string) => {
+      const current = find(chat);
+      const path = current ? activePath(current) : [];
+      const index = path.findIndex((m) => m.id === messageId);
+      const message = path[index];
+      if (!message || message.role !== "user" || message.erased) throw conflict();
+      const later: Message[] = path.slice(index);
+      return { message, later, runs: [...new Set(later.flatMap((item) => item.role === "assistant" ? [item.run.id, ...item.responses.map((r) => r.runId)] : []))] };
+    };
+    const inspect = async (chat: string, messageId: string) => {
+      const { later, runs } = from(chat, messageId);
+      const files = await control<(Rewound & { steps: string[] })[]>("preview", { chat, runs });
+      const known = new Set(files.flatMap(({ steps }) => steps));
+      const listed = new Set(files.map(({ path }) => path));
+      // Of another computer, of a folder that was taken off, or not certain.
+      const left = [...new Set(later.flatMap(({ parts }) => parts).flatMap((part) =>
+        part.type === "tool" && mayHaveWritten(part) && !known.has(part.callId) && typeof part.input.path === "string" && !listed.has(part.input.path) ? part.input.path : []))];
+      return { files, left };
+    };
+    /** What a rewind to this message would do now. */
+    const look = async (chat: string, messageId: string): Promise<Rewound[]> => {
+      const { files, left } = await inspect(chat, messageId);
+      return [...files, ...left.map((path) => ({ path, created: false, kept: true }))];
     };
     const rewind = async (chat: string, messageId: string) => {
       const current = find(chat);
       if (blocked(chat) || !current || current.temporary || current.binnedUntil || current.body || current.behind ||
         current.state === undefined || box.waiting(chat) || current.messages.some((m) => m.role === "assistant" && m.status === "streaming")) throw unavailable();
-      const path = activePath(current);
-      const index = path.findIndex((m) => m.id === messageId);
-      const message = path[index];
-      if (!message || message.role !== "user" || message.erased) throw conflict();
+      const { message, runs } = from(chat, messageId);
       pending.update((all) => new Set(all).add(chat));
       let record: Pending;
       try {
@@ -119,18 +196,20 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
         const data: Point = {
           revision: current.state, parent: message.parentId, draft: draftOf(draft),
           message: { id: message.id, text: textOf(message), attachments: attachmentsOf(message) },
-          runs: [...new Set(path.slice(index).flatMap((item) => item.role === "assistant" ? [item.run.id, ...item.responses.map((r) => r.runId)] : []))],
+          runs, left: (await inspect(chat, messageId)).left,
         };
         record = await control<Pending>("rewind", { chat, id: crypto.randomUUID(), phase: "prepare", data });
       } catch (error) {
         release(chat);
         throw error;
       }
-      return resume(chat, record);
+      return finish(chat, record);
     };
-    return { rewind, recover, pending, skipped, review, enabled };
+    return { look, rewind, recover, again, pending, outcomes, waiting, review, dismiss, forget: (chat: string) => note(chat), enabled };
   };
-  return { attach, enabled, proposal, blocked };
+  /** The text from before a change that could not be verified. */
+  const copy = (chat: string, run: string, step: string) => host.read(account, JSON.stringify({ chat, run, step, backup: true }));
+  return { attach, enabled, proposal, copy, blocked };
 }
 
 export type Editor = ReturnType<typeof createEditor>;

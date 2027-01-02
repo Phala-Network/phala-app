@@ -5,7 +5,43 @@ use create::{checkpoint, hash};
 use edit::{partial, Open};
 use journal::{Entry, Rewind};
 
+fn covers(e: &Entry, chat: &str, runs: &[Value]) -> bool {
+    e.chat == chat
+        && !e.undone
+        && (e.uncertain || e.result.as_ref().is_some_and(|r| r["error"].is_null()))
+        && runs.iter().any(|r| r == &e.run)
+}
+
+fn open<'a>(grant: &'a Grant, entry: &'a Entry) -> io::Result<Open<'a>> {
+    let id = entry.identity.clone().ok_or_else(denied)?;
+    Open::new(grant, &entry.path, id, entry.kind == journal::Kind::Changed)
+}
+
 impl Store<'_> {
+    /// What Rewind would find now, by the checks it makes before its first
+    /// write to each file. Changes nothing.
+    pub fn preview(&self, chat: &str, runs: &[Value]) -> io::Result<Value> {
+        let mut left: Vec<_> = self.with(false, |_, p| {
+            let entries = p.journal.entries.iter().rev();
+            Ok(entries.filter(|e| covers(e, chat, runs)).cloned().collect())
+        })?;
+        let mut files = vec![];
+        while let Some(id) = left.first().map(|e| e.identity.clone()) {
+            let (chain, others): (Vec<_>, _) = left.into_iter().partition(|e| e.identity == id);
+            left = others;
+            let queue = files::queue(id.ok_or_else(denied)?)?;
+            let _turn = queue.lock().map_err(|_| denied())?;
+            let kept = self
+                .unbroken(chat, &chain)
+                .and_then(|grant| open(&grant, &chain[0])?.bytes())
+                .map_or(true, |bytes| hash(&bytes) != chain[0].hash);
+            let steps: Vec<_> = chain.iter().map(|e| &e.step).collect();
+            let created = chain.iter().any(|e| e.kind == journal::Kind::Made);
+            files.push(json!({"path":chain[0].path,"steps":steps,"created":created,"kept":kept}));
+        }
+        Ok(Value::Array(files))
+    }
+
     pub fn recovery(&self) -> io::Result<Value> {
         let pending = self.with(false, |_, p| {
             p.cleanup(self.values, &format!("chat folders.{}", self.account))?;
@@ -30,9 +66,12 @@ impl Store<'_> {
             }
         }
         self.with(false, |_, p| {
-            let mut review = HashMap::<&str, Vec<&str>>::new();
+            let mut review = HashMap::<&str, Vec<Value>>::new();
             for entry in p.journal.entries.iter().filter(|e| e.uncertain) {
-                review.entry(&entry.chat).or_default().push(&entry.path);
+                review
+                    .entry(&entry.chat)
+                    .or_default()
+                    .push(json!({"path":entry.path,"run":entry.run,"step":entry.step}));
             }
             Ok(json!({"rewinds":p.journal.rewinds,"review":review,"waiting":waiting}))
         })
@@ -63,12 +102,7 @@ impl Store<'_> {
                 let remaining = j
                     .entries
                     .iter()
-                    .filter(|e| {
-                        e.chat == chat
-                            && !e.undone
-                            && e.result.as_ref().is_some_and(|r| r["error"].is_null())
-                            && runs.iter().any(|r| r == &e.run)
-                    })
+                    .filter(|e| covers(e, chat, runs))
                     .map(|e| e.temporary.clone())
                     .collect();
                 j.rewinds.insert(
@@ -180,7 +214,7 @@ impl Store<'_> {
         }
     }
 
-    fn undo(&self, chat: &str, record: &Rewind, chain: &[Entry]) -> io::Result<bool> {
+    fn unbroken(&self, chat: &str, chain: &[Entry]) -> io::Result<Grant> {
         let entry = &chain[0];
         // Check every link before touching even the newest version. A save
         // between two of our steps must not disappear during Rewind.
@@ -195,7 +229,7 @@ impl Store<'_> {
                 return Err(denied());
             }
         }
-        let grant = self.with(false, |_, p| {
+        self.with(false, |_, p| {
             if p.journal.reserved(&entry.identity, Some(&entry.temporary)) {
                 return Err(denied());
             }
@@ -204,14 +238,12 @@ impl Store<'_> {
                 .find(|g| g.id == entry.grant)
                 .cloned()
                 .ok_or_else(denied)
-        })?;
-        let id = entry.identity.clone().ok_or_else(denied)?;
-        let mut file = match Open::new(
-            &grant,
-            &entry.path,
-            id,
-            entry.kind == journal::Kind::Changed,
-        ) {
+        })
+    }
+    fn undo(&self, chat: &str, record: &Rewind, chain: &[Entry]) -> io::Result<bool> {
+        let entry = &chain[0];
+        let grant = self.unbroken(chat, chain)?;
+        let mut file = match open(&grant, entry) {
             Ok(file) => file,
             Err(e)
                 if record.started

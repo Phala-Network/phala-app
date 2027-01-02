@@ -112,7 +112,9 @@ impl Journal {
             .entries
             .iter()
             .filter(|entry| {
-                !entry.protected() && now.duration_since(entry.at).unwrap_or_default() < Duration::from_secs(30 * 86400)
+                !entry.protected()
+                    && now.duration_since(entry.at).unwrap_or_default()
+                        < Duration::from_secs(30 * 86400)
             })
             .map(|entry| entry.chat.clone())
             .collect();
@@ -124,14 +126,24 @@ impl Journal {
 
     pub fn detach(&mut self, id: &str, chat: Option<&str>, runs: &HashMap<String, Run>) {
         let mut last = HashMap::new();
-        self.entries.retain(|e| {
+        self.entries.retain_mut(|e| {
             if e.grant != id || chat.is_some_and(|c| c != e.chat) {
                 return true;
             }
             if let Some(r) = self.rewinds.get_mut(&e.chat) {
+                if e.kind == Kind::Changed && r.started && r.remaining.last() == Some(&e.temporary)
+                {
+                    r.started = false;
+                    e.uncertain = true;
+                }
                 if r.remaining.contains(&e.temporary) && !r.skipped.contains(&e.path) {
                     r.skipped.push(e.path.clone());
                 }
+            }
+            if e.protected() {
+                e.uncertain = true;
+                e.result.get_or_insert_with(|| unverified(&e.step));
+                return true;
             }
             if e.result.is_none() || runs.contains_key(&e.run) {
                 last.insert(

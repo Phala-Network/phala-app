@@ -75,7 +75,9 @@ const user = (id: string, parentId: string | null, createdAt: number): Message =
   id, parentId, createdAt, role: "user", parts: [{ type: "text", text: id }],
 });
 const reply = (id: string, parentId: string, createdAt: number): Message => ({
-  id, parentId, createdAt, role: "assistant", model: "m", status: "done", parts: [],
+  id, parentId, createdAt, role: "assistant", model: "m", status: "done",
+  // Of another computer.
+  parts: id === "a" ? [{ type: "tool", callId: "far", name: "folder_edit", input: { folder: 0, path: "elsewhere.md", before: "a", after: "b" }, state: "output-available", output: { text: "Changed." } }] : [],
   responses: [{ runId: "earlier-" + id, model: "m" }], run: { id, at: 0, cursor: 0, state: "over" },
 });
 const initial: Conversation = {
@@ -160,7 +162,7 @@ test("return to before the first question, preserve versions, and wait for an ex
   const data = await saved();
   const { engine, box, controls, chat, close } = await data.open();
   box.writeDraft((draft) => ({ ...draft, text: "unsent" }));
-  expect(await controls.rewind("chat", "first")).toEqual(["changed.md"]);
+  expect(await controls.rewind("chat", "first")).toEqual(["changed.md", "elsewhere.md"]);
   expect(data.order).toEqual(["prepare", "files", "draft", "done"]);
   expect(data.branch()).toEqual(["a", "earlier-a", "b", "earlier-b"]);
   expect(activePath(chat())).toEqual([]);
@@ -198,6 +200,7 @@ test("restart at the chat or draft boundary resumes once and never sends", async
     await first.close();
     data.crash("");
     const resumed = await data.open();
+    expect(resumed.controls.outcomes().get("chat")).toEqual(["changed.md"]);
     expect(activePath(resumed.chat()).map((m) => m.id)).toEqual(["first", "a"]);
     expect(resumed.chat().messages.length).toBe(6);
     expect(resumed.box.draft().text).toBe("second\n\nlater");
@@ -205,4 +208,20 @@ test("restart at the chat or draft boundary resumes once and never sends", async
     expect(data.service.requests.length).toBe(0);
     await resumed.close();
   }
+});
+
+test("one that was held up goes on when it is asked to, and what this computer cannot put back is named", async () => {
+  const data = await saved();
+  const { box, controls, chat, close } = await data.open();
+  expect(await controls.look("chat", "first")).toEqual([{ path: "elsewhere.md", created: false, kept: true }]);
+  data.crash("draft");
+  await expect(controls.rewind("chat", "first")).rejects.toThrow("Power cut");
+  expect(controls.outcomes().get("chat")).toBe("stopped");
+  data.crash("");
+  await controls.again("chat");
+  expect(controls.outcomes().get("chat")).toEqual(["changed.md", "elsewhere.md"]);
+  expect(controls.pending().size).toBe(0);
+  expect(activePath(chat())).toEqual([]);
+  expect(box.draft().text).toBe("first");
+  await close();
 });

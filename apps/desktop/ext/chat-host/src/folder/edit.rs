@@ -385,6 +385,17 @@ impl Store<'_> {
         Ok(answer)
     }
 
+    pub fn backup(&self, chat: &str, run: &str, step: &str) -> io::Result<Vec<u8>> {
+        self.with(false, |_, p| {
+            let e = p
+                .journal
+                .find(run, step)
+                .filter(|e| e.chat == chat && e.uncertain)
+                .ok_or_else(denied)?;
+            Ok(self.snapshot(e, false)?.into_bytes())
+        })
+    }
+
     pub fn reconcile(&self, mut entry: Entry, grant: Option<Grant>) -> io::Result<Value> {
         let grant = grant.as_ref().ok_or_else(denied)?;
         let id = entry.identity.clone().ok_or_else(denied)?;

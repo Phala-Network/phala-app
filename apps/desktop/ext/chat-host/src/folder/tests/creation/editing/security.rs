@@ -156,3 +156,40 @@ fn unplugged_rewind_resumes_its_partial_write() {
         assert_eq!(fs::read(file).unwrap(), b"my own text");
     });
 }
+#[test]
+fn uncertain_copy_survives_rewind_expiry_and_removal_until_dismissed() {
+    with_store(|store, root| {
+        let file = interrupted(store, root, false);
+        fs::write(&file, "other editor").unwrap();
+        store.recovery().unwrap();
+        phase(store, "prepare");
+        assert_eq!(phase(store, "files")["skipped"], json!(["mine.md"]));
+        phase(store, "draft");
+        phase(store, "done");
+        let id = saved(store)["grants"][0]["id"].as_str().unwrap().to_owned();
+        store.control(Action::Remove { id, chat: None }).unwrap();
+        store
+            .with(true, |_, p| {
+                p.journal
+                    .prune(SystemTime::now() + Duration::from_secs(31 * 86400));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            store.recovery().unwrap()["review"]["one"],
+            json!([{"path":"mine.md","run":"r","step":"s"}])
+        );
+        assert_eq!(store.backup("one", "r", "s").unwrap(), b"my own text");
+        store
+            .control(
+                serde_json::from_value(
+                    json!({"action":"dismissBackup","chat":"one","run":"r","step":"s"}),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert!(store.backup("one", "r", "s").is_err());
+        assert_eq!(store.recovery().unwrap()["review"], json!({}));
+        assert_eq!(fs::read(file).unwrap(), b"other editor");
+    });
+}

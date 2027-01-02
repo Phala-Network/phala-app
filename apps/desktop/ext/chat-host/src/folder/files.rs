@@ -183,6 +183,9 @@ impl Root {
     /// For text search, the app opens each candidate through the very same read.
     pub fn list(&self, path: &str, search: Option<&str>, all: bool) -> io::Result<List> {
         let mut found = List::default();
+        // Additional file types must not displace documents or folders
+        // that were already visible under the narrower permission.
+        let mut extra = vec![];
         let query = search.map(str::to_lowercase);
         let mut visit = vec![path.to_owned()];
         let mut left = ENTRIES;
@@ -216,7 +219,7 @@ impl Root {
                     found.truncated = true;
                     continue;
                 }
-                if (all && !visible(&relative)) || self.visible(&relative, &meta).is_err() {
+                if self.visible(&relative, &meta).is_err() {
                     continue;
                 }
                 if meta.is_dir() {
@@ -226,12 +229,19 @@ impl Root {
                         found.paths.push(format!("{relative}/"));
                     }
                 } else if regular(&meta)
-                    && (all || document(&name) && meta.len() <= MAX_BYTES)
                     && query
                         .as_ref()
                         .is_none_or(|q| name.to_lowercase().contains(q))
                 {
-                    found.paths.push(relative);
+                    if document(&name) && meta.len() <= MAX_BYTES {
+                        found.paths.push(relative);
+                    } else if all && visible(&relative) {
+                        if extra.len() < FOUND {
+                            extra.push(relative);
+                        } else {
+                            found.truncated = true;
+                        }
+                    }
                 }
             }
             require(identity(&self.directory(&path)?.dir_metadata()?) == identity(&before))?;
@@ -240,10 +250,15 @@ impl Root {
                 break;
             }
         }
+        found.paths.sort();
         if all {
+            extra.sort();
+            found.truncated |= found.paths.len() + extra.len() > FOUND;
+            found
+                .paths
+                .extend(extra.into_iter().take(FOUND - found.paths.len()));
             found.omitted = ENTRIES - left - found.paths.len();
         }
-        found.paths.sort();
         Ok(found)
     }
 }

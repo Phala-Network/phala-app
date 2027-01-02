@@ -830,3 +830,125 @@ fn interrupted_plan_never_claims_an_unattempted_rename() {
         assert_eq!(fs::read(root.join("z")).unwrap(), b"c");
     });
 }
+
+#[test]
+fn changed_swap_never_leaves_the_other_file_at_the_temporary_name() {
+    with_store(|store, root| {
+        allow(store, "r");
+        fs::write(root.join("A"), "a").unwrap();
+        fs::write(root.join("B"), "b").unwrap();
+        for (i, pair) in [("A", "T"), ("B", "A"), ("T", "B")].into_iter().enumerate() {
+            assert_eq!(sort(store, &i.to_string(), &[pair])["text"], "Moved.");
+        }
+        fs::write(root.join("A"), "changed").unwrap();
+        let preview = store.preview("one", &[json!("r")]).unwrap();
+        assert_eq!(undo(store)["phase"], "chat");
+        assert!(!root.join("T").exists());
+        assert_eq!(fs::read(root.join("A")).unwrap(), b"changed");
+        assert_eq!(fs::read(root.join("B")).unwrap(), b"a");
+        assert_eq!(preview.as_array().unwrap().len(), 2);
+        assert!(preview
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["kept"] == true));
+    });
+}
+
+#[test]
+fn changed_occupant_blocks_every_dependent_in_the_preview_and_rewind() {
+    for extra in [false, true] {
+        with_store(|store, root| {
+            allow(store, "r");
+            fs::write(root.join("A"), "a").unwrap();
+            fs::write(root.join("C"), "c").unwrap();
+            assert_eq!(sort(store, "1", &[("A", "B")])["text"], "Moved.");
+            assert_eq!(sort(store, "2", &[("C", "A")])["text"], "Moved.");
+            if extra {
+                fs::write(root.join("D"), "d").unwrap();
+                assert_eq!(sort(store, "3", &[("D", "C")])["text"], "Moved.");
+            }
+            fs::write(root.join(if extra { "C" } else { "A" }), "changed").unwrap();
+            let preview = store.preview("one", &[json!("r")]).unwrap();
+            let count = if extra { 3 } else { 2 };
+            assert_eq!(undo(store)["skipped"].as_array().unwrap().len(), count);
+            assert_eq!(fs::read(root.join("B")).unwrap(), b"a");
+            assert_eq!(preview.as_array().unwrap().len(), count);
+            assert!(preview
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|f| f["kept"] == true));
+        });
+    }
+}
+
+#[test]
+fn move_permission_keeps_previously_listed_documents_and_folders() {
+    with_store(|store, root| {
+        fs::create_dir(root.join("✈️ Trips")).unwrap();
+        for name in [
+            "❤️ list.md",
+            "AGENTS.md",
+            "requirements.txt",
+            "✈️ Trips/day.md",
+            "a.png",
+            "❤️ photo.jpg",
+        ] {
+            fs::write(root.join(name), "x").unwrap();
+        }
+        let list = |path: &str| {
+            store
+                .control(Action::List {
+                    run: "r".into(),
+                    folder: 0,
+                    path: path.into(),
+                    search: None,
+                    until: UNTIL,
+                })
+                .unwrap()
+        };
+        let before = list("");
+        let nested = list("✈️ Trips");
+        assert_eq!(before["paths"].as_array().unwrap().len(), 4);
+        allow(store, "r");
+        let after = list("");
+        for name in before["paths"].as_array().unwrap() {
+            assert!(after["paths"].as_array().unwrap().contains(name), "{name}");
+        }
+        assert_eq!(list("✈️ Trips")["paths"], nested["paths"]);
+        assert!(after["paths"].as_array().unwrap().contains(&json!("a.png")));
+        assert_eq!(after["omitted"], 1);
+        assert_eq!(
+            sort(store, "s", &[("AGENTS.md", "other.md")])["error"],
+            "refused"
+        );
+        for i in 0..150 {
+            fs::write(root.join(format!("{i}.jpg")), "p").unwrap();
+        }
+        let crowded = list("");
+        assert_eq!(crowded["truncated"], true);
+        assert_eq!(
+            &crowded["paths"].as_array().unwrap()[..4],
+            before["paths"].as_array().unwrap()
+        );
+    });
+}
+
+#[test]
+fn a_missing_edited_move_still_offers_the_original() {
+    with_store(|store, root| {
+        allow(store, "r");
+        fs::write(root.join("a.md"), "first").unwrap();
+        assert_eq!(sort(store, "move", &[("a.md", "b.md")])["text"], "Moved.");
+        read(store, "r", "b.md");
+        assert_eq!(
+            change(store, "r", "edit", "b.md", "first", "second")["text"],
+            "Changed."
+        );
+        fs::remove_file(root.join("b.md")).unwrap();
+        assert_eq!(undo(store)["phase"], "chat");
+        assert_eq!(store.original("one", "r", "edit", false).unwrap(), b"first");
+        assert!(!root.join("a.md").exists());
+    });
+}

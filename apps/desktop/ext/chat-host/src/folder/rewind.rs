@@ -20,33 +20,131 @@ fn open<'a>(grant: &'a Grant, entry: &'a Entry) -> io::Result<Open<'a>> {
     Open::new(grant, &entry.path, id, entry.kind == journal::Kind::Changed)
 }
 
+// A permanent conflict wins over a temporary one when several names
+// must be released before the same file can go back.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Decision {
+    Restore,
+    Wait,
+    Keep,
+}
+
+struct Candidate {
+    chain: Vec<Entry>,
+    decision: Decision,
+}
+
 impl Store<'_> {
-    /// What Rewind would find now, by the checks it makes before its first
-    /// write to each file. Changes nothing.
-    pub fn preview(&self, chat: &str, runs: &[Value]) -> io::Result<Value> {
-        let mut left: Vec<_> = self.with(false, |_, p| {
-            let entries = p.journal.entries.iter().rev();
-            Ok(entries.filter(|e| covers(e, chat, runs)).cloned().collect())
+    fn plan(
+        &self,
+        chat: &str,
+        selected: impl Fn(&Entry) -> bool,
+        rewind: Option<&Rewind>,
+    ) -> io::Result<Vec<Candidate>> {
+        let mut plan = vec![];
+        let mut positions = HashMap::new();
+        self.with(false, |_, p| {
+            for e in p.journal.entries.iter().rev().filter(|e| selected(e)) {
+                let id = e.identity.clone().ok_or_else(denied)?;
+                let index = positions.entry(id).or_insert_with(|| {
+                    plan.push(Candidate {
+                        chain: vec![],
+                        decision: Decision::Restore,
+                    });
+                    plan.len() - 1
+                });
+                plan[*index].chain.push(e.clone());
+            }
+            Ok(())
         })?;
-        let mut files = vec![];
-        while let Some(id) = left.first().map(|e| e.identity.clone()) {
-            let (chain, others): (Vec<_>, _) = left.into_iter().partition(|e| e.identity == id);
-            left = others;
-            let queue = files::queue(id.ok_or_else(denied)?)?;
+        #[cfg(feature = "folder-move")]
+        let mut needs = vec![];
+        for Candidate { chain, decision } in &mut plan {
+            // Only moves can release a return name. Other writes still
+            // undergo their normal checks immediately before publication.
+            if rewind.is_some() && !chain.iter().any(Entry::moved) {
+                continue;
+            }
+            let head = &chain[0];
+            let id = head.identity.as_ref().ok_or_else(denied)?;
+            let queue = files::queue(id.clone())?;
             let _turn = queue.lock().map_err(|_| denied())?;
-            let kept = !self
-                .unbroken(chat, &chain)
-                .and_then(|grant| {
-                    #[cfg(feature = "folder-move")]
-                    {
-                        self.check_names(&grant, &chain, None, |e| covers(e, chat, runs))?;
-                        if chain[0].moved() {
-                            return moving::current(&grant.open()?, &chain);
+            let grant = match self.unbroken(chat, chain) {
+                Ok(grant) => grant,
+                Err(e) => {
+                    *decision = match e.kind() {
+                        io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidData => {
+                            Decision::Keep
                         }
+                        _ => Decision::Wait,
+                    };
+                    continue;
+                }
+            };
+            let checked = (|| -> io::Result<bool> {
+                #[cfg(feature = "folder-move")]
+                {
+                    self.check_names(&grant, chain, None, |other| {
+                        if !selected(other) {
+                            return false;
+                        }
+                        let Some(owner) = other.identity.as_ref().and_then(|id| positions.get(id))
+                        else {
+                            return false;
+                        };
+                        needs.push((positions[id], *owner));
+                        true
+                    })?;
+                    // An interrupted step may already be back at its original
+                    // name or part way through a write. Let undo reconcile it.
+                    if rewind.is_some_and(|r| r.writing(&head.temporary)) {
+                        return Ok(true);
                     }
-                    Ok(hash(&open(&grant, &chain[0])?.bytes()?) == chain[0].hash)
-                })
-                .is_ok_and(|same| same);
+                    if head.moved() {
+                        return moving::current(&grant.open()?, chain);
+                    }
+                }
+                Ok(hash(&open(&grant, head)?.bytes()?) == head.hash)
+            })();
+            *decision = match checked {
+                Ok(true) => Decision::Restore,
+                Ok(false) => Decision::Keep,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::InvalidData | io::ErrorKind::AlreadyExists
+                    ) =>
+                {
+                    Decision::Keep
+                }
+                // The live error handler distinguishes a disconnected drive
+                // from a missing file and offers the latter's saved original.
+                Err(_) => Decision::Wait,
+            };
+        }
+        // Propagate conflicts without touching disk again. An intact cycle
+        // can still unwind in reverse journal order through its recorded name.
+        #[cfg(feature = "folder-move")]
+        loop {
+            let mut changed = false;
+            for &(file, owner) in &needs {
+                if plan[file].decision < plan[owner].decision {
+                    plan[file].decision = plan[owner].decision;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        Ok(plan)
+    }
+
+    /// What Rewind would find now, before writing any file.
+    pub fn preview(&self, chat: &str, runs: &[Value]) -> io::Result<Value> {
+        let mut files = vec![];
+        for Candidate { chain, decision } in self.plan(chat, |e| covers(e, chat, runs), None)? {
+            let kept = decision != Decision::Restore;
             let steps: Vec<_> = chain.iter().map(|e| &e.step).collect();
             let created = chain.iter().any(|e| e.kind == journal::Kind::Made);
             let mut file =
@@ -209,6 +307,20 @@ impl Store<'_> {
         if phase != "files" {
             return Ok(reply);
         }
+        #[cfg(feature = "folder-move")]
+        let decisions = {
+            let record = self.with(false, |_, p| {
+                p.journal.rewinds.get(chat).cloned().ok_or_else(denied)
+            })?;
+            self.plan(
+                chat,
+                |e| record.remaining.contains(&e.temporary),
+                Some(&record),
+            )?
+            .into_iter()
+            .map(|file| (file.chain[0].identity.clone(), file.decision))
+            .collect::<HashMap<_, _>>()
+        };
         // Leave inaccessible chains in the durable queue. Try each at most
         // once on this pass so another folder can still make progress.
         let mut deferred = std::collections::HashSet::new();
@@ -261,7 +373,11 @@ impl Store<'_> {
             let skipped = if let Some(entry) = chain.first() {
                 queue = files::queue(entry.identity.clone().ok_or_else(denied)?)?;
                 _turn = queue.lock().map_err(|_| denied())?;
-                match self.undo(chat, &record, &chain) {
+                #[cfg(feature = "folder-move")]
+                let decision = *decisions.get(&entry.identity).ok_or_else(denied)?;
+                #[cfg(not(feature = "folder-move"))]
+                let decision = Decision::Restore;
+                match self.undo(chat, &record, &chain, decision) {
                     Ok(skipped) => skipped,
                     Err(error) => {
                         let grant = self.with(false, |_, p| {
@@ -386,7 +502,7 @@ impl Store<'_> {
         grant: &Grant,
         chain: &[Entry],
         now: Option<&str>,
-        pending: impl Fn(&Entry) -> bool,
+        mut pending: impl FnMut(&Entry) -> bool,
     ) -> io::Result<()> {
         if !chain.iter().any(Entry::moved) {
             return Ok(());
@@ -428,7 +544,13 @@ impl Store<'_> {
         Ok(())
     }
 
-    fn undo(&self, chat: &str, record: &Rewind, chain: &[Entry]) -> io::Result<bool> {
+    fn undo(
+        &self,
+        chat: &str,
+        record: &Rewind,
+        chain: &[Entry],
+        decision: Decision,
+    ) -> io::Result<bool> {
         let entry = &chain[0];
         let grant = match self.unbroken(chat, chain) {
             Ok(grant) => grant,
@@ -437,6 +559,11 @@ impl Store<'_> {
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Ok(true),
             Err(error) => return Err(error),
         };
+        match decision {
+            Decision::Keep => return Ok(true),
+            Decision::Wait => return Err(io::ErrorKind::WouldBlock.into()),
+            Decision::Restore => {}
+        }
         #[cfg(feature = "folder-move")]
         if let Err(error) = self.check_names(&grant, chain, Some(&entry.temporary), |e| {
             record.remaining.contains(&e.temporary)

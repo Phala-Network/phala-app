@@ -64,7 +64,9 @@ function Place(props: LineProps) {
     return is === "preparing" || is === "unavailable" ? t(`place.${is}`) : undefined;
   };
   const beside = () => props.short && !isCloud() && !on().length ? undefined : state() ?? (isCloud() && !props.short ? FOLDER : undefined);
-  const name = () => on().map((folder) => folder.name).join(", ") || t(isCloud() ? "place.cloud" : hasCloud() ? "place.none" : "folder.none");
+  /** Folders are on a computer too, so beside them it is not called that. */
+  const none = () => folders() ? "folder.none" : "place.none";
+  const name = () => on().map((folder) => folder.name).join(", ") || t(isCloud() ? "place.cloud" : none());
   /** With a state beside it a narrow line has room for one word. */
   const seen = () => on().length > 1 ? `${on()[0]!.name} +${on().length - 1}` : props.short && isCloud() && state() ? t("place.cloudShort") : name();
   const fail = () => notify(t("folder.addFailed"), "danger");
@@ -85,15 +87,16 @@ function Place(props: LineProps) {
       onSelect: () => void folders()![isOn ? "remove" : "add"](store.selected().id, id).then(props.onDone, fail),
     };
   });
-  const add = (): Action => folders()!.blocked() === "lostKey" ? { label: t("folder.startOver"), icon: icons.rotateCw, onSelect: () => void startFoldersOver(store).then(props.onDone) } : ({
+  const add = (): Action => folders()!.blocked() === "lostKey" ? { label: t("folder.startOver"), icon: icons.trash, onSelect: () => void startFoldersOver(store).then(props.onDone) } : ({
     label: t("folder.add"), icon: icons.folderPlus, disabled: Boolean(folderBar()) || folders()!.full(store.selected().id),
     onSelect: () => void folders()!.choose(store.selected().id).then(props.onDone, fail),
   });
-  const about = () => on().length ? folderBar() ?? t("folder.about") : bar() ?? (hasCloud() ? t(NOTES[use() as keyof typeof NOTES]) : t("folder.about"));
+  /** Of what is checked. */
+  const about = () => on().length ? folderBar() ?? t("folder.about") : bar() ?? (isCloud() ? t(NOTES[use() as keyof typeof NOTES]) : undefined);
   const places = (): ActionSection[] => [{ title: t("place.title"), detail: about(), actions: [
     ...hasCloud() ? [{ label: t("place.cloud"), value: FOLDER, icon: icons.monitor, symbol: "desktopcomputer", checked: isCloud(), disabled: use() in BARS, onSelect: () => void choose(true) }] : [],
     ...known(),
-    { label: t(hasCloud() ? "place.none" : "folder.none"), icon: icons.x, symbol: "xmark", checked: !isCloud() && !on().length, disabled: !on().length && Boolean(bar()), onSelect: () => void choose(false) },
+    { label: t(none()), icon: icons.x, symbol: "xmark", checked: !isCloud() && !on().length, disabled: !on().length && Boolean(bar()), onSelect: () => void choose(false) },
   ] }, ...folders() ? [{ ...folders()!.blocked() && { title: t("folder.trusted"), detail: folderBar() }, actions: [add()] }] : []];
   const quiet = () => !isCloud() && !on().length;
   return (

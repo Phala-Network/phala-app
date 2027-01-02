@@ -11,7 +11,7 @@ const start = async () => {
 type App = Awaited<ReturnType<typeof start>>;
 const place = async (app: App, words: string) => void await app.waitFor(`label:/^Where this chat works: ${words}/`);
 const openPlace = (app: App) => app.press("label:/^Where this chat works: /");
-const none = usesComputer ? "Cloud computer" : "No folder";
+const none = usesComputer ? "Cloud computer" : "None";
 
 if (!folderEngine) test("an app without folders offers none", async () => {
   const app = await start();
@@ -26,7 +26,7 @@ else {
     await place(app, none);
     await openPlace(app);
     expect(app.count("text:Add folder")).toBe(0);
-    await app.press("text:Start over");
+    await app.press("text:Remove folder permissions");
     await openPlace(app);
     await app.waitFor("text:Add folder");
   }, 60_000);
@@ -53,10 +53,15 @@ else {
     await app.press("role:menuitemradio[Workshop]");
     await place(app, "Reports$");
     await openPlace(app);
-    await app.press(`role:menuitemradio[/^${usesComputer ? "Cloud computer" : "No folder"}/]`);
+    await app.press(`role:menuitemradio[/^${none}/]`);
     await place(app, none);
-    // It is known now, and not asked about again.
     await openPlace(app);
+    await app.press("role:menuitemradio[None]");
+    await place(app, "None$");
+    // It is known now, and not asked about again. Nothing is said of what is not checked.
+    await openPlace(app);
+    await app.waitFor("text:Add folder");
+    expect(app.count("text:/^It starts when a task|^Chat can only read/")).toBe(0);
     await app.press("role:menuitemradio[Workshop]");
     await place(app, "Workshop$");
   }, 60_000);

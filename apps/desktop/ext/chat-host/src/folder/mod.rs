@@ -406,8 +406,9 @@ impl Permissions {
                     .journal
                     .entries
                     .iter_mut()
-                    .find(|e| e.chat == chat && e.run == run && e.step == step && e.uncertain)
+                    .find(|e| e.chat == chat && e.run == run && e.step == step && e.protected())
                     .ok_or_else(denied)?;
+                e.result.get_or_insert_with(|| journal::unverified(&step));
                 e.uncertain = false;
                 e.undone = true;
                 e.size = 0;
@@ -453,7 +454,8 @@ impl Permissions {
                 // Never transfer another chat or an existing run to its replacement.
                 for old in &mut self.grants {
                     if old.path == grant.path && old.identity != grant.identity {
-                        self.journal.detach(&old.id, Some(&chat), &self.runs);
+                        self.journal
+                            .detach(&old.id, Some(&chat), &self.runs, Some(&old.path));
                         old.chats.retain(|c| c != &chat);
                         self.runs.retain(|_, r| !r.grants.contains(&old.id));
                     }
@@ -505,7 +507,12 @@ impl Permissions {
                 }
             }
             Action::Remove { id, chat } => {
-                self.journal.detach(&id, chat.as_deref(), &self.runs);
+                self.journal.detach(
+                    &id,
+                    chat.as_deref(),
+                    &self.runs,
+                    self.grants.iter().find(|g| g.id == id).map(|g| &g.path),
+                );
                 self.runs.retain(|_, r| {
                     !r.grants.contains(&id) || chat.as_ref().is_some_and(|c| c != &r.chat)
                 });
@@ -533,7 +540,7 @@ impl Permissions {
             } => {
                 if create && !cfg!(feature = "folder-create")
                     || edit && (!create || !cfg!(feature = "folder-edit"))
-                    || self.journal.rewinds.contains_key(&chat)
+                    || self.journal.working(&chat)
                 {
                     return Err(denied());
                 }

@@ -34,7 +34,7 @@ export function RewindSheet(props: { store: ChatStore; message: UserMessage; onC
   look();
   /** Something would be sent, or added to the message, while it runs. */
   const waits = () => store.streaming() || store.unsent.queue().length > 0 || draft().reading.length > 0 || Boolean(draft().goesTo);
-  const why = () => waits() ? t("rewind.waits") : !store.ready() ? t("rewind.offline") : store.unsent.lasting() === false ? t("rewind.unkept") : problem();
+  const why = () => store.rewind!.paused().has(chat) ? t("rewind.earlier") : waits() ? t("rewind.waits") : !store.ready() ? t("rewind.offline") : store.unsent.lasting() === false ? t("rewind.unkept") : problem();
   const start = () => {
     // How it goes on stands at the message box.
     props.onClose(true);

@@ -373,9 +373,16 @@ export function createChatStore(options: ChatStoreOptions) {
   const rewind = editing?.attach(engine, unsent, lifetime.signal);
   if (rewind) {
     // Whoever has no changes of files is told nothing of them.
-    void loaded.then(rewind.recover).catch(async () => { await connecting?.catch(() => {}); if (folderEdits()) notify(t("error.folderUnavailable"), "neutral"); });
+    const unavailable = async () => { await connecting?.catch(() => {}); if (folderEdits() && !lifetime.signal.aborted) notify(t("error.folderUnavailable"), "neutral"); };
+    void loaded.then(rewind.recover).catch(unavailable);
     // What the lost connection held up.
     effect(() => { if (open()) untracked(() => { for (const chat of rewind.outcomes().keys()) void rewind.again(chat); }); });
+    let away = false;
+    effect(() => {
+      const active = lifecycle() === "active";
+      if (active && away) void loaded.then(() => editing?.retry(true)).catch(unavailable);
+      away = !active;
+    });
   }
   effect(() => {
     if (lifecycle() === "background") void unsent.flush();
@@ -446,7 +453,8 @@ export function createChatStore(options: ChatStoreOptions) {
     }
     return withDocument(chat, file, () => {
       const gone = queues ? unsent.enqueueDraft(modelOf(chat), id) && "queued" : waits ? unsent.sendWhenProven(id) && "proving" : unsent.sendDraft(modelOf(chat), id) && "sent";
-      if (gone) rewind?.forget(id);
+      // What waits for a folder can still go on.
+      if (gone && !rewind?.paused().has(id)) rewind?.forget(id);
       return gone || undefined;
     });
   };

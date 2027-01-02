@@ -151,7 +151,7 @@ fn unplugged_rewind_resumes_its_partial_write() {
         fs::rename(root, &away).unwrap();
         let result = store.rewind("one", "rewind", "files", None);
         fs::rename(&away, root).unwrap();
-        assert!(result.is_err());
+        assert_eq!(result.unwrap()["paused"], json!(["mine.md"]));
         assert_eq!(phase(store, "files")["skipped"], json!([]));
         assert_eq!(fs::read(file).unwrap(), b"my own text");
     });
@@ -287,8 +287,230 @@ fn drive_missing_before_first_undo_does_not_finish_rewind() {
         fs::rename(root, &away).unwrap();
         let result = store.rewind("one", "rewind", "files", None);
         fs::rename(&away, root).unwrap();
-        assert!(result.is_err());
+        assert_eq!(result.unwrap()["paused"], json!(["mine.md"]));
         assert_eq!(phase(store, "files")["skipped"], json!([]));
         assert_eq!(fs::read(file).unwrap(), b"my own text");
+    });
+}
+
+#[test]
+fn deleted_chat_leaves_only_the_unresolved_copy_in_settings() {
+    for case in ["uncertain", "partial", "undo"] {
+        with_store(|store, root| {
+            let file = interrupted(store, root, case == "undo");
+            if case == "uncertain" {
+                fs::write(&file, "foreign").unwrap();
+                store.recovery().unwrap();
+            }
+            let away = root.with_extension("offline");
+            fs::rename(root, &away).unwrap();
+            let grant = saved(store)["grants"][0]["id"].as_str().unwrap().to_owned();
+            store
+                .control(Action::Gone {
+                    chats: vec!["one".into()],
+                })
+                .unwrap();
+            let status = store.recovery().unwrap();
+            fs::rename(away, root).unwrap();
+            assert_eq!(status["rewinds"], json!({}));
+            assert_eq!(
+                status["backups"],
+                json!([{"chat":"one","run":"r","step":"s","grant":grant,"folder":root,"path":"mine.md","waiting":false}]),
+                "{case}"
+            );
+            assert_eq!(saved(store)["grants"][0]["chats"], json!([]));
+            assert_eq!(
+                store.original("one", "r", "s", false).unwrap(),
+                b"my own text"
+            );
+            store
+                .control(Action::Remove {
+                    id: grant,
+                    chat: None,
+                })
+                .unwrap();
+            assert_eq!(store.recovery().unwrap()["backups"], status["backups"]);
+            store
+                .control(Action::DismissBackup {
+                    chat: "one".into(),
+                    run: "r".into(),
+                    step: "s".into(),
+                })
+                .unwrap();
+            assert!(store.original("one", "r", "s", false).is_err());
+            assert_eq!(store.recovery().unwrap()["backups"], json!([]));
+        });
+    }
+}
+
+#[test]
+fn waiting_copy_can_be_saved_without_waiting_for_the_drive() {
+    with_store(|store, root| {
+        interrupted(store, root, false);
+        let away = root.with_extension("offline");
+        fs::rename(root, &away).unwrap();
+        let status = store.recovery().unwrap();
+        fs::rename(away, root).unwrap();
+        assert_eq!(status["backups"][0]["waiting"], true);
+        assert_eq!(
+            store.original("one", "r", "s", false).unwrap(),
+            b"my own text"
+        );
+        store
+            .control(Action::DismissBackup {
+                chat: "one".into(),
+                run: "r".into(),
+                step: "s".into(),
+            })
+            .unwrap();
+        assert_eq!(store.recovery().unwrap()["backups"], json!([]));
+    });
+}
+
+#[test]
+fn missing_or_replaced_file_closes_interrupted_step_as_uncertain() {
+    for rewind in [false, true] {
+        for removed in [false, true] {
+            with_store(|store, root| {
+                let file = interrupted(store, root, rewind);
+                fs::rename(&file, root.join("away.md")).unwrap();
+                if !removed {
+                    fs::write(&file, "new bytes").unwrap();
+                }
+                let recovery = store.recovery().unwrap();
+                assert_eq!(recovery["waiting"], json!({}));
+                if !rewind {
+                    phase(store, "prepare");
+                }
+                assert_eq!(phase(store, "files")["skipped"], json!(["mine.md"]));
+                assert_eq!(
+                    store.original("one", "r", "s", false).unwrap(),
+                    b"my own text"
+                );
+                if removed {
+                    assert!(!file.exists());
+                } else {
+                    assert_eq!(fs::read(file).unwrap(), b"new bytes");
+                }
+            })
+        }
+    }
+}
+
+#[test]
+fn broken_snapshot_cannot_trap_an_edit_or_rewind() {
+    for rewind in [false, true] {
+        with_store(|store, root| {
+            let file = interrupted(store, root, rewind);
+            let key = store
+                .with(false, |_, p| Ok(p.journal.entries[0].keys()[1].clone()))
+                .unwrap();
+            store.values.remove(PLACE, &key).unwrap();
+            assert_eq!(store.recovery().unwrap()["waiting"], json!({}));
+            if rewind {
+                assert_eq!(phase(store, "files")["skipped"], json!(["mine.md"]));
+            }
+            assert_eq!(
+                store.original("one", "r", "s", false).unwrap(),
+                b"my own text"
+            );
+            assert_eq!(
+                fs::read(file).unwrap(),
+                if rewind {
+                    b"my ted text"
+                } else {
+                    b"ediown text"
+                }
+            );
+        })
+    }
+}
+
+#[test]
+fn waiting_edit_holds_only_its_own_file_during_rewind() {
+    with_store(|store, root| {
+        let file = interrupted(store, root, false);
+        begin(store, root, "one", "next");
+        let other = root.join("other.md");
+        fs::write(&other, "mine").unwrap();
+        read(store, "next", "other.md");
+        assert_eq!(
+            change(store, "next", "s2", "other.md", "mine", "ours")["text"],
+            "Changed."
+        );
+        finish(store, "next");
+        store
+            .rewind(
+                "one",
+                "rewind",
+                "prepare",
+                Some(json!({"runs":["r","next"]})),
+            )
+            .unwrap();
+        assert_eq!(phase(store, "files")["skipped"], json!(["mine.md"]));
+        assert_eq!(fs::read(file).unwrap(), b"ediown text");
+        assert_eq!(fs::read(other).unwrap(), b"mine");
+    });
+}
+
+#[test]
+fn end_here_lists_the_waiting_file_and_keeps_a_partial_undo() {
+    with_store(|store, root| {
+        let file = interrupted(store, root, true);
+        let away = root.with_extension("offline");
+        fs::rename(root, &away).unwrap();
+        let waiting = store.rewind("one", "rewind", "files", None);
+        fs::rename(away, root).unwrap();
+        let waiting = waiting.unwrap();
+        assert_eq!(waiting["paused"], json!(["mine.md"]));
+        assert!(store
+            .control(Action::Folders {
+                chat: Some("one".into())
+            })
+            .is_ok());
+        let result = phase(store, "endHere");
+        assert_eq!(result["phase"], "chat");
+        assert_eq!(result["skipped"], json!(["mine.md"]));
+        phase(store, "draft");
+        phase(store, "done");
+        assert_eq!(
+            store.original("one", "r", "s", false).unwrap(),
+            b"my own text"
+        );
+        assert_eq!(fs::read(file).unwrap(), b"my ted text");
+    });
+}
+
+#[test]
+fn a_locked_file_does_not_delay_other_files_in_the_same_rewind() {
+    with_store(|store, root| {
+        for name in ["available.md", "locked.md"] {
+            fs::write(root.join(name), "first").unwrap();
+            read(store, "r", name);
+            assert_eq!(
+                change(store, "r", name, name, "first", "next")["text"],
+                "Changed."
+            );
+        }
+        finish(store, "r");
+        let file = root.join("locked.md");
+        let original = fs::metadata(&file).unwrap().permissions();
+        let mut locked = original.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&file, locked).unwrap();
+        phase(store, "prepare");
+        let paused = phase(store, "files");
+        fs::set_permissions(&file, original).unwrap();
+        assert_eq!(paused["paused"], json!(["locked.md"]));
+        assert_eq!(fs::read(root.join("available.md")).unwrap(), b"first");
+        begin(store, root, "two", "second");
+        read(store, "second", "locked.md");
+        assert_eq!(
+            change(store, "second", "x", "locked.md", "next", "foreign")["error"],
+            "refused"
+        );
+        finish(store, "second");
+        assert_eq!(phase(store, "files")["skipped"], json!([]));
+        assert_eq!(fs::read(file).unwrap(), b"first");
     });
 }

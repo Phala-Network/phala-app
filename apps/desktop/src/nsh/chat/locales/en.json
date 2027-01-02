@@ -1186,6 +1186,7 @@
   "rewind.stays": "Stay as they are, as they were changed since or cannot be reached here",
   "rewind.confirm": "Rewind",
   "rewind.waits": "This is possible once nothing is being written or waits to be sent.",
+  "rewind.earlier": "An earlier rewind in this chat is not finished yet.",
   "rewind.offline": "This needs a connection.",
   "rewind.unkept": "This device cannot keep unsent messages safely now, and a rewind needs that.",
   "rewind.unread": "The files could not be looked at.",

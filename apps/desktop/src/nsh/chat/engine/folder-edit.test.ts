@@ -126,6 +126,8 @@ async function saved() {
   const host = sampleFolders();
   const order: string[] = [];
   let waiting = false;
+  let offline = false;
+  let locked = false;
   let review = false;
   let receipt = "";
   let stop = "";
@@ -135,7 +137,9 @@ async function saved() {
   const original = host.control;
   host.control = async (account, request) => {
     const { action, phase, data } = JSON.parse(request);
+    if (action === "recovery" && locked) throw new Error("Keychain locked");
     if (action === "recovery") return JSON.stringify({
+      backups: review ? [{ chat: "chat", run: "r", step: "s", path: "mine.md", grant: "workshop", folder: "/Samples/Workshop", waiting: false }] : [],
       rewinds: receipt ? { chat: JSON.parse(receipt) } : {},
       waiting: waiting ? { chat: ["mine.md"] } : {},
       review: review ? { chat: [{ path: "mine.md", run: "r", step: "s" }] } : {},
@@ -153,8 +157,9 @@ async function saved() {
       receipt = request;
       before();
     }
-    if (phase === "files") {
-      receipt = JSON.stringify({ ...JSON.parse(receipt), phase: "chat", skipped: ["changed.md"] });
+    if (phase === "files" && offline) return receipt = JSON.stringify({ ...JSON.parse(receipt), phase: "paused", pristine: true, paused: ["drive.md"] });
+    if (phase === "files" || phase === "endHere") {
+      receipt = JSON.stringify({ ...JSON.parse(receipt), phase: "chat", paused: [], skipped: phase === "endHere" ? ["drive.md"] : ["changed.md"] });
       after();
     }
     if (phase === "draft") receipt = JSON.stringify({ ...JSON.parse(receipt), phase: "draft" });
@@ -180,7 +185,8 @@ async function saved() {
     });
     if (!box) throw new Error("No composer");
     const controls = editor.attach(engine, box, life.signal);
-    await controls.recover();
+    if (locked) await expect(controls.recover()).rejects.toThrow("Keychain locked");
+    else await controls.recover();
     await box.flush();
     const chat = () => {
       const item = engine.state().conversations.find((item) => item.id === "chat");
@@ -194,10 +200,10 @@ async function saved() {
       engine.dispose();
       await tick();
     };
-    return { chat, engine, box, controls, close, folders };
+    return { chat, engine, box, controls, close, folders, editor };
   };
-  return { open, order, service, unplug: () => { waiting = true; }, reconnect: () => { waiting = false; review = true; }, branch: () => branch, crash: (at: string) => { stop = at; },
-    changeBefore: () => { before = () => { revision++; }; }, changeAfter: () => { after = () => { revision++; }; } };
+  return { open, order, service, lock: (on: boolean) => { locked = on; }, offline: () => { offline = true; }, unplug: () => { waiting = true; }, reconnect: () => { waiting = false; review = true; }, branch: () => branch, crash: (at: string) => { stop = at; },
+    changeAfterPause: () => { revision++; }, changeBefore: () => { before = () => { revision++; }; }, changeAfter: () => { after = () => { revision++; }; } };
 }
 
 test("a change is told by whole lines, with three around it", () => {
@@ -285,9 +291,59 @@ test("refresh retries waiting copies even with the switch off and dismisses only
   await folders.refresh();
   expect(controls.waiting().size).toBe(0);
   expect(controls.review().get("chat")).toEqual([{ path: "mine.md", run: "r", step: "s" }]);
+  expect(controls.backups()).toEqual([{ chat: "chat", run: "r", step: "s", path: "mine.md", grant: "workshop", folder: "/Samples/Workshop", waiting: false }]);
   await expect(controls.dismiss("chat", "r", "wrong")).rejects.toThrow("Different copy");
   expect(controls.review().size).toBe(1);
   await controls.dismiss("chat", "r", "s");
   expect(controls.review().size).toBe(0);
+  expect(controls.backups().length).toBe(0);
   await close();
+});
+
+test("a paused drive releases sending and End here names the files left out", async () => {
+  const data = await saved();
+  data.offline();
+  const { controls, editor, box, close } = await data.open();
+  await controls.rewind("chat", "second");
+  expect(controls.paused().get("chat")).toEqual(["drive.md"]);
+  expect(editor.blocked("chat")).toBe(false);
+  await controls.endHere("chat");
+  expect(controls.paused().size).toBe(0);
+  expect(controls.outcomes().get("chat")).toEqual(["drive.md"]);
+  expect(box.draft().text).toBe("second");
+  await close();
+});
+
+test("a paused first file cannot rewind a newer revision", async () => {
+  const data = await saved();
+  data.offline();
+  const { controls, editor, chat, box, close } = await data.open();
+  await controls.rewind("chat", "second");
+  data.changeAfterPause();
+  await controls.again("chat");
+  expect(controls.outcomes().get("chat")).toBe("changed");
+  expect(editor.blocked("chat")).toBe(false);
+  expect(activePath(chat()).length).toBe(4);
+  expect(box.draft().text).toBe("");
+  expect(data.order).toEqual(["prepare", "files", "cancel"]);
+  await close();
+});
+
+test("an unreadable first recovery is retried on folder refresh and foreground", async () => {
+  for (const foreground of [true, false]) {
+    const data = await saved();
+    const first = await data.open();
+    data.crash("files");
+    await expect(first.controls.rewind("chat", "second")).rejects.toThrow("Power cut");
+    await first.close();
+    data.crash("");
+    data.lock(true);
+    const next = await data.open();
+    data.lock(false);
+    if (foreground) await Promise.all([next.editor.retry(true), next.folders.refresh()]);
+    else await next.folders.refresh();
+    expect(next.box.draft().text).toBe("second");
+    expect(data.order).toEqual(["prepare", "files", "draft", "done"]);
+    await next.close();
+  }
 });

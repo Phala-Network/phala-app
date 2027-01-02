@@ -1186,6 +1186,7 @@
   "rewind.stays": "保持不变，因为之后被更改过，或在这里无法访问",
   "rewind.confirm": "回退",
   "rewind.waits": "没有正在写的回复、也没有等待发送的消息时才能回退。",
+  "rewind.earlier": "此聊天中之前的回退尚未完成。",
   "rewind.offline": "这需要网络连接。",
   "rewind.unkept": "此设备目前无法安全保存未发送的消息，而回退需要这一点。",
   "rewind.unread": "无法检查文件。",

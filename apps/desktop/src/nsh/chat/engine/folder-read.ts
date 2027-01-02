@@ -83,6 +83,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
   cleanup?.add(async (chats) => {
     for (const chat of chats) clear(undefined, undefined, chat);
     await control("gone", { chats });
+    await writing?.editor?.retry(true);
     trusted.update((all) => all.map((folder) => ({ ...folder, chats: folder.chats.filter((chat) => !chats.includes(chat)) })));
   });
   const startOver = async () => {

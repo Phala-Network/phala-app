@@ -32,7 +32,7 @@ pub(super) struct Identity {
     created: Option<SystemTime>,
 }
 
-fn identity(meta: &Metadata) -> Identity {
+pub(super) fn identity(meta: &Metadata) -> Identity {
     Identity {
         device: meta.dev(),
         inode: meta.ino(),
@@ -72,7 +72,7 @@ impl Root {
         require(Self::open(picked)?.id == self.id)
     }
 
-    fn directory(&self, path: &str) -> io::Result<Dir> {
+    pub(super) fn directory(&self, path: &str) -> io::Result<Dir> {
         let mut here = self.dir.try_clone()?;
         if !path.is_empty() {
             require(path.len() <= 2048 && path.split('/').count() <= DEPTH)?;
@@ -87,7 +87,7 @@ impl Root {
         Ok(here)
     }
 
-    fn file(&self, path: &str) -> io::Result<(Dir, String, Metadata)> {
+    pub(super) fn file(&self, path: &str) -> io::Result<(Dir, String, Metadata)> {
         let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
         require(!path.starts_with('/') && document(name))?;
         let dir = self.directory(parent)?;
@@ -206,7 +206,7 @@ fn plain(meta: &Metadata) -> bool {
     !meta.is_symlink()
 }
 
-fn regular(meta: &Metadata) -> bool {
+pub(super) fn regular(meta: &Metadata) -> bool {
     meta.is_file() && plain(meta) && meta.nlink() == 1
 }
 
@@ -228,7 +228,7 @@ fn same(before: &Metadata, after: &Metadata) -> io::Result<()> {
     Ok(())
 }
 
-fn component(name: &str) -> bool {
+pub(super) fn component(name: &str) -> bool {
     (1..=255).contains(&name.len())
         && !name.ends_with([' ', '.'])
         && !name.contains(['/', '\\', ':'])

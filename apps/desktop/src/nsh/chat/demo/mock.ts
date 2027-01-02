@@ -136,6 +136,12 @@ function sampleChats(now: number): Conversation[] {
         { type: "tool", name: "folder_read", callId: "read", input: { folder: 0, path: "agenda.md" }, state: "output-available", output: { text: "Thursday, 10 am — workshop" } },
       ],
     }], { model: GLM }),
+    conversation("new-files", minutes(120), [{
+      title: "Workshop summary", prompt: "Save a short summary in the Workshop folder.", text: "I saved summary.md.",
+      folderSteps: [
+        { type: "tool", name: "folder_create", callId: "sample-created", input: { folder: 0, path: "summary.md", content: "Workshop starts Thursday at 10 am." }, state: "output-available", output: { text: "Created." } },
+      ],
+    }], { model: GLM }),
     conversation("sql", minutes(12), [samples.sql], { model: GLM }),
     conversation("kyoto", minutes(95), [samples.kyoto]),
     conversation("house", noon - DAY - HOUR, [samples.heatPump, samples.sourdough, samples.quadratic, samples.report], { title: t("demo.longChat") }),

@@ -1,0 +1,436 @@
+//! A sealed intent precedes every attempt. Once recorded it can only be
+//! reconciled, never retried, even when the target has since disappeared.
+use super::*;
+use cap_fs_ext::{FollowSymlinks, OpenOptionsExt, OpenOptionsFollowExt};
+use cap_std::fs::{Dir, OpenOptions};
+use files::{component, identity, regular};
+use rust_xlsxwriter::Workbook;
+use std::io::{Read, Seek, Write};
+
+const BYTES: usize = 64 * 1024;
+const MAX_FILES: usize = 8;
+
+#[derive(Default, Serialize, Deserialize)]
+pub(super) struct Journal {
+    manual: bool,
+    modes: HashMap<String, bool>,
+    entries: Vec<Entry>,
+}
+
+impl Journal {
+    pub fn mode(&mut self, chat: String, manual: Option<bool>) -> bool {
+        if let Some(value) = manual {
+            self.manual = value;
+            self.modes.insert(chat, value);
+            return value;
+        }
+        *self.modes.entry(chat).or_insert(self.manual)
+    }
+
+    fn find(&self, run: &str, step: &str) -> Option<&Entry> {
+        self.entries.iter().find(|e| e.run == run && e.step == step)
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Entry {
+    chat: String,
+    run: String,
+    step: String,
+    grant: String,
+    path: String,
+    hash: String,
+    temporary: String,
+    identity: Option<Identity>,
+    result: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    folder: usize,
+    path: String,
+    content: Option<String>,
+    rows: Option<Vec<Vec<String>>>,
+}
+
+impl Input {
+    fn bytes(self) -> io::Result<Vec<u8>> {
+        let (parent, name) = split(&self.path);
+        if self.path.starts_with('/')
+            || self.path.len() > 2048
+            || self.path.split('/').count() > 32
+            || !component(name)
+            || name.starts_with('.')
+            || name.contains(['<', '>', '"', '|', '?', '*'])
+            || (!parent.is_empty() && !parent.split('/').all(component))
+        {
+            return Err(denied());
+        }
+        let ext = name
+            .rsplit_once('.')
+            .ok_or_else(denied)?
+            .1
+            .to_ascii_lowercase();
+        match (ext.as_str(), self.content, self.rows) {
+            ("md" | "txt", Some(text), None) if !text.contains('\0') => Ok(text.into_bytes()),
+            ("csv" | "xlsx", None, Some(rows))
+                if !rows.is_empty() && rows.iter().all(|r| !r.is_empty() && r.len() <= 16384) =>
+            {
+                if ext == "csv" {
+                    // RFC 4180. Quote every cell and keep formula prefixes literal.
+                    let mut text = String::from("\u{feff}");
+                    for row in rows {
+                        for (index, cell) in row.into_iter().enumerate() {
+                            if index > 0 {
+                                text.push(',');
+                            }
+                            text.push('"');
+                            if cell.trim_start().starts_with(['=', '+', '-', '@'])
+                                && !cell.parse::<f64>().is_ok_and(f64::is_finite)
+                            {
+                                text.push('\'');
+                            }
+                            text.push_str(&cell.replace('"', "\"\""));
+                            text.push('"');
+                        }
+                        text.push_str("\r\n");
+                    }
+                    return Ok(text.into_bytes());
+                }
+                let mut book = Workbook::new();
+                let sheet = book.add_worksheet();
+                for (r, row) in rows.into_iter().enumerate() {
+                    for (c, text) in row.into_iter().enumerate() {
+                        sheet
+                            .write_string(r as u32, c as u16, text)
+                            .map_err(|_| denied())?;
+                    }
+                }
+                book.save_to_buffer().map_err(|_| denied())
+            }
+            _ => Err(denied()),
+        }
+    }
+}
+
+fn split(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+fn hash(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+fn refused(step: &str, text: &str) -> Value {
+    json!({"step":step,"text":text,"error":"refused"})
+}
+fn success(step: &str) -> Value {
+    json!({"step":step,"text":"Created."})
+}
+
+impl Store<'_> {
+    // Writers and recovery of the same run share one queue across windows.
+    // Separate chats compete at the exclusive publish operation.
+    fn writer(&self, run: &str) -> io::Result<Arc<Mutex<()>>> {
+        let mut handles = self.handles.lock().map_err(|_| denied())?;
+        handles.writing.retain(|_, v| v.strong_count() > 0);
+        if let Some(lock) = handles.writing.get(run).and_then(|v| v.upgrade()) {
+            return Ok(lock);
+        }
+        let lock = Arc::new(Mutex::new(()));
+        handles
+            .writing
+            .insert(run.to_owned(), Arc::downgrade(&lock));
+        Ok(lock)
+    }
+
+    fn note(&self, entry: &Entry) -> io::Result<()> {
+        self.with(true, |_, p| {
+            let saved = p
+                .journal
+                .entries
+                .iter_mut()
+                .find(|e| e.temporary == entry.temporary)
+                .ok_or_else(denied)?;
+            *saved = entry.clone();
+            Ok(())
+        })
+    }
+
+    pub fn card(&self, chat: &str, run: &str, step: &str) -> io::Result<Vec<u8>> {
+        let (entry, grant) = self.with(false, |_, p| {
+            let entry = p
+                .journal
+                .find(run, step)
+                .filter(|e| e.chat == chat && e.result.as_ref() == Some(&success(step)))
+                .ok_or_else(denied)?;
+            let grant = p
+                .selected(chat)
+                .into_iter()
+                .find(|g| g.id == entry.grant)
+                .ok_or_else(denied)?;
+            Ok((entry.clone(), grant.clone()))
+        })?;
+        let root = grant.open()?;
+        let bytes = entry.verify(&root)?;
+        root.check(&grant.path)?;
+        self.with(false, |_, p| {
+            if !p.selected(chat).contains(&&grant) {
+                return Err(denied());
+            }
+            Ok(bytes)
+        })
+    }
+
+    pub fn outcome(&self, chat: &str, run: &str, step: &str) -> io::Result<Value> {
+        let queue = self.writer(run)?;
+        let _turn = queue.lock().map_err(|_| denied())?;
+        self.settle(chat, run, step)
+    }
+
+    fn settle(&self, chat: &str, run: &str, step: &str) -> io::Result<Value> {
+        let Some((mut entry, grant)) = self.with(false, |_, p| {
+            let Some(e) = p.journal.find(run, step).filter(|e| e.chat == chat) else {
+                return Ok(None);
+            };
+            Ok(Some((
+                e.clone(),
+                p.selected(chat)
+                    .into_iter()
+                    .find(|g| g.id == e.grant)
+                    .cloned(),
+            )))
+        })?
+        else {
+            return Ok(Value::Null);
+        };
+        if let Some(result) = entry.result {
+            return Ok(result);
+        }
+        let grant = grant.ok_or_else(denied)?;
+        let root = grant.open()?;
+        let (parent, _) = split(&entry.path);
+        let dir = root.directory(parent)?;
+        entry.clean(&dir);
+        let answer = match entry.verify(&root) {
+            Ok(_) => success(step),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                refused(step, "Interrupted. No new file found.")
+            }
+            Err(_) => refused(
+                step,
+                "Could not verify the new file. Check the folder before trying again.",
+            ),
+        };
+        entry.result = Some(answer.clone());
+        self.note(&entry)?;
+        Ok(answer)
+    }
+
+    pub fn create(
+        &self,
+        run: &str,
+        step: &str,
+        input: Value,
+        until: u64,
+        approved: bool,
+    ) -> io::Result<Value> {
+        let queue = self.writer(run)?;
+        let _turn = queue.lock().map_err(|_| denied())?;
+        let (chat, exists) = self.with(false, |_, p| {
+            let s = p.runs.get(run).filter(|s| s.create).ok_or_else(denied)?;
+            Ok((s.chat.clone(), p.journal.find(run, step).is_some()))
+        })?;
+        if exists {
+            return self.settle(&chat, run, step);
+        }
+        if step.len() > 64 || input.to_string().len() > BYTES {
+            return Ok(refused(step, "File too large."));
+        }
+        let Ok(input) = serde_json::from_value::<Input>(input) else {
+            return Ok(refused(step, "Invalid document."));
+        };
+        let folder = input.folder;
+        let path = input.path.clone();
+        let Ok(bytes) = input.bytes() else {
+            return Ok(refused(
+                step,
+                "Invalid document. Use content for text or rows for tables.",
+            ));
+        };
+        if bytes.len() > BYTES {
+            return Ok(refused(step, "File too large."));
+        }
+        let (grant, token) = self.with(false, |_, p| {
+            Ok((p.grant(run, folder, until)?.clone(), p.runs[run].token()))
+        })?;
+        let mut entry = Entry {
+            chat,
+            run: run.into(),
+            step: step.into(),
+            grant: grant.id.clone(),
+            path,
+            hash: hash(&bytes),
+            temporary: format!(".{}.tmp", Uuid::new_v4()),
+            identity: None,
+            result: None,
+        };
+        let grant_chat = entry.chat.clone();
+        let check = |p: &mut Permissions| {
+            if p.grant(run, folder, until)? != &grant
+                || p.runs[run].token() != token
+                || !p.runs[run].create
+                || (!approved && p.journal.mode(grant_chat.clone(), None))
+            {
+                return Err(denied());
+            }
+            Ok(())
+        };
+        let allowed = self.with(true, |_, p| {
+            check(p)?;
+            if p.runs[run].results.contains_key(step)
+                || p.journal
+                    .entries
+                    .iter()
+                    .filter(|e| {
+                        e.run == run && e.result.as_ref().is_none_or(|r| r["error"].is_null())
+                    })
+                    .count()
+                    >= MAX_FILES
+            {
+                return Ok(false);
+            }
+            p.journal.entries.push(entry.clone());
+            Ok(true)
+        })?;
+        if !allowed {
+            return Ok(refused(step, "Limit of eight new files reached."));
+        }
+        checkpoint("intent");
+        let result = entry.write(self, &grant, &bytes, || self.with(false, |_, p| check(p)));
+        let answer = match result {
+            Ok(()) => success(step),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                refused(step, "Name already in use. Choose another name.")
+            }
+            Err(_) if entry.identity.is_some() => return self.settle(&entry.chat, run, step),
+            Err(_) => refused(
+                step,
+                "Could not create the file. Check the folder and available space.",
+            ),
+        };
+        entry.result = Some(answer.clone());
+        self.note(&entry)?;
+        checkpoint("result");
+        Ok(answer)
+    }
+}
+
+impl Entry {
+    fn clean(&self, dir: &Dir) {
+        if let Ok(meta) = dir.symlink_metadata(&self.temporary) {
+            if self.identity.as_ref() == Some(&identity(&meta)) {
+                let _ = dir.remove_file(&self.temporary);
+            }
+        }
+    }
+
+    fn verify(&self, root: &Root) -> io::Result<Vec<u8>> {
+        let (_, _, meta) = root.file(&self.path)?;
+        if self.identity.as_ref() != Some(&identity(&meta)) || meta.len() > BYTES as u64 {
+            return Err(denied());
+        }
+        let bytes = root.read_checked(&self.path, || Ok(()), || {})?;
+        if hash(&bytes) != self.hash
+            || self.identity.as_ref() != Some(&identity(&root.file(&self.path)?.2))
+        {
+            return Err(denied());
+        }
+        Ok(bytes)
+    }
+
+    fn write(
+        &mut self,
+        store: &Store,
+        grant: &Grant,
+        bytes: &[u8],
+        check: impl Fn() -> io::Result<()>,
+    ) -> io::Result<()> {
+        let root = grant.open()?;
+        let (parent, name) = split(&self.path);
+        let dir = root.directory(parent)?;
+        let directory = identity(&dir.dir_metadata()?);
+        let mut options = OpenOptions::new();
+        options
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .follow(FollowSymlinks::No);
+        #[cfg(unix)]
+        options.mode(0o600);
+        #[cfg(windows)]
+        options.share_mode(1);
+        check()?;
+        let mut file = dir.open_with(&self.temporary, &options)?;
+        self.identity = Some(identity(&file.metadata()?));
+        let result = (|| {
+            store.note(self)?;
+            checkpoint("opened");
+            let (first, second) = bytes.split_at(bytes.len() / 2);
+            file.write_all(first)?;
+            checkpoint("partial");
+            file.write_all(second)?;
+            checkpoint("written");
+            file.sync_all()?;
+            checkpoint("flushed");
+            file.rewind()?;
+            let mut actual = vec![];
+            (&mut file)
+                .take(BYTES as u64 + 1)
+                .read_to_end(&mut actual)?;
+            if actual != bytes {
+                return Err(denied());
+            }
+            drop(file);
+            root.check(&grant.path)?;
+            let meta = dir.symlink_metadata(&self.temporary)?;
+            if !regular(&meta)
+                || self.identity.as_ref() != Some(&identity(&meta))
+                || identity(&root.directory(parent)?.dir_metadata()?) != directory
+            {
+                return Err(denied());
+            }
+            check()?;
+            #[cfg(unix)]
+            rustix::fs::renameat_with(
+                &dir,
+                &self.temporary,
+                &dir,
+                name,
+                rustix::fs::RenameFlags::NOREPLACE,
+            )?;
+            #[cfg(windows)]
+            dir.hard_link(&self.temporary, &dir, name)?;
+            checkpoint("published");
+            #[cfg(windows)]
+            dir.remove_file(&self.temporary)?;
+            #[cfg(unix)]
+            dir.open(".")?.sync_all()?;
+            checkpoint("directory");
+            self.verify(&root)?;
+            root.check(&grant.path)?;
+            checkpoint("verified");
+            Ok(())
+        })();
+        if result.is_err() {
+            self.clean(&dir);
+        }
+        result
+    }
+}
+
+fn checkpoint(_stage: &str) {
+    #[cfg(test)]
+    if std::env::var("CHAT_TEST_KILL").as_deref() == Ok(_stage) {
+        std::process::abort();
+    }
+}

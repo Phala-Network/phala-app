@@ -1,6 +1,8 @@
 //! Desktop-only authority. The renderer gets local display labels and per-run
 //! proofs. Only the native picker can introduce an ambient path.
 mod access;
+#[cfg(feature = "folder-create")]
+mod create;
 mod files;
 use access::{bounded, Store};
 #[cfg(test)]
@@ -41,11 +43,20 @@ struct Grant {
 struct Permissions {
     grants: Vec<Grant>,
     runs: HashMap<String, Run>,
+    #[serde(default)]
+    #[cfg(feature = "folder-create")]
+    journal: create::Journal,
+    // Keep the journal intact if this device temporarily runs a read-only build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg(not(feature = "folder-create"))]
+    journal: Option<Value>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Run {
     chat: String,
+    #[serde(default)]
+    create: bool,
     grants: Vec<String>,
     key: [u8; 32],
     until: SystemTime,
@@ -87,6 +98,27 @@ enum Action {
         chat: String,
         run: String,
         folders: Option<Vec<String>>,
+        #[serde(default)]
+        create: bool,
+    },
+    #[cfg(feature = "folder-create")]
+    Mode {
+        chat: String,
+        manual: Option<bool>,
+    },
+    #[cfg(feature = "folder-create")]
+    Create {
+        run: String,
+        step: String,
+        input: Value,
+        until: u64,
+        approved: bool,
+    },
+    #[cfg(feature = "folder-create")]
+    Outcome {
+        chat: String,
+        run: String,
+        step: String,
     },
     Resume {
         chat: String,
@@ -115,6 +147,8 @@ struct Handles {
     chosen: HashMap<String, Grant>,
     open: HashMap<String, Arc<Root>>,
     expiry: HashMap<String, SystemTime>,
+    #[cfg(feature = "folder-create")]
+    writing: HashMap<String, std::sync::Weak<Mutex<()>>>,
 }
 
 // Only permissions and their journal are serialized here. Never touch a picked drive under this lock.
@@ -319,7 +353,21 @@ impl Permissions {
                     self.grants.retain(|g| g.id != id);
                 }
             }
-            Action::Begin { chat, run, folders } => {
+            #[cfg(feature = "folder-create")]
+            Action::Mode { chat, manual } => {
+                return Ok(json!(self.journal.mode(chat, manual)));
+            }
+            #[cfg(feature = "folder-create")]
+            Action::Create { .. } | Action::Outcome { .. } => return Err(denied()),
+            Action::Begin {
+                chat,
+                run,
+                folders,
+                create,
+            } => {
+                if create && !cfg!(feature = "folder-create") {
+                    return Err(denied());
+                }
                 let selected = self.for_turn(&chat, folders.as_deref())?;
                 if selected.is_empty() {
                     return Ok(Value::Null);
@@ -328,13 +376,14 @@ impl Permissions {
                 let grants: Vec<_> = selected.iter().map(|g| g.id.clone()).collect();
                 let entry = self.runs.entry(run).or_insert_with(|| Run {
                     chat: chat.clone(),
+                    create,
                     grants: grants.clone(),
                     key: Key::generate().into(),
                     until: SystemTime::now() + Duration::from_secs(31 * 60),
                     results: HashMap::new(),
                     versions: HashMap::new(),
                 });
-                if entry.chat != chat || entry.grants != grants {
+                if entry.chat != chat || entry.grants != grants || entry.create != create {
                     return Err(denied());
                 }
                 return Ok(json!({"names":names,"token":entry.token()}));
@@ -344,7 +393,7 @@ impl Permissions {
                     return Ok(Value::Null);
                 };
                 return Ok(
-                    json!({"token":run.token(),"grants":run.grants,"results":run.results,"versions":run.versions, "expires":run.until.duration_since(SystemTime::UNIX_EPOCH).map_err(|_| denied())?.as_millis()}),
+                    json!({"token":run.token(),"create":run.create,"grants":run.grants,"results":run.results,"versions":run.versions, "expires":run.until.duration_since(SystemTime::UNIX_EPOCH).map_err(|_| denied())?.as_millis()}),
                 );
             }
             Action::Remember {
@@ -463,6 +512,10 @@ impl ChatFolders {
             {
                 return Ok(json!({"blocked":"noKeyStore","attached":false}).to_string());
             }
+            #[cfg(feature = "folder-create")]
+            if matches!(action, Action::Create { .. } | Action::Outcome { .. }) {
+                return bounded(move || Ok(Store::new(&account)?.control(action)?.to_string()));
+            }
             if matches!(action, Action::List { .. }) {
                 return bounded(move || Ok(Store::new(&account)?.control(action)?.to_string()));
             }
@@ -481,6 +534,19 @@ impl ChatFolders {
             until: u64,
         }
         local(move || {
+            #[cfg(feature = "folder-create")]
+            {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Card {
+                    chat: String,
+                    run: String,
+                    step: String,
+                }
+                if let Ok(Card { chat, run, step }) = serde_json::from_str(&request) {
+                    return bounded(move || Store::new(&account)?.card(&chat, &run, &step));
+                }
+            }
             let Read {
                 run,
                 folder,

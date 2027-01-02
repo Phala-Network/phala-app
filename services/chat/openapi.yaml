@@ -1206,7 +1206,11 @@ paths:
         **Folder.** Only for stored replies, without research or computer. Web search
         and links remain as requested. Refuse with `invalidRequest` if any requested
         batch or prerequisite is missing, including on a service without folders.
-        Never retry without the folder. Only `folder-read` exists today.
+        Never retry without the folder. Request `folder-read`, optionally followed by
+        `folder-create`. The latter adds `folder_create` for an existing directory,
+        with `content` for .txt or .md, or `rows` (arrays of literal strings) for
+        .csv or .xlsx. No replace. Eight new files per run, 64 KiB each and
+        64 KiB per create call including the JSON arguments.
         The model can ask for `folder_list`, `folder_search` (name or text), or
         `folder_read`. Each request names a folder by its zero-based index in
         `folder.names`. Paths are relative. The app enforces all permissions.
@@ -1390,7 +1394,10 @@ paths:
         Same owner and instance as events, plus the start token. Wrong token,
         disabled or ended run or no such step gives `notFound`. Fetch again
         after reconnect. Stop, lease loss, restart or expiry ends dispatch.
-        Two minutes without a result fails the reply with `timeout`. Never
+        Two minutes of silence fails the reply with `timeout`. While showing a
+        Manual creation question fetch the step every 30 seconds and again at
+        approval. Each fetch of a live creation renews its two minutes within
+        the original run deadline. Reads keep their fixed deadline. Never
         start work after Stop or expiry. A result already accepted is kept
         even on Stop. Only the first result counts. Results are shown as
         plain text using the existing tool_output and tool_result events.

@@ -102,7 +102,7 @@ once per backend version.
     including drafts left by an earlier package on the device.
   - Without `computer`, settings and run preparation including uploads stay out.
     Old tool steps, files given by replies and removal of stored data still work.
-- Only the `desktop-folder-read` test variant includes `folder-read`. Staging
+- Only the `desktop-folder-read` and `desktop-folder-create` test variants include `folder-read`. Staging
   selects both the renderer and the matching Cargo feature of `chat-host`.
   The service must separately advertise `folder-read`. All clients can render
   the ordinary tool steps. The native picker, grants, open directories and
@@ -112,8 +112,17 @@ once per backend version.
   one-based extracted lines within a file, PDF page or Excel sheet. A long
   line continues by Unicode character. Text search shows matching excerpts
   and their read positions. The app checks fresh bytes before reusing parsed
-  text in a bounded memory cache. Only digests and the ordinary step results
-  join the local sealed journal. The service waits two minutes per step.
+  text in a bounded memory cache. Reads keep digests and step results in
+  the local sealed journal. The service waits two minutes per read.
+- Only `desktop-folder-create` also includes `folder-create`, which requires
+  both batches on the service and in the package. It creates up to eight
+  documents per reply in existing directories, at most 64 KiB each. The
+  staged file is flushed, read back and published exclusively. Sealed
+  receipts record its grant, relative path, identity and SHA-256 digest.
+  A repeated step reconciles the receipt and never repeats the write.
+  Auto is initially selected. Manual waits for a decision on the complete
+  document and polls every 30 seconds until the run deadline. A finished
+  write can be reconciled into the existing tool part even after Stop.
   Stop revokes access locally before confirmation. Revocation or expiry
   discards cached text. Sign-out and account changes forget all permissions.
   A missing key requires explicit recovery. A sealed marker for each attached

@@ -1010,6 +1010,8 @@ dependencies = [
  "nsh-platform-android",
  "private-fs",
  "rfd",
+ "rust_xlsxwriter",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",
@@ -5655,6 +5657,15 @@ dependencies = [
  "siphasher",
  "toml",
  "triomphe",
+]
+
+[[package]]
+name = "rust_xlsxwriter"
+version = "0.109.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "295b2102d77be68afa36938222dad797b9a7a238b3feb15ba28b4a6233c61382"
+dependencies = [
+ "zip",
 ]
 
 [[package]]

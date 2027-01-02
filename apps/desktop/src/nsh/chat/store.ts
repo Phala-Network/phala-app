@@ -1,5 +1,6 @@
 import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked } from "nsh";
 import type { NativeFolders } from "./engine/folder-read";
+import { folderWriter } from "./package/folder-create";
 import { folderEngine } from "./package/folder-read";
 import { usesComputer } from "./package/computer";
 import { editsDocuments } from "./package/documents";
@@ -135,8 +136,10 @@ export function createChatStore(options: ChatStoreOptions) {
     return news;
   } } : options.storage;
   const lifetime = new AbortController();
+  const writing = options.host?.folders && folderWriter?.(options.signedIn ?? options.account, options.host.folders,
+    () => untracked(() => Boolean(features()?.folder?.includes("folder-read") && features()?.folder?.includes("folder-create"))));
   const folders = options.host?.folders && folderEngine?.(options.signedIn ?? options.account, options.host.folders, options.transport,
-    (model) => untracked(() => Boolean(features()?.folder?.includes("folder-read") && (!model || takesTools(model)))), options.host.readPdf, () => connecting, lifetime.signal);
+    (model) => untracked(() => Boolean(features()?.folder?.includes("folder-read") && (!model || takesTools(model)))), options.host.readPdf, () => connecting, lifetime.signal, writing);
   const engine: ChatEngine = createChatEngine({
     folders,
     transport: {
@@ -199,7 +202,7 @@ export function createChatStore(options: ChatStoreOptions) {
     // A message may wait for it.
     const answer = await options.transport.features(AbortSignal.timeout(10_000)).catch(() => undefined);
     if (!answer || lifetime.signal.aborted) return;
-    features.set({ ...answer, folder: folders && answer.folder?.includes("folder-read") ? ["folder-read"] : undefined, documents: editsDocuments ? answer.documents : undefined, workspace: usesComputer ? answer.workspace : undefined });
+    features.set({ ...answer, folder: folders && answer.folder?.includes("folder-read") ? answer.folder.filter((batch) => batch === "folder-read" || writing && batch === "folder-create") : undefined, documents: editsDocuments ? answer.documents : undefined, workspace: usesComputer ? answer.workspace : undefined });
     if (folders) await folders.refresh().catch(() => notify(t("error.folderUnavailable"), "neutral"));
     // Known in time for the question before a chat goes.
     if (answer.shares) void links.refresh().catch(() => {});

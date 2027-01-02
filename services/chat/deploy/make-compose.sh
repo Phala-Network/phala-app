@@ -50,7 +50,7 @@ jq -e --arg instance "$instance" '
   and (.origins | length > 0 and all(https))
   and (.gateway | test("^https://[a-z0-9.-]+/v1$"))
   and (.push == null or ((.push | keys == ["contact"]) and (.push.contact | test("^(mailto:|https://).+"))))
-  and ((has("folder") | not) or .folder == [] or .folder == ["folder-read"])
+  and ((has("folder") | not) or .folder == [] or .folder == ["folder-read"] or .folder == ["folder-read","folder-create"])
   and ((has("links") | not) or (.links | type == "boolean"))
   and (.list.url | test("^https://"))' "$settings" >/dev/null ||
     { echo "$settings does not hold what this needs, or not this instance" >&2; exit 1; }

@@ -302,3 +302,119 @@ async fn out_of_folder_steps_never_sends_a_folder_query_to_the_web(pool: PgPool)
     assert!(!last.contains("folder_search") && last.contains("web_search"));
     assert!(calls.searches.is_empty());
 }
+
+fn writing(config: &mut Config) {
+    enable(config);
+    config.folder.push(chat_service::FolderBatch::Create);
+    config.timing.folder_within = Duration::from_millis(600);
+}
+
+fn creation(chat: &ChatOnDevice) -> (Uuid, Uuid, Value) {
+    let script = json!([["folder_create",{"folder":0,"path":"report.md","content":"x".repeat(5100)}],["say","Saved."]]);
+    let (run, reply, mut body) = chat.first_run("worker", &script.to_string());
+    body["title"] = false.into();
+    body["folder"] =
+        json!({"names":["Notes"],"batches":["folder-read","folder-create"],"token":"a".repeat(64)});
+    (run, reply, body)
+}
+
+#[sqlx::test(migrations = false)]
+async fn creation_requires_both_batches_at_both_ends(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let read = Instance::start_with(&upstream, &pool, enable).await;
+    let incomplete = Instance::start_with(&upstream, &pool, |config| {
+        config.folder = vec![chat_service::FolderBatch::Create]
+    })
+    .await;
+    let there = device.at(incomplete.address).await;
+    let (run, _, mut body) = creation(&ChatOnDevice::new(&device));
+    assert!(
+        there
+            .get("/v1/features")
+            .await
+            .json()
+            .await
+            .get("folder")
+            .is_none()
+    );
+    for remote in [&device, &there, &device.at(read.address).await] {
+        assert_eq!(
+            remote.put_run(run, &body).await.kind().await,
+            "invalidRequest"
+        );
+    }
+    let both = Instance::start_with(&upstream, &pool, writing).await;
+    let there = device.at(both.address).await;
+    assert_eq!(
+        there.get("/v1/features").await.json().await["folder"],
+        body["folder"]["batches"]
+    );
+    body["folder"]["batches"] = json!(["folder-create"]);
+    assert_eq!(
+        there.put_run(run, &body).await.kind().await,
+        "invalidRequest"
+    );
+    assert_eq!(replies(&upstream), 0);
+    body["folder"]["batches"] = json!(["folder-read"]);
+    assert_eq!(there.put_run(run, &body).await.status, 201);
+    assert_eq!(there.ended(run).await["state"], "done");
+    assert!(
+        !upstream.calls.lock().unwrap().replies[0]["tools"]
+            .to_string()
+            .contains("folder_create")
+    );
+    assert_eq!(fetch(&there, run).await.status, 404);
+}
+
+#[sqlx::test(migrations = false)]
+async fn manual_review_renews_only_a_live_creation_and_reconnect_gets_the_same_step(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let both = Instance::start_with(&upstream, &pool, writing).await;
+    let there = device.at(both.address).await;
+    for finish in [true, false] {
+        let chat = ChatOnDevice::new(&there);
+        let (run, reply, body) = creation(&chat);
+        assert_eq!(there.put_run(run, &body).await.status, 201);
+        let mut stream = there.follow(run, 0).await;
+        let pending = loop {
+            let _ = stream.event().await.unwrap();
+            let step = fetch(&there, run).await.json().await["pending"].take();
+            if !step.is_null() {
+                break step;
+            }
+        };
+        drop(stream);
+        assert_eq!(pending["name"], "folder_create");
+        assert_eq!(pending["input"]["content"], "x".repeat(5100));
+        assert_eq!(
+            chat.read(&there, reply).await["parts"][1]["callId"],
+            pending["step"]
+        );
+        if finish {
+            for _ in 0..4 {
+                tokio::time::sleep(Duration::from_millis(190)).await;
+                assert_eq!(
+                    fetch(&there, run).await.json().await["pending"]["step"],
+                    pending["step"]
+                );
+            }
+            let result =
+                json!({"token":"a".repeat(64),"result":{"step":pending["step"],"text":"Created."}});
+            assert_eq!(
+                there
+                    .post_json(&format!("/v1/runs/{run}/folder"), &result)
+                    .await
+                    .status,
+                200
+            );
+            assert_eq!(there.ended(run).await["state"], "done");
+            assert_eq!(
+                chat.read(&there, reply).await["parts"][1]["output"]["text"],
+                "Created."
+            );
+        } else {
+            assert_eq!(there.ended(run).await["error"], "timeout");
+        }
+        assert_eq!(fetch(&there, run).await.status, 404);
+    }
+}

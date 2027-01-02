@@ -2875,11 +2875,9 @@ for (const width of [1280, 390]) test.describe(`the box at ${width}`, () => {
 });
 
 test("a queued message with an image is changed and saved, whatever the model of the chat reads by then", async ({ page }) => {
-  await open(page);
+  // Keep the queue open while the picture is read and the model is changed.
+  await pausedReply(page, "Here is the formula and an example.");
   const message = page.getByRole("textbox", { name: "Message", exact: true });
-  await message.fill("Which kind of database fits a growing online shop? Compare cost and speed.");
-  await message.press("Enter");
-  await expect(page.getByText("It carries nearly every shop")).toBeVisible();
   await page.getByRole("button", { name: "Add", exact: true }).click();
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("menuitem", { name: "Add images" }).click();

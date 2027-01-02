@@ -129,7 +129,7 @@ export function ShareSheet(props: { store: ChatStore; conversation: Conversation
         {(ready) => (
           <View class="gap-4">
             <Text class="text-sm font-medium text-foreground">{t("share.ready")}</Text>
-            <View class="rounded-(--radius-group) bg-muted px-4 py-2.5"><Text class="select-text text-sm leading-5 text-foreground">{ready().link}</Text></View>
+            <View class="rounded-(--radius-group) bg-muted px-4 py-2.5"><Text class="select-text text-sm text-foreground">{ready().link}</Text></View>
             <Muted text={t("share.until", { date: dayOf(ready().until) })} />
             <Muted text={t("share.anyone")} />
           </View>

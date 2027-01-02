@@ -127,7 +127,7 @@ function Heading(props: { item: Opened; actions: JSX.Element; onClose: () => voi
   // For a keyboard and a screen reader the preview begins here.
   requestAnimationFrame(() => close?.focus());
   return (
-    <View desktop={{ windowDrag: true }} class="h-14 flex-row items-center gap-1 pl-5" style={{ paddingRight: titleBar().right + 14 }}>
+    <View desktop={{ windowDrag: true }} class="h-(--height-bar) flex-row items-center gap-1 pl-5" style={{ paddingRight: titleBar().right + 14 }}>
       <Icon source={iconOf(props.item)} muted />
       <View class="ml-1 min-w-0 flex-1 flex-row items-baseline gap-2">
         <Text role="header" accessibilityLevel={2} accessibilityLabel={regionOf(props.item)} class="min-w-0 shrink truncate text-sm font-medium text-foreground">{titleOf(props.item)}</Text>

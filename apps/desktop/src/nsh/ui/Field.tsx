@@ -48,7 +48,7 @@ export function Field(props: FieldProps) {
         onChange={({ value }) => props.onChange(value)}
         onSubmit={() => props.onSubmit?.()}
       />
-      <If when={props.error}>{(error) => <Text ref={problem.set} role="alert" class="text-sm leading-5 text-destructive">{error()}</Text>}</If>
+      <If when={props.error}>{(error) => <Text ref={problem.set} role="alert" class="text-sm text-destructive">{error()}</Text>}</If>
     </View>
   );
 }

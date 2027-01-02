@@ -17,7 +17,7 @@ async function afterTwoWindows(off: "field" | "held") {
   const turns: Turn[] = [];
   const transport = {
     ...fakeService({ chats: storage, answer: (turn) => { turns.push(turn); return {}; } }).transport,
-    listModels: async () => chatModels({ data: [{ id: "m", supported_features: ["tools"], context_length: 200_000 }, { id: "plain" }] }),
+    listModels: async () => chatModels({ data: [{ id: "m", supported_features: ["tools"], context_length: 200_000 }, { id: "small", supported_features: ["tools"], context_length: 32_000 }, { id: "plain" }] }),
     features: async () => ({ workspace: { maxFileBytes: 1000, maxFiles: 2 }, search: { provider: "P", perDay: 1 }, research: { stepsPerDay: 18, maxSteps: 6 } }),
   };
   const open = async () => {
@@ -120,4 +120,20 @@ test("a draft that asks for a research says nothing of an ordinary message that 
   await store.unsent.edit(question!.id, "Edited", "m");
   await settle();
   expect(seen()[1]).toEqual([true, true]);
+});
+
+test("only the question of a plan that is changed stays one with a model that has no room for a research", async () => {
+  const { store, seen } = await afterTwoWindows("field");
+  store.setChatComputer(true);
+  store.setResearching(true);
+  store.sendDraft();
+  await settle();
+  await store.engine.saved();
+  const [question] = store.messages();
+  store.chooseModel("small");
+  store.setResearching(true);
+  expect([store.asks(), store.computerUse(store.asks()), store.computerUse({ model: "small", research: true })]).toEqual([{ model: "small", research: false }, "on", "research"]);
+  await store.unsent.edit(question!.id, "Edited", "small");
+  await settle();
+  expect(seen()[1]).toEqual([false, false]);
 });

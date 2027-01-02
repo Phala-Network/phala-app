@@ -175,15 +175,15 @@ export function ImportSheet(props: { store: ChatStore; account?: Account; /** No
           <View class="gap-3">
             <Muted text={t("import.about")} />
             <View class="gap-1">
-              <Text class="text-sm leading-5 text-foreground">{t("import.fromChatGpt")}</Text>
-              <Text class="text-sm leading-5 text-foreground">{t("import.fromClaude")}</Text>
-              <Text class="text-sm leading-5 text-foreground">{t("import.fromPhala")}</Text>
+              <Text class="text-sm text-foreground">{t("import.fromChatGpt")}</Text>
+              <Text class="text-sm text-foreground">{t("import.fromClaude")}</Text>
+              <Text class="text-sm text-foreground">{t("import.fromPhala")}</Text>
             </View>
-            <If when={trouble()}>{(text) => <Text role="alert" class="text-sm leading-5 text-destructive">{text()}</Text>}</If>
+            <If when={trouble()}>{(text) => <Text role="alert" class="text-sm text-destructive">{text()}</Text>}</If>
           </View>
         }>
           {(chats) => <Preview found={chats()} days={store.settings().autoDeleteDays} >
-            <If when={trouble()}>{(text) => <Text role="alert" class="text-sm leading-5 text-destructive">{text()}</Text>}</If>
+            <If when={trouble()}>{(text) => <Text role="alert" class="text-sm text-destructive">{text()}</Text>}</If>
             <If when={chats().old}>{(old) => <OldChatsAbout old={old()} account={props.account} codeMissing={Boolean(props.codeMissing)} />}</If>
             <Each of={chats().ask ?? []}>{(chat) => (
               <SettingRow title={chat().title} description={t(chat().project ? "old.deletedProject" : "old.deletedBefore")}>

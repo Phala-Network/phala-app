@@ -130,7 +130,7 @@ function StatusCard(props: { besideChat?: boolean }): JSX.Element {
       class={SUMMARY_CARD}
     >
       <ProtectionStatus card />
-      <If when={props.besideChat}><Text class="text-sm leading-5 text-muted-foreground">{t("overview.besideChat")}</Text></If>
+      <If when={props.besideChat}><Text class="text-sm text-muted-foreground">{t("overview.besideChat")}</Text></If>
       <If when={failedCheck()}>
         {(check) => (
           <View class="gap-0.5">

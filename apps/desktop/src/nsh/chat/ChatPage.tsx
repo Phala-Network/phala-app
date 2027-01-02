@@ -111,7 +111,7 @@ export function ChatPage(props: {
     const reply = wishing();
     if (reply) return { ...textFor(reply.id, ""), attachments: [], note: t("again.note"), asks: { model: store.model(), research: false }, save: (wish) => store.engine.retry(reply.id, store.model(), wish) };
     const item = queued();
-    return item && { ...textFor(item.id, item.text), attachments: item.attachments, note: t("queue.editing"), queued: true, asks: { model: item.model || store.model(), research: Boolean(item.research) }, save: (text) => store.unsent.changeQueued(item.id, text) };
+    return item && { ...textFor(item.id, item.text), attachments: item.attachments, note: t("queue.editing"), queued: true, asks: { model: item.model || store.model(), research: Boolean(item.research) && store.researches(item.model || store.model()) }, save: (text) => store.unsent.changeQueued(item.id, text) };
   };
 
   // Once the start is over, which ends with the models.
@@ -461,7 +461,7 @@ function Rest(props: { why: "stopped" | "damaged" | "newer"; onRetry: () => void
   const text = () => t(props.why === "stopped" ? "page.restStopped" : props.why === "newer" ? "page.restNewer" : "page.restDamaged");
   return (
     <View role="status" class="mx-auto w-full max-w-(--width-column) flex-row flex-wrap items-center gap-3 px-4 py-2">
-      <Text class="min-w-0 flex-1 text-sm leading-5 text-muted-foreground">{text()}</Text>
+      <Text class="min-w-0 flex-1 text-sm text-muted-foreground">{text()}</Text>
       <Button size="sm" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={props.onRetry} />
     </View>
   );
@@ -472,7 +472,7 @@ function Unread(props: { body: Conversation["body"]; onRetry: () => void }) {
   return (
     <View class="min-h-0 flex-1 items-center justify-center gap-3 px-4">
       <If when={props.body !== "absent" && props.body}>
-        <Text role="alert" class="max-w-sm text-center text-sm leading-5 text-muted-foreground">{t(props.body === "newer" ? "page.newer" : "page.unread")}</Text>
+        <Text role="alert" class="max-w-sm text-center text-sm text-muted-foreground">{t(props.body === "newer" ? "page.newer" : "page.unread")}</Text>
         <Button label={t("common.tryAgain")} icon={icons.rotateCw} onPress={props.onRetry} />
       </If>
     </View>

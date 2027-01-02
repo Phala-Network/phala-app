@@ -37,7 +37,7 @@ function Lost(props: { old: OldChats; /** Every chat that is not in the package 
         <Each of={shown()}>
           {(one) => (
             <View class="gap-1">
-              <Text class="text-sm leading-5 text-foreground">{one().title}</Text>
+              <Text class="text-sm text-foreground">{one().title}</Text>
               <Each of={lossesIn(one().losses)}>{(line) => <Muted text={line()} />}</Each>
             </View>
           )}
@@ -53,9 +53,9 @@ export function OldChatsAbout(props: { old: OldChats; account?: Account; codeMis
   return (
     <View class="gap-3">
       <If when={isOthers(props.old, props.account)} else={<If when={email}>{(address) => <Muted text={t("old.account", { email: address() })} />}</If>}>
-        <Text role="alert" class="text-sm leading-5 text-warning">{t("old.otherAccount", { email: email ?? "?" })}</Text>
+        <Text role="alert" class="text-sm text-warning">{t("old.otherAccount", { email: email ?? "?" })}</Text>
       </If>
-      <If when={props.codeMissing}><Text role="alert" class="text-sm leading-5 text-foreground">{t("old.codeFirst")}</Text></If>
+      <If when={props.codeMissing}><Text role="alert" class="text-sm text-foreground">{t("old.codeFirst")}</Text></If>
       <Lost old={props.old} />
       <Muted text={t("old.keep")} />
     </View>
@@ -114,7 +114,7 @@ export function OldChatsOutcome(props: { moved: Moved; old: OldChats; settings: 
   const [first, ...others] = outcomeOf(props.moved, props.old, props.settings);
   return (
     <View class="gap-3">
-      <Text role="status" class="text-sm font-medium leading-5 text-foreground">{first}</Text>
+      <Text role="status" class="text-sm font-medium text-foreground">{first}</Text>
       <View class="gap-1"><Each of={others}>{(line) => <Text class="select-text text-sm text-muted-foreground">{line()}</Text>}</Each></View>
       <Muted text={t("old.checked")} />
       <Lost old={props.old} alone />

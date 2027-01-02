@@ -37,8 +37,8 @@ export function Choices(): JSX.Element {
             <Scroll class="min-h-0 shrink" contentClass="gap-4 p-5">
               <View class="gap-2">
                 <Text role="header" class="text-base font-semibold text-foreground">{asked().title}</Text>
-                <Text class="text-sm leading-5 text-foreground">{asked().description}</Text>
-                <If when={asked().note}><Text class="text-sm leading-5 text-muted-foreground">{asked().note}</Text></If>
+                <Text class="text-sm text-foreground">{asked().description}</Text>
+                <If when={asked().note}><Text class="text-sm text-muted-foreground">{asked().note}</Text></If>
               </View>
               <If when={asked().actions.length < 2} else={
                 <View class="gap-2">

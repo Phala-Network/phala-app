@@ -40,7 +40,7 @@ export function RemovedSheet(props: { store: ChatStore; onClose: () => void }) {
       <View class="gap-3">
         <If when={list() !== "failed"} else={<Trouble text={t("removed.unread")} onAgain={() => { list.set(undefined); void read(); }} />}>
           <Muted text={t(!found() ? "removed.reading" : found()!.entries.length ? "removed.about" : "removed.none")} />
-          <If when={found()?.evicted}><Text role="status" class="text-sm leading-5 text-warning">{t("removed.evicted")}</Text></If>
+          <If when={found()?.evicted}><Text role="status" class="text-sm text-warning">{t("removed.evicted")}</Text></If>
           <View role="group" accessibilityLabel={t("removed.title")}>
             <Each of={found()?.entries ?? []} key={idOf}>
               {(entry) => (

@@ -85,7 +85,7 @@ export async function startShare({ services, report }: ShareConfig) {
 /** Whose page it is, whatever the link holds. */
 function Top(props: { children?: JSX.Element }) {
   return (
-    <View class="h-14 shrink-0">
+    <View class="h-(--height-bar) shrink-0">
       <View class="w-full max-w-[768px] flex-1 flex-row items-center gap-2 self-center px-4 sm:px-5">
         <Image src={phala} accessibilityElementsHidden class="size-5" />
         <Text class="min-w-0 flex-1 text-sm font-semibold text-foreground">Phala</Text>
@@ -100,7 +100,7 @@ const ICONS: Readonly<Record<Trouble, IconSource>> = { incomplete: icons.link, g
 function Without(props: { trouble?: Trouble; onRetry: () => void }) {
   return (
     <Scroll class="flex-1" contentClass="min-h-full items-center justify-center px-4 pb-24 pt-6">
-      <If when={props.trouble} else={<Text role="status" class="text-center text-sm leading-5 text-muted-foreground">{t("share.page.opening")}</Text>}>
+      <If when={props.trouble} else={<Text role="status" class="text-center text-sm text-muted-foreground">{t("share.page.opening")}</Text>}>
         {(trouble) => (
           <View class="w-full max-w-sm">
             <Step icon={ICONS[trouble()]} title={t(textOfTrouble(trouble()).title)} text={t(textOfTrouble(trouble()).about)}>
@@ -118,7 +118,7 @@ function About(props: { chat: SharedChat }) {
   return (
     <View class="w-full max-w-[768px] gap-1 self-center px-4 pb-3 pt-6 sm:px-5">
       <Text role="header" accessibilityLevel={1} class="select-text text-2xl font-medium tracking-[-0.018em] text-foreground">{props.chat.title}</Text>
-      <Text class="text-sm leading-5 text-muted-foreground">{t("share.page.dates", { made: dayOf(props.chat.sharedAt), until: dayOf(props.chat.expiresAt) })}</Text>
+      <Text class="text-sm text-muted-foreground">{t("share.page.dates", { made: dayOf(props.chat.sharedAt), until: dayOf(props.chat.expiresAt) })}</Text>
     </View>
   );
 }
@@ -129,7 +129,7 @@ function Note() {
     <View class="w-full max-w-[768px] self-center px-4 sm:px-5">
       <View class="flex-row items-start gap-2.5 rounded-(--radius-group) bg-muted px-4 py-3">
         <View class="pt-0.5"><Icon source={icons.info} muted /></View>
-        <Text class="min-w-0 flex-1 text-sm leading-5 text-foreground">{t("share.page.about")}</Text>
+        <Text class="min-w-0 flex-1 text-sm text-foreground">{t("share.page.about")}</Text>
       </View>
     </View>
   );

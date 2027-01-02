@@ -157,7 +157,7 @@ function More(props: { message: Message; actions: MessageActions; /** Begins to 
 /** Where a deleted message was, while others still follow it. */
 export function DeletedMessage(props: { message: Message; version: Version; actions: MessageActions }) {
   return (
-    <View class="min-h-8 flex-row flex-wrap items-center gap-2 py-2" classList={{ "justify-end": props.message.role === "user" }}>
+    <View class="min-h-7 flex-row flex-wrap items-center gap-2 py-2" classList={{ "justify-end": props.message.role === "user" }}>
       <Note text={t("message.deleted")} />
       <Versions message={props.message} version={props.version} actions={props.actions} />
     </View>
@@ -254,12 +254,12 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
               <View classList={{ "border-l-2 border-input pl-3": passage().quote }}>
                 <If when={!props.found(passage().place)} else={
                   <FoundText selectable document={asDocument(passage().text)} found={props.found(passage().place)}
-                    class={passage().quote ? "text-sm leading-5 text-muted-foreground" : "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground"} />
+                    class={passage().quote ? "text-sm text-muted-foreground" : "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground"} />
                 }>
                 {/* A heading, as over a reply. Without a role a browser leaves the label out. */}
                 <Text role={passage().place === own() ? "header" : undefined} accessibilityLevel={passage().place === own() ? 2 : undefined}
                   accessibilityLabel={passage().quote ? t("message.quoted", { text: passage().text }) : passage().place === own() ? t("message.sent", { text: passage().text }) : undefined}
-                  class="select-text" classList={{ "text-sm leading-5 text-muted-foreground": passage().quote, "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground": !passage().quote }}>{passage().text}</Text>
+                  class="select-text" classList={{ "text-sm text-muted-foreground": passage().quote, "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground": !passage().quote }}>{passage().text}</Text>
                 </If>
               </View>
             )}
@@ -309,7 +309,7 @@ function EditedMessage(props: { message: UserMessage; edits: Edits; actions: Mes
   return (
     <View class={`w-full gap-1 rounded-(--radius-composer) ${WRITING} p-1.5`}>
       <MessageInput ref={field} label={t("message.edit")} testID="edited" maxLines={12} value={text()} onChange={(value) => props.edits.write(props.message.id, value)} onSubmit={send} onEscape={props.onCancel} />
-      <If when={unreadable()}><Text role="alert" class="px-3 text-sm leading-5 text-destructive">{t("composer.textOnly")}</Text></If>
+      <If when={unreadable()}><Text role="alert" class="px-3 text-sm text-destructive">{t("composer.textOnly")}</Text></If>
       <View class="flex-row justify-end gap-2">
         <Button label={t("common.cancel")} onPress={props.onCancel} />
         <Button variant="primary" label={t("composer.send")} disabled={!canSend()} onPress={send} />
@@ -462,7 +462,7 @@ export function Reply(props: {
       <If when={(streaming() || settled()) && !planned() ? props.actions : undefined}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
       <FileCards message={props.message} onOpen={props.actions && ((file) => props.actions!.openGiven(props.message, file))} onSave={props.saveFile && props.actions?.saveGiven} />
       {/* As high as the lines that may take its place, with the mark where theirs is. */}
-      <If when={streaming() && !stopping() && thinking()}><View class="min-h-8 pointer-coarse:min-h-(--touch) justify-center"><WorkingMark working /></View></If>
+      <If when={streaming() && !stopping() && thinking()}><View class="min-h-7 pointer-coarse:min-h-(--touch) justify-center"><WorkingMark working /></View></If>
       <If when={streaming() && !stopping() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
       <If when={stopping() && (props.reconnecting || stopsSlowly())}><Note text={t(props.reconnecting ? "message.stopsLater" : "message.stopping")} /></If>
       <ComputerUse message={props.message} working={streaming() && !stopping()} onStop={props.actions?.stop} />
@@ -486,7 +486,7 @@ export function Reply(props: {
           <View role="alert" class="flex-row items-start gap-2 rounded-(--radius-group) bg-destructive/10 px-4 py-3">
             <View class="pt-0.5"><Icon source={error().kind === "verification" ? icons.shieldX : icons.triangleAlert} color={toneColor("danger")} /></View>
             <View class="min-w-0 flex-1 gap-2">
-              <Text class="text-sm leading-5 text-foreground">{errorText(error().kind)}</Text>
+              <Text class="text-sm text-foreground">{errorText(error().kind)}</Text>
               <If when={error().kind === "verification" ? undefined : props.actions}>
                 {(actions) => (
                   <View class="flex-row gap-2">
@@ -575,7 +575,7 @@ function Part(props: { part?: MessagePart; /** A step of a research that broke o
     <If when={search()}>{(part) => <WebSearch part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>
     <If when={page()}>{(part) => <LinkedPage part={part()} active={props.active} open={props.open} onToggle={props.onToggle} onText={props.onText && (() => props.onText!(part()))} />}</If>
     <If when={plan()}>{(part) => <ResearchStep part={part()} broken={props.broken} open={props.open} onToggle={props.onToggle} />}</If>
-    <If when={props.part?.type === "steer" ? props.part : undefined}>{(part) => <Text class="text-sm leading-5 text-muted-foreground">{t("research.added", { text: part().text })}</Text>}</If>
+    <If when={props.part?.type === "steer" ? props.part : undefined}>{(part) => <Text class="text-sm text-muted-foreground">{t("research.added", { text: part().text })}</Text>}</If>
     <If when={step()}>{(part) => <ComputerStep part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>
   </>;
   return (
@@ -613,7 +613,7 @@ function Reasoning(props: { part: ReasoningPart; /** As much of it as shows now.
   return (
     <View class="gap-2">
       <PressTarget accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-        class={`-ml-2 min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
+        class={`-ml-2 min-h-7 pointer-coarse:min-h-(--touch) flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
         <WorkingMark working={props.active} />
         <Text class="text-sm text-muted-foreground">{label()}</Text>
         <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted />
@@ -622,7 +622,7 @@ function Reasoning(props: { part: ReasoningPart; /** As much of it as shows now.
       </PressTarget>
       <If when={props.open}>
         <Unfold class="rounded-(--radius-group) bg-muted px-4 py-3">
-          <Text class="select-text text-sm leading-6 text-muted-foreground">{props.text}</Text>
+          <Text class="select-text text-sm leading-normal text-muted-foreground">{props.text}</Text>
         </Unfold>
       </If>
     </View>

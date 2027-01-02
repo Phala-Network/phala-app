@@ -59,7 +59,7 @@ export function FileBody(props: FileBodyProps) {
       <If when={!content()}><Loading text={t("preview.loading")} /></If>
       <If when={content() === "failed"}>
         <View class="flex-1 items-center justify-center gap-3 px-6">
-          <Text role="alert" class="max-w-sm text-center text-sm leading-5 text-muted-foreground">{t("file.failed")}</Text>
+          <Text role="alert" class="max-w-sm text-center text-sm text-muted-foreground">{t("file.failed")}</Text>
           <Button label={t("common.tryAgain")} icon={icons.rotateCw} onPress={() => void load()} />
         </View>
       </If>
@@ -94,7 +94,7 @@ function Nothing(props: { why: Why; item: FileItem; saveFile?: SaveFile }) {
   return (
     <View class="flex-1 items-center justify-center gap-4 px-6">
       <Icon source={icons.fileText} size={32} muted />
-      <Text role="status" class="max-w-sm text-center text-sm leading-5 text-muted-foreground">{text()}</Text>
+      <Text role="status" class="max-w-sm text-center text-sm text-muted-foreground">{text()}</Text>
       <If when={props.saveFile}>{(saveFile) => <Button label={t("file.download")} icon={icons.download} onPress={() => void saveItem(props.item, saveFile())} />}</If>
     </View>
   );
@@ -104,7 +104,7 @@ function Written(props: { name: string; children: JSX.Element }) {
   return <Scroll focusable role="group" accessibilityLabel={props.name} class="min-h-0 flex-1" contentClass="px-4 py-4">{props.children}</Scroll>;
 }
 
-const Prose = (props: { text: string }) => <Text class="select-text text-sm leading-6 text-foreground">{props.text}</Text>;
+const Prose = (props: { text: string }) => <Text class="select-text text-sm leading-normal text-foreground">{props.text}</Text>;
 
 function Bar(props: { children: JSX.Element }) {
   return <View class="min-h-11 flex-row flex-wrap items-center gap-1 border-b border-border px-3 py-1.5">{props.children}</View>;

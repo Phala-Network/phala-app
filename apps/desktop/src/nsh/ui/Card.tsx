@@ -3,7 +3,7 @@ import { Text, View, type JSX } from "nsh";
 export const SURFACE = "gap-(--gap-card) rounded-(--radius-card) bg-card p-(--gap-card)";
 
 /** The ground of what the user said. */
-export const BUBBLE = "max-w-[78%] gap-2 rounded-(--radius-bubble) bg-accent px-[18px] py-2.5";
+export const BUBBLE = "max-w-[78%] gap-2 rounded-(--radius-bubble) bg-accent px-4 py-2";
 
 /** Of a card or another part of a page or a sheet, one step above the titles of its rows. */
 export const SECTION_TITLE = "text-base font-semibold text-foreground";

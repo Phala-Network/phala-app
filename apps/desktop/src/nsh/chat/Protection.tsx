@@ -49,7 +49,7 @@ export function ProtectionSheet(props: { store: ChatStore; sample?: string; onCl
             </State>
           }>
             <State verification={channel()} title={t("protect.blocked")} text={why()}>
-              <Text class="text-sm leading-5 text-foreground">{t("protect.blockedText")}</Text>
+              <Text class="text-sm text-foreground">{t("protect.blockedText")}</Text>
               <View class="flex-row pt-1"><Button variant="primary" label={t("composer.checkAgain")} icon={icons.rotateCw} onPress={() => void store.connect()} /></View>
             </State>
           </If>
@@ -63,8 +63,8 @@ export function ProtectionSheet(props: { store: ChatStore; sample?: string; onCl
             <Each of={["limitDevice", "limitAccount", ...(store.features().search ? ["limitSearch" as const] : []), ...(store.features().search?.links ? ["limitLinks" as const] : []), ...(platform.os === "web" ? ["limitPage" as const] : []), "limitFlaws", "limitAnswers"] as const}>
               {(limit) => (
                 <View class="flex-row gap-2">
-                  <Text class="text-sm leading-5 text-muted-foreground" accessibilityLabel="">•</Text>
-                  <Text class="min-w-0 flex-1 text-sm leading-5 text-muted-foreground">{t(`protect.${limit()}`, { provider: store.features().search?.provider ?? "" })}</Text>
+                  <Text class="text-sm text-muted-foreground" accessibilityLabel="">•</Text>
+                  <Text class="min-w-0 flex-1 text-sm text-muted-foreground">{t(`protect.${limit()}`, { provider: store.features().search?.provider ?? "" })}</Text>
                 </View>
               )}
             </Each>
@@ -133,7 +133,7 @@ function State(props: { verification: Verification; title?: string; text: string
       <View class="pt-0.5"><Icon source={mark().icon} size={20} color={toneColor(mark().tone)} /></View>
       <View class="min-w-0 flex-1 gap-1">
         <If when={props.title}><Text class="text-sm font-semibold text-foreground">{props.title}</Text></If>
-        <Text class="text-sm leading-5 text-foreground">{props.text}</Text>
+        <Text class="text-sm text-foreground">{props.text}</Text>
         {props.children}
       </View>
     </View>
@@ -147,7 +147,7 @@ function Check(props: { title: string; text: string; result: Result; last?: bool
       <View class="pt-0.5"><Icon source={result().icon} color={toneColor(result().tone)} /></View>
       <View class="min-w-0 flex-1 gap-0.5">
         <Text class="text-sm font-medium text-foreground">{props.title}</Text>
-        <Text class="text-sm leading-5 text-muted-foreground">{props.text}</Text>
+        <Text class="text-sm text-muted-foreground">{props.text}</Text>
         <Text class={`text-sm ${TONE_TEXT[result().tone]}`}>{t(`protect.${result().text}`)}</Text>
       </View>
     </View>

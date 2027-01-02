@@ -45,7 +45,7 @@ export const TEE = "TEE";
 export function TeeMark(): JSX.Element {
   return (
     <View class="shrink-0 flex-row items-center">
-      <Text class="text-[11px] font-medium leading-4 text-success">{TEE}</Text>
+      <Text class="text-[12px] font-medium leading-4 text-success">{TEE}</Text>
     </View>
   );
 }

@@ -73,7 +73,7 @@ function Place(props: LineProps) {
 /** Off, the globe is struck through, as a microphone is. */
 function Search(props: LineProps) {
   const { store } = props;
-  const plans = () => props.asks.research && store.researches(props.asks.model) && !store.selected().temporary;
+  const plans = () => props.asks.research;
   const can = () => store.searches(props.asks.model) && !plans();
   /** Why it stays off, whatever the user chose for the chat. */
   const why = () => plans() ? t("webSearch.plan") : store.models().some(({ id }) => id === props.asks.model) && !can() ? t("webSearch.otherModel") : undefined;

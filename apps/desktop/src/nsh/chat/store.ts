@@ -339,7 +339,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const proving = () => online() && !selected().binnedUntil && (state().channel.state === "verifying" || (open() && !models().length && listings() > 0));
   /** The rest of a chat is still being read. What is sent to it now waits on this device for that. */
   const readingIn = (chat: Conversation) => open() && !chat.binnedUntil && (chat.body === "absent" || Boolean(!chat.body && chat.behind));
-  const unreadableIn = (chat: Conversation, attachments: readonly Attachment[]) => attachments.some(({ type }) => type === "image") && modelIn(chat)?.acceptsImages === false;
+  const unreadableIn = (chat: Conversation, attachments: readonly Attachment[], by = modelIn(chat)) => attachments.some(({ type }) => type === "image") && by?.acceptsImages === false;
 
   const sendDraft = (id = selected().id): "sent" | "queued" | "proving" | "waits" | undefined => {
     const chat = conversationOf(id);
@@ -407,8 +407,8 @@ export function createChatStore(options: ChatStoreOptions) {
       });
       options.onModelChange?.(id);
     },
-    /** Whether the model of the open chat cannot read them. */
-    unreadable: (attachments: readonly Attachment[]) => unreadableIn(selected(), attachments),
+    /** Whether the model of the open chat, or the one named, cannot read them. */
+    unreadable: (attachments: readonly Attachment[], by?: string) => unreadableIn(selected(), attachments, by ? models().find(({ id }) => id === by) : undefined),
     thinking: computed(() => thinking.of(selected(), model())),
     /** For the open chat and its model, and for later chats with that model. */
     chooseThinking(value: string) {
@@ -451,7 +451,7 @@ export function createChatStore(options: ChatStoreOptions) {
     push,
     unsent, dictations, aloud, features: () => features() ?? {}, searches, linksToAsk, researches,
     /** What the next message of the open chat asks, unless another one is being written. */
-    asks: (): Asks => ({ model: model(), research: Boolean(unsent.draft().research) }),
+    asks: (): Asks => ({ model: model(), research: Boolean(unsent.draft().research) && researches(model()) && !selected().temporary }),
     /** What such a message of the open chat may do with the user's computer: only with `on` it is offered. `off`: the user turned it off there. `preparing` and `offline` pass by themselves. `unavailable`: it cannot be had now, though it is chosen. The rest say why it cannot be chosen. */
     computerUse({ model, research }: Asks): ComputerUse {
       const listed = models().some(({ id }) => id === model);
@@ -460,7 +460,7 @@ export function createChatStore(options: ChatStoreOptions) {
       if (settings.computer === false) return "settings";
       if (listed && !takesTools(model)) return "otherModel";
       if (unsent.withoutComputer()) return "off";
-      if (research && researches(model)) return "research";
+      if (research) return "research";
       if (!online() || channel.state === "failed") return "offline";
       if (history.settingsUnreadable || history.state === "failed" || (models().length && !listed)) return "unavailable";
       if (mayCompute() && computerReady) return listed ? "on" : "preparing";

@@ -1,7 +1,7 @@
-import { announce, cleanup, createMotion, effect, fontScale, keyboardFrame, keymap, lifecycle, platform, Scroll, signal, Storage, Text, untracked, View, type ViewRef, windowSize, type InputRef } from "nsh";
+import { announce, cleanup, createMotion, effect, keyboardFrame, keymap, lifecycle, platform, Scroll, signal, Storage, Text, untracked, View, type ViewRef, windowSize, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
-import { ActionMenu, Button, Hint, Icon, IconButton, icons, isCovered, isPhone, isTiny, LIT_QUIET, PressTarget, SWAP, TONE_TEXT, toneColor, type IconSource, WRITING } from "../ui";
+import { ActionMenu, Button, Hint, Icon, IconButton, icons, isCovered, isPhone, isTiny, LIT_QUIET, PressTarget, sizeOf, SWAP, TONE_TEXT, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri, takeOne } from "./attachments";
 import { type Dictated, type DictationField, withSpoken } from "./dictation";
@@ -10,7 +10,7 @@ import { withQuote } from "./engine/quote";
 import type { Attachment, Conversation } from "./engine/types";
 import { t } from "./i18n";
 import { askAboutLinks, asksAboutLinks } from "./LinkedPage";
-import { MessageInput } from "./MessageInput";
+import { BESIDE, MessageInput, WRITTEN } from "./MessageInput";
 import { ModelName, ModelPicker } from "./ModelPicker";
 import { notify } from "../ui/Notifications";
 import { binDate, restore } from "./dialogs";
@@ -27,8 +27,12 @@ const LONG_PASTE = 4000;
 const UNKEPT = "chat.draftsUnkept";
 /** The height that the field needs beside files and notes: header, one row of files, field, buttons. */
 const ROOMY = 280;
-/** The field is higher than this with more than one line: one is 40, with the space around it. */
-const TWO_LINES = 50;
+/** Between two things in a row of the box. */
+const GAP = 4;
+/** What the add button takes of the row that it shares with the text. */
+const ADD = sizeOf(platform.desktop ? "height-composer" : "touch") + GAP;
+/** More than this is never one line, and need not be measured. */
+const LINE_LENGTH = 300;
 
 /** Files on their way into the composer: dropped on the page, or pasted. */
 interface Incoming {
@@ -191,7 +195,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     problems.set([]);
     store.unsent.writeDraft((draft) => ({ ...draft, attachments: draft.attachments.filter((item) => item.id !== id) }));
   };
-  const wrongModel = () => store.unreadable(attachments());
+  const wrongModel = () => store.unreadable(attachments(), props.editing?.asks.model);
   let left = false;
   effect(() => {
     if (lifecycle() !== "active") left = true;
@@ -339,13 +343,20 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   /** How wide the box may be: less than the window where a file is open beside the chat. */
   const room = signal(0);
   const narrow = () => (room() || windowSize().width) < 560;
-  /** In a narrow box a second line of text takes the whole width. It stays so until the field is empty, as with the width the lines change too. */
-  const spread = signal(false);
-  effect(() => { if (!text()) spread.set(false); });
+  const composing = signal("");
+  /** With what an input method is still composing, which the field shows too. */
+  const shown = () => text() + composing();
+  const measurable = () => Boolean(shown()) && shown().length <= LINE_LENGTH && !shown().includes("\n");
+  /** How wide it is as one line, and the row and the buttons at its end. These are alike in both forms of the box, so it cannot go back and forth between them. */
+  const line = signal(0);
+  const row = signal(0);
+  const end = signal(0);
+  effect(() => { if (!measurable()) line.set(0); });
+  const fits = () => !shown() || (measurable() && (!row() || line() <= row() - ADD - GAP - end() - 2 * BESIDE - 2));
   /** Somebody dictates into the empty field. The bar then takes its row, so that the box does not move. What went wrong needs more room. */
   const listens = () => Boolean(dictation()) && !text() && dictation()!.state().step !== "failed";
-  /** One row, as long as there is nothing but words: the field between its buttons. They all stay the same ones when that changes, with the keyboard's place and an open menu. */
-  const slim = () => !(narrow() && spread()) && !cramped() && !props.editing && (!dictation() || listens()) && !researches() && !problems().length && !wrongModel() && !waits();
+  /** One row, as long as there is nothing but one line of words: the field between its buttons. Else the text has the whole width, and the buttons stand below it. They all stay the same ones when that changes, with the keyboard's place and an open menu. */
+  const slim = () => fits() && !attachments().length && !reading().length && !cramped() && !props.editing && (!dictation() || listens()) && !researches() && !problems().length && !wrongModel() && !waits();
 
   /** Such a chat is only read. What was written for it is back once it is restored. */
   const binned = () => Boolean(store.selected().binnedUntil);
@@ -363,7 +374,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
       {/* The list of models stands above or below both, so that it covers neither the text nor its button. */}
       <View ref={(view: ViewRef) => box.set(view)} class="gap-2">
       {/* Its empty places belong to the field. */}
-      <View onPress={() => input?.focus()} focusable={false} accessible={false} class={`cursor-text gap-1 rounded-(--radius-composer) ${WRITING}`} classList={{ "p-1": cramped(), "p-(--pad-composer)": !cramped() && !slim(), "p-[7px]": slim(), "border-dashed border-input": Boolean(store.selected().temporary) }}>
+      <View onPress={() => input?.focus()} focusable={false} accessible={false} class={`cursor-text gap-1 rounded-(--radius-composer) ${WRITING}`} classList={{ "p-1": cramped(), "p-[7px]": !cramped(), "border-dashed border-input": Boolean(store.selected().temporary) }}>
         <If when={!cramped() && props.editing}>
           <View class="flex-row items-center gap-2 pl-3">
             <Text class="min-w-0 flex-1 text-xs text-muted-foreground">{props.editing!.note}</Text>
@@ -383,9 +394,14 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
             <Each of={reading()} key={({ id }) => id}>{(item) => <View ref={(view: ViewRef) => showAdded(item().id, view)}><ReadingChip reading={item()} /></View>}</Each>
           </Scroll>
         </If>
-        <View class="flex-row items-center gap-1" classList={{ "flex-wrap": !cramped() || Boolean(dictation()) }}>
+        <If when={measurable()}>
+          <View accessibilityElementsHidden class="absolute size-0 overflow-hidden opacity-0" style={{ pointerEvents: "none" }}>
+            <View class="absolute w-[9999px] items-start"><Text class={WRITTEN} style={{ numberOfLines: 1 }} onLayout={({ bounds }) => line.set(bounds.size.width)}>{shown()}</Text></View>
+          </View>
+        </If>
+        <View onLayout={({ bounds }) => row.set(bounds.size.width)} class="flex-row items-center gap-1" classList={{ "flex-wrap": !cramped() || Boolean(dictation()) }}>
           {/* A line of its own, or the place that its buttons leave. */}
-          <View onLayout={({ bounds }) => { if (slim() && text() && bounds.size.height > TWO_LINES * fontScale()) spread.set(true); }} class="min-w-0" classList={{ "flex-1": slim() || cramped(), "w-full": !slim() && !cramped(), "pl-10 pointer-coarse:pl-[calc(var(--touch)+4px)]": slim(), "opacity-0": slim() && listens() }}>
+          <View class="min-w-0" classList={{ "flex-1": slim() || cramped(), "w-full": !slim() && !cramped(), "opacity-0": slim() && listens() }} style={{ paddingLeft: slim() ? ADD : 0 }}>
             <MessageInput
               ref={input}
               autoFocus={platform.desktop || Boolean(props.editing)}
@@ -398,6 +414,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               onSubmit={send}
               onEscape={ends()}
               keys={props.editing || text() || dictation() ? undefined : { [EDIT_LAST_KEYS]: props.onEditLast, [REGENERATE_KEYS]: props.onRegenerate }}
+              onCompositionChange={({ text }) => composing.set(text)}
               onPaste={({ text: pasted, files, uris }) => {
                 if (!files.length && !uris.length) {
                   if (props.editing || full() || pasted.length < LONG_PASTE) return input?.insertText(pasted);
@@ -408,23 +425,21 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
           </View>
           <If when={cramped()}>{blocker(() => input?.blur())}</If>
           <Each of={cramped() ? [] : wrongModel() ? [...problems(), t("composer.textOnly")] : problems()}>
-            {(problem) => <Text role="alert" class="w-full px-3 text-sm leading-5 text-destructive">{problem}</Text>}
+            {(problem) => <Text role="alert" class="w-full px-3 text-sm text-destructive">{problem}</Text>}
           </Each>
           <If when={waits() && !cramped()}>
             <View class="w-full flex-row items-center gap-2 pl-3 pr-1">
-              <Text class="min-w-0 flex-1 text-sm leading-5 text-muted-foreground">{t("composer.waits")}</Text>
+              <Text class="min-w-0 flex-1 text-sm text-muted-foreground">{t("composer.waits")}</Text>
               <Button size="xs" label={t("common.cancel")} onPress={holdBack} />
             </View>
           </If>
           <If when={!dictation()} else={<View classList={{ "w-full": !slim(), "absolute inset-0 justify-center": slim() }}><DictationBar dictation={dictation()!} sends={!props.editing} /></View>}>
             {/* Before the field to the eye, but after it for the keyboard, in one row as in two. */}
-            <If when={!cramped()}><View class="cursor-default" classList={{ "absolute bottom-0.5 left-0": slim() }} style={swapped()}>{attach()}</View></If>
-            <View class="min-w-0 cursor-default flex-row items-center gap-1" classList={{ "flex-1 justify-end": !slim() && !cramped(), "self-end pb-0.5": slim() }} style={swapped()}>
-              <If when={!cramped()}>
-                <If when={researches() && !props.editing}><TurnedOn icon={icons.listChecks} label={t("research.on")} off={t("research.turnOff")} onPress={() => { store.setResearching(false); refocus(); }} /></If>
-                <If when={!slim()}><View class="flex-1" /></If>
-                <DictateButton dictations={store.dictations} onPress={dictate} />
-              </If>
+            <If when={!cramped()}><View class="cursor-default" classList={{ "absolute inset-y-0 left-0 justify-center": slim() }} style={swapped()}>{attach()}</View></If>
+            <If when={!cramped() && researches() && !props.editing}><TurnedOn icon={icons.listChecks} label={t("research.on")} off={t("research.turnOff")} onPress={() => { store.setResearching(false); refocus(); }} /></If>
+            <If when={!cramped() && !slim()}><View class="flex-1" /></If>
+            <View onLayout={({ bounds }) => end.set(bounds.size.width)} class="min-w-0 cursor-default flex-row items-center gap-1" style={swapped()}>
+              <If when={!cramped()}><DictateButton dictations={store.dictations} onPress={dictate} /></If>
               {sending()}
             </View>
           </If>
@@ -521,7 +536,7 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; 
           <View role={current().later ? "status" : "alert"} class="min-h-11 flex-row flex-wrap items-center gap-2 rounded-(--radius-group) px-4 py-2"
             classList={{ "bg-destructive/10": current().tone === "danger", "bg-warning/10": current().tone === "warning", "bg-muted": current().tone === "neutral" }}>
             <Icon source={current().icon} color={toneColor(current().tone)} />
-            <Text class="min-w-0 flex-1 basis-48 text-sm leading-5 text-foreground">{current().text}</Text>
+            <Text class="min-w-0 flex-1 basis-48 text-sm text-foreground">{current().text}</Text>
             <If when={current().retry}>{(label) => (
               <View class="flex-row items-center gap-2" classList={{ "ml-auto": Boolean(current().later) }}>
                 <If when={current().later}>{(later) => <Button size="xs" variant="ghost" label={t("vault.later")} onPress={() => { later()(); props.onDone(); }} />}</If>

@@ -34,9 +34,9 @@ export function Reading(props: { item: PreviewItem }) {
     <Scroll focusable role="group" accessibilityLabel={props.item.title} class="min-h-0 flex-1" contentClass="gap-3 px-4 py-4">
       <Each of={piecesOf(props.item.source, props.item.passages)}>
         {(piece) => (
-          <If when={piece().passage} else={<Text class="select-text text-sm leading-6 text-foreground">{piece().text}</Text>}>
+          <If when={piece().passage} else={<Text class="select-text text-sm leading-normal text-foreground">{piece().text}</Text>}>
             <View role="group" accessibilityLabel={t("links.passage")} class="border-l-2 border-success bg-muted px-3 py-2">
-              <Text class="select-text text-sm leading-6 text-foreground">{piece().text}</Text>
+              <Text class="select-text text-sm leading-normal text-foreground">{piece().text}</Text>
             </View>
           </If>
         )}

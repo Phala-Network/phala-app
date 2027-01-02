@@ -15,11 +15,11 @@ export function Summary(props: { compaction: AssistantMessage; modelName: string
   const tokens = () => props.compaction.responses.reduce((sum, { usage }) => sum + (usage ? usage.inputTokens + usage.outputTokens : 0), 0);
   return (
     <View class="gap-2 py-2">
-      <View class="min-h-8 flex-row items-center gap-3">
+      <View class="min-h-7 flex-row items-center gap-3">
         <Line />
         <If when={props.compaction.status !== "streaming"} else={<Text role="status" class="text-xs text-muted-foreground">{t("compact.running")}</Text>}>
           <PressTarget accessibilityLabel={t("compact.done")} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-            class={`min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-1 rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
+            class={`min-h-7 pointer-coarse:min-h-(--touch) flex-row items-center gap-1 rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
             <Text class="text-xs text-muted-foreground">{t("compact.done")}</Text>
             <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted />
           </PressTarget>

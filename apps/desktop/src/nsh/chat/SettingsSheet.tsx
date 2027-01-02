@@ -233,7 +233,7 @@ export function ChatSettings(props: ChatSettingsProps) {
             <Select compact label={t("settings.textSize")} value={textSize.value()} options={TEXT_SIZES.map((value) => ({ value, label: t(`settings.textSize.${value}`) }))} onChange={textSize.set} />
           </SettingRow>
           {/* Nothing to set, but a phone has no tip at the button that says it. */}
-          <If when={store.dictations.available()}><Text class="py-2 text-sm leading-5 text-muted-foreground">{t("common.pair", { name: t("dictation.title"), value: aboutDictation(store.dictations) })}</Text></If>
+          <If when={store.dictations.available()}><Text class="py-2 text-sm text-muted-foreground">{t("common.pair", { name: t("dictation.title"), value: aboutDictation(store.dictations) })}</Text></If>
         </Section>
         <Section title={t("settings.chats")}>
           <SettingRow title={t("import.title")} description={t("import.setting")}>

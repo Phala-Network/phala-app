@@ -194,7 +194,7 @@ function Locked(props: { vault: VaultStore; state: Shown<"locked">; place: Signa
         <If when={sets().length}>
           <View class="gap-1">
             <Each of={sets()} key={({ id }) => id}>
-              {(set) => <Text class="text-center text-sm leading-5 text-muted-foreground">{`${madeOn(set())} · ${lastDay(set())}`}</Text>}
+              {(set) => <Text class="text-center text-sm text-muted-foreground">{`${madeOn(set())} · ${lastDay(set())}`}</Text>}
             </Each>
           </View>
         </If>

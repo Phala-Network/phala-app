@@ -2113,6 +2113,19 @@ test("the menu of the message box stays open, with its place, when the width cha
   await expect(add).toBeFocused();
 });
 
+test("each text size counts from the usual one, whichever was chosen before", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page);
+  const size = () => page.getByText("Search chats", { exact: true }).first().evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+  await page.keyboard.press("Control+,");
+  await page.getByRole("tab", { name: "Chat", exact: true }).click();
+  for (const [name, points] of [["Large", 14.95], ["Larger", 16.9], ["Small", 12.19], ["Standard", 13], ["Larger", 16.9]]) {
+    await page.getByRole("combobox", { name: "Text size" }).click();
+    await page.getByRole("option", { name, exact: true }).click();
+    await expect.poll(size).toBeCloseTo(points, 1);
+  }
+});
+
 test("the settings keep the keyboard's place when their names go from a column to a list", async ({ page }) => {
   const size = (width) => page.setViewportSize({ width, height: 844 });
   await size(825);
@@ -2779,7 +2792,7 @@ for (const [width, locale] of [[360, "en"], [390, "en"], [360, "zh-CN"], [1280, 
       const rows = async () => (await box(add)).top > (await box(field)).bottom - 4 ? 2 : 1;
       expect(await rows()).toBe(1);
       await field.fill("A question that is long enough to go on in a second line, whatever the width of the page is, as it says the same thing in many more words than it would ever need to, and then some.");
-      await expect.poll(rows).toBe(width < 600 ? 2 : 1);
+      await expect.poll(rows).toBe(2);
       await field.fill("");
       await expect.poll(rows).toBe(1);
       await place.click();
@@ -2811,6 +2824,98 @@ test("the line under the message box speaks of the message that is being changed
   await expect(place).toHaveAccessibleName(/^Where this chat works: Cloud computer/);
   await page.keyboard.press("Escape");
   await expect(place).toHaveAccessibleName(/^Where this chat works: No computer/);
+});
+
+for (const width of [1280, 390]) test.describe(`the box at ${width}`, () => {
+  test.use({ viewport: { width, height: 844 }, hasTouch: width < 600, isMobile: width < 600 });
+
+  test("a second line of text takes the whole width, with the buttons below it, and nobody who types notices", async ({ page }) => {
+    await open(page);
+    const field = page.getByRole("textbox", { name: "Message", exact: true });
+    const add = page.getByRole("button", { name: "Add", exact: true });
+    const look = async () => { const [text, button] = [await field.boundingBox(), await add.boundingBox()]; return { tall: button.y >= text.y + text.height, height: text.height, width: text.width }; };
+    expect(await field.evaluate((node) => { const { fontSize, lineHeight } = getComputedStyle(node); return [fontSize, lineHeight]; })).toEqual(width < 600 ? ["16px", "24px"] : ["15px", "22px"]);
+    const one = await look();
+    expect(one.tall).toBe(false);
+    await field.click();
+    // One character at a time over the border and back: each length has one form, whichever way it is reached.
+    const forms = [];
+    const size = async () => { await page.waitForTimeout(60); const now = await look(); expect((await look()).tall).toBe(now.tall); return now; };
+    const most = Math.floor((one.width - 20) / (width < 600 ? 16 : 15)) + 6;
+    await page.keyboard.insertText("字".repeat(most - 12));
+    for (let length = most - 12; length < most; length++) { forms.push((await size()).tall); await page.keyboard.insertText("字"); }
+    expect(forms[0]).toBe(false);
+    expect(forms.at(-1)).toBe(true);
+    expect(forms.filter((tall, at) => at && tall !== forms[at - 1])).toHaveLength(1);
+    const tall = await size();
+    expect(tall.width).toBeGreaterThan(one.width + 60);
+    for (let length = most; length > most - 12; length--) { await page.keyboard.press("Backspace"); expect((await size()).tall).toBe(forms[length - 1 - (most - 12)]); }
+    // The caret stays in the middle of the words, and the field keeps the keyboard.
+    for (let step = 0; step < 2; step++) await page.keyboard.press("ArrowLeft");
+    await page.keyboard.insertText("中".repeat(14));
+    await expect.poll(async () => (await look()).tall).toBe(true);
+    await expect(field).toBeFocused();
+    expect(await field.evaluate((node) => node.selectionStart)).toBe(most - 12 - 2 + 14);
+    // An input method goes on composing over the border.
+    await field.fill("字".repeat(most - 12));
+    const input = await page.context().newCDPSession(page);
+    const pinyin = "zhong'wen'shu'ru'fa'zhong'wen";
+    for (let end = 1; end <= pinyin.length; end++) await input.send("Input.imeSetComposition", { text: pinyin.slice(0, end), selectionStart: end, selectionEnd: end });
+    await expect.poll(async () => (await look()).tall).toBe(true);
+    await expect(field).toBeFocused();
+    await input.send("Input.insertText", { text: "中文输入法" });
+    await expect(field).toHaveValue("字".repeat(most - 12) + "中文输入法");
+    // Lines that are short count too, and so does a pasted text.
+    await field.fill("a\nb");
+    await expect.poll(async () => (await look()).tall).toBe(true);
+    await field.fill("");
+    await expect.poll(look).toEqual(one);
+  });
+});
+
+test("a queued message with an image is changed and saved, whatever the model of the chat reads by then", async ({ page }) => {
+  await open(page);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await message.fill("Which kind of database fits a growing online shop? Compare cost and speed.");
+  await message.press("Enter");
+  await expect(page.getByText("It carries nearly every shop")).toBeVisible();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Add images" }).click();
+  await (await chooser).setFiles({ name: "Photo.png", mimeType: "image/png", buffer: await page.screenshot({ clip: { x: 0, y: 0, width: 40, height: 40 } }) });
+  await expect(page.getByRole("button", { name: "Remove Photo.png" })).toBeVisible();
+  await message.fill("What is this?");
+  await message.press("Enter");
+  await page.getByRole("button", { name: /^Model: / }).click();
+  await page.getByRole("option", { name: /^GLM 5\.3, / }).click();
+  await page.getByRole("button", { name: "Options for What is this?" }).click();
+  await page.getByRole("menuitem", { name: "Edit" }).click();
+  await expect(page.getByText("This model reads text only.", { exact: false })).toHaveCount(0);
+  await message.fill("What is that?");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Options for What is that?" })).toBeVisible();
+});
+
+test("the question of a plan stays one while it is changed, also with a model that has no room for a research", async ({ browser }) => {
+  const page = await (await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })).newPage();
+  await route(page);
+  await open(page);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  const search = page.getByRole("switch", { name: /^Web search/ });
+  await search.click();
+  await page.getByRole("button", { name: "Turn on", exact: true }).click();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Deep research" }).click();
+  await message.fill("How do the tides in the harbour work?");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByRole("group", { name: "Research plan" })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("button", { name: /^Model: / }).click();
+  await page.getByRole("option", { name: /^Qwen2\.5 7B/ }).click();
+  await expect(search).toBeChecked();
+  await page.getByRole("button", { name: "Edit message", exact: true }).last().click();
+  await expect(search).not.toBeChecked();
+  await expect(search).toHaveAccessibleName(/writes a plan/);
+  await expect(placeIn(page)).toHaveAccessibleName(/^Where this chat works: No computer/);
 });
 
 for (const [width, words] of [[1280], [390], [390, "Womit kann ich Ihnen heute bei Ihrer Arbeit weiterhelfen?"], [360, "Womit kann ich Ihnen heute bei Ihrer Arbeit weiterhelfen?"]]) {

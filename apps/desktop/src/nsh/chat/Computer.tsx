@@ -70,9 +70,9 @@ export function ComputerStep(props: { part: ToolPart; active: boolean; open: boo
     <If when={!props.part.output?.file}>
       <View class="gap-2">
         <PressTarget disabled={!opens()} accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-          class="min-h-8 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control)">
+          class="min-h-7 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control)">
           <If when={props.active && props.part.state === "input-available"} else={<Icon source={icons.monitor} size={14} muted />}><WorkingMark working /></If>
-          <Text class="line-clamp-2 min-w-0 shrink text-sm leading-5 text-muted-foreground">{label()}</Text>
+          <Text class="line-clamp-2 min-w-0 shrink text-sm text-muted-foreground">{label()}</Text>
           <If when={opens()}><Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted /></If>
         </PressTarget>
         <If when={props.open && opens()}>

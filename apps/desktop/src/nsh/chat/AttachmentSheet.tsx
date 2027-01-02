@@ -27,7 +27,7 @@ function FileText(props: { file: FilePart; onClose: () => void }) {
   return (
     <SheetFrame open title={props.file.name} description={`${t("attach.text")} · ${extentOf(props.file)}`} onClose={props.onClose}>
       <SheetContent footer={<Button label={t(copied() ? "common.copied" : "attach.copyText")} onPress={() => void copy()} />}>
-        <Text class="select-text text-sm leading-5 text-foreground">{props.file.text}</Text>
+        <Text class="select-text text-sm text-foreground">{props.file.text}</Text>
       </SheetContent>
     </SheetFrame>
   );

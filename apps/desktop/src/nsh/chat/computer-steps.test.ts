@@ -28,7 +28,7 @@ test("the work is one line that opens to the steps, and what went wrong on the w
   await app.waitFor("text:Exit code: 2");
   await app.press("label:Failed · Looking for the workbook");
   await app.waitFor("text:ls uploads/*.xlsx");
-  expect(app.count("text:Exit code: 2")).toBe(2);
+  expect(app.count("text:Exit code: 2")).toBe(1);
   expect(app.count("label:/^Thought/")).toBe(2);
   // The last step is where the work ended, so that one counts.
   await ask("Open the old workbook.", "as it is damaged");

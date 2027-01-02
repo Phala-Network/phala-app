@@ -9,7 +9,7 @@ import type { AssistantMessage, Attachment, Conversation, GivenFile, Message, Me
 import { passagesOf } from "./engine/quote";
 import { WISHES } from "./engine/wire";
 import { toHtml } from "./formats";
-import { countText, errorText, t } from "./i18n";
+import { errorText, t } from "./i18n";
 import type { Found } from "./find";
 import { asDocument, readMarkdown } from "./markdown-document";
 import { type CodeFolds, FoundText, Markdown } from "./Markdown";
@@ -25,8 +25,8 @@ import type { SaveFile } from "./save-file";
 import { smoothText } from "./smooth-text";
 import type { ThinkingLevel } from "./thinking";
 import type { ReturnedEdit } from "./unsent";
-import { ComputerNote, ComputerStep, documentLabel, type End, filesNote, hasDetails, Line, StepDetails, stepsIcon, stepsLabel } from "./Computer";
-import { pageDescription, PageDetails, pageLabel, pageSent, readingOf, UnreadLinks } from "./LinkedPage";
+import { ComputerNote, ComputerStep, reasonOf, stepLabel, type End, filesNote, hasDetails, Line, StepDetails, stepsIcon, workLabel } from "./Computer";
+import { pageDescription, PageDetails, pageSent, readingOf, UnreadLinks } from "./LinkedPage";
 import { unreadLinks } from "./engine/links";
 import { costOf, isPlan, isResearchStart, linksFor, openPlan, plannedFor, startedPlan, workIn } from "./engine/research";
 import { PlanCard, ReadSources, type ResearchOffer, ResearchStep, SteerBar, WorkLine } from "./Research";
@@ -601,22 +601,10 @@ function Steps(props: { steps: readonly ShownPart[]; onDocument?: MessageActions
   const only = () => several() ? undefined : at(0);
   const documentId = (part: ToolPart) => part.state === "output-available" && part.output?.text;
   const openDocument = (part: ToolPart) => { const id = documentId(part); if (id) props.onDocument?.(id); };
-  const label = () => {
-    const lastPage = pages().at(-1), lastTool = tools().at(-1);
-    if (props.active && thinks() && several()) return t("message.thinking");
-    if (lastPage) {
-      if (pages().length === 1 || props.active) return pageLabel(lastPage, props.active);
-      const read = pages().filter((part) => part.read).length;
-      const missed = pages().length - read;
-      return [read && countText("links.read", read), missed && countText("links.missed", missed)].filter(Boolean).join(" · ");
-    }
-    if (!lastTool) {
-      const first = thought(0);
-      return first ? thoughtLabel(first, props.active) : "";
-    }
-    if (documents()) return tools().length === 1 || props.active ? documentLabel(lastTool, props.active) : countText("document.steps", tools().length);
-    return stepsLabel(tools(), { thinks: thinks(), active: props.active, end: props.end });
-  };
+  const label = () => tools().length || pages().length
+    ? workLabel(pages().length ? pages() : tools(), { thinks: thinks(), active: props.active, end: props.end })
+    : thoughtLabel(thought(0)!, props.active);
+  const reason = (part: ToolPart) => part.error || (!props.active && part.state === "input-available") ? reasonOf(part) : "";
   const icon = () => pages().length ? "link" : documents() ? "document" : tools().length ? stepsIcon(tools()) : "thought";
   const onlyPage = () => several() ? undefined : page(0);
   const toggle = () => {
@@ -641,6 +629,7 @@ function Steps(props: { steps: readonly ShownPart[]; onDocument?: MessageActions
           <If when={pages().some(({ read }) => read?.more)}><Text class="text-xs text-muted-foreground">{t("links.shortened")}</Text></If>
           <If when={only() && thought(0)}>{(part) => <ThoughtTime part={part()} active={props.active} />}</If>
         </Line>
+        <If when={documents() && !several() ? step(0) : undefined}>{(part) => <If when={reason(part())}>{(text) => <Note text={text()} />}</If>}</If>
         <If when={open()}>
           <If when={several()} else={<>
             <If when={page(0)}>{(part) => <PageDetails part={part()} onText={props.onText} />}</If>
@@ -651,10 +640,10 @@ function Steps(props: { steps: readonly ShownPart[]; onDocument?: MessageActions
               <Each of={props.steps.map(({ index }) => index)}>
                 {(index, place) => <>
                   <If when={page(place())}>{(part) => <View class="gap-2">
-                    <Line label={pageLabel(part(), isLast(place()))} accessibilityLabel={pageDescription(part())} icon="link" active={isLast(place())} opens={pageSent(part())} open={props.isOpen(index())} onToggle={() => props.onToggle(index())} />
+                    <Line label={stepLabel(part(), isLast(place()))} accessibilityLabel={pageDescription(part())} icon="link" active={isLast(place())} opens={pageSent(part())} open={props.isOpen(index())} onToggle={() => props.onToggle(index())} />
                     <If when={props.isOpen(index()) && pageSent(part())}><PageDetails part={part()} onText={props.onText} /></If>
                   </View>}</If>
-                  <If when={documents() ? step(place()) : undefined}>{(part) => <Line label={documentLabel(part(), isLast(place()))} icon="document" active={isLast(place())} opens={Boolean(documentId(part()) && props.onDocument)} onToggle={() => openDocument(part())} />}</If>
+                  <If when={documents() ? step(place()) : undefined}>{(part) => <View><Line label={stepLabel(part(), isLast(place()))} icon="document" active={isLast(place())} opens={Boolean(documentId(part()) && props.onDocument)} onToggle={() => openDocument(part())} /><If when={reason(part())}>{(text) => <Note text={text()} />}</If></View>}</If>
                   <If when={documents() ? undefined : step(place())}>{(part) => <ComputerStep part={part()} active={isLast(place()) && part().state === "input-available"} open={props.isOpen(index())} onToggle={() => props.onToggle(index())} />}</If>
                   <If when={thought(place())}>{(part) => (
                     <View class="gap-2">

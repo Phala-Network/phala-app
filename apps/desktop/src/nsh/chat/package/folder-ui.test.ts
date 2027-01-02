@@ -74,13 +74,14 @@ else {
     await place(app, "Workshop$");
     await app.type("id:composer", "When is the workshop?");
     await app.press("role:button[Send]");
-    const line = "label:/^Read 2 files · 1 search · 1 step failed/";
+    const line = "label:Last step failed · Read 2 files · 1 search";
     await app.waitFor(line, { timeout: 30_000 });
     expect(app.count("label:Read agenda.md")).toBe(0);
     await app.press(line);
     await app.press("label:Read agenda.md");
     await app.waitFor("text:Thursday, 10 am — workshop");
     expect(app.count("label:Could not read old/plan.pdf")).toBe(1);
+    expect(app.count("text:/^It could not be opened/")).toBe(1);
     await app.press("label:/^Account: /");
     await app.press("text:Settings");
     await app.press("role:tab[Privacy and security]");

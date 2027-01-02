@@ -5,7 +5,8 @@ import type { AssistantMessage, GivenFile, Message, ToolPart } from "./engine/ty
 import { countText, sentences, t, type TextKey } from "./i18n";
 import { savedAs } from "./preview/FileCards";
 import { saveItem } from "./preview/save";
-import { hasFailed, isDocumentStep, isFolderStep, isOthersStep, workEnd } from "./reply-parts";
+import { hasFailed, isDocumentStep, isFolderStep, isOthersStep, isPending, workEnd, type WorkPart } from "./reply-parts";
+import { pageLabel } from "./LinkedPage";
 import type { ChatStore } from "./store";
 
 const TOLD = "chat.computerStep";
@@ -28,55 +29,85 @@ const described = ({ input }: ToolPart) => words(input.description).slice(0, 200
 
 export type End = NonNullable<ReturnType<typeof workEnd>>["how"];
 
-/** The same for somebody who does not read commands. What failed is said only where the work ended with it, or nothing more could be done. */
-function plainLabelOf(part: ToolPart, active: boolean, end: End | undefined): string {
-  if (known(ENDS, part.error) || folderStep(part) && !end) return labelOf(part, active);
-  const isCommand = part.name === "run_command", about = isCommand && described(part);
-  if (isCommand ? !about : hasFailed(part) && end !== "stopped") {
-    return !isCommand && end ? labelOf(part, false) : t(`computer.work.${active ? "running" : end ?? "done"}`);
-  }
-  const label = about || labelOf(part, active || part.state === "input-available");
-  return end ? `${t(`computer.end.${end}`)} · ${label}` : label;
-}
+type Stage = "running" | "done" | "failed" | "unfinished";
+const stageOf = (part: WorkPart): Stage => hasFailed(part) ? "failed" : isPending(part) ? "unfinished" : "done";
 
-/** One line that says what was done, or why not. `active`: what follows it has yet to begin. */
-function labelOf(part: ToolPart, active: boolean): string {
-  const { name, state, error, output } = part;
-  const stage = error ? "failed" : active ? "running" : state === "input-available" ? "unfinished" : "done";
+/** What one step did, with its path and how far it came. `plain`: for somebody who does not read commands. */
+function labelOf(part: WorkPart, stage: Stage, plain: boolean): string {
+  if (part.type === "page") return part.error ? reasonOf(part) : pageLabel(part, stage === "running");
+  if (isDocumentStep(part)) return documentLabel(part, stage === "running");
+  const { name, state, error } = part;
   if (folderStep(part)) {
     const action = known(["list", "search", "read"], name.slice("folder_".length));
     return action ? t(`folderStep.${action}.${stage}`, { path: words(part.input.path) || t("folderStep.root"), query: words(part.input.query) }) : t("folderStep.step");
   }
   if (error && !["invalid", "refused", "tooLarge", "storageFull", "limit"].includes(error)) return t(`computer.${known(ENDS, error) ?? "unavailable"}`);
-  if (name === "run_command" && described(part)) return described(part);
+  if (name === "run_command" && described(part)) return stage === "failed" || stage === "unfinished" ? `${t(`computer.end.${stage}`)} · ${described(part)}` : described(part);
   const [command] = words(part.input.command).trim().split("\n");
-  if (name === "run_command" && command) return t(stage === "done" && (output?.killed || output?.exit) ? "computer.run.failed" : `computer.run.${stage}`, { command });
+  if (name === "run_command" && command) return plain ? t(`computer.work.${stage}`) : t(`computer.run.${stage}`, { command });
   const file = nameOf(part);
   if (name === "write_file" && file) return t(`computer.write.${stage}`, { name: file });
   if (name === "edit_file" && file) return t(`computer.edit.${stage}`, { name: file });
   if (name === "give_file" && file) return t(`computer.give.${stage}`, { name: file });
-  if (isOthersStep(part)) return t(stage === "done" ? "computer.otherTool" : "computer.otherToolUnfinished", { name });
+  if (isOthersStep(part)) return t(state === "input-available" ? "computer.otherToolUnfinished" : "computer.otherTool", { name });
   return t("computer.invalid");
 }
 
-/** Why a step failed, or what else to know of how it ended. */
-function noteOf({ error, output, shortened }: ToolPart): string {
+/** What was read and searched in a folder. */
+function folderSummary(steps: readonly ToolPart[]): string {
+  const done = steps.filter((part) => stageOf(part) === "done");
+  const read = new Set(done.filter(({ name }) => name === "folder_read").map(({ input }) => `${input.folder} ${words(input.path)}`)).size;
+  const searched = done.filter(({ name }) => name === "folder_search").length;
+  return [read ? countText("folder.read", read) : !searched && done.length && t("folder.looked"), searched && countText("folder.searched", searched)].filter(Boolean).join(" · ");
+}
+
+/**
+ * The one line for work of every kind. While it goes on it says what is done now. Then one step says what it did,
+ * and several how the work ended and how many they were: what the model got over is told only inside.
+ * `thinks`: the last of it is a thought. `end`: the work of the reply ended with these, and not well.
+ */
+export function workLabel(steps: readonly WorkPart[], { thinks, active, end }: { thinks?: boolean; active?: boolean; end?: End } = {}): string {
+  const last = steps.at(-1)!, stage = stageOf(last);
+  if (active) return thinks ? t("message.thinking") : labelOf(last, "running", true);
+  const stopped = end === "stopped" && t("computer.end.stopped");
+  if (steps.length === 1) return stopped && stage !== "failed" ? `${stopped} · ${labelOf(last, stage === "done" ? stage : "running", true)}` : labelOf(last, stage, true);
+  const how = stopped || end && t(end === "failed" ? "computer.lastFailed" : "computer.end.unfinished");
+  if (last.type === "page" || isDocumentStep(last)) {
+    const read = steps.filter((part) => part.type === "page" && part.read).length;
+    const summary = last.type === "tool" ? countText("document.steps", steps.length)
+      : read ? countText("links.read", read) : countText("links.missed", steps.length);
+    return [how, summary].filter(Boolean).join(" · ");
+  }
+  // Nothing more could be done after it.
+  if (end === "failed" && known(ENDS, last.error)) return labelOf(last, stage, true);
+  const found = folderStep(last) && folderSummary(steps.filter((part) => part.type === "tool"));
+  return [how || !folderStep(last) && t("computer.work.done"), found || countText("computer.steps", steps.length)].filter(Boolean).join(" · ");
+}
+
+/** Why a step of any kind did not end well. */
+export function reasonOf(part: WorkPart): string {
+  if (part.type === "page") return part.error ? pageLabel(part, false) : part.read ? "" : t("step.unfinished");
+  if (isDocumentStep(part) && hasFailed(part)) return t(part.error === "unavailable" ? "document.unavailable" : "document.offered");
+  const { error, output, state } = part;
+  if (!hasFailed(part)) return state === "input-available" ? t("step.unfinished") : "";
+  // The words for the model are fixed English.
+  if (folderStep(part)) return t(`folderStep.${output?.text?.startsWith("File changed") ? "changed" : known(["invalid", "unavailable"], error) ?? "refused"}`);
   const limit = known(LIMITS, output?.killed);
+  if (error === "refused" && output?.text?.trim()) return output.text.trim().split("\n")[0]!;
   return sentences(
-    error === "tooLarge" ? t("computer.tooLarge") : error === "storageFull" ? t("computer.storageFull") : error === "limit" ? t("computer.limit") : undefined,
+    error && t(`computer.${known(["tooLarge", "storageFull", "limit", "invalid", "refused", ...ENDS], error) ?? "unavailable"}`),
     limit && t(`computer.killed.${limit}`),
     Boolean(output?.exit) && t("computer.exit", { code: String(output!.exit) }),
-    output?.places !== undefined && countText("computer.places", output.places),
-    (shortened || output?.length !== undefined) && t("computer.beginning"),
   );
 }
 
-/** Why a step failed, in a line below its name. */
-function reasonOf(part: ToolPart): string {
-  if (folderStep(part) || !hasFailed(part) || known(ENDS, part.error)) return "";
-  return noteOf({ ...part, shortened: undefined, output: part.output && { killed: part.output.killed, exit: part.output.exit } })
-    || (part.error === "refused" ? words(part.output?.text).trim().split("\n")[0]! : "") || t("computer.invalid");
-}
+/** What else to know of a step. */
+const noteOf = (part: ToolPart) => sentences(
+  // What the computer said is already there.
+  !writtenBy(part).startsWith(reasonOf(part)) && reasonOf(part),
+  part.output?.places !== undefined && countText("computer.places", part.output.places),
+  (part.shortened || part.output?.length !== undefined) && t("computer.beginning"),
+);
 
 /** What opens: a step, a thought, or several of them. */
 export function Line(props: { label: string; accessibilityLabel?: string; icon: "folder" | "computer" | "thought" | "link" | "document"; active: boolean; open?: boolean; /** Whether there is something to open. */ opens?: boolean; onToggle: () => void; /** Beside it. */ children?: JSX.Element }) {
@@ -91,8 +122,8 @@ export function Line(props: { label: string; accessibilityLabel?: string; icon: 
   );
 }
 
-export function documentLabel({ name, state, error }: ToolPart, active: boolean) {
-  if (error) return t("document.writeFailed");
+function documentLabel({ name, state, error }: ToolPart, active: boolean) {
+  if (error || state === "output-error") return t("document.writeFailed");
   if (state === "input-available") return t(active ? "document.changing" : "document.interrupted");
   return t(name === "document_create" ? "document.created" : "document.updated");
 }
@@ -103,7 +134,9 @@ const inputOf = (part: ToolPart) => folderStep(part) ? "" : (isOthersStep(part) 
 const editOf = ({ name, input }: ToolPart) => name === "edit_file" && words(input.old_string) ? { before: words(input.old_string), after: words(input.new_string) } : undefined;
 /** Why a folder step failed is told to the model in fixed words. */
 const writtenBy = (part: ToolPart) => folderStep(part) && part.error ? "" : part.output?.text?.replace(/\n$/, "") ?? "";
-export const hasDetails = (part: ToolPart) => Boolean(inputOf(part) || editOf(part) || writtenBy(part) || noteOf(part));
+/** Where there is nothing else to show of a step. A file that it gave is among those below the reply. */
+const pathOf = (part: ToolPart) => inputOf(part) || editOf(part) || writtenBy(part) || part.output?.file ? "" : words(part.input.path) || (folderStep(part) ? "/" : "");
+export const hasDetails = (part: ToolPart) => Boolean(inputOf(part) || editOf(part) || writtenBy(part) || pathOf(part) || noteOf(part));
 
 /** What is in a step. Models and programs wrote it, so it is shown as text and nothing else. */
 export function StepDetails(props: { part: ToolPart }) {
@@ -112,45 +145,32 @@ export function StepDetails(props: { part: ToolPart }) {
       <If when={inputOf(props.part)}>{(input) => <Passage title={t(props.part.name === "run_command" ? "computer.command" : "computer.content")} text={input()} />}</If>
       <If when={editOf(props.part)}>{(edit) => <><Passage title={t("computer.before")} text={edit().before} /><Passage title={t("computer.after")} text={edit().after} /></>}</If>
       <If when={writtenBy(props.part)}>{(written) => <Passage title={t(!folderStep(props.part) ? "computer.output" : props.part.name === "folder_read" ? "computer.content" : "folder.files")} text={written()} />}</If>
+      <If when={pathOf(props.part)}>{(path) => <Passage title={t("step.path")} text={path()} />}</If>
       <If when={noteOf(props.part)}>{(note) => <Text class="text-xs leading-4 text-muted-foreground">{note()}</Text>}</If>
     </Unfold>
   );
 }
 
+/** The same step among others, or opened, where its command may be read. */
+export const stepLabel = (part: WorkPart, active = false) => labelOf(part, active ? "running" : stageOf(part), false);
+
 /** One step among others, or one that an app did in a chat that was taken over. */
 export function ComputerStep(props: { part: ToolPart; active: boolean; open: boolean; onToggle: () => void }) {
-  const label = () => [hasFailed(props.part) && described(props.part) && t("computer.end.failed"), labelOf(props.part, props.active)].filter(Boolean).join(" · ");
+  const label = () => stepLabel(props.part, props.active);
+  /** Opened, it is among the details. */
+  const reason = () => !props.open && hasFailed(props.part) && reasonOf(props.part) !== label() ? reasonOf(props.part) : "";
   const opens = () => hasDetails(props.part);
   return (
     <View class="gap-2">
       <View>
         <Line label={label()} icon={iconOf(props.part)} active={props.active} open={props.open} opens={opens()} onToggle={props.onToggle} />
-        <If when={reasonOf(props.part)}>{(reason) => <Text class="line-clamp-2 pl-5 text-xs leading-4 text-muted-foreground">{reason()}</Text>}</If>
+        <If when={reason()}>{(reason) => <Text class="line-clamp-2 pl-5 text-xs leading-4 text-muted-foreground">{reason()}</Text>}</If>
       </View>
       <If when={props.open && opens()}><StepDetails part={props.part} /></If>
     </View>
   );
 }
 
-/** What was read and searched in a folder. */
-function folderSummary(steps: readonly ToolPart[]): string {
-  const done = steps.filter(({ state }) => state === "output-available");
-  const read = new Set(done.filter(({ name }) => name === "folder_read").map(({ input }) => `${input.folder} ${words(input.path)}`)).size;
-  const searched = done.filter(({ name }) => name === "folder_search").length;
-  const missed = steps.length - done.length;
-  return [read ? countText("folder.read", read) : !searched && done.length && t("folder.looked"), searched && countText("folder.searched", searched), missed && countText("folder.missed", missed)].filter(Boolean).join(" · ");
-}
-
-/** The line for steps that follow one another: what goes on now, then what was done, or how it ended if not well. `thinks`: the last of them is a thought. */
-export function stepsLabel(steps: readonly ToolPart[], { thinks, active, end }: { thinks: boolean; active: boolean; end?: End }): string {
-  const last = steps.at(-1)!, count = steps.length;
-  if (active) return thinks ? t("message.thinking") : plainLabelOf(last, true, undefined);
-  const stopped = end === "stopped" && t("computer.end.stopped");
-  // The one that was stopped did not fail.
-  if (folderStep(last)) return [stopped, folderSummary(stopped ? steps.filter(({ state }) => state !== "input-available") : steps)].filter(Boolean).join(" · ");
-  if (count === 1 || known(ENDS, last.error)) return plainLabelOf(last, false, end);
-  return `${stopped || t(end === "failed" ? "computer.lastFailed" : end ? "computer.end.unfinished" : "computer.work.done")} · ${countText("computer.steps", count)}`;
-}
 export const stepsIcon = (steps: readonly ToolPart[]) => iconOf(steps[0]!);
 
 function Passage(props: { title: string; text: string }) {

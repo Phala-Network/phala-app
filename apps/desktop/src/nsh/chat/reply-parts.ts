@@ -1,6 +1,6 @@
 // What of a reply's parts has a place on the page.
 import type { StoredDocument } from "./engine/stored";
-import type { AssistantMessage, MessagePart, ToolPart } from "./engine/types";
+import type { AssistantMessage, MessagePart, PagePart, ToolPart } from "./engine/types";
 
 export type DocumentFor = (step: string, id?: string) => Pick<StoredDocument, "step" | "id" | "from"> | undefined;
 
@@ -53,7 +53,9 @@ export const isDocumentStep = (part: ToolPart) => part.name.startsWith("document
 /** A step that an app did in a chat that was taken over from it. */
 export const isOthersStep = ({ name, error }: ToolPart) => !error && !name.startsWith("folder_") && !name.startsWith("document_") && !["run_command", "write_file", "edit_file", "give_file"].includes(name);
 
-const isWork = (part: MessagePart | undefined): part is ToolPart => part?.type === "tool" && !isDocumentStep(part) && !isOthersStep(part);
+export type WorkPart = ToolPart | PagePart;
+const isWork = (part: MessagePart | undefined): part is WorkPart => part?.type === "page" || (part?.type === "tool" && part.name !== "document_read" && !isOthersStep(part));
+export const isPending = (part: WorkPart) => part.type === "page" ? !part.read && !part.error : part.state === "input-available";
 
 /** One line per kind of work between passages of the answer. Keep the first index as the line's key as steps arrive. */
 export interface ReplyRow extends ShownPart { work?: readonly ShownPart[] }
@@ -88,14 +90,14 @@ export function replyRows(shown: readonly ShownPart[]): ReplyRow[] {
   return rows;
 }
 
-export const hasFailed = ({ error, output }: ToolPart) => Boolean(error || output?.killed || output?.exit);
+export const hasFailed = (part: WorkPart) => Boolean(part.error || part.type === "tool" && (part.state === "output-error" || part.output?.killed || part.output?.exit));
 
 /** How the work of a reply ended where it did not end well, and the place of its last step. Nothing while it goes on: the model may still get over it. */
 export function workEnd({ parts, status, run }: Pick<AssistantMessage, "parts" | "status" | "run">): { index: number; how: "stopped" | "failed" | "unfinished" } | undefined {
   const index = parts.findLastIndex(isWork), last = parts[index];
   const stopped = status === "stopped" || run.state === "cancelling";
   if (!isWork(last) || (status === "streaming" && !stopped)) return undefined;
-  const isOpen = last.state === "input-available";
+  const isOpen = isPending(last);
   // Who stops the words after it has the work.
   if (stopped && (isOpen || !parts.slice(index + 1).some((part) => part.type === "text" && part.text.trim()))) return { index, how: "stopped" };
   return hasFailed(last) ? { index, how: "failed" } : isOpen ? { index, how: "unfinished" } : undefined;

@@ -29,10 +29,14 @@ fn directory(root: &Root, path: &str) -> io::Result<Dir> {
 
 // An alias is not proof that a case-only rename actually took place.
 // Require the stored spelling, allowing macOS canonical decomposition.
-fn source(root: &Root, path: &str) -> io::Result<(Dir, Identity, String)> {
+fn source(root: &Root, path: &str) -> io::Result<(Dir, Identity, (u64, SystemTime))> {
     let (parent, name) = split(path);
     let dir = directory(root, parent)?;
     let meta = dir.symlink_metadata(name)?;
+    #[cfg(windows)]
+    if cap_fs_ext::OsMetadataExt::file_attributes(&meta) & 2 != 0 {
+        return Err(denied());
+    }
     let id = identity(&meta);
     if !regular(&meta) || id.device != root.id.device {
         return Err(denied());
@@ -50,14 +54,11 @@ fn source(root: &Root, path: &str) -> io::Result<(Dir, Identity, String)> {
             return Err(denied());
         }
     }
-    Ok((
-        dir,
-        id,
-        hash(&serde_json::to_vec(&(
-            meta.len(),
-            meta.modified()?.into_std(),
-        ))?),
-    ))
+    Ok((dir, id, stamp(&meta)?))
+}
+
+pub(super) fn stamp(meta: &cap_std::fs::Metadata) -> io::Result<(u64, SystemTime)> {
+    Ok((meta.len(), meta.modified()?.into_std()))
 }
 
 pub(super) fn free(root: &Root, path: &str, id: &Identity, create: bool) -> io::Result<()> {
@@ -81,7 +82,7 @@ fn rename(
     undo: bool,
     check: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
-    let Moved { from, stamp, .. } = &entry.kind else {
+    let Moved { from, .. } = &entry.kind else {
         return Err(denied());
     };
     let (old, new) = if undo {
@@ -91,11 +92,18 @@ fn rename(
     };
     let dest = directory(root, split(new).0)?;
     let (src, id, actual) = source(root, old)?;
-    if Some(&id) != entry.identity.as_ref() || (entry.hash.is_empty() && actual != *stamp) {
+    if Some(&id) != entry.identity.as_ref()
+        || (entry.hash.is_empty() && Some(actual) != entry.stamp)
+    {
         return Err(denied());
     }
     root.check(&grant.path)?;
     check()?;
+    // A slow grant check or directory listing can outlive the original name.
+    let last = src.symlink_metadata(split(old).1)?;
+    if !regular(&last) || identity(&last) != id || stamp(&last)? != actual {
+        return Err(denied());
+    }
     #[cfg(unix)]
     {
         rustix::fs::renameat_with(
@@ -223,9 +231,9 @@ impl Store<'_> {
                 folder: None,
                 path: to,
                 identity: Some(id),
+                stamp: Some(stamp),
                 kind: Moved {
                     from,
-                    stamp,
                     dirs: vec![],
                     armed: false,
                 },
@@ -241,7 +249,7 @@ impl Store<'_> {
         let digest = hash(&serde_json::to_vec(
             &entries
                 .iter()
-                .map(|e| (&e.grant, &e.identity, &e.kind, &e.path))
+                .map(|e| (&e.grant, &e.identity, &e.kind, &e.path, e.stamp))
                 .collect::<Vec<_>>(),
         )?);
         let Some(expected) = expected else {
@@ -377,11 +385,8 @@ impl Store<'_> {
 
 pub(super) fn current(root: &Root, chain: &[Entry]) -> io::Result<bool> {
     let e = &chain[0];
-    let Moved { stamp, .. } = &e.kind else {
-        return Err(denied());
-    };
     let (_, id, actual) = source(root, &e.path)?;
-    if Some(&id) != e.identity.as_ref() || e.hash.is_empty() && actual != *stamp {
+    if Some(&id) != e.identity.as_ref() || e.hash.is_empty() && Some(actual) != e.stamp {
         return Ok(false);
     }
     // Only bytes written by Chat participate in the content check.

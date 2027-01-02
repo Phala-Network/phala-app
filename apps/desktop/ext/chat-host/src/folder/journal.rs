@@ -37,7 +37,6 @@ pub(super) enum Kind {
     #[cfg(feature = "folder-move")]
     Moved {
         from: String,
-        stamp: String,
         dirs: Vec<(String, Identity)>,
         armed: bool,
     },
@@ -57,6 +56,9 @@ pub(super) struct Entry {
     pub(super) temporary: String,
     pub(super) identity: Option<Identity>,
     pub kind: Kind,
+    #[cfg(feature = "folder-move")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<(u64, SystemTime)>,
     #[serde(default)]
     pub size: u64,
     #[serde(default)]
@@ -69,14 +71,15 @@ pub(super) struct Entry {
 }
 
 impl Entry {
+    #[cfg(feature = "folder-create")]
     pub fn moved(&self) -> bool {
         #[cfg(feature = "folder-move")]
-        if matches!(self.kind, Kind::Moved { .. }) {
-            return true;
-        }
+        return matches!(self.kind, Kind::Moved { .. });
+        #[cfg(not(feature = "folder-move"))]
         false
     }
 
+    #[cfg(feature = "folder-edit")]
     pub fn origin(&self) -> &str {
         #[cfg(feature = "folder-move")]
         if let Kind::Moved { from, .. } = &self.kind {

@@ -344,6 +344,8 @@ impl Store<'_> {
         }
         let mut entry = Entry {
             kind: journal::Kind::Made,
+            #[cfg(feature = "folder-move")]
+            stamp: None,
             size: 0,
             previous: String::new(),
             undone: false,

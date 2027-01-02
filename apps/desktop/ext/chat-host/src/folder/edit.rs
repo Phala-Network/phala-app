@@ -347,6 +347,8 @@ impl Store<'_> {
             temporary: Uuid::new_v4().to_string(),
             identity: Some(id),
             kind: journal::Kind::Changed,
+            #[cfg(feature = "folder-move")]
+            stamp: Some(moving::stamp(&file.file.metadata()?)?),
             previous: hash(before.as_bytes()),
             size: (before.len() + after.len()) as u64,
             result: None,

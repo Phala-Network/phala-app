@@ -28,8 +28,8 @@ interface List { paths: string[]; truncated: boolean }
 type LocalResult = FolderResult & { version?: [string, string] };
 interface Session { moving?: boolean; edit?: boolean; create?: boolean; token: string; expires?: number; grants?: string[]; results: Record<string, FolderResult>; versions?: Record<string, string> }
 
-const permission = async ({ name, path }: Chosen) => await ask({
-  title: t("folder.allowTitle", { name }), description: path, note: t("folder.notice"),
+const permission = async ({ name, path, scope }: Chosen) => await ask({
+  title: t("folder.allowTitle", { name }), description: path, note: t(scope === "move" ? "folder.noticeMove" : "folder.notice"),
   answers: [{ id: "allow", label: t("folder.allow") }], cancel: t("common.cancel"),
 }) === "allow";
 const unavailable = () => new ChatError("folderUnavailable", "The folder is unavailable.");
@@ -103,7 +103,8 @@ export function createFolders(account: string, host: NativeFolders, transport: C
       await refresh();
       const known = trusted().find((g) => g.path === picked.path && g.available);
       if (known) return await add(chat, known.id);
-      const scope = allow === permission || !writing?.enabled() ? "read" : writing.editor?.enabled() ? writing.mover?.enabled() ? "move" : "change" : "create";
+      const scope = writing?.enabled() && writing.editor?.enabled() && writing.mover?.enabled() ? "move"
+        : allow === permission || !writing?.enabled() ? "read" : writing.editor?.enabled() ? "change" : "create";
       if (await allow({ ...picked, scope }) && enabled() && !lifetime?.aborted) {
         for (const stale of trusted()) if (stale.path === picked.path) clear(undefined, stale.id);
         await change("allow", picked.id, chat, scope);

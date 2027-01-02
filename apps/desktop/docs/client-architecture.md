@@ -102,7 +102,7 @@ once per backend version.
     including drafts left by an earlier package on the device.
   - Without `computer`, settings and run preparation including uploads stay out.
     Old tool steps, files given by replies and removal of stored data still work.
-- Only the `desktop-folder-read`, `desktop-folder-create` and `desktop-folder-edit` test variants include `folder-read`. Staging
+- Only the `desktop-folder-read`, `desktop-folder-create`, `desktop-folder-edit` and `desktop-folder-move` test variants include `folder-read`. Staging
   selects both the renderer and the matching Cargo feature of `chat-host`.
   The service must separately advertise `folder-read`. All clients can render
   the ordinary tool steps. The native picker, grants, open directories and
@@ -114,7 +114,7 @@ once per backend version.
   and their read positions. The app checks fresh bytes before reusing parsed
   text in a bounded memory cache. Reads keep digests and step results in
   the local sealed journal. The service waits two minutes per read.
-- `desktop-folder-create` and `desktop-folder-edit` also include `folder-create`, which requires
+- `desktop-folder-create`, `desktop-folder-edit` and `desktop-folder-move` also include `folder-create`, which requires
   both batches on the service and in the package. It creates up to eight
   documents per reply in existing directories, at most 64 KiB each. Plain
   XLSX integers and decimals with an optional minus and up to 15 significant
@@ -189,13 +189,12 @@ once per backend version.
   after the caller times out, but cannot hold the permissions lock.
   See `services/chat/openapi.yaml`.
 - Only `desktop-folder-move` adds `folder-move`, after all three earlier batches.
-  Ask once for the broader permission, even in Auto. Say “Chat can read, create,
-  change, move and rename files in this folder in every chat that uses it.
-  Auto can do this without asking again. File names and documents Chat reads
-  are sent to the model.” Keep the existing warning about web search.
+  Ask once for the broader permission with `folder.noticeMove`, even in Auto.
+  This covers every chat that uses the folder. Use the same notice for
+  `question.upgrade === "move"` on a narrower grant.
   Manual presents all `question.moves` pairs as plain paths, from and to,
   for one decision. Report the result in words. See `#sample-sort`.
-  The native host signs off on the file identities, sizes and modification
+  The native host records file identities, sizes and modification
   times before review and checks again before renaming. An exclusive rename
   cannot replace a name. A locked file can prevent it. Unix applications with
   the file open keep their handle and may later save to the old name.

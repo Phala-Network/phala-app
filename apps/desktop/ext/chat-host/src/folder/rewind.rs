@@ -118,7 +118,11 @@ impl Store<'_> {
                 return Err(denied());
             }
             if phase == "prepare" {
-                if j.rewinds.contains_key(chat) {
+                if j.rewinds.contains_key(chat)
+                    || j.entries
+                        .iter()
+                        .any(|e| e.chat == chat && e.moved() && e.result.is_none())
+                {
                     return Err(denied());
                 }
                 let data = data.ok_or_else(denied)?;
@@ -332,6 +336,10 @@ impl Store<'_> {
             let [newer, older] = pair else {
                 return Err(denied());
             };
+            #[cfg(feature = "folder-move")]
+            if older.moved() && older.hash.is_empty() && newer.stamp != older.stamp {
+                return Err(denied());
+            }
             if newer.grant != older.grant || newer.origin() != older.path {
                 return Err(denied());
             }

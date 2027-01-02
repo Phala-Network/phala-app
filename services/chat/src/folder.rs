@@ -118,10 +118,29 @@ impl Folder {
                 < 8
     }
 
+    fn moves_left(&self, parts: &[Value]) -> usize {
+        if !self.start.batches.contains(&Batch::Move) {
+            return 0;
+        }
+        let used = parts
+            .iter()
+            .filter(|part| part["name"] == MOVE)
+            .filter_map(|part| part["input"]["moves"].as_array())
+            .map(Vec::len)
+            .sum();
+        32usize.saturating_sub(used)
+    }
+
     pub fn tools(&self, parts: &[Value]) -> Vec<Value> {
         let names = json!(self.start.names);
+        let moves = self.moves_left(parts);
+        let list = if moves > 0 {
+            "List files and subfolders. Only documents can be read."
+        } else {
+            "List documents and subfolders."
+        };
         let mut tools = vec![
-            (LIST, "List documents and subfolders."),
+            (LIST, list),
             (
                 SEARCH,
                 "Find documents by name or matching lines by literal text. Use returned locations with folder_read.",
@@ -137,8 +156,7 @@ impl Folder {
         if self.start.batches.contains(&Batch::Edit) {
             tools.push((EDIT, "Change an existing UTF-8 .md, .txt or .csv document in place. First folder_read that path in this run. Supply an exact, unique nonempty before passage and its replacement after, using LF for line breaks. Read again after changes. No formulas."));
         }
-        if self.start.batches.contains(&Batch::Move) {
-            tools[0].1 = "List files and subfolders. Only documents can be read.";
+        if moves > 0 {
             tools.push((MOVE, "Move and rename visible files within one folder. Give one complete plan of from/to relative paths. Missing subfolders are created. No directories, hidden or instruction names, overwrites or deletion. At most 32 files per reply. Check the result before reporting success."));
         }
         tools.into_iter().map(|(name, about)| {
@@ -148,7 +166,7 @@ impl Folder {
             });
             let mut required = vec!["folder", "path"];
             if name == MOVE {
-                properties = json!({"folder":properties["folder"],"moves":{"type":"array","minItems":1,"maxItems":32,
+                properties = json!({"folder":properties["folder"],"moves":{"type":"array","minItems":1,"maxItems":moves,
                     "items":{"type":"object","properties":{"from":{"type":"string"},"to":{"type":"string"}},
                     "required":["from","to"],"additionalProperties":false}}});
                 required = vec!["folder","moves"];
@@ -257,7 +275,8 @@ impl Job {
         let step = Uuid::new_v4();
         let name = wish.name.clone();
         let create = name == CREATE && folder.can_create(active.log.borrow().parts());
-        let moving = name == MOVE && folder.start.batches.contains(&Batch::Move);
+        let moves = folder.moves_left(active.log.borrow().parts());
+        let moving = name == MOVE && moves > 0;
         let write = moving || create || name == EDIT && folder.start.batches.contains(&Batch::Edit);
         let limit = if write { INPUT_BYTES } else { 4096 };
         let input = serde_json::from_str::<Value>(&wish.arguments)
@@ -270,7 +289,7 @@ impl Job {
                 .is_some_and(|i| i < folder.start.names.len() as u64)
             && if moving {
                 input["moves"].as_array().is_some_and(|m| {
-                    (1..=32).contains(&m.len())
+                    (1..=moves).contains(&m.len())
                         && m.iter()
                             .all(|pair| pair["from"].is_string() && pair["to"].is_string())
                 })

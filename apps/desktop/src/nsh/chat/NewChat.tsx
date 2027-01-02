@@ -6,7 +6,7 @@ import type { ChatStore } from "./store";
 
 /** The bar above, and about how high the greeting and an empty box are. */
 const BAR = 56;
-const HEIGHT = 228;
+const HEIGHT = 172;
 
 export function NewChat(props: { store: ChatStore; composer?: () => JSX.Element }) {
   const temporary = () => Boolean(props.store.selected().temporary);
@@ -30,9 +30,9 @@ export function NewChat(props: { store: ChatStore; composer?: () => JSX.Element 
         <Text class="max-w-md text-pretty text-center text-sm leading-5 text-muted-foreground">{t("page.temporaryAbout")}</Text>
       </View>
     }>
-      <View class="w-full max-w-(--width-column) items-center gap-5 self-center px-5" classList={{ "pb-8": Boolean(props.composer) }}>
-        <StartMark size={36} />
-        <Rise step={0} class="min-w-0 shrink"><Text role="header" class="text-center text-[30px] leading-[38px] font-medium tracking-[-0.022em] text-foreground">{t("page.welcome")}</Text></Rise>
+      <View class="w-full max-w-(--width-column) flex-row items-center justify-center gap-3 self-center px-5" classList={{ "pb-8": Boolean(props.composer) }}>
+        <StartMark size={32} />
+        <Rise step={0} class="min-w-0 shrink"><Text role="header" class="text-[30px] leading-[38px] font-medium tracking-[-0.022em] text-foreground">{t("page.welcome")}</Text></Rise>
       </View>
     </If></If>
   );

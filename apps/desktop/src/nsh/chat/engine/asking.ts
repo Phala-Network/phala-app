@@ -91,8 +91,10 @@ export function createAsking(options: AskingOptions) {
       return { ...file, type: "file" as const, text: await text };
     })) : undefined;
   };
+  /** A temporary chat has no computer, nor one where the user turned it off. */
+  const isWithout = (id: string) => { const chat = find(id); return chat?.temporary === true || chat?.computer === false; };
   /** What this model may use of the computer in this chat now. */
-  const computerNow = (id: string, model: string) => find(id)?.temporary !== true && allowsComputer(state()) ? options.computerFor?.(model) : undefined;
+  const computerNow = (id: string, model: string) => !isWithout(id) && allowsComputer(state()) ? options.computerFor?.(model) : undefined;
   /** Aborts when no question waits for the computer any more. */
   let patience: AbortController | undefined;
   /**
@@ -101,8 +103,8 @@ export function createAsking(options: AskingOptions) {
    */
   const awaitComputer = (id: string, model: string, signal: AbortSignal): Promise<void> | undefined => {
     const isUnknown = () => state().history.state === "loading" || (state().history.state === "ready" && !state().history.settingsHeard);
-    const isAwaited = () => !records.computerPlace() && state().settings.computer !== false && (isUnknown() || Boolean(computerNow(id, model)));
-    if (patience?.signal.aborted || signal.aborted || find(id)?.temporary || !options.computerFor?.(model) || !isAwaited()) return undefined;
+    const isAwaited = () => !records.computerPlace() && !isWithout(id) && state().settings.computer !== false && (isUnknown() || Boolean(computerNow(id, model)));
+    if (patience?.signal.aborted || signal.aborted || !options.computerFor?.(model) || !isAwaited()) return undefined;
     if (!patience) {
       const begun = patience = new AbortController();
       setTimeout(() => begun.abort(), COMPUTER_TIME);

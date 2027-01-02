@@ -385,6 +385,8 @@ export interface Conversation {
   archived?: boolean;
   /** The user turned web search on for this chat. */
   search?: boolean;
+  /** `false`: the user turned the computer off for this chat. An earlier version noted `true` here, which means nothing more. */
+  computer?: false;
   /** How long each of its models thinks: one of `ChatModel.thinking.levels`, or empty for as usual. */
   thinking?: Readonly<Record<string, string>>;
   /** What its models were called when they answered: one that is taken out of the catalog has no name there any more. */

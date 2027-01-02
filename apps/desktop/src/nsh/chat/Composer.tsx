@@ -304,10 +304,14 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   const canResearch = () => store.researches(store.model()) && !store.selected().temporary;
   const researches = () => store.researching() && canResearch();
   const searches = () => Boolean(store.selected().search) && canSearch();
+  const computerLabel = () => t(({
+    on: "computer.turnOff", off: "computer.title", temporary: "computer.temporary", otherModel: "computer.otherModel", settings: "computer.offInSettings", unavailable: "computer.unavailable",
+  } as const)[store.computerUse()]);
   /** What a model may use besides what it knows, where the service has it. */
   const helpers = () => [
     ...(store.features().research ? [{ label: t(store.selected().temporary ? "research.temporary" : !canResearch() ? "research.otherModel" : researches() ? "research.turnOff" : "research.title"), icon: icons.listChecks, symbol: "checklist" as const, disabled: !canResearch(), onSelect: () => { store.setResearching(!researches()); refocusAfter(); } }] : []),
     ...(store.features().search ? [{ label: t(!canSearch() ? "webSearch.otherModel" : searches() ? "webSearch.turnOff" : "webSearch.title"), icon: icons.globe, symbol: "globe" as const, disabled: !canSearch(), onSelect: () => void (searches() ? Promise.resolve(store.engine.setSearch(false)) : turnSearchOn(store)).then(refocusAfter) }] : []),
+    ...(store.features().workspace ? [{ label: computerLabel(), icon: icons.monitor, symbol: "desktopcomputer" as const, disabled: !["on", "off"].includes(store.computerUse()), onSelect: () => { store.setChatComputer(store.computerUse() === "off"); refocusAfter(); } }] : []),
   ];
   const choosing = signal(false);
   /** A phone on its side with the keyboard up has room for one row: a line of the field, and sending. The rest is back when the keyboard goes, and stays while the list of models is open: that is part of it, and the keyboard is for its search. */

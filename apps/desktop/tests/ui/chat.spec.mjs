@@ -2688,6 +2688,61 @@ test("a question for the computer shows each step, what is used and how to stop 
   await expect(allow).not.toBeChecked();
 });
 
+test("the computer is on in a new chat, and its entry in the menu turns it off for that chat alone", async ({ page }) => {
+  test.setTimeout(60_000);
+  await open(page);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  const entry = async (name) => { await page.getByRole("button", { name: "Add", exact: true }).click(); return page.getByRole("menuitem", { name, exact: true }); };
+  await (await entry("Turn off computer")).click();
+  await expect(await entry("Use computer")).toBeVisible();
+  await page.keyboard.press("Escape");
+  // What is written for the new chat keeps that, though the chat itself is not stored yet.
+  await message.fill("Make a sales report.");
+  await page.waitForTimeout(1000);
+  await page.reload();
+  await expect(message).toHaveValue("Make a sales report.", START);
+  await expect(await entry("Use computer")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await message.press("Enter");
+  await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "Changed report.py", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Control+Shift+O");
+  await expect(await entry("Turn off computer")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.keyboard.press("Control+,");
+  await page.getByRole("tab", { name: "Privacy and security", exact: true }).click();
+  await page.getByRole("switch", { name: "Let Chat use the computer" }).click();
+  await page.keyboard.press("Escape");
+  await expect(await entry("Computer is off in Settings")).toBeDisabled();
+});
+
+for (const [width, words] of [[1280], [390], [390, "Womit kann ich Ihnen heute bei Ihrer Arbeit weiterhelfen?"], [360, "Womit kann ich Ihnen heute bei Ihrer Arbeit weiterhelfen?"]]) {
+  test(`the mark stands beside ${words ? "a long" : "the"} greeting at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const english = "What can I help with?";
+    // As a longer language would say it.
+    if (words) await page.route("https://chat.test/**/*.js", async (route) => {
+      const text = await readFile(resolve(import.meta.dirname, "../../.nsh/ui/chat", new URL(route.request().url()).pathname.slice(1)), "utf8");
+      await route.fulfill({ contentType: "text/javascript", body: text.replaceAll(english, words) });
+    });
+    await open(page);
+    const greeting = page.getByRole("heading", { name: words ?? english });
+    await expect(greeting).toBeVisible();
+    const [mark, text] = await greeting.evaluate((element) => {
+      const moving = element.parentElement;
+      return [moving.previousElementSibling, element].map((one) => { const { left, right, top, bottom } = one.getBoundingClientRect(); return { left, right, top, bottom }; });
+    });
+    expect(text.left - mark.right).toBeCloseTo(12, 0);
+    expect((text.top + text.bottom) / 2).toBeCloseTo((mark.top + mark.bottom) / 2, 0);
+    expect(text.right).toBeLessThanOrEqual(width - 20);
+    // Both together are in the middle of what they stand over, and a long one goes on in another line.
+    const box = await page.getByRole("textbox", { name: "Message", exact: true }).boundingBox();
+    if (words) expect(text.bottom - text.top).toBeGreaterThan(70);
+    else expect(Math.abs((mark.left + text.right) / 2 - box.x - box.width / 2)).toBeLessThan(2);
+  });
+}
+
 /** A chat in which the sample computer gave three files. */
 async function givenFiles(page) {
   await open(page);

@@ -54,6 +54,8 @@ export interface Draft {
   attachments?: readonly Attachment[];
   /** It asks for the plan of a research. */
   research?: true;
+  /** `false`: the computer was turned off for the new chat that this begins. */
+  computer?: false;
 }
 
 /** Where the device notes the runs that the user stopped and the service has not confirmed. */
@@ -570,6 +572,12 @@ export function createChatEngine(options: EngineOptions) {
       save(state().selectedId);
     },
 
+    /** Lets the models of the open chat use the user's computer, or no longer, as far as the settings let them. */
+    setChatComputer(on: boolean) {
+      change(state().selectedId, (conversation) => ({ ...conversation, computer: on ? undefined : false }));
+      save(state().selectedId);
+    },
+
     /** Lets models use the user's computer, in every chat and on every device, or no longer. */
     setComputer: (on: boolean) => setMemory({ computer: on ? undefined : false }),
 
@@ -822,7 +830,7 @@ export function createChatEngine(options: EngineOptions) {
         role: "user", id: draft.id ?? newId(), parentId: activePath(conversation).at(-1)?.id ?? null, createdAt: now(), parts, links: linksOf(draft.text),
         research: draft.research && options.researches?.(model) ? {} : undefined,
       };
-      change(id, (current) => append({ ...current, title: current.title || firstLine(message) }, message));
+      change(id, (current) => append({ ...current, title: current.title || firstLine(message), ...draft.computer === false && !current.messages.length && { computer: false } }, message));
       answer(id, message.id, model);
       return true;
     },
@@ -947,7 +955,7 @@ export function createChatEngine(options: EngineOptions) {
       });
       const compactions = (conversation.compactions ?? []).filter((compaction) => isUsable(compaction) && copies.has(compaction.parentId!))
         .map((compaction) => ({ ...compaction, id: newId(), parentId: copies.get(compaction.parentId!)! }));
-      const next = { ...empty({ project: conversation.project }), title, messages, compactions, thinking: conversation.thinking, names: conversation.names };
+      const next = { ...empty({ project: conversation.project }), title, messages, compactions, computer: conversation.computer, thinking: conversation.thinking, names: conversation.names };
       show([next, ...state().conversations], next.id);
       save(next.id);
       renewDates();

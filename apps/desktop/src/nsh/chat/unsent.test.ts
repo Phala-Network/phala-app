@@ -25,6 +25,9 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
   const addChat = (id: string) => state.update((all) => ({ ...all, conversations: [...all.conversations, { ...chat(), id }] }));
   const online = signal(true);
   const sent: string[] = [];
+  /** The messages that began a chat without the computer. */
+  const without: string[] = [];
+  const turnOff = (off = true) => change((conversation) => ({ ...conversation, computer: off ? false : undefined }));
   const reply = (status: AssistantMessage["status"], run: AssistantMessage["run"]["state"], more: Partial<AssistantMessage> = {}) => change((conversation) => ({
     ...conversation, messages: conversation.messages.map((message, index, { length }) => index === length - 1 && message.role === "assistant"
       ? { ...message, status, run: { ...message.run, state: run }, ...more } : message),
@@ -35,10 +38,11 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
   const refuses = signal(false);
   const engine = {
     state,
-    send(draft: { text: string; id?: string; research?: true }, model: string, to = state().selectedId) {
+    send(draft: { text: string; id?: string; research?: true; computer?: false }, model: string, to = state().selectedId) {
       const id = draft.id ?? crypto.randomUUID();
       const parentId = state().conversations.find((chat) => chat.id === to)?.messages.at(-1)?.id ?? null;
       sent.push(`${draft.text} (${model})${draft.research ? " as a research" : ""}`);
+      if (draft.computer === false) without.push(draft.text);
       add({ role: "user", id, parentId, createdAt: 0, parts: [{ type: "text", text: draft.text }] }, to);
       add({ role: "assistant", id: `${id}-reply`, parentId: id, createdAt: 0, model, status: "streaming", parts: [], responses: [], run: { id, cursor: 0, at: 0, state: "open" } }, to);
       return true;
@@ -67,7 +71,7 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
       waiting: () => unsent.queue().map(({ text }) => text),
     };
   };
-  return { start, engine, add, addChat, refuses, values, secret, state, sent, woken, reply, online, end: () => reply("done", "over"), temporary: () => change(() => chat(true)) };
+  return { start, engine, add, addChat, refuses, values, secret, state, sent, without, turnOff, woken, reply, online, end: () => reply("done", "over"), temporary: () => change(() => chat(true)) };
 }
 
 test("each queued message goes when the reply before it is whole and the service is done with it", async () => {
@@ -386,6 +390,49 @@ test("the wish for a research goes with its own message, also out of the queue a
   next.sendDraft("m");
   await settle();
   expect(again.sent).toEqual(["Later (m) as a research"]);
+});
+
+test("the computer turned off for a new chat goes with its first message, also after the app was closed", async () => {
+  const { start, sent, without, values, secret, state, turnOff } = await device();
+  const unsent = await start();
+  unsent.write("Draft");
+  turnOff();
+  unsent.noteComputer(false);
+  await unsent.flush();
+  // The chat itself was never stored.
+  const fresh = (): ChatState => ({ ...state(), conversations: [{ id: "other", title: "", createdAt: 0, updatedAt: 0, messages: [], chosen: {} }], selectedId: "other" });
+  const again = await device({ values, secret, state: fresh });
+  const next = await again.start();
+  expect([next.draft().text, next.withoutComputer()]).toEqual(["Draft", true]);
+  next.write("Draft, longer");
+  next.sendDraft("m");
+  await settle();
+  expect([sent, again.sent, again.without]).toEqual([[], ["Draft, longer (m)"], ["Draft, longer"]]);
+  expect(without).toEqual([]);
+
+  // One on its way, which nobody has confirmed yet, says nothing of the next new chat.
+  const offline = await device();
+  const early = await offline.start();
+  early.write("On its way");
+  offline.turnOff();
+  early.noteComputer(false);
+  early.sendDraft("m");
+  offline.addChat("next");
+  offline.state.update((all) => ({ ...all, selectedId: "next" }));
+  expect([early.pending().length + offline.sent.length, early.withoutComputer()]).toEqual([0, false]);
+
+  // Turned on again, nothing of that is left.
+  const third = await device();
+  const last = await third.start();
+  third.turnOff();
+  last.write("One");
+  expect(last.withoutComputer()).toBe(true);
+  third.turnOff(false);
+  last.noteComputer(true);
+  expect(last.withoutComputer()).toBe(false);
+  last.sendDraft("m");
+  await settle();
+  expect([third.sent, third.without]).toEqual([["One (m)"], []]);
 });
 
 const picture = { type: "image" as const, id: "pic", name: "pic.png", dataUrl: "data:image/png;base64,AA" };

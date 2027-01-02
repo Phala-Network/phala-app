@@ -31,13 +31,13 @@ export function decode<T>(data: string): T {
 }
 
 /** What the list needs to know of a chat, so its messages and images can stay unread. */
-export type Head = Pick<Conversation, "title" | "renamed" | "pinned" | "archived" | "project" | "search" | "thinking" | "names" | "imported" | "unread" | "createdAt" | "updatedAt" | "chosen"> & {
+export type Head = Pick<Conversation, "title" | "renamed" | "pinned" | "archived" | "project" | "search" | "computer" | "thinking" | "names" | "imported" | "unread" | "createdAt" | "updatedAt" | "chosen"> & {
   /** A reply is still being written. */
   unfinished?: boolean;
 };
 
-export function headOf({ title, renamed, pinned, archived, project, search, thinking, names, imported, unread, createdAt, updatedAt, chosen }: Head): Head {
-  return { title, renamed, pinned, archived, project, search, thinking, names, imported, unread, createdAt, updatedAt, chosen };
+export function headOf({ title, renamed, pinned, archived, project, search, computer, thinking, names, imported, unread, createdAt, updatedAt, chosen }: Head): Head {
+  return { title, renamed, pinned, archived, project, search, computer, thinking, names, imported, unread, createdAt, updatedAt, chosen };
 }
 
 /** A project takes the place of a chat, so that it has a key of its own and goes with all its files in one step. */
@@ -113,7 +113,7 @@ export function mergeHead(base: Head | undefined, theirs: Head, ours: Head): Hea
 }
 
 /** What the user sets of a chat in the list, and all that is noted of it: nothing that says when it was used or is to be deleted. */
-const SET = ["title", "renamed", "pinned", "archived", "project", "search", "thinking"] as const;
+const SET = ["title", "renamed", "pinned", "archived", "project", "search", "computer", "thinking"] as const;
 type SetField = typeof SET[number];
 /** The fields of a head that were changed here, and when. `null` took one away. Of `thinking` it has the levels that changed. */
 export type HeadNote = { [Field in SetField]?: { to: Head[Field] | null; at: number } };

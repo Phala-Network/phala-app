@@ -1042,6 +1042,26 @@ async function sharedChat(about: Partial<Conversation> | "no chat" = {}) {
   return { open, stored, copy, elsewhereChange, settings, settingsData, settingsElsewhere, forgetElsewhere };
 }
 
+test("the computer turned off in a chat without a connection is kept, beside what another device changed, and can be turned on again", async () => {
+  const { open, stored, copy, elsewhereChange } = await sharedChat();
+  const here = await open();
+  here.own.up = false;
+  here.engine.select(id(10));
+  here.engine.setChatComputer(false);
+  await pause();
+  here.engine.dispose();
+  await elsewhereChange({ search: true });
+  const again = await open();
+  await arrived(again);
+  expect([stored().computer, stored().search, again.chat().computer, again.chat().search, await copy.keysOf("noted/")]).toEqual([false, true, false, true, []]);
+  again.engine.select(id(10));
+  await pause();
+  again.engine.setChatComputer(true);
+  await arrived(again);
+  expect([stored().computer, stored().search, again.chat().computer]).toEqual([undefined, true, undefined]);
+  again.engine.dispose();
+});
+
 test("a note never takes back when a chat was last used, nor when it is to be deleted", async () => {
   const DAY = 24 * 60 * 60_000;
   const { open, stored, copy, elsewhereChange } = await sharedChat({ createdAt: Date.now() - 60 * DAY, updatedAt: Date.now() - 60 * DAY });

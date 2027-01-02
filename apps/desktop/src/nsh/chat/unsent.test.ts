@@ -27,6 +27,7 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
   const sent: string[] = [];
   /** The messages that began a chat without the computer. */
   const without: string[] = [];
+  const withComputer: string[] = [];
   const turnOff = (off = true) => change((conversation) => ({ ...conversation, computer: off ? false : undefined }));
   const reply = (status: AssistantMessage["status"], run: AssistantMessage["run"]["state"], more: Partial<AssistantMessage> = {}) => change((conversation) => ({
     ...conversation, messages: conversation.messages.map((message, index, { length }) => index === length - 1 && message.role === "assistant"
@@ -38,11 +39,12 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
   const refuses = signal(false);
   const engine = {
     state,
-    send(draft: { text: string; id?: string; research?: true; computer?: false }, model: string, to = state().selectedId) {
+    send(draft: { text: string; id?: string; research?: true; computer?: false; withComputer?: boolean }, model: string, to = state().selectedId) {
       const id = draft.id ?? crypto.randomUUID();
       const parentId = state().conversations.find((chat) => chat.id === to)?.messages.at(-1)?.id ?? null;
       sent.push(`${draft.text} (${model})${draft.research ? " as a research" : ""}`);
       if (draft.computer === false) without.push(draft.text);
+      if (draft.withComputer) withComputer.push(draft.text);
       add({ role: "user", id, parentId, createdAt: 0, parts: [{ type: "text", text: draft.text }] }, to);
       add({ role: "assistant", id: `${id}-reply`, parentId: id, createdAt: 0, model, status: "streaming", parts: [], responses: [], run: { id, cursor: 0, at: 0, state: "open" } }, to);
       return true;
@@ -71,7 +73,7 @@ async function device(before?: { values: KeyValues; secret: CryptoKey; state: ()
       waiting: () => unsent.queue().map(({ text }) => text),
     };
   };
-  return { start, engine, add, addChat, refuses, values, secret, state, sent, without, turnOff, woken, reply, online, end: () => reply("done", "over"), temporary: () => change(() => chat(true)) };
+  return { start, engine, add, addChat, refuses, values, secret, state, sent, without, withComputer, turnOff, woken, reply, online, end: () => reply("done", "over"), temporary: () => change(() => chat(true)) };
 }
 
 test("each queued message goes when the reply before it is whole and the service is done with it", async () => {
@@ -433,6 +435,24 @@ test("the computer turned off for a new chat goes with its first message, also a
   last.sendDraft("m");
   await settle();
   expect([third.sent, third.without]).toEqual([["One (m)"], []]);
+});
+
+test("a question sent before the settings were read has what they said then, and nothing that is turned on later", async () => {
+  for (const off of [true, false]) {
+    const { start, state, online, withComputer } = await device();
+    online.set(false);
+    const unsent = await start();
+    unsent.write("One");
+    unsent.sendWhenProven();
+    const heard = (computer?: false) => state.update((all) => ({ ...all, settings: { ...all.settings, computer }, history: { ...all.history, settingsHeard: true as const } }));
+    heard(off ? false : undefined);
+    await settle();
+    heard();
+    await settle();
+    online.set(true);
+    await settle();
+    expect(withComputer).toEqual(off ? [] : ["One"]);
+  }
 });
 
 const picture = { type: "image" as const, id: "pic", name: "pic.png", dataUrl: "data:image/png;base64,AA" };

@@ -175,9 +175,10 @@ fn uncertain_copy_survives_rewind_expiry_and_removal_until_dismissed() {
                 Ok(())
             })
             .unwrap();
+        let status = store.recovery().unwrap();
         assert_eq!(
-            store.recovery().unwrap()["review"]["one"],
-            json!([{"path":"mine.md","run":"r","step":"s"}])
+            status["review"]["one"],
+            json!([{"path":"mine.md","run":"r","step":"s","at":status["backups"][0]["at"]}])
         );
         assert_eq!(
             store.original("one", "r", "s", false).unwrap(),
@@ -315,7 +316,7 @@ fn deleted_chat_leaves_only_the_unresolved_copy_in_settings() {
             assert_eq!(status["rewinds"], json!({}));
             assert_eq!(
                 status["backups"],
-                json!([{"chat":"one","run":"r","step":"s","grant":grant,"folder":root,"path":"mine.md","waiting":false}]),
+                json!([{"chat":"one","run":"r","step":"s","grant":grant,"folder":root,"path":"mine.md","waiting":false,"at":status["review"]["one"][0]["at"]}]),
                 "{case}"
             );
             assert_eq!(saved(store)["grants"][0]["chats"], json!([]));
@@ -513,4 +514,100 @@ fn a_locked_file_does_not_delay_other_files_in_the_same_rewind() {
         assert_eq!(phase(store, "files")["skipped"], json!([]));
         assert_eq!(fs::read(file).unwrap(), b"first");
     });
+}
+
+#[test]
+fn oldest_and_last_originals_have_independent_dates_and_decisions() {
+    for stop in ["end", "delete", "remove", "foreign", "edit"] {
+        with_store(|store, root| {
+            let file = root.join("mine.md");
+            fs::write(&file, "mine").unwrap();
+            for (old, new) in [("mine", "first"), ("first", "second"), ("second", "third")] {
+                read(store, "r", "mine.md");
+                assert_eq!(
+                    change(store, "r", new, "mine.md", old, new)["text"],
+                    "Changed."
+                );
+            }
+            finish(store, "r");
+            if stop != "edit" {
+                phase(store, "prepare");
+            }
+            let at = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64
+                - 3000;
+            store
+                .with(true, |_, p| {
+                    for (i, e) in p.journal.entries.iter_mut().enumerate() {
+                        e.at = SystemTime::UNIX_EPOCH + Duration::from_millis(at + i as u64 * 1000);
+                    }
+                    if stop == "edit" {
+                        p.journal.entries[2].result = None;
+                        return Ok(());
+                    }
+                    let r = p.journal.rewinds.get_mut("one").unwrap();
+                    r.writing.push(p.journal.entries[2].temporary.clone());
+                    r.pristine = false;
+                    r.phase = "files".into();
+                    Ok(())
+                })
+                .unwrap();
+            fs::write(&file, "someone else").unwrap();
+            if stop == "foreign" {
+                phase(store, "files");
+            } else if stop != "edit" {
+                let away = root.with_extension("offline");
+                fs::rename(root, &away).unwrap();
+                assert_eq!(phase(store, "files")["paused"], json!(["mine.md"]));
+                match stop {
+                    "delete" => {
+                        store
+                            .control(Action::Gone {
+                                chats: vec!["one".into()],
+                            })
+                            .unwrap();
+                    }
+                    "remove" => {
+                        let id = saved(store)["grants"][0]["id"].as_str().unwrap().into();
+                        store.control(Action::Remove { id, chat: None }).unwrap();
+                    }
+                    _ => {
+                        phase(store, "endHere");
+                    }
+                }
+                fs::rename(away, root).unwrap();
+            }
+            let status = store.recovery().unwrap();
+            let copies = status["backups"].as_array().unwrap();
+            assert_eq!(copies.len(), 2, "{stop}");
+            for (i, step, body, time) in
+                [(0, "first", "mine", at), (1, "third", "second", at + 2000)]
+            {
+                assert_eq!(copies[i]["step"], step);
+                assert_eq!(copies[i]["at"], time);
+                assert_eq!(status["review"]["one"][i]["at"], time);
+                assert_eq!(
+                    store.original("one", "r", step, false).unwrap(),
+                    body.as_bytes()
+                );
+                store
+                    .control(Action::DismissBackup {
+                        chat: "one".into(),
+                        run: "r".into(),
+                        step: step.into(),
+                    })
+                    .unwrap();
+                assert_eq!(
+                    store.recovery().unwrap()["backups"]
+                        .as_array()
+                        .unwrap()
+                        .len(),
+                    1 - i
+                );
+            }
+            assert_eq!(fs::read(&file).unwrap(), b"someone else");
+        });
+    }
 }

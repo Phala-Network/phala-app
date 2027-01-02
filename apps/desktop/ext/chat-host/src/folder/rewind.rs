@@ -81,19 +81,19 @@ impl Store<'_> {
         }
         self.with(false, |_, p| {
             let mut review = HashMap::<&str, Vec<Value>>::new();
-            for entry in p.journal.entries.iter().filter(|e| e.uncertain) {
-                review
-                    .entry(&entry.chat)
-                    .or_default()
-                    .push(json!({"path":entry.path,"run":entry.run,"step":entry.step}));
-            }
             let mut backups = Vec::new();
             for e in p.journal.entries.iter().filter(|e| e.protected()) {
+                let at = e.at.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis();
+                if e.uncertain {
+                    review.entry(&e.chat).or_default().push(
+                        json!({"path":e.path,"run":e.run,"step":e.step,"at":at})
+                    );
+                }
                 let folder = p.grants.iter().find(|g| g.id == e.grant)
                     .map(|g| &g.path).or(e.folder.as_ref());
                 backups.push(json!({
                     "chat": e.chat, "run": e.run, "step": e.step, "path": e.path,
-                    "grant": e.grant, "waiting": !e.uncertain,
+                    "grant": e.grant, "waiting": !e.uncertain, "at": at,
                     "folder": folder.and_then(|p| p.to_str()).unwrap_or_default()
                 }));
             }
@@ -162,11 +162,7 @@ impl Store<'_> {
                     record.paused.clear();
                 }
                 ("paused", "endHere") => {
-                    for e in &mut j.entries {
-                        if e.kind == journal::Kind::Changed && record.writing(&e.temporary) {
-                            e.uncertain = true;
-                        }
-                    }
+                    journal::offer(&mut j.entries, |e| record.writing(&e.temporary));
                     record.skipped.append(&mut record.paused);
                     record.writing.clear();
                     record.remaining.clear();
@@ -254,12 +250,9 @@ impl Store<'_> {
                             {
                                 if entry.kind == journal::Kind::Changed {
                                     self.with(true, |_, p| {
-                                        p.journal
-                                            .entries
-                                            .iter_mut()
-                                            .find(|e| e.temporary == entry.temporary)
-                                            .ok_or_else(denied)?
-                                            .uncertain = true;
+                                        journal::offer(&mut p.journal.entries, |e| {
+                                            e.temporary == entry.temporary
+                                        });
                                         Ok(())
                                     })?;
                                 }

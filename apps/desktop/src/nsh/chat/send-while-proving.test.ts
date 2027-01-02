@@ -47,6 +47,13 @@ async function setup({ kept = memoryStorage(), chats = memoryStorage(), answers 
   return { store, service, asked, turns, proofs, lists, kept, chats, write, waiting, going, shown, pass, fail, send };
 }
 
+test("a queued picture keeps its own model even when it is no longer listed", async () => {
+  const { store, pass } = await setup();
+  await pass();
+  expect(store.unreadable([image])).toBe(true);
+  expect(store.unreadable([image], "unlisted")).toBe(false);
+});
+
 test("a message sent during the proof waits here with its picture, and goes once the proof has passed and the models are known", async () => {
   const { store, asked, turns, proofs, lists, waiting, shown, send, write } = await setup();
   store.engine.setSearch(true);

@@ -364,7 +364,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const proving = () => online() && !selected().binnedUntil && (state().channel.state === "verifying" || (open() && !models().length && listings() > 0));
   /** The rest of a chat is still being read. What is sent to it now waits on this device for that. */
   const readingIn = (chat: Conversation) => open() && !chat.binnedUntil && (chat.body === "absent" || Boolean(!chat.body && chat.behind));
-  const unreadableIn = (chat: Conversation, attachments: readonly Attachment[], by = modelIn(chat)) => attachments.some(({ type }) => type === "image") && by?.acceptsImages === false;
+  const unreadableIn = (chat: Conversation, attachments: readonly Attachment[], by = modelOf(chat)) => attachments.some(({ type }) => type === "image") && models().find(({ id }) => id === by)?.acceptsImages === false;
 
   /** Whether the model can read the document that is to go along, beside the rest. */
   const documentFits = (file: FilePart, chat = selected()) => roomFor([...unsent.draft(chat.id).attachments, file], modelIn(chat), projects().find(({ id }) => id === chat.project)?.files.reduce((size, { textSize }) => size + textSize, 0)) >= 0;
@@ -444,7 +444,7 @@ export function createChatStore(options: ChatStoreOptions) {
       options.onModelChange?.(id);
     },
     /** Whether the model of the open chat, or the one named, cannot read them. */
-    unreadable: (attachments: readonly Attachment[], by?: string) => unreadableIn(selected(), attachments, by ? models().find(({ id }) => id === by) : undefined),
+    unreadable: (attachments: readonly Attachment[], by?: string) => unreadableIn(selected(), attachments, by),
     thinking: computed(() => thinking.of(selected(), model())),
     /** For the open chat and its model, and for later chats with that model. */
     chooseThinking(value: string) {

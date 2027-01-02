@@ -27,7 +27,7 @@ fn require(ok: bool) -> io::Result<()> {
 
 #[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Hash)]
 pub(super) struct Identity {
-    device: u64,
+    pub(super) device: u64,
     inode: u64,
     created: Option<SystemTime>,
 }
@@ -88,8 +88,13 @@ impl Root {
     }
 
     pub(super) fn file(&self, path: &str) -> io::Result<(Dir, String, Metadata)> {
+        require(document(path.rsplit('/').next().ok_or_else(refused)?))?;
+        self.regular_file(path)
+    }
+
+    pub(super) fn regular_file(&self, path: &str) -> io::Result<(Dir, String, Metadata)> {
         let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
-        require(!path.starts_with('/') && document(name))?;
+        require(!path.starts_with('/') && component(name))?;
         let dir = self.directory(parent)?;
         let meta = dir.symlink_metadata(name)?;
         require(regular(&meta) && meta.dev() == self.id.device && meta.len() <= MAX_BYTES)?;
@@ -137,12 +142,12 @@ impl Root {
         after_read();
         require(bytes.len() as u64 == before.len())?;
         same(&before, &file.metadata()?)?;
-        same(&before, &self.file(path)?.2)?;
+        same(&before, &self.regular_file(path)?.2)?;
         Ok(bytes)
     }
 
     /// For text search, the app opens each candidate through the very same read.
-    pub fn list(&self, path: &str, search: Option<&str>) -> io::Result<List> {
+    pub fn list(&self, path: &str, search: Option<&str>, all: bool) -> io::Result<List> {
         let mut found = List::default();
         let query = search.map(str::to_lowercase);
         let mut visit = vec![path.to_owned()];
@@ -184,8 +189,7 @@ impl Root {
                         found.paths.push(format!("{relative}/"));
                     }
                 } else if regular(&meta)
-                    && document(&name)
-                    && meta.len() <= MAX_BYTES
+                    && (all && visible(&relative) || document(&name) && meta.len() <= MAX_BYTES)
                     && query
                         .as_ref()
                         .is_none_or(|q| name.to_lowercase().contains(q))
@@ -208,6 +212,13 @@ impl Root {
 pub(super) struct List {
     pub paths: Vec<String>,
     pub truncated: bool,
+}
+
+fn visible(_path: &str) -> bool {
+    #[cfg(feature = "folder-move")]
+    return super::destination::relative(_path);
+    #[cfg(not(feature = "folder-move"))]
+    false
 }
 
 fn plain(meta: &Metadata) -> bool {

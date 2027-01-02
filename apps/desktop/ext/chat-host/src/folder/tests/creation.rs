@@ -31,6 +31,7 @@ fn begin(store: &Store, root: &Path, chat: &str, run: &str) {
             run: run.into(),
             folders: None,
             create: true,
+            moving: cfg!(feature = "folder-move"),
             edit: cfg!(feature = "folder-edit"),
         })
         .unwrap();
@@ -204,6 +205,7 @@ fn writing_needs_a_live_run_the_same_folder_and_manual_approval() {
                 run: "read".into(),
                 folders: None,
                 create: false,
+                moving: false,
                 edit: false,
             })
             .unwrap();

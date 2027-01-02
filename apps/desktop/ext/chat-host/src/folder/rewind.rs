@@ -8,7 +8,10 @@ use journal::{Entry, Rewind};
 fn covers(e: &Entry, chat: &str, runs: &[Value]) -> bool {
     e.chat == chat
         && !e.undone
-        && (e.protected() || e.result.as_ref().is_some_and(|r| r["error"].is_null()))
+        && (e.protected()
+            || e.result
+                .as_ref()
+                .is_some_and(|r| e.moved() || r["error"].is_null()))
         && runs.iter().any(|r| r == &e.run)
 }
 
@@ -31,13 +34,24 @@ impl Store<'_> {
             left = others;
             let queue = files::queue(id.ok_or_else(denied)?)?;
             let _turn = queue.lock().map_err(|_| denied())?;
-            let kept = self
+            let kept = !self
                 .unbroken(chat, &chain)
-                .and_then(|grant| open(&grant, &chain[0])?.bytes())
-                .map_or(true, |bytes| hash(&bytes) != chain[0].hash);
+                .and_then(|grant| {
+                    #[cfg(feature = "folder-move")]
+                    if chain[0].moved() {
+                        return moving::current(&grant.open()?, &chain);
+                    }
+                    Ok(hash(&open(&grant, &chain[0])?.bytes()?) == chain[0].hash)
+                })
+                .is_ok_and(|same| same);
             let steps: Vec<_> = chain.iter().map(|e| &e.step).collect();
             let created = chain.iter().any(|e| e.kind == journal::Kind::Made);
-            files.push(json!({"path":chain[0].path,"steps":steps,"created":created,"kept":kept}));
+            let mut file =
+                json!({"path":chain[0].path,"steps":steps,"created":created,"kept":kept});
+            if let Some(first) = chain.iter().rev().find(|e| e.moved()) {
+                file["restore"] = json!(first.origin())
+            }
+            files.push(file);
         }
         Ok(Value::Array(files))
     }
@@ -275,6 +289,26 @@ impl Store<'_> {
                     p.journal.entries.iter_mut().find(|e| &e.temporary == next)
                 {
                     entry.undone = true;
+                    // Undoing an edit changes mtime. Carry the verified digest
+                    // through the preceding moves instead of trusting the clock.
+                    let digest = if entry.moved() {
+                        &entry.hash
+                    } else {
+                        &entry.previous
+                    }
+                    .clone();
+                    if !digest.is_empty() {
+                        for e in chain.iter().skip(1).take_while(|e| e.moved()) {
+                            if let Some(saved) = p
+                                .journal
+                                .entries
+                                .iter_mut()
+                                .find(|s| s.temporary == e.temporary)
+                            {
+                                saved.hash = digest.clone()
+                            }
+                        }
+                    }
                 }
                 Ok(())
             })?;
@@ -294,18 +328,22 @@ impl Store<'_> {
                 return Err(io::ErrorKind::InvalidData.into());
             }
         }
+        let mut previous = None;
+        for e in chain.iter().filter(|e| !e.moved()) {
+            if previous.is_some_and(|v| v != &e.hash) {
+                return Err(denied());
+            }
+            previous = Some(&e.previous);
+        }
         for pair in chain.windows(2) {
             let [newer, older] = pair else {
                 return Err(denied());
             };
-            if newer.previous != older.hash
-                || newer.grant != older.grant
-                || newer.path != older.path
-            {
+            if newer.grant != older.grant || newer.origin() != older.path {
                 return Err(denied());
             }
         }
-        self.with(false, |_, p| {
+        let grant = self.with(false, |_, p| {
             if p.journal.reserved(&entry.identity, Some(&entry.temporary)) {
                 return Err(denied());
             }
@@ -314,7 +352,20 @@ impl Store<'_> {
                 .find(|g| g.id == entry.grant)
                 .cloned()
                 .ok_or_else(denied)
-        })
+        })?;
+        #[cfg(feature = "folder-move")]
+        if chain.iter().any(Entry::moved) {
+            let root = grant.open()?;
+            for e in chain.iter().filter(|e| e.moved()) {
+                moving::free(
+                    &root,
+                    e.origin(),
+                    e.identity.as_ref().ok_or_else(denied)?,
+                    false,
+                )?;
+            }
+        }
+        Ok(grant)
     }
     fn undo(&self, chat: &str, record: &Rewind, chain: &[Entry]) -> io::Result<bool> {
         let entry = &chain[0];
@@ -326,6 +377,23 @@ impl Store<'_> {
             Err(error) => return Err(error),
         };
         let started = record.writing(&entry.temporary);
+        let intent = || {
+            self.with(true, |_, p| {
+                if !p.selected(chat).contains(&&grant) {
+                    return Err(denied());
+                }
+                let r = p.journal.rewinds.get_mut(chat).ok_or_else(denied)?;
+                if !started {
+                    r.writing.push(entry.temporary.clone());
+                }
+                r.pristine = false;
+                Ok(())
+            })
+        };
+        #[cfg(feature = "folder-move")]
+        if entry.moved() {
+            return moving::undo(&grant, chain, started, intent);
+        }
         let mut file = match open(&grant, entry) {
             Ok(file) => file,
             Err(e)
@@ -352,17 +420,7 @@ impl Store<'_> {
                 return Err(io::ErrorKind::InvalidData.into());
             }
         }
-        self.with(true, |_, p| {
-            if !p.selected(chat).contains(&&grant) {
-                return Err(denied());
-            }
-            let r = p.journal.rewinds.get_mut(chat).ok_or_else(denied)?;
-            if !started {
-                r.writing.push(entry.temporary.clone());
-            }
-            r.pristine = false;
-            Ok(())
-        })?;
+        intent()?;
         checkpoint("undo-intent");
         if entry.kind == journal::Kind::Changed {
             file.publish(&actual, self.snapshot(entry, false)?.as_bytes())?;

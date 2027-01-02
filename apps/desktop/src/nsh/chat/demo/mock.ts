@@ -156,6 +156,14 @@ function sampleChats(now: number): Conversation[] {
         { type: "tool", name: "folder_create", callId: "sample-created", input: { folder: 0, path: "summary.md", content: "Workshop starts Thursday at 10 am." }, state: "output-available", output: { text: "Created." } },
       ],
     }], { model: GLM }),
+    conversation("sort", noon - 23 * DAY, [{
+      title: "Sort workshop files", prompt: "Put the agenda and photo in a Workshop folder. Rename the photo to Group.jpg.", text: "I moved both files into Workshop and renamed the photo to Group.jpg.",
+      folderSteps: [
+        { type: "tool", name: "folder_move", callId: "sample-sorted", input: { folder: 0, moves: [
+          { from: "agenda.md", to: "Workshop/agenda.md" }, { from: "IMG_1283.jpg", to: "Workshop/Group.jpg" },
+        ] }, state: "output-available", output: { text: "Moved." } },
+      ],
+    }], { model: GLM }),
     conversation("change-text", noon - 22 * DAY, [{
       title: "New workshop time", prompt: "Change Thursday’s workshop to 11 am in agenda.md.", text: "I changed the start time to 11 am.",
       folderSteps: [

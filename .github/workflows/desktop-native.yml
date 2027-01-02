@@ -133,6 +133,7 @@ jobs:
           cargo test --locked --manifest-path ext/chat-host/Cargo.toml --features folder-read --lib folder
           cargo test --locked --manifest-path ext/chat-host/Cargo.toml --features folder-create --lib folder -- --test-threads=2
           cargo test --locked --manifest-path ext/chat-host/Cargo.toml --features folder-edit --lib folder -- --test-threads=2
+          cargo test --locked --manifest-path ext/chat-host/Cargo.toml --features folder-move --lib moving -- --test-threads=2
           cargo fmt --manifest-path ext/pdf-reader/Cargo.toml -- --check
           cargo clippy --locked --all-targets --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml -- -D warnings
           cargo test --locked --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml
@@ -247,6 +248,7 @@ jobs:
           cargo test --locked --manifest-path ext/chat-host/Cargo.toml --features folder-read --lib folder
           cargo test --locked --manifest-path ext/chat-host/Cargo.toml --features folder-create --lib folder -- --test-threads=2
           cargo test --locked --manifest-path ext/chat-host/Cargo.toml --features folder-edit --lib folder -- --test-threads=2
+          cargo test --locked --manifest-path ext/chat-host/Cargo.toml --features folder-move --lib moving -- --test-threads=2
           cargo test --locked --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml
       - name: Keep a key in the Credential Manager
         working-directory: apps/desktop

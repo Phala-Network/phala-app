@@ -138,6 +138,15 @@ impl<'a> Store<'a> {
 
     pub fn control(&self, action: Action) -> io::Result<Value> {
         match action {
+            #[cfg(feature = "folder-move")]
+            Action::Move {
+                run,
+                step,
+                input,
+                until,
+                expected,
+                approved,
+            } => return self.move_files(&run, &step, input, until, expected, approved),
             #[cfg(feature = "folder-create")]
             Action::Create {
                 run,
@@ -176,9 +185,14 @@ impl<'a> Store<'a> {
                 search,
                 until,
             } => {
+                let all = search.is_none()
+                    && self.with(false, |_, p| {
+                        Ok(p.runs.get(&run).is_some_and(|r| r.moving)
+                            && p.grant(&run, folder, until)?.scope == Scope::Move)
+                    })?;
                 return self.read(&run, folder, until, |root, check| {
                     check()?;
-                    Ok(json!(root.list(&path, search.as_deref())?))
+                    Ok(json!(root.list(&path, search.as_deref(), all)?))
                 });
             }
             _ => {}

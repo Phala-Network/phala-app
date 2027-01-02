@@ -29,11 +29,18 @@ pub(super) struct Rewind {
     pub skipped: Vec<String>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Kind {
     Made,
     Changed,
+    #[cfg(feature = "folder-move")]
+    Moved {
+        from: String,
+        stamp: String,
+        dirs: Vec<(String, Identity)>,
+        armed: bool,
+    },
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -62,6 +69,21 @@ pub(super) struct Entry {
 }
 
 impl Entry {
+    pub fn moved(&self) -> bool {
+        #[cfg(feature = "folder-move")]
+        if matches!(self.kind, Kind::Moved { .. }) {
+            return true;
+        }
+        false
+    }
+
+    pub fn origin(&self) -> &str {
+        #[cfg(feature = "folder-move")]
+        if let Kind::Moved { from, .. } = &self.kind {
+            return from;
+        }
+        &self.path
+    }
     pub fn protected(&self) -> bool {
         self.kind == Kind::Changed && (self.result.is_none() || self.uncertain)
     }

@@ -19,7 +19,7 @@ export interface Change {
   below: readonly string[];
 }
 /** A file that a rewind would touch. `kept`: it stays as it is. */
-export interface Rewound { path: string; created: boolean; kept: boolean }
+export interface Rewound { restore?: string; path: string; created: boolean; kept: boolean }
 /** How a rewind ended: what stayed as it was, that it is not finished, or that it never began. */
 export type Outcome = readonly string[] | "stopped" | "changed";
 
@@ -72,7 +72,7 @@ function located(bytes: Uint8Array, { before, after }: { before: string; after: 
 }
 
 /** Whether a step wrote to a file, or may have. */
-const mayHaveWritten = ({ name, state, error, output }: ToolPart) => (name === "folder_create" || name === "folder_edit")
+const mayHaveWritten = ({ name, state, error, output }: ToolPart) => (name === "folder_create" || name === "folder_edit" || name === "folder_move")
   && (state === "input-available" || !error || Boolean(output?.text?.startsWith("Could not verify")));
 
 const draftOf = ({ text, attachments, research }: ComposerDraft): Draft => ({ text, attachments, research });
@@ -249,8 +249,11 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       const known = new Set(files.flatMap(({ steps }) => steps));
       const listed = new Set(files.map(({ path }) => path));
       // Of another computer, of a folder that was taken off, or not certain.
-      const left = [...new Set(later.flatMap(({ parts }) => parts).flatMap((part) =>
-        part.type === "tool" && mayHaveWritten(part) && !known.has(part.callId) && typeof part.input.path === "string" && !listed.has(part.input.path) ? part.input.path : []))];
+      const left = [...new Set(later.flatMap(({ parts }) => parts).flatMap((part) => {
+        if (part.type !== "tool" || !mayHaveWritten(part) || known.has(part.callId)) return [];
+        const paths = part.name === "folder_move" && Array.isArray(part.input.moves) ? part.input.moves.map((pair) => pair?.to) : [part.input.path];
+        return paths.filter((path): path is string => typeof path === "string" && !listed.has(path));
+      }))];
       return { files, left };
     };
     /** What a rewind to this message would do now. */

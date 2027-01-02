@@ -1011,6 +1011,7 @@ dependencies = [
  "nsh-core",
  "nsh-platform-android",
  "private-fs",
+ "renamore",
  "rfd",
  "rust_xlsxwriter",
  "rustix",
@@ -5435,6 +5436,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "efd67dfe9799ae99114bb9b722150079d2b907a178d66492f4402df6b84f4d68"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "renamore"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0f5bced8a18df26d088a61a8f314d853ad18705b0aee59b43ccc088ca4bc3670"
+dependencies = [
+ "cc",
+ "tempfile",
 ]
 
 [[package]]

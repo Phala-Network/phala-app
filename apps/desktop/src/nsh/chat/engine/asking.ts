@@ -129,7 +129,7 @@ export function createAsking(options: AskingOptions) {
   };
 
   // A dispatched write might already be on disk even without a result.
-  const dispatchedWrite = (reply?: AssistantMessage) => reply?.parts.some((part) => part.type === "tool" && (part.name === "folder_create" || part.name === "folder_edit"));
+  const dispatchedWrite = (reply?: AssistantMessage) => reply?.parts.some((part) => part.type === "tool" && (part.name === "folder_create" || part.name === "folder_edit" || part.name === "folder_move"));
 
   /** Has the earlier messages summarised when the chat gets long, so that the next question does not have to wait, or once a model refused it. */
   const makeRoom = (id: string, { id: replyId, model, error }: AssistantMessage) => {

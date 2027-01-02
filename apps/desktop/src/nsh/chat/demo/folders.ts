@@ -14,11 +14,11 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
   let lastManual = false;
   const modes = new Map<string, boolean>();
   const created = new Map<string, { chat: string; path: string; before?: string; result: FolderResult }>();
-  const runs = new Map<string, { chat: string; create: boolean; edit: boolean; grants: string[]; token: string; versions: Record<string, string>; results: Record<string, FolderResult> }>();
+  const runs = new Map<string, { chat: string; create: boolean; edit: boolean; moving: boolean; grants: string[]; token: string; versions: Record<string, string>; results: Record<string, FolderResult> }>();
   return {
     choose: async () => JSON.stringify(picked),
     async control(_account, request) {
-      const { action, chats, chat, run, step, result, search, version, create, edit, input, manual } = JSON.parse(request);
+      const { action, chats, chat, run, step, result, search, version, create, edit, moving, expected, input, manual } = JSON.parse(request);
       switch (action) {
         case "clear": modes.clear(); created.clear(); lastManual = false; runs.clear(); attached.clear(); trusted = false; break;
         case "folders": return JSON.stringify(trusted ? [{ ...picked, scope, available: true, chats: [...attached] }] : []);
@@ -44,6 +44,19 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
         case "outcome": return JSON.stringify(created.get(step)?.result ?? null);
         case "recovery": return JSON.stringify({ rewinds: {}, review: {} });
         case "preview": return "[]";
+        case "move": {
+          const session = runs.get(run);
+          if (!session?.moving) throw new Error("Closed");
+          if (!expected) return JSON.stringify({ expected: step });
+          for (const { from, to } of input.moves) {
+            if (!Object.hasOwn(files, from) || Object.hasOwn(files, to)) return JSON.stringify({ step, error: "refused", text: "Check the folder." });
+            files[to] = files[from];
+            delete files[from];
+          }
+          const result = { step, text: "Moved." };
+          created.set(step, { chat: session.chat, path: "", result });
+          return JSON.stringify(result);
+        }
         case "edit": {
           const session = runs.get(run);
           const bytes = files[input.path];
@@ -71,7 +84,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
         }
         case "begin":
           if (!attached.has(chat)) return "null";
-          if (!runs.has(run)) runs.set(run, { chat, create, edit, grants: [picked.id], token: "d".repeat(64), results: {}, versions: {} });
+          if (!runs.has(run)) runs.set(run, { chat, create, edit, moving, grants: [picked.id], token: "d".repeat(64), results: {}, versions: {} });
           return JSON.stringify({ token: runs.get(run)?.token, names: [picked.name] });
         case "list": return JSON.stringify({ paths: Object.keys(files).filter((path) => path.includes(search ?? "")), truncated: false });
         case "resume": return JSON.stringify(runs.get(run)?.chat === chat ? runs.get(run) : null);

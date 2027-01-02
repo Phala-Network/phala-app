@@ -20,6 +20,7 @@ use crate::tools::Wish;
 pub const RESULT_BYTES: usize = 32 * 1024;
 const READ: &str = "folder_read";
 const LIST: &str = "folder_list";
+const MOVE: &str = "folder_move";
 const EDIT: &str = "folder_edit";
 const CREATE: &str = "folder_create";
 pub const INPUT_BYTES: usize = 64 * 1024;
@@ -33,6 +34,8 @@ pub enum Batch {
     Create,
     #[serde(rename = "folder-edit")]
     Edit,
+    #[serde(rename = "folder-move")]
+    Move,
 }
 
 #[derive(Deserialize)]
@@ -50,6 +53,7 @@ impl Start {
             [Batch::Read]
                 | [Batch::Read, Batch::Create]
                 | [Batch::Read, Batch::Create, Batch::Edit]
+                | [Batch::Read, Batch::Create, Batch::Edit, Batch::Move]
         ) && self.token.0.len() == 64
             && self
                 .token
@@ -133,12 +137,22 @@ impl Folder {
         if self.start.batches.contains(&Batch::Edit) {
             tools.push((EDIT, "Change an existing UTF-8 .md, .txt or .csv document in place. First folder_read that path in this run. Supply an exact, unique nonempty before passage and its replacement after, using LF for line breaks. Read again after changes. No formulas."));
         }
+        if self.start.batches.contains(&Batch::Move) {
+            tools[0].1 = "List files and subfolders. Only documents can be read.";
+            tools.push((MOVE, "Move and rename visible files within one folder. Give one complete plan of from/to relative paths. Missing subfolders are created. No directories, hidden or instruction names, overwrites or deletion. At most 32 files per reply. Check the result before reporting success."));
+        }
         tools.into_iter().map(|(name, about)| {
             let mut properties = json!({
                 "folder": {"type":"integer", "description":format!("Zero-based index in {names}")},
                 "path": {"type":"string", "description":"Relative path using /, empty for root"}
             });
             let mut required = vec!["folder", "path"];
+            if name == MOVE {
+                properties = json!({"folder":properties["folder"],"moves":{"type":"array","minItems":1,"maxItems":32,
+                    "items":{"type":"object","properties":{"from":{"type":"string"},"to":{"type":"string"}},
+                    "required":["from","to"],"additionalProperties":false}}});
+                required = vec!["folder","moves"];
+            }
             if name == CREATE {
                 properties["content"] = json!({"type":"string"});
                 properties["rows"] = json!({"type":"array","items":{"type":"array","items":{"type":"string"}}});
@@ -190,7 +204,7 @@ impl Folder {
             };
         };
         let now = Instant::now();
-        if matches!(pending.name.as_str(), CREATE | EDIT)
+        if matches!(pending.name.as_str(), CREATE | EDIT | MOVE)
             && ask.result.is_none()
             && now < pending.until
         {
@@ -243,7 +257,8 @@ impl Job {
         let step = Uuid::new_v4();
         let name = wish.name.clone();
         let create = name == CREATE && folder.can_create(active.log.borrow().parts());
-        let write = create || name == EDIT && folder.start.batches.contains(&Batch::Edit);
+        let moving = name == MOVE && folder.start.batches.contains(&Batch::Move);
+        let write = moving || create || name == EDIT && folder.start.batches.contains(&Batch::Edit);
         let limit = if write { INPUT_BYTES } else { 4096 };
         let input = serde_json::from_str::<Value>(&wish.arguments)
             .ok()
@@ -253,7 +268,15 @@ impl Job {
             && input["folder"]
                 .as_u64()
                 .is_some_and(|i| i < folder.start.names.len() as u64)
-            && input["path"].is_string();
+            && if moving {
+                input["moves"].as_array().is_some_and(|m| {
+                    (1..=32).contains(&m.len())
+                        && m.iter()
+                            .all(|pair| pair["from"].is_string() && pair["to"].is_string())
+                })
+            } else {
+                input["path"].is_string()
+            };
         let event = Event::Tool {
             call_id: step.to_string(),
             name: if valid {

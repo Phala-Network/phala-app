@@ -137,13 +137,13 @@ once per backend version.
   Permanent chat deletion drops that chat’s access and settings. If an edit
   or undo was interrupted or uncertain, keep its original under Trusted folders
   until the person saves or discards it. A deleted chat cannot resume writing.
-- Only `desktop-folder-edit` includes `folder-edit`. Require all three batches.
+- `desktop-folder-edit` and `desktop-folder-move` include `folder-edit`. Require all three batches.
   `folder_edit` changes one unique passage in .md, .txt or .csv after a fresh
   read in the same run. Use LF in the request. The desktop keeps UTF-8, BOM
   and line endings and refuses unsupported encodings, mixed line endings
   and possible formulas in new or altered CSV cells. Manual and successful
   cards give the first changed line and up to three surrounding lines per side.
-  Each permission records read, create or change. Older grants start at read.
+  Each permission records read, create, change or move. Older grants start at read.
   Extending access requires explicit consent, even in Auto. That permission
   applies in every chat using the folder. The prompt must say so and explain
   that Auto can make later changes without asking.
@@ -181,6 +181,22 @@ once per backend version.
   recheck permission on return. A stalled drive can occupy a bounded worker
   after the caller times out, but cannot hold the permissions lock.
   See `services/chat/openapi.yaml`.
+- Only `desktop-folder-move` adds `folder-move`, after all three earlier batches.
+  Ask once for the broader permission, even in Auto. Say “Chat can read, create,
+  change, move and rename files in this folder in every chat that uses it.
+  Auto can do this without asking again. File names and documents Chat reads
+  are sent to the model.” Keep the existing warning about web search.
+  Manual presents all `question.moves` pairs as plain paths, from and to,
+  for one decision. Report the result in words. See `#sample-sort`.
+  The native host signs off on the file identities, sizes and modification
+  times before review and checks again before renaming. An exclusive rename
+  cannot replace a name. A locked file can prevent it. Unix applications with
+  the file open keep their handle and may later save to the old name.
+  A crash leaves the verified subset available for Rewind. `restore` gives
+  the former name. Only empty subfolders with matching records are removed.
+  A pure move checks metadata without opening the file contents. A change
+  that preserves size and modification time can escape this check. Rewind
+  also verifies the bytes for a chain containing a document write.
 - `src/nsh/shell.tsx` composes the desktop window. `session.ts` owns the shared
   state, browser session and navigation. The browser uses same-origin RPC
   and server-sent events. The desktop app calls the Rust module through

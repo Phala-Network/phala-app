@@ -177,11 +177,11 @@ test("without a connection the open step of a folder that is taken off is no lon
   transport.folder = async () => { throw new ChatError("network", "Offline"); };
   await folders.remove("chat", "workshop");
   expect(await waiting).toBe("lost");
-  const shown = (message: AssistantMessage) => { const last = folders.partsOf(message).at(-1); return last?.type === "tool" && [last.state, last.output?.text]; };
+  const shown = (message: AssistantMessage) => { const last = folders.partsOf(message).at(-1); return last?.type === "tool" && [last.state, last.checking, last.output?.text]; };
   // Its file may have been made just before, and nobody has asked yet.
-  expect(shown(reply)).toEqual(["input-available", "Checking the new file."]);
+  expect(shown(reply)).toEqual(["input-available", true, undefined]);
   // A step that reads leaves nothing to find out.
-  expect(shown({ ...reply, parts: [{ type: "tool", name: "folder_read", callId: pending.step, input: {}, state: "input-available" }] })).toEqual(["output-error", "Folder access was removed. Do not retry."]);
+  expect(shown({ ...reply, parts: [{ type: "tool", name: "folder_read", callId: pending.step, input: {}, state: "input-available" }] })).toEqual(["output-error", undefined, "Folder access was removed. Do not retry."]);
 });
 
 test("a file that was made as its folder was taken off is told as made", async () => {

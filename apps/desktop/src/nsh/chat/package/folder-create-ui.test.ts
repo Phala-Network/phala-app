@@ -150,6 +150,17 @@ test("whether a file was created is being checked until it is known, and an unfi
   await app.waitFor("label:/^Could not create stock.*: the folder was taken off/", { timeout: 10_000 });
 }, 90_000);
 
+test("an answered step is not said to be checked while its words are there before its result (7)", async () => {
+  const app = await start(true, {});
+  await manual(app);
+  await ask(app, FILES);
+  await asked(app, "notes/workshop-summary.md");
+  await app.press("role:button[Deny]");
+  let checks = 0;
+  await app.waitUntil(() => { checks += app.count("text:/^Checking whether/"); return app.count("label:/budget\\.xlsx$/") > 0; }, { timeout: 10_000 });
+  expect(checks).toBe(0);
+}, 60_000);
+
 test("a question whose folder is not known takes no Allow (1)", async () => {
   const app = await start();
   await manual(app);

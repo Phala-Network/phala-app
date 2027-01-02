@@ -271,7 +271,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     partsOf: ({ run, parts }: AssistantMessage): readonly MessagePart[] => {
       const last = parts.at(-1);
       if (!cut().includes(run.id) || last?.type !== "tool" || !last.name.startsWith("folder_") || last.state !== "input-available") return parts;
-      if (last.name === "folder_create") return [...parts.slice(0, -1), { ...last, output: { text: "Checking the new file." } }];
+      if (last.name === "folder_create") return [...parts.slice(0, -1), { ...last, checking: true }];
       return [...parts.slice(0, -1), { ...last, state: "output-error", error: "refused", output: { text: REMOVED } }];
     },
     finish: (run: string) => { keys.delete(run); cut.update((all) => all.filter((one) => one !== run)); clear(run); return control("finish", { run }); },

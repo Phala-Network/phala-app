@@ -293,7 +293,8 @@ function timeline({ id, startedAt, pace, title, search, links = [], research = [
     }
     at = Math.max(at, answer.at);
     add({ type: "tool_output", text: answer.text }, 1);
-    add({ type: "tool_result", error: answer.error }, 1);
+    // The receipt is fetched in between.
+    add({ type: "tool_result", error: answer.error }, 5);
   }
   research.forEach((title, index) => {
     const step = researchSample.steps[index % researchSample.steps.length]!;

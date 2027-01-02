@@ -42,8 +42,7 @@ function labelOf(part: ToolPart, active: boolean): string {
   const stage = state !== "input-available" ? error ? "failed" : "done" : active ? "running" : "unfinished";
   if (folderStep(part)) {
     if (isCreation(part)) {
-      // Its folder was taken off, and what came of it is not known yet.
-      if (state === "input-available" && output) return t("folderStep.create.checking", { path: marked(words(part.input.path)) });
+      if (part.checking) return t("folderStep.create.checking", { path: marked(words(part.input.path)) });
       const said = saidOf(part);
       return t(`folderStep.create.${said === "denied" || said === "removed" || said === "unverified" ? said : stage === "done" && !isMade(part) ? "failed" : stage}`, { path: marked(words(part.input.path)) });
     }

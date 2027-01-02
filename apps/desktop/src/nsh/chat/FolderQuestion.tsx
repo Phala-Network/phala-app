@@ -50,9 +50,16 @@ function StepQuestion(props: { title: string; folder?: { name: string; path: str
   const timer = setTimeout(() => settled.set(true), SETTLES);
   cleanup(() => clearTimeout(timer));
   const path = () => marked(props.path);
+  /** A key held on a button goes on being pressed. The answer waits for its release, else the message box, which has the focus next, would send what is in it. */
+  let held = false;
+  let answer: (() => void) | undefined;
+  const give = (one: () => void) => { if (held) answer = one; else one(); };
+  const release = () => { held = false; answer?.(); answer = undefined; };
+  const presses = (key: string) => key === "Enter" || key === " ";
   untracked(() => announce(`${props.title} ${path()}`));
   return (
-    <View role="group" accessibilityLabel={`${props.title} ${path()}`} testID="folder-question" class="cursor-default gap-2 rounded-(--radius-composer) bg-muted py-3">
+    <View role="group" accessibilityLabel={`${props.title} ${path()}`} testID="folder-question" onKeyDown={({ key }) => { if (presses(key)) held = true; }} onKeyUp={({ key }) => { if (presses(key)) release(); }} onFocusOut={release}
+      class="cursor-default gap-2 rounded-(--radius-composer) bg-muted py-3">
       <Text role="header" accessibilityLevel={2} class="px-4 text-sm font-medium text-foreground">{props.title}</Text>
       <Scroll focusable role="group" accessibilityLabel={path()} class="shrink focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" contentClass="gap-3 px-4" style={{ maxHeight: Math.round(windowSize().height * 0.4) }}>
         <View class="gap-1">
@@ -63,8 +70,8 @@ function StepQuestion(props: { title: string; folder?: { name: string; path: str
         {props.children}
       </Scroll>
       <View class="flex-row justify-end gap-2 px-4">
-        <Button label={t("create.deny")} onPress={props.onDeny} />
-        <Button variant="primary" label={t("folder.allow")} disabled={!settled() || !props.whole} onPress={props.onAllow} />
+        <Button label={t("create.deny")} onPress={() => give(props.onDeny)} />
+        <Button variant="primary" label={t("folder.allow")} disabled={!settled() || !props.whole} onPress={() => give(props.onAllow)} />
       </View>
     </View>
   );

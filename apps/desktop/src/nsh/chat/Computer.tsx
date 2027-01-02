@@ -20,12 +20,22 @@ const known = <T extends string>(all: readonly T[], one: string | undefined) => 
 const words = (value: unknown) => typeof value === "string" ? value : "";
 const nameOf = (part: ToolPart) => words(part.input.path).split("/").filter(Boolean).at(-1) ?? "";
 
+/** Folder steps are display-only on every device, including builds without folder access. */
+const folderStep = (part: ToolPart) => part.name.startsWith("folder_");
+
 /** Of a tool of another app, in a chat that was taken over. */
 const isOthers = ({ name, error }: ToolPart) => !error && !["run_command", "write_file", "edit_file", "give_file"].includes(name);
 
 /** One line that says what was done, or why not. */
 function labelOf(part: ToolPart, active: boolean): string {
   const { name, state, error, output } = part;
+  if (folderStep(part)) {
+    const action = name === "folder_list" ? "list" : name === "folder_search" ? "search" : name === "folder_read" ? "read" : "step";
+    const label = t(`folderStep.${action}`, { path: words(part.input.path) || t("folderStep.root") });
+    if (error) return t("folderStep.failed", { label });
+    if (state === "input-available" && !active) return t("folderStep.unfinished", { label });
+    return label;
+  }
   if (error && !["invalid", "refused", "tooLarge", "storageFull", "limit"].includes(error)) return t(`computer.${known(ENDS, error) ?? "unavailable"}`);
   const stage = state !== "input-available" ? error ? "failed" : "done" : active ? "running" : "unfinished";
   const [command] = words(part.input.command).trim().split("\n");
@@ -53,7 +63,7 @@ function noteOf({ error, output, shortened }: ToolPart): string {
 /** One step of a reply. Models and programs wrote what is in it, so it is shown as text and nothing else. */
 export function ComputerStep(props: { part: ToolPart; active: boolean; open: boolean; onToggle: () => void }) {
   const label = () => labelOf(props.part, props.active);
-  const input = () => (isOthers(props.part) ? Object.keys(props.part.input).length ? JSON.stringify(props.part.input, null, 2) : "" : words(props.part.input.command) || words(props.part.input.content) || (Object.keys(props.part.input).length && !nameOf(props.part) ? JSON.stringify(props.part.input, null, 2) : "")).trimEnd();
+  const input = () => (folderStep(props.part) || isOthers(props.part) ? Object.keys(props.part.input).length ? JSON.stringify(props.part.input, null, 2) : "" : words(props.part.input.command) || words(props.part.input.content) || (Object.keys(props.part.input).length && !nameOf(props.part) ? JSON.stringify(props.part.input, null, 2) : "")).trimEnd();
   const written = () => props.part.output?.text?.replace(/\n$/, "") ?? "";
   const note = () => noteOf(props.part);
   const edit = () => props.part.name === "edit_file" && words(props.part.input.old_string) ? { before: words(props.part.input.old_string), after: words(props.part.input.new_string) } : undefined;
@@ -97,7 +107,7 @@ export async function saveGiven(store: ChatStore, file: GivenFile) {
 
 /** Whether the service saves the files after this reply: it had the computer to the end. */
 const saves = ({ parts }: AssistantMessage) => {
-  const steps = parts.filter((part) => part.type === "tool");
+  const steps = parts.filter((part) => part.type === "tool" && !folderStep(part));
   return steps.length > 0 && !steps.some(({ error }) => known(ENDS, error));
 };
 
@@ -112,13 +122,13 @@ export const hasComputer = (message: Message | undefined) => message?.role === "
   && (message.responses.every(({ runId }) => runId === message.run.id) || message.parts.at(-1)?.type === "tool")
   && (message.status === "streaming" || (message.status === "done" && message.run.state === "open"));
 
-const hasStep = ({ parts }: AssistantMessage) => parts.some((part) => part.type === "tool" && !isOthers(part));
+const hasStep = ({ parts }: AssistantMessage) => parts.some((part) => part.type === "tool" && !folderStep(part) && !isOthers(part));
 
 /** Under a reply: while a step is under way, that it is, with a way to stop it, and under the first one with a step what it is. */
 export function ComputerUse(props: { message: AssistantMessage; working: boolean; onStop?: () => void }) {
   const inUse = () => {
     const last = props.message.parts.at(-1);
-    return props.working && last?.type === "tool" && last.state === "input-available";
+    return props.working && last?.type === "tool" && !folderStep(last) && last.state === "input-available";
   };
   effect(() => {
     const { message } = props;

@@ -29,6 +29,7 @@ import { fileKey, type FileVersion, fileVersions, hasNewer, type Seen } from "./
 import { offerAt, PlanCard } from "./Research";
 import { plannedFor } from "./engine/research";
 import { DocumentsSheet } from "./package/documents-ui";
+import { createdFiles } from "./package/folder-create-ui";
 import type { WrittenItem } from "./preview/DocumentEditor";
 import { editedOf, type PreviewItem } from "./preview/find";
 import { isBeside, WithPreview } from "./preview/Preview";
@@ -435,6 +436,8 @@ export function ChatPage(props: {
                 if (entry) beside.open(entry);
                 else notify(t("document.goneElsewhere"), "neutral");
               } : undefined,
+              partsOf: store.folders?.partsOf,
+              created: (message) => createdFiles(store, message),
               write: beside.able() ? (message) => beside.begin(message.id, editedOf(message)) : undefined,
               openGiven: (message, file) => openGiven(message.id, file),
               fileVersion,

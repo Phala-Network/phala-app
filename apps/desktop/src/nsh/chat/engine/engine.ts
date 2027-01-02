@@ -349,6 +349,7 @@ export function createChatEngine(options: EngineOptions) {
     for (const message of [...messages, ...compactions]) {
       if (message.role !== "assistant") continue;
       if (message.run.state === "open") void follow(id, message.id);
+      else if (message.run.state === "over") void runs.recover(id, message);
       // Tried again now, as only now it is known which reply waits for it.
       else if (message.run.state === "cancelling") cancelling.get(message.run.id)?.();
     }

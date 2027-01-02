@@ -11,6 +11,9 @@ export async function selectFeatures(directory, target, features = targets[targe
   if (writes && !features.includes("documents")) throw new Error("Writing from chat needs documents");
   await copyFile(path.join(root, folder, writes ? "document-writes.ts" : "without-document-writes.ts"), path.join(directory, folder, "document-writes.ts"));
   const read = features.includes("folder-read");
+  const create = features.includes("folder-create");
+  if (create && !read) throw new Error("New files need folder-read");
+  for (const file of ["folder-create.ts", "folder-create-ui.ts"]) await copyFile(path.join(root, folder, create ? `with-${file}` : file), path.join(directory, folder, file));
   if (read && (!features.includes("chat") || !target.startsWith("desktop-"))) throw new Error("Folder access needs desktop Chat");
   for (const file of ["folder-read.ts", "folder-ui.ts"]) await copyFile(path.join(root, folder, read ? `with-${file}` : file), path.join(directory, folder, file));
   for (const name of ["documents", "computer"]) {

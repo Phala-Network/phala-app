@@ -135,7 +135,8 @@ impl Tool {
 
     fn arguments_length(self) -> usize {
         match self {
-            Self::Web(_) | Self::Folder => 4096,
+            Self::Web(_) => 4096,
+            Self::Folder => crate::folder::INPUT_BYTES,
             Self::Document => crate::folder::DOCUMENT_BYTES,
             Self::Computer { .. } => workspace::ARGUMENTS_LENGTH,
         }

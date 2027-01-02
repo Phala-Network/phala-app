@@ -133,6 +133,9 @@ export function createAsking(options: AskingOptions) {
     } });
   };
 
+  // A dispatched write might already be on disk even without a result.
+  const dispatchedWrite = (reply?: AssistantMessage) => reply?.parts.some((part) => part.type === "tool" && (part.name === "folder_create" || part.name.startsWith("document_")));
+
   /** Has the earlier messages summarised when the chat gets long, so that the next question does not have to wait, or once a model refused it. */
   const makeRoom = (id: string, { id: replyId, model, error }: AssistantMessage) => {
     const conversation = find(id);
@@ -158,7 +161,7 @@ export function createAsking(options: AskingOptions) {
       } });
     }
     // Compaction may retry a question, never a write that may already have landed.
-    if (refused && !replyOf(id, replyId)?.parts.some((part) => part.type === "tool" && part.name.startsWith("document_"))) waiting.set(compaction.id, replyId);
+    if (refused && !dispatchedWrite(replyOf(id, replyId))) waiting.set(compaction.id, replyId);
   };
 
   /** Asks again for the reply that waited for this compaction, unless the user went on meanwhile. */
@@ -166,6 +169,7 @@ export function createAsking(options: AskingOptions) {
     const reply = replyOf(id, waiting.get(compaction.id) ?? "");
     waiting.delete(compaction.id);
     if (!reply || !isUsable(compaction) || reply.error?.kind !== "contextTooLong" || activePath(find(id)!).at(-1)?.id !== reply.id || !free(id)) return;
+    if (dispatchedWrite(reply)) return;
     const chosen = given.get(reply.id);
     // A research has its finished steps, and repeats none of them.
     if (plannedFor(find(id)!, reply)) run(id, reply, { resume: true, chosen });

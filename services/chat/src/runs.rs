@@ -93,7 +93,9 @@ pub async fn start(
         Tool::Web(_) => app.search.is_some(),
         Tool::Computer { .. } => app.computers.is_some(),
         Tool::Document => app.documents && app.document_writes,
-        Tool::Folder => app.folder.contains(&crate::FolderBatch::Read),
+        Tool::Folder => folder
+            .as_ref()
+            .is_some_and(|f| f.batches.iter().all(|b| app.folder.contains(b))),
     };
     // Off means refused, whatever the client was told before.
     let may_research = app

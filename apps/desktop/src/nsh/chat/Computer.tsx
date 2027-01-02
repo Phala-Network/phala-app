@@ -1,6 +1,7 @@
 // The user's computer: what a reply shows of each step there, whether models may use it, and its files.
 import { effect, type JSX, signal, Storage, Text, untracked, View } from "nsh";
 import { Icon, icons, LIT_QUIET, PressTarget, Unfold, WorkingMark } from "../ui";
+import { marked } from "./engine/hidden";
 import type { AssistantMessage, GivenFile, Message, ToolPart } from "./engine/types";
 import { countText, sentences, t, type TextKey } from "./i18n";
 import { savedAs } from "./preview/FileCards";
@@ -24,6 +25,15 @@ const nameOf = (part: ToolPart) => words(part.input.path).split("/").filter(Bool
 
 const folderStep = (part: ToolPart): boolean => isFolderStep(part);
 
+const isCreation = ({ name }: ToolPart) => name === "folder_create";
+const isMade = ({ state, error }: ToolPart) => state === "output-available" && !error;
+/** What a step that made no file says of it. The words for the model are fixed English. */
+const SAID = [
+  ["Denied", "denied"], ["Folder access was removed", "removed"], ["Could not verify", "unverified"], ["Name already in use", "taken"], ["Limit of", "limit"], ["File too large", "tooLarge"],
+  ["Cannot create files on a network drive", "network"], ["This name is hidden", "name"], ["Could not open this folder", "folder"], ["Could not create the file", "failed"],
+] as const;
+const saidOf = ({ error, output }: ToolPart) => error ? SAID.find(([start]) => output?.text?.startsWith(start))?.[1] : undefined;
+
 /** What the model says that a command does, in one line and without marks that turn the direction of the text around it. */
 const described = ({ input }: ToolPart) => words(input.description).slice(0, 200).replace(/\s+/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
 
@@ -38,6 +48,11 @@ function labelOf(part: WorkPart, stage: Stage, plain: boolean): string {
   if (isDocumentStep(part)) return documentLabel(part, stage === "running");
   const { name, state, error } = part;
   if (folderStep(part)) {
+    if (isCreation(part)) {
+      if (part.checking) return t("folderStep.create.checking", { path: marked(words(part.input.path)) });
+      const said = saidOf(part);
+      return t(`folderStep.create.${said === "denied" || said === "removed" || said === "unverified" ? said : stage === "done" && !isMade(part) ? "failed" : stage}`, { path: marked(words(part.input.path)) });
+    }
     const action = known(["list", "search", "read"], name.slice("folder_".length));
     return action ? t(`folderStep.${action}.${stage}`, { path: words(part.input.path) || t("folderStep.root"), query: words(part.input.query) }) : t("folderStep.step");
   }
@@ -55,10 +70,18 @@ function labelOf(part: WorkPart, stage: Stage, plain: boolean): string {
 
 /** What was read and searched in a folder. */
 function folderSummary(steps: readonly ToolPart[]): string {
-  const done = steps.filter((part) => stageOf(part) === "done");
+  /** Whether a file was made is said of each, and never in a number of steps. */
+  const creations = steps.filter(isCreation);
+  const say = (those: readonly ToolPart[], several: "folder.created" | "folder.unverified" | "folder.notCreated") => those.length === 1 ? stepLabel(those[0]!) : those.length && countText(several, those.length);
+  /** One without a result may have made its file too. */
+  const isUnverified = (part: ToolPart) => part.state === "input-available" || saidOf(part) === "unverified";
+  const others = steps.filter((part) => !isCreation(part));
+  const done = others.filter((part) => stageOf(part) === "done");
   const read = new Set(done.filter(({ name }) => name === "folder_read").map(({ input }) => `${input.folder} ${words(input.path)}`)).size;
   const searched = done.filter(({ name }) => name === "folder_search").length;
-  return [read ? countText("folder.read", read) : !searched && done.length && t("folder.looked"), searched && countText("folder.searched", searched)].filter(Boolean).join(" · ");
+  return [
+    say(creations.filter(isMade), "folder.created"), say(creations.filter(isUnverified), "folder.unverified"), say(creations.filter((part) => !isMade(part) && !isUnverified(part)), "folder.notCreated"),
+    read ? countText("folder.read", read) : !searched && done.length && t("folder.looked"), searched && countText("folder.searched", searched)].filter(Boolean).join(" · ");
 }
 
 /**
@@ -79,7 +102,7 @@ export function workLabel(steps: readonly WorkPart[], { thinks, active, end }: {
     return [how, summary].filter(Boolean).join(" · ");
   }
   // Nothing more could be done after it.
-  if (end === "failed" && known(ENDS, last.error)) return labelOf(last, stage, true);
+  if (end === "failed" && !folderStep(last) && known(ENDS, last.error)) return labelOf(last, stage, true);
   const found = folderStep(last) && folderSummary(steps.filter((part) => part.type === "tool"));
   return [how || !folderStep(last) && t("computer.work.done"), found || countText("computer.steps", steps.length)].filter(Boolean).join(" · ");
 }
@@ -90,6 +113,10 @@ export function reasonOf(part: WorkPart): string {
   if (isDocumentStep(part) && hasFailed(part)) return t(part.error === "unavailable" ? "document.unavailable" : "document.offered");
   const { error, output, state } = part;
   if (!hasFailed(part)) return state === "input-available" ? t("step.unfinished") : "";
+  if (isCreation(part)) {
+    const said = saidOf(part);
+    return said && said !== "denied" && said !== "removed" ? t(`create.${said}`) : said ? stepLabel(part) : t("create.failed");
+  }
   // The words for the model are fixed English.
   if (folderStep(part)) return t(`folderStep.${output?.text?.startsWith("File changed") ? "changed" : known(["invalid", "unavailable"], error) ?? "refused"}`);
   const limit = known(LIMITS, output?.killed);
@@ -133,9 +160,9 @@ const iconOf = (part: ToolPart) => folderStep(part) ? "folder" as const : "compu
 const inputOf = (part: ToolPart) => folderStep(part) ? "" : (isOthersStep(part) ? Object.keys(part.input).length ? JSON.stringify(part.input, null, 2) : "" : words(part.input.command) || words(part.input.content) || (Object.keys(part.input).length && !nameOf(part) ? JSON.stringify(part.input, null, 2) : "")).trimEnd();
 const editOf = ({ name, input }: ToolPart) => name === "edit_file" && words(input.old_string) ? { before: words(input.old_string), after: words(input.new_string) } : undefined;
 /** Why a folder step failed is told to the model in fixed words. */
-const writtenBy = (part: ToolPart) => folderStep(part) && part.error ? "" : part.output?.text?.replace(/\n$/, "") ?? "";
+const writtenBy = (part: ToolPart) => folderStep(part) && (part.error || isCreation(part)) ? "" : part.output?.text?.replace(/\n$/, "") ?? "";
 /** Where there is nothing else to show of a step. A file that it gave is among those below the reply. */
-const pathOf = (part: ToolPart) => inputOf(part) || editOf(part) || writtenBy(part) || part.output?.file ? "" : words(part.input.path) || (folderStep(part) ? "/" : "");
+const pathOf = (part: ToolPart) => inputOf(part) || editOf(part) || writtenBy(part) || part.output?.file ? "" : marked(words(part.input.path)) || (folderStep(part) ? "/" : "");
 export const hasDetails = (part: ToolPart) => Boolean(inputOf(part) || editOf(part) || writtenBy(part) || pathOf(part) || noteOf(part));
 
 /** What is in a step. Models and programs wrote it, so it is shown as text and nothing else. */

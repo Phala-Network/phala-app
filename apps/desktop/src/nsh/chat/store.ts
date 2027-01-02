@@ -1,5 +1,6 @@
 import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked } from "nsh";
-import type { NativeFolders, Trusted } from "./engine/folder-read";
+import type { FolderCleanup, NativeFolders, Trusted } from "./engine/folder-read";
+import { folderWriter } from "./package/folder-create";
 import { folderChoice, folderEngine } from "./package/folder-read";
 import { createWrites } from "./package/document-writes";
 import { usesComputer } from "./package/computer";
@@ -140,8 +141,11 @@ export function createChatStore(options: ChatStoreOptions) {
     return news;
   } } : options.storage;
   const lifetime = new AbortController();
+  const folderCleanup: FolderCleanup = new Set();
+  const writing = options.host?.folders && folderWriter?.(options.signedIn ?? options.account, options.host.folders,
+    () => untracked(() => Boolean(features()?.folder?.includes("folder-read") && features()?.folder?.includes("folder-create"))), folderCleanup);
   const folders = options.host?.folders && folderEngine?.(options.signedIn ?? options.account, options.host.folders, options.transport,
-    (model) => untracked(() => readsFolders(model)), options.host.readPdf, () => connecting, lifetime.signal);
+    (model) => untracked(() => readsFolders(model)), options.host.readPdf, () => connecting, lifetime.signal, writing, folderCleanup);
   const readsFolders = (model?: string) => Boolean(features()?.folder?.includes("folder-read") && (!model || takesTools(model)));
   /** The features were asked for, whatever came of it. */
   const heard = signal(false);
@@ -185,7 +189,12 @@ export function createChatStore(options: ChatStoreOptions) {
     limit: () => untracked(() => { const most = features()?.limit; return most && { seconds: most.maxSeconds, bytes: most.maxBytes }; }),
     onStored: (messageId) => unsent.noteStored(messageId),
     // What was written for them and not sent waits as long as they can come back.
-    onGone: (chats) => void unsent.leave(chats),
+    onGone: (chats) => {
+      void unsent.leave(chats);
+      if (chats.length) for (const clean of folderCleanup) {
+        void clean(chats).catch(() => notify(t("error.folderUnavailable"), "neutral"));
+      }
+    },
     onBack: () => notify(t("delete.changed"), "neutral"),
     onErase: (messages) => unsent.erase(messages),
     // Where the service may tell of it, nothing here does.
@@ -215,7 +224,7 @@ export function createChatStore(options: ChatStoreOptions) {
     const answer = await options.transport.features(AbortSignal.timeout(10_000)).catch(() => undefined);
     if (lifetime.signal.aborted) return;
     if (!answer) return void heard.set(true);
-    features.set({ ...answer, folder: folders && answer.folder?.includes("folder-read") ? ["folder-read"] : undefined, documents: editsDocuments ? answer.documents : undefined, workspace: usesComputer ? answer.workspace : undefined });
+    features.set({ ...answer, folder: folders && answer.folder?.includes("folder-read") ? answer.folder.filter((batch) => batch === "folder-read" || writing && batch === "folder-create") : undefined, documents: editsDocuments ? answer.documents : undefined, workspace: usesComputer ? answer.workspace : undefined });
     if (choice) await choice.refresh().catch(() => {});
     // Known in time for the question before a chat goes.
     if (answer.shares) void links.refresh().catch(() => {});
@@ -547,6 +556,10 @@ export function createChatStore(options: ChatStoreOptions) {
       return computerFailed ? "unavailable" : "preparing";
     },
     foldersOn, foldersGo,
+    /** What makes new files in folders, where the service offers it. */
+    folderWriter: () => features()?.folder?.includes("folder-create") ? writing : undefined,
+    /** The same for what was made already, which needs no service. */
+    createdWith: () => !features() || features()!.folder?.includes("folder-create") ? writing : undefined,
     /** Reads the folders of the open chat again, where that failed and nothing can be sent before. */
     readFolders: () => choice?.known(selected().id, unsent.folders()) === false ? () => void choice.refresh().catch(() => {}) : undefined,
     /** Why this computer cannot open what it keeps of folders, where the open chat has used one. */

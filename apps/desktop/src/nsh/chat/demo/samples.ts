@@ -317,6 +317,36 @@ export const folderSample: Sample & { steps: readonly SampleStep[] } = {
   ],
 };
 
+/** What questions for new files get, where the service makes them. Each step waits for the app. */
+export const creationSamples: readonly (Sample & { steps: readonly SampleStep[] })[] = [{
+  prompt: "Save a summary and a budget of the workshop.", title: "Workshop files",
+  text: "That was everything for the workshop.",
+  steps: [
+    { name: "folder_create", input: { folder: 0, path: "notes/workshop-summary.md", content: `# Workshop
+
+<!-- Draft for the team -->
+- Thursday, 10 am, in the **studio**
+- 12 seats, all taken
+- [Register](https://example.com/register?from=summary)
+
+![Plan of the studio](https://example.com/plan.png)
+
+The studio opens at half past nine, so that there is time for coffee before the workshop begins; whoever comes later finds the side door open until noon.
+
+Access\u200bcode for the door:\tat the front desk\u202e
+` } },
+    { name: "folder_create", input: { folder: 0, path: "budget.xlsx", rows: [["Item", "Number", "Euro", "Note"], ["Chairs", "12", "4.50", "Rented\nfor one day"], ["Coffee", "1", "38.2", "Room 007"], ["Invoice", "007", "", "=SUM(C2:C3)"]] } },
+    { name: "folder_create", input: { folder: 0, path: "agenda.md", content: "Thursday, 10 am" } },
+  ],
+}, {
+  prompt: "Save the stock list.", title: "Stock list", text: "That was everything for the stock.",
+  steps: [
+    { name: "folder_create", input: { folder: 0, path: "stock\u202e.xlsx", rows: Array.from({ length: 1500 }, (_, row) => [`Part ${row + 1}`, String(row)]) } },
+    { name: "folder_create", input: { folder: 0, path: "lost.md", content: "Not there when it is looked for" } },
+    { name: "folder_create", input: { folder: 0, path: "moved.md", content: "Moved before it is opened" } },
+  ],
+}];
+
 const known: readonly Sample[] = Object.values(samples);
 
 const fallback: Sample = {

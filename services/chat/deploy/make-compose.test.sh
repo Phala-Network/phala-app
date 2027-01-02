@@ -27,6 +27,9 @@ made() {
     "$here/../release-list/check-compose.sh" chat-entry.json "$1.app" >/dev/null || fail "the rules refuse what it makes of $1.json"
 }
 made least; made all
+jq '.folder += ["folder-create"]' all.json >create.json
+made create
+jq -e '.folder == ["folder-read","folder-create"]' create.settings >/dev/null || fail "creation was not passed through"
 jq -e '.gateway_releases.list.root.signed.price == "$5" and .folder == [] and .documents == false and .document_writes == false and .push == null and .computer == null' least.settings >/dev/null || fail "the least settings are not as given"
 jq -e '.search | has("links") | not' least.settings >/dev/null || fail "changed search defaults"
 jq -e '.search.links == false' all.settings >/dev/null || fail "links is not passed through"

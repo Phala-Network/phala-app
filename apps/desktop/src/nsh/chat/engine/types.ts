@@ -163,6 +163,8 @@ export interface ToolPart {
   output?: StepOutput;
   /** Why it failed: `ToolError` in services/chat/openapi.yaml. */
   error?: string;
+  /** Only on this device and never stored: its folder was taken off, and whether its file was made is not known yet. */
+  checking?: boolean;
 }
 
 /** One piece of a message, in the order it was written. A later version may add kinds: they are kept as they are, and whoever reads parts skips them. */

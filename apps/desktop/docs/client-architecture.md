@@ -111,7 +111,7 @@ once per backend version.
     Old services still get the Markdown attachment. Selection editing is independent.
   - Without `computer`, settings and run preparation including uploads stay out.
     Old tool steps, files given by replies and removal of stored data still work.
-- Only the `desktop-folder-read` test variant includes `folder-read`. Staging
+- Only the `desktop-folder-read` and `desktop-folder-create` test variants include `folder-read`. Staging
   selects both the renderer and the matching Cargo feature of `chat-host`.
   The service must separately advertise `folder-read`. All clients can render
   the ordinary tool steps. The native picker, grants, open directories and
@@ -121,8 +121,42 @@ once per backend version.
   one-based extracted lines within a file, PDF page or Excel sheet. A long
   line continues by Unicode character. Text search shows matching excerpts
   and their read positions. The app checks fresh bytes before reusing parsed
-  text in a bounded memory cache. Only digests and the ordinary step results
-  join the local sealed journal. The service waits two minutes per step.
+  text in a bounded memory cache. Reads keep digests and step results in
+  the local sealed journal. The service waits two minutes per read.
+- Only `desktop-folder-create` also includes `folder-create`, which requires
+  both batches on the service and in the package. It creates up to eight
+  documents per reply in existing directories, at most 64 KiB each. Plain
+  XLSX integers and decimals with an optional minus and up to 15 significant
+  digits are numeric. Padded identifiers, explicit plus signs and other
+  formatted values stay text. The writer never creates formulas. CSV guards
+  formula signs after alternate separators, line breaks and opening quotes.
+  Manual and cards show the resulting cells and numeric XLSX columns.
+  Hidden character offsets use UTF-16 in text (`invisible`) and in each
+  displayed cell (`cellInvisible[row][column]`). Picked roots can contain
+  emoji joiners. Model-supplied names must remain visible. Hidden paths,
+  app bundles, automatic instructions, reserved names and Windows network
+  destinations are refused. Windows checks the long names of opened folders
+  before staging and publishing. Failed attempts count toward the 32-step limit.
+  The staged file is flushed, read back and published exclusively. Sealed
+  receipts record its grant, relative path, identity and SHA-256 digest.
+  On opening the journal, discard a chat’s receipts after 30 days without
+  a creation attempt. Removing a folder drops the affected receipts. For
+  an interrupted reply only its status can survive for another 31 minutes.
+  Permanent chat deletion drops that chat’s grants, receipts and settings.
+  Opening a card checks the grant, identity and bytes.
+  A repeated step reconciles the receipt and never repeats the write.
+  If a folder is taken off during a reply, the app refuses its open and later
+  steps at the service at once, or reports a file that was made just before.
+  Until the journal was asked, the reply says that the file is being checked.
+  Auto is initially selected. Manual waits for a decision on the complete
+  document and polls every 30 seconds until the run deadline. A finished
+  write can be reconciled into the existing tool part even after Stop.
+  `package/folder-create-ui.ts` selects its screens: Auto or Manual in the line
+  under the message box, the question above the box, and the cards below the
+  reply. `StepQuestion` in `FolderQuestion.tsx` is the frame of a question, and
+  takes what is written as its children. Allow works only while all of it is
+  drawn and its folder is known, and after half a second. A key held on a
+  button answers once it is released. Every client can show the steps themselves.
   Stop revokes access locally before confirmation. Revocation or expiry
   discards cached text. Sign-out and account changes forget all permissions.
   A missing key requires explicit recovery. A sealed marker for each attached

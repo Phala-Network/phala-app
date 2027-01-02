@@ -254,7 +254,7 @@ impl Job {
                     .any(|tool| matches!(tool, Tool::Folder | Tool::Document))
             }) && let Some(folder) = &self.active.folder
             {
-                offer.extend(folder.tools());
+                offer.extend(folder.tools(self.active.log.borrow().parts()));
             }
             let body = self.request.body(&added, offer, &cache_key);
             if tools.is_none() {

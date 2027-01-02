@@ -251,6 +251,7 @@ export function createRecords(storage: ChatStorage, window: string) {
       }
       return { messages, whole: !unfinished?.size };
     },
+    has: (id: string) => known.has(id),
     isLeft: (id: string) => known.has(id) && known.get(id)!.item.window !== window,
 
     /** Those of them that a start after this one offers again. One that another of them took in comes back in that one. */

@@ -345,8 +345,8 @@ test("the keyboard passes the sidebar in one step, and a chat in the list with i
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
   const field = page.getByRole("textbox", { name: "Message" });
-  // The last control of the page, after which the keyboard starts over.
-  await page.getByRole("button", { name: "Dictate" }).focus();
+  // The model ends the line under the box. After it the keyboard starts over.
+  await page.getByRole("button", { name: /^Model: / }).focus();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Skip to the chat" })).toBeFocused();

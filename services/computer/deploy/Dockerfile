@@ -7,7 +7,7 @@ COPY services/computer .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/target \
-    cargo build --release --locked --target-dir /target \
+    cargo build --jobs 4 --release --locked --target-dir /target \
     && cp /target/release/phala-computer /phala-computer
 
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS gvisor
@@ -20,13 +20,21 @@ RUN curl -fsS --retry 3 -o /gvisor.tar.zstd \
 
 # What the commands of the owner find.
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS box
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# The whole filesystem ships in the release. Freeze the signed package indexes
+# and omit installation logs, host caches and generated Python bytecode.
+RUN sed -i -e 's|deb.debian.org/debian|snapshot.debian.org/archive/debian|g' \
+           -e '/^URIs:/s|$|/20261230T000000Z|' /etc/apt/sources.list.d/debian.sources \
+    && apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Retries=3 update \
+    && apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
       file git jq nodejs pandoc poppler-utils unzip zip \
       python3 python3-docx python3-matplotlib python3-openpyxl python3-pandas \
       python3-pypdf python3-reportlab \
-    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /var/lib/apt/lists/* /var/log/* /var/cache/ldconfig/* /var/cache/fontconfig/* \
+    && find /usr -name __pycache__ -type d -prune -exec rm -rf {} + \
     && mkdir /workspace \
-    && useradd --uid 1000 --home-dir /tmp --no-create-home user
+    && useradd --uid 1000 --home-dir /tmp --no-create-home user \
+    && chage --lastday 20000 user \
+    && rm -f /etc/shadow-
 
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS computer
 COPY --from=gvisor /opt/gvisor /opt/gvisor

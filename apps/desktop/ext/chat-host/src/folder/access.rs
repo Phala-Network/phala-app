@@ -67,7 +67,7 @@ impl<'a> Store<'a> {
         })
     }
 
-    fn with<T>(
+    pub(super) fn with<T>(
         &self,
         save: bool,
         work: impl FnOnce(&mut Handles, &mut Permissions) -> io::Result<T>,
@@ -136,6 +136,16 @@ impl<'a> Store<'a> {
 
     pub fn control(&self, action: Action) -> io::Result<Value> {
         match action {
+            #[cfg(feature = "folder-create")]
+            Action::Create {
+                run,
+                step,
+                input,
+                until,
+                approved,
+            } => return self.create(&run, &step, input, until, approved),
+            #[cfg(feature = "folder-create")]
+            Action::Outcome { chat, run, step } => return self.outcome(&chat, &run, &step),
             Action::Folders { chat } => return self.folders(chat, false),
             Action::StartOver => return self.folders(None, true),
             Action::List {

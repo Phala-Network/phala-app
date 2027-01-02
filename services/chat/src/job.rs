@@ -251,7 +251,7 @@ impl Job {
             if tools.is_some_and(|tools| tools.all().any(|tool| tool == Tool::Folder))
                 && let Some(folder) = &self.active.folder
             {
-                offer.extend(folder.tools());
+                offer.extend(folder.tools(self.active.log.borrow().parts()));
             }
             let body = self.request.body(&added, offer, &cache_key);
             if tools.is_none() {

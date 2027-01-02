@@ -20,12 +20,16 @@ use crate::tools::Wish;
 pub const RESULT_BYTES: usize = 32 * 1024;
 const READ: &str = "folder_read";
 const LIST: &str = "folder_list";
+const CREATE: &str = "folder_create";
+pub const INPUT_BYTES: usize = 64 * 1024;
 const SEARCH: &str = "folder_search";
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Batch {
     #[serde(rename = "folder-read")]
     Read,
+    #[serde(rename = "folder-create")]
+    Create,
 }
 
 #[derive(Deserialize)]
@@ -38,8 +42,10 @@ pub struct Start {
 
 impl Start {
     pub fn valid(&self) -> bool {
-        self.batches == [Batch::Read]
-            && self.token.0.len() == 64
+        matches!(
+            self.batches.as_slice(),
+            [Batch::Read] | [Batch::Read, Batch::Create]
+        ) && self.token.0.len() == 64
             && self
                 .token
                 .0
@@ -74,6 +80,8 @@ struct Pending {
     name: String,
     input: Value,
     until: Instant,
+    deadline: Instant,
+    silence: std::time::Duration,
     answer: Option<Answer>,
 }
 
@@ -92,18 +100,41 @@ impl Folder {
         }
     }
 
-    pub fn tools(&self) -> Vec<Value> {
+    fn can_create(&self, parts: &[Value]) -> bool {
+        self.start.batches.contains(&Batch::Create)
+            && parts
+                .iter()
+                .filter(|part| part["name"] == CREATE && part["state"] == "output-available")
+                .count()
+                < 8
+    }
+
+    pub fn tools(&self, parts: &[Value]) -> Vec<Value> {
         let names = json!(self.start.names);
-        [
+        let mut tools = vec![
             (LIST, "List documents and subfolders."),
-            (SEARCH, "Find documents by name or matching lines by literal text. Use returned locations with folder_read."),
-            (READ, "Read a document (.md .txt .csv .docx .xlsx .pdf). Locations are one-based. Follow the next range for more. If changed, read earlier parts again."),
-        ].into_iter().map(|(name, about)| {
+            (
+                SEARCH,
+                "Find documents by name or matching lines by literal text. Use returned locations with folder_read.",
+            ),
+            (
+                READ,
+                "Read a document (.md .txt .csv .docx .xlsx .pdf). Locations are one-based. Follow the next range for more. If changed, read earlier parts again.",
+            ),
+        ];
+        if self.can_create(parts) {
+            tools.push((CREATE, "Create a NEW document only in an existing directory. For .md or .txt supply content. For .csv or .xlsx supply rows of strings. Prefer XLSX for tables people will open in a spreadsheet. CSV adds an apostrophe before possible formula signs. Avoid hidden paths, app bundles and names other programs load as instructions. XLSX stores plain integers and decimals with optional minus and up to 15 significant digits as numbers. Leading zeros, longer numbers, dates, percentages, currency and cells starting with =, +, @ or tab stay text. No formulas. If occupied choose another name. Up to 8 new files, 64 KiB each including request limits."));
+        }
+        tools.into_iter().map(|(name, about)| {
             let mut properties = json!({
                 "folder": {"type":"integer", "description":format!("Zero-based index in {names}")},
                 "path": {"type":"string", "description":"Relative path using /, empty for root"}
             });
             let mut required = vec!["folder", "path"];
+            if name == CREATE {
+                properties["content"] = json!({"type":"string"});
+                properties["rows"] = json!({"type":"array","items":{"type":"array","items":{"type":"string"}}});
+            }
             if name == READ {
                 for (key, description) in [
                     ("start", "First extracted line in the file, page or sheet. Default 1."),
@@ -145,10 +176,13 @@ impl Folder {
                 Err(missing.into())
             };
         };
-        let remaining = pending
-            .until
-            .saturating_duration_since(Instant::now())
-            .as_millis();
+        let now = Instant::now();
+        if pending.name == CREATE && ask.result.is_none() && now < pending.until {
+            // While a person reviews a change the same device keeps fetching it.
+            // Silence still expires it, and a poll cannot revive or extend a run.
+            pending.until = pending.deadline.min(now + pending.silence);
+        }
+        let remaining = pending.until.saturating_duration_since(now).as_millis();
         if remaining == 0 || pending.answer.is_some() {
             return Err(missing.into());
         }
@@ -192,11 +226,13 @@ impl Job {
         let folder = active.folder.as_ref().ok_or(failed)?;
         let step = Uuid::new_v4();
         let name = wish.name.clone();
+        let create = name == CREATE && folder.can_create(active.log.borrow().parts());
+        let limit = if create { INPUT_BYTES } else { 4096 };
         let input = serde_json::from_str::<Value>(&wish.arguments)
             .ok()
-            .filter(|v| v.is_object() && v.to_string().len() <= 4096)
+            .filter(|v| v.is_object() && v.to_string().len() <= limit)
             .unwrap_or(json!({}));
-        let valid = [LIST, READ, SEARCH].contains(&name.as_str())
+        let valid = (create || [LIST, READ, SEARCH].contains(&name.as_str()))
             && input["folder"]
                 .as_u64()
                 .is_some_and(|i| i < folder.start.names.len() as u64)
@@ -235,18 +271,32 @@ impl Job {
                 name: name.clone(),
                 input: input.clone(),
                 until,
+                deadline,
+                silence: self.app.timing.folder_within,
                 answer: None,
             });
         }
         active.log.send_modify(|log| log.push(at, event));
         let answer = if valid {
-            tokio::select! {
-                () = active.stop.cancelled() => {},
-                () = sleep_until(until) => {},
-                () = folder.answered.notified() => {},
-            }
-            // Accept a result posted just before Stop, even if Stop woke us first.
-            let pending = folder.pending.lock().expect("folder step lock").take();
+            let mut wake = until;
+            let pending = loop {
+                tokio::select! {
+                    () = active.stop.cancelled() => {},
+                    () = sleep_until(wake) => {},
+                    () = folder.answered.notified() => {},
+                }
+                let mut guard = folder.pending.lock().expect("folder step lock");
+                if let Some(p) = guard.as_ref()
+                    && !active.stop.is_cancelled()
+                    && p.answer.is_none()
+                    && p.until > Instant::now()
+                {
+                    wake = p.until;
+                    continue;
+                }
+                // Keep a result posted just before Stop even if Stop woke us first.
+                break guard.take();
+            };
             pending.and_then(|p| p.answer).ok_or_else(|| {
                 if active.stop.is_cancelled() {
                     Outcome::Stopped

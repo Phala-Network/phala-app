@@ -196,3 +196,57 @@ fn uncertain_copy_survives_rewind_expiry_and_removal_until_dismissed() {
         assert_eq!(fs::read(file).unwrap(), b"other editor");
     });
 }
+#[test]
+fn old_permission_does_not_expand_on_auto_or_manual() {
+    with_store(|store, root| {
+        let file = root.join("mine.md");
+        fs::write(&file, "mine").unwrap();
+        read(store, "r", "mine.md");
+        let mut data = saved(store);
+        data["grants"][0].as_object_mut().unwrap().remove("scope");
+        store
+            .values
+            .set(PLACE, "permissions", &data.to_string())
+            .unwrap();
+        for approved in [false, true] {
+            let reply = store
+                .edit(
+                    "r",
+                    "s",
+                    json!({"folder":0,"path":"mine.md","before":"mine","after":"theirs"}),
+                    UNTIL,
+                    approved,
+                    || {},
+                )
+                .unwrap();
+            assert_eq!(reply["error"], "refused");
+        }
+        assert_eq!(fs::read(&file).unwrap(), b"mine");
+        let upgrade = |scope| Action::Upgrade {
+            run: "r".into(),
+            folder: 0,
+            id: data["grants"][0]["id"].as_str().unwrap().into(),
+            scope,
+            until: UNTIL,
+        };
+        assert_eq!(
+            create(store, "r", "new", text("new.txt"))["error"],
+            "refused"
+        );
+        store.control(upgrade(Scope::Create)).unwrap();
+        assert_eq!(
+            create(store, "r", "ok", text("new.txt"))["text"],
+            "Created."
+        );
+        assert_eq!(
+            change(store, "r", "still", "mine.md", "mine", "other")["error"],
+            "refused"
+        );
+        store.control(upgrade(Scope::Change)).unwrap();
+        assert_eq!(
+            change(store, "r", "now", "mine.md", "mine", "other")["text"],
+            "Changed."
+        );
+        assert_eq!(saved(store)["grants"][0]["scope"], "change");
+    });
+}

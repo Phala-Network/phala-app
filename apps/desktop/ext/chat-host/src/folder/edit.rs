@@ -268,6 +268,12 @@ impl Store<'_> {
                 p.runs[run].token(),
             ))
         })?;
+        if grant.scope != Scope::Change {
+            return Ok(refused(
+                step,
+                "Ask for permission to change files in this folder.",
+            ));
+        }
         let inaccessible = || {
             refused(
                 step,

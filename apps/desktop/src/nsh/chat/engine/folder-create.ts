@@ -3,7 +3,7 @@
 import { signal } from "nsh";
 import { utf8 } from "../service/bytes";
 import type { Change, Editor } from "./folder-edit";
-import type { FolderCleanup, NativeFolders } from "./folder-read";
+import type { FolderCleanup, NativeFolders, Trusted } from "./folder-read";
 import { ChatError, type AssistantMessage, type FolderResult, type FolderStep, type ToolPart } from "./types";
 
 type Mode = "auto" | "manual";
@@ -25,6 +25,7 @@ export interface Document {
   cellInvisible?: number[][][];
 }
 export interface Question extends Document {
+  upgrade?: "change" | "create";
   chat: string;
   run: string;
   step: string;
@@ -120,7 +121,12 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
     };
     const selected = await setMode(chat);
     check();
-    const approved = selected === "manual";
+    const list = await control<Trusted[]>("folders", { chat });
+    check();
+    const current = Array.isArray(list) && list.find((g) => g.id === grant && g.chats.includes(chat));
+    if (!current) throw new ChatError("folderUnavailable", "Folder permission unavailable.");
+    const upgrade = current.scope === "change" || (!edit && current.scope === "create") ? undefined : edit ? "change" : "create";
+    const approved = selected === "manual" || Boolean(upgrade);
     if (approved) {
       const shown: Document = { ...doc };
       if (edit) {
@@ -131,7 +137,7 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
       }
       let decide = (_answer: boolean) => {};
       const choice = new Promise<boolean>((resolve) => { decide = resolve; });
-      const question = { ...shown, chat, run, grant, step, allow: () => decide(true), deny: () => decide(false) };
+      const question: Question = { ...shown, upgrade, chat, run, grant, step, allow: () => decide(true), deny: () => decide(false) };
       questions.update((all) => [...all, question]);
       signal.addEventListener("abort", question.deny);
       try {
@@ -151,6 +157,10 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
       }
     }
     check();
+    if (upgrade) {
+      await control("upgrade", { run, folder: doc.folder, id: grant, scope: upgrade, until });
+      check();
+    }
     return control<FolderResult>(edit ? "edit" : "create", { run, step, input, until, approved });
   };
 

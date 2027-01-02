@@ -34,7 +34,7 @@ pub(super) fn display(grants: Vec<Grant>, probe: bool) -> Value {
     let mut listed = vec![];
     for grant in grants {
         let index = listed.len();
-        listed.push(json!({"id":grant.id,"name":grant.name,"path":grant.path,"chats":grant.chats,"available":false}));
+        listed.push(json!({"id":grant.id,"name":grant.name,"path":grant.path,"scope":grant.scope,"chats":grant.chats,"available":false}));
         if probe {
             let send = send.clone();
             let _ = spawn(&PROBES, move || {

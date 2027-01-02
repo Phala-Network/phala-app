@@ -315,6 +315,12 @@ impl Store<'_> {
         let (grant, token) = self.with(false, |_, p| {
             Ok((p.grant(run, folder, until)?.clone(), p.runs[run].token()))
         })?;
+        if grant.scope < Scope::Create {
+            return Ok(refused(
+                step,
+                "Ask for permission to create files in this folder.",
+            ));
+        }
         let Ok(resolved) = std::fs::canonicalize(&grant.path) else {
             return Ok(refused(step, "Could not open this folder."));
         };
@@ -348,7 +354,8 @@ impl Store<'_> {
         let grant_chat = entry.chat.clone();
         let check = |p: &mut Permissions| {
             let current = p.grant(run, folder, until)?;
-            if current.id != grant.id
+            if current.scope < Scope::Create
+                || current.id != grant.id
                 || current.path != grant.path
                 || p.runs[run].token() != token
                 || !p.runs[run].create

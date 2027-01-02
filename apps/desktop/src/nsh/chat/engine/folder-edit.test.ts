@@ -46,12 +46,28 @@ test("only an enabled run can edit, Manual shows exact passages and Allow refuse
     expect(answers.at(-1)?.error).toBe(undefined);
   };
   await read();
+  expect(folders.selected(chat)[0]?.scope).toBe("create");
+  for (const stop of [true, false]) {
+    pending = edit();
+    const abort = new AbortController();
+    const work = folders.answer(chat, turn.id, abort.signal).catch(() => undefined);
+    for (let i = 0; i < 100 && !writing.questions().length; i++) await tick();
+    const question = writing.questions()[0];
+    if (!question) throw new Error("Missing Auto permission");
+    expect(question.upgrade).toBe("change");
+    if (stop) abort.abort(); else question.deny();
+    await work;
+    await folders.refresh();
+    expect(folders.selected(chat)[0]?.scope).toBe("create");
+    expect(fromUtf8(files["day.csv"])).toBe("one,two\n3,4");
+  }
   await writing.setMode(chat, "manual");
   pending = edit();
   const work = answer();
   for (let i = 0; i < 100 && !writing.questions().length; i++) await tick();
   const change = writing.questions()[0];
   if (!change) throw new Error("No Manual review");
+  expect(change.upgrade).toBe("change");
   expect(change.before).toBe("one");
   expect(change.after).toBe("two\u200b");
   // In its place, as whole lines.
@@ -72,6 +88,8 @@ test("only an enabled run can edit, Manual shows exact passages and Allow refuse
   }
   files["day.csv"] = utf8("one,other");
   await read();
+  await folders.refresh();
+  expect(folders.selected(chat)[0]?.scope).toBe("change");
   await writing.setMode(chat, "auto");
   pending = edit();
   await answer();

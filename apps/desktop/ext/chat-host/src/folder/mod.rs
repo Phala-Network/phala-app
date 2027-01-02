@@ -37,8 +37,19 @@ fn denied() -> io::Error {
     io::ErrorKind::PermissionDenied.into()
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Scope {
+    #[default]
+    Read,
+    Create,
+    Change,
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Grant {
+    #[serde(default)]
+    scope: Scope,
     id: String,
     path: PathBuf,
     name: String,
@@ -86,7 +97,17 @@ enum Action {
     Folders {
         chat: Option<String>,
     },
+    #[cfg(feature = "folder-create")]
+    Upgrade {
+        run: String,
+        folder: usize,
+        id: String,
+        scope: Scope,
+        until: u64,
+    },
     Allow {
+        #[serde(default)]
+        scope: Scope,
         id: String,
         chat: String,
     },
@@ -210,6 +231,7 @@ impl Grant {
         }
         let root = Root::open(&path)?;
         let grant = Grant {
+            scope: Scope::Read,
             id: Uuid::new_v4().to_string(),
             identity: root.id.clone(),
             path,
@@ -397,9 +419,34 @@ impl Permissions {
                     handles.chosen.remove(account);
                 }
             }
-            Action::Allow { id, chat } => {
+            #[cfg(feature = "folder-create")]
+            Action::Upgrade {
+                run,
+                folder,
+                id,
+                scope,
+                until,
+            } => {
+                if self.grant(&run, folder, until)?.id != id
+                    || !self.runs[&run].create
+                    || (scope == Scope::Change && !self.runs[&run].edit)
+                {
+                    return Err(denied());
+                }
+                let grant = self
+                    .grants
+                    .iter_mut()
+                    .find(|g| g.id == id)
+                    .ok_or_else(denied)?;
+                grant.scope = grant.scope.max(scope);
+            }
+            Action::Allow { id, chat, scope } => {
                 let mut grant = handles.chosen.remove(account).ok_or_else(denied)?;
-                if grant.id != id {
+                grant.scope = scope;
+                if grant.id != id
+                    || (scope >= Scope::Create && !cfg!(feature = "folder-create"))
+                    || (scope == Scope::Change && !cfg!(feature = "folder-edit"))
+                {
                     return Err(denied());
                 }
                 // A different directory at a known path needs a new permission.
@@ -426,6 +473,7 @@ impl Permissions {
                     .find(|g| g.identity == grant.identity)
                 {
                     // The same folder, picked again after it was moved or renamed.
+                    previous.scope = scope;
                     previous.path = grant.path;
                     previous.name = grant.name;
                     if !previous.chats.contains(&chat) {

@@ -10,6 +10,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
   const picked = { id: "workshop", name: "Workshop", path: "/Samples/Workshop" };
   const attached = new Set<string>();
   let trusted = false;
+  let scope = "read";
   let lastManual = false;
   const modes = new Map<string, boolean>();
   const created = new Map<string, { chat: string; path: string; before?: string; result: FolderResult }>();
@@ -20,8 +21,9 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
       const { action, chats, chat, run, step, result, search, version, create, edit, input, manual } = JSON.parse(request);
       switch (action) {
         case "clear": modes.clear(); created.clear(); lastManual = false; runs.clear(); attached.clear(); trusted = false; break;
-        case "folders": return JSON.stringify(trusted ? [{ ...picked, available: true, chats: [...attached] }] : []);
-        case "allow":
+        case "folders": return JSON.stringify(trusted ? [{ ...picked, scope, available: true, chats: [...attached] }] : []);
+        case "upgrade": scope = JSON.parse(request).scope; break;
+        case "allow": scope = JSON.parse(request).scope ?? "read"; trusted = true; attached.add(chat); break;
         case "add": trusted = true; attached.add(chat); break;
         case "gone":
         case "remove": {

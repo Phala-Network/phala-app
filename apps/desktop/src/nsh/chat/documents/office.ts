@@ -299,7 +299,7 @@ type Dated = "day" | "time" | "length" | undefined;
 function datedAs(format: string): Dated {
   const bare = format.replace(/"[^"]*"|[\\_*]./g, "").split(";", 1)[0]!;
   if (/\[(?:h+|m+|s+)\]/i.test(bare)) return "length";
-  const letters = bare.replace(/\[[^\]]*\]/g, "").replace(/general/gi, "");
+  const letters = bare.replace(/\[[^[\]]*\]/g, "").replace(/general/gi, "");
   return /[dy]/i.test(letters) ? "day" : /[hs]/i.test(letters) ? "time" : /m/i.test(letters) ? "day" : undefined;
 }
 

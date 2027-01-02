@@ -201,23 +201,21 @@ fn changed(step: &str) -> Value {
 }
 
 impl Store<'_> {
-    pub(super) fn copies(&self, entry: &Entry) -> io::Result<[String; 2]> {
+    pub(super) fn snapshot(&self, entry: &Entry, intended: bool) -> io::Result<String> {
         if entry.kind != journal::Kind::Changed {
             return Err(denied());
         }
-        let [a, b] = entry.keys().map(|key| {
-            let Opened::Ready {
-                mut items,
-                unreadable: 0,
-            } = self
-                .values
-                .open_selected(&format!("chat folders.{}", self.account), Some(&key))?
-            else {
-                return Err(denied());
-            };
-            items.pop().map(|(_, body)| body).ok_or_else(denied)
-        });
-        Ok([a?, b?])
+        let key = &entry.keys()[usize::from(intended)];
+        let Opened::Ready {
+            mut items,
+            unreadable: 0,
+        } = self
+            .values
+            .open_selected(&format!("chat folders.{}", self.account), Some(key))?
+        else {
+            return Err(denied());
+        };
+        items.pop().map(|(_, body)| body).ok_or_else(denied)
     }
 
     pub fn edit(
@@ -339,6 +337,9 @@ impl Store<'_> {
             if p.journal.entries.iter().filter(|e| e.run == run).count() >= 32 {
                 return Ok(Some(refused(step, "Folder step limit reached.")));
             }
+            if p.journal.reserved(&entry.identity, None) {
+                return Ok(Some(refused(step, "This file is waiting for recovery.")));
+            }
             let used: u64 = p
                 .journal
                 .entries
@@ -385,42 +386,45 @@ impl Store<'_> {
     }
 
     pub fn reconcile(&self, mut entry: Entry, grant: Option<Grant>) -> io::Result<Value> {
-        let recover = || -> io::Result<Value> {
-            let grant = grant.as_ref().ok_or_else(denied)?;
-            let id = entry.identity.clone().ok_or_else(denied)?;
-            let queue = queue(id.clone())?;
-            let _turn = queue.lock().map_err(|_| denied())?;
-            let mut file = Open::new(grant, &entry.path, id, true)?;
-            let [from, to] = self.copies(&entry)?;
-            let actual = file.bytes()?;
-            if actual == to.as_bytes() {
-                file.file.sync_all()?;
-                return Ok(changed(&entry.step));
-            }
-            if actual != from.as_bytes() {
-                if !partial(&actual, from.as_bytes(), to.as_bytes()) {
-                    return Err(denied());
+        let grant = grant.as_ref().ok_or_else(denied)?;
+        let id = entry.identity.clone().ok_or_else(denied)?;
+        let queue = queue(id.clone())?;
+        let _turn = queue.lock().map_err(|_| denied())?;
+        let mut file = Open::new(grant, &entry.path, id, true)?;
+        let actual = file.bytes()?;
+        let result = if hash(&actual) == entry.hash {
+            file.file.sync_all()?;
+            changed(&entry.step)
+        } else {
+            let from = self.snapshot(&entry, false)?;
+            if actual == from.as_bytes()
+                || partial(
+                    &actual,
+                    from.as_bytes(),
+                    self.snapshot(&entry, true)?.as_bytes(),
+                )
+            {
+                if actual != from.as_bytes() {
+                    self.with(false, |_, p| {
+                        p.selected(&entry.chat)
+                            .contains(&grant)
+                            .then_some(())
+                            .ok_or_else(denied)
+                    })?;
+                    file.publish(&actual, from.as_bytes())?;
                 }
-                self.with(false, |_, p| {
-                    p.selected(&entry.chat)
-                        .contains(&grant)
-                        .then_some(())
-                        .ok_or_else(denied)
-                })?;
-                file.publish(&actual, from.as_bytes())?;
+                refused(
+                    &entry.step,
+                    "Interrupted. Original file intact. Check available space and read again.",
+                )
+            } else {
+                entry.uncertain = true;
+                refused(
+                    &entry.step,
+                    "Could not verify this change. Backup kept. Check the file.",
+                )
             }
-            Ok(refused(
-                &entry.step,
-                "Interrupted. Original file intact. Check available space and read again.",
-            ))
         };
-        let result = recover().unwrap_or_else(|_| {
-            entry.uncertain = true;
-            refused(
-                &entry.step,
-                "Could not verify this change. Backup kept. Check the file.",
-            )
-        });
         entry.result = Some(result.clone());
         self.note(&entry)?;
         Ok(result)

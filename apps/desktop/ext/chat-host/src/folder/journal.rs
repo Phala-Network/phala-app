@@ -55,6 +55,10 @@ pub(super) struct Entry {
 }
 
 impl Entry {
+    fn protected(&self) -> bool {
+        self.kind == Kind::Changed && (self.result.is_none() || self.uncertain)
+    }
+
     pub fn keys(&self) -> [String; 2] {
         ["before", "after"].map(|part| format!("copy.{}.{part}", self.temporary))
     }
@@ -72,10 +76,24 @@ struct Late {
 }
 
 impl Journal {
+    #[cfg(feature = "folder-edit")]
+    pub fn reserved(&self, id: &Option<Identity>, own: Option<&str>) -> bool {
+        self.entries.iter().any(|e| {
+            &e.identity == id
+                && (e.uncertain
+                    || e.result.is_none()
+                    || self.rewinds.get(&e.chat).is_some_and(|r| {
+                        r.started
+                            && r.remaining.last() == Some(&e.temporary)
+                            && own != Some(&e.temporary)
+                    }))
+        })
+    }
+
     pub fn next_delivery_expiry(&self) -> Option<SystemTime> {
         let mut latest = HashMap::new();
         for entry in &self.entries {
-            if !self.rewinds.contains_key(&entry.chat) {
+            if !self.rewinds.contains_key(&entry.chat) && !entry.protected() {
                 latest.insert(&entry.chat, entry.at + Duration::from_secs(30 * 86400));
             }
         }
@@ -94,12 +112,13 @@ impl Journal {
             .entries
             .iter()
             .filter(|entry| {
-                now.duration_since(entry.at).unwrap_or_default() < Duration::from_secs(30 * 86400)
+                !entry.protected() && now.duration_since(entry.at).unwrap_or_default() < Duration::from_secs(30 * 86400)
             })
             .map(|entry| entry.chat.clone())
             .collect();
-        self.entries
-            .retain(|e| active.contains(&e.chat) || self.rewinds.contains_key(&e.chat));
+        self.entries.retain(|e| {
+            e.protected() || active.contains(&e.chat) || self.rewinds.contains_key(&e.chat)
+        });
         self.entries.len() + self.late.len() != before
     }
 

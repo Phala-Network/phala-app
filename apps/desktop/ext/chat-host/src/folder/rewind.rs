@@ -13,18 +13,28 @@ impl Store<'_> {
                 .entries
                 .iter()
                 .filter(|e| e.result.is_none())
-                .map(|e| (e.chat.clone(), e.run.clone(), e.step.clone()))
+                .map(|e| {
+                    (
+                        e.chat.clone(),
+                        e.run.clone(),
+                        e.step.clone(),
+                        e.path.clone(),
+                    )
+                })
                 .collect::<Vec<_>>())
         })?;
-        for (chat, run, step) in pending {
-            self.outcome(&chat, &run, &step)?;
+        let mut waiting = HashMap::<String, Vec<String>>::new();
+        for (chat, run, step, path) in pending {
+            if self.outcome(&chat, &run, &step).is_err() {
+                waiting.entry(chat).or_default().push(path);
+            }
         }
         self.with(false, |_, p| {
             let mut review = HashMap::<&str, Vec<&str>>::new();
             for entry in p.journal.entries.iter().filter(|e| e.uncertain) {
                 review.entry(&entry.chat).or_default().push(&entry.path);
             }
-            Ok(json!({"rewinds":p.journal.rewinds,"review":review}))
+            Ok(json!({"rewinds":p.journal.rewinds,"review":review,"waiting":waiting}))
         })
     }
 
@@ -130,9 +140,20 @@ impl Store<'_> {
                 queue = files::queue(entry.identity.clone().ok_or_else(denied)?)?;
                 _turn = queue.lock().map_err(|_| denied())?;
                 match self.undo(chat, &record, &chain) {
-                    Ok(()) => false,
+                    Ok(skipped) => skipped,
                     Err(error) if error.kind() == io::ErrorKind::StorageFull => return Err(error),
-                    Err(_) => true,
+                    Err(error) => {
+                        // Once a write could have started, an I/O error says
+                        // nothing about its bytes. Keep the intent and retry.
+                        if entry.kind == journal::Kind::Changed
+                            && self.with(false, |_, p| {
+                                Ok(p.journal.rewinds.get(chat).is_some_and(|r| r.started))
+                            })?
+                        {
+                            return Err(error);
+                        }
+                        true
+                    }
                 }
             } else {
                 true
@@ -159,7 +180,7 @@ impl Store<'_> {
         }
     }
 
-    fn undo(&self, chat: &str, record: &Rewind, chain: &[Entry]) -> io::Result<()> {
+    fn undo(&self, chat: &str, record: &Rewind, chain: &[Entry]) -> io::Result<bool> {
         let entry = &chain[0];
         // Check every link before touching even the newest version. A save
         // between two of our steps must not disappear during Rewind.
@@ -175,6 +196,9 @@ impl Store<'_> {
             }
         }
         let grant = self.with(false, |_, p| {
+            if p.journal.reserved(&entry.identity, Some(&entry.temporary)) {
+                return Err(denied());
+            }
             p.selected(chat)
                 .into_iter()
                 .find(|g| g.id == entry.grant)
@@ -194,21 +218,32 @@ impl Store<'_> {
                     && entry.kind == journal::Kind::Made
                     && e.kind() == io::ErrorKind::NotFound =>
             {
-                return Ok(())
+                return Ok(false)
             }
             Err(e) => return Err(e),
         };
         let actual = file.bytes()?;
         if hash(&actual) != entry.hash {
-            let [before, after] = self.copies(entry)?;
-            if !record.started {
-                return Err(denied());
+            if !record.started || entry.kind == journal::Kind::Made {
+                return Ok(true);
             }
+            let before = self.snapshot(entry, false)?;
+            let after = self.snapshot(entry, true)?;
             if actual == before.as_bytes() {
-                return Ok(());
+                return Ok(false);
             }
             if !partial(&actual, after.as_bytes(), before.as_bytes()) {
-                return Err(denied());
+                self.with(true, |_, p| {
+                    p.journal
+                        .entries
+                        .iter_mut()
+                        .find(|e| e.temporary == entry.temporary)
+                        .ok_or_else(denied)?
+                        .uncertain = true;
+                    p.journal.rewinds.get_mut(chat).ok_or_else(denied)?.started = false;
+                    Ok(())
+                })?;
+                return Ok(true);
             }
         }
         self.with(true, |_, p| {
@@ -222,7 +257,7 @@ impl Store<'_> {
         })?;
         checkpoint("undo-intent");
         if entry.kind == journal::Kind::Changed {
-            file.publish(&actual, self.copies(entry)?[0].as_bytes())?;
+            file.publish(&actual, self.snapshot(entry, false)?.as_bytes())?;
         } else if entry.kind == journal::Kind::Made {
             if file.bytes()? != actual {
                 return Err(denied());
@@ -244,6 +279,6 @@ impl Store<'_> {
                 .map_err(|_| denied())?;
             checkpoint("trash");
         }
-        Ok(())
+        Ok(false)
     }
 }

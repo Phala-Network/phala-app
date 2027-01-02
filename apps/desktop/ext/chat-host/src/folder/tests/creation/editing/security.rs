@@ -101,3 +101,58 @@ fn quota_is_shared_by_runs_and_releases_only_unreferenced_copies() {
         assert!(!items.iter().any(|(_, v)| v.contains("my own text")));
     });
 }
+fn interrupted(store: &Store, root: &Path, rewind: bool) -> PathBuf {
+    let file = edited(store, root);
+    if rewind {
+        phase(store, "prepare");
+    }
+    store
+        .with(true, |_, p| {
+            if rewind {
+                let r = p.journal.rewinds.get_mut("one").unwrap();
+                r.phase = "files".into();
+                r.started = true;
+                r.pristine = false;
+            } else {
+                p.journal.entries[0].result = None;
+            }
+            Ok(())
+        })
+        .unwrap();
+    fs::write(&file, if rewind { "my ted text" } else { "ediown text" }).unwrap();
+    file
+}
+
+#[test]
+fn unplugged_edit_keeps_the_file_reserved_until_recovery() {
+    with_store(|store, root| {
+        let file = interrupted(store, root, false);
+        let away = root.with_extension("offline");
+        fs::rename(root, &away).unwrap();
+        let recovery = store.recovery().unwrap();
+        fs::rename(&away, root).unwrap();
+        assert_eq!(recovery["waiting"]["one"], json!(["mine.md"]));
+        begin(store, root, "two", "second");
+        read(store, "second", "mine.md");
+        assert_eq!(
+            change(store, "second", "new", "mine.md", "edi", "other")["error"],
+            "refused"
+        );
+        store.recovery().unwrap();
+        assert_eq!(fs::read(file).unwrap(), b"my own text");
+    });
+}
+
+#[test]
+fn unplugged_rewind_resumes_its_partial_write() {
+    with_store(|store, root| {
+        let file = interrupted(store, root, true);
+        let away = root.with_extension("offline");
+        fs::rename(root, &away).unwrap();
+        let result = store.rewind("one", "rewind", "files", None);
+        fs::rename(&away, root).unwrap();
+        assert!(result.is_err());
+        assert_eq!(phase(store, "files")["skipped"], json!([]));
+        assert_eq!(fs::read(file).unwrap(), b"my own text");
+    });
+}

@@ -337,3 +337,55 @@ test("a missing key blocks only attached chats and recovery always waits for the
   expect(folders.blocked()).toBe(undefined);
   expect(await folders.prepare("bound", turn)).toBe(undefined);
 });
+
+test("an in-flight parse cannot return or cache text after revocation or expiry", async () => {
+  for (const reason of ["finish", "remove", "sign-out", "expiry"]) {
+    const host = sampleFolders({ "report.pdf": utf8("%PDF") });
+    const lifetime = new AbortController();
+    let parsing = false;
+    let release = () => {};
+    const waitForRead = new Promise<void>((resolve) => { release = resolve; });
+    const sent: FolderResult[] = [];
+    const folders = createFolders("account", { ...host, async control(account, request) {
+      const reply = await host.control(account, request);
+      if (reason === "expiry" && JSON.parse(request).action === "resume") {
+        return JSON.stringify({ ...JSON.parse(reply), expires: Date.now() + 80 });
+      }
+      return reply;
+    } }, idleService({ folder: async (_run, _token, _signal, result) => {
+      if (result) sent.push(result);
+      return { pending: step("report.pdf") };
+    } }), () => true, async () => {
+      parsing = true;
+      await waitForRead;
+      return { pages: ["private"], of: 1 };
+    }, undefined, lifetime.signal);
+    await folders.choose("chat", pick);
+    await folders.prepare("chat", turn);
+    const answer = folders.answer("chat", turn.id, new AbortController().signal).catch(() => {});
+    await wait(() => parsing);
+    if (reason === "finish") await folders.finish(turn.id);
+    else if (reason === "remove") await folders.remove("chat", "workshop");
+    else if (reason === "sign-out") lifetime.abort();
+    else await new Promise((resolve) => setTimeout(resolve, 100));
+    release();
+    await answer;
+    expect(sent).toEqual([]);
+  }
+});
+
+test("choosing another folder at a known path asks again", async () => {
+  const host = sampleFolders();
+  let moved = false;
+  const folders = createFolders("a", { ...host, async control(account, request) {
+    const reply = await host.control(account, request);
+    if (!moved || JSON.parse(request).action !== "folders") return reply;
+    return JSON.stringify([{ name: "Workshop", path: "/Samples/Workshop", id: "old", available: false, chats: ["one"] }]);
+  } }, idleService({}), () => true);
+  await folders.choose("one", pick);
+  moved = true;
+  let asked = 0;
+  await folders.choose("two", async () => { asked++; return false; });
+  expect(asked).toBe(1);
+  expect(folders.selected("two")).toEqual([]);
+});

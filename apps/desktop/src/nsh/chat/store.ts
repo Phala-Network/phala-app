@@ -138,8 +138,9 @@ export function createChatStore(options: ChatStoreOptions) {
     changed.set(news.changes.map(({ chat }) => chat));
     return news;
   } } : options.storage;
-  const folders = options.host?.folders && folderEngine?.(options.account, options.host.folders, options.transport,
-    (model) => untracked(() => Boolean(features()?.folder?.includes("folder-read") && (!model || takesTools(model)))), options.host.readPdf, () => connecting);
+  const lifetime = new AbortController();
+  const folders = options.host?.folders && folderEngine?.(options.signedIn ?? options.account, options.host.folders, options.transport,
+    (model) => untracked(() => Boolean(features()?.folder?.includes("folder-read") && (!model || takesTools(model)))), options.host.readPdf, () => connecting, lifetime.signal);
   const engine: ChatEngine = createChatEngine({
     folders,
     transport: {
@@ -192,7 +193,6 @@ export function createChatStore(options: ChatStoreOptions) {
   const expired = signal(false);
   const push = createPush({ device: options.host?.push, account: options.signedIn ?? options.account, vault: options.account, transport: options.transport, features, on: noticesWanted });
   const links = createSharedLinks(options.shares, () => features()?.shares);
-  const lifetime = new AbortController();
   cleanup(() => {
     lifetime.abort();
     engine.dispose();

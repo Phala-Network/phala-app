@@ -22,7 +22,8 @@ export async function startWithService({ addresses, releases }: { addresses: rea
   const values = deviceValues(host.ChatValues);
   const platform = nativePlatform(host, nativeReleases(host, releases));
   // One for as long as the app runs: it knows what is being written, and the keys that no key store takes.
-  const device = nativeVaultDevice(values, host);
+  const folders = nativeFolders(host);
+  const device = nativeVaultDevice(values, host, folders);
   // `api` is there once the window opens.
   const setup = () => {
     const { chatSignIn, readPdf, saveFile, shrinkPicture } = api;
@@ -30,7 +31,7 @@ export async function startWithService({ addresses, releases }: { addresses: rea
     return {
       addresses, platform, device,
       accounts: nativeSignIn({ ...api, ...chatSignIn, answerLost: (error) => error instanceof ServiceError && error.code?.code === "accountAnswerLost" }, values),
-      host: { folders: nativeFolders(host), askWindow, saveFile, copySecret: (text: string) => api.copyText(text, true), readPdf: readPdf && pdfReader(readPdf), shrinkPicture, speech: nativeSpeech(host.Microphone, host.LocalSpeech), voices: nativeVoices(host.LocalVoices) },
+      host: { folders, askWindow, saveFile, copySecret: (text: string) => api.copyText(text, true), readPdf: readPdf && pdfReader(readPdf), shrinkPicture, speech: nativeSpeech(host.Microphone, host.LocalSpeech), voices: nativeVoices(host.LocalVoices) },
     };
   };
   start({ menu: chatMenu, tray: askEntry, home: Home, view: (props) => (

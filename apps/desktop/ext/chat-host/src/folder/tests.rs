@@ -109,9 +109,7 @@ fn a_replaced_parent_or_a_change_during_read_discards_the_result() {
         .unwrap();
     fs::rename(&dir, top.path().join("old")).unwrap();
     fs::create_dir(&dir).unwrap();
-    for mut handles in [handles, Handles::default()] {
-        assert!(handles.root(&saved.grants[0]).is_err());
-    }
+    assert!(saved.grants[0].open().is_err());
 }
 
 #[test]
@@ -209,22 +207,315 @@ fn a_renamed_folder_is_told_and_keeps_its_permission_when_picked_again() {
         saved
             .action(handles, "a", Action::Allow { id, chat })
             .unwrap();
-        saved
-            .action(handles, "a", Action::Folders { chat: None })
-            .unwrap()
+        access::display(saved.grants.clone(), true)
     };
     assert_eq!(
         allow(&mut saved, &mut handles, &before, "one")[0]["available"],
         true
     );
     fs::rename(&before, &after).unwrap();
-    let listed = saved
-        .action(&mut handles, "a", Action::Folders { chat: None })
-        .unwrap();
+    let listed = access::display(saved.grants.clone(), true);
     assert_eq!(listed[0]["available"], false);
     let listed = allow(&mut saved, &mut handles, &after, "two");
     assert_eq!(listed.as_array().unwrap().len(), 1);
     assert_eq!(listed[0]["name"], "after");
     assert_eq!(listed[0]["chats"], json!(["one", "two"]));
     assert_eq!(listed[0]["available"], true);
+}
+
+fn sealed(dir: &std::path::Path) -> SealedValues {
+    let keyring = keyring_core::mock::Store::new().unwrap();
+    SealedValues::new(dir.into(), move || Some(keyring.clone()))
+}
+
+#[test]
+fn expiry_rewrites_the_sealed_journal_and_sign_out_forgets_the_account() {
+    let top = tempfile::tempdir().unwrap();
+    let values = sealed(top.path());
+    let mut handles = Handles::default();
+    let mut saved = Permissions::default();
+    let picked = handles.choose("a".into(), top.path().into()).unwrap();
+    let id = picked["id"].as_str().unwrap().to_owned();
+    saved
+        .action(
+            &mut handles,
+            "a",
+            Action::Allow {
+                id,
+                chat: "one".into(),
+            },
+        )
+        .unwrap();
+    for run in ["old", "current"] {
+        saved
+            .action(
+                &mut handles,
+                "a",
+                Action::Begin {
+                    run: run.into(),
+                    chat: "one".into(),
+                },
+            )
+            .unwrap();
+        saved
+            .runs
+            .get_mut(run)
+            .unwrap()
+            .results
+            .insert("s".into(), json!({"text": format!("{run} result")}));
+    }
+    saved.runs.get_mut("old").unwrap().until = SystemTime::UNIX_EPOCH;
+    let place = "chat folders.a";
+    values.open(place).unwrap();
+    values
+        .set(
+            place,
+            "permissions",
+            &serde_json::to_string(&saved).unwrap(),
+        )
+        .unwrap();
+    let restored = Permissions::load(&values, place).unwrap();
+    assert_eq!(restored.runs.len(), 1);
+    let Opened::Ready { items, .. } = values.open(place).unwrap() else {
+        panic!()
+    };
+    assert!(!items[0].1.contains("old result"));
+    assert!(items[0].1.contains("current result"));
+    handles.choose("a".into(), top.path().into()).unwrap();
+    handles.clear("a", &values).unwrap();
+    assert!(handles.open.is_empty() && handles.chosen.is_empty());
+    let restored = Permissions::load(&values, place).unwrap();
+    assert!(restored.runs.is_empty() && restored.grants.is_empty());
+}
+
+#[test]
+fn a_stuck_read_holds_neither_permissions_nor_other_files_and_is_rechecked() {
+    use std::{sync::mpsc, thread};
+    let top = tempfile::tempdir().unwrap();
+    let docs = tempfile::tempdir().unwrap();
+    let values = sealed(top.path());
+    let handles = Mutex::new(Handles::default());
+    let store = Store {
+        account: "a",
+        values: &values,
+        handles: &handles,
+    };
+    let picked = handles
+        .lock()
+        .unwrap()
+        .choose("a".into(), docs.path().into())
+        .unwrap();
+    let id = picked["id"].as_str().unwrap().to_owned();
+    store
+        .control(Action::Allow {
+            id: id.clone(),
+            chat: "one".into(),
+        })
+        .unwrap();
+    assert!(handles.lock().unwrap().open.is_empty());
+    store
+        .control(Action::Add {
+            id: id.clone(),
+            chat: "two".into(),
+        })
+        .unwrap();
+    for chat in ["one", "two"] {
+        store
+            .control(Action::Begin {
+                chat: chat.into(),
+                run: chat.into(),
+            })
+            .unwrap();
+    }
+    let until = 4_000_000_000_000;
+    fs::write(docs.path().join("one.txt"), "private").unwrap();
+    fs::write(docs.path().join("two.txt"), "ok").unwrap();
+    let (waiting, started) = mpsc::channel();
+    let (release, blocked) = mpsc::channel();
+    thread::scope(|scope| {
+        let shared = &store;
+        let first = scope.spawn(move || {
+            shared.read("one", 0, until, |root, check| {
+                root.read_checked("one.txt", check, || {
+                    waiting.send(()).unwrap();
+                    blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+                })
+            })
+        });
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            store
+                .read("two", 0, until, |root, check| root.read_checked(
+                    "two.txt",
+                    check,
+                    || {}
+                ))
+                .unwrap(),
+            b"ok"
+        );
+        store
+            .control(Action::Remove {
+                id,
+                chat: Some("one".into()),
+            })
+            .unwrap();
+        release.send(()).unwrap();
+        assert!(first.join().unwrap().is_err());
+    });
+    assert_eq!(handles.lock().unwrap().open.len(), 1);
+    store.control(Action::Finish { run: "two".into() }).unwrap();
+    assert!(handles.lock().unwrap().open.is_empty());
+    let listed = store.control(Action::Folders { chat: None }).unwrap();
+    assert_eq!(listed[0]["available"], true);
+    assert!(handles.lock().unwrap().open.is_empty());
+    let parent = docs.path().parent().unwrap();
+    let moved = parent.join(Uuid::new_v4().to_string());
+    fs::rename(docs.path(), &moved).unwrap();
+    fs::rename(moved, docs.path()).unwrap();
+}
+
+#[test]
+fn a_lost_key_blocks_only_attached_chats_until_an_explicit_reset() {
+    let top = tempfile::tempdir().unwrap();
+    let handles = Mutex::new(Handles::default());
+    let no_store = SealedValues::new(top.path().into(), || None);
+    let mut store = Store {
+        account: "a",
+        values: &no_store,
+        handles: &handles,
+    };
+    let list = |chat: &str| Action::Folders {
+        chat: Some(chat.to_string()),
+    };
+    assert_eq!(
+        store.control(list("plain")).unwrap(),
+        json!({"blocked":"noKeyStore","attached":false})
+    );
+    assert!(store.control(Action::StartOver).is_err());
+    let first = sealed(top.path());
+    store.values = &first;
+    let picked = handles
+        .lock()
+        .unwrap()
+        .choose("a".into(), top.path().into())
+        .unwrap();
+    let id = picked["id"].as_str().unwrap().to_owned();
+    store
+        .control(Action::Allow {
+            id,
+            chat: "bound".into(),
+        })
+        .unwrap();
+    assert!(store.control(Action::StartOver).is_err());
+    let lost = sealed(top.path());
+    store.values = &lost;
+    assert_eq!(
+        store.control(list("bound")).unwrap(),
+        json!({"blocked":"lostKey","attached":true})
+    );
+    assert_eq!(
+        store.control(list("plain")).unwrap(),
+        json!({"blocked":"lostKey","attached":false})
+    );
+    store.control(Action::StartOver).unwrap();
+    assert_eq!(store.control(list("bound")).unwrap(), json!([]));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_non_unicode_parent_fails_without_poisoning_the_picker() {
+    use std::os::unix::ffi::OsStrExt;
+    let top = tempfile::tempdir().unwrap();
+    let dir = top
+        .path()
+        .join(std::ffi::OsStr::from_bytes(b"bad\xff"))
+        .join("Reports");
+    fs::create_dir_all(&dir).unwrap();
+    let handles = Mutex::new(Handles::default());
+    assert!(handles.lock().unwrap().choose("a".into(), dir).is_err());
+    assert!(handles
+        .lock()
+        .unwrap()
+        .choose("a".into(), top.path().into())
+        .is_ok());
+}
+
+#[test]
+fn changed_device_needs_a_new_pick_and_never_transfers_an_existing_run() {
+    let top = tempfile::tempdir().unwrap();
+    let docs = tempfile::tempdir().unwrap();
+    let values = sealed(top.path());
+    let handles = Mutex::new(Handles::default());
+    let store = Store {
+        account: "a",
+        values: &values,
+        handles: &handles,
+    };
+    let allow = || {
+        let picked = handles
+            .lock()
+            .unwrap()
+            .choose("a".into(), docs.path().into())
+            .unwrap();
+        let id = picked["id"].as_str().unwrap().to_owned();
+        store
+            .control(Action::Allow {
+                id: id.clone(),
+                chat: "one".into(),
+            })
+            .unwrap();
+        id
+    };
+    let begin = |run: &str| Action::Begin {
+        chat: "one".into(),
+        run: run.into(),
+    };
+    let first = allow();
+    store.control(begin("old")).unwrap();
+    let place = "chat folders.a";
+    let mut saved = serde_json::to_value(Permissions::load(&values, place).unwrap()).unwrap();
+    let device = &mut saved["grants"][0]["identity"]["device"];
+    *device = json!(device.as_u64().unwrap().wrapping_add(1));
+    values
+        .set(place, "permissions", &saved.to_string())
+        .unwrap();
+    assert!(store.control(begin("new")).is_err());
+    assert_eq!(
+        store.control(Action::Folders { chat: None }).unwrap()[0]["available"],
+        false
+    );
+    assert_ne!(allow(), first);
+    let saved = Permissions::load(&values, place).unwrap();
+    assert!(saved.runs.is_empty());
+    assert_eq!(saved.grants.len(), 1);
+    assert!(store.control(begin("new")).is_ok());
+}
+
+#[cfg(windows)]
+#[test]
+fn junctions_hard_links_and_alternate_streams_are_not_documents() {
+    let top = tempfile::tempdir().unwrap();
+    let child = top.path().join("reports");
+    fs::create_dir(&child).unwrap();
+    fs::write(top.path().join("secret.txt"), "outside").unwrap();
+    fs::hard_link(top.path().join("secret.txt"), child.join("hard.txt")).unwrap();
+    fs::write(child.join("plain.txt"), "plain").unwrap();
+    fs::write(child.join("plain.txt:hidden.txt"), "hidden").unwrap();
+    assert!(std::process::Command::new("cmd.exe")
+        .current_dir(&child)
+        .args(["/D", "/C", "mklink", "/J", "junction", ".."])
+        .status()
+        .unwrap()
+        .success());
+    let root = Root::open(&child).unwrap();
+    assert_eq!(root.list("", Some("")).unwrap().paths, ["plain.txt"]);
+    assert_eq!(root.read("plain.txt", || {}).unwrap(), b"plain");
+    for path in [
+        "junction/secret.txt",
+        "hard.txt",
+        "plain.txt:hidden.txt",
+        "plain.txt::$DATA",
+    ] {
+        assert!(root.read(path, || {}).is_err(), "{path}");
+    }
 }

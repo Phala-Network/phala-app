@@ -25,6 +25,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
     async control(_account, request) {
       const { action, id, chat, run, step, result, search, version } = JSON.parse(request);
       switch (action) {
+        case "clear": runs.clear(); for (const one of all) { one.trusted = false; one.chats.clear(); } break;
         case "startOver": blocked = undefined; break;
         case "folders": return blocked ? JSON.stringify({ blocked, attached: false }) : JSON.stringify(all.filter(({ trusted }) => trusted).map((one) => ({ id: one.id, name: one.name, path: one.path, chats: [...one.chats], available: !isGone(one) })));
         case "allow":

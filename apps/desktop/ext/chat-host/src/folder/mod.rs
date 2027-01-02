@@ -1,6 +1,8 @@
 //! Desktop-only authority. The renderer gets local display labels and per-run
 //! proofs. Only the native picker can introduce an ambient path.
+mod access;
 mod files;
+use access::{bounded, Store};
 #[cfg(test)]
 mod tests;
 
@@ -8,7 +10,7 @@ use std::{
     collections::HashMap,
     io,
     path::PathBuf,
-    sync::{LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::{Duration, SystemTime},
 };
 
@@ -26,7 +28,7 @@ fn denied() -> io::Error {
     io::ErrorKind::PermissionDenied.into()
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Grant {
     id: String,
     path: PathBuf,
@@ -61,6 +63,8 @@ impl Run {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 enum Action {
+    Clear,
+    StartOver,
     Folders {
         chat: Option<String>,
     },
@@ -107,21 +111,26 @@ enum Action {
 
 #[derive(Default)]
 struct Handles {
-    chosen: HashMap<String, (Grant, Root)>,
-    open: HashMap<String, Root>,
+    chosen: HashMap<String, Grant>,
+    open: HashMap<String, Arc<Root>>,
+    expiry: HashMap<String, SystemTime>,
 }
 
-// A single queue for all reads, even across windows and different names for one file.
+// Only permissions and their journal are serialized here. Never touch a picked drive under this lock.
 static HANDLES: LazyLock<Mutex<Handles>> = LazyLock::new(Mutex::default);
 
-impl Handles {
-    fn choose(&mut self, account: String, path: PathBuf) -> io::Result<Value> {
+impl Grant {
+    fn picked(path: PathBuf) -> io::Result<Self> {
         let name = path
             .file_name()
             .and_then(|s| s.to_str())
             .ok_or_else(denied)?
             .to_owned();
-        if !path.is_absolute() || name.contains(['/', '\\']) || name.contains(char::is_control) {
+        if path.to_str().is_none()
+            || !path.is_absolute()
+            || name.contains(['/', '\\'])
+            || name.contains(char::is_control)
+        {
             return Err(denied());
         }
         let root = Root::open(&path)?;
@@ -132,40 +141,55 @@ impl Handles {
             name,
             chats: vec![],
         };
-        let display = json!({"id":grant.id,"name":grant.name,"path":grant.path});
-        self.chosen.insert(account, (grant, root));
-        Ok(display)
+        Ok(grant)
     }
 
-    fn root(&mut self, grant: &Grant) -> io::Result<&Root> {
-        if !self.open.contains_key(&grant.id) {
-            let root = Root::open(&grant.path)?;
-            if root.id != grant.identity {
-                return Err(denied());
-            }
-            self.open.insert(grant.id.clone(), root);
+    fn open(&self) -> io::Result<Root> {
+        let root = Root::open(&self.path)?;
+        if root.id != self.identity {
+            return Err(denied());
         }
-        let root = &self.open[&grant.id];
-        root.check(&grant.path)?;
         Ok(root)
+    }
+}
+
+impl Handles {
+    fn pick(&mut self, account: String, grant: Grant) -> Value {
+        let display = json!({"id":grant.id,"name":grant.name,"path":grant.path});
+        self.chosen.insert(account, grant);
+        display
+    }
+
+    #[cfg(test)]
+    fn choose(&mut self, account: String, path: PathBuf) -> io::Result<Value> {
+        Ok(self.pick(account, Grant::picked(path)?))
     }
 }
 
 impl Permissions {
     fn load(values: &SealedValues, place: &str) -> io::Result<Self> {
+        Self::opened(values, place, values.open(place)?)
+    }
+
+    fn opened(values: &SealedValues, place: &str, opened: Opened) -> io::Result<Self> {
         let Opened::Ready {
-            items,
+            mut items,
             unreadable: 0,
-        } = values.open(place)?
+        } = opened
         else {
             return Err(denied());
         };
+        items.retain(|(key, _)| !key.starts_with("attached."));
         let mut saved = match items.as_slice() {
             [] => Self::default(),
             [(key, text)] if key == "permissions" => serde_json::from_str(text)?,
             _ => return Err(denied()),
         };
+        let before = saved.runs.len();
         saved.runs.retain(|_, r| r.until > SystemTime::now());
+        if saved.runs.len() != before {
+            values.set(place, "permissions", &serde_json::to_string(&saved)?)?;
+        }
         Ok(saved)
     }
 
@@ -197,30 +221,35 @@ impl Permissions {
         action: Action,
     ) -> io::Result<Value> {
         match action {
-            Action::Folders { chat } => {
-                return Ok(Value::Array(
-                    self.grants
-                        .iter()
-                        .map(|g| {
-                            json!({
-                                "id":g.id,"name":g.name,"path":g.path,"chats":g.chats,
-                                "available":chat.is_none() && handles.root(g).is_ok()
-                            })
-                        })
-                        .collect(),
-                ))
-            }
+            Action::Clear | Action::StartOver => return Err(denied()),
+            Action::Folders { .. } | Action::List { .. } => return Err(denied()),
             Action::Dismiss { id } => {
-                if handles.chosen.get(account).is_some_and(|(g, _)| g.id == id) {
+                if handles.chosen.get(account).is_some_and(|g| g.id == id) {
                     handles.chosen.remove(account);
                 }
             }
             Action::Allow { id, chat } => {
-                let (mut grant, root) = handles.chosen.remove(account).ok_or_else(denied)?;
-                if grant.id != id || self.selected(&chat).len() >= 8 {
+                let mut grant = handles.chosen.remove(account).ok_or_else(denied)?;
+                if grant.id != id {
                     return Err(denied());
                 }
-                root.check(&grant.path)?;
+                // A different directory at a known path needs a new permission.
+                // Never transfer another chat or an existing run to its replacement.
+                for old in &mut self.grants {
+                    if old.path == grant.path && old.identity != grant.identity {
+                        old.chats.retain(|c| c != &chat);
+                        self.runs.retain(|_, r| !r.grants.contains(&old.id));
+                    }
+                }
+                self.grants.retain(|old| {
+                    old.path != grant.path
+                        || old.identity == grant.identity
+                        || !old.chats.is_empty()
+                });
+                let selected = self.selected(&chat);
+                if selected.len() >= 8 && !selected.iter().any(|g| g.identity == grant.identity) {
+                    return Err(denied());
+                }
                 if let Some(previous) = self
                     .grants
                     .iter_mut()
@@ -229,13 +258,11 @@ impl Permissions {
                     // The same folder, picked again after it was moved or renamed.
                     previous.path = grant.path;
                     previous.name = grant.name;
-                    handles.open.insert(previous.id.clone(), root);
                     if !previous.chats.contains(&chat) {
                         previous.chats.push(chat);
                     }
                 } else {
                     grant.chats.push(chat);
-                    handles.open.insert(id, root);
                     self.grants.push(grant);
                 }
             }
@@ -248,7 +275,6 @@ impl Permissions {
                     .iter_mut()
                     .find(|g| g.id == id)
                     .ok_or_else(denied)?;
-                handles.root(grant)?;
                 if !grant.chats.contains(&chat) {
                     grant.chats.push(chat);
                 }
@@ -271,9 +297,6 @@ impl Permissions {
                 if selected.is_empty() {
                     return Ok(Value::Null);
                 }
-                for grant in &selected {
-                    handles.root(grant)?;
-                }
                 let names: Vec<_> = selected.iter().map(|g| g.name.clone()).collect();
                 let grants: Vec<_> = selected.iter().map(|g| g.id.clone()).collect();
                 let entry = self.runs.entry(run).or_insert_with(|| Run {
@@ -294,7 +317,7 @@ impl Permissions {
                     return Ok(Value::Null);
                 };
                 return Ok(
-                    json!({"token":run.token(),"results":run.results,"versions":run.versions}),
+                    json!({"token":run.token(),"grants":run.grants,"results":run.results,"versions":run.versions, "expires":run.until.duration_since(SystemTime::UNIX_EPOCH).map_err(|_| denied())?.as_millis()}),
                 );
             }
             Action::Remember {
@@ -322,38 +345,55 @@ impl Permissions {
             Action::Finish { run } => {
                 self.runs.remove(&run);
             }
-            Action::List {
-                run,
-                folder,
-                path,
-                search,
-                until,
-            } => {
-                let grant = self.grant(&run, folder, until)?;
-                let root = handles.root(grant)?;
-                let found = root.list(&path, search.as_deref())?;
-                root.check(&grant.path)?;
-                return Ok(json!(found));
-            }
         }
         Ok(Value::Null)
     }
 }
 
-fn with_permissions<T>(
-    account: String,
-    work: impl FnOnce(&mut Handles, &mut Permissions) -> io::Result<T>,
-    save: bool,
-) -> io::Result<T> {
-    let mut handles = HANDLES.lock().map_err(|_| denied())?;
-    let values = values().ok().flatten().ok_or_else(denied)?;
-    let place = format!("chat folders.{account}");
-    let mut permissions = Permissions::load(values, &place)?;
-    let answer = work(&mut handles, &mut permissions)?;
-    if save {
-        values.set(&place, "permissions", &serde_json::to_string(&permissions)?)?;
+impl Handles {
+    fn clear(&mut self, account: &str, values: &SealedValues) -> io::Result<()> {
+        self.chosen.remove(account);
+        self.open.clear();
+        self.expiry.remove(account);
+        values.clear(&format!("chat folders.{account}"))
     }
-    Ok(answer)
+
+    // A quiet app must discard expired journals too. Reopening also prunes
+    // anything that expired while the desktop was closed.
+    fn schedule(&mut self, account: &str, permissions: &Permissions) {
+        self.open
+            .retain(|id, _| permissions.runs.values().any(|r| r.grants.contains(id)));
+        let Some(at) = permissions.runs.values().map(|r| r.until).min() else {
+            self.expiry.remove(account);
+            return;
+        };
+        if self.expiry.insert(account.to_owned(), at) == Some(at) {
+            return;
+        }
+        let account = account.to_owned();
+        drop(chat_channel::on_network(async move {
+            tokio::time::sleep(at.duration_since(SystemTime::now()).unwrap_or_default()).await;
+            let _ = tokio::task::spawn_blocking(move || {
+                let mut handles = HANDLES.lock().map_err(|_| denied())?;
+                if handles.expiry.get(&account) == Some(&at) {
+                    handles.expiry.remove(&account);
+                    let values = values().ok().flatten().ok_or_else(denied)?;
+                    let saved = Permissions::load(values, &format!("chat folders.{account}"))?;
+                    handles.schedule(&account, &saved);
+                }
+                Ok::<_, io::Error>(())
+            })
+            .await;
+        }));
+    }
+}
+
+pub(crate) fn clear_account(account: &str) -> io::Result<()> {
+    let mut handles = HANDLES.lock().map_err(|_| denied())?;
+    if let Some(values) = values().map_err(|_| denied())? {
+        handles.clear(account, values)?;
+    }
+    Ok(())
 }
 
 async fn local<T: Send + 'static>(
@@ -375,10 +415,11 @@ impl ChatFolders {
             let Some(path) = rfd::FileDialog::new().pick_folder() else {
                 return Ok("null".into());
             };
+            let grant = bounded(move || Grant::picked(path))?;
             Ok(HANDLES
                 .lock()
                 .map_err(|_| denied())?
-                .choose(account, path)?
+                .pick(account, grant)
                 .to_string())
         })
         .await
@@ -387,19 +428,18 @@ impl ChatFolders {
     pub async fn control(account: String, request: String) -> Result<String, String> {
         local(move || {
             let action = serde_json::from_str(&request)?;
-            let save = !matches!(
-                action,
-                Action::Folders { .. }
-                    | Action::Resume { .. }
-                    | Action::List { .. }
-                    | Action::Dismiss { .. }
-            );
-            let answer = with_permissions(
-                account.clone(),
-                |handles, permissions| permissions.action(handles, &account, action),
-                save,
-            )?;
-            Ok(answer.to_string())
+            if matches!(action, Action::Clear) {
+                clear_account(&account)?;
+                return Ok("null".into());
+            }
+            if matches!(action, Action::Folders { .. }) && values().map_err(|_| denied())?.is_none()
+            {
+                return Ok(json!({"blocked":"noKeyStore","attached":false}).to_string());
+            }
+            if matches!(action, Action::List { .. }) {
+                return bounded(move || Ok(Store::new(&account)?.control(action)?.to_string()));
+            }
+            Ok(Store::new(&account)?.control(action)?.to_string())
         })
         .await
     }
@@ -420,17 +460,11 @@ impl ChatFolders {
                 path,
                 until,
             } = serde_json::from_str(&request)?;
-            with_permissions(
-                account,
-                |handles, permissions| {
-                    let grant = permissions.grant(&run, folder, until)?;
-                    let root = handles.root(grant)?;
-                    let bytes = root.read(&path, || {})?;
-                    root.check(&grant.path)?;
-                    Ok(bytes)
-                },
-                false,
-            )
+            bounded(move || {
+                Store::new(&account)?.read(&run, folder, until, |root, check| {
+                    root.read_checked(&path, check, || {})
+                })
+            })
         })
         .await
     }

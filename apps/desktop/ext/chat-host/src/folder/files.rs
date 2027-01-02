@@ -1,8 +1,10 @@
 //! The picker supplies the only ambient path. Every descendant opens one component
 //! at a time, relative to an open directory, without following links.
 use std::{
+    collections::HashMap,
     io::{self, Read},
     path::Path,
+    sync::{Arc, LazyLock, Mutex, Weak},
     time::SystemTime,
 };
 
@@ -23,7 +25,7 @@ fn require(ok: bool) -> io::Result<()> {
     ok.then_some(()).ok_or_else(refused)
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Eq, Clone)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Hash)]
 pub(super) struct Identity {
     device: u64,
     inode: u64,
@@ -36,6 +38,21 @@ fn identity(meta: &Metadata) -> Identity {
         inode: meta.ino(),
         created: meta.created().ok().map(|t| t.into_std()),
     }
+}
+
+// A file can be reached from several overlapping grants. Hold only its
+// own queue while reading, even if the filesystem stops responding.
+type Queues = HashMap<Identity, Weak<Mutex<()>>>;
+fn queue(id: Identity) -> io::Result<Arc<Mutex<()>>> {
+    static QUEUES: LazyLock<Mutex<Queues>> = LazyLock::new(Mutex::default);
+    let mut queues = QUEUES.lock().map_err(|_| refused())?;
+    queues.retain(|_, queue| queue.strong_count() > 0);
+    if let Some(queue) = queues.get(&id).and_then(Weak::upgrade) {
+        return Ok(queue);
+    }
+    let queue = Arc::new(Mutex::new(()));
+    queues.insert(id, Arc::downgrade(&queue));
+    Ok(queue)
 }
 
 pub(super) struct Root {
@@ -79,8 +96,21 @@ impl Root {
         Ok((dir, name.into(), meta))
     }
 
+    #[cfg(test)]
     pub fn read(&self, path: &str, after_read: impl FnOnce()) -> io::Result<Vec<u8>> {
+        self.read_checked(path, || Ok(()), after_read)
+    }
+
+    pub fn read_checked(
+        &self,
+        path: &str,
+        check: impl FnOnce() -> io::Result<()>,
+        after_read: impl FnOnce(),
+    ) -> io::Result<Vec<u8>> {
         let (dir, name, before) = self.file(path)?;
+        let queue = queue(identity(&before))?;
+        let _turn = queue.lock().map_err(|_| refused())?;
+        check()?;
         let mut options = OpenOptions::new();
         options.read(true).follow(FollowSymlinks::No);
         // A FIFO swapped in since the check must never block the app.

@@ -107,7 +107,7 @@ export async function saveGiven(store: ChatStore, file: GivenFile) {
 
 /** Whether the service saves the files after this reply: it had the computer to the end. */
 const saves = ({ parts }: AssistantMessage) => {
-  const steps = parts.filter((part) => part.type === "tool" && !folderStep(part));
+  const steps = parts.filter((part): part is ToolPart => part.type === "tool" && !folderStep(part));
   return steps.length > 0 && !steps.some(({ error }) => known(ENDS, error));
 };
 

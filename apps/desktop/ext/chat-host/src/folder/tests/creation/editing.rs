@@ -11,10 +11,7 @@ fn read(store: &Store, run: &str, path: &str) {
             run: run.into(),
             step: Uuid::new_v4().to_string(),
             result: json!({"text":"read"}),
-            version: Some((
-                format!("0/{path}"),
-                super::super::super::create::hash(&bytes),
-            )),
+            version: Some((format!("0/{path}"), hex::encode(Sha256::digest(&bytes)))),
         })
         .unwrap();
 }
@@ -124,6 +121,9 @@ fn refuses_ambiguous_unsupported_hidden_linked_and_read_only_files() {
             ("a.xlsx", b"one", "one", "x"),
             ("a.pdf", b"one", "one", "x"),
             ("CLAUDE.md", b"do", "do", "now"),
+            ("AGENTS.override.md", b"do", "do", "now"),
+            ("claude.local.md", b"do", "do", "now"),
+            ("copilot-instructions.md", b"do", "do", "now"),
             ("first.csv", b"1,old", "old", "\"=1+2\""),
             ("second.csv", b"1,old", "old", "x;\t＠SUM(1)"),
             ("third.csv", b"1,'=2", "'", ""),
@@ -449,5 +449,42 @@ fn crash_and_resume() {
                 }
             }
         }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn ntfs_aliases_cannot_hide_an_instruction_file_or_its_parent() {
+    let docs = tempfile::Builder::new()
+        .prefix("documents")
+        .tempdir_in(std::env::var_os("LOCALAPPDATA").unwrap())
+        .unwrap();
+    let root = docs.path();
+    let top = tempfile::tempdir().unwrap();
+    let store = Store {
+        account: "a",
+        values: &sealed(top.path()),
+        handles: &Mutex::default(),
+    };
+    begin(&store, root, "one", "r");
+    fs::create_dir(root.join(".claude")).unwrap();
+    for (part, suffix) in [(".claude", "/notes.md"), ("AGENTS.override.md", "")] {
+        let target = root.join(format!("{part}{suffix}"));
+        fs::write(&target, "original").unwrap();
+        let short = Command::new("cmd.exe")
+            .current_dir(root)
+            .args(["/D", "/C", &format!("for %I in ({part}) do @echo %~snxI")])
+            .output()
+            .unwrap();
+        assert!(short.status.success());
+        let name = std::str::from_utf8(&short.stdout).unwrap().trim();
+        assert!(!name.eq_ignore_ascii_case(part));
+        let alias = format!("{name}{suffix}");
+        read(&store, "r", &alias);
+        assert_eq!(
+            change(&store, "r", part, &alias, "original", "changed")["error"],
+            "refused"
+        );
+        assert_eq!(fs::read(&target).unwrap(), b"original");
     }
 }

@@ -32,7 +32,7 @@ export interface Question extends Document {
   deny: () => void;
 }
 
-function invisibleOffsets(content: string) {
+export function invisibleOffsets(content: string) {
   return Array.from(content.matchAll(/(?![ \n])[\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu), (match) => match.index);
 }
 

@@ -1,0 +1,208 @@
+import { mount, signal } from "nsh";
+import { expect, test } from "nsh/test";
+import { sampleFolders } from "../demo/folders";
+import { fromUtf8, utf8 } from "../service/bytes";
+import { createUnsent } from "../unsent";
+import { createChatEngine } from "./engine";
+import { fakeService, idleService } from "./fake-service";
+import { createWriter } from "./folder-create";
+import { createEditor } from "./folder-edit";
+import { createFolders } from "./folder-read";
+import { memoryStorage, memoryValues, type ChatStorage } from "./storage";
+import { recordsOf } from "./stored";
+import { activePath, versionsOf } from "./tree";
+import type { ChatState, Conversation, FolderResult, FolderStep, Message } from "./types";
+
+const tick = () => new Promise((done) => setTimeout(done, 1));
+
+test("only an enabled run can edit, Manual shows exact passages and Allow refuses a changed version", async () => {
+  const files = { "day.csv": utf8("one,two\n3,4") };
+  const host = sampleFolders(files);
+  let enabled = false;
+  const editor = createEditor("account", host, () => enabled);
+  const writing = createWriter("account", host, () => true, undefined, editor);
+  const input = { folder: 0, path: "day.csv", before: "one", after: "two\u200b" };
+  const edit = (): FolderStep => ({ name: "folder_edit", step: crypto.randomUUID(), input, remaining_ms: 120000 });
+  let pending = edit();
+  const answers: FolderResult[] = [];
+  const transport = idleService({ folder: async (_run, _token, _signal, result) => {
+    if (result) answers.push(result);
+    return { pending };
+  } });
+  const folders = createFolders("account", host, transport, () => true, undefined, undefined, undefined, writing);
+  const chat = "chat";
+  await folders.choose(chat, async () => true);
+  const turn = { id: "run", model: "m", messages: [] };
+  const answer = () => folders.answer(chat, turn.id, new AbortController().signal);
+  expect((await folders.prepare(chat, turn))?.batches).toEqual(["folder-read", "folder-create"]);
+  enabled = true;
+  await answer();
+  expect(answers).toEqual([]);
+  await folders.finish(turn.id);
+  expect((await folders.prepare(chat, turn))?.batches).toEqual(["folder-read", "folder-create", "folder-edit"]);
+  const read = async () => {
+    pending = { ...edit(), name: "folder_read", input: { folder: 0, path: "day.csv" } };
+    await answer();
+    expect(answers.at(-1)?.error).toBe(undefined);
+  };
+  await read();
+  await writing.setMode(chat, "manual");
+  pending = edit();
+  const work = answer();
+  for (let i = 0; i < 100 && !writing.questions().length; i++) await tick();
+  const change = writing.questions()[0];
+  if (!change) throw new Error("No Manual review");
+  expect(change.before).toBe("one");
+  expect(change.after).toBe("two\u200b");
+  expect(change.afterInvisible).toEqual([3]);
+  files["day.csv"] = utf8("one,other");
+  change.allow();
+  await work;
+  expect(answers.at(-1)?.error).toBe("refused");
+  expect(fromUtf8(files["day.csv"])).toBe("one,other");
+  await read();
+  await writing.setMode(chat, "auto");
+  pending = edit();
+  await answer();
+  expect(answers.at(-1)?.text).toBe("Changed.");
+  const card = writing.card(chat, turn.id, { type: "tool", callId: pending.step, name: pending.name, input, state: "output-available" });
+  if (!card) throw new Error("No card");
+  expect(fromUtf8(await card.open())).toBe("two\u200b,other");
+  await folders.finish(turn.id);
+});
+
+const user = (id: string, parentId: string | null, createdAt: number): Message => ({
+  id, parentId, createdAt, role: "user", parts: [{ type: "text", text: id }],
+});
+const reply = (id: string, parentId: string, createdAt: number): Message => ({
+  id, parentId, createdAt, role: "assistant", model: "m", status: "done", parts: [],
+  responses: [{ runId: "earlier-" + id, model: "m" }], run: { id, at: 0, cursor: 0, state: "over" },
+});
+const initial: Conversation = {
+  id: "chat", title: "Notes", createdAt: 1, updatedAt: 6, chosen: {},
+  messages: [user("other", null, 1), reply("old", "other", 2), user("first", null, 3), reply("a", "first", 4),
+    user("second", "a", 5), reply("b", "second", 6)],
+};
+
+async function saved() {
+  const disk = memoryStorage();
+  const device = memoryStorage();
+  for (const item of recordsOf(initial)) await disk.write(item);
+  let revision = 8;
+  const storage: ChatStorage = { ...disk, heads: async () => (await disk.heads()).map((head) => ({ ...head, state: revision })) };
+  const service = fakeService({ chats: storage, answer: () => ({ text: "done" }) });
+  const host = sampleFolders();
+  const order: string[] = [];
+  let receipt = "";
+  let stop = "";
+  let branch: string[] = [];
+  let before = () => {};
+  let after = () => {};
+  const original = host.control;
+  host.control = async (account, request) => {
+    const { action, phase, data } = JSON.parse(request);
+    if (action === "recovery") return receipt ? JSON.stringify({ chat: JSON.parse(receipt) }) : "{}";
+    if (action !== "rewind") return original(account, request);
+    order.push(phase);
+    if (phase === "prepare") {
+      branch = data.runs;
+      receipt = request;
+      before();
+    }
+    if (phase === "files") {
+      receipt = JSON.stringify({ ...JSON.parse(receipt), phase: "chat", skipped: ["changed.md"] });
+      after();
+    }
+    if (phase === "draft") receipt = JSON.stringify({ ...JSON.parse(receipt), phase: "draft" });
+    if (phase === stop) throw new Error("Power cut");
+    if (phase === "done" || phase === "cancel") { receipt = ""; return "null"; }
+    return receipt;
+  };
+  const open = async () => {
+    const life = new AbortController();
+    const editor = createEditor("account", host, () => true);
+    const writing = createWriter("account", host, () => true, undefined, editor);
+    const folders = createFolders("account", host, service.transport, () => true, undefined, undefined, undefined, writing);
+    const state = signal<ChatState | undefined>(undefined);
+    const engine = createChatEngine({ folders, storage, account: "account", transport: service.transport, device: memoryValues(), onChange: state.set });
+    await Promise.all([engine.load(), engine.verify()]);
+    engine.select("chat");
+    await engine.readAll(["chat"]);
+    let box: ReturnType<typeof createUnsent> | undefined;
+    const leave = mount(() => {
+      box = createUnsent({ engine, storage, device: Promise.resolve(device), loaded: Promise.resolve(), signal: life.signal,
+        state: () => state() ?? engine.state(), open: () => true, modelFor: () => "m", takes: () => true, onLeft: () => {}, onHeld: () => {} });
+      return null;
+    });
+    if (!box) throw new Error("No composer");
+    const controls = editor.attach(engine, box, life.signal);
+    await controls.recover();
+    await box.flush();
+    const chat = () => {
+      const item = engine.state().conversations.find((item) => item.id === "chat");
+      if (!item) throw new Error("Missing chat");
+      return item;
+    };
+    const close = async () => {
+      life.abort();
+      await box?.flush();
+      leave();
+      engine.dispose();
+      await tick();
+    };
+    return { chat, engine, box, controls, close };
+  };
+  return { open, order, service, branch: () => branch, crash: (at: string) => { stop = at; },
+    changeBefore: () => { before = () => { revision++; }; }, changeAfter: () => { after = () => { revision++; }; } };
+}
+
+test("return to before the first question, preserve versions, and wait for an explicit send", async () => {
+  const data = await saved();
+  const { engine, box, controls, chat, close } = await data.open();
+  box.writeDraft((draft) => ({ ...draft, text: "unsent" }));
+  expect(await controls.rewind("chat", "first")).toEqual(["changed.md"]);
+  expect(data.order).toEqual(["prepare", "files", "draft", "done"]);
+  expect(data.branch()).toEqual(["a", "earlier-a", "b", "earlier-b"]);
+  expect(activePath(chat())).toEqual([]);
+  expect(chat().messages.length).toBe(6);
+  expect(box.draft().text).toBe("first\n\nunsent");
+  expect(data.service.requests.length).toBe(0);
+  expect(engine.send({ text: "new version" }, "m")).toBe(true);
+  const first = activePath(chat())[0];
+  if (!first) throw new Error("Question missing");
+  expect(first.parentId).toBe(null);
+  expect(versionsOf(chat(), first).length).toBe(3);
+  await close();
+});
+
+test("a revision change before the files cancels Rewind", async () => {
+  const data = await saved();
+  const { box, controls, chat, close } = await data.open();
+  data.changeBefore();
+  await expect(controls.rewind("chat", "second")).rejects.toThrow("changed");
+  expect(data.order).toEqual(["prepare", "cancel"]);
+  expect(activePath(chat()).length).toBe(4);
+  expect(box.draft().text).toBe("");
+  await close();
+});
+
+test("restart at the chat or draft boundary resumes once and never sends", async () => {
+  for (const at of ["files", "draft", "done"]) {
+    const data = await saved();
+    const first = await data.open();
+    first.box.writeDraft((draft) => ({ ...draft, text: "later" }));
+    data.changeAfter();
+    data.crash(at);
+    await expect(first.controls.rewind("chat", "second")).rejects.toThrow("Power cut");
+    expect(first.engine.send({ text: "blocked" }, "m")).toBe(false);
+    await first.close();
+    data.crash("");
+    const resumed = await data.open();
+    expect(activePath(resumed.chat()).map((m) => m.id)).toEqual(["first", "a"]);
+    expect(resumed.chat().messages.length).toBe(6);
+    expect(resumed.box.draft().text).toBe("second\n\nlater");
+    expect(data.order.filter((stage) => stage === "files").length).toBe(1);
+    expect(data.service.requests.length).toBe(0);
+    await resumed.close();
+  }
+});

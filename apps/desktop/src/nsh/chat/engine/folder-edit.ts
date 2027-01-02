@@ -2,6 +2,7 @@ import { signal } from "nsh";
 import type { ComposerDraft, createUnsent } from "../unsent";
 import { joinDrafts } from "./drafts";
 import type { ChatEngine, Draft } from "./engine";
+import { invisibleOffsets } from "./folder-create";
 import type { NativeFolders } from "./folder-read";
 import { activePath, attachmentsOf, textOf } from "./tree";
 import { ChatError } from "./types";
@@ -19,14 +20,14 @@ interface Pending {
   id: string;
   phase: "prepare" | "files" | "chat" | "draft";
   data: Point;
+  pristine: boolean;
   skipped: string[];
 }
 
-const invisible = (text: string) => Array.from(text.matchAll(/(?![ \n])[\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu), (match) => match.index);
 function proposal({ folder, path, before, after }: Record<string, unknown>) {
   if (typeof folder !== "number" || !Number.isSafeInteger(folder) || folder < 0 || typeof path !== "string" ||
     !/\.(md|txt|csv)$/i.test(path) || typeof before !== "string" || !before || typeof after !== "string") return;
-  return { folder, path, before, after, beforeInvisible: invisible(before), afterInvisible: invisible(after) };
+  return { folder, path, before, after, beforeInvisible: invisibleOffsets(before), afterInvisible: invisibleOffsets(after) };
 }
 
 const draftOf = ({ text, attachments, research }: ComposerDraft): Draft => ({ text, attachments, research });
@@ -54,7 +55,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
     const resume = async (chat: string, record: Pending) => {
       const { id, data } = record;
       const advance = (phase: string) => control<Pending>("rewind", { chat, id, phase });
-      if (record.phase === "prepare") {
+      if (record.phase === "prepare" || (record.phase === "files" && record.pristine)) {
         await engine.refresh(chat);
         const current = find(chat);
         if (!current || current.state !== data.revision || current.body || current.behind || current.binnedUntil ||

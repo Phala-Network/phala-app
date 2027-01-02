@@ -416,13 +416,19 @@ impl Entry {
     }
 
     fn verify(&self, root: &Root) -> io::Result<Vec<u8>> {
-        let (_, _, meta) = root.file(&self.path)?;
+        let queue = files::queue(self.identity.clone().ok_or_else(denied)?)?;
+        let _turn = queue.lock().map_err(|_| denied())?;
+        self.verify_locked(root)
+    }
+
+    fn verify_locked(&self, root: &Root) -> io::Result<Vec<u8>> {
+        let (dir, name, meta) = root.file(&self.path)?;
         if self.identity.as_ref() != Some(&identity(&meta))
             || (self.change.is_none() && meta.len() > BYTES as u64)
         {
             return Err(denied());
         }
-        let bytes = root.read_checked(&self.path, || Ok(()), || {})?;
+        let bytes = root.read_opened(&self.path, dir, name, meta, || {})?;
         if hash(&bytes) != self.hash
             || self.identity.as_ref() != Some(&identity(&root.file(&self.path)?.2))
         {
@@ -457,7 +463,10 @@ impl Entry {
         check()?;
         let mut file = dir.open_with(&self.temporary, &options)?;
         checkpoint("allocated");
-        self.identity = Some(identity(&file.metadata()?));
+        let id = identity(&file.metadata()?);
+        let queue = files::queue(id.clone())?;
+        let _turn = queue.lock().map_err(|_| denied())?;
+        self.identity = Some(id);
         let result = (|| {
             store.note(self)?;
             checkpoint("opened");
@@ -505,7 +514,7 @@ impl Entry {
             #[cfg(unix)]
             dir.open(".")?.sync_all()?;
             checkpoint("directory");
-            self.verify(&root)?;
+            self.verify_locked(&root)?;
             root.check(&grant.path)?;
             checkpoint("verified");
             Ok(())

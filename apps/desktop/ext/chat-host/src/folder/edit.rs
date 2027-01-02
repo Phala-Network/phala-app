@@ -119,6 +119,19 @@ impl<'a> Open<'a> {
 
     pub fn check(&self) -> io::Result<()> {
         self.root.check(&self.grant.path)?;
+        #[cfg(windows)]
+        {
+            let (dir, name, _) = self.root.file(self.path)?;
+            destination::opened(&self.root.dir, &dir)?;
+            let normalized = winx::file::get_file_path(&self.file.try_clone()?.into_std())?;
+            if !normalized
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|long| long.eq_ignore_ascii_case(&name))
+            {
+                return Err(denied());
+            }
+        }
         let meta = self.file.metadata()?;
         if !regular(&meta)
             || identity(&meta) != self.id

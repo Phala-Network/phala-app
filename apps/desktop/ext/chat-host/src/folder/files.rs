@@ -111,6 +111,18 @@ impl Root {
         let queue = queue(identity(&before))?;
         let _turn = queue.lock().map_err(|_| refused())?;
         check()?;
+        self.read_opened(path, dir, name, before, after_read)
+    }
+
+    // The caller owns the queue for this identity, including during publication.
+    pub(super) fn read_opened(
+        &self,
+        path: &str,
+        dir: Dir,
+        name: String,
+        before: Metadata,
+        after_read: impl FnOnce(),
+    ) -> io::Result<Vec<u8>> {
         let mut options = OpenOptions::new();
         options.read(true).follow(FollowSymlinks::No);
         // A FIFO swapped in since the check must never block the app.

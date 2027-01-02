@@ -62,6 +62,7 @@ impl Store<'_> {
                         data,
                         remaining,
                         started: false,
+                        pristine: true,
                         skipped: vec![],
                     },
                 );
@@ -75,7 +76,9 @@ impl Store<'_> {
                 ("prepare", "prepare") => {}
                 ("prepare", "files") | ("files", "files") => record.phase = "files".into(),
                 ("chat", "draft") => record.phase = "draft".into(),
-                ("draft", "done") | ("prepare", "cancel") => {
+                ("draft", "done") | ("prepare", "cancel") | ("files", "cancel")
+                    if phase == "done" || record.pristine =>
+                {
                     j.rewinds.remove(chat);
                     return Ok(Value::Null);
                 }
@@ -114,10 +117,16 @@ impl Store<'_> {
                     .cloned()
                     .collect::<Vec<_>>())
             })?;
+            let queue;
+            let _turn;
             let skipped = if let Some(entry) = chain.first() {
-                let queue = files::queue(entry.identity.clone().ok_or_else(denied)?)?;
-                let _turn = queue.lock().map_err(|_| denied())?;
-                self.undo(chat, &record, &chain).is_err()
+                queue = files::queue(entry.identity.clone().ok_or_else(denied)?)?;
+                _turn = queue.lock().map_err(|_| denied())?;
+                match self.undo(chat, &record, &chain) {
+                    Ok(()) => false,
+                    Err(error) if error.kind() == io::ErrorKind::StorageFull => return Err(error),
+                    Err(_) => true,
+                }
             } else {
                 true
             };
@@ -195,7 +204,9 @@ impl Store<'_> {
             if !p.selected(chat).contains(&&grant) {
                 return Err(denied());
             }
-            p.journal.rewinds.get_mut(chat).ok_or_else(denied)?.started = true;
+            let r = p.journal.rewinds.get_mut(chat).ok_or_else(denied)?;
+            r.started = true;
+            r.pristine = false;
             Ok(())
         })?;
         checkpoint("undo-intent");

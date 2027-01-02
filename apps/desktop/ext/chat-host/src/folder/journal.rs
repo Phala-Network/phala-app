@@ -20,6 +20,7 @@ pub(super) struct Rewind {
     pub data: Value,
     pub remaining: Vec<String>,
     pub started: bool,
+    pub pristine: bool,
     pub skipped: Vec<String>,
 }
 
@@ -54,7 +55,17 @@ struct Late {
 
 impl Journal {
     pub fn next_delivery_expiry(&self) -> Option<SystemTime> {
-        self.late.iter().map(|reply| reply.until).min()
+        let mut latest = HashMap::new();
+        for entry in &self.entries {
+            if !self.rewinds.contains_key(&entry.chat) {
+                latest.insert(&entry.chat, entry.at + Duration::from_secs(30 * 86400));
+            }
+        }
+        self.late
+            .iter()
+            .map(|reply| reply.until)
+            .chain(latest.into_values())
+            .min()
     }
 
     // Rewind retains the entire chain for thirty days after its last step.
@@ -79,6 +90,11 @@ impl Journal {
         self.entries.retain(|e| {
             if e.grant != id || chat.is_some_and(|c| c != e.chat) {
                 return true;
+            }
+            if let Some(r) = self.rewinds.get_mut(&e.chat) {
+                if r.remaining.contains(&e.temporary) && !r.skipped.contains(&e.path) {
+                    r.skipped.push(e.path.clone());
+                }
             }
             if e.result.is_none() || runs.contains_key(&e.run) {
                 last.insert(

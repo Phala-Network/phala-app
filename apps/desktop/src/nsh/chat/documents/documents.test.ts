@@ -35,6 +35,13 @@ test("a Word file gives its paragraphs, tables and footnotes, each text once", a
   expect(pieces).toEqual(["季度报告 & plan\t AB\nItem\tCost\nshape\n\nA note"]);
 });
 
+test("numeric XML references never leave an unpaired surrogate in the extracted text", async () => {
+  const { pieces } = await open(zip({
+    "word/document.xml": "<w:p><w:t>a&#xD800;b&#57343;c&#x1F986;</w:t></w:p>",
+  }), "docx");
+  expect(pieces).toEqual(["a\ufffdb\ufffdc🦆"]);
+});
+
 test("slides come in the order they are shown, with their notes", async () => {
   const { pieces, unit } = await open(zip({
     "ppt/presentation.xml": '<p:sldIdLst><p:sldId id="256" r:id="r1"/><p:sldId id="257" r:id="r0"/></p:sldIdLst>',

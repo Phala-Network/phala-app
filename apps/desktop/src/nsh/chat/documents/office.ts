@@ -136,6 +136,8 @@ const ENTITIES: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"'
 const decode = (text: string) => text.includes("&") ? text.replace(/&(?:#x([\da-f]{1,6})|#(\d{1,7})|(\w+));/gi, (all, hex?: string, decimal?: string, name?: string) => {
   if (name) return ENTITIES[name] ?? all;
   const code = hex ? parseInt(hex, 16) : Number(decimal);
+  // XML references denote individual Unicode scalar values, never UTF-16 halves.
+  if (code >= 0xd800 && code <= 0xdfff) return "\ufffd";
   return code <= 0x10ffff ? String.fromCodePoint(code) : "";
 }) : text;
 /** `name` may have a prefix, as in `r:id`: without one, it is the attribute that has none. */

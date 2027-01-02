@@ -2106,7 +2106,7 @@ test("the menu of the message box stays open, with its place, when the box goes 
   for (const [width, lines] of [[825, 2], [1440, 1]]) {
     await page.setViewportSize({ width, height: 900 });
     await expect.poll(rows).toBe(lines);
-    await expect(page.getByRole("menuitem")).toHaveCount(4);
+    await expect(page.getByRole("menuitem")).toHaveCount(5);
     expect(await chosen()).toBe("Add files");
   }
   await page.keyboard.press("Escape");

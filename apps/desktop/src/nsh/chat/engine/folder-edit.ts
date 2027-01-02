@@ -23,7 +23,11 @@ export interface Rewound { path: string; created: boolean; kept: boolean }
 /** How a rewind ended: what stayed as it was, that it is not finished, or that it never began. */
 export type Outcome = readonly string[] | "stopped" | "changed";
 
+type Decision = "files" | "endHere";
+
 interface Point {
+  /** Includes messages on other branches. Older receipts have no last ID. */
+  lastMessage?: string;
   revision: number;
   parent: string | null;
   message: Draft;
@@ -114,14 +118,24 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       if (paths) next.set(chat, paths); else next.delete(chat);
       return next;
     });
-    const resume = async (chat: string, record: Pending, end: boolean) => {
+    const resume = async (chat: string, record: Pending, decision?: Decision) => {
       const { id, data } = record;
       const advance = (phase: string) => control<Pending>("rewind", { chat, id, phase });
-      if (record.phase === "prepare" || ((record.phase === "files" || record.phase === "paused") && record.pristine)) {
+      const resuming = record.phase === "paused";
+      if (resuming || record.phase === "prepare" || (record.phase === "files" && record.pristine)) {
         await engine.refresh(chat);
         const current = find(chat);
-        if (!current || current.state !== data.revision || current.body || current.behind || current.binnedUntil ||
-          !activePath(current).some((item) => item.id === data.message.id && !item.erased)) {
+        const ready = current && !current.body && !current.behind && !current.binnedUntil;
+        const sameLast = data.lastMessage && current?.messages.at(-1)?.id === data.lastMessage;
+        // A reconnect must not hide a new question, even after some files went back.
+        if (resuming && (!ready || (!decision && !sameLast))) {
+          release(chat);
+          note(chat, "stopped");
+          return;
+        }
+        const confirmed = resuming && decision && data.lastMessage && !sameLast;
+        if ((!resuming || record.pristine) && (!ready || (current.state !== data.revision && !confirmed) ||
+          !activePath(current).some((item) => item.id === data.message.id && !item.erased))) {
           await advance("cancel");
           pause(chat);
           release(chat);
@@ -129,7 +143,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
         }
       }
       if (record.phase === "prepare" || record.phase === "files" || record.phase === "paused") {
-        record = await advance(end && record.phase === "paused" ? "endHere" : "files");
+        record = await advance(resuming && decision ? decision : "files");
       }
       if (record.phase === "paused") {
         pause(chat, record.paused);
@@ -166,7 +180,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       release(chat);
       return stayed;
     };
-    const finish = async (chat: string, record: Pending, end = false) => {
+    const finish = async (chat: string, record: Pending, decision?: Decision) => {
       note(chat);
       if (record.phase === "paused") {
         pause(chat, record.paused);
@@ -178,7 +192,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
         pending.update((all) => new Set(all).add(chat));
       }
       try {
-        return await resume(chat, record, end);
+        return await resume(chat, record, decision);
       } catch (error) {
         note(chat, pending().has(chat) ? "stopped" : "changed");
         if (paused().has(chat)) release(chat);
@@ -199,12 +213,12 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       await status();
     };
     /** Goes on with one that could not be finished. */
-    const again = async (chat: string, end = false) => {
-      if (outcomes().get(chat) !== "stopped" || (end && !paused().has(chat))) return;
+    const retryChat = async (chat: string, decision?: Decision) => {
+      if (outcomes().get(chat) !== "stopped" || (decision === "endHere" && !paused().has(chat))) return;
       note(chat);
       try {
         const record = (await status())[chat];
-        if (record) await finish(chat, record, end);
+        if (record) await finish(chat, record, decision);
         else { pause(chat); release(chat); }
       } catch {
         if (pending().has(chat) || paused().has(chat)) note(chat, "stopped");
@@ -232,7 +246,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       if (starting()) return;
       if (!scanned) return recover();
       if (refresh || waiting().size) await status();
-      for (const chat of new Set([...pending(), ...paused().keys()])) await again(chat);
+      for (const chat of new Set([...pending(), ...paused().keys()])) await retryChat(chat);
     };
     /** The messages from this one on, and the runs that wrote them. */
     const from = (chat: string, messageId: string) => {
@@ -272,7 +286,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
         const draft = box.draft(chat);
         if (!box.lasting() || draft.reading.length || draft.goesTo) throw unavailable();
         const data: Point = {
-          revision: current.state, parent: message.parentId, draft: draftOf(draft),
+          lastMessage: current.messages.at(-1)?.id, revision: current.state, parent: message.parentId, draft: draftOf(draft),
           message: { id: message.id, text: textOf(message), attachments: attachmentsOf(message) },
           runs, left: (await inspect(chat, messageId)).left,
         };
@@ -283,7 +297,12 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       }
       return finish(chat, record);
     };
-    return { look, rewind, recover, again, endHere: (chat: string) => again(chat, true), paused, pending, outcomes, waiting, review, backups, dismiss, forget: (chat: string) => note(chat), enabled };
+    return {
+      look, rewind, recover, paused, pending, outcomes, waiting, review, backups, dismiss, enabled,
+      again: (chat: string) => retryChat(chat, "files"),
+      endHere: (chat: string) => retryChat(chat, "endHere"),
+      forget: (chat: string) => note(chat),
+    };
   };
   /** The text from before a change that could not be verified. */
   const copy = (chat: string, run: string, step: string) => host.read(account, JSON.stringify({ chat, run, step, backup: true }));

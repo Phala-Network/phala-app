@@ -742,13 +742,13 @@ export function createChatEngine(options: EngineOptions) {
     async restore(id: string) {
       const conversation = find(id);
       if (!conversation) return "gone";
-      const { binnedUntil } = conversation;
-      if (!binnedUntil) return "restored";
-      change(id, (current) => ({ ...current, binnedUntil: undefined }));
+      if (!conversation.binnedUntil) return "restored";
+      // Offline, a reload can only see the restore once this device has recorded it.
       const result = await records.restore(id);
-      if (result === "restored") save(id);
-      else if (result === "gone") drop([id]);
-      else change(id, (current) => ({ ...current, binnedUntil }));
+      if (result === "restored") {
+        change(id, (current) => ({ ...current, binnedUntil: undefined }));
+        save(id);
+      } else if (result === "gone") drop([id]);
       return result;
     },
 

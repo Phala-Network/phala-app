@@ -167,11 +167,18 @@ test("at the limit nothing more goes in, and a text that does not fit is refused
   expect([writing.replace("y".repeat(11), { from: 1, to: 1 }), writing.session.characters()]).toEqual([false, 99_990]);
   expect([writing.replace("y".repeat(10), { from: 1, to: 1 }), writing.session.characters()]).toEqual([true, 100_000]);
   writing.dispose();
-  // Its signs in Markdown do not count.
-  const text = `**${"a".repeat(200)}** `.repeat(497).trim();
-  const marked = openWriting(text);
+});
+
+const markedAtLimit = `**${"a".repeat(200)}** `.repeat(497).trim();
+
+test("the editor counts the letters near the limit without the Markdown signs", () => {
+  const marked = openWriting(markedAtLimit);
   expect(marked?.session.characters()).toBe(201 * 497 - 1);
-  expect([lettersIn(text), lettersIn("**a**")]).toEqual([201 * 497 - 1, 5]);
+  marked?.dispose();
+});
+
+test("the length check reads Markdown only when the source exceeds the limit", () => {
+  expect([lettersIn(markedAtLimit), lettersIn("**a**")]).toEqual([201 * 497 - 1, 5]);
 });
 
 test("everything selected is the whole document, and one step to undo", () => {

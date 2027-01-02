@@ -128,7 +128,7 @@ async function model() {
   const open = (on: ReturnType<typeof device>) => {
     const { storage: disk, lose } = on.connect();
     const life = new AbortController();
-    const line = { online: true, loseAnswer: false, accepted: async () => {} };
+    const line = { online: true, writable: true, loseAnswer: false, accepted: async () => {} };
     const ask = () => { if (!line.online) throw new ChatError("network", "Offline"); };
     const remote = documentRecords({
       ...storage,
@@ -136,6 +136,7 @@ async function model() {
       gone: async () => { ask(); return state.gone ? [chat] : []; },
       write: async (record) => {
         ask();
+        if (!line.writable) throw new ChatError("network", "Write unavailable");
         await storage.write(record);
         await line.accepted();
         if (line.loseAnswer) {
@@ -1139,4 +1140,15 @@ test("a new letter after reload cannot target another document or repeat a commi
   expect(results[1]).toEqual(results[2]);
   expect((await world.live()).map(({ value }) => value.text).sort()).toEqual(["A new letter", "Letter first"]);
   await resumed.writes.finish(turn.id);
+});
+
+test("a chat change saved on the device is acknowledged while the service cannot save", async () => {
+  const { owner, page, pen, results, world } = await writingRun();
+  page.line.writable = false;
+  await owner.answer();
+  expect(pen.status()).toBe("device");
+  expect(first(results).text).toBe(pen.current().value.id);
+  page.line.writable = true;
+  await page.docs.flush();
+  expect(first(await world.live()).value.text).toBe("Letter first edited");
 });

@@ -117,7 +117,7 @@ export function createWrites(device: Promise<ChatStorage | undefined>, transport
     await pen.save();
     // A key, a lost acknowledgement or a conflict may have overtaken the save.
     if (pen.deleted()) return unavailable;
-    if (pen.status() !== "saved" && !(await page.service.list(item.chat, true)).some(({ value }) => value.step === step)) return unavailable;
+    if (pen.status() === "unsafe" && !(await page.service.list(item.chat, true)).some(({ value }) => value.step === step)) return unavailable;
     if (!create && target?.value.text === before) item.target = { ...pen.current(), value: { ...pen.current().value, text } };
     return { step, text: pen.current().value.id };
   };

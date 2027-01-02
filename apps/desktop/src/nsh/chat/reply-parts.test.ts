@@ -18,8 +18,10 @@ test("thinking before and after an answer stays apart", () => {
   expect(shownParts(parts)).toEqual(parts.map((part, index) => ({ index, part })));
 });
 
-test("steps in a folder that follow one another are one row, with the thoughts between them", () => {
+test("steps in one place that follow one another are one row, with the thoughts around them", () => {
   const step = (name: string): MessagePart => ({ type: "tool", callId: name, name, state: "output-available", input: {} });
   const parts = [thought("One"), step("folder_list"), thought("two"), step("folder_read"), thought("three"), text("Hello"), step("folder_read"), step("run_command"), step("folder_read")];
-  expect(replyRows(shownParts(parts)).map(({ index, work }) => work ? work.map((item) => item.index) : index)).toEqual([0, [1, 2, 3], 4, 5, [6], 7, [8]]);
+  expect(replyRows(shownParts(parts)).map(({ index, work }) => work ? work.map((item) => item.index) : index)).toEqual([[0, 1, 2, 3, 4], 5, [6], [7], [8]]);
+  // A tool of another app, in a chat that was taken over, is a row of its own.
+  expect(replyRows(shownParts([thought("One"), step("read_chart"), thought("two"), step("write_file"), step("no_tool")])).map(({ index, work }) => work ? work.map((item) => item.index) : index)).toEqual([0, 1, [2, 3], 4]);
 });

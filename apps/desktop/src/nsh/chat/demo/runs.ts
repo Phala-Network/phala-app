@@ -9,8 +9,7 @@ import { decode, decodeMessage, encode, encodeMessage, type StoredComputer } fro
 import { attachmentsOf, textOf } from "../engine/tree";
 import { type AssistantMessage, type ChannelCheckId, ChatError, type ChatModel, type ChatTransport, type MessagePart, type ReplyEvent, type RunEvent, type Source, type Turn, type Usage } from "../engine/types";
 import type { DemoState } from "./mock";
-import { demoFiles } from "./files";
-import { computerSample, folderSample, pageSample, planSample, researchSample, sampleFor, searchSample } from "./samples";
+import { computerSamples, folderSample, pageSample, planSample, researchSample, sampleFor, searchSample } from "./samples";
 import { t } from "../i18n";
 
 interface SampleServiceOptions {
@@ -40,7 +39,8 @@ interface SampleRun {
   search?: { query: string; sources: readonly Source[] };
   links?: readonly string[];
   research?: readonly string[];
-  computer?: boolean;
+  /** The question that its steps on the computer are for. */
+  computer?: string;
   folder?: boolean;
   reasoning: string;
   text: string;
@@ -95,8 +95,8 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
     chats.write(record).catch((error) => { if (!(error instanceof RevisionConflict)) throw error; });
 
   /** The files that the run gives, and what is saved of the computer. A real service does it once the reply is written. */
-  const saveComputer = async (computer: string, { id, store }: Turn, savedAt: number) => {
-    for (const [name, make] of Object.entries(demoFiles)) await chats.writeFile?.(store!.chat, given(id, name), make());
+  const saveComputer = async (computer: string, { id, store }: Turn, files: (typeof computerSamples)[number]["files"], savedAt: number) => {
+    for (const [name, make] of Object.entries(files)) await chats.writeFile?.(store!.chat, given(id, name), make());
     const record = await chats.record(computer, computer);
     if (record) await write({ ...record, revision: record.revision + 1, data: encode({ ...decode<StoredComputer>(record.data), files: { size: 48_200, savedAt } }) });
   };
@@ -148,7 +148,8 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
       if (state() === "modelGone") throw new ChatError("modelUnavailable", "This model is not available. Choose another model.");
       const startedAt = Date.now();
       await storeStart({ ...chats, write }, turn, startedAt);
-      if (usesComputer(turn)) await saveComputer(turn.computer!.chat, turn, startedAt);
+      const work = computerSampleFor(turn);
+      if (work) await saveComputer(turn.computer!.chat, turn, work.files, startedAt);
       await place(turn.id).setItem(RUN + turn.id, JSON.stringify(record(turn, state(), startedAt)));
       return { startedAt, created: true };
     },
@@ -191,9 +192,9 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
   };
 }
 
-const usesComputer = ({ computer, resume, messages }: Turn) => {
+const computerSampleFor = ({ computer, resume, messages }: Turn) => {
   const asked = messages.findLast(({ role }) => role === "user");
-  return Boolean(computer && !resume && asked && textOf(asked) === computerSample.prompt);
+  return computer && !resume && asked ? computerSamples.find(({ prompt }) => prompt === textOf(asked)) : undefined;
 };
 
 const given = (run: string, name: string) => `file-${run}-${name}`;
@@ -214,8 +215,8 @@ function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
     };
   }
   const asked = turn.messages.findLast(({ role }) => role === "user")!;
-  const computer = usesComputer(turn);
-  const sample = turn.plan ? planSample : turn.research ? { ...planSample, text: researchSample.text, reasoning: "" } : computer ? computerSample : turn.folder ? folderSample : turn.links && !turn.resume ? pageSample : turn.search && !turn.resume ? searchSample : sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));
+  const computer = computerSampleFor(turn);
+  const sample = turn.plan ? planSample : turn.research ? { ...planSample, text: researchSample.text, reasoning: "" } : computer ? computer : turn.folder ? folderSample : turn.links && !turn.resume ? pageSample : turn.search && !turn.resume ? searchSample : sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));
   const truncated = state === "cutOff" && !turn.resume;
   return {
     id: turn.id, model: turn.model,
@@ -226,7 +227,7 @@ function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
     research: turn.research,
     links: turn.resume || turn.research ? undefined : turn.links,
     search: turn.search && !turn.links && !turn.resume && !computer && !turn.folder ? searchSample.search : undefined,
-    computer,
+    computer: computer?.prompt,
     folder: Boolean(turn.folder),
     reasoning: turn.resume ? "" : thoughts(sample.reasoning ?? "", turn.thinking),
     text: sample.text.slice(turn.resume ? textOf(turn.messages.at(-1)!).length : 0, truncated ? Math.min(420, sample.text.length - 40) : undefined),
@@ -257,7 +258,8 @@ function timeline({ id, startedAt, pace, title, search, links = [], research = [
     add({ type: "sources", sources: search.sources }, 55);
     at += 20 * pace;
   }
-  for (const { name, input, printed = [], output, error } of computer ? computerSample.steps : folder ? folderSample.steps : []) {
+  for (const { thought = "", name, input, printed = [], output, error } of computer !== undefined ? computerSamples.find(({ prompt }) => prompt === computer)?.steps ?? [] : folder ? folderSample.steps : []) {
+    for (const piece of chunks(thought)) add({ type: "reasoning", text: piece }, 4);
     add({ type: "tool", call_id: String(events.length), name, input, usage: { inputTokens: 300, outputTokens: 40 } }, 10);
     add({ type: "receipt", receipt: { valid: verified } }, 5);
     for (const text of printed) add({ type: "tool_output", text }, 15);

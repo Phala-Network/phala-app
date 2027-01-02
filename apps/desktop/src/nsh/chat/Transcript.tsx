@@ -9,6 +9,7 @@ import { createUnfolded, DeletedMessage, type Edits, makingRoom, type MessageAct
 import { type Found, findMatches, lineIn, type Sought } from "./find";
 import { FindBar, type FindField } from "./FindBar";
 import { modelName } from "./models";
+import { filesOf } from "./preview/FileCards";
 import type { ReadAloud } from "./read-aloud";
 import type { SaveFile } from "./save-file";
 import { onBeats } from "./smooth-text";
@@ -126,6 +127,8 @@ export function Transcript(props: {
   const unused = () => Math.max(0, room() - (heights()[props.messages.at(-1)?.id ?? ""] ?? 0));
   /** A question that the reader has not seen yet is at the end. */
   const below = signal(false);
+  /** Whether the reader has gone anywhere or opened something since the last question. */
+  let touched = false;
   let last: string | undefined;
   effect(() => {
     const reply = props.messages.at(-1);
@@ -137,11 +140,29 @@ export function Transcript(props: {
     // Nobody asked for the page to move now, and the end of the reply before is still to be read.
     const unread = untracked(() => !atEnd() && props.wentAlone(asked));
     resting.set(asked);
+    touched = false;
     following.set(false);
     below.set(unread);
     if (unread || (opening && place)) return;
     // Two frames later the new rows have their room.
     requestAnimationFrame(() => requestAnimationFrame(() => rest(!opening)));
+  });
+  /** Where the page rested when the last reply ended. */
+  let rested: { id: string; offset: number } | undefined;
+  // The files are what the reader asked for: at the end of a reply the page goes on until they show. Only the question
+  // leaves it for that, and the page stays where even that is not enough, as the answer is read from its beginning.
+  effect(() => {
+    const reply = props.messages.at(-1);
+    contentHeight();
+    height();
+    if (reply?.role !== "assistant" || reply.status === "streaming" || reply.parentId !== resting() || !filesOf(reply).length) return;
+    untracked(() => {
+      if (rested?.id !== reply.id) rested = { id: reply.id, offset: offset() };
+      const end = offset() + toEnd();
+      if (touched || following() || toEnd() <= 0 || end > rested.offset + shown()) return;
+      ownUntil = performance.now() + OWN_MOVE;
+      list?.scrollToOffset({ offset: end, animated: !reduceMotion() });
+    });
   });
   const rest = (animated = true) => untracked(() => goToRow({
     index: props.messages.length - 1 - (heights()[resting()!] ? 0 : 1), viewOffset: shown(), animated: animated && !reduceMotion(),
@@ -240,6 +261,7 @@ export function Transcript(props: {
   /** What opens stays where it is: its end is not what the reader wants to see. */
   const unfold = (id: string, part?: number) => {
     if (!unfolded.has(id, part)) following.set(false);
+    touched = true;
     unfolded.toggle(id, part);
   };
   const openCode = signal<ReadonlySet<string>>(new Set());
@@ -392,6 +414,7 @@ export function Transcript(props: {
             if (!glided && moved < -1 && !shorter) following.set(false);
             // Below a reply that leaves room there is no end to go to.
             if (moved > 1 && toEnd() <= ARRIVED && writing() && !unused() && !finding() && performance.now() > ownUntil) following.set(true);
+            if (performance.now() > ownUntil) touched = true;
             noteMove();
             if (following()) places.delete(conversationId);
             else void keepPlace();

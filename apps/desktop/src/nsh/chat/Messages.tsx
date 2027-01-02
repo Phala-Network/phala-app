@@ -20,12 +20,12 @@ import { FileCards } from "./preview/FileCards";
 import { PreviewCard, PreviewCards } from "./preview/Preview";
 import type { ReadAloud } from "./read-aloud";
 import { cutShort, endedBy, shownProof } from "./reply-end";
-import { isFolderStep, replyRows, type ShownPart, shownParts } from "./reply-parts";
+import { replyRows, type ShownPart, shownParts } from "./reply-parts";
 import type { SaveFile } from "./save-file";
 import { smoothText } from "./smooth-text";
 import type { ThinkingLevel } from "./thinking";
 import type { ReturnedEdit } from "./unsent";
-import { ComputerStep, ComputerUse, filesNote, FolderWork } from "./Computer";
+import { ComputerNote, ComputerStep, filesNote, StepsLine } from "./Computer";
 import { LinkedPage, readingOf, UnreadLinks } from "./LinkedPage";
 import { unreadLinks } from "./engine/links";
 import { costOf, isPlan, linksFor, openPlan, plannedFor, workIn } from "./engine/research";
@@ -68,6 +68,10 @@ export interface MessageActions {
   write?: (message: AssistantMessage) => void;
   /** Opens a file that the model gave beside the chat. */
   openGiven: (message: Message, file: GivenFile) => void;
+  /** Which of the files with its name in the chat it is. */
+  fileVersion: (file: GivenFile) => Version;
+  /** Whether the computer has been used before. */
+  knowsComputer: () => boolean;
   /** Saves a file that the model gave. */
   saveGiven: (file: GivenFile) => Promise<void>;
   /** Absent where the provider has no page for it. */
@@ -438,6 +442,11 @@ export function Reply(props: {
   const settled = () => !streaming() && !flows();
   /** The part being written now. */
   const active = (place: number) => streaming() && !stopping() && place === shown().length - 1;
+  /** Whether the work of the finished reply ended with these steps, and no file came of it. */
+  const endsWith = (steps: readonly ShownPart[]) => {
+    const last = parts().findLastIndex(({ type }) => type === "tool");
+    return !streaming() && steps.some(({ index }) => index === last) && !parts().some((part) => part.type === "tool" && part.output?.file);
+  };
   const early = () => cutShort(props.message, props.temporary);
   const proof = () => shownProof(props.message);
   /** The reply whose check has yet to end. */
@@ -456,7 +465,7 @@ export function Reply(props: {
       <If when={work()}><WorkLine message={props.message} of={props.research && plannedFor(props.research.chat, props.message)?.length} cost={streaming() || !price() ? undefined : costOf(props.message, price()!)} open={workOpen()} onToggle={() => props.unfolded.toggle(props.message.id, WORK)} /></If>
       <Each of={shown().map(({ index }) => index)}>
         {(index, place) => <If when={shown()[place()]?.work} else={<Part part={shown()[place()]?.part} broken={brokenStep(index())} sources={sources()} active={active(place())} complete={props.message.status === "done"} onFlow={place() === shown().length - 1 ? flows.set : undefined} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} onText={props.actions && ((page) => props.actions!.preview(readingOf(props.message.id, page)))} found={props.found?.(index())} instead={instead} />}>
-          {(steps) => <FolderSteps steps={steps()} active={active(place())} isOpen={(index) => props.unfolded.has(props.message.id, index)} onToggle={(index) => props.unfolded.toggle(props.message.id, index)} />}
+          {(steps) => <Steps steps={steps()} active={active(place())} end={endsWith(steps())} isOpen={(index) => props.unfolded.has(props.message.id, index)} onToggle={(index) => props.unfolded.toggle(props.message.id, index)} />}
         </If>}
       </Each>
       <If when={planned()}>{(steps) => <PlanCard id={props.message.id} steps={steps()} offer={props.research!.offer!()} />}</If>
@@ -465,12 +474,12 @@ export function Reply(props: {
       <If when={settled() && unread().length}><UnreadLinks links={unread()} /></If>
       <If when={settled() && work() && text()}><ReadSources message={props.message} /></If>
       <If when={(streaming() || settled()) && !planned() ? props.actions : undefined}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
-      <FileCards message={props.message} onOpen={props.actions && ((file) => props.actions!.openGiven(props.message, file))} onSave={props.saveFile && props.actions?.saveGiven} />
-      {/* As high as the lines that may take its place, with the mark where theirs is. */}
-      <If when={streaming() && !stopping() && thinking()}><View class="min-h-7 pointer-coarse:min-h-(--touch) justify-center"><WorkingMark working /></View></If>
+      <FileCards message={props.message} versionOf={props.actions?.fileVersion} onOpen={props.actions && ((file) => props.actions!.openGiven(props.message, file))} onSave={props.saveFile && props.actions?.saveGiven} />
+      {/* As high as the lines that may take its place, with the mark where theirs is. The line of steps has its own. */}
+      <If when={streaming() && !stopping() && thinking() && !shown().at(-1)?.work}><View class="min-h-7 pointer-coarse:min-h-(--touch) justify-center"><WorkingMark working /></View></If>
       <If when={streaming() && !stopping() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
       <If when={stopping() && (props.reconnecting || stopsSlowly())}><Note text={t(props.reconnecting ? "message.stopsLater" : "message.stopping")} /></If>
-      <ComputerUse message={props.message} working={streaming() && !stopping()} onStop={props.actions?.stop} />
+      <If when={settled()}><ComputerNote message={props.message} known={Boolean(props.actions?.knowsComputer())} /></If>
       <If when={settled() ? filesNote(props.message) : undefined}>{(note) => <View role="status"><Note text={note()} /></View>}</If>
       <If when={settled() && early()}>
         <View class="flex-row flex-wrap items-center gap-2">
@@ -564,21 +573,23 @@ function Again(props: { message: AssistantMessage; actions: MessageActions }) {
   );
 }
 
-/** One step in a folder stands for itself. More of them are folded into one line. */
-function FolderSteps(props: { steps: readonly ShownPart[]; active: boolean; /** By place among the reply's parts. */ isOpen: (index: number) => boolean; onToggle: (index: number) => void }) {
+/** One step stands for itself. More of them, or one with thoughts around it, are folded into one line. */
+function Steps(props: { steps: readonly ShownPart[]; active: boolean; end: boolean; /** By place among the reply's parts. */ isOpen: (index: number) => boolean; onToggle: (index: number) => void }) {
   /** Apart from those of its steps, and from `WORK`. */
   const all = () => -2 - props.steps[0]!.index;
-  const step = (place: number) => { const item = props.steps[place]; return item && isFolderStep(item.part) ? item.part : undefined; };
-  const thought = (place: number) => { const item = props.steps[place]; return item?.part.type === "reasoning" ? item.part : undefined; };
+  const isSeveral = () => props.steps.length > 1;
+  const isLast = (place: number) => props.active && place === props.steps.length - 1;
+  const step = (place: number) => { const part = props.steps[place]?.part; return part?.type === "tool" ? part : undefined; };
+  const thought = (place: number) => { const part = props.steps[place]?.part; return part?.type === "reasoning" ? part : undefined; };
   const row = (index: number, place: () => number) => <>
-    <If when={step(place())}>{(part) => <ComputerStep part={part()} active={props.active && place() === props.steps.length - 1} open={props.isOpen(index)} onToggle={() => props.onToggle(index)} />}</If>
-    <If when={thought(place())}>{(part) => <Reasoning part={part()} text={part().text} active={false} open={props.isOpen(index)} onToggle={() => props.onToggle(index)} />}</If>
+    <If when={step(place())}>{(part) => <ComputerStep part={part()} listed={isSeveral()} active={isLast(place()) && (!isSeveral() || part().state === "input-available")} end={props.end} open={props.isOpen(index)} onToggle={() => props.onToggle(index)} />}</If>
+    <If when={thought(place())}>{(part) => <Reasoning part={part()} text={part().text} active={isLast(place())} open={props.isOpen(index)} onToggle={() => props.onToggle(index)} />}</If>
   </>;
   return (
-    <If when={props.steps.length > 1} else={row(props.steps[0]!.index, () => 0)}>
-      <FolderWork steps={props.steps.flatMap(({ part }) => isFolderStep(part) ? part : [])} active={props.active} open={props.isOpen(all())} onToggle={() => props.onToggle(all())}>
+    <If when={isSeveral()} else={row(props.steps[0]!.index, () => 0)}>
+      <StepsLine steps={props.steps.flatMap(({ part }) => part.type === "tool" ? part : [])} thinks={Boolean(thought(props.steps.length - 1))} active={props.active} end={props.end} open={props.isOpen(all())} onToggle={() => props.onToggle(all())}>
         <Each of={props.steps.map(({ index }) => index)}>{(index, place) => row(index(), place)}</Each>
-      </FolderWork>
+      </StepsLine>
     </If>
   );
 }
@@ -600,7 +611,7 @@ function Part(props: { part?: MessagePart; /** A step of a research that broke o
     <If when={page()}>{(part) => <LinkedPage part={part()} active={props.active} open={props.open} onToggle={props.onToggle} onText={props.onText && (() => props.onText!(part()))} />}</If>
     <If when={plan()}>{(part) => <ResearchStep part={part()} broken={props.broken} open={props.open} onToggle={props.onToggle} />}</If>
     <If when={props.part?.type === "steer" ? props.part : undefined}>{(part) => <Text class="text-sm text-muted-foreground">{t("research.added", { text: part().text })}</Text>}</If>
-    <If when={step()}>{(part) => <ComputerStep part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>
+    <If when={step()}>{(part) => <ComputerStep part={part()} active={props.active && part().state === "input-available"} end={false} open={props.open} onToggle={props.onToggle} />}</If>
   </>;
   return (
     <If when={reasoning()} else={<If when={text()} else={line()}>{(value) => <Markdown text={props.found ? value() : smooth.text()} sources={props.sources} streaming={smooth.flowing()} soft={smooth.soft()} folds={props.folds} saveFile={props.saveFile} found={props.found} instead={props.instead} />}</If>}>

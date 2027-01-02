@@ -23,17 +23,22 @@ export function shownParts(parts: readonly MessagePart[]): ShownPart[] {
 /** A step in a folder of the user's computer. Every device shows it, also those without access to folders. */
 export const isFolderStep = (part: MessagePart | undefined): part is ToolPart => part?.type === "tool" && part.name.startsWith("folder_");
 
-/** What has a row of its own in the reply. `work`: the steps in a folder that follow one another, with the thoughts between them. */
+/** A step that an app did in a chat that was taken over from it. */
+export const isOthersStep = ({ name, error }: ToolPart) => !error && !name.startsWith("folder_") && !["run_command", "write_file", "edit_file", "give_file"].includes(name);
+
+const isWork = (part: MessagePart | undefined): part is ToolPart => part?.type === "tool" && !isOthersStep(part);
+
+/** What has a row of its own in the reply. `work`: the steps in a folder, or on the computer, that follow one another, with the thoughts around them. */
 export interface ReplyRow extends ShownPart { work?: readonly ShownPart[] }
 
 export function replyRows(shown: readonly ShownPart[]): ReplyRow[] {
   const rows: ReplyRow[] = [];
   for (const item of shown) {
-    if (!isFolderStep(item.part)) { rows.push(item); continue; }
-    const before = rows.findLastIndex(({ part }) => part.type !== "reasoning");
-    const work = rows[before]?.work;
-    if (work) rows.splice(before, rows.length, { ...rows[before]!, work: [...work, ...rows.slice(before + 1), item] });
-    else rows.push({ ...item, work: [item] });
+    const { part } = item, last = rows.at(-1);
+    const steps = last?.work?.findLast(({ part }) => part.type === "tool")?.part;
+    const goesOn = steps ? part.type === "reasoning" || (isWork(part) && isFolderStep(part) === isFolderStep(steps)) : isWork(part) && last?.part.type === "reasoning";
+    if (last && goesOn) rows[rows.length - 1] = { ...last, work: [...last.work ?? [last], item] };
+    else rows.push(isWork(part) ? { ...item, work: [item] } : item);
   }
   return rows;
 }

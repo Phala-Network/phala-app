@@ -5,11 +5,11 @@ import { originalOf } from "../attachments";
 import { languageOf } from "../code-language";
 import { DocumentError, type Trouble } from "../documents/document";
 import { COLUMNS, type OfficeKind, readOffice, readSheets } from "../documents/office";
-import { isWholeFile } from "../engine/tree";
-import type { Attachment, GivenFile } from "../engine/types";
+import { attachmentsOf, isWholeFile } from "../engine/tree";
+import type { Attachment, GivenFile, Message } from "../engine/types";
 import { fits, isHeic, MAX_MEGAPIXELS, sidesOf, withoutMetadata } from "../image-metadata";
 import { fromBase64, toBase64, utf8 } from "../service/bytes";
-import { savedAs } from "./FileCards";
+import { filesOf, savedAs } from "./FileCards";
 import { type PreviewKind as AnyKind, tooLarge } from "./find";
 
 /** The text of a page that a model read comes from a reply, and never from a file. */
@@ -44,6 +44,12 @@ export function fileOf(messageId: string, attachment: Attachment): FileItem {
   return { kind: "file", messageId, id, name, size: attachment.size, load: async () => whole ?? text, extract: whole ? undefined : attachment.extent ? extentOf(attachment) : "" };
 }
 
+/** The files with this name in the chat as it is shown, oldest first: what the user attached, and what models made of it. Pictures do not count, as pasted ones all have one name. */
+export const versionsOfFile = (messages: readonly Message[], name: string) => messages.flatMap((message): { message: Message; id: string; file: GivenFile | Attachment }[] => message.erased ? [] : [
+  ...message.role === "user" ? attachmentsOf(message).flatMap((file) => file.type === "file" && file.name === name ? { message, id: file.id, file } : []) : [],
+  ...filesOf(message).flatMap((file) => file.blob && savedAs(file) === name ? { message, id: file.blob, file } : []),
+]);
+
 export interface Table {
   name?: string;
   rows: readonly (readonly string[])[];
@@ -52,8 +58,7 @@ export interface Table {
   titles?: readonly string[];
   /** There is more in the file. */
   cut: boolean;
-  /** Some cells show the results of formulas that were saved, and others formulas without one. */
-  formulas?: boolean;
+  /** Some cells show a formula, as it has no result. */
   unsaved?: boolean;
 }
 

@@ -106,7 +106,7 @@ function Written(props: { name: string; children: JSX.Element }) {
 
 const Prose = (props: { text: string }) => <Text class="select-text text-sm leading-normal text-foreground">{props.text}</Text>;
 
-function Bar(props: { children: JSX.Element }) {
+export function Bar(props: { children: JSX.Element }) {
   return <View class="min-h-11 flex-row flex-wrap items-center gap-1 border-b border-border px-3 py-1.5">{props.children}</View>;
 }
 
@@ -142,7 +142,7 @@ function Tables(props: { name: string; tables: readonly Table[]; text?: string }
           </If>
         </Bar>
       </If>
-      <If when={props.text === undefined}><Notice text={sentences(t("file.values"), table().formulas && t("file.formulas"), table().unsaved && t("file.unsaved"))} /></If>
+      <If when={props.text === undefined}><Notice text={sentences(t("file.values"), table().unsaved && t("file.unsaved"))} /></If>
       <If when={source() ? source()!.cut : table().cut}><Notice text={t("file.cut")} /></If>
       <If when={source()} else={
         <Each of={[place()]}>

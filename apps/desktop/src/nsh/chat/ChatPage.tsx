@@ -14,7 +14,7 @@ import { canShare, ConversationMenu } from "./ConversationMenu";
 import { deleteMessage, renameConversation, RenameSheet } from "./dialogs";
 import { ChannelLock } from "./Encryption";
 import { attachmentsOf, textOf } from "./engine/tree";
-import type { AssistantMessage, Attachment, Conversation, Project, UserMessage } from "./engine/types";
+import type { AssistantMessage, Attachment, Conversation, GivenFile, Project, UserMessage } from "./engine/types";
 import type { Sought } from "./find";
 import { AttachmentSheet } from "./AttachmentSheet";
 import { t } from "./i18n";
@@ -23,7 +23,8 @@ import { copyReply, createEdits } from "./Messages";
 import { NewChat } from "./NewChat";
 import { ProjectPage } from "./ProjectPage";
 import { askAboutLinks, asksAboutLinks } from "./LinkedPage";
-import { type FileItem, fileOf, givenItem } from "./preview/file";
+import { type FileItem, fileOf, givenItem, versionsOfFile } from "./preview/file";
+import { savedAs } from "./preview/FileCards";
 import { offerAt, PlanCard } from "./Research";
 import { plannedFor } from "./engine/research";
 import { DocumentsSheet } from "./package/documents-ui";
@@ -208,6 +209,25 @@ export function ChatPage(props: {
   };
   /** What is shown beside the chat, as long as its reply is: another page closes it for that time, and so stops one that runs. */
   const preview = () => { const item = opened(); return around?.page() ? undefined : writing() ?? (item && shown(item.messageId) ? item : undefined); };
+
+  const openGiven = (messageId: string, file: GivenFile) => opened.set(givenItem(messageId, file, () => store.engine.givenFile(file.blob!)));
+  /** Of the file that is open. */
+  const fileVersions = computed(() => { const item = opened(); return item?.kind === "file" ? versionsOfFile(store.messages(), item.name) : []; });
+  const openVersion = (index: number) => {
+    const { message, file } = fileVersions()[index]!;
+    if ("type" in file) opened.set(fileOf(message.id, file)); else openGiven(message.id, file);
+  };
+  const fileVersion = (file: GivenFile) => {
+    const all = versionsOfFile(store.messages(), savedAs(file));
+    return { index: all.findIndex(({ id }) => id === file.blob) + 1, count: all.length };
+  };
+  // A newer version takes the place of the one that is open: beside an answer with the new numbers the old ones would be wrong.
+  let newest: { name: string; id: string } | undefined;
+  effect(() => {
+    const item = opened(), last = fileVersions().at(-1), before = newest;
+    newest = item?.kind === "file" && last ? { name: item.name, id: last.id } : undefined;
+    if (before && newest && before.name === newest.name && before.id !== newest.id) untracked(() => { if (shown(item!.messageId)) openVersion(fileVersions().length - 1); });
+  });
 
   const savingCode = signal(false);
   const paying = signal(false);
@@ -395,7 +415,9 @@ export function ChatPage(props: {
               openMemory: () => part.set("memory"),
               preview: opened.set,
               write: beside.able() ? (message) => beside.begin(message.id, editedOf(message)) : undefined,
-              openGiven: (message, file) => opened.set(givenItem(message.id, file, () => store.engine.givenFile(file.blob!))),
+              openGiven: (message, file) => openGiven(message.id, file),
+              fileVersion,
+              knowsComputer: () => Boolean(store.computer()?.files),
               saveGiven: (file) => saveGiven(store, file),
               branch: selected().temporary ? undefined : (reply) => {
                 endEditing();
@@ -424,7 +446,7 @@ export function ChatPage(props: {
 
   return (
     <View class="flex-1">
-      <WithPreview item={preview()} messages={store.messages()} readers={{ drawPdf: store.drawPdf, readPdf: store.readPdf }} saveFile={store.saveFile} onItem={opened.set} onWrite={beside.able() ? (item) => beside.begin(item.messageId, item.source) : undefined}
+      <WithPreview item={preview()} versions={fileVersions().length > 1 ? { index: fileVersions().findIndex(({ id }) => id === (opened() as FileItem).id), count: fileVersions().length, go: openVersion } : undefined} messages={store.messages()} readers={{ drawPdf: store.drawPdf, readPdf: store.readPdf }} saveFile={store.saveFile} onItem={opened.set} onWrite={beside.able() ? (item) => beside.begin(item.messageId, item.source) : undefined}
         // Where it covers the chat, the next question can only be written once it is closed.
         onClose={() => { opened.set(undefined); beside.close(!isBeside()); backToMessage(); }}>
         <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} trouble={store.history().unsaved ? t("list.unsaved") : undefined} onCreate={create} onSkip={focusMessage} list={list} settings={settingsPage} onPane={(pane) => { place.pane = pane; }} onSettingsClose={closeSettings} chat={chat} heading={heading} trailing={trailing} />

@@ -76,7 +76,9 @@ export function DocumentEditor(given: WrittenItem & { onClose: () => void }) {
   };
   const offered = signal<string | undefined>(undefined);
   const lifetime = new AbortController();
-  cleanup(() => lifetime.abort());
+  // Keep the rich editor's history while a change needs the Markdown editor.
+  let rich: Writing | undefined;
+  cleanup(() => { lifetime.abort(); rich?.dispose(); });
   const editor = { ...item, offer: offered.set, closed: lifetime.signal };
   return (
     <View class="min-h-0 flex-1">
@@ -95,13 +97,16 @@ export function DocumentEditor(given: WrittenItem & { onClose: () => void }) {
       <Each of={[round()]}>{() => {
         const { text } = untracked(pen.current).value;
         const previous = pen.previousEdit();
-        let writing = openWriting(previous ?? text, tooLong);
-        if (previous && writing?.revise(text) !== true) {
-          writing?.dispose();
-          writing = openWriting(text, tooLong);
-        }
         const change = changeFrom(text);
-        return writing ? <Editor {...editor} change={change} writing={writing} /> : <PlainEditor {...editor} change={change} />;
+        if (rich && rich.read() !== (previous ?? text)) {
+          rich.dispose();
+          rich = undefined;
+        }
+        rich ??= openWriting(previous ?? text, tooLong);
+        if (previous && rich?.revise(text) !== true) {
+          return <PlainEditor {...editor} change={change} restore={() => round.update((count) => count + 1)} />;
+        }
+        return rich ? <Editor {...editor} change={change} writing={rich} /> : <PlainEditor {...editor} change={change} />;
       }}</Each>
     </View>
   );
@@ -128,7 +133,7 @@ const SMALL = isPhone ? "xs" : "sm";
 const STEP = 1000;
 
 /** The Markdown itself. A screen reader knows it as any other field. */
-function PlainEditor(props: EditorProps) {
+function PlainEditor(props: EditorProps & { restore?: () => void }) {
   const text = signal(untracked(props.pen.current).value.text);
   const previous = props.pen.previousEdit();
   const past = signal<readonly string[]>(previous ? [previous] : []);
@@ -154,8 +159,15 @@ function PlainEditor(props: EditorProps) {
       return true;
     },
   }));
+  const undoLast = () => {
+    last = 0;
+    const before = past().at(-1);
+    if (before === undefined || !write(before)) return;
+    past.update((all) => all.slice(0, -1));
+    if (!past().length) props.restore?.();
+  };
   return <>
-    <Bar pen={props.pen} canUndo={past().length > 0} onUndo={() => { last = 0; if (write(past().at(-1)!)) past.update((all) => all.slice(0, -1)); }} onClose={props.onClose} />
+    <Bar pen={props.pen} canUndo={past().length > 0} onUndo={undoLast} onClose={props.onClose} />
     <Notice text={t("document.onlyPlain")} />
     <Input multiline ref={(field) => { input = field; }} onSelectionChange={(range) => { selection = range; }}
       onCompositionChange={props.pen.composition} value={text()} accessibilityLabel={t("document.text")} testID="document-source" autoCorrect={false} class="min-h-0 flex-1 px-5 py-5 font-mono text-sm leading-6 text-foreground"
@@ -173,7 +185,6 @@ function Editor(props: EditorProps & { writing: Writing }): JSX.Element {
   const { session } = writing;
   cleanup(() => untracked(() => {
     if (timer) { take(); void props.pen.save(); }
-    writing.dispose();
   }));
   const steps = signal(session.undoDepth);
   let timer: ReturnType<typeof setTimeout> | undefined;

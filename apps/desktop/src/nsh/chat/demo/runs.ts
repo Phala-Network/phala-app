@@ -39,7 +39,7 @@ interface SampleRun {
   links?: readonly string[];
   research?: readonly string[];
   computer?: boolean;
-  document?: { name: string; step: string; result?: FolderResult };
+  document?: { name: string; step: string; result?: FolderResult; photo?: boolean; shortened?: FolderResult };
   reasoning: string;
   text: string;
   truncated: boolean;
@@ -133,14 +133,20 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
       if (!run || !item || proofs.get(id) !== token || item.result) return {};
       if (result) {
         if (result.step === item.step) {
-          item.result = result;
-          proofs.delete(id);
+          if (item.photo && !item.shortened && !result.error) {
+            item.shortened = result;
+            item.step = crypto.randomUUID();
+          } else {
+            item.result = result;
+            proofs.delete(id);
+          }
           await place(id).setItem(RUN + id, JSON.stringify(run));
         }
         return {};
       }
       const input = item.name === "document_create"
         ? { text: samples.letter.text.split("\n").slice(3, -1).join("\n") }
+        : item.shortened ? { old: "Thank you,", text: "![Water heater](heater.jpg)\n\nThank you," }
         : { old: "The water heater in the kitchen has had no hot water since Monday. I switched it off and on again, which did not help.", text: "There’s been no hot water since Monday." };
       return { pending: { ...item, input, remaining_ms: 120_000 } };
     },
@@ -233,12 +239,13 @@ function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
   const asked = turn.messages.findLast(({ role }) => role === "user")!;
   const computer = usesComputer(turn);
   const sample = turn.plan ? planSample : turn.research ? { ...planSample, text: researchSample.text, reasoning: "" } : computer ? computerSample : turn.links && !turn.resume ? pageSample : turn.search && !turn.resume ? searchSample : sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));
+  const photo = textOf(asked) === "Shorten the letter and add a picture of the heater.";
   const action = turn.document && (textOf(asked) === "Write me a letter" ? "document_create"
-    : turn.document.open && textOf(asked) === "Make the second paragraph shorter." ? "document_edit" : undefined);
+    : turn.document.open && (photo || textOf(asked) === "Make the second paragraph shorter.") ? "document_edit" : undefined);
   const truncated = state === "cutOff" && !turn.resume;
   return {
     id: turn.id, model: turn.model,
-    document: action && { name: action, step: crypto.randomUUID() },
+    document: action && { name: action, step: crypto.randomUUID(), photo },
     reply: turn.store && { chat: turn.store.chat, id: turn.store.reply.id }, before: turn.resume ? turn.messages.at(-1)!.parts : [],
     startedAt, pace: PACE, truncated, verified: state !== "unverified",
     usage: { inputTokens: 400, outputTokens: 200 },
@@ -270,12 +277,17 @@ function timeline({ id, document, startedAt, pace, title, search, links = [], re
     events.push({ cursor: events.length + 1, at, event });
   };
   if (document) {
-    add({ type: "tool", name: document.name, input: {}, call_id: document.step, usage }, 30);
+    const edit = (step: string, result?: FolderResult) => {
+      add({ type: "tool", name: document.name, input: {}, call_id: step, usage }, 30);
+      if (!result) return;
+      add({ type: "tool_output", text: result.text }, 1);
+      add({ type: "receipt", receipt: { valid: verified } }, 1);
+      add({ type: "tool_result", error: result.error }, 1);
+    };
+    if (document.shortened) edit(document.shortened.step, document.shortened);
+    edit(document.step, document.result);
     if (!document.result) return events;
-    add({ type: "tool_output", text: document.result.text }, 1);
-    add({ type: "receipt", receipt: { valid: verified } }, 1);
-    add({ type: "tool_result", error: document.result.error }, 1);
-    text = document.result.error ? "I couldn’t edit the document." : document.name === "document_create" ? "I drafted a letter asking your landlord to repair the water heater." : "I shortened the second paragraph to one sentence and kept the date.";
+    text = document.result.error ? "I couldn’t edit the document." : document.name === "document_create" ? "I drafted a letter asking your landlord to repair the water heater." : document.shortened ? "I shortened the letter and added the picture." : "I shortened the second paragraph to one sentence and kept the date.";
     reasoning = "";
   }
   for (const piece of chunks(reasoning)) add({ type: "reasoning", text: piece }, 1);

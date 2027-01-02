@@ -243,7 +243,7 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
           }
           // A plain editor can mount as soon as change publishes the Markdown.
           const earlier = previousEdit;
-          previousEdit ??= before || undefined;
+          if (editor || !previousEdit) previousEdit = before || undefined;
           if (pen.change(before, text, letters)) return true;
           previousEdit = earlier;
           return false;

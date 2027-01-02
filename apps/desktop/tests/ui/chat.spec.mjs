@@ -3259,3 +3259,25 @@ test("discussion leaves the draft alone and an edit above the viewport keeps the
   await expect(editor.getByText("There’s been no hot water since Monday.")).toBeVisible();
   expect(await position()).toBe(500);
 });
+
+test("two edits in one reply have one line and Undo crosses the change to plain Markdown", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await open(page);
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const ask = async (text) => {
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill(text);
+    await button("Send").click();
+  };
+  await ask("Write me a letter");
+  await expect(button("Regenerate")).toBeVisible();
+  await ask("Shorten the letter and add a picture of the heater.");
+  const field = page.getByRole("textbox", { name: "Text of the document" });
+  await expect(field).toHaveValue(/!\[Water heater\]\(heater.jpg\)/);
+  await expect(button("Regenerate")).toHaveCount(2);
+  await expect(button("Document updated")).toHaveCount(1);
+  await button("Undo").click();
+  await expect(button("Undo")).toBeEnabled();
+  await expect(page.getByTestId("document").getByText("There’s been no hot water since Monday.")).toBeVisible();
+  await button("Undo").click();
+  await expect(page.getByTestId("document").getByText(/^The water heater in the kitchen/)).toBeVisible();
+});

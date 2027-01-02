@@ -20,7 +20,7 @@ import { FileCards } from "./preview/FileCards";
 import { PreviewCard, PreviewCards } from "./preview/Preview";
 import type { ReadAloud } from "./read-aloud";
 import { cutShort, endedBy, shownProof } from "./reply-end";
-import { shownParts } from "./reply-parts";
+import { type DocumentFor, shownParts } from "./reply-parts";
 import type { SaveFile } from "./save-file";
 import { smoothText } from "./smooth-text";
 import type { ThinkingLevel } from "./thinking";
@@ -64,8 +64,9 @@ export interface MessageActions {
   openMemory: () => void;
   /** Opens something the reply made beside the chat. */
   preview: (item: PreviewItem) => void;
-  /** Opens a copy of a reply beside the chat, to write in. Absent where that cannot be done. */
+  documentFor?: DocumentFor;
   openDocument?: (id: string) => void;
+  /** Opens a copy of a reply beside the chat, to write in. Absent where that cannot be done. */
   write?: (message: AssistantMessage) => void;
   /** Opens a file that the model gave beside the chat. */
   openGiven: (message: Message, file: GivenFile) => void;
@@ -405,7 +406,7 @@ export function Reply(props: {
   /** Where the model wrote more than the plan, that shows above the card. */
   const onlyPlan = () => Boolean(planned()) && text().split("\n").filter((line) => line.trim()).length === planned()!.length;
   /** Each part that shows, with its place among all. */
-  const shown = computed(() => onlyPlan() ? [] : shownParts(parts()).filter(({ index }) => index >= work() || workOpen()));
+  const shown = computed(() => onlyPlan() ? [] : shownParts(parts(), props.actions?.documentFor, props.message.id).filter(({ index }) => index >= work() || workOpen()));
   const brokenStep = (index: number) => {
     const step = parts()[index];
     return step?.type === "step" && step.notes === undefined && (!streaming() || parts().slice(index + 1).some(({ type }) => type === "step"));
@@ -431,7 +432,7 @@ export function Reply(props: {
   };
   /** The model has yet to write its first words, or reads what a search or a step gave. */
   const thinking = () => {
-    const last = shownParts(parts()).at(-1)?.part;
+    const last = shownParts(parts(), props.actions?.documentFor, props.message.id).at(-1)?.part;
     return !last || (last.type === "search" && Boolean(last.sources ?? last.error)) || (last.type === "page" && Boolean(last.read ?? last.error)) || last.type === "step" || last.type === "steer" || (last.type === "tool" && last.state !== "input-available");
   };
   /** Whether the last words are still coming to the page. What stands below them waits, as it would be pushed down. */

@@ -395,6 +395,11 @@ export function ChatPage(props: {
               },
               openMemory: () => part.set("memory"),
               preview: opened.set,
+              documentFor: (step, id) => {
+                const all = beside.entries();
+                return (all.find(({ record }) => record.value.step === step)
+                  ?? all.find(({ record }) => record.value.id === id))?.record.value;
+              },
               openDocument: beside.able() ? async (id) => {
                 const chat = selected().id;
                 await beside.refresh();

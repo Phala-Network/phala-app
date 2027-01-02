@@ -6,7 +6,7 @@ import { type Pen, MAX_DOCUMENTS, timely } from "./documents";
 import { type DocumentRecord, type documentRecords } from "./records";
 import { type ChatStorage } from "./storage";
 import { decode, encode } from "./stored";
-import { type ChatTransport, type FilePart, type FolderResult, type FolderStep, type Turn } from "./types";
+import { type ChatTransport, type FilePart, type FolderResult, type FolderStep, type ToolPart, type Turn } from "./types";
 
 interface Journal {
   token: string;
@@ -125,7 +125,7 @@ export function createWrites(device: Promise<ChatStorage | undefined>, transport
     return { step, text: pen.current().value.id };
   };
 
-  const answer = async (chat: string, reply: string, run: string, signal: AbortSignal) => {
+  const answer = async (chat: string, reply: string, run: string, signal: AbortSignal, shown: Pick<ToolPart, "callId" | "name">) => {
     const disk = await device;
     const key = keyOf(run);
     const record = await disk?.record(key, key);
@@ -139,6 +139,10 @@ export function createWrites(device: Promise<ChatStorage | undefined>, transport
       || !/^[a-f0-9-]{36}$/.test(pending.step) || !pending.name.startsWith("document_")) return;
     const valid = () => !signal.aborted && !lifetime.aborted && enabled() && owners.has(run) && Date.now() < sent + pending.remaining_ms;
     if (!valid()) return;
+    if (pending.step !== shown.callId || pending.name !== shown.name) {
+      await transport.document(run, item.token, signal, { step: pending.step, error: "invalid", text: "The announced step does not match." });
+      return;
+    }
     let revision = record.revision;
     const note = () => disk.write({ chat: key, id: key, revision: ++revision, follows: true, data: encode(item) });
     const interrupted = item.step === pending.step;

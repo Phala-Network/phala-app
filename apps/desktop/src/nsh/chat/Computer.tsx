@@ -20,8 +20,8 @@ const known = <T extends string>(all: readonly T[], one: string | undefined) => 
 const words = (value: unknown) => typeof value === "string" ? value : "";
 const nameOf = (part: ToolPart) => words(part.input.path).split("/").filter(Boolean).at(-1) ?? "";
 
-/** Folder steps are display-only on every device, including builds without folder access. */
 const documentStep = (part: ToolPart) => part.name.startsWith("document_");
+/** Folder steps are display-only on every device, including builds without folder access. */
 const folderStep = (part: ToolPart) => part.name.startsWith("folder_");
 
 /** Of a tool of another app, in a chat that was taken over. */

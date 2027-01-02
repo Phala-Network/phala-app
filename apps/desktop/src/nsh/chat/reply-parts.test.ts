@@ -17,3 +17,9 @@ test("thinking before and after an answer stays apart", () => {
   const parts = [thought("One"), text("Hello"), thought("two")];
   expect(shownParts(parts)).toEqual(parts.map((part, index) => ({ index, part })));
 });
+
+test("the saved step determines what changed and which document the line opens", () => {
+  const step = { type: "tool", callId: "s", name: "document_create", state: "output-available", input: {}, output: { text: "other" } } as const;
+  const [shown] = shownParts([step], () => ({ id: "letter", from: "earlier", step: "s" }), "reply");
+  expect(shown?.part).toMatchObject({ name: "document_edit", output: { text: "letter" } });
+});

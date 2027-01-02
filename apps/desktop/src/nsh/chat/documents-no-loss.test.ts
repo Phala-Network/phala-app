@@ -1048,7 +1048,7 @@ async function writingRun(open = true) {
       pen: (record) => here === page && control.showing.current().value.id === record.value.id ? control.showing : here.docs.open(record),
       letters: (text) => text.length, show: () => {},
     }, life.signal);
-    return { life, writes, answer: () => writes.answer(chat, source.from, turn.id, life.signal) };
+    return { life, writes, answer: (shown = { name: pending.name, callId: pending.step }) => writes.answer(chat, source.from, turn.id, life.signal, shown) };
   };
   const owner = client();
   turn.document = await owner.writes.prepare(chat, turn);
@@ -1169,5 +1169,15 @@ test("a failed or stalled device lock leaves plain questions available", async (
       expect(await prepared).toBe(undefined);
       expect(writes.owns(turn.id)).toBe(false);
     });
+  }
+});
+
+test("the app refuses a different step or operation than the one announced", async () => {
+  for (const mismatch of ["name", "id"]) {
+    const { owner, turn, pen, results, pending } = await writingRun();
+    await owner.answer({ name: mismatch === "name" ? "document_read" : pending.name, callId: mismatch === "id" ? crypto.randomUUID() : pending.step });
+    expect(pen.current().value.text).toBe("Letter first");
+    expect(results.some(({ error }) => !error)).toBe(false);
+    await owner.writes.finish(turn.id);
   }
 });

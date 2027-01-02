@@ -214,13 +214,13 @@ export function createRuns(options: RunsOptions) {
     const { signal } = run.abort;
     const pendingApp = () => {
       const last = replyOf(id, replyId)?.parts.at(-1);
-      return last?.type === "tool" && last.state === "input-available" ? last.name : undefined;
+      return last?.type === "tool" && last.state === "input-available" ? last : undefined;
     };
     const answerApp = async (signal: AbortSignal) => {
-      const name = pendingApp();
+      const step = pendingApp();
       try {
-        if (name?.startsWith("folder_")) await options.folders?.answer(id, progress.id, signal);
-        if (name?.startsWith("document_")) await options.writes?.()?.answer(id, replyId, progress.id, signal);
+        if (step?.name.startsWith("folder_")) await options.folders?.answer(id, progress.id, signal);
+        if (step?.name.startsWith("document_")) await options.writes?.()?.answer(id, replyId, progress.id, signal, step);
       } catch (error) {
         // It may already have accepted the result. The stream tells how it ended.
         if (signal.aborted || error instanceof ChatError && error.kind === "notFound") return;

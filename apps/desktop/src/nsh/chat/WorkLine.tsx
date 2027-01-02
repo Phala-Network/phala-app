@@ -16,6 +16,10 @@ const BARS = { temporary: "computer.temporary", otherModel: "computer.otherModel
 /** What else is to know of it in the menu. */
 const NOTES = { on: "place.about", off: "place.about", preparing: "place.about", offline: "place.offlineAbout", unavailable: "computer.unavailable" } as const;
 
+/** What a folder can be allowed for, each with what stands before it, and what is said of it. */
+const SCOPES = ["read", "create", "change", "move"] as const;
+const ABOUT = ["folder.about", "folder.aboutWrite", "folder.aboutEdit", "folder.aboutMove"] as const;
+
 const PART = `h-7 pointer-coarse:h-(--touch) flex-row items-center gap-1.5 rounded-(--radius-control) px-1.5 ${LIT_QUIET} focus-visible:ring-2 focus-visible:ring-ring`;
 
 interface LineProps {
@@ -76,11 +80,9 @@ function Place(props: LineProps) {
   };
   /** What the chat may do in its folders. Where one was allowed for less than there is now, it asks first. */
   const folderAbout = () => {
-    const may = (scope: "create" | "change") => on().every((folder) => folder.scope === "change" || folder.scope === scope);
-    const most = store.folderEdits() ? "change" : store.folderWriter() ? "create" : "read";
-    if (most === "change" && may("change")) return sentences(t("folder.aboutEdit"), t("edit.copies"));
-    if (most === "read") return t("folder.about");
-    return most === "create" && may("create") ? t("folder.aboutWrite") : sentences(t(may("create") ? "folder.aboutWrite" : "folder.about"), t("edit.asksMore"));
+    const most = store.folderMoves() ? 3 : store.folderEdits() ? 2 : store.folderWriter() ? 1 : 0;
+    const least = Math.min(most, ...on().map(({ scope }) => SCOPES.indexOf(scope)));
+    return sentences(t(ABOUT[least]!), least < most ? t("edit.asksMore") : most > 1 && t(most > 2 ? "move.copies" : "edit.copies"));
   };
   /** Of what is checked. */
   const about = () => on().length ? folderBar() ?? folderAbout() : bar() ?? (isCloud() ? t(NOTES[use() as keyof typeof NOTES]) : undefined);

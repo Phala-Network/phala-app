@@ -6,7 +6,8 @@ import type { AssistantMessage, GivenFile, Message, ToolPart } from "./engine/ty
 import { type CountKey, countText, sentences, t, type TextKey } from "./i18n";
 import { savedAs } from "./preview/FileCards";
 import { saveItem } from "./preview/save";
-import { isFolderStep } from "./reply-parts";
+import { MovePairs } from "./MovePairs";
+import { isFolderStep, movedIn, movedOf, movesOf } from "./reply-parts";
 import type { ChatStore } from "./store";
 
 const TOLD = "chat.computerStep";
@@ -25,10 +26,10 @@ const nameOf = (part: ToolPart) => words(part.input.path).split("/").filter(Bool
 const folderStep = (part: ToolPart): boolean => isFolderStep(part);
 
 /** What a step writes, in the names of its words. */
-const writes = ({ name }: ToolPart) => name === "folder_create" ? "create" : name === "folder_edit" ? "edit" : undefined;
+const writes = ({ name }: ToolPart) => name === "folder_create" ? "create" : name === "folder_edit" ? "edit" : name === "folder_move" ? "move" : undefined;
 const isMade = ({ state, error }: ToolPart) => state === "output-available" && !error;
 /** What a step that wrote nothing says of it, by how the words for the model begin: those are fixed English. */
-const SAID: Record<"create" | "edit", readonly (readonly [start: string, note?: TextKey, said?: "denied" | "removed" | "unverified"])[]> = {
+const SAID: Record<"create" | "edit" | "move", readonly (readonly [start: string, note?: TextKey, said?: "denied" | "removed" | "unverified"])[]> = {
   create: [
     ["Denied", , "denied"], ["Folder access was removed", , "removed"], ["Could not verify", "create.unverified", "unverified"], ["Name already in use", "create.taken"], ["Limit of", "create.limit"], ["File too large", "create.tooLarge"],
     ["Cannot create files on a network drive", "create.network"], ["This name is hidden", "create.name"], ["Could not open this folder", "create.folder"], ["Could not create the file", "create.failed"],
@@ -37,6 +38,9 @@ const SAID: Record<"create" | "edit", readonly (readonly [start: string, note?: 
     ["Denied", , "denied"], ["Folder access was removed", , "removed"], ["Could not verify", "edit.unverified", "unverified"], ["File or permission changed", "edit.stale"], ["File changed or has not been read", "edit.stale"],
     ["Read again and quote", "edit.passage"], ["Cannot locate this passage", "edit.passage"], ["Ask for permission", "edit.stale"], ["This file is waiting for recovery", "edit.pending"], ["This chat has reached", "edit.full"], ["Cannot safely change", "edit.locked"], ["Interrupted. Original file intact", "edit.intact"], ["This name is hidden", "create.name"], ["Only .md", "edit.kind"],
     ["Cannot preserve", "edit.encoding"], ["Use UTF-8 text", "edit.encoding"], ["CSV could contain", "edit.formula"], ["Change exceeds", "create.tooLarge"], ["The changed document would", "create.tooLarge"], ["File too large", "create.tooLarge"], ["Folder step limit", "edit.limit"],
+  ],
+  move: [
+    ["Denied", , "denied"], ["Folder access was removed", , "removed"], ["Could not verify", "move.unverified", "unverified"], ["Cannot move pair", "move.pair"], ["Cannot move these files", "move.failed"], ["Chat can only move files on a local", "move.drive"], ["Folder step limit", "move.limit"],
   ],
 };
 const reasonOf = (part: ToolPart) => { const kind = writes(part); return kind && part.error ? SAID[kind].find(([start]) => part.output?.text?.startsWith(start)) : undefined; };
@@ -51,6 +55,12 @@ function labelOf(part: ToolPart, active: boolean): string {
   const stage = state !== "input-available" ? error ? "failed" : "done" : active ? "running" : "unfinished";
   if (folderStep(part)) {
     const kind = writes(part);
+    if (kind === "move") {
+      const count = movesOf(part).length, { length: done } = movedOf(part).moved;
+      if (!count) return t("folderStep.step");
+      if (part.error && done) return t("folderStep.move.partly", { done, count });
+      return countText(`folderStep.move.${part.checking ? "checking" : saidOf(part) ?? (stage === "done" && !isMade(part) ? "failed" : stage)}`, count);
+    }
     if (kind) {
       const path = marked(words(part.input.path));
       return t(`folderStep.${kind}.${part.checking ? "checking" : saidOf(part) ?? (stage === "done" && !isMade(part) ? "failed" : stage)}`, { path });
@@ -96,7 +106,14 @@ export function ComputerStep(props: { part: ToolPart; active: boolean; open: boo
     if (name === "folder_edit" && words(input.before)) return { before: marked(words(input.before)), after: marked(words(input.after)) };
     return name === "edit_file" && words(input.old_string) ? { before: words(input.old_string), after: words(input.new_string) } : undefined;
   };
-  const opens = () => Boolean(input() || edit() || written() || note());
+  /** The files of a plan, and what came of them where that is not the same for all. */
+  const moves = () => {
+    const { moved, unsure, refused, cause } = movedOf(props.part);
+    const groups = cause ? [[t("move.cause"), [cause]], [t("move.others"), refused.filter((one) => one !== cause)]] as const
+      : props.part.error && unsure.length ? [[t("move.moved"), moved], [t("move.check"), unsure]] as const : [["", [...moved, ...unsure, ...refused]]] as const;
+    return groups.filter(([, files]) => files.length);
+  };
+  const opens = () => Boolean(input() || edit() || written() || note() || moves().length);
   return (
     // A file that it gave is among those below the reply.
     <If when={!props.part.output?.file}>
@@ -112,12 +129,31 @@ export function ComputerStep(props: { part: ToolPart; active: boolean; open: boo
             <If when={input()}><Passage title={t(props.part.name === "run_command" ? "computer.command" : "computer.content")} text={input()} /></If>
             <If when={edit()}>{(edit) => <><Passage title={t("computer.before")} text={edit().before} /><If when={edit().after}><Passage title={t("computer.after")} text={edit().after} /></If></>}</If>
             <If when={written()}><Passage title={t(!folderStep(props.part) ? "computer.output" : props.part.name === "folder_read" ? "computer.content" : "folder.files")} text={written()} /></If>
+            <Each of={moves()} key={([title]) => title}>
+              {(group) => (
+                <View role="group" accessibilityLabel={group()[0]}>
+                  <If when={group()[0]}>{(title) => <Text class="text-xs font-medium text-muted-foreground">{title()}</Text>}</If>
+                  <MovePairs of={group()[1]} />
+                </View>
+              )}
+            </Each>
             <If when={note()}><Text class="text-xs leading-4 text-muted-foreground">{note()}</Text></If>
           </Unfold>
         </If>
       </View>
     </If>
   );
+}
+
+/** What came of the plans of one reply, in files. `missed`: how many were refused, though another one reached all their files. */
+function moveWords(plans: readonly ToolPart[]): { said: readonly (string | false)[]; missed: number } {
+  if (plans.length < 2) return { said: plans.map((part) => labelOf(part, false)), missed: 0 };
+  const { moved, unsure, stays, refused, missed } = movedIn(plans);
+  return { missed, said: [
+    moved > 0 && countText("folderStep.move.done", moved), unsure > 0 && countText("folderStep.move.unverified", unsure),
+    // Why stands there too, where it is one plan and all of it.
+    refused.length === 1 && movesOf(refused[0]!).length === stays ? labelOf(refused[0]!, false) : stays > 0 && countText("folder.notMoved", stays),
+  ] };
 }
 
 /** Steps in a folder that follow one another: what goes on now, then what was done. Opens to the steps. */
@@ -136,17 +172,19 @@ export function FolderWork(props: { steps: readonly ToolPart[]; active: boolean;
     /** One without a result may have been done too. */
     const isUnverified = (part: ToolPart) => part.state === "input-available" || saidOf(part) === "unverified";
     const placeOf = ({ input }: ToolPart) => `${input.folder} ${words(input.path)}`;
-    const reached = new Set(props.steps.filter((part) => writes(part) && (isMade(part) || isUnverified(part))).map(placeOf));
+    const ones = props.steps.filter((part) => writes(part) !== "move");
+    const reached = new Set(ones.filter((part) => writes(part) && (isMade(part) || isUnverified(part))).map(placeOf));
     /** One that failed at a file which another step wrote is a step that failed, and no other file. */
-    const failed = props.steps.filter((part) => writes(part) && !isMade(part) && !isUnverified(part));
+    const failed = ones.filter((part) => writes(part) && !isMade(part) && !isUnverified(part));
     const isNot = (part: ToolPart) => failed.includes(part) && !reached.has(placeOf(part));
     const others = props.steps.filter((part) => !writes(part));
     const done = others.filter(({ state }) => state === "output-available");
     const read = new Set(done.filter(({ name }) => name === "folder_read").map(({ input }) => `${input.folder} ${words(input.path)}`)).size;
     const searched = done.filter(({ name }) => name === "folder_search").length;
-    const missed = others.length - done.length + failed.filter((part) => reached.has(placeOf(part))).length;
+    const moves = moveWords(props.steps.filter((part) => writes(part) === "move"));
+    const missed = others.length - done.length + failed.filter((part) => reached.has(placeOf(part))).length + moves.missed;
     return [
-      say("create", isMade, "folder.created"), say("edit", isMade, "folder.changed"),
+      say("create", isMade, "folder.created"), say("edit", isMade, "folder.changed"), ...moves.said,
       say("create", isUnverified, "folder.unverified"), say("edit", isUnverified, "folder.unsure"),
       say("create", isNot, "folder.notCreated"), say("edit", isNot, "folder.notChanged"),
       read ? countText("folder.read", read) : !searched && done.length && t("folder.looked"), searched && countText("folder.searched", searched), missed && countText("folder.missed", missed),

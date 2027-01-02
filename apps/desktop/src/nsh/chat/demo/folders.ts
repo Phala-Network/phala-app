@@ -1,4 +1,5 @@
 // A local-only set of documents for previews and scripted runs. No system picker.
+import type { Approval, Rewound } from "../engine/folder-edit";
 import type { NativeFolders } from "../engine/folder-read";
 import type { FolderResult } from "../engine/types";
 import { fromUtf8, toHex, utf8 } from "../service/bytes";
@@ -18,11 +19,11 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
   let lastManual = false;
   const modes = new Map<string, boolean>();
   /** What was done, the last one last. `before`: the text that was changed. */
-  const created = new Map<string, { chat: string; grant: string; path: string; /** Also once it is not opened any more. */ file: string; at: number; result: FolderResult; run?: string; before?: string; left?: string; undone?: boolean; decided?: boolean }>();
-  const rewinds: Record<string, { id: string; phase: string; data: { runs: string[]; approved: Record<string, string> }; pristine: boolean; skipped: string[]; paused: string[] }> = {};
+  const created = new Map<string, { chat: string; grant: string; path: string; /** Also once it is not opened any more. */ file: string; at: number; result: FolderResult; run?: string; moved?: { from: string; bytes: Uint8Array }; before?: string; left?: string; undone?: boolean; decided?: boolean }>();
+  const rewinds: Record<string, { id: string; phase: string; data: { runs: string[]; approved: Approval }; pristine: boolean; skipped: string[]; paused: string[] }> = {};
   const doneIn = (chat: string, of: readonly string[]) => [...created].filter(([, one]) => one.chat === chat && one.run && of.includes(one.run) && !one.undone && !one.result.error).reverse();
   const textOf = (path: string) => files[path] && fromUtf8(files[path]);
-  const runs = new Map<string, { chat: string; create: boolean; edit: boolean; grants: string[]; token: string; versions: Record<string, string>; results: Record<string, FolderResult> }>();
+  const runs = new Map<string, { chat: string; create: boolean; edit: boolean; moving: boolean; grants: string[]; token: string; versions: Record<string, string>; results: Record<string, FolderResult> }>();
   return {
     // Each time the next one, as if the user had picked it.
     async choose() {
@@ -30,7 +31,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
       return JSON.stringify({ id, name, path });
     },
     async control(_account, request) {
-      const { action, id, chats, chat, run, step, result, search, version, folders, create, edit, input, manual, scope } = JSON.parse(request);
+      const { action, id, chats, chat, run, step, result, search, version, folders, create, edit, moving, expected, input, manual, scope } = JSON.parse(request);
       switch (action) {
         case "clear": modes.clear(); created.clear(); lastManual = false; runs.clear(); for (const one of all) { one.trusted = false; one.chats.clear(); } break;
         case "startOver": blocked = undefined; break;
@@ -75,10 +76,11 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
         }
         case "dismissBackup": created.get(step)!.decided = true; break;
         case "preview": {
-          const found = new Map<string, { grant: string; path: string; steps: string[]; created: boolean; kept: boolean }>();
-          for (const [step, { grant, path, before, left }] of doneIn(chat, JSON.parse(request).runs)) {
-            const file = found.get(path) ?? { grant, path, steps: [], created: false, kept: textOf(path) !== left };
-            found.set(path, { ...file, steps: [...file.steps, step], created: file.created || before === undefined });
+          const found = new Map<string, Rewound & { steps: string[] }>();
+          for (const [, { grant, path, before, left, moved, result: { step } }] of doneIn(chat, JSON.parse(request).runs)) {
+            const file = found.get(path) ?? { grant, path, steps: [], created: false, kept: moved ? files[path] !== moved.bytes : textOf(path) !== left };
+            found.set(path, { ...file, steps: [...file.steps, step], created: file.created || (!moved && before === undefined),
+              ...(moved && { restore: moved.from, moves: [[step, path]] }) });
           }
           return JSON.stringify([...found.values()]);
         }
@@ -92,18 +94,47 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           if (phase === "endHere") { record.skipped.push(...record.paused.splice(0)); record.phase = "chat"; }
           if (phase === "files" && record.phase !== "chat") {
             record.paused = [];
-            for (const [step, one] of doneIn(chat, record.data.runs)) {
+            for (const [, one] of doneIn(chat, record.data.runs)) {
               if (record.skipped.includes(one.path)) continue;
               // Only what was agreed to.
-              if (!record.data.approved[step]) { record.skipped.push(one.path); continue; }
+              if (!record.data.approved[one.result.step]?.some(({ grant, path, action }) =>
+                grant === one.grant && path === one.path && (action === "trash" || one.moved || one.before !== undefined))) {
+                record.skipped.push(one.path);
+                continue;
+              }
               if (isGone(find(one.grant))) { record.paused.push(one.path); continue; }
-              if (textOf(one.path) !== one.left) { record.skipped.push(one.path); continue; }
+              if (one.moved) {
+                const { from, bytes } = one.moved;
+                if (files[one.path] !== bytes || Object.hasOwn(files, from)) { record.skipped.push(one.path); continue; }
+                files[from] = bytes;
+              } else if (textOf(one.path) !== one.left) { record.skipped.push(one.path); continue; }
               if (one.before === undefined) delete files[one.path]; else files[one.path] = utf8(one.before);
               one.undone = true;
             }
             record.phase = record.paused.length ? "paused" : "chat";
           }
           return JSON.stringify(rewinds[chat] ?? null);
+        }
+        case "move": {
+          const session = runs.get(run);
+          if (!session?.moving) throw new Error("Closed");
+          const prior = created.get(step);
+          if (prior) return JSON.stringify(prior.result);
+          const grant = session.grants[input.folder]!;
+          const names = new Set(Object.keys(files));
+          for (const { from, to } of input.moves) {
+            if (!names.delete(from) || names.has(to)) return JSON.stringify({ step, error: "refused", text: "Check the folder." });
+            names.add(to);
+          }
+          if (!expected) return JSON.stringify({ expected: step });
+          const result = { step, text: "Moved." };
+          for (const [index, { from, to }] of input.moves.entries()) {
+            const bytes = files[from];
+            files[to] = bytes;
+            delete files[from];
+            created.set(index ? step + "/" + index : step, { chat: session.chat, grant, path: to, file: to, moved: { from, bytes }, at: Date.now(), result, run });
+          }
+          return JSON.stringify(result);
         }
         case "edit": {
           const session = runs.get(run);
@@ -140,7 +171,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           if (!attached(chat).length && !folders) return "null";
           const given = (folders as string[] | undefined)?.map((id) => attached(chat).find((one) => one.id === id)) ?? attached(chat);
           if (!given.length || given.some((one) => !one || isGone(one))) throw new Error("Gone");
-          if (!runs.has(run)) runs.set(run, { chat, create: Boolean(create), edit: Boolean(edit), grants: given.map((one) => one!.id), token: "d".repeat(64), results: {}, versions: {} });
+          if (!runs.has(run)) runs.set(run, { chat, create: Boolean(create), edit: Boolean(edit), moving: Boolean(moving), grants: given.map((one) => one!.id), token: "d".repeat(64), results: {}, versions: {} });
           return JSON.stringify({ token: runs.get(run)?.token, names: given.map((one) => one!.name) });
         }
         case "list": return JSON.stringify({ paths: Object.keys(files).filter((path) => path.includes(search ?? "")), truncated: false });

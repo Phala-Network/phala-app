@@ -136,7 +136,7 @@ impl<'a> Open<'a> {
         #[cfg(windows)]
         {
             let (dir, name, _) = self.root.file(self.path)?;
-            destination::opened(&self.root.dir, &dir)?;
+            destination::opened(&self.root.dir, &dir, false)?;
             let normalized = winx::file::get_file_path(&self.file.try_clone()?.into_std())?;
             if !normalized
                 .file_name()
@@ -218,7 +218,9 @@ impl Entry {
             .and_then(|d| d.symlink_metadata(name))
         {
             Ok(meta) => {
-                !regular(&meta) || Some(identity(&meta)) != self.identity || meta.len() > MAX_BYTES
+                !regular(&meta)
+                    || Some(identity(&meta)) != self.identity
+                    || (!self.moved() && meta.len() > MAX_BYTES)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => true,
             Err(error) => return Err(error),
@@ -296,7 +298,7 @@ impl Store<'_> {
                 p.runs[run].token(),
             ))
         })?;
-        if grant.scope != Scope::Change {
+        if grant.scope < Scope::Change {
             return Ok(refused(
                 step,
                 "Ask for permission to change files in this folder.",
@@ -347,6 +349,8 @@ impl Store<'_> {
             temporary: Uuid::new_v4().to_string(),
             identity: Some(id),
             kind: journal::Kind::Changed,
+            #[cfg(feature = "folder-move")]
+            stamp: Some(moving::stamp(&file.file.metadata()?)?),
             previous: hash(before.as_bytes()),
             size: (before.len() + after.len()) as u64,
             result: None,

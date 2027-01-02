@@ -9,6 +9,8 @@ mod destination;
 mod edit;
 mod files;
 mod journal;
+#[cfg(feature = "folder-move")]
+mod moving;
 #[cfg(feature = "folder-edit")]
 mod rewind;
 use access::{bounded, Store};
@@ -44,6 +46,7 @@ enum Scope {
     Read,
     Create,
     Change,
+    Move,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +78,8 @@ struct Run {
     create: bool,
     #[serde(default)]
     edit: bool,
+    #[serde(default)]
+    moving: bool,
     grants: Vec<String>,
     key: [u8; 32],
     until: SystemTime,
@@ -133,6 +138,18 @@ enum Action {
         create: bool,
         #[serde(default)]
         edit: bool,
+        #[serde(default)]
+        moving: bool,
+    },
+    #[cfg(feature = "folder-move")]
+    Move {
+        run: String,
+        step: String,
+        input: Value,
+        until: u64,
+        expected: Option<String>,
+        #[serde(default)]
+        approved: bool,
     },
     #[cfg(feature = "folder-create")]
     Mode {
@@ -413,6 +430,8 @@ impl Permissions {
                 e.undone = true;
                 e.size = 0;
             }
+            #[cfg(feature = "folder-move")]
+            Action::Move { .. } => return Err(denied()),
             Action::Clear | Action::StartOver => return Err(denied()),
             Action::Folders { .. } | Action::List { .. } => return Err(denied()),
             Action::Dismiss { id } => {
@@ -430,7 +449,8 @@ impl Permissions {
             } => {
                 if self.grant(&run, folder, until)?.id != id
                     || !self.runs[&run].create
-                    || (scope == Scope::Change && !self.runs[&run].edit)
+                    || (scope >= Scope::Change && !self.runs[&run].edit)
+                    || (scope == Scope::Move && !self.runs[&run].moving)
                 {
                     return Err(denied());
                 }
@@ -446,7 +466,8 @@ impl Permissions {
                 grant.scope = scope;
                 if grant.id != id
                     || (scope >= Scope::Create && !cfg!(feature = "folder-create"))
-                    || (scope == Scope::Change && !cfg!(feature = "folder-edit"))
+                    || (scope >= Scope::Change && !cfg!(feature = "folder-edit"))
+                    || (scope == Scope::Move && !cfg!(feature = "folder-move"))
                 {
                     return Err(denied());
                 }
@@ -537,8 +558,10 @@ impl Permissions {
                 folders,
                 create,
                 edit,
+                moving,
             } => {
                 if create && !cfg!(feature = "folder-create")
+                    || moving && (!edit || !cfg!(feature = "folder-move"))
                     || edit && (!create || !cfg!(feature = "folder-edit"))
                     || self.journal.working(&chat)
                 {
@@ -554,6 +577,7 @@ impl Permissions {
                     chat: chat.clone(),
                     create,
                     edit,
+                    moving,
                     grants: grants.clone(),
                     key: Key::generate().into(),
                     until: SystemTime::now() + Duration::from_secs(31 * 60),
@@ -564,6 +588,7 @@ impl Permissions {
                     || entry.grants != grants
                     || entry.create != create
                     || entry.edit != edit
+                    || entry.moving != moving
                 {
                     return Err(denied());
                 }
@@ -574,7 +599,7 @@ impl Permissions {
                     return Ok(Value::Null);
                 };
                 return Ok(
-                    json!({"token":run.token(),"create":run.create,"edit":run.edit,"grants":run.grants,"results":run.results,"versions":run.versions, "expires":run.until.duration_since(SystemTime::UNIX_EPOCH).map_err(|_| denied())?.as_millis()}),
+                    json!({"token":run.token(),"create":run.create,"edit":run.edit,"moving":run.moving,"grants":run.grants,"results":run.results,"versions":run.versions, "expires":run.until.duration_since(SystemTime::UNIX_EPOCH).map_err(|_| denied())?.as_millis()}),
                 );
             }
             Action::Remember {
@@ -713,6 +738,10 @@ impl ChatFolders {
                     | Action::Recovery
                     | Action::Preview { .. }
             ) {
+                return bounded(move || Ok(Store::new(&account)?.control(action)?.to_string()));
+            }
+            #[cfg(feature = "folder-move")]
+            if matches!(action, Action::Move { .. }) {
                 return bounded(move || Ok(Store::new(&account)?.control(action)?.to_string()));
             }
             if matches!(action, Action::List { .. }) {

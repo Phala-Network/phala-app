@@ -31,6 +31,7 @@ fn begin(store: &Store, root: &Path, chat: &str, run: &str) {
             run: run.into(),
             folders: None,
             create: true,
+            moving: cfg!(feature = "folder-move"),
             edit: cfg!(feature = "folder-edit"),
         })
         .unwrap();
@@ -204,6 +205,7 @@ fn writing_needs_a_live_run_the_same_folder_and_manual_approval() {
                 run: "read".into(),
                 folders: None,
                 create: false,
+                moving: false,
                 edit: false,
             })
             .unwrap();
@@ -662,6 +664,8 @@ fn revocation_during_staging_reports_the_interruption_and_forgets_the_file() {
             let bytes = b"a whole document";
             let mut entry = journal::Entry {
                 kind: journal::Kind::Made,
+                #[cfg(feature = "folder-move")]
+                stamp: None,
                 size: 0,
                 previous: String::new(),
                 undone: false,

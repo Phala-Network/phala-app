@@ -14,7 +14,7 @@ import { attachmentsOf, filesGivenIn, withFollowing } from "./engine/tree";
 import { ChatError, type Conversation, type Message } from "./engine/types";
 import { countText, sentences, t } from "./i18n";
 import { modelName } from "./models";
-import { changedFiles } from "./reply-parts";
+import { changedFiles, movedFiles } from "./reply-parts";
 import { savedName } from "./save-file";
 import type { ChatStore } from "./store";
 import { wayBack } from "./way-back";
@@ -101,7 +101,7 @@ export const computerKeeps = (store: ChatStore, chats: readonly Conversation[], 
 
 /** Said before chats are deleted for good, or the account leaves this device, where the app keeps copies of files that it changed. */
 export const copiesGo = (store: ChatStore, chats: readonly Conversation[]) =>
-  Boolean(store.rewind) && chats.some(({ body, messages }) => body ? store.folderEdits() : messages.some(changedFiles)) && t("edit.copiesGo");
+  Boolean(store.rewind) && chats.some(({ body, messages }) => body ? store.folderEdits() : messages.some(changedFiles)) && t(store.folderMoves() || chats.some(({ messages }) => messages.some(movedFiles)) ? "move.copiesGo" : "edit.copiesGo");
 
 /** Said before chats are deleted for good: their copies go, but not a former text that was not decided on. */
 const deletesCopies = (store: ChatStore, chats: readonly Conversation[]) =>

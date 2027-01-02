@@ -6,7 +6,7 @@ import type { ChatStore } from "./store";
 
 const MODES = ["auto", "manual"] as const;
 
-/** In the line under the message box of a chat with a folder: whether the user is asked before each new file, and each change where there are any. */
+/** In the line under the message box of a chat with a folder: whether the user is asked before each new file, and each change and plan of moves where there are any. */
 export function FolderMode(props: { store: ChatStore; class: string; onDone: () => void }) {
   const { store } = props;
   const writer = () => store.foldersOn().length ? store.folderWriter() : undefined;
@@ -16,8 +16,8 @@ export function FolderMode(props: { store: ChatStore; class: string; onDone: () 
     const now = writer(), { id } = store.selected();
     if (now && !now.mode(id)) untracked(() => void now.setMode(id).catch(() => {}));
   });
-  const title = () => t(store.folderEdits() ? "edit.mode" : "create.mode");
-  const about = () => t(store.folderEdits() ? "edit.autoAbout" : "create.autoAbout");
+  const title = () => t(store.folderMoves() ? "move.mode" : store.folderEdits() ? "edit.mode" : "create.mode");
+  const about = () => t(store.folderMoves() ? "move.autoAbout" : store.folderEdits() ? "edit.autoAbout" : "create.autoAbout");
   const choose = (next: (typeof MODES)[number]) => void writer()?.setMode(store.selected().id, next).then(props.onDone, () => notify(t("create.modeFailed"), "danger"));
   return (
     <If when={mode()}>

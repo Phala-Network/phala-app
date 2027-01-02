@@ -36,11 +36,21 @@ fn finish(store: &Store, run: &str) {
 fn approved(store: &Store) -> Value {
     store
         .with(false, |_, p| {
-            let steps = p.journal.entries.iter().map(|e| {
-                let made = e.kind == journal::Kind::Made;
-                (e.step.clone(), json!(if made { "trash" } else { "back" }))
-            });
-            Ok(Value::Object(steps.collect()))
+            let mut heads = HashMap::new();
+            let mut steps: HashMap<&str, Vec<Value>> = HashMap::new();
+            for e in p.journal.entries.iter().rev().filter(|e| !e.undone) {
+                let path = heads.entry(&e.identity).or_insert(&e.path);
+                let action = if e.kind == journal::Kind::Made {
+                    "trash"
+                } else {
+                    "back"
+                };
+                steps
+                    .entry(&e.step)
+                    .or_default()
+                    .push(json!({"grant":e.grant,"path":path,"action":action}));
+            }
+            Ok(json!(steps))
         })
         .unwrap()
 }
@@ -320,6 +330,7 @@ fn preflight_skips_broken_chains_foreign_changes_and_replaced_files() {
                 run: "blocked".into(),
                 folders: None,
                 create: true,
+                moving: false,
                 edit: true
             })
             .is_err());
@@ -567,4 +578,6 @@ fn ntfs_aliases_cannot_hide_an_instruction_file_or_its_parent() {
     }
 }
 
+#[cfg(feature = "folder-move")]
+mod moving;
 mod security;

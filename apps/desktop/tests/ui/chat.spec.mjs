@@ -2687,6 +2687,35 @@ test("a question for the computer shows each step, what is used and how to stop 
   await expect(allow).not.toBeChecked();
 });
 
+test("the computer is on in a new chat, and its entry in the menu turns it off for that chat alone", async ({ page }) => {
+  test.setTimeout(60_000);
+  await open(page);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  const entry = async (name) => { await page.getByRole("button", { name: "Add", exact: true }).click(); return page.getByRole("menuitem", { name, exact: true }); };
+  await (await entry("Turn off computer")).click();
+  await expect(await entry("Use computer")).toBeVisible();
+  await page.keyboard.press("Escape");
+  // What is written for the new chat keeps that, though the chat itself is not stored yet.
+  await message.fill("Make a sales report.");
+  await page.waitForTimeout(1000);
+  await page.reload();
+  await expect(message).toHaveValue("Make a sales report.", START);
+  await expect(await entry("Use computer")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await message.press("Enter");
+  await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "Changed report.py", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Control+Shift+O");
+  await expect(await entry("Turn off computer")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.keyboard.press("Control+,");
+  await page.getByRole("tab", { name: "Privacy and security", exact: true }).click();
+  await page.getByRole("switch", { name: "Let Chat use the computer" }).click();
+  await page.keyboard.press("Escape");
+  await expect(await entry("Computer is off in Settings")).toBeDisabled();
+});
+
 for (const [width, words] of [[1280], [390], [390, "Womit kann ich Ihnen heute bei Ihrer Arbeit weiterhelfen?"], [360, "Womit kann ich Ihnen heute bei Ihrer Arbeit weiterhelfen?"]]) {
   test(`the mark stands beside ${words ? "a long" : "the"} greeting at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });

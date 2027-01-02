@@ -445,6 +445,15 @@ export function createChatStore(options: ChatStoreOptions) {
     },
     push,
     unsent, dictations, aloud, features: () => features() ?? {}, searches, linksToAsk, researches,
+    /** What the open chat may do with the user's computer. `off`: the user turned it off there. The others say why it cannot be turned on. */
+    computerUse: (): "on" | "off" | "temporary" | "otherModel" | "settings" | "unavailable" => {
+      if (selected().temporary) return "temporary";
+      if (!takesTools(model())) return "otherModel";
+      if (state().settings.computer === false) return "settings";
+      if (state().history.settingsUnreadable) return "unavailable";
+      return unsent.withoutComputer() ? "off" : "on";
+    },
+    setChatComputer: (on: boolean) => batch(() => { engine.setChatComputer(on); unsent.noteComputer(on); }),
     /** Whether the next message of the open chat asks for a research. */
     researching: () => Boolean(unsent.draft().research),
     setResearching: (on: boolean) => unsent.writeDraft(({ research: _, ...draft }) => on ? { ...draft, research: true } : draft),

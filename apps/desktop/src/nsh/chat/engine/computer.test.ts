@@ -69,6 +69,37 @@ test("every stored chat has the computer until the user turns it off, on every d
   expect(other.engine.state().settings.computer).toBe(undefined);
 });
 
+test("a chat in which the user turned the computer off has none, from its first question on and after a reload, and others keep it", async () => {
+  const storage = memoryStorage();
+  const { engine, send } = await device(storage);
+  const old = engine.state().selectedId;
+  expect(Boolean((await send("One")).computer)).toBe(true);
+  engine.create();
+  engine.setChatComputer(false);
+  const { selectedId } = engine.state();
+  expect([(await send("First")).computer, (await send("Later")).computer]).toEqual([undefined, undefined]);
+  const again = await device(storage);
+  again.engine.select(selectedId);
+  await settle();
+  expect((await again.send("After a reload")).computer).toBe(undefined);
+  // A copy of the chat goes on as it was.
+  again.engine.branch(activePath(again.engine.state().conversations.find(({ id }) => id === selectedId)!).at(-1)!.id, "Copy");
+  expect((await again.send("In the copy")).computer).toBe(undefined);
+  again.engine.select(old);
+  await settle();
+  expect(Boolean((await again.send("In the old one")).computer)).toBe(true);
+  again.engine.create();
+  expect(Boolean((await again.send("In a new one")).computer)).toBe(true);
+  again.engine.select(selectedId);
+  await settle();
+  again.engine.setChatComputer(true);
+  expect(Boolean((await again.send("On again")).computer)).toBe(true);
+  // The setting for all chats counts before that of one.
+  again.engine.setComputer(false);
+  again.engine.setChatComputer(true);
+  expect((await again.send("Off for all")).computer).toBe(undefined);
+});
+
 test("only the documents of a question go with it, for its run alone, as they were attached", async () => {
   const sent: Sent = new Map();
   const { engine, send } = await device(withFiles(memoryStorage(), sent));
@@ -386,6 +417,46 @@ test("a question that waits for the computer goes at once without it when the us
   engine.setComputer(false);
   await settle();
   expect(turns.map(({ computer }) => computer)).toEqual([undefined]);
+});
+
+test("a new chat without the computer makes no place for it and does not wait, and turning it off ends a wait", async () => {
+  for (const before of [true, false]) {
+    const { engine, turns } = await withoutPlace();
+    if (before) engine.setChatComputer(false);
+    engine.send({ text: "One" }, "m");
+    await settle();
+    expect(turns.length).toBe(before ? 1 : 0);
+    if (!before) engine.setChatComputer(false);
+    await settle();
+    expect(turns.map(({ computer }) => computer)).toEqual([undefined]);
+  }
+  const storage = memoryStorage();
+  const { transport } = fakeService({ chats: storage, answer: () => ({}) });
+  const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, computerFor: () => OFFER });
+  await Promise.all([engine.verify(), engine.load()]);
+  engine.setChatComputer(false);
+  engine.send({ text: "One" }, "m");
+  await settle();
+  await engine.saved();
+  expect((await storage.heads()).some(({ data }) => data.includes('"kind":"computer"'))).toBe(false);
+});
+
+test("a run that has begun keeps the computer when the user turns it off for the chat", async () => {
+  const storage = memoryStorage();
+  const { transport, requests, cancelled } = fakeService({ chats: storage });
+  const engine = createChatEngine({ transport, storage, account: "account", device: memoryValues(), onChange: () => {}, computerFor: () => OFFER });
+  await Promise.all([engine.verify(), engine.load()]);
+  await engine.makeComputer();
+  engine.send({ text: "One" }, "m");
+  await settle();
+  engine.setChatComputer(false);
+  await settle();
+  requests[0]!.push({ type: "text", text: "Done" });
+  requests[0]!.end();
+  await settle();
+  const reply = engine.state().conversations[0]!.messages.at(-1)!;
+  expect([requests.map(({ turn }) => Boolean(turn.computer)), cancelled, reply.role === "assistant" && reply.status]).toEqual([[true], [], "done"]);
+  engine.dispose();
 });
 
 test("files that an earlier version left with the computer go once, also where nothing else is saved of it", async () => {

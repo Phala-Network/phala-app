@@ -329,7 +329,8 @@ export function createUnsent({ engine, state, open, modelFor, readyFor, takes, f
   let asks = false;
   // Our page and the earlier pages whose drafts are not yet safe under our lock.
   let previous: readonly string[] = [];
-  let fresh = false;
+  // Until the first read names the closed pages, a reload still needs to find them.
+  const FRESH = "fresh";
   const remember = (pages: readonly string[]) => {
     previous = pages;
     if (!lifetime.aborted) tabs?.remember?.(own, pages);
@@ -434,13 +435,12 @@ export function createUnsent({ engine, state, open, modelFor, readyFor, takes, f
     if (!used) return;
     const windows = await onDevice(used.windows());
     // A fresh tab can take closed pages, including one temporarily locked for recovery.
-    if (fresh) {
+    if (previous.includes(FRESH)) {
       const closed: string[] = [];
       for (const window of windows) {
         const holder = await used.holder?.(lockOf(window));
         if (!holder || holder === page) closed.push(window);
       }
-      fresh = false;
       remember(closed);
     }
     // Two tabs may reload together. Claim our own drafts before looking for queues elsewhere.
@@ -474,7 +474,7 @@ export function createUnsent({ engine, state, open, modelFor, readyFor, takes, f
   const start = (from = device) => {
     // Even a page that closes before the device opens can have last words to write.
     previous = tabs?.remember?.(own) ?? [];
-    fresh = Boolean(tabs?.remember && !previous.length);
+    if (tabs?.remember && !previous.length) remember([FRESH]);
     kept = onDevice(from).then(recordsIn, (error: unknown) => {
       if (error instanceof KeyLost) startOver.set(error.startOver);
       return noRecords();
@@ -887,6 +887,9 @@ export function createUnsent({ engine, state, open, modelFor, readyFor, takes, f
   const returned = computed((): readonly ReturnedEdit[] => messages().flatMap(({ id, text, chat, edits, offered }) => offered && edits ? [{ id, text, at: shownVersion(conversationOf(chat!), edits) }] : []));
   return {
     lasting, late, startOver,
+    // Check again on every device reply. A write can finish while an unrelated read is still overdue.
+    lateSave: computed(() => late() && waitingOnDevice() > 0 && messages().some((message) =>
+      !isEmpty(message) && toStore(message.id) && (saving().has(message.id) || records?.isNew(message) !== false))),
     /** Deletes what this device cannot read any more, and keeps all that is written from now on. */
     async keepAgain() {
       start(Promise.resolve(await startOver()!()));

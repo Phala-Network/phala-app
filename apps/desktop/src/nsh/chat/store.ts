@@ -369,7 +369,7 @@ export function createChatStore(options: ChatStoreOptions) {
     tabs: options.host?.tabs,
     onForget: (chats) => dictations.forget(chats),
   });
-  effect(() => unsent.late() ? notify(t("list.unsaved"), "danger") : undefined);
+  effect(() => unsent.lateSave() ? notify(t("list.unsaved"), "danger") : undefined);
   effect(() => engine.rest(!seen() && !unsent.following()));
   effect(() => {
     if (lifecycle() === "background") void unsent.flush();

@@ -523,6 +523,28 @@ test("a second reload before the first read finishes still finds the draft and r
   }
 });
 
+test("a fresh tab reloaded before its first read still recovers closed drafts", async () => {
+  const { disk, session } = browser();
+  const closed = await session().open();
+  closed.write("closed");
+  await closed.close();
+
+  const tab = session();
+  const reading = gate();
+  const life = new AbortController();
+  const interrupted = await tab.open({ heads: async () => { await reading.passed; return disk.heads(); } }, life);
+  life.abort();
+  reading.open();
+  await interrupted.flush();
+
+  const again = await tab.open();
+  await again.flush();
+  expect([again.draft().text, again.waiting(), tab.previous().length]).toEqual(["closed", [], 1]);
+  await again.close();
+  const fresh = await session().open();
+  expect(fresh.draft().text).toBe("closed");
+});
+
 test("reopening chats on the same page waits for its final write", async () => {
   const { disk, session } = browser();
   const tab = session();

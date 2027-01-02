@@ -1065,6 +1065,9 @@ async fn write_run_file(
     Params((run, file)): Params<(Uuid, Uuid)>,
     Content(body): Content,
 ) -> Result<StatusCode> {
+    if app.computers.is_none() {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
     runs::check_id(run)?;
     let mut writer = Writer::begin(&app.database.requests, member.vault.id).await?;
     writer.write_run_file(run, file, &body).await?;

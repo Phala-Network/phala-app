@@ -680,6 +680,14 @@ async fn run_files(pool: &PgPool) -> i64 {
 }
 
 #[sqlx::test(migrations = false)]
+async fn without_a_computer_a_run_takes_no_files(pool: PgPool) {
+    let (_upstream, _home, device) = crate::setup(&pool).await;
+    let path = format!("/v1/runs/{}/files/{}", Uuid::now_v7(), Uuid::new_v4());
+    assert_eq!(device.send("PUT", &path, &[1; 64]).await.status, 400);
+    assert_eq!(run_files(&pool).await, 0);
+}
+
+#[sqlx::test(migrations = false)]
 async fn what_a_message_brings_is_for_its_own_run_alone(pool: PgPool) {
     let (upstream, _home, device, files) = setup(&pool).await;
     let computer = add(&pool, Fault::None).await;

@@ -1284,7 +1284,8 @@ paths:
       tags: [sealed]
       summary: Store a file that a message brings for the computer
       description: |
-        Before its run starts. The body is sealed like a blob of the computer's chat with
+        Before its run starts. Without `workspace` the service returns `invalidRequest`.
+        The body is sealed like a blob of the computer's chat with
         this id, at most 10 MiB. Sent again, it takes its own place.
 
         The service removes it when the run ends, when the run is cancelled before it

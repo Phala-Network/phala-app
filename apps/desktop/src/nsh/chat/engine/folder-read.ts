@@ -140,7 +140,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
       budget -= bytes.length;
       check();
       const key = folder + "/" + path;
-      return documents.get(run, key, path, bytes, signal, versions[key]);
+      return documents.get(run, key, path, bytes, signal, versions[key], check);
     };
     check();
     if (name === "folder_read") {
@@ -165,7 +165,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
       if (budget <= 0) { partial = true; break; }
       try {
         const file = await read(candidate);
-        if (!matches.add(candidate, file)) break;
+        if (!await matches.add(candidate, file, check)) break;
       } catch {
         check();
         partial = true;
@@ -196,7 +196,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     const { pending } = await exchange(run, session.token, signal);
     if (!pending || !Number.isInteger(pending.remaining_ms) || pending.remaining_ms < 1 || pending.remaining_ms > 120_000
       || typeof pending.step !== "string" || !/^[0-9a-f-]{36}$/.test(pending.step) || !pending.input) return;
-    const until = sent + pending.remaining_ms;
+    const until = Math.min(sent + pending.remaining_ms, session.expires ?? Infinity);
     if (signal.aborted || Date.now() >= until) return;
     const saved = session.results[pending.step];
     const { version, ...result }: LocalResult = saved ?? await perform(run, pending, until, signal, session.versions ?? {}).catch((error): FolderResult => ({

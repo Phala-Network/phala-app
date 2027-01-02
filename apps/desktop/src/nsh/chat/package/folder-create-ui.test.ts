@@ -149,3 +149,21 @@ test("whether a file was created is being checked until it is known, and an unfi
   expect(app.count("label:/^Could not create/")).toBe(0);
   await app.waitFor("label:/^Could not create stock.*: the folder was taken off/", { timeout: 10_000 });
 }, 90_000);
+
+test("a question whose folder is not known takes no Allow (1)", async () => {
+  const app = await start();
+  await manual(app);
+  await ask(app, FILES);
+  await asked(app, "notes/workshop-summary.md");
+  await ready();
+  expect(app.enabled("role:button[Allow]")).toBe(true);
+  // The list is read again before the picked folder is asked about, and comes back empty here.
+  await app.press("label:/^Where this chat works: /");
+  await app.press("text:/^Add (another )?folder/");
+  await app.waitFor("text:/^Chat can read files in it/");
+  await app.press("role:button[Cancel]");
+  await asked(app, "notes/workshop-summary.md");
+  expect(app.count("text:Workshop · /Samples/Workshop")).toBe(0);
+  expect(app.enabled("role:button[Allow]")).toBe(false);
+  expect(app.enabled("role:button[Deny]")).toBe(true);
+}, 60_000);

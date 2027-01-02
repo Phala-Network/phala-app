@@ -44,7 +44,7 @@ export function FolderQuestion(props: { store: ChatStore; onDone: () => void }) 
 /** So long a new question takes no Allow, as browsers do: a second press may be meant for the one before it. */
 const SETTLES = 500;
 
-/** One step that waits for the user: where it writes, and as children what. Nothing of it takes the focus. */
+/** One step that waits for the user: where it writes, and as children what. Nothing of it takes the focus. Where the folder is not known, it cannot be allowed. */
 function StepQuestion(props: { title: string; folder?: { name: string; path: string }; path: string; about: string; /** Whether all of it is there to be read now. */ whole: boolean; onAllow: () => void; onDeny: () => void; children: JSX.Element }) {
   const settled = signal(false);
   const timer = setTimeout(() => settled.set(true), SETTLES);
@@ -71,7 +71,7 @@ function StepQuestion(props: { title: string; folder?: { name: string; path: str
       </Scroll>
       <View class="flex-row justify-end gap-2 px-4">
         <Button label={t("create.deny")} onPress={() => give(props.onDeny)} />
-        <Button variant="primary" label={t("folder.allow")} disabled={!settled() || !props.whole} onPress={() => give(props.onAllow)} />
+        <Button variant="primary" label={t("folder.allow")} disabled={!settled() || !props.whole || !props.folder} onPress={() => give(props.onAllow)} />
       </View>
     </View>
   );

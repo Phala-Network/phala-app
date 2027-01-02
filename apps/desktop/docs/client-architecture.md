@@ -138,14 +138,16 @@ once per backend version.
   A repeated step reconciles the receipt and never repeats the write.
   If a folder is taken off during a reply, the app refuses its open and later
   steps at the service at once, or reports a file that was made just before.
+  Until the journal was asked, the reply says that the file is being checked.
   Auto is initially selected. Manual waits for a decision on the complete
   document and polls every 30 seconds until the run deadline. A finished
   write can be reconciled into the existing tool part even after Stop.
   `package/folder-create-ui.ts` selects its screens: Auto or Manual in the line
   under the message box, the question above the box, and the cards below the
   reply. `StepQuestion` in `FolderQuestion.tsx` is the frame of a question, and
-  takes what is written as its children. Allow works once all of it is drawn
-  and half a second has passed. Every client can show the steps themselves.
+  takes what is written as its children. Allow works only while all of it is
+  drawn and its folder is known, and after half a second. A key held on a
+  button answers once it is released. Every client can show the steps themselves.
   Stop revokes access locally before confirmation. Revocation or expiry
   discards cached text. Sign-out and account changes forget all permissions.
   A missing key requires explicit recovery. A sealed marker for each attached

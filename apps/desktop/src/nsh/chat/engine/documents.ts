@@ -23,7 +23,7 @@ type Reply = { chat: string; from: string; text: string };
 export type Pen = ReturnType<ReturnType<typeof createDocuments>["open"]>;
 
 /** Keep the device write in order even if we stop waiting for it. */
-async function timely<T>(work: Promise<T>) {
+export async function timely<T>(work: Promise<T>) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const slow = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error("The device did not answer.")), 2000);

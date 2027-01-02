@@ -1152,3 +1152,22 @@ test("a chat change saved on the device is acknowledged while the service cannot
   await page.docs.flush();
   expect(first(await world.live()).value.text).toBe("Letter first edited");
 });
+
+test("a failed or stalled device lock leaves plain questions available", async () => {
+  const base = memoryStorage();
+  for (const alone of [async () => { throw new Error("Lock failed"); }, () => latch().wait]) {
+    const writes = createWrites(Promise.resolve({ ...base, alone }), idleService({ document: async () => ({}) }), () => true, {
+      service: documentRecords(base, () => true), source: () => undefined, pen: () => undefined, letters: (text) => text.length, show: () => {},
+    }, new AbortController().signal);
+    const turn: Turn = { id: crypto.randomUUID(), model: "m", messages: [
+      { role: "user", id: "q", parentId: null, createdAt: 1, parts: [{ type: "text", text: "Hello" }] },
+    ] };
+    await withClock(async (advance) => {
+      const prepared = writes.prepare(chat, turn);
+      await advance(0);
+      await advance(2000);
+      expect(await prepared).toBe(undefined);
+      expect(writes.owns(turn.id)).toBe(false);
+    });
+  }
+});

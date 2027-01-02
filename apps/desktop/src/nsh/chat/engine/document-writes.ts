@@ -2,7 +2,7 @@
 // fetch, never permission. Keep the run proof and the last intent sealed here.
 import { toHex, utf8 } from "../service/bytes";
 import { draftWindow } from "./drafts";
-import { type Pen, MAX_DOCUMENTS } from "./documents";
+import { type Pen, MAX_DOCUMENTS, timely } from "./documents";
 import { type DocumentRecord, type documentRecords } from "./records";
 import { type ChatStorage } from "./storage";
 import { decode, encode } from "./stored";
@@ -42,14 +42,14 @@ export function createWrites(device: Promise<ChatStorage | undefined>, transport
     if (owners.has(run)) return true;
     let release = () => {};
     const until = new Promise<void>((resolve) => { release = resolve; });
-    const held = await draftWindow(disk, keyOf(run)).hold(until, true);
+    const held = await timely(draftWindow(disk, keyOf(run)).hold(until, true)).catch(() => false);
     if (!held || lifetime.aborted) { release(); return false; }
     owners.set(run, { release, pen });
     return true;
   };
 
-  const prepare = async (chat: string, turn: Turn) => {
-    if (turn.document) return turn.document;
+  const prepare = (chat: string, turn: Turn) => {
+    if (turn.document) return Promise.resolve(turn.document);
     if (!enabled(turn.model) || !transport.document || turn.resume || turn.plan || turn.research || turn.folder || turn.compaction) return;
     const question = turn.messages.at(-1);
     if (question?.role !== "user") return;
@@ -57,13 +57,16 @@ export function createWrites(device: Promise<ChatStorage | undefined>, transport
     const pen = file && page.source(file);
     const target = pen?.current();
     if (target && (target.chat !== chat || pen?.deleted())) return;
-    const disk = await device.catch(() => undefined);
-    if (!disk || !await claim(disk, turn.id, pen)) return;
-    const key = keyOf(turn.id);
-    const token = toHex(crypto.getRandomValues(new Uint8Array(32)));
-    const value: Journal = { token, chat, target: target && file ? { ...target, value: { ...target.value, text: file.text } } : undefined };
+    return remember(chat, turn, pen, target && file ? { ...target, value: { ...target.value, text: file.text } } : undefined);
+  };
+
+  const remember = async (chat: string, turn: Turn, pen?: Pen, target?: DocumentRecord) => {
     try {
-      await disk.write({ chat: key, id: key, revision: 1, follows: false, data: encode(value) });
+      const disk = await timely(device);
+      if (!disk || !await claim(disk, turn.id, pen)) return;
+      const key = keyOf(turn.id);
+      const token = toHex(crypto.getRandomValues(new Uint8Array(32)));
+      await timely(disk.write({ chat: key, id: key, revision: 1, follows: false, data: encode({ token, chat, target } satisfies Journal) }));
       return { open: Boolean(target), token };
     } catch {
       owners.get(turn.id)?.release();
@@ -156,7 +159,7 @@ export function createWrites(device: Promise<ChatStorage | undefined>, transport
     owners.delete(run);
     await (await device)?.remove({ chat: keyOf(run), any: true });
   };
-  return { enabled, prepare, answer, finish, owns: (run: string) => owners.has(run) };
+  return { prepare, answer, finish, owns: (run: string) => owners.has(run) };
 }
 
 export type Writes = ReturnType<typeof createWrites>;

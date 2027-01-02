@@ -277,8 +277,9 @@ export function createRuns(options: RunsOptions) {
             }
           }
           const writes = options.writes?.();
-          if (writes && !find(id)?.temporary && writes.enabled(unconfirmed.turn.model)) {
-            unconfirmed.turn.document = await writes.prepare(id, unconfirmed.turn);
+          const preparing = !find(id)?.temporary && writes?.prepare(id, unconfirmed.turn);
+          if (writes && preparing) {
+            unconfirmed.turn.document = await preparing;
             if (signal.aborted) {
               if (unconfirmed.turn.document) await writes.finish(progress.id);
               return;

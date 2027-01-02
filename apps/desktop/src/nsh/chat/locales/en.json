@@ -673,6 +673,7 @@
   "queue.left": "Not sent yet. Your message waits in a new chat.",
   "queue.unverified.one": "Not verified, so this message was not sent.",
   "queue.unverified.other": "Not verified, so these messages were not sent.",
+  "queue.changed": "The computer or project changed. Restore the original settings to send this message.",
   "queue.images": "This model reads text only. Choose another model or remove the message with the image.",
   "queue.picture": "An image of this message cannot be read on this device, so it was not sent. Try again, or remove the message.",
   "queue.stopped.one": "You stopped the reply, so this message waits.",

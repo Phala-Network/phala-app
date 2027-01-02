@@ -116,6 +116,8 @@ export interface ChatStorage {
   /** On a device shared by tabs. */
   alone?: SharedValues["alone"];
   holder?: SharedValues["holder"];
+  /** Waits alongside other tabs for a window to close, then recovers its records one tab at a time. */
+  recover?: SharedValues["alone"];
   /** The record that describes each chat, and the settings. `here`: as this device knows them, without asking anybody. */
   heads(here?: boolean): Promise<ReadHeads>;
   /**

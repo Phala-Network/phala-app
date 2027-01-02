@@ -673,6 +673,7 @@
   "queue.left": "尚未发送。你的消息在新聊天中等待。",
   "queue.unverified.one": "未通过验证，这条消息没有发送。",
   "queue.unverified.other": "未通过验证，这些消息没有发送。",
+  "queue.changed": "电脑或项目已更改。请恢复原来的设置再发送此消息。",
   "queue.images": "这个模型只能读取文字。请选择其他模型，或移除带图片的消息。",
   "queue.picture": "这台设备无法读取这条消息里的图片，所以没有发送。请重试，或移除这条消息。",
   "queue.stopped.one": "你停止了回复，这条消息正在等待。",

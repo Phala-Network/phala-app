@@ -46,7 +46,7 @@ export interface Waiting extends Unsent {
 export interface ReturnedEdit { id: string; at: string; text: string }
 
 /** Why the queue of a chat does not go on by itself. `closed`: the app was closed meanwhile. `unverified`: the proof failed. `images`: the model reads none. */
-type Hold = "stopped" | "failed" | "closed" | "unverified" | "images" | "picture";
+type Hold = "stopped" | "failed" | "closed" | "unverified" | "images" | "picture" | "changed";
 
 const NO_DRAFT: ComposerDraft = { text: "", attachments: [], reading: [] };
 /** What of a draft becomes the message. */
@@ -71,12 +71,14 @@ export interface ErasedNews {
 }
 
 interface UnsentOptions {
-  engine: Pick<ChatEngine, "send" | "edit" | "stop" | "state" | "reconnect">;
+  engine: Pick<ChatEngine, "send" | "edit" | "stop" | "state" | "reconnect"> & Partial<Pick<ChatEngine, "readAll" | "refresh">>;
   state: () => ChatState;
   /** Whether messages can leave this device now. */
   open: () => boolean;
   /** The model that this chat goes on with, once the service has named its models. */
   modelFor: (chat: string) => string | undefined;
+  /** Whether the model and the computer settings are known for a queued request. */
+  readyFor?: (model: string) => boolean;
   /** Whether that model can read these. */
   takes: (chat: string, attachments: readonly Attachment[]) => boolean;
   /** The user left the new chat whose message waited for the proof. It is still in the queue there. */
@@ -98,7 +100,7 @@ interface UnsentOptions {
   onForget?: (chats?: readonly string[]) => void;
 }
 
-export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onHeld, onUnkept, storage, device, loaded, tabs, signal: lifetime, onForget }: UnsentOptions) {
+export function createUnsent({ engine, state, open, modelFor, readyFor, takes, onLeft, onHeld, onUnkept, storage, device, loaded, tabs, signal: lifetime, onForget }: UnsentOptions) {
   const written = signal(false);
   /** In their order. The draft of a place is one of them. */
   const messages = signal<readonly Waiting[]>([]);
@@ -123,6 +125,12 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   /** The same as a message notes it, which outlasts the page. */
   const computerIn = (chat?: string) => ({ computer: isWithoutComputer(chat) ? false as const : undefined });
   const inChat = (chat: string | undefined, id: string) => chat === undefined ? undefined : conversationOf(chat)?.messages.find((message) => message.id === id);
+  const choices = (chat: string) => ({ project: conversationOf(chat)?.project, computer: !isWithoutComputer(chat) && state().settings.computer !== false });
+  const changed = ({ queued, place }: Waiting) => {
+    if (!queued) return false;
+    const now = choices(place);
+    return queued.project !== now.project || queued.computer !== now.computer;
+  };
   /** The messages that wait in a place. */
   const queueAt = (key: string) => messages().filter((message) => message.state === "waiting" && message.place === key);
 
@@ -215,7 +223,10 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     if (!gone.length) return;
     messages.update((all) => all.filter((message) => !gone.includes(message)));
     // What it took in goes first, so that a cut between the two brings nothing back.
-    for (const { id, replaces = [] } of gone) for (const one of [...replaces, { id }]) touch(one.id);
+    for (const { id, replaces = [] } of gone) {
+      resuming.delete(id);
+      for (const one of [...replaces, { id }]) touch(one.id);
+    }
   };
   /** What was on its way or belonged to another message, as one that waits for the user. A draft stays one. */
   const forUser = ({ state: is }: Waiting) => ({ ...is !== "draft" && { state: "waiting" as const, held: true as const }, mine: undefined, missing: undefined, offered: undefined, back: undefined, edits: undefined });
@@ -244,6 +255,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     dirty.clear();
     checks.clear();
     watched.clear();
+    resuming.clear();
+    elsewhere.set(new Map());
     due.set(new Map());
     for (const { id } of kept) touch(id);
     start();
@@ -283,6 +296,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     const { id, place: key, chat, replaces = [] } = item;
     touch(id);
     cameAs.set(id, item.text);
+    if (item.state === "waiting" && item.queued) resuming.add(id);
     // It may have arrived.
     for (const one of [{ id, chat }, ...replaces]) {
       unsure.set(one.id, one.chat ?? "");
@@ -296,6 +310,14 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     // An emptied one takes along what it took in.
     drop((other) => other === draftAt(key));
     add(item);
+  };
+  // Leave a closed tab's queue under its original lock until somebody opens that chat or its reply ends.
+  // A tab following another chat may read the reply, but must not take the waiting questions from a reload.
+  const elsewhere = signal<ReadonlyMap<string, ReadonlyMap<string, string>>>(new Map());
+  const needed = (chat: string, after: string) => {
+    if (state().selectedId === chat) return true;
+    const reply = lastReply(chat);
+    return reply?.id === after && !isOpen(reply) && open() && !conversationOf(chat)?.behind;
   };
   let close = () => {};
   let closed = new Promise<void>(() => {});
@@ -315,7 +337,21 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
         resolve(true);
         return untracked(beginAnew);
       }
-      untracked(() => batch(() => { for (const item of left.messages) goOnWith(item); }));
+      // On startup this may be the only tab. Recover even a chat whose first question never arrived.
+      const later = new Map<string, string>();
+      const taken = left.messages.filter((item) => {
+        if (ifFree || !tabs || item.state !== "waiting" || !item.queued || needed(item.place, item.queued.after)) return true;
+        later.set(item.place, item.queued.after);
+        return false;
+      });
+      untracked(() => batch(() => {
+        if (later.size) elsewhere.update((all) => new Map(all).set(window, later));
+        for (const item of taken) goOnWith(item);
+      }));
+      if (!ifFree && left.messages.length) engine.reconnect();
+      // A new chat or its latest turn can arrive after the window closes. The normal change feed
+      // catches up on reconnect if this read fails.
+      for (const [chat, after] of later) if (lastReply(chat)?.id !== after) void engine.refresh?.(chat).catch(() => {});
       if (left.whole) resolve(true); else reject(new Error("Not all could be read."));
       if (asks) void lookForChats().catch(() => {});
       // Another one may have gone on with it first. Then the end of that one is waited for.
@@ -323,7 +359,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       // `read` is a part of a flush already.
       if (!ifFree) void flush();
       await Promise.race([until, new Promise<void>((done) => {
-        const check = () => { if (!left.messages.some(({ id }) => used.isLeft(id))) { checks.delete(check); done(); } };
+        const check = () => { if (!taken.some(({ id }) => used.isLeft(id))) { checks.delete(check); done(); } };
         checks.add(check);
         check();
       })]);
@@ -381,9 +417,11 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
 
   /** Chats whose reply was being written when last seen. */
   const running = new Set<string>();
+  /** Recovered questions for which we have not yet seen the reply they waited for. */
+  const resuming = new Set<string>();
   /**
-   * The messages that may go by themselves, each with its chat. This is never kept, so after a reload nothing goes
-   * by itself, unless a reply still being written ends whole. It also ends when a proof fails and while a reply is written: then the end of that reply decides.
+   * The messages that may go by themselves, each with its chat. After a reload only a queue for a
+   * particular reply can resume. A failed proof or a new reply ends this permission.
    */
   const due = signal<ReadonlyMap<string, string>>(new Map());
   /** The messages that are to go, while the device notes that. */
@@ -410,6 +448,23 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   };
   /** The service still works on a reply whose text is complete, and takes one run for each chat. */
   const isOpen = (reply: AssistantMessage | undefined) => Boolean(reply && reply.run.state !== "over" && reply.status !== "error");
+  const waiting = (id: string) => queueAt(id).length > 0 || [...elsewhere().values()].some((chats) => chats.has(id));
+  effect(() => {
+    if (lifetime.aborted) return;
+    for (const [window, chats] of elsewhere()) {
+      if (![...chats].some(([chat, after]) => needed(chat, after))) continue;
+      untracked(() => {
+        elsewhere.update((all) => { const rest = new Map(all); rest.delete(window); return rest; });
+        void take(window).catch(missed);
+      });
+    }
+  });
+  // A chat not shown here may still have only its title. Read it without changing the selection.
+  effect(() => {
+    if (lifetime.aborted || !open()) return;
+    const ids = state().conversations.filter(({ id, body }) => body === "absent" && waiting(id)).map(({ id }) => id);
+    if (ids.length) untracked(() => void engine.readAll?.(ids));
+  });
   /** The model that this message can go to now, if it can. */
   const mayGo = (message: Waiting) => {
     const chat = due().get(message.id);
@@ -417,6 +472,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     // The engine takes none for these, nor while a reply is written.
     if (!chat || !conversation || !open() || editing() === message.id || conversation.body || conversation.behind || conversation.binnedUntil || isOpen(lastReply(chat))) return undefined;
     if ((message.place === NEW && place(chat) !== NEW) || inChat(chat, message.id)) return undefined;
+    if (message.queued && (changed(message) || (message.model && readyFor && !readyFor(message.model)))) return undefined;
     return message.model || modelFor(chat);
   };
   const isGoing = (key: string) => messages().some((message) => message.place === key && leaving().has(message.id));
@@ -477,7 +533,12 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     const rest = queueAt(key);
     disallow([message]);
     if (conversationOf(chat)?.temporary) messages.update((all) => all.filter((other) => other.id !== id));
-    if (rest.length) running.add(chat);
+    if (rest.length) {
+      running.add(chat);
+      const after = lastReply(chat)?.id;
+      for (const { id, queued } of rest) if (queued && after) change(id, (one) => ({ ...one, queued: { ...queued, after } }));
+      void flush();
+    }
     if (key === chat) return;
     // What else was written on the page of the new chat goes on in it.
     for (const other of rest) if (queued || due().get(other.id) === chat) change(other.id, (one) => ({ ...one, place: chat, chat }));
@@ -501,7 +562,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   /** The draft as a message, which takes its record along. */
   const fromDraft = (key: string, chat: string, model: string, at = order(queueAt(key).at(-1)?.order)): Waiting =>
     ({ id: crypto.randomUUID(), ...draftAt(key), ...contentOf(fieldAt(key)), state: "waiting", place: key, chat, order: at, model });
-  const enqueue = (message: Waiting) => { add(message); touch(message.id); emptyField(message.place); };
+  const enqueue = (message: Waiting) => { add(message); touch(message.id); emptyField(message.place); void flush(); };
   const emptyField = (key: string) => fields.update(({ [key]: _, ...others }) => others);
   effect(() => {
     if (lifetime.aborted) return;
@@ -510,16 +571,17 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       const [first] = queue;
       if (!first) continue;
       const reply = lastReply(key);
+      const resumes = reply && first.queued?.after === reply.id && !isGoing(key) && resuming.delete(first.id);
       if (isOpen(reply)) {
-        running.add(key);
+        if (!first.queued || first.queued.after === reply?.id) running.add(key);
         untracked(() => disallow(queue));
         continue;
       }
-      if (reply && running.delete(key)) {
+      if (reply && (running.delete(key) || resumes)) {
         // Another one may stand before it by now, from a window that closed.
         const wanted = queue.find(({ id }) => id === hurried.get(key));
         hurried.delete(key);
-        const isNext = !first.held && reply.status === "done" && !reply.truncated;
+        const isNext = !first.held && (!first.queued || first.queued.after === reply.id) && !failed() && reply.status === "done" && !reply.truncated;
         if (isNext && !wanted) alone.add(first.id);
         if (wanted || isNext) untracked(() => allow(wanted ?? first, key));
       }
@@ -533,7 +595,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
         untracked(() => { disallow(queue); if (left) onLeft(); });
         continue;
       }
-      // One after the other, also while the one before is being noted.
+      // One after the other. A receipt may still arrive for this question or for the preceding one.
+      if (next.queued && (unsure.has(next.id) || messages().some((one) => one.place === key && one.state === "sending" && one.queued?.after === next.queued?.after))) continue;
       if (!isGoing(key) && mayGo(next)) untracked(() => depart(next, chat, true));
     }
   });
@@ -586,7 +649,10 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     const chat = unsure.get(id);
     if (chat === undefined) return;
     const isOver = () => lifetime.aborted || unsure.get(id) !== chat;
-    const settled = () => void unsure.delete(id);
+    const settled = () => {
+      unsure.delete(id);
+      if (find(id)?.queued) messages.update((all) => [...all]);
+    };
     const toldBy = ({ data }: { data: string }) => {
       const message = data ? decodeMessage(data) : undefined;
       arrived(id, !message || message.erased ? undefined : textOf(message));
@@ -755,7 +821,9 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     /** Whether this queued message went out at the end of a reply, and not because the user said so then. */
     wentAlone: (id: string) => alone.has(id),
     /** Whether a message waits for the reply of a chat. */
-    waiting: (chat: string) => queueAt(chat).length > 0,
+    waiting,
+    /** Also follow the list and settings in the background while a queue needs them. */
+    following: () => elsewhere().size > 0 || messages().some(({ state, mine, queued }) => queued && (state === "waiting" || mine)),
     /** Whether something was written since the app opened. */
     written,
     /** Changes the draft a file is being read for, whichever chat is open by then. A file taken off it changes nothing. Returns whether it is still there. */
@@ -827,11 +895,13 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     going: (chat?: string) => isGoing(place(chat)),
     /** The messages that wait for the reply of the open chat. */
     queue, editing,
+    changed,
     /** Why they do not go on by themselves, if they do not. */
     hold: (): Hold | undefined => {
       const chat = place();
       const reply = lastReply(chat);
       const [next] = queue();
+      if (next && changed(next)) return "changed";
       if (!next || queue().some(({ id }) => due().has(id)) || isOpen(reply)) return undefined;
       if (failed()) return "unverified";
       if (next.attachments.some(lacksData)) return "picture";
@@ -847,6 +917,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       // Written after Stop, it does not wait for the user again.
       const message = fromDraft(key, chat, model);
       if (!queueAt(key).length) lastReply(key)?.run.state === "cancelling" ? hurried.set(key, message.id) : hurried.delete(key);
+      const reply = lastReply(key);
+      if (reply && isOpen(reply)) message.queued = { after: reply.id, ...choices(chat) };
       enqueue(message);
       return true;
     }),
@@ -882,7 +954,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     },
     /** Sends one before all others, and stops the reply being written for it. Without an id the first. One that is gone sends no other. */
     sendQueued: (id?: string) => batch(() => {
-      if (id && !queue().some((message) => message.id === id)) return;
+      const chosen = id ? queue().find((message) => message.id === id) : queue()[0];
+      if (!chosen || changed(chosen)) return;
       const chat = place();
       const first = queue()[0];
       if (id && first && first.id !== id) change(id, (message) => ({ ...message, order: first.order - 1 }));

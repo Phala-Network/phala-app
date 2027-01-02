@@ -139,10 +139,10 @@ async function saved() {
     const { action, phase, data } = JSON.parse(request);
     if (action === "recovery" && locked) throw new Error("Keychain locked");
     if (action === "recovery") return JSON.stringify({
-      backups: review ? [{ chat: "chat", run: "r", step: "s", path: "mine.md", grant: "workshop", folder: "/Samples/Workshop", waiting: false }] : [],
+      backups: review ? [{ chat: "chat", run: "r", step: "s", at: 101, path: "mine.md", grant: "workshop", folder: "/Samples/Workshop", waiting: false }] : [],
       rewinds: receipt ? { chat: JSON.parse(receipt) } : {},
       waiting: waiting ? { chat: ["mine.md"] } : {},
-      review: review ? { chat: [{ path: "mine.md", run: "r", step: "s" }] } : {},
+      review: review ? { chat: [{ path: "mine.md", run: "r", step: "s", at: 101 }] } : {},
     });
     if (action === "dismissBackup") {
       const { chat, run, step } = JSON.parse(request);
@@ -290,8 +290,8 @@ test("refresh retries waiting copies even with the switch off and dismisses only
   data.reconnect();
   await folders.refresh();
   expect(controls.waiting().size).toBe(0);
-  expect(controls.review().get("chat")).toEqual([{ path: "mine.md", run: "r", step: "s" }]);
-  expect(controls.backups()).toEqual([{ chat: "chat", run: "r", step: "s", path: "mine.md", grant: "workshop", folder: "/Samples/Workshop", waiting: false }]);
+  expect(controls.review().get("chat")).toEqual([{ path: "mine.md", run: "r", step: "s", at: 101 }]);
+  expect(controls.backups()).toEqual([{ chat: "chat", run: "r", step: "s", at: 101, path: "mine.md", grant: "workshop", folder: "/Samples/Workshop", waiting: false }]);
   await expect(controls.dismiss("chat", "r", "wrong")).rejects.toThrow("Different copy");
   expect(controls.review().size).toBe(1);
   await controls.dismiss("chat", "r", "s");

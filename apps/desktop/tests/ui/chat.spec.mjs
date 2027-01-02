@@ -779,7 +779,7 @@ test("a research begins with a plan that can be changed, shows all it does, and 
   await expect(again.getByText(/Estimated cost/)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(again).toHaveCount(0);
-  await page.getByRole("heading", { name: /^You: Start the research with this plan/ }).hover();
+  await page.getByText("Research started", { exact: true }).hover();
   await page.getByRole("button", { name: "Edit message", exact: true }).last().click();
   await again.getByRole("button", { name: "Remove step 2" }).click();
   await expect(replies).toHaveCount(1);

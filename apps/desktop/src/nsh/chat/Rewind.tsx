@@ -157,7 +157,7 @@ export function rewindReason(store: ChatStore): Reason | undefined {
   const read = { retry: t("common.ok"), act: () => rewind.forget(id) };
   const paused = rewind.paused().get(id);
   if (paused?.length) return { ...neutral, tone: "warning", text: t("rewind.paused", { names: named(paused) }), retry: t("common.tryAgain"), act: () => void rewind.again(id), other: { label: t("rewind.end"), act: () => void rewind.endHere(id).catch(() => notify(t("rewind.endFailed"), "danger")) } };
-  if (outcome === "stopped") return { ...neutral, tone: "warning", text: sentences(t(store.ready() ? "rewind.stopped" : "rewind.goesOn"), t("rewind.takeOff")), ...store.ready() && { retry: t("common.tryAgain"), act: () => void rewind.again(id) } };
+  if (outcome === "stopped") return { ...neutral, tone: "warning", text: store.ready() ? sentences(t("rewind.stopped"), t("rewind.takeOff")) : t("rewind.goesOn"), ...store.ready() && { retry: t("common.tryAgain"), act: () => void rewind.again(id) } };
   const waiting = rewind.waiting().get(id);
   if (waiting?.length) return { ...neutral, text: t("edit.waiting", { names: named(waiting) }), retry: t("common.tryAgain"), act: () => void lookAgain(store) };
   if (rewind.pending().has(id)) return { ...neutral, text: sentences(t("rewind.running"), t("rewind.takeOff")) };

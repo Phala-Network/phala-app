@@ -18,7 +18,7 @@ import { textSizeOf } from "./Projects";
 import { folderReason } from "./package/folder-ui";
 import { Queue } from "./Queue";
 import { FolderQuestion } from "./package/folder-create-ui";
-import { rewindReason } from "./package/folder-edit-ui";
+import { FormerTexts, rewindReason } from "./package/folder-edit-ui";
 import type { Asks, ChatStore } from "./store";
 import { Trouble } from "./Trouble";
 import { WorkLine } from "./WorkLine";
@@ -376,6 +376,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
       <If when={!cramped() || binned()}>
         {blocker()}
         <Queue store={store} />
+        <FormerTexts store={store} onDone={refocus} />
         <FolderQuestion store={store} onDone={refocus} />
       </If>
       <If when={!binned()}>

@@ -1,8 +1,8 @@
 // Changes of texts in a folder, and "Rewind to here": what is asked, what the reply says, and what goes back.
 import { expect, open, test } from "nsh/test";
 
-const start = async (query = "") => {
-  const app = await open("../demo/Changes.tsx", { platform: "windows", width: 1280, height: 800, url: query || undefined } as Parameters<typeof open>[1]);
+const start = async () => {
+  const app = await open("../demo/Changes.tsx", { platform: "windows", width: 1280, height: 800 });
   await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });
   await app.press("label:/^Where this chat works: /");
   await app.press("text:Add folder");
@@ -20,7 +20,7 @@ const DONE = "text:The workshop is on Friday now.";
 const asked = (app: App, title: string) => app.waitFor(`label:${title}`, { timeout: 20_000 });
 const ready = () => new Promise((resolve) => setTimeout(resolve, 700));
 const rewind = async (app: App) => {
-  await app.press("label:More actions >> nth=0").catch(() => app.press("label:More actions"));
+  await app.press("label:More actions >> nth=0");
   await app.press("text:Rewind to here…");
 };
 

@@ -29,8 +29,8 @@ export function FolderQuestion(props: { store: ChatStore; onDone: () => void }) 
           return tabs(path, hiddenIn(path)) + (change ? hiddenCount(change) : 0) + tabs(content, invisible) + rows.reduce((sum, row, y) => sum + row.reduce((some, cell, x) => some + tabs(cell, cellInvisible[y]?.[x] ?? []), 0), 0);
         };
         return (
-          <StepQuestion title={t(question().change ? "edit.title" : "create.title")} folder={store.folders?.trusted().find(({ id }) => id === question().grant)} path={question().path} whole={whole()}
-            about={[...question().change ? [t("edit.line", { line: question().change!.line }), changeSize(question().change!)] : [sizeOf(question())], hidden() && countText("create.hidden", hidden())].filter(Boolean).join(" · ")}
+          <StepQuestion title={t(question().change ? "edit.title" : "create.title")} folder={store.folders?.trusted().find(({ id }) => id === question().grant)} path={question().path} whole={whole()} upgrade={question().upgrade && t(question().upgrade === "change" ? "edit.upgradeChange" : "edit.upgradeCreate")}
+            about={[...question().change ? [t("edit.line", { line: question().change!.line }), changeSize(question().change!), !question().after && t("edit.removes")] : [sizeOf(question())], hidden() && countText("create.hidden", hidden())].filter(Boolean).join(" · ")}
             onAllow={() => { question().allow(); props.onDone(); }} onDeny={() => { question().deny(); props.onDone(); }}>
             <If when={question().change} else={
               <If when={question().rows} else={<Plain text={marked(question().content ?? "", question().invisible)} onWhole={whole.set} />}>
@@ -48,7 +48,7 @@ export function FolderQuestion(props: { store: ChatStore; onDone: () => void }) 
 const SETTLES = 500;
 
 /** One step that waits for the user: where it writes, and as children what. Nothing of it takes the focus. Where the folder is not known, it cannot be allowed. */
-function StepQuestion(props: { title: string; folder?: { name: string; path: string }; path: string; about: string; /** Whether all of it is there to be read now. */ whole: boolean; onAllow: () => void; onDeny: () => void; children: JSX.Element }) {
+function StepQuestion(props: { title: string; folder?: { name: string; path: string }; path: string; about: string; /** What Allow permits from now on, besides this step. */ upgrade?: string; /** Whether all of it is there to be read now. */ whole: boolean; onAllow: () => void; onDeny: () => void; children: JSX.Element }) {
   const settled = signal(false);
   const timer = setTimeout(() => settled.set(true), SETTLES);
   cleanup(() => clearTimeout(timer));
@@ -70,6 +70,7 @@ function StepQuestion(props: { title: string; folder?: { name: string; path: str
           <Place icon={icons.fileText} text={path()} strong />
           <Text class="text-xs leading-4 text-muted-foreground">{props.about}</Text>
         </View>
+        <If when={props.upgrade}>{(more) => <Text class="text-sm text-foreground">{more()}</Text>}</If>
         {props.children}
       </Scroll>
       <View class="flex-row justify-end gap-2 px-4">

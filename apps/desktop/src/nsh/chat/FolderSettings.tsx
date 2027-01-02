@@ -1,8 +1,8 @@
-import { View } from "nsh";
+import { platform, View } from "nsh";
 import { Button, icons, Muted, Section } from "../ui";
 import { notify } from "../ui/Notifications";
 import { createRows } from "../ui/rows";
-import { t } from "./i18n";
+import { sentences, t } from "./i18n";
 import { startFoldersOver } from "./FolderPlace";
 import { SettingRow } from "./SettingRow";
 import type { ChatStore } from "./store";
@@ -12,6 +12,15 @@ export function FolderSetting(props: { store: ChatStore }) {
   const folders = () => props.store.folders;
   const trusted = () => folders()?.trusted() ?? [];
   const blocked = () => folders()?.blocked();
+  const edits = () => props.store.folderEdits();
+  const about = () => {
+    const why = blocked();
+    if (why) return sentences(t(`folder.${why}`), why === "lostKey" && edits() && t("edit.copiesLost"));
+    if (!trusted().length) return t("folder.noneTrusted");
+    // Windows keeps other apps out meanwhile.
+    // Each was allowed for something of its own, which stands at it.
+    return edits() ? sentences(t("folder.trustedAboutEdit"), t("edit.copies"), platform.os !== "windows" && t("edit.sameMoment")) : t(props.store.folderWriter() ? "folder.trustedAboutWrite" : "folder.trustedAbout");
+  };
   const rows = createRows(() => trusted().map(({ id }) => id));
   const remove = async (id: string, name: string) => {
     rows.hold(id);
@@ -26,12 +35,12 @@ export function FolderSetting(props: { store: ChatStore }) {
     <If when={folders() && (props.store.features().folder || trusted().length || blocked())}>
       <Section title={t("folder.trusted")}>
         <View class="flex-row flex-wrap items-center gap-2 py-2">
-          <View class="min-w-0 flex-1 basis-48"><Muted text={t(blocked() ? `folder.${blocked()!}` : trusted().length ? props.store.folderEdits() ? "folder.trustedAboutEdit" : props.store.folderWriter() ? "folder.trustedAboutWrite" : "folder.trustedAbout" : "folder.noneTrusted")} /></View>
+          <View class="min-w-0 flex-1 basis-48"><Muted text={about()} /></View>
           <If when={blocked() === "lostKey"}><Button label={t("folder.startOver")} icon={icons.trash} onPress={() => void startFoldersOver(props.store)} /></If>
         </View>
         <Each of={blocked() ? [] : trusted()} key={({ id }) => id}>
           {(folder, index) => (
-            <SettingRow title={folder().name} description={folder().available ? folder().path : `${folder().path} · ${t("folder.gone")}`} last={index() === trusted().length - 1}>
+            <SettingRow title={folder().name} description={[folder().path, !folder().available && t("folder.gone"), folders()?.writing && t(`edit.scope.${folder().scope}`)].filter(Boolean).join(" · ")} last={index() === trusted().length - 1}>
               <Button ref={rows.ref(() => folder().id)} variant="danger" label={t("folder.remove")} accessibilityLabel={t("folder.removeNamed", { name: folder().name })} onPress={() => void remove(folder().id, folder().name)} />
             </SettingRow>
           )}

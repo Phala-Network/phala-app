@@ -3,7 +3,7 @@ import { type JSX, Text, View } from "nsh";
 import { ActionMenu, type ActionSection, Hint, Icon, icons, LIT_QUIET, PressTarget } from "../ui";
 import { notify } from "../ui/Notifications";
 import { hasComputer } from "./Computer";
-import { t } from "./i18n";
+import { sentences, t } from "./i18n";
 import { FolderMode } from "./package/folder-create-ui";
 import { folderPlaces } from "./package/folder-ui";
 import type { Asks, ChatStore } from "./store";
@@ -74,8 +74,16 @@ function Place(props: LineProps) {
     if (hasCloud() && store.selected().id === chat) store.setChatComputer(cloud);
     props.onDone();
   };
+  /** What the chat may do in its folders. Where one was allowed for less than there is now, it asks first. */
+  const folderAbout = () => {
+    const may = (scope: "create" | "change") => on().every((folder) => folder.scope === "change" || folder.scope === scope);
+    const most = store.folderEdits() ? "change" : store.folderWriter() ? "create" : "read";
+    if (most === "change" && may("change")) return sentences(t("folder.aboutEdit"), t("edit.copies"));
+    if (most === "read") return t("folder.about");
+    return most === "create" && may("create") ? t("folder.aboutWrite") : sentences(t(may("create") ? "folder.aboutWrite" : "folder.about"), t("edit.asksMore"));
+  };
   /** Of what is checked. */
-  const about = () => on().length ? folderBar() ?? t(store.folderEdits() ? "folder.aboutEdit" : store.folderWriter() ? "folder.aboutWrite" : "folder.about") : bar() ?? (isCloud() ? t(NOTES[use() as keyof typeof NOTES]) : undefined);
+  const about = () => on().length ? folderBar() ?? folderAbout() : bar() ?? (isCloud() ? t(NOTES[use() as keyof typeof NOTES]) : undefined);
   const places = (): ActionSection[] => [{ title: t("place.title"), detail: about(), actions: [
     ...hasCloud() ? [{ label: t("place.cloud"), value: FOLDER, icon: icons.monitor, symbol: "desktopcomputer", checked: isCloud(), disabled: use() in BARS, onSelect: () => void choose(true) }] : [],
     ...folders()?.known() ?? [],

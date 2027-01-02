@@ -25,7 +25,7 @@ import type { AskWindow } from "./AskWindow";
 import { downloadFile, type SaveFile } from "./save-file";
 import type { Shares } from "./service/shares";
 import { createSharedLinks } from "./share/links";
-import { isFolderStep } from "./reply-parts";
+import { changedFiles, isFolderStep } from "./reply-parts";
 import { createReadAloud, type Voices } from "./read-aloud";
 import { createUnsent, type ErasedNews, NEW } from "./unsent";
 import { type Attachment, ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type Message, type WholeProject } from "./engine/types";
@@ -548,6 +548,8 @@ export function createChatStore(options: ChatStoreOptions) {
     push,
     beside, along, documentFits, unsent,
     folders, rewind, folderEdits,
+    /** With changes switched off, only where there are some to take back. */
+    canRewind: () => Boolean(rewind) && (folderEdits() || messages().some(changedFiles)),
     /** Whether files and the open chat go back now, or that is not known yet. Nothing is sent then. */
     rewinding: () => Boolean(editing?.blocked(selected().id)),
     dictations, aloud, features: () => features() ?? {}, searches, linksToAsk, researches,

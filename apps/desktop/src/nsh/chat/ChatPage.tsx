@@ -11,7 +11,7 @@ import { balanceBeside } from "./payer-choice";
 import { Composer, type Editing, type MessageField, receive } from "./Composer";
 import { ConversationList } from "./ConversationList";
 import { canShare, ConversationMenu } from "./ConversationMenu";
-import { deleteMessage, renameConversation, RenameSheet } from "./dialogs";
+import { copiesGo, deleteMessage, renameConversation, RenameSheet } from "./dialogs";
 import { ChannelLock } from "./Encryption";
 import { attachmentsOf, textOf } from "./engine/tree";
 import type { AssistantMessage, Attachment, Conversation, Project, UserMessage } from "./engine/types";
@@ -252,7 +252,7 @@ export function ChatPage(props: {
   const openChosen = () => { forgetPlace(); endEditing(); navigation.openChat(); };
   const closePart = () => { part.set(undefined); if (place.list) settings.set(true); };
   const leaving = signal<Leaving | undefined>(undefined);
-  const askLeaving = async (onSaveCode: () => void) => askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any() || store.engine.waits() || await beside.waits(), links: store.links, onSaveCode });
+  const askLeaving = async (onSaveCode: () => void) => askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any() || store.engine.waits() || await beside.waits(), copies: copiesGo(store, [...store.conversations(), ...store.bin()]), links: store.links, onSaveCode });
   const signOut = () => void askLeaving(() => savingCode.set(true)).then(leaving.set);
   const askAgain = () => {
     props.show?.();
@@ -410,7 +410,7 @@ export function ChatPage(props: {
                 focusMessage();
               },
               remove: (message) => void deleteMessage(store, message).then((deleted) => { if (deleted) { endEditing(); backToMessage(); } }),
-              rewind: store.folderEdits() && !selected().temporary && !selected().binnedUntil ? (message) => { endEditing(); rewinding.set(message); } : undefined,
+              rewind: store.canRewind() && !selected().temporary && !selected().binnedUntil ? (message) => { endEditing(); rewinding.set(message); } : undefined,
               openBilling: offersBilling(payerOf(props.account)) ? () => void props.accounts.openBilling() : undefined,
               signIn: () => signingIn.set(true),
             }} />

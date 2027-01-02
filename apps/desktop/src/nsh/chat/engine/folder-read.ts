@@ -28,8 +28,8 @@ interface List { paths: string[]; truncated: boolean }
 type LocalResult = FolderResult & { version?: [string, string] };
 interface Session { edit?: boolean; create?: boolean; token: string; expires?: number; grants?: string[]; results: Record<string, FolderResult>; versions?: Record<string, string> }
 
-const permission = async ({ name, path }: Chosen, writing?: Writer) => await ask({
-  title: t("folder.allowTitle", { name }), description: path, note: t(!writing?.enabled() ? "folder.notice" : writing.editor?.enabled() ? "folder.noticeEdit" : "folder.noticeWrite"),
+const permission = async ({ name, path }: Chosen, writes: boolean) => await ask({
+  title: t("folder.allowTitle", { name }), description: path, note: t(writes ? "folder.noticeWrite" : "folder.notice"),
   answers: [{ id: "allow", label: t("folder.allow") }], cancel: t("common.cancel"),
 }) === "allow";
 const WRITES: readonly string[] = ["folder_create", "folder_edit"];
@@ -103,7 +103,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     if (!enabled()) throw unavailable();
     await change("add", id, chat);
   };
-  const choose = async (chat: string, allow: (picked: Chosen) => Promise<boolean> = (picked) => permission(picked, writing)) => {
+  const choose = async (chat: string, allow: (picked: Chosen) => Promise<boolean> = (picked) => permission(picked, Boolean(writing?.enabled()))) => {
     if (!enabled()) throw unavailable();
     const picked: Chosen | null = JSON.parse(await host.choose(account));
     if (!picked) return;

@@ -3,6 +3,7 @@ import type * as Feature from "./with-folder-edit-ui";
 export const changeOf: typeof Feature.changeOf | undefined = undefined;
 export const changeSize: typeof Feature.changeSize = () => "";
 export const FolderChange: typeof Feature.FolderChange = () => null;
+export const FormerTexts: typeof Feature.FormerTexts = () => null;
 export const hiddenCount: typeof Feature.hiddenCount = () => 0;
 export const rewindReason: typeof Feature.rewindReason = () => undefined;
 export const RewindSheet: typeof Feature.RewindSheet = () => null;

@@ -124,7 +124,15 @@ impl Folder {
         }
         let used = parts
             .iter()
-            .filter(|part| part["name"] == MOVE)
+            // The device journals partial plans with the same uncertainty
+            // prefix used by the desktop when recovering a tool result.
+            .filter(|part| {
+                part["name"] == MOVE
+                    && (part["state"] == "output-available"
+                        || part["output"]["text"]
+                            .as_str()
+                            .is_some_and(|s| s.starts_with("Could not verify")))
+            })
             .filter_map(|part| part["input"]["moves"].as_array())
             .map(Vec::len)
             .sum();
@@ -157,7 +165,7 @@ impl Folder {
             tools.push((EDIT, "Change an existing UTF-8 .md, .txt or .csv document in place. First folder_read that path in this run. Supply an exact, unique nonempty before passage and its replacement after, using LF for line breaks. Read again after changes. No formulas."));
         }
         if moves > 0 {
-            tools.push((MOVE, "Move and rename visible files within one folder. Give one complete plan of from/to relative paths. Missing subfolders are created. No directories, hidden or instruction names, overwrites or deletion. At most 32 files per reply. Check the result before reporting success."));
+            tools.push((MOVE, "Move and rename visible files within one folder. Give one complete plan of from/to relative paths. Keep file extensions unchanged apart from case. Missing subfolders are created. No directories, hidden or instruction names, overwrites or deletion. At most 32 files per reply. Check the result before reporting success."));
         }
         tools.into_iter().map(|(name, about)| {
             let mut properties = json!({
@@ -390,4 +398,28 @@ impl Job {
         let told = json!({"error":answer.error,"text":answer.text});
         Ok(wish.answered(&name, &input, told.to_string()))
     }
+}
+
+#[test]
+fn only_started_move_plans_use_the_file_limit() {
+    let folder = Folder::new(Start {
+        batches: vec![Batch::Read, Batch::Create, Batch::Edit, Batch::Move],
+        names: vec!["Inbox".into()],
+        token: SecretText("a".repeat(64)),
+    });
+    let plan = |state: &str, text: &str| {
+        json!({
+            "name":MOVE, "state":state, "output":{"text":text},
+            "input":{"moves":[{"from":"a","to":"c"},{"from":"b","to":"d"}]}
+        })
+    };
+    assert_eq!(
+        folder.moves_left(&[
+            plan("output-error", "Cannot move pair 2."),
+            plan("output-error", "Denied. Do not retry."),
+            plan("output-error", "Could not verify the complete plan."),
+            plan("output-available", "Moved."),
+        ]),
+        28
+    );
 }

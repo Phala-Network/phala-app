@@ -5,7 +5,7 @@ use cap_std::fs::Dir;
 use create::{checkpoint, hash, refused, split};
 use files::{identity, regular};
 use journal::{Entry, Kind::Moved};
-use std::collections::HashSet;
+use std::{collections::HashSet, path::Path};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,40 +20,86 @@ struct Pair {
     to: String,
 }
 
+// Keep the document policy intact on both sides of a move, including
+// receipts written by an earlier app.
+pub(super) fn valid_pair(from: &str, to: &str) -> bool {
+    let ending = |path: &str| Path::new(path).extension().map(|s| s.to_ascii_lowercase());
+    destination::movable(from)
+        && destination::movable(to)
+        && from != to
+        && ending(from) == ending(to)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(super) fn stable_numbers(root: &Root) -> io::Result<()> {
+    use std::{os::windows::io::AsRawHandle, ptr::null_mut};
+    use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationByHandleW;
+    let dir = root.dir.try_clone()?.into_std_file();
+    let mut name = [0u16; 261];
+    // SAFETY: the directory handle stays open and the only requested
+    // output is a writable buffer sized in UTF-16 code units.
+    let ok = unsafe {
+        GetVolumeInformationByHandleW(
+            dir.as_raw_handle(),
+            null_mut(),
+            0,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            name.as_mut_ptr(),
+            name.len() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // BY_HANDLE_FILE_INFORMATION: FAT numbers can change on rename,
+    // and ReFS needs 128 bits. NTFS keeps the 64-bit ID until deletion.
+    if !name[..5].iter().copied().eq("NTFS\0".encode_utf16()) {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    Ok(())
+}
+
 fn directory(root: &Root, path: &str) -> io::Result<Dir> {
-    let dir = root.directory(path)?;
+    let dir = root.walk(path, stored)?;
     #[cfg(windows)]
-    destination::opened(&root.dir, &dir)?;
+    destination::opened(&root.dir, &dir, true)?;
     Ok(dir)
 }
 
 // An alias is not proof that a case-only rename actually took place.
 // Require the stored spelling, allowing macOS canonical decomposition.
+fn stored(dir: &Dir, name: &str) -> io::Result<()> {
+    for entry in dir.entries()? {
+        let stored = entry?.file_name();
+        #[cfg(target_os = "macos")]
+        let same = {
+            let nfc = icu_normalizer::ComposingNormalizer::new_nfc();
+            stored
+                .to_str()
+                .is_some_and(|s| nfc.normalize(s) == nfc.normalize(name))
+        };
+        #[cfg(not(target_os = "macos"))]
+        let same = stored == name;
+        if same {
+            return Ok(());
+        }
+    }
+    Err(io::ErrorKind::InvalidData.into())
+}
+
 fn source(root: &Root, path: &str) -> io::Result<(Dir, Identity, (u64, SystemTime))> {
     let (parent, name) = split(path);
     let dir = directory(root, parent)?;
     let meta = dir.symlink_metadata(name)?;
-    #[cfg(windows)]
-    if cap_fs_ext::OsMetadataExt::file_attributes(&meta) & 2 != 0 {
-        return Err(denied());
-    }
     let id = identity(&meta);
     if !regular(&meta) || id.device != root.id.device {
         return Err(denied());
     }
-    #[cfg(any(windows, target_os = "macos"))]
-    {
-        let nfc = icu_normalizer::ComposingNormalizer::new_nfc();
-        if !dir.entries()?.any(|e| {
-            e.is_ok_and(|e| {
-                e.file_name()
-                    .to_str()
-                    .is_some_and(|s| nfc.normalize(s) == nfc.normalize(name))
-            })
-        }) {
-            return Err(denied());
-        }
-    }
+    root.visible(path, &meta)?;
+    stored(&dir, name)?;
     Ok((dir, id, stamp(&meta)?))
 }
 
@@ -61,17 +107,20 @@ pub(super) fn stamp(meta: &cap_std::fs::Metadata) -> io::Result<(u64, SystemTime
     Ok((meta.len(), meta.modified()?.into_std()))
 }
 
-pub(super) fn free(root: &Root, path: &str, id: &Identity, create: bool) -> io::Result<()> {
+pub(super) fn occupant(root: &Root, path: &str, create: bool) -> io::Result<Option<Identity>> {
     let (parent, name) = split(path);
-    match directory(root, parent).and_then(|d| d.symlink_metadata(name)) {
-        Err(e)
-            if e.kind() == io::ErrorKind::NotFound
-                && (create || directory(root, parent).is_ok()) =>
-        {
-            Ok(())
+    let dir = match directory(root, parent) {
+        Err(e) if create && e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        result => result?,
+    };
+    match dir.symlink_metadata(name) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+        Ok(meta) if regular(&meta) => {
+            root.visible(path, &meta)?;
+            Ok(Some(identity(&meta)))
         }
-        Ok(meta) if regular(&meta) && &identity(&meta) == id => Ok(()),
-        _ => Err(denied()),
+        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
     }
 }
 
@@ -104,6 +153,7 @@ fn rename(
     if !regular(&last) || identity(&last) != id || stamp(&last)? != actual {
         return Err(denied());
     }
+    root.visible(old, &last)?;
     #[cfg(unix)]
     {
         rustix::fs::renameat_with(
@@ -142,7 +192,7 @@ fn clean(root: &Root, entry: &Entry) {
         if let Ok(dir) = directory(root, parent) {
             if dir
                 .symlink_metadata(name)
-                .is_ok_and(|m| m.is_dir() && identity(&m) == *id)
+                .is_ok_and(|m| m.is_dir() && identity(&m) == *id && root.visible(path, &m).is_ok())
             {
                 // A nonempty folder belongs to its remaining users.
                 let _ = dir.remove_dir(name);
@@ -194,6 +244,13 @@ impl Store<'_> {
         let Ok(root) = grant.open() else {
             return Ok(invalid());
         };
+        #[cfg(windows)]
+        if stable_numbers(&root).is_err() {
+            return Ok(refused(
+                step,
+                "Chat can only move files on a local NTFS drive.",
+            ));
+        }
         let resolved = std::fs::canonicalize(&grant.path)?;
         #[cfg(windows)]
         if !destination::local(&grant.path) || !destination::local(&resolved) {
@@ -208,19 +265,20 @@ impl Store<'_> {
         let mut ids = HashSet::new();
         let mut targets = HashSet::new();
         let mut entries = vec![];
-        for Pair { from, to } in plan.moves {
-            if !destination::relative(&from)
-                || !destination::relative(&to)
-                || from == to
-                || !targets.insert(to.clone())
-            {
-                return Ok(invalid());
+        for (index, Pair { from, to }) in plan.moves.into_iter().enumerate() {
+            let invalid_pair = || {
+                refused(step, &format!("Cannot move pair {}. Check both names, keep the same file extension and choose an unused destination.", index + 1))
+            };
+            if !valid_pair(&from, &to) || !targets.insert(to.clone()) {
+                return Ok(invalid_pair());
             }
             let Ok((_, id, stamp)) = source(&root, &from) else {
-                return Ok(invalid());
+                return Ok(invalid_pair());
             };
-            if !ids.insert(id.clone()) || free(&root, &to, &id, true).is_err() {
-                return Ok(invalid());
+            if !ids.insert(id.clone())
+                || !occupant(&root, &to, true).is_ok_and(|at| at.is_none_or(|other| other == id))
+            {
+                return Ok(invalid_pair());
             }
             entries.push(Entry {
                 at: SystemTime::now(),
@@ -328,6 +386,8 @@ impl Store<'_> {
             }
             parent = &e.path[..=index];
         }
+        // A different app could move an unattempted pair to exactly the
+        // proposed name after a crash. Never claim that rename for Rewind.
         if let Moved { armed, .. } = &mut e.kind {
             *armed = true
         }
@@ -340,6 +400,8 @@ impl Store<'_> {
     pub fn settle_moves(&self, entry: &Entry, grant: Option<Grant>) -> io::Result<Value> {
         let grant = grant.ok_or_else(denied)?;
         let root = grant.open()?;
+        #[cfg(windows)]
+        stable_numbers(&root)?;
         let mut plan = self.with(false, |_, p| {
             Ok(p.journal
                 .entries
@@ -357,6 +419,12 @@ impl Store<'_> {
             if done {
                 moved.push(i + 1)
             } else {
+                if let Moved { armed, from, .. } = &mut e.kind {
+                    if *armed && source(&root, from).is_ok_and(|(_, id, _)| Some(id) == e.identity)
+                    {
+                        *armed = false;
+                    }
+                }
                 clean(&root, e)
             }
             e.undone = !done;
@@ -376,6 +444,7 @@ impl Store<'_> {
                     .find(|s| s.temporary == e.temporary)
                     .ok_or_else(denied)?;
                 saved.undone = e.undone;
+                saved.kind = e.kind;
                 saved.result = Some(result.clone());
             }
             Ok(result)
@@ -412,7 +481,7 @@ pub(super) fn undo(
     if !(started
         && source(&root, entry.origin()).is_ok_and(|(_, id, _)| Some(id) == entry.identity))
     {
-        if !current(&root, chain).unwrap_or(false) {
+        if !current(&root, chain)? {
             root.check(&grant.path)?;
             return Ok(true);
         }

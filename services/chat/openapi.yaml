@@ -1210,7 +1210,8 @@ paths:
         `folder-create` and then optionally `folder-edit`. With all three, append
         `folder-move` to list files of any type and offer `folder_move` with a
         `folder` index and a `moves` array of relative `from` and `to` names.
-        Up to 32 files per reply. Missing subfolders are created. A partial
+        Keep the same file extension apart from case. Up to 32 files per reply
+        across plans that began. Missing subfolders are created. A partial
         result identifies the verified moves in plan order. Editing adds
         `folder_edit` with `before` and `after` text for an existing .md, .txt or .csv
         read during that run. Creation adds `folder_create` for an existing directory,

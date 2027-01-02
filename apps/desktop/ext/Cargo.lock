@@ -1010,6 +1010,7 @@ dependencies = [
  "libc",
  "nsh-core",
  "nsh-platform-android",
+ "objc2-foundation",
  "private-fs",
  "renamore",
  "rfd",
@@ -1025,6 +1026,7 @@ dependencies = [
  "tracing",
  "trash",
  "uuid",
+ "windows-sys 0.61.2",
  "winx",
  "zip",
 ]

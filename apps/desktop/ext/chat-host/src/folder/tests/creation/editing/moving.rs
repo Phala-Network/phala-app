@@ -65,7 +65,7 @@ fn earlier_grant_needs_consent_and_approval_binds_the_same_file_and_plan() {
                 store,
                 "r",
                 "s",
-                plan(&[("a.jpg", "other")]),
+                plan(&[("a.jpg", "other.jpg")]),
                 checked.clone()
             )["error"],
             "refused"
@@ -533,15 +533,300 @@ fn another_file_at_the_old_name_protects_the_whole_creation_chain() {
             "Created."
         );
         assert_eq!(
-            sort(store, "move", &[("a.txt", "work/note")])["text"],
+            sort(store, "move", &[("a.txt", "work/note.txt")])["text"],
             "Moved."
         );
         fs::write(root.join("a.txt"), "mine").unwrap();
-        assert_eq!(undo(store)["skipped"], json!(["work/note", "a.txt"]));
+        assert_eq!(undo(store)["skipped"], json!(["work/note.txt", "a.txt"]));
         assert_eq!(fs::read(root.join("a.txt")).unwrap(), b"mine");
         assert_eq!(
-            fs::read(root.join("work/note")).unwrap(),
+            fs::read(root.join("work/note.txt")).unwrap(),
             b"a whole document"
         );
     })
+}
+
+#[test]
+fn endings_cannot_change_in_either_direction() {
+    with_store(|store, root| {
+        allow(store, "r");
+        for (from, to) in [
+            ("server.pem", "server.txt"),
+            ("run.txt", "run.bat"),
+            ("main.py", "main"),
+            ("plain", "plain.md"),
+        ] {
+            fs::write(root.join(from), "mine").unwrap();
+            assert_eq!(sort(store, "bad", &[(from, to)])["error"], "refused");
+        }
+        assert_eq!(
+            sort(store, "ok", &[("run.txt", "other.TXT")])["text"],
+            "Moved."
+        );
+        // Simulate an older receipt that was allowed to change the ending.
+        store
+            .with(true, |_, p| {
+                let journal::Kind::Moved { from, .. } = &mut p.journal.entries[0].kind else {
+                    panic!()
+                };
+                *from = "other.bat".into();
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(undo(store)["skipped"], json!(["other.TXT"]));
+        assert!(root.join("other.TXT").exists());
+    });
+}
+
+#[test]
+fn reused_name_and_rewind_keep_both_identities() {
+    with_store(|store, root| {
+        allow(store, "r");
+        fs::write(root.join("A"), "a").unwrap();
+        fs::write(root.join("C"), "c").unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::FileTimesExt;
+            let old = fs::FileTimes::new()
+                .set_created(SystemTime::now() - std::time::Duration::from_secs(3600));
+            fs::File::options()
+                .write(true)
+                .open(root.join("A"))
+                .unwrap()
+                .set_times(old)
+                .unwrap();
+        }
+        assert_eq!(sort(store, "1", &[("A", "B")])["text"], "Moved.");
+        assert_eq!(sort(store, "2", &[("C", "A")])["text"], "Moved.");
+        let preview = store.preview("one", &[json!("r")]).unwrap();
+        assert_eq!(undo(store)["skipped"], json!([]));
+        assert_eq!(fs::read(root.join("A")).unwrap(), b"a");
+        assert_eq!(fs::read(root.join("C")).unwrap(), b"c");
+        assert_eq!(preview[1]["kept"], false);
+    });
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn hidden_marks_on_files_and_ancestors_are_respected() {
+    with_store(|store, root| {
+        allow(store, "r");
+        fs::create_dir_all(root.join("hidden/sub")).unwrap();
+        for name in ["visible", "secret", "hidden/sub/file"] {
+            fs::write(root.join(name), "mine").unwrap();
+        }
+        for name in ["hidden", "secret"] {
+            #[cfg(windows)]
+            let args = ["attrib", "+H"];
+            #[cfg(target_os = "macos")]
+            let args = ["chflags", "hidden"];
+            assert!(Command::new(args[0])
+                .arg(args[1])
+                .arg(root.join(name))
+                .status()
+                .unwrap()
+                .success());
+        }
+        let list = Root::open(root).unwrap().list("", None, true).unwrap();
+        assert_eq!(list.paths, ["visible"]);
+        for pair in [
+            ("secret", "out"),
+            ("hidden/sub/file", "out"),
+            ("visible", "hidden/sub/out"),
+        ] {
+            assert_eq!(sort(store, "s", &[pair])["error"], "refused");
+        }
+    });
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn finder_packages_are_opaque() {
+    with_store(|store, root| {
+        allow(store, "r");
+        fs::create_dir_all(root.join("Document.rtfd/media")).unwrap();
+        fs::write(root.join("Document.rtfd/media/photo"), "a").unwrap();
+        fs::write(root.join("plain"), "b").unwrap();
+        assert_eq!(
+            Root::open(root)
+                .unwrap()
+                .list("", None, true)
+                .unwrap()
+                .paths,
+            ["plain"]
+        );
+        for pair in [
+            ("Document.rtfd/media/photo", "out"),
+            ("plain", "Document.rtfd/media/new"),
+        ] {
+            assert_eq!(sort(store, "s", &[pair])["error"], "refused");
+        }
+    });
+}
+
+#[test]
+fn swapped_names_rewind_through_the_recorded_free_name() {
+    with_store(|store, root| {
+        allow(store, "r");
+        for name in ["A", "B"] {
+            fs::write(root.join(name), name).unwrap();
+        }
+        for (i, pair) in [("A", "T"), ("B", "A"), ("T", "B")].into_iter().enumerate() {
+            assert_eq!(sort(store, &i.to_string(), &[pair])["text"], "Moved.");
+        }
+        assert_eq!(undo(store)["skipped"], json!([]));
+        for name in ["A", "B"] {
+            assert_eq!(fs::read(root.join(name)).unwrap(), name.as_bytes());
+        }
+        assert!(!root.join("T").exists());
+    });
+}
+
+#[test]
+fn empty_mountpoint_waits_for_the_original_drive() {
+    with_store(|store, root| {
+        allow(store, "r");
+        fs::write(root.join("a"), "a").unwrap();
+        assert_eq!(sort(store, "s", &[("a", "b")])["text"], "Moved.");
+        finish(store, "r");
+        phase(store, "prepare");
+        let away = root.with_extension("offline");
+        fs::rename(root, &away).unwrap();
+        fs::create_dir(root).unwrap();
+        let first = phase(store, "files");
+        fs::remove_dir(root).unwrap();
+        fs::rename(&away, root).unwrap();
+        assert_eq!(first["paused"], json!(["b"]));
+        assert_eq!(phase(store, "files")["skipped"], json!([]));
+        assert_eq!(fs::read(root.join("a")).unwrap(), b"a");
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn locked_large_file_and_its_dependent_wait_together() {
+    use std::os::unix::fs::PermissionsExt;
+    with_store(|store, root| {
+        allow(store, "r");
+        let dir = root.join("c");
+        fs::create_dir(&dir).unwrap();
+        fs::write(root.join("A"), "a").unwrap();
+        fs::File::create(dir.join("film"))
+            .unwrap()
+            .set_len(11 << 20)
+            .unwrap();
+        assert_eq!(sort(store, "1", &[("A", "B")])["text"], "Moved.");
+        assert_eq!(sort(store, "2", &[("c/film", "A")])["text"], "Moved.");
+        finish(store, "r");
+        phase(store, "prepare");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+        if fs::File::create(dir.join("probe")).is_ok() {
+            return; // root can write through the lock
+        }
+        let first = phase(store, "files");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(first["paused"], json!(["B", "A"]));
+        assert_eq!(phase(store, "files")["skipped"], json!([]));
+        assert!(dir.join("film").exists());
+        assert_eq!(fs::read(root.join("A")).unwrap(), b"a");
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn casefold_alias_is_not_a_verified_rename() {
+    let Some(base) = std::env::var_os("CHAT_TEST_CASEFOLD") else {
+        return;
+    };
+    let base = Path::new(&base);
+    with_store(|store, _| {
+        finish(store, "r");
+        begin(store, base, "two", "r");
+        allow(store, "r");
+        fs::write(base.join("photo.JPG"), "p").unwrap();
+        assert!(base.join("PHOTO.jpg").exists());
+        let result = sort(store, "s", &[("photo.JPG", "Photo.jpg")]);
+        let actual = fs::read_dir(base)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .file_name();
+        assert_eq!(result["text"] == "Moved.", actual == "Photo.jpg");
+        fs::create_dir(base.join("Album")).unwrap();
+        fs::write(base.join("Album/photo"), "p").unwrap();
+        assert_eq!(
+            sort(store, "alias", &[("Album/photo", "album/photo")])["error"],
+            "refused"
+        );
+    });
+}
+
+#[test]
+fn screenshot_spaces_omissions_and_numbered_refusals() {
+    with_store(|store, root| {
+        allow(store, "r");
+        let shot = "Screenshot at 9.41\u{202f}AM.png";
+        for name in [shot, "9\u{a0}PM.png", "bad\u{202e}.png"] {
+            fs::write(root.join(name), "p").unwrap();
+        }
+        let list = store
+            .control(Action::List {
+                run: "r".into(),
+                folder: 0,
+                path: String::new(),
+                search: None,
+                until: UNTIL,
+            })
+            .unwrap();
+        assert_eq!(list["paths"], json!(["9\u{a0}PM.png", shot]));
+        assert_eq!(list["omitted"], 1);
+        let refused = sort(
+            store,
+            "bad",
+            &[(shot, "day.png"), ("bad\u{202e}.png", "night.png")],
+        );
+        assert!(refused["text"].as_str().unwrap().contains("pair 2"));
+        assert_eq!(
+            sort(store, "ok", &[(shot, "shots/day.png")])["text"],
+            "Moved."
+        );
+    });
+}
+
+#[test]
+fn interrupted_plan_never_claims_an_unattempted_rename() {
+    with_store(|store, root| {
+        allow(store, "r");
+        for name in ["a", "b", "c"] {
+            fs::write(root.join(name), name).unwrap();
+        }
+        // The second pair cannot create its parent after the first rename.
+        let result = sort(store, "s", &[("a", "x"), ("b", "x/b"), ("c", "z")]);
+        assert_eq!(result["error"], "refused");
+        // Lose the result before recovery. Another program made the third
+        // rename, and moved the second source somewhere else.
+        store
+            .with(true, |_, p| {
+                for e in &mut p.journal.entries {
+                    e.result = None;
+                    e.undone = false;
+                }
+                Ok(())
+            })
+            .unwrap();
+        fs::rename(root.join("c"), root.join("z")).unwrap();
+        fs::rename(root.join("b"), root.join("elsewhere")).unwrap();
+        store.recovery().unwrap();
+        let preview = store.preview("one", &[json!("r")]).unwrap();
+        assert_eq!(preview[0]["moves"], json!([["s", "x"]]));
+        assert!(preview
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["path"] == "z" && e["untouched"] == true));
+        assert_eq!(undo(store)["skipped"], json!([]));
+        assert_eq!(fs::read(root.join("a")).unwrap(), b"a");
+        assert_eq!(fs::read(root.join("z")).unwrap(), b"c");
+    });
 }

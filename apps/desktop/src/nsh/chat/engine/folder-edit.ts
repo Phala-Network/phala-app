@@ -260,14 +260,23 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
     };
     const inspect = async (chat: string, messageId: string) => {
       const { later, runs } = from(chat, messageId);
-      const files = await control<(Rewound & { steps: string[] })[]>("preview", { chat, runs });
+      type Receipt = Rewound & { steps: string[]; moves?: [string, string][] };
+      const receipts = await control<(Receipt | { untouched: true; path: string; steps: string[] })[]>("preview", { chat, runs });
+      const files = receipts.filter((item): item is Receipt => !("untouched" in item));
       const known = new Set(files.flatMap(({ steps }) => steps));
+      const pairs = new Set(receipts.flatMap((item) => "untouched" in item
+        ? item.steps.map((step) => JSON.stringify([step, item.path]))
+        : (item.moves ?? []).map((pair) => JSON.stringify(pair))));
       const listed = new Set(files.map(({ path }) => path));
       // Of another computer, of a folder that was taken off, or not certain.
       const left = [...new Set(later.flatMap(({ parts }) => parts).flatMap((part) => {
-        if (part.type !== "tool" || !mayHaveWritten(part) || known.has(part.callId)) return [];
-        const paths = part.name === "folder_move" && Array.isArray(part.input.moves) ? part.input.moves.map((pair) => pair?.to) : [part.input.path];
-        return paths.filter((path): path is string => typeof path === "string" && !listed.has(path));
+        if (part.type !== "tool" || !mayHaveWritten(part)) return [];
+        if (part.name === "folder_move" && Array.isArray(part.input.moves)) {
+          return part.input.moves.map((pair) => pair?.to).filter((path): path is string =>
+            typeof path === "string" && !pairs.has(JSON.stringify([part.callId, path])));
+        }
+        const path = part.input.path;
+        return !known.has(part.callId) && typeof path === "string" && !listed.has(path) ? [path] : [];
       }))];
       return { files, left };
     };

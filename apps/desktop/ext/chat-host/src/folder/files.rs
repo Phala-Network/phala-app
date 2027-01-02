@@ -5,7 +5,6 @@ use std::{
     io::{self, Read},
     path::Path,
     sync::{Arc, LazyLock, Mutex, Weak},
-    time::SystemTime,
 };
 
 use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptionsExt, OpenOptionsFollowExt};
@@ -29,13 +28,16 @@ fn require(ok: bool) -> io::Result<()> {
 pub(super) struct Identity {
     pub(super) device: u64,
     inode: u64,
-    created: Option<SystemTime>,
+    // NTFS can tunnel creation time from a previous occupant of a name.
+    #[cfg(not(windows))]
+    created: Option<std::time::SystemTime>,
 }
 
 pub(super) fn identity(meta: &Metadata) -> Identity {
     Identity {
         device: meta.dev(),
         inode: meta.ino(),
+        #[cfg(not(windows))]
         created: meta.created().ok().map(|t| t.into_std()),
     }
 }
@@ -58,13 +60,20 @@ pub(super) fn queue(id: Identity) -> io::Result<Arc<Mutex<()>>> {
 pub(super) struct Root {
     pub dir: Dir,
     pub id: Identity,
+    #[cfg(all(feature = "folder-move", target_os = "macos"))]
+    picked: std::path::PathBuf,
 }
 
 impl Root {
     pub fn open(picked: &Path) -> io::Result<Self> {
         let dir = Dir::open_ambient_dir(picked, cap_std::ambient_authority())?;
         let id = identity(&dir.dir_metadata()?);
-        Ok(Self { dir, id })
+        Ok(Self {
+            dir,
+            id,
+            #[cfg(all(feature = "folder-move", target_os = "macos"))]
+            picked: picked.into(),
+        })
     }
 
     /// Never follow the old name to a replacement after the folder moved.
@@ -72,14 +81,38 @@ impl Root {
         require(Self::open(picked)?.id == self.id)
     }
 
+    // Check the picked directory and each component after ruling out links.
+    pub(super) fn visible(&self, _path: &str, _meta: &Metadata) -> io::Result<()> {
+        #[cfg(all(feature = "folder-move", windows))]
+        require(cap_fs_ext::OsMetadataExt::file_attributes(_meta) & 2 == 0)?;
+        #[cfg(all(feature = "folder-move", target_os = "macos"))]
+        finder_visible(&self.picked.join(_path), _meta.is_dir())?;
+        Ok(())
+    }
+
     pub(super) fn directory(&self, path: &str) -> io::Result<Dir> {
+        self.walk(path, |_, _| Ok(()))
+    }
+
+    pub(super) fn walk(
+        &self,
+        path: &str,
+        check: impl Fn(&Dir, &str) -> io::Result<()>,
+    ) -> io::Result<Dir> {
         let mut here = self.dir.try_clone()?;
+        #[cfg(all(feature = "folder-move", any(windows, target_os = "macos")))]
+        self.visible("", &here.dir_metadata()?)?;
         if !path.is_empty() {
             require(path.len() <= 2048 && path.split('/').count() <= DEPTH)?;
+            let mut end = 0;
             for name in path.split('/') {
                 require(component(name))?;
                 let before = here.symlink_metadata(name)?;
                 require(before.is_dir() && plain(&before) && before.dev() == self.id.device)?;
+                end += name.len();
+                self.visible(&path[..end], &before)?;
+                check(&here, name)?;
+                end += 1;
                 here = here.open_dir_nofollow(name)?;
                 require(identity(&here.dir_metadata()?) == identity(&before))?;
             }
@@ -98,6 +131,7 @@ impl Root {
         let dir = self.directory(parent)?;
         let meta = dir.symlink_metadata(name)?;
         require(regular(&meta) && meta.dev() == self.id.device && meta.len() <= MAX_BYTES)?;
+        self.visible(path, &meta)?;
         Ok((dir, name.into(), meta))
     }
 
@@ -182,6 +216,9 @@ impl Root {
                     found.truncated = true;
                     continue;
                 }
+                if (all && !visible(&relative)) || self.visible(&relative, &meta).is_err() {
+                    continue;
+                }
                 if meta.is_dir() {
                     if search.is_some() {
                         visit.push(relative);
@@ -189,7 +226,7 @@ impl Root {
                         found.paths.push(format!("{relative}/"));
                     }
                 } else if regular(&meta)
-                    && (all && visible(&relative) || document(&name) && meta.len() <= MAX_BYTES)
+                    && (all || document(&name) && meta.len() <= MAX_BYTES)
                     && query
                         .as_ref()
                         .is_none_or(|q| name.to_lowercase().contains(q))
@@ -203,6 +240,9 @@ impl Root {
                 break;
             }
         }
+        if all {
+            found.omitted = ENTRIES - left - found.paths.len();
+        }
         found.paths.sort();
         Ok(found)
     }
@@ -212,11 +252,12 @@ impl Root {
 pub(super) struct List {
     pub paths: Vec<String>,
     pub truncated: bool,
+    pub omitted: usize,
 }
 
 fn visible(_path: &str) -> bool {
     #[cfg(feature = "folder-move")]
-    return super::destination::relative(_path);
+    return super::destination::movable(_path);
     #[cfg(not(feature = "folder-move"))]
     false
 }
@@ -266,4 +307,32 @@ fn document(name: &str) -> bool {
                 "md" | "txt" | "csv" | "xlsx" | "docx" | "pdf"
             )
         })
+}
+
+#[cfg(all(feature = "folder-move", target_os = "macos"))]
+#[allow(unsafe_code)]
+fn finder_visible(path: &Path, directory: bool) -> io::Result<()> {
+    use objc2_foundation::{
+        NSArray, NSNumber, NSString, NSURLIsHiddenKey, NSURLIsPackageKey, NSURL,
+    };
+    let url = NSURL::fileURLWithPath_isDirectory(
+        &NSString::from_str(path.to_str().ok_or_else(refused)?),
+        directory,
+    );
+    // SAFETY: Foundation exports these immutable resource keys on all supported macOS versions.
+    let keys = unsafe { [NSURLIsHiddenKey, NSURLIsPackageKey] };
+    let keys = if directory { &keys[..] } else { &keys[..1] };
+    let values = url
+        .resourceValuesForKeys_error(&NSArray::from_slice(keys))
+        .map_err(|_| refused())?;
+    for key in keys {
+        let value = values.objectForKey(key).ok_or_else(refused)?;
+        require(
+            !value
+                .downcast_ref::<NSNumber>()
+                .ok_or_else(refused)?
+                .boolValue(),
+        )?;
+    }
+    Ok(())
 }

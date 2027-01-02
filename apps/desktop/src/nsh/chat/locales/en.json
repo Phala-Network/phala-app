@@ -1019,7 +1019,7 @@
   "error.forbidden": "This account is not allowed to do this.",
   "folder.allowTitle": "Allow access to %{name}?",
   "folder.allow": "Allow",
-  "folder.noticeMove": "Chat can read documents, create files, change text files, and move and rename files of any type in every chat using this folder. Auto can do this without asking again. File names and documents used leave this device. With web search on, words from files may go to the search provider.",
+  "folder.noticeMove": "Chat can read documents, create files, change text files, and move and rename files of any type in every chat using this folder. Auto can do this without asking again. The names of all visible files and the documents Chat uses leave this device. With web search on, words from files may go to the search provider.",
   "folder.notice": "Files used in this chat leave this device. With web search on, words from files may go to the search provider.",
   "error.folderKeyLost": "The key for this folder is missing. Your question was not sent.",
   "error.folderNoKeyStore": "This computer cannot open the key store for this folder. Your question was not sent.",

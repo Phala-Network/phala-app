@@ -38,8 +38,11 @@ impl Store<'_> {
                 .unbroken(chat, &chain)
                 .and_then(|grant| {
                     #[cfg(feature = "folder-move")]
-                    if chain[0].moved() {
-                        return moving::current(&grant.open()?, &chain);
+                    {
+                        self.check_names(&grant, &chain, None, |e| covers(e, chat, runs))?;
+                        if chain[0].moved() {
+                            return moving::current(&grant.open()?, &chain);
+                        }
                     }
                     Ok(hash(&open(&grant, &chain[0])?.bytes()?) == chain[0].hash)
                 })
@@ -49,10 +52,29 @@ impl Store<'_> {
             let mut file =
                 json!({"path":chain[0].path,"steps":steps,"created":created,"kept":kept});
             if let Some(first) = chain.iter().rev().find(|e| e.moved()) {
-                file["restore"] = json!(first.origin())
+                file["restore"] = json!(first.origin());
+                file["moves"] = json!(chain
+                    .iter()
+                    .filter(|e| e.moved())
+                    .map(|e| (&e.step, &e.path))
+                    .collect::<Vec<_>>());
             }
             files.push(file);
         }
+        // Suppress the untouched tail even when no move was verified.
+        #[cfg(feature = "folder-move")]
+        self.with(false, |_, p| {
+            for e in &p.journal.entries {
+                if e.chat == chat
+                    && runs.iter().any(|run| run == &e.run)
+                    && e.undone
+                    && matches!(e.kind, journal::Kind::Moved { armed: false, .. })
+                {
+                    files.push(json!({"untouched":true,"path":e.path,"steps":[e.step]}));
+                }
+            }
+            Ok(())
+        })?;
         Ok(Value::Array(files))
     }
 
@@ -344,7 +366,7 @@ impl Store<'_> {
                 return Err(denied());
             }
         }
-        let grant = self.with(false, |_, p| {
+        self.with(false, |_, p| {
             if p.journal.reserved(&entry.identity, Some(&entry.temporary)) {
                 return Err(denied());
             }
@@ -353,21 +375,59 @@ impl Store<'_> {
                 .find(|g| g.id == entry.grant)
                 .cloned()
                 .ok_or_else(denied)
-        })?;
-        #[cfg(feature = "folder-move")]
-        if chain.iter().any(Entry::moved) {
-            let root = grant.open()?;
-            for e in chain.iter().filter(|e| e.moved()) {
-                moving::free(
-                    &root,
-                    e.origin(),
-                    e.identity.as_ref().ok_or_else(denied)?,
-                    false,
-                )?;
+        })
+    }
+
+    // The journal is already in reverse publication order. A later move
+    // can still free an earlier name, including a swap through a third name.
+    #[cfg(feature = "folder-move")]
+    fn check_names(
+        &self,
+        grant: &Grant,
+        chain: &[Entry],
+        now: Option<&str>,
+        pending: impl Fn(&Entry) -> bool,
+    ) -> io::Result<()> {
+        if !chain.iter().any(Entry::moved) {
+            return Ok(());
+        }
+        let root = grant.open()?;
+        #[cfg(windows)]
+        moving::stable_numbers(&root)?;
+        for e in chain.iter().filter(|e| e.moved()) {
+            if !moving::valid_pair(e.origin(), &e.path) {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            let at = match moving::occupant(&root, e.origin(), false) {
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                    // Never recreate a former parent the person removed.
+                    root.check(&grant.path)?;
+                    return Err(io::ErrorKind::AlreadyExists.into());
+                }
+                result => result?,
+            };
+            if at.is_none() || at == e.identity {
+                continue;
+            }
+            let leaving = self.with(false, |_, p| {
+                Ok(p.journal.entries.iter().any(|other| {
+                    other.moved()
+                        && other.grant == e.grant
+                        && other.path == e.origin()
+                        && other.identity == at
+                        && pending(other)
+                }))
+            })?;
+            if !leaving {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+            if now == Some(&e.temporary) {
+                return Err(io::ErrorKind::WouldBlock.into());
             }
         }
-        Ok(grant)
+        Ok(())
     }
+
     fn undo(&self, chat: &str, record: &Rewind, chain: &[Entry]) -> io::Result<bool> {
         let entry = &chain[0];
         let grant = match self.unbroken(chat, chain) {
@@ -377,6 +437,15 @@ impl Store<'_> {
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Ok(true),
             Err(error) => return Err(error),
         };
+        #[cfg(feature = "folder-move")]
+        if let Err(error) = self.check_names(&grant, chain, Some(&entry.temporary), |e| {
+            record.remaining.contains(&e.temporary)
+        }) {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                return Ok(true);
+            }
+            return Err(error);
+        }
         let started = record.writing(&entry.temporary);
         let intent = || {
             self.with(true, |_, p| {

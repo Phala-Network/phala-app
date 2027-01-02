@@ -24,7 +24,7 @@ export interface Trusted extends Chosen {
   available: boolean;
 }
 type Blocked = "noKeyStore" | "lostKey";
-interface List { paths: string[]; truncated: boolean }
+interface List { paths: string[]; truncated: boolean; omitted?: number }
 type LocalResult = FolderResult & { version?: [string, string] };
 interface Session { moving?: boolean; edit?: boolean; create?: boolean; token: string; expires?: number; grants?: string[]; results: Record<string, FolderResult>; versions?: Record<string, string> }
 
@@ -172,7 +172,10 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     const search = name === "folder_search";
     if (search && (typeof query !== "string" || !query.trim() || query.length > 256 || (by !== "name" && by !== "text"))) return invalid;
     const listed = await control<List>("list", { run, folder, path, until, search: search ? by === "name" ? query : "" : undefined });
-    if (!search || by !== "text" || typeof query !== "string") return { step, text: limited(listed.paths.join("\n"), listed.truncated) };
+    if (!search || by !== "text" || typeof query !== "string") {
+      const note = listed.omitted ? `[Names omitted: ${listed.omitted}]\n` : "";
+      return { step, text: limited(note + listed.paths.join("\n"), listed.truncated) };
+    }
     if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) return invalid;
     const matches = textSearch(query, offset);
     let partial = listed.truncated;

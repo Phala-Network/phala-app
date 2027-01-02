@@ -470,7 +470,7 @@ impl Entry {
         let (parent, name) = split(&self.path);
         let dir = root.directory(parent)?;
         #[cfg(windows)]
-        destination::opened(&root.dir, &dir)?;
+        destination::opened(&root.dir, &dir, false)?;
         let directory = identity(&dir.dir_metadata()?);
         let mut options = OpenOptions::new();
         options
@@ -518,7 +518,7 @@ impl Entry {
                 return Err(denied());
             }
             #[cfg(windows)]
-            destination::opened(&root.dir, &dir)?;
+            destination::opened(&root.dir, &dir, false)?;
             check()?;
             #[cfg(unix)]
             rustix::fs::renameat_with(

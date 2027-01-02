@@ -116,10 +116,15 @@ const initial: Conversation = {
     user("second", "a", 5), reply("b", "second", 6)],
 };
 
-async function saved() {
+async function saved(partial?: { verified: boolean }) {
   const disk = memoryStorage();
   const device = memoryStorage();
-  for (const item of recordsOf(initial)) await disk.write(item);
+  const messages = initial.messages.map((m): Message => m.id === "b" && partial ? {
+    ...m, parts: [{ type: "tool", callId: "sort", name: "folder_move", state: "output-error", error: "refused",
+      input: { folder: 0, moves: ["a", "b", "c"].map((from) => ({ from, to: "out/" + from })) },
+      output: { text: "Could not verify the complete plan." } }],
+  } : m);
+  for (const item of recordsOf({ ...initial, messages })) await disk.write(item);
   let revision = 8;
   const storage: ChatStorage = { ...disk, heads: async () => (await disk.heads()).map((head) => ({ ...head, state: revision })) };
   const service = fakeService({ chats: storage, answer: () => ({ text: "done" }) });
@@ -138,6 +143,10 @@ async function saved() {
   const original = host.control;
   host.control = async (account, request) => {
     const { action, phase, data } = JSON.parse(request);
+    if (action === "preview" && partial) return JSON.stringify([
+      ...(partial.verified ? [{ path: "out/a", steps: ["sort"], moves: [["sort", "out/a"]], kept: false, created: false }] : []),
+      { path: "out/c", steps: ["sort"], untouched: true },
+    ]);
     if (action === "recovery" && locked) throw new Error("Keychain locked");
     if (action === "recovery") return JSON.stringify({
       backups: review ? [{ chat: "chat", run: "r", step: "s", at: 101, path: "mine.md", grant: "workshop", folder: "/Samples/Workshop", waiting: false }] : [],
@@ -392,4 +401,13 @@ test("a paused Rewind resumes on its own in an unchanged conversation", async ()
   expect(controls.paused().size).toBe(0);
   expect(box.draft().text).toBe("second");
   await close();
+});
+
+test("Rewind names each unverified move and omits pairs never attempted", async () => {
+  for (const verified of [true, false]) {
+    const { controls, close } = await (await saved({ verified })).open();
+    const files = await controls.look("chat", "second");
+    expect(files.map(({ path, kept }) => [path, kept])).toEqual([["out/a", !verified], ["out/b", true]]);
+    await close();
+  }
 });

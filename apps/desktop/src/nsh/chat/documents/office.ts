@@ -136,6 +136,8 @@ const ENTITIES: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"'
 const decode = (text: string) => text.includes("&") ? text.replace(/&(?:#x([\da-f]{1,6})|#(\d{1,7})|(\w+));/gi, (all, hex?: string, decimal?: string, name?: string) => {
   if (name) return ENTITIES[name] ?? all;
   const code = hex ? parseInt(hex, 16) : Number(decimal);
+  // XML references denote individual Unicode scalar values, never UTF-16 halves.
+  if (code >= 0xd800 && code <= 0xdfff) return "\ufffd";
   return code <= 0x10ffff ? String.fromCodePoint(code) : "";
 }) : text;
 /** `name` may have a prefix, as in `r:id`: without one, it is the attribute that has none. */
@@ -299,7 +301,7 @@ type Dated = "day" | "time" | "length" | undefined;
 function datedAs(format: string): Dated {
   const bare = format.replace(/"[^"]*"|[\\_*]./g, "").split(";", 1)[0]!;
   if (/\[(?:h+|m+|s+)\]/i.test(bare)) return "length";
-  const letters = bare.replace(/\[[^\]]*\]/g, "").replace(/general/gi, "");
+  const letters = bare.replace(/\[[^[\]]*\]/g, "").replace(/general/gi, "");
   return /[dy]/i.test(letters) ? "day" : /[hs]/i.test(letters) ? "time" : /m/i.test(letters) ? "day" : undefined;
 }
 

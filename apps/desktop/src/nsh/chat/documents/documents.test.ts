@@ -35,6 +35,13 @@ test("a Word file gives its paragraphs, tables and footnotes, each text once", a
   expect(pieces).toEqual(["季度报告 & plan\t AB\nItem\tCost\nshape\n\nA note"]);
 });
 
+test("numeric XML references never leave an unpaired surrogate in the extracted text", async () => {
+  const { pieces } = await open(zip({
+    "word/document.xml": "<w:p><w:t>a&#xD800;b&#57343;c&#x1F986;</w:t></w:p>",
+  }), "docx");
+  expect(pieces).toEqual(["a\ufffdb\ufffdc🦆"]);
+});
+
 test("slides come in the order they are shown, with their notes", async () => {
   const { pieces, unit } = await open(zip({
     "ppt/presentation.xml": '<p:sldIdLst><p:sldId id="256" r:id="r1"/><p:sldId id="257" r:id="r0"/></p:sldIdLst>',
@@ -108,6 +115,11 @@ test("days are those that a spreadsheet shows, from its first one on", async () 
   // Hours that go on beyond a day are no date.
   expect([await shown(1, 1.5), await shown(4, 2), await shown(2, 0.75), await shown(2, 1.5), await shown(3, 12.5), await shown(0, -3)]).toEqual(["36:00:00", "48:00:00", "18:00:00", "12:00:00", "12.5", "-3"]);
 });
+
+test("unclosed brackets in a number format do not stall the spreadsheet reader", async () => {
+  const styles = `<numFmt numFmtId="200" formatCode="${"[".repeat(320_000)}"/>`;
+  expect(await inTime(book('<row><c><v>42</v></c></row>', { styles }), "xlsx")).toBe("read");
+}, 10_000);
 
 test("a long text that many cells share is read once", async () => {
   const rows = Array.from({ length: 750 }, (_, index) => `<row><c r="A${index + 1}" t="s"><v>0</v></c></row>`).join("");

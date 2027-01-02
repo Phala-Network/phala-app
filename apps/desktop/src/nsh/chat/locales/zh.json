@@ -1411,8 +1411,6 @@
   "document.own": "让 Phala 修改…",
   "document.updated": "已修改文档",
   "document.created": "已创建文档",
-  "document.reading": "正在阅读文档",
-  "document.read": "已阅读文档",
   "document.writeFailed": "未能修改文档",
   "document.changing": "正在写文档…",
   "document.interrupted": "文档修改已中断",

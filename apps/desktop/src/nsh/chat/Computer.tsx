@@ -32,8 +32,8 @@ function labelOf(part: ToolPart, active: boolean): string {
   const { name, state, error, output } = part;
   if (documentStep(part)) {
     if (error) return t("document.writeFailed");
-    if (state === "input-available") return t(!active ? "document.interrupted" : name === "document_read" ? "document.reading" : "document.changing");
-    return t(name === "document_read" ? "document.read" : name === "document_create" ? "document.created" : "document.updated");
+    if (state === "input-available") return t(!active ? "document.interrupted" : "document.changing");
+    return t(name === "document_create" ? "document.created" : "document.updated");
   }
   if (folderStep(part)) {
     const action = name === "folder_list" ? "list" : name === "folder_search" ? "search" : name === "folder_read" ? "read" : "step";
@@ -73,7 +73,7 @@ export function ComputerStep(props: { onDocument?: (id: string) => void; part: T
   const written = () => props.part.output?.text?.replace(/\n$/, "") ?? "";
   const note = () => noteOf(props.part);
   const edit = () => props.part.name === "edit_file" && words(props.part.input.old_string) ? { before: words(props.part.input.old_string), after: words(props.part.input.new_string) } : undefined;
-  const document = () => documentStep(props.part) && props.part.state === "output-available" && props.part.name !== "document_read" && props.part.output?.text;
+  const document = () => documentStep(props.part) && props.part.state === "output-available" && props.part.output?.text;
   const opens = () => !documentStep(props.part) && Boolean(input() || edit() || written() || note());
   return (
     // A file that it gave is among those below the reply.

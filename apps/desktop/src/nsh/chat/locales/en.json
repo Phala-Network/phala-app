@@ -1411,8 +1411,6 @@
   "document.own": "Edit with Phala…",
   "document.updated": "Document updated",
   "document.created": "Document created",
-  "document.reading": "Reading document",
-  "document.read": "Read document",
   "document.writeFailed": "Couldn’t change document",
   "document.changing": "Writing document…",
   "document.interrupted": "Document change interrupted",

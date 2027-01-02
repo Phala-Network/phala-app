@@ -490,3 +490,32 @@ fn changed_device_needs_a_new_pick_and_never_transfers_an_existing_run() {
     assert_eq!(saved.grants.len(), 1);
     assert!(store.control(begin("new")).is_ok());
 }
+
+#[cfg(windows)]
+#[test]
+fn junctions_hard_links_and_alternate_streams_are_not_documents() {
+    let top = tempfile::tempdir().unwrap();
+    let child = top.path().join("reports");
+    fs::create_dir(&child).unwrap();
+    fs::write(top.path().join("secret.txt"), "outside").unwrap();
+    fs::hard_link(top.path().join("secret.txt"), child.join("hard.txt")).unwrap();
+    fs::write(child.join("plain.txt"), "plain").unwrap();
+    fs::write(child.join("plain.txt:hidden.txt"), "hidden").unwrap();
+    assert!(std::process::Command::new("cmd.exe")
+        .current_dir(&child)
+        .args(["/D", "/C", "mklink", "/J", "junction", ".."])
+        .status()
+        .unwrap()
+        .success());
+    let root = Root::open(&child).unwrap();
+    assert_eq!(root.list("", Some("")).unwrap().paths, ["plain.txt"]);
+    assert_eq!(root.read("plain.txt", || {}).unwrap(), b"plain");
+    for path in [
+        "junction/secret.txt",
+        "hard.txt",
+        "plain.txt:hidden.txt",
+        "plain.txt::$DATA",
+    ] {
+        assert!(root.read(path, || {}).is_err(), "{path}");
+    }
+}

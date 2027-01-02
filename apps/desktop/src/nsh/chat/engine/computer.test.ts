@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import { utf8 } from "../service/bytes";
-import { uploadNames } from "./asking";
+import { uploadNames } from "./names";
 import { createChatEngine } from "./engine";
 import { fakeService } from "./fake-service";
 import { type ChatStorage, memoryStorage, memoryValues } from "./storage";

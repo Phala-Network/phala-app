@@ -1,13 +1,16 @@
 // The documents beside the open chat, for its page: which there are, the one that is open, and the one that
 // goes along with the next question. What is written and how it is saved is in `engine/documents.ts`.
 import { cleanup, computed, effect, lifecycle, signal, untracked } from "nsh";
+import { roomFor } from "./attachments";
+import type { createUnsent } from "./unsent";
 import { notify } from "../ui/Notifications";
 import { createDocuments, MAX_DOCUMENTS, type Pen } from "./engine/documents";
 import { SESSION } from "./engine/drafts";
 import type { DocumentRecord, documentRecords } from "./engine/records";
 import type { ChatStorage } from "./engine/storage";
-import { documentIn, MAX_STORED, type StoredDocument } from "./engine/stored";
-import { ChatError, type Conversation, type FilePart } from "./engine/types";
+import { documentBackup } from "./engine/document-backup";
+import { MAX_STORED, type StoredDocument } from "./engine/stored";
+import { type Attachment, type ChatModel, type Project, type Conversation, type FilePart } from "./engine/types";
 import { t } from "./i18n";
 import { fileName, titleOf } from "./preview/find";
 import { lettersIn } from "./preview/writing";
@@ -47,17 +50,9 @@ const PAUSE = 300;
 /** How long is waited for what is being saved at the end of the page, and for the device. */
 const LAST = 2000;
 const late = () => new Promise<undefined>((resolve) => setTimeout(resolve, LAST));
-/** How many chats are read at once. */
-const AT_ONCE = 200;
 
-export function createBeside({ service: records, storage, device, offered, confirmed, reachable, chat, changed }: BesideOptions) {
-  /** Nothing is written, nor asked to write it, unless the service offers documents. */
-  const guarded = <Given extends unknown[], Answer>(ask: (...given: Given) => Promise<Answer>) => async (...given: Given) => {
-    if (!untracked(confirmed)) throw new ChatError("service", "Documents are not offered.");
-    return ask(...given);
-  };
-  const { list, exists, gone, write, erase, restore } = records;
-  const service = { ...records, list: guarded(list), exists: guarded(exists), gone: gone && guarded(gone), write: guarded(write), erase: guarded(erase), restore: guarded(restore) };
+export function createBeside({ service, storage, device, offered, confirmed, reachable, chat, changed }: BesideOptions) {
+  const { list } = service;
   const core = signal<ReturnType<typeof createDocuments> | undefined>(undefined);
   const lifetime = new AbortController();
   // Also while they are not offered: words may wait here from before.
@@ -196,29 +191,33 @@ export function createBeside({ service: records, storage, device, offered, confi
     sent: (file?: FilePart | null) => { if (!chosen()?.shows && chosen()?.pen.current().value.id === file?.id) chosen.set(undefined); },
     /** These chats with their documents, for a backup, and with the words that only this device has. `unread`: the chats of which one cannot be read. `missed`: so are words that wait on this device. */
     async withDocuments(chats: readonly Conversation[]) {
-      const found = new Map<string, StoredDocument[]>();
-      const unread = new Set<string>();
       await Promise.race([begun.then(() => recovery), late()]);
       // Both before the service is asked: one that is saved meanwhile is in neither otherwise. What recovery has not brought by now is missed.
       const left = await Promise.race([device.then((own) => own?.heads() ?? []).catch(() => undefined), late()]);
       const mine = pending();
       const missed = !left || left.some(({ chat: key }) => key.startsWith(SESSION) && !mine.some((one) => one.holds(key)));
-      for (let from = 0; from < chats.length; from += AT_ONCE) {
-        // All was read for the messages just now.
-        const read = await storage.records(chats.slice(from, from + AT_ONCE).map(({ id }) => id), () => 0, true);
-        for (const id of read.partial ?? []) unread.add(id);
-        for (const record of read) {
-          try {
-            const value = record.id !== record.chat && documentIn(record);
-            if (value && !value.erased) found.set(record.chat, [...found.get(record.chat) ?? [], value]);
-          } catch { unread.add(record.chat); }
-        }
-      }
-      for (const { chat: id, value } of mine.map((one) => one.current())) {
-        const other = found.get(id)?.find((one) => one.id === value.id);
-        if (other?.text !== value.text) found.set(id, [...found.get(id) ?? [], other ? { ...value, id: crypto.randomUUID(), copy: true } : value]);
-      }
-      return { missed, chats: chats.map((one) => found.has(one.id) ? { ...one, documents: found.get(one.id) } : one), unread };
+      return documentBackup(storage, chats, mine.map((one) => one.current()), missed);
     },
   };
+}
+
+/** Keep the document chosen at Send, even if the user moves on while files are read. */
+export function documentDraft(beside: ReturnType<typeof createBeside>, unsent: ReturnType<typeof createUnsent>, selected: () => Conversation, modelIn: (chat: Conversation) => ChatModel | undefined, projects: () => readonly Project[]) {
+  /** Whether the model can read the document that is to go along, beside the rest. */
+  const documentFits = (file: FilePart, chat = selected()) => roomFor([...unsent.draft(chat.id).attachments, file], modelIn(chat), projects().find(({ id }) => id === chat.project)?.files.reduce((size, { textSize }) => size + textSize, 0)) >= 0;
+  /** The document that goes with the next question of the open chat, or with the one that waits for its files. */
+  const along = () => { const { goesTo } = unsent.draft(); return goesTo ? beside.taken()[goesTo] ?? undefined : beside.file(); };
+  const hold = (chat: Conversation, file?: FilePart | null) =>
+    beside.taken.update((all) => ({ ...all, [chat.id]: file && documentFits(file, chat) ? file : null }));
+  function withDocument<T>(chat: Conversation, file: FilePart | null | undefined, send: () => T): T {
+    const { id } = chat;
+    const take = (change: (attachments: readonly Attachment[]) => readonly Attachment[]) => unsent.writeDraft((draft) => ({ ...draft, attachments: change(draft.attachments) }), id);
+    const files = file && documentFits(file, chat) ? [{ ...file, id: crypto.randomUUID() }] : [];
+    if (files.length) take((before) => [...before, ...files]);
+    const gone = send();
+    if (gone) beside.sent(file);
+    else if (files.length) take((after) => after.filter((part) => part.id !== files[0]?.id));
+    return gone;
+  }
+  return { along, documentFits, hold, withDocument };
 }

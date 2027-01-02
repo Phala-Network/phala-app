@@ -4,7 +4,7 @@ import { Button, Field, Sheet } from "../ui";
 import { ask, canAsk, choose, confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
 import { savedChat } from "./address";
-import { documentTitle } from "./beside";
+import { documentTitle } from "./package/documents-ui";
 import { deleteDate, overdue } from "./engine/auto-delete";
 import type { Asked } from "./engine/engine";
 import { fileName, toJson, toMarkdown } from "./engine/history";
@@ -141,7 +141,9 @@ export async function deleteMessage(store: ChatStore, { id: messageId }: Message
     announce(t("erase.done"));
     return true;
   } catch (error) {
-    if (error instanceof ChatError && error.kind === "conflict" && !again) return deleteMessage(store, message, true);
+    if (error instanceof ChatError && error.kind === "conflict") {
+      return store.selected().id === chat && deleteMessage(store, message, true);
+    }
     notify(t("erase.failed"), "danger");
     return false;
   }

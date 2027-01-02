@@ -10,6 +10,7 @@ import { type Bytes, fromBase64, fromUtf8, readAll, randomBytes, toBase64, utf8 
 import { type RecordCipher, Unanswered } from "./channel";
 import { type AccountKey, idFrom, unwrapChatKey, wrapChatKey } from "./keys";
 import { refusedWith, shutOut, type VaultService } from "./service";
+import { runFileSender } from "../package/computer";
 import { sumOf } from "./sum";
 
 interface WrappedKey {
@@ -1102,13 +1103,7 @@ export function vaultChats({ service, key: account, cipher, copy }: {
       const [key, sealed] = [await knownKey(chat), await fetchBlob(chat, id)];
       return key && sealed && new Uint8Array(await cipher.openBlob(key, { vault, chat, blob: id }, sealed));
     },
-    async sendRunFile(run, chat, { id, data }, signal) {
-      const key = await knownKey(chat);
-      if (!key) throw new ChatError("notFound", "The computer is gone.");
-      const sealed = await cipher.sealBlob(key, { vault, chat, blob: id }, data);
-      signal.throwIfAborted();
-      await send({ method: "PUT", path: `/v1/runs/${run}/files/${id}`, body: sealed, signal });
-    },
+    sendRunFile: runFileSender(vault, knownKey, cipher, send),
     async removeBlob(chat, id) {
       await send({ method: "DELETE", path: `/v1/chats/${chat}/blobs/${id}` });
       await copy.removeItem(blobAt(chat, id));

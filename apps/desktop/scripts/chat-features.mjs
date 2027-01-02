@@ -1,0 +1,16 @@
+import { copyFile } from "node:fs/promises";
+import path from "node:path";
+import targets from "./features.json" with { type: "json" };
+
+const root = path.resolve(import.meta.dirname, "..");
+
+/** Select static imports in the staged copy. A phone starts with the web copy but has its own selection. */
+export async function selectFeatures(directory, target, features = targets[target].features) {
+  const folder = "src/nsh/chat/package";
+  for (const name of ["documents", "computer"]) {
+    for (const file of [`${name}.ts`, `${name}-ui.ts`]) {
+      const source = features.includes(name) ? file : `without-${file}`;
+      await copyFile(path.join(root, folder, source), path.join(directory, folder, file));
+    }
+  }
+}

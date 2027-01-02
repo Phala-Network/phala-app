@@ -1,3 +1,9 @@
+import type { AskingOptions } from "./asking";
+import { uuidv7 } from "./ids";
+import { applyEvent, beginRun, weakest } from "./reply";
+import { textOf } from "./tree";
+import { ChatError, type Turn } from "./types";
+
 // Asks a model to write one passage of a document anew. The run is not stored and has no tools:
 // the document is the author's own matter, and whatever it says can change nothing but the passage.
 
@@ -42,4 +48,41 @@ export function cleanPassage(answer: string, passage: string): string {
   const quoted = /^["“「『«]([^"“”「」『』«»]*)["”」』»]$/.exec(text);
   if (quoted && !/^\s*["“「『«]/.test(passage)) text = quoted[1]!.trim();
   return text;
+}
+
+export function createRewrite({ now, newId, transport, answered, chats: { lifetime } }: AskingOptions) {
+  /**
+   * Has a model write one passage of a document anew, in a run that is not stored. Rejects when it
+   * could not, or only in part, so that nothing is changed then.
+   */
+  return async (passage: Passage, wish: string, model: string, signal: AbortSignal): Promise<{ text: string; verified: boolean }> => {
+    const at = now();
+    const turn: Turn = {
+      id: uuidv7(at), model, instructions: rewriteInstructions,
+      messages: [{ role: "user", id: newId(), parentId: null, createdAt: at, parts: [{ type: "text", text: rewriteQuestion(passage, wish) }] }],
+    };
+    let reply = beginRun({ role: "assistant", id: newId(), parentId: null, createdAt: at, model, status: "streaming", parts: [], responses: [], run: { id: turn.id, cursor: 0, at, state: "open" } }, { id: turn.id, startedAt: at });
+    const stopped = AbortSignal.any([signal, lifetime.signal]);
+    const stop = () => void transport.cancel(turn.id).catch(() => {});
+    stopped.addEventListener("abort", stop, { once: true });
+    try {
+      stopped.throwIfAborted();
+      await answered(transport.start(turn, stopped));
+      let [finished, ended] = [false, false];
+      for await (const item of transport.follow(turn.id, 0, stopped)) {
+        if (item === "alive") continue;
+        reply = applyEvent(reply, item);
+        finished ||= item.event.type === "finish" && !item.event.truncated;
+        ended ||= item.event.type === "end" && item.event.state === "done";
+      }
+      stopped.throwIfAborted();
+      if (reply.error) throw new ChatError(reply.error.kind, reply.error.message);
+      const text = cleanPassage(textOf(reply), passage.text);
+      if (!finished || !ended || !text) throw new ChatError("interrupted", "The passage is not whole.");
+      const found = await Promise.all(reply.responses.flatMap(({ receipt }) => receipt ? answered(transport.check(receipt, model, stopped)).catch(() => ({ state: "unreachable" as const })) : []));
+      return { text, verified: weakest(reply.responses, found)?.state === "verified" };
+    } finally {
+      stopped.removeEventListener("abort", stop);
+    }
+  };
 }

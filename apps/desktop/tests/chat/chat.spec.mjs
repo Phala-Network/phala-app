@@ -543,7 +543,7 @@ for (const [which, how] of [[0, "hangs"], [1, "is refused"]]) {
       await expect(other.getByText("You said: Meanwhile")).toBeVisible();
     });
     await other.reload();
-    await expect(other.getByText("You said: Meanwhile")).toBeVisible();
+    await expect(other.getByText("You said: Meanwhile")).toBeVisible(which === 0 ? { timeout: 30_000 } : {});
     await expect(encrypted(other)).toBeVisible();
   });
 }
@@ -3036,18 +3036,18 @@ test("a deleted document beside the chat comes back, stays when its reply goes, 
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(paper(page)).toHaveCount(0);
   await expect(page.getByText("Goes with your question")).toHaveCount(0);
-  // A chat without a message still leads to its document, also on a phone.
-  await list.getByRole("button", { name: `Restore ${title}`, exact: true }).click();
-  await expect(page.getByRole("button", { name: "Documents", exact: true })).toBeVisible({ timeout: 30_000 });
+  // The other device restores the document while the deletion question is open.
   const dialog = await remove();
   const confirm = dialog.getByRole("button", { name: "Delete", exact: true });
+  await expect(confirm).toBeVisible();
+  await list.getByRole("button", { name: `Restore ${title}`, exact: true }).click();
+  await expect(list.getByRole("button", { name: `Open ${title}`, exact: true })).toBeVisible();
   await confirm.click();
-  // The restore can reach the document list before the chat. Then it asks again.
-  const changed = dialog.filter({ hasText: "This chat has changed in the meantime" });
-  const actions = page.getByRole("button", { name: "More actions" });
-  await expect.poll(async () => await changed.isVisible() || await actions.count() === 0).toBe(true);
-  if (await changed.isVisible()) await confirm.click();
-  await expect(actions).toHaveCount(0);
+  await expect(dialog).toContainText("This chat has changed in the meantime");
+  await confirm.click();
+  await expect(page.getByRole("button", { name: "More actions" })).toHaveCount(0);
+  // A chat without a message still leads to its document, also on a phone.
+  await expect(page.getByRole("button", { name: "Documents", exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("navigation", { name: "Chats" })).toHaveCount(0);
   await page.getByRole("button", { name: /^Options for/ }).click();

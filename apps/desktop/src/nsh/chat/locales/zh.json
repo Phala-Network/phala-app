@@ -1362,7 +1362,6 @@
   "old.loss.shown.one": "无法确定这个聊天上次打开的是哪个版本。",
   "old.loss.shown.other": "无法确定 %{count} 个聊天上次打开的是哪个版本。",
   "export.documents": "有些文档内容只在此设备或另一个窗口中，无法读取。",
-  "import.documentsOff": "这些聊天中的文档不会导入，因为服务目前不接受文档。",
   "document.write": "作为文档编辑",
   "document.list": "文档",
   "document.region": "文档：%{title}",

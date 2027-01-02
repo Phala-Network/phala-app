@@ -57,7 +57,16 @@ test("signs in with the browser flow, sends, switches what pays, the account and
   await app.press("text:A title from the model");
   await app.waitFor("text:You said: Hello from the desktop", long);
   await app.press("label:/^Account: /");
+  const started = performance.now();
   await app.press("text:Sign out");
+  // The confirmation waits for other accounts, shared links and pending deletions.
+  try {
+    await app.waitFor("role:button[Sign out]", long);
+  } catch (error) {
+    console.log(`Sign-out confirmation missing after ${Math.round(performance.now() - started)} ms`);
+    throw error;
+  }
+  console.log(`Sign-out confirmation appeared after ${Math.round(performance.now() - started)} ms`);
   await app.press("role:button[Sign out]");
   await app.waitFor("role:button[Continue with Phala]", long);
   expect(app.shows("text:You said: Hello from the desktop")).toBe(false);

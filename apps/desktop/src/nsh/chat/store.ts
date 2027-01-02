@@ -1,5 +1,7 @@
 import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked } from "nsh";
-import { createBeside } from "./beside";
+import { usesComputer } from "./package/computer";
+import { editsDocuments } from "./package/documents";
+import { createBeside, documentDraft } from "./package/documents-ui";
 import { createDictations, type Speech } from "./dictation";
 import { type AllDone, type Asked, createChatEngine, type ChatEngine } from "./engine/engine";
 import { isRefused, type Link, linksIn, mayHoldSecret } from "./engine/links";
@@ -10,7 +12,7 @@ import type { ChatStorage, KeyValues } from "./engine/storage";
 import { allowsComputer } from "./engine/state";
 import { activePath } from "./engine/tree";
 import type { PhoneUser } from "./AppLock";
-import { originalOf, roomFor, type ShrinkPicture, type TakePhoto } from "./attachments";
+import { originalOf, type ShrinkPicture, type TakePhoto } from "./attachments";
 import { createPush, type PushDevice } from "./push";
 import { noticeReply, noticesOn, noticesWanted } from "./reply-notice";
 import type { ReadPdf } from "./documents/document";
@@ -21,7 +23,7 @@ import type { Shares } from "./service/shares";
 import { createSharedLinks } from "./share/links";
 import { createReadAloud, type Voices } from "./read-aloud";
 import { createUnsent, type ErasedNews, NEW } from "./unsent";
-import { type Attachment, ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type FilePart, type Message, type WholeProject } from "./engine/types";
+import { type Attachment, ChatError, type ChatModel, type ChatState, type ChatTransport, type Conversation, type Features, type Message, type WholeProject } from "./engine/types";
 import { t } from "./i18n";
 import { defaultModel } from "./models";
 import { createThinking, startThinking } from "./thinking";
@@ -140,6 +142,7 @@ export function createChatStore(options: ChatStoreOptions) {
     contextLength: (model) => untracked(() => models().find(({ id }) => id === model)?.contextLength),
     onChange: (state) => publish(state),
     searches: (model) => untracked(() => searches(model)),
+    editsDocuments: () => untracked(() => Boolean(features()?.documents)),
     readsLinks: (model) => untracked(() => readsLinks(model)),
     researches: (model) => untracked(() => researches(model)),
     linksToOpen: (text) => untracked(() => {
@@ -190,7 +193,7 @@ export function createChatStore(options: ChatStoreOptions) {
     // A message may wait for it.
     const answer = await options.transport.features(AbortSignal.timeout(10_000)).catch(() => undefined);
     if (!answer || lifetime.signal.aborted) return;
-    features.set(answer);
+    features.set({ ...answer, documents: editsDocuments ? answer.documents : undefined, workspace: usesComputer ? answer.workspace : undefined });
     // Known in time for the question before a chat goes.
     if (answer.shares) void links.refresh().catch(() => {});
   };
@@ -299,8 +302,8 @@ export function createChatStore(options: ChatStoreOptions) {
   /** Without a connection, what the service offered last. */
   const offeredBefore = signal(false);
   const offeredKey = `chat.documents.${options.account}`;
-  void options.device.getItem(offeredKey).then((value) => offeredBefore.set(Boolean(value)), () => {});
-  effect(() => { const now = features(); if (now) void (now.documents ? options.device.setItem(offeredKey, "1") : options.device.removeItem(offeredKey)).catch(() => {}); });
+  if (editsDocuments) void options.device.getItem(offeredKey).then((value) => offeredBefore.set(Boolean(value)), () => {});
+  effect(() => { const now = features(); if (editsDocuments && now) void (now.documents ? options.device.setItem(offeredKey, "1") : options.device.removeItem(offeredKey)).catch(() => {}); });
   const offered = () => { const now = features(); return now ? Boolean(now.documents) : offeredBefore(); };
   const beside = createBeside({ service: engine.documents, storage, device, changed, chat: selected, offered, confirmed: () => Boolean(features()?.documents), reachable: () => open() && !lost() });
   options.host?.guardClose?.(beside.unsafe);
@@ -366,10 +369,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const readingIn = (chat: Conversation) => open() && !chat.binnedUntil && (chat.body === "absent" || Boolean(!chat.body && chat.behind));
   const unreadableIn = (chat: Conversation, attachments: readonly Attachment[], by = modelOf(chat)) => attachments.some(({ type }) => type === "image") && models().find(({ id }) => id === by)?.acceptsImages === false;
 
-  /** Whether the model can read the document that is to go along, beside the rest. */
-  const documentFits = (file: FilePart, chat = selected()) => roomFor([...unsent.draft(chat.id).attachments, file], modelIn(chat), projects().find(({ id }) => id === chat.project)?.files.reduce((size, { textSize }) => size + textSize, 0)) >= 0;
-  /** The document that goes with the next question of the open chat, or with the one that waits for its files. */
-  const along = () => { const { goesTo } = unsent.draft(); return goesTo ? beside.taken()[goesTo] ?? undefined : beside.file(); };
+  const { along, documentFits, hold, withDocument } = documentDraft(beside, unsent, selected, modelIn, projects);
   /** `file`: the document that goes along, which is taken at the press of Send and sent as a file of its own. */
   const sendDraft = (id = selected().id, file = id === selected().id ? along() : null): "sent" | "queued" | "proving" | "waits" | undefined => {
     const chat = conversationOf(id);
@@ -381,16 +381,13 @@ export function createChatStore(options: ChatStoreOptions) {
     const waits = !queues && (!canGo || unsent.going(id));
     if (unsent.draft(id).reading.length) {
       unsent.sendWhenRead(id);
-      beside.taken.update((all) => ({ ...all, [id]: file && documentFits(file, chat) ? file : null }));
+      hold(chat, file);
       return "waits";
     }
-    const take = (change: (attachments: readonly Attachment[]) => readonly Attachment[]) => unsent.writeDraft((draft) => ({ ...draft, attachments: change(draft.attachments) }), id);
-    const files = file && documentFits(file, chat) ? [{ ...file, id: crypto.randomUUID() }] : [];
-    if (files.length) take((before) => [...before, ...files]);
-    const gone = queues ? unsent.enqueueDraft(modelOf(chat), id) && "queued" : waits ? unsent.sendWhenProven(id) && "proving" : unsent.sendDraft(modelOf(chat), id) && "sent";
-    if (gone) beside.sent(file);
-    else if (files.length) take((after) => after.filter(({ id }) => id !== files[0]!.id));
-    return gone || undefined;
+    return withDocument(chat, file, () => {
+      const gone = queues ? unsent.enqueueDraft(modelOf(chat), id) && "queued" : waits ? unsent.sendWhenProven(id) && "proving" : unsent.sendDraft(modelOf(chat), id) && "sent";
+      return gone || undefined;
+    });
   };
   effect(() => {
     for (const chat of unsent.whole()) untracked(() => {
@@ -467,7 +464,7 @@ export function createChatStore(options: ChatStoreOptions) {
       const all = chats.length;
       const progress = (count: number) => importing.set({ count, all, stop: () => stopped.abort() });
       progress(0);
-      const result = await engine.importChats(offered() ? chats : chats.map((chat) => ({ ...chat, documents: undefined })), wholeProjects, stopped.signal, progress);
+      const result = await engine.importChats(chats, wholeProjects, stopped.signal, progress);
       importing.set(undefined);
       return result;
     },
@@ -486,8 +483,6 @@ export function createChatStore(options: ChatStoreOptions) {
     },
     push,
     beside, along, documentFits, unsent,
-    /** Whether documents of these chats are not imported, as the service takes none. */
-    leavesDocuments: (chats: readonly Conversation[]) => !offered() && chats.some(({ documents }) => documents),
     dictations, aloud, features: () => features() ?? {}, searches, linksToAsk, researches,
     /** What the next message of the open chat asks, unless another one is being written. */
     asks: (): Asks => ({ model: model(), research: Boolean(unsent.draft().research) && researches(model()) && !selected().temporary }),

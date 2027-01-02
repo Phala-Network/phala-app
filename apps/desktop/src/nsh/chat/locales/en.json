@@ -1362,7 +1362,6 @@
   "old.loss.shown.one": "It is not known which version of this chat was open last.",
   "old.loss.shown.other": "It is not known which versions of %{count} chats were open last.",
   "export.documents": "Some words in documents are only on this device or in another window, and could not be read.",
-  "import.documentsOff": "Documents in these chats are left out, as the service takes none now.",
   "document.write": "Edit as document",
   "document.list": "Documents",
   "document.region": "Document: %{title}",

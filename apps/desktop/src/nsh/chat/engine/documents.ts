@@ -12,25 +12,15 @@ import { signal } from "nsh";
 import { draftWindow, lockOf, SESSION } from "./drafts";
 import type { DocumentRecord, documentRecords } from "./records";
 import { type ChatRecord, type ChatStorage, inTurns, RevisionConflict } from "./storage";
-import { decode, documentIn, encode, MAX_STORED, validDocument } from "./stored";
+import { sessionIn, type Session } from "./document-backup";
+import { documentIn, encode, MAX_STORED } from "./stored";
 import { ChatError } from "./types";
 
 export const MAX_DOCUMENT = 100_000;
 export const MAX_DOCUMENTS = 50;
 const id = () => crypto.randomUUID();
 type Reply = { chat: string; from: string; text: string };
-interface Session extends DocumentRecord { window: string }
 export type Pen = ReturnType<ReturnType<typeof createDocuments>["open"]>;
-
-/** Leave damaged sessions and those of later versions alone. */
-function sessionIn(record: ChatRecord) {
-  if (!record.chat.startsWith(SESSION)) return;
-  try {
-    const item = decode<Session>(record.data);
-    if (typeof item.window === "string" && typeof item.chat === "string" && Number.isSafeInteger(item.revision)
-      && item.revision >= 0 && validDocument(item.value) && SESSION + item.value.session === record.chat) return item;
-  } catch { return; }
-}
 
 /** Keep the device write in order even if we stop waiting for it. */
 async function timely<T>(work: Promise<T>) {
@@ -163,7 +153,7 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
       full.set(false);
       for (;;) {
         await note();
-        if (lifetime.aborted || !dirty() || deleted()) return;
+        if (lifetime.aborted || !dirty() || deleted() || !service.writable()) return;
         const sent = current();
         const { chat, value } = sent;
         let revision = sent.revision + 1;

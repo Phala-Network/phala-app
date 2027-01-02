@@ -1,6 +1,9 @@
 // Conversations and the runs that answer in them. No UI, storage or platform code.
 import { dateFits } from "./auto-delete";
 import { type AskingOptions, createAsking } from "./asking";
+import type { ComputerOptions } from "./computer";
+import { createComputer } from "../package/computer";
+import { editsDocuments } from "../package/documents";
 import type { OldChats } from "./import-redpill";
 import { move, preview } from "./move";
 import { isUsable } from "./compaction";
@@ -20,13 +23,15 @@ import {
   type Message, type MessagePart, type Project, type ProjectFile, type UserMessage, type WholeProject,
 } from "./types";
 
-interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "readsLinks" | "computerFor" | "originalOf" | "thinking" | "limit" | "nameOf"> {
+interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "readsLinks" | "thinking" | "limit" | "nameOf">, Pick<ComputerOptions, "computerFor" | "originalOf"> {
   transport: ChatTransport;
   storage: ChatStorage;
   /** The account's id at the service, under which the settings are stored. */
   account: string;
   /** The addresses in a text that models may have opened, now that the user sends it. */
   linksToOpen?: (text: string) => readonly string[];
+  /** Whether this service currently offers document editing. */
+  editsDocuments?: () => boolean;
   /** Whether this model can do a research now. */
   researches?: (model: string) => boolean;
   /** Called with each new state; states are never changed in place. */
@@ -118,9 +123,7 @@ export function createChatEngine(options: EngineOptions) {
     transport, chats, records, proof, stopKey, now, answered, retryDelay, resting: () => resting,
     device: options.device, onReply: options.onReply, awaited: options.awaited, schedule: options.schedule,
     filesFor: (conversation) => asking.filesFor(conversation),
-    prepareComputer: (...question) => asking.prepareComputer(...question),
-    awaitComputer: (...question) => asking.awaitComputer(...question),
-    computerNow: (id, model) => asking.computerNow(id, model),
+    ...createComputer({ chats, records, computerFor: options.computerFor, originalOf: options.originalOf, makeComputer: () => makeComputer() }),
     onLost: () => { doubtSettings(); void hearSettings(); },
     remember: (id, replyId) => asking.remember(id, replyId),
     goOn: (id, compaction) => asking.goOn(id, compaction),
@@ -128,8 +131,8 @@ export function createChatEngine(options: EngineOptions) {
   });
   const { followers, cancelling, follow, close, noteEnd, reconnect, cancel, stopping, stop, discard } = runs;
   const asking = createAsking({
-    transport, chats, records, now, newId, answered, follow, reconnect, makeComputer: () => makeComputer(),
-    contextLength: options.contextLength, searches: options.searches, readsLinks: options.readsLinks, computerFor: options.computerFor, originalOf: options.originalOf, thinking: options.thinking, limit: options.limit, nameOf: options.nameOf,
+    transport, chats, records, now, newId, answered, follow, reconnect,
+    contextLength: options.contextLength, searches: options.searches, readsLinks: options.readsLinks, thinking: options.thinking, limit: options.limit, nameOf: options.nameOf,
   });
   const { wishes, setMemory, answer, run, free } = asking;
 
@@ -455,9 +458,17 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Reads a chat as it is stored now, with what other devices changed. Returns how far, as `ChatStorage.readTo`. Rejects when not all of it could be read: a message that another device deleted may still show then. */
     async refresh(id: string): Promise<number> {
-      const head = (await storage.heads()).find(({ chat }) => chat === id);
-      if (storage.sync) await storage.sync(id);
-      else await storage.records([id], () => Infinity);
+      let head = (await storage.heads()).find(({ chat }) => chat === id);
+      if (storage.sync) {
+        await storage.sync(id);
+        // Another tab can advance the list without reading the messages. Cover that
+        // state too, but keep it fixed if the chat changes again during the read.
+        const current = (await storage.heads(true)).find(({ chat }) => chat === id);
+        if (current?.state !== head?.state) {
+          head = current;
+          await storage.sync(id);
+        }
+      } else await storage.records([id], () => Infinity);
       // Before the messages are taken over: whatever was deleted up to there is not among them.
       const readTo = await storage.readTo(id);
       if (head) await take([{ chat: id, head }]);
@@ -724,7 +735,7 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Whether what was deleted can be brought back at all: only the service keeps it. */
     keepsRemoved: Boolean(storage.removed),
-    documents: documentRecords(storage),
+    documents: documentRecords(storage, () => editsDocuments && Boolean(options.editsDocuments?.())),
     /** Has a model write one passage of a document anew. */
     rewrite: asking.rewrite,
 
@@ -906,8 +917,8 @@ export function createChatEngine(options: EngineOptions) {
       if (streaming(id)) throw new ChatError("busy", "A reply is being written.");
       const local = following ? withFollowing(conversation.messages, messageId).map((one) => one.id) : [messageId];
       const stored = conversation.temporary ? { ids: [], others: false } : await records.erase(id, messageId, following, shown, local).catch(async (error) => {
-        // Whoever asks again shows what there is now.
-        if (error instanceof ChatError && error.kind === "conflict") await settle(id);
+        // A document alone can change the chat state without changing any message.
+        if (error instanceof ChatError && error.kind === "conflict") await this.refresh(id);
         throw error;
       });
       const gone = new Set([...local, ...stored.ids]);

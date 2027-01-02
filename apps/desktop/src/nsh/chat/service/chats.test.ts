@@ -1710,6 +1710,50 @@ test("every text that says what is final, or can be brought back, is one of thos
   expect(SAYS.vault.map((key) => en[key]).some((text) => /You can bring it back/.test(text))).toBe(false);
 });
 
+test("a message arriving between chat sync and the list read cannot be deleted unseen after a conflict", async () => {
+  const { tab, elsewhere, connection, rows, records } = await withEngine([saying(10, "One", "Two")]);
+  const here = tab(unshared(memoryValues()));
+  let refused = false;
+  let added = false;
+  const storage: ChatStorage = {
+    ...here, changes: undefined,
+    async sync(chat) {
+      await here.sync?.(chat);
+      if (!refused || added || chat !== id(10)) return;
+      added = true;
+      await elsewhere.write(recordsOf(saying(10, "One", "Two", "Three"))[2]!);
+      // Another tab gets the new list, without the message.
+      await here.heads();
+    },
+    async records(...args) {
+      // With the connection down, a read can fall back to the last complete copy.
+      connection.up = !added;
+      try { return await here.records(...args); } finally { connection.up = true; }
+    },
+  };
+  const shown = new Set<string>();
+  const engine = createChatEngine({
+    transport: idleService(), storage, account: VAULT, device: memoryValues(),
+    onChange: ({ conversations }) => {
+      const chat = conversations.find((one) => one.id === id(10));
+      if (added && chat?.state === rows.get(id(10))?.seq) shown.add(String(textsOf(chat)));
+    },
+  });
+  await engine.load();
+  engine.select(id(10));
+  await engine.readAll();
+  const first = engine.askedMessage(id(12));
+  await elsewhere.write({ ...recordsOf({ ...aChat(10), title: "Renamed" }).at(-1)!, revision: 2 });
+  connection.answer = (_, path) => { if (path.endsWith("/erase")) refused = true; };
+  await expect(engine.erase(first, true)).rejects.toMatchObject({ kind: "conflict" });
+  const second = engine.askedMessage(id(12));
+  expect([added, second.state, records.get(id(13))?.revision]).toEqual([true, rows.get(id(10))?.seq, 1]);
+  expect([...shown]).toEqual(["One,Two,Three"]);
+  await engine.erase(second, true);
+  expect(records.get(id(13))?.revision).toBe(2);
+  engine.dispose();
+});
+
 test("a question about a chat in which a newer app wrote is never about more than the chat tells", async () => {
   const { tab, model, elsewhere } = await withEngine([saying(10, "One", "Two")]);
   const told: string[] = [];

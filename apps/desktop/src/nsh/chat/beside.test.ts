@@ -273,8 +273,19 @@ test("while documents are not offered nothing of them is written, and what waits
 
   const { chats } = await backup(store);
   const other = await opened({});
-  expect([(await other.store.importChats(chats, [])).imported, other.store.leavesDocuments(chats)]).toEqual([1, true]);
-  expect(await other.store.engine.documents.list(chats[0]!.id)).toEqual([]);
+  expect((await other.store.importChats(chats, [])).imported).toBe(1);
+  const docs = other.store.engine.documents;
+  const [saved] = await docs.list(chats[0]!.id);
+  if (!saved) throw new Error("Missing imported document.");
+  expect(saved.value.text).toBe("Waits");
+  for (const revision of [0, saved.revision]) {
+    const value = { ...saved.value, id: revision ? saved.value.id : crypto.randomUUID(), text: "Change" };
+    expect(await docs.write({ ...saved, revision, value }).then(() => false, (error) => error instanceof ChatError)).toBe(true);
+  }
+  expect(await docs.list(saved.chat)).toEqual([saved]);
+  expect((await backup(other.store)).chats.flatMap((chat) => chat.documents ?? []).map(({ text }) => text)).toEqual(["Waits"]);
+  await docs.erase(saved);
+  expect(await docs.list(saved.chat)).toEqual([]);
 });
 
 /** A device with words that a closed window could not save. */

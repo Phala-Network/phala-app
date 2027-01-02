@@ -97,7 +97,11 @@ pub async fn start(
         .search
         .as_ref()
         .is_some_and(|search| search.research_steps() > 0);
-    if !tools.is_none_or(|tools| tools.all().all(offered)) || (research.is_some() && !may_research)
+    // Research accepts user links without requesting an ordinary web tool.
+    let may_link = app.search.as_ref().is_some_and(|search| search.links());
+    if !tools.is_none_or(|tools| tools.all().all(offered))
+        || (research.is_some() && !may_research)
+        || (!links.is_empty() && !may_link)
     {
         return Err(ErrorKind::InvalidRequest.into());
     }

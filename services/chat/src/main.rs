@@ -82,6 +82,8 @@ enum Accepted {
 struct SearchSettings {
     /// How often a person may search in a day.
     per_day: i32,
+    /// Existing search deployments also offer the pages a user links.
+    links: Option<bool>,
     /// How many steps of a deep research a person may have in a day. None without it.
     #[serde(default)]
     research_steps: i32,
@@ -159,6 +161,7 @@ async fn serve() -> Result<(), Failure> {
     let search = match settings.search {
         Some(SearchSettings {
             per_day,
+            links,
             research_steps,
         }) => Some(SearchConfig {
             address: PROVIDER_ADDRESS.parse()?,
@@ -166,6 +169,7 @@ async fn serve() -> Result<(), Failure> {
                 .map_err(|_| "SEARCH_KEY is not set")?
                 .into(),
             per_day,
+            links: links.unwrap_or(true),
             research_steps,
         }),
         None => None,

@@ -623,13 +623,12 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       }
       throw missing;
     }
-    showState(id);
-    if (!opened.length) return;
+    if (!opened.length) return showState(id);
     if (id !== shown() && !writing.size && !changed(conversation).length && !conversation.messages.some((message) => leaving.has(message.id))) {
       // Read when it is opened.
-      return update(id, (current) => ({ ...current, messages: [], compactions: undefined, body: "absent" }));
-    }
-    addMessages(id, opened);
+      update(id, (current) => ({ ...current, messages: [], compactions: undefined, body: "absent" }));
+    } else addMessages(id, opened);
+    showState(id);
   };
   const addMessages = (id: string, opened: readonly Awaited<ReturnType<typeof open>>[]) => {
     if (!opened.length) return;
@@ -1262,7 +1261,7 @@ export interface DocumentRecord {
 export type DeletedDocument = Omit<DocumentRecord, "revision"> & { shell: number };
 
 /** Documents have their own list and deletion history. A stale list grants no right to restore over a later shell. */
-export function documentRecords(storage: ChatStorage) {
+export function documentRecords(storage: ChatStorage, writable: () => boolean) {
   const list = async (chat: string, latest = false) => {
     const read = await storage.records([chat]);
     if (latest && (read.failure || read.partial?.has(chat))) throw read.failure ?? new Error("Incomplete chat.");
@@ -1271,8 +1270,10 @@ export function documentRecords(storage: ChatStorage) {
       return value && !value.erased ? [{ chat, revision: record.revision, value }] : [];
     });
   };
-  const write = ({ chat, revision, value }: DocumentRecord) =>
-    storage.write({ chat, id: value.id, revision: revision + 1, data: encode(value) });
+  const write = async ({ chat, revision, value }: DocumentRecord) => {
+    if (!writable()) throw new ChatError("service", "Documents are not offered.");
+    return storage.write({ chat, id: value.id, revision: revision + 1, data: encode(value) });
+  };
   const deleted = async (chat: string) => {
     const removed = await storage.removed?.();
     if (!removed) return [];
@@ -1286,7 +1287,7 @@ export function documentRecords(storage: ChatStorage) {
     });
   };
   return {
-    list, write, deleted, gone: storage.gone,
+    list, writable, write, deleted, gone: storage.gone,
     // A lost answer can leave even a newly created document under a shell.
     exists: async (chat: string, id: string) => Boolean(await storage.record(chat, id)),
     erase: ({ chat, revision, value: { id } }: DocumentRecord) =>

@@ -114,7 +114,7 @@ async function model() {
       } else if (before && !value.text.startsWith(before.text)) errors.push(`Replaced unseen words: ${before.text} with ${value.text}`);
     }),
   };
-  const records = documentRecords(storage);
+  const records = documentRecords(storage, () => true);
   const erase = async (shown: DocumentRecord) => {
     state.deleting = shown.value.id;
     try { return !await denied(records.erase(shown)); } finally { state.deleting = ""; }
@@ -141,7 +141,7 @@ async function model() {
           throw new ChatError("network", "Lost answer");
         }
       },
-    });
+    }, () => true);
     const docs = createDocuments(remote, disk, life.signal);
     return { docs, remote, lose, line, on, close: () => life.abort() };
   };

@@ -182,7 +182,7 @@ export function ImportSheet(props: { store: ChatStore; account?: Account; /** No
             <If when={trouble()}>{(text) => <Text role="alert" class="text-sm text-destructive">{text()}</Text>}</If>
           </View>
         }>
-          {(chats) => <Preview found={chats()} leaves={store.leavesDocuments(chats().fresh)} days={store.settings().autoDeleteDays} >
+          {(chats) => <Preview found={chats()} days={store.settings().autoDeleteDays} >
             <If when={trouble()}>{(text) => <Text role="alert" class="text-sm text-destructive">{text()}</Text>}</If>
             <If when={chats().old}>{(old) => <OldChatsAbout old={old()} account={props.account} codeMissing={Boolean(props.codeMissing)} />}</If>
             <Each of={chats().ask ?? []}>{(chat) => (
@@ -233,7 +233,7 @@ export function ImportSheet(props: { store: ChatStore; account?: Account; /** No
 
 const paragraphs = (...texts: readonly (string | undefined)[]) => texts.filter(Boolean).join("\n\n");
 
-function Preview(props: { found: Found; leaves: boolean; days?: number; children?: JSX.Element }) {
+function Preview(props: { found: Found; days?: number; children?: JSX.Element }) {
   const { found } = props;
   const { fresh } = found;
   const present = found.chats.length - fresh.length - (found.excluded?.length ?? 0);
@@ -243,7 +243,6 @@ function Preview(props: { found: Found; leaves: boolean; days?: number; children
     present ? countText(found.old ? "old.here" : "import.here", present) : undefined,
     found.files ? countText("import.files", found.files) : undefined,
     found.documents ? countText("import.documents", found.documents) : undefined,
-    props.leaves ? t("import.documentsOff") : undefined,
     found.unreadable ? countText("import.unreadable", found.unreadable) : undefined,
     fresh.length && props.days ? t("import.deleted", { count: props.days }) : undefined,
   ].filter((line) => line !== undefined);

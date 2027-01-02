@@ -853,6 +853,7 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
             address: url(""),
             key: "search-key".to_owned().into(),
             per_day: 50,
+            links: true,
             research_steps: 18,
         }),
         computer: None,

@@ -8,6 +8,11 @@ const MAX_TEXT = 16 * 1024 * 1024;
 const DEFAULT = 8 * 1024;
 const MAX_RESULT = 32 * 1024;
 
+async function pause(check: () => void) {
+  await new Promise((resolve) => setTimeout(resolve));
+  check();
+}
+
 interface Section { title: string; text: string; count: number }
 interface Document {
   unit?: "page" | "sheet";
@@ -44,25 +49,27 @@ export function documentCache(readPdf?: ReadPdf) {
   const clear = (run?: string) => {
     for (const [key, doc] of entries) if (!run || key.startsWith(run + "/")) drop(key, doc);
   };
-  const get = async (run: string, key: string, path: string, bytes: Uint8Array, signal: AbortSignal, previousDigest?: string) => {
+  const get = async (run: string, key: string, path: string, bytes: Uint8Array, signal: AbortSignal, previousDigest?: string, check = () => signal.throwIfAborted()) => {
     const id = run + "/" + key;
     const content = bytes.buffer instanceof ArrayBuffer ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length) : bytes.slice();
     const digest = toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", content)));
-    signal.throwIfAborted();
+    check();
     const old = entries.get(id);
     if (old?.digest === digest) return old;
     const pieces = await extract(path, bytes, signal, readPdf).catch((error) => {
       if (previousDigest && previousDigest !== digest) throw new ChangedDocument();
       throw error;
     });
-    signal.throwIfAborted();
+    check();
     const unit = /\.pdf$/i.test(path) ? "page" : /\.xlsx$/i.test(path) ? "sheet" : undefined;
     const doc: Document = { unit, sections: [], lines: 0, size: 0, digest };
     for (const piece of pieces) {
       const title = unit === "sheet" ? piece.split("\n", 1)[0] ?? "" : "";
       const text = title ? piece.slice(title.length + 1) : piece;
       let count = 1;
-      for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) count++;
+      for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) {
+        if (++count % 65_536 === 0) await pause(check);
+      }
       doc.sections.push({ text, title, count });
       doc.lines += count;
       doc.size += piece.length * 2 + 128;
@@ -167,14 +174,32 @@ export function textSearch(query: string, skip: number) {
   const hits: string[] = [];
   let room = DEFAULT - 256;
   let matched = 0;
-  const add = (path: string, doc: Document) => {
+  const add = async (path: string, doc: Document, check: () => void) => {
+    const slice = 16 * 1024;
+    let left = slice;
     for (const { section, line, text } of lines(doc)) {
-      const match = pattern.exec(text);
+      // Yield after at most 4096 empty lines or 16 KiB of ASCII, even in one line.
+      left -= 4;
+      let column = 1;
+      let at = 0;
+      let match: RegExpExecArray | null;
+      do {
+        if (left <= 0) { await pause(check); left = slice; }
+        let to = Math.min(text.length, at + left);
+        if (/[\udc00-\udfff]/.test(text.charAt(to))) to++;
+        left -= to - at;
+        // Look ahead for a match straddling two slices. Count columns as we go.
+        match = pattern.exec(text.slice(at, to + query.length - 1));
+        if (match || to === text.length) break;
+        column += characters(text.slice(at, to));
+        at = to;
+      } while (at < text.length);
       if (!match || ++matched <= skip) continue;
-      const from = Math.max(0, match.index - 60);
-      const end = match.index + match[0].length + 100;
+      const index = at + match.index;
+      column += characters(text.slice(at, index));
+      const from = Math.max(0, index - 60);
+      const end = index + match[0].length + 100;
       const snippet = text.slice(from, end).replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, "");
-      const column = characters(text.slice(0, match.index)) + 1;
       const hit = path + " " + JSON.stringify(location(doc, section, line, column)) + " | " + (from ? "…" : "") + snippet + (end < text.length ? "…" : "");
       if (hits.length >= 50 || sizeOf(hit) + 2 > room) return false;
       room -= sizeOf(hit) + 2;

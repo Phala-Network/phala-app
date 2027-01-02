@@ -832,7 +832,7 @@ async function growingReply(page) {
   };
   while ((await place()).toEnd < 210) await grow();
   return {
-    list,
+    list, grow,
     latest: page.getByRole("button", { name: "Go to the latest message" }),
     async stays() {
       const [before, after] = await grow();
@@ -870,6 +870,61 @@ test("the button goes to the end of a growing reply and on with it, until a key 
   await page.waitForTimeout(500);
   await stays();
 });
+
+// A browser takes over a touch drag with pointercancel. Synthetic touches have
+// no default scrolling, so move the list as the finger would and then lift it.
+async function dragTranscript(list, by) {
+  const finger = { pointerType: "touch", pointerId: 1, isPrimary: true, buttons: 1, clientX: 150, clientY: 100 };
+  await list.dispatchEvent("pointerdown", finger);
+  await list.dispatchEvent("pointercancel", { ...finger, clientY: 80 });
+  await list.evaluate((node, by) => new Promise((resolve) => {
+    node.addEventListener("scroll", () => resolve(), { once: true });
+    node.scrollBy(0, by);
+  }), by);
+  await list.evaluate((node) => node.dispatchEvent(Object.assign(new Event("touchend", { bubbles: true }), { touches: [] })));
+}
+
+for (const input of ["PageUp", "wheel", "touch"]) {
+  test(`a late scroll after ${input} cannot restart following a growing reply`, async ({ page }, info) => {
+    const { list, grow, latest, stays, follows, wheel } = await growingReply(page);
+    await latest.click();
+    await follows();
+    const moves = await list.evaluateHandle((node) => {
+      const moves = [];
+      for (const name of ["keydown", "wheel", "pointerdown", "pointercancel", "touchend", "scroll", "scrollend"]) {
+        const target = name === "keydown" ? window : node;
+        target.addEventListener(name, (event) => moves.push({
+          ms: Math.round(event.timeStamp), name, input: event.key ?? event.deltaY ?? event.pointerType,
+          top: node.scrollTop, end: node.scrollHeight - node.clientHeight,
+        }), true);
+      }
+      return moves;
+    });
+    try {
+      if (input === "PageUp") await list.press("PageUp");
+      if (input === "wheel") await wheel(-200);
+      if (input === "touch") await dragTranscript(list, -200);
+      // The key may still be moving up while the reply grows.
+      const [, away] = await grow();
+      expect(away.toEnd).toBeGreaterThan(150);
+      // Replay a delayed move to the bottom without a new gesture.
+      await list.evaluate((node, moves) => {
+        moves.push({ ms: Math.round(performance.now()), name: "replay", top: node.scrollTop });
+        node.scrollTop = node.scrollHeight;
+      }, moves);
+      await stays();
+      if (input === "PageUp") {
+        await list.press("End");
+        await expect.poll(() => list.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThan(3);
+      }
+      if (input === "wheel") await wheel(5000);
+      if (input === "touch") await dragTranscript(list, 5000);
+      await follows();
+    } finally {
+      await info.attach("Transcript events", { body: JSON.stringify(await moves.jsonValue()), contentType: "application/json" });
+    }
+  });
+}
 
 test("the page no longer goes on with a growing reply once something in it is marked", async ({ page }) => {
   const { list, stays, follows, wheel } = await growingReply(page);

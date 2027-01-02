@@ -127,6 +127,7 @@ fn refuses_ambiguous_unsupported_hidden_linked_and_read_only_files() {
             ("first.csv", b"1,old", "old", "\"=1+2\""),
             ("second.csv", b"1,old", "old", "x;\t＠SUM(1)"),
             ("third.csv", b"1,'=2", "'", ""),
+            ("delimiter.csv", b"label|=1", "|", ","),
         ]
         .into_iter()
         .enumerate()

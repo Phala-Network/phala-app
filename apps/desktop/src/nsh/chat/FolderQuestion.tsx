@@ -50,8 +50,8 @@ export function FolderQuestion(props: { store: ChatStore; onDone: () => void }) 
 
 /** So long a new question takes no Allow, as browsers do: a second press may be meant for the one before it. */
 const SETTLES = 500;
-/** So much of what is written is in view at least, or all of it where it is less. */
-const IN_VIEW = 64;
+/** So much of what is written is in view at least, or all of it where it is less: of a change, what goes and the beginning of what comes. */
+const IN_VIEW = 96;
 /** How often that is looked at: what stands around the question may move it. */
 const LOOKS = 250;
 

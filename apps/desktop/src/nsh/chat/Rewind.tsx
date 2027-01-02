@@ -151,14 +151,14 @@ function FormerText(props: { store: ChatStore; of: Former; onDone?: () => void }
 
 /** Above the message box: the former texts of the open chat. */
 export function FormerTexts(props: { store: ChatStore; onDone: () => void }) {
-  const chat = () => props.store.selected().id;
+  const files = () => props.store.rewind?.backups().filter(({ chat, waiting }) => !waiting && chat === props.store.selected().id) ?? [];
   return (
-    <Each of={props.store.rewind?.review().get(chat()) ?? []} key={({ step }) => step}>
+    <Each of={files()} key={({ run, step }) => `${run} ${step}`}>
       {(file) => (
         <View role="alert" class="min-h-11 flex-row flex-wrap items-center gap-2 rounded-(--radius-group) bg-warning/10 px-4 py-2">
           <Icon source={icons.triangleAlert} color={toneColor("warning")} />
           <Text class="min-w-0 flex-1 basis-48 text-sm text-foreground">{t(file().gone ? "edit.formerGone" : "edit.former", which(file()))}</Text>
-          <FormerText store={props.store} of={{ chat: chat(), ...file() }} onDone={props.onDone} />
+          <FormerText store={props.store} of={file()} onDone={props.onDone} />
         </View>
       )}
     </Each>

@@ -316,7 +316,7 @@ fn deleted_chat_leaves_only_the_unresolved_copy_in_settings() {
             assert_eq!(status["rewinds"], json!({}));
             assert_eq!(
                 status["backups"],
-                json!([{"chat":"one","run":"r","step":"s","grant":grant,"folder":root,"path":"mine.md","waiting":false,"at":status["review"]["one"][0]["at"]}]),
+                json!([{"chat":"one","run":"r","step":"s","grant":grant,"folder":root,"path":"mine.md","waiting":false,"gone":false,"at":status["review"]["one"][0]["at"]}]),
                 "{case}"
             );
             assert_eq!(saved(store)["grants"][0]["chats"], json!([]));
@@ -408,7 +408,6 @@ fn broken_snapshot_cannot_trap_an_edit_or_rewind() {
                 .unwrap();
             store.values.remove(PLACE, &key).unwrap();
             assert_eq!(store.recovery().unwrap()["waiting"], json!({}));
-            assert_eq!(store.recovery().unwrap()["backups"][0]["gone"], false);
             if rewind {
                 assert_eq!(phase(store, "files")["skipped"], json!(["mine.md"]));
             }
@@ -424,6 +423,7 @@ fn broken_snapshot_cannot_trap_an_edit_or_rewind() {
                     b"ediown text"
                 }
             );
+            assert_eq!(store.recovery().unwrap()["backups"][0]["gone"], false);
             let key = store
                 .with(false, |_, p| Ok(p.journal.entries[0].keys()[0].clone()))
                 .unwrap();

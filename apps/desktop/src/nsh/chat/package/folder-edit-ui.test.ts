@@ -159,6 +159,7 @@ else {
     await app.press("role:menuitemradio[Manual]");
     await ask(app);
     await asked(app, "Change this file? plan.md");
+    await app.scroll("id:added", 60);
     await app.waitUntil(() => app.enabled(ALLOW));
     for (const what of ["id:removed", "id:added", "role:button[Deny]", ALLOW, "id:composer"]) {
       const { x, y, width, height } = app.layout(what)!;

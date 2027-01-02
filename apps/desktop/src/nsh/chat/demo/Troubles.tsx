@@ -28,7 +28,7 @@ const control: typeof folders.control = async (account, request) => {
   const reply = await folders.control(account, trouble === "notices" && action === "allow" ? JSON.stringify({ ...asked, scope: "read" }) : request);
   if (trouble !== "notices" || action !== "recovery") return reply;
   const all = JSON.parse(reply);
-  for (const [chat, those] of Object.entries<{ step: string }[]>(all.review)) all.review[chat] = those.flatMap((one) => [1, 2, 3, 4].map((n) => ({ ...one, step: `${one.step} ${n}` })));
+  all.backups = all.backups.flatMap((one: { step: string }) => [1, 2, 3, 4].map((n) => ({ ...one, step: `${one.step} ${n}` })));
   return JSON.stringify(all);
 };
 void start((appearance) => (

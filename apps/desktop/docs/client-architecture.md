@@ -192,7 +192,10 @@ once per backend version.
   `package/folder-edit-ui.ts` selects the screens of changes: what goes and what
   comes in the question, the same above an opened file, "Rewind to here" in the
   menu of a message of one’s own, and the former text of a file whose change
-  could not be verified, until it is saved or given up. Rewind stays when the
+  could not be verified, until it is saved or given up. Rewind undoes only the
+  steps that its sheet listed (`approved`), names the rest, and asks again if
+  something came to them. Allow works only while the text is in the window.
+  Rewind stays when the
   service switches changes off. A folder allowed for less is asked about once
   more at the first step that needs more, also in Auto.
   Stop revokes access locally before confirmation. Revocation or expiry

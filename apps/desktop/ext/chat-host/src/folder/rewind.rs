@@ -79,15 +79,15 @@ impl Store<'_> {
             let mut backups = Vec::new();
             for e in p.journal.entries.iter().filter(|e| e.protected()) {
                 let at = e.at.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis();
-                let place = format!("chat folders.{}", self.account);
-                let gone = !self.values.contains(&place, &e.keys()[0])?;
                 if e.uncertain {
                     review.entry(&e.chat).or_default().push(
-                        json!({"path":e.path,"run":e.run,"step":e.step,"at":at,"gone":gone})
+                        json!({"path":e.path,"run":e.run,"step":e.step,"at":at})
                     );
                 }
                 let folder = p.grants.iter().find(|g| g.id == e.grant)
                     .map(|g| &g.path).or(e.folder.as_ref());
+                let place = format!("chat folders.{}", self.account);
+                let gone = !self.values.contains(&place, &e.keys()[0])?;
                 backups.push(json!({
                     "chat": e.chat, "run": e.run, "step": e.step, "path": e.path,
                     "grant": e.grant, "waiting": !e.uncertain, "at": at, "gone": gone,

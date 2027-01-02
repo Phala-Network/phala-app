@@ -100,8 +100,8 @@ const unavailable = () => new ChatError("folderUnavailable", "Rewind is unavaila
 export function createEditor(account: string, host: NativeFolders, enabled: () => boolean) {
   const pending = signal<ReadonlySet<string>>(new Set());
   /** Time of the change in milliseconds since the Unix epoch. */
-  type Backup = { path: string; run: string; step: string; at: number; /** The copy is not there any more. */ gone?: boolean };
-  const backups = signal<readonly (Backup & {chat: string; grant: string; folder: string; waiting: boolean})[]>([]);
+  type Backup = { path: string; run: string; step: string; at: number };
+  const backups = signal<readonly (Backup & {chat: string; grant: string; folder: string; waiting: boolean; /** The copy is not there any more. */ gone?: boolean})[]>([]);
   const review = signal<ReadonlyMap<string, readonly Backup[]>>(new Map());
   const waiting = signal<ReadonlyMap<string, readonly string[]>>(new Map());
   const paused = signal<ReadonlyMap<string, readonly Left[]>>(new Map());

@@ -58,7 +58,7 @@ fn app_events_at(level: LevelFilter) -> Targets {
 /// tokens, and that rule applies to new debug instrumentation as well.
 fn debug_enabled() -> bool {
     matches!(
-        std::env::var("PRIVATE_AI_PROXY_DEBUG").as_deref(),
+        std::env::var(crate::brand::DEBUG_ENV).as_deref(),
         Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("on")
     )
 }

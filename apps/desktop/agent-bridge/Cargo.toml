@@ -17,6 +17,7 @@ path = "src/bin/private-ai-proxy-helper.rs"
 [features]
 default = []
 mac-app-store = []
+trial = ["desktop-core/trial"]
 
 [dependencies]
 desktop-core = { package = "private-ai-proxy-core", path = "../core", features = ["server"] }

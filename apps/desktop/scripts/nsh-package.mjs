@@ -4,23 +4,31 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import {
   MAC_APP_STORE_DISTRIBUTION, MACOS_TARGET, runtimeBuildVersion,
-  takeDistributionArgument,
+  sidecarDirectory, takeDistributionArgument, TRIAL_DISTRIBUTION,
 } from "./distribution.mjs";
 import { versionRelease } from "./release-channel.mjs";
 import { releaseConfig } from "./release-config.mjs";
 import { stageStoreProject } from "./package-app-store.mjs";
+import { parseService, stageTrialProject, trialBundle, trialVersion, variant } from "./stage-trial.mjs";
 import { packageLinux } from "./nsh-linux.mjs";
 import { checkAuditedCrates, useAuditedCrates } from "./package-crates.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const crates = path.join(root, "packaging/nsh/Cargo.lock");
-const { identifier, version } = JSON.parse(await readFile(path.join(root, "src-tauri/tauri.conf.json"), "utf8"));
+const config = JSON.parse(await readFile(path.join(root, "src-tauri/tauri.conf.json"), "utf8"));
 const { args, distribution } = takeDistributionArgument(process.argv.slice(2));
 const { values } = parseArgs({ args, options: {
   target: { type: "string", short: "t" },
   bundles: { type: "string", short: "b" },
+  service: { type: "string" },
 } });
 const store = distribution === MAC_APP_STORE_DISTRIBUTION;
+const trial = distribution === TRIAL_DISTRIBUTION;
+const { identifier } = trial ? variant : config;
+const version = trial ? trialVersion(config.version) : config.version;
+// Tauri and the Linux packages call the NSH runner this.
+const desktop = trial ? variant.slug : "private-ai-proxy-desktop";
+const sidecars = sidecarDirectory(distribution);
 const platform = { darwin: "macos", win32: "windows", linux: "linux" }[process.platform];
 const requested = values.target ?? process.env.PAP_BUILD_TARGET?.trim();
 const target = store ? MACOS_TARGET : requested;
@@ -31,7 +39,10 @@ if (requested && (platform !== "macos" || requested !== MACOS_TARGET)) {
   throw new Error(`Unsupported ${distribution} build target ${requested}`);
 }
 if (bundles !== formats && !(platform === "macos" && bundles === "app")) throw new Error(`Expected --bundles ${formats}`);
-const { channel } = versionRelease(version);
+if (trial !== Boolean(values.service)) throw new Error("--service names the settings of the chat service, for the trial alone");
+// Before the long part: a build without them is of no use.
+if (trial) parseService(await readFile(values.service, "utf8"));
+const { channel } = versionRelease(config.version);
 const release = releaseConfig(distribution);
 if (store && channel !== "stable") throw new Error("Mac App Store builds require a stable version");
 if (process.env.RELEASE_CHANNEL && process.env.RELEASE_CHANNEL !== channel) throw new Error("Release channel differs from the package version");
@@ -39,6 +50,7 @@ if (!store && process.env.RELEASE_CHANNEL && !release.plugins?.updater) throw ne
 const env = {
   ...process.env,
   PAP_DISTRIBUTION: distribution,
+  ...(trial ? { CHAT_PHALA_SHORT_TOKENS: "0", CHAT_REDPILL_SHORT_TOKENS: "0" } : {}),
   PAP_BUILD_TARGET: target || "",
   PAP_BUILD_VERSION: runtimeBuildVersion() ?? version,
   ...(platform === "macos" ? { MACOSX_DEPLOYMENT_TARGET: "14.0" } : {}),
@@ -47,18 +59,20 @@ const manifest = JSON.parse(await readFile(path.join(root, "nsh.json"), "utf8"))
 const host = manifest.dependencies?.["pap-host"];
 if (!host?.path || (host.targets && !host.targets.includes(platform))) throw new Error("Missing native pap-host dependency for this platform");
 if (manifest.updater) throw new Error("PAP distributes updates through its signed desktop feeds");
+
 if (host.features?.includes("mac-app-store")) throw new Error("The packaging script selects the App Store feature");
 
 const run = (command, args, environment = env) => execFileSync(command, args, { cwd: root, env: environment, stdio: "inherit" });
 // The Direct sidecars also ship as the standalone CLI, which supports macOS 13.
 const sidecarEnv = platform === "macos" && !store ? { ...env, MACOSX_DEPLOYMENT_TARGET: "13.0" } : env;
 run(process.execPath, ["scripts/bundle-sidecars.mjs"], sidecarEnv);
-if (platform === "macos") run(process.execPath, ["scripts/prepare-macos-icon.mjs"]);
+if (platform === "macos" && !trial) run(process.execPath, ["scripts/prepare-macos-icon.mjs"]);
 const staging = path.join(root, "target/nsh", distribution);
 await mkdir(staging, { recursive: true });
 const scratch = await mkdtemp(path.join(staging, ".package-"));
 try {
-  const project = store ? await stageStoreProject(scratch, manifest) : root;
+  const project = store ? await stageStoreProject(scratch, manifest)
+    : trial ? await stageTrialProject(scratch, manifest, path.resolve(values.service)) : root;
   await useAuditedCrates(project, crates);
   run(env.NSH_BIN || "nsh", [
     "package", project, "--target", platform, "--out", scratch,
@@ -82,16 +96,17 @@ try {
   const runner = path.join(directory, mac ? "MacOS" : "", runnerName);
   const binary = await stat(runner);
   if (!binary.isFile() || !binary.size) throw new Error("Missing Native Shell executable");
+  if (trial) run(process.execPath, ["scripts/check-features.mjs", "--packed", "desktop-trial", runner, path.join(resources, "bundle.nshc"), sidecars]);
   if (platform === "linux") {
     await packageLinux({
-      directory, executable, identifier, version, env, updater: release.plugins?.updater,
-      sidecars: path.join(root, "src-tauri/binaries"), output: path.join(root, "release"),
+      directory, executable, identifier, version, env, trial: trial ? desktop : undefined, updater: release.plugins?.updater,
+      sidecars, output: path.join(root, "release"),
     });
   } else {
     // Keep Cargo's own build products separate from the prebuilt NSH runner.
     const output = path.join(staging, target || "", "release");
     await mkdir(output, { recursive: true });
-    await copyFile(runner, path.join(output, mac ? "private-ai-proxy-desktop" : "private-ai-proxy-desktop.exe"));
+    await copyFile(runner, path.join(output, mac ? desktop : `${desktop}.exe`));
     const payload = path.join(output, "nsh");
     await rm(payload, { recursive: true, force: true });
     await cp(resources, payload, { recursive: true });
@@ -99,9 +114,11 @@ try {
     if (!mac) bundle.windows = { ...bundle.windows, webviewInstallMode: { type: "skip" } };
     const config = path.join(output, "nsh.bundle.json");
     await writeFile(config, JSON.stringify({ ...release, bundle }));
+    const overlay = store ? "src-tauri/tauri.appstore.conf.json" : trial ? path.join(output, "trial.conf.json") : undefined;
+    if (trial) await writeFile(overlay, JSON.stringify(await trialBundle({ version, output, sidecars })));
     run(process.execPath, [
       "node_modules/@tauri-apps/cli/tauri.js", "bundle", "--no-binary-patching", "--bundles", bundles,
-      ...(store ? ["--config", "src-tauri/tauri.appstore.conf.json", "--no-sign"] : []),
+      ...(overlay ? ["--config", overlay] : []), ...(store ? ["--no-sign"] : []),
       "--config", config, ...(target ? ["--target", target] : []),
     ], { ...env, CARGO_TARGET_DIR: staging });
   }

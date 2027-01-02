@@ -1,7 +1,14 @@
+; The installer of the Chat trial includes this file with PAP_TRIAL and names of
+; its own (scripts/stage-trial.mjs).
+!ifndef PAP_TRIAL
 ; The name people see. PRODUCTNAME stays the name of the installation: it keys
 ; the uninstall entry, the install directory and the startup entry of existing
 ; installations, so changing it would install a second copy.
 !define PAP_DISPLAY_NAME "Phala"
+; The start of the environment variables that move them, and CONFIG_DIR_NAME there.
+!define PAP_ENVIRONMENT "PRIVATE_AI_PROXY"
+!define PAP_SETTINGS_NAME "private-ai-proxy"
+!endif
 
 Var PapStartupLockHandle
 Var PapStartupLockOverlapped
@@ -17,6 +24,8 @@ Var PapResumeMarker
 ; The startup-gate fixture does not define MAINBINARYNAME or include the macros.
 !macro PAP_RENAME_SHORTCUT DIRECTORY
   !ifdef MAINBINARYNAME
+  ; The trial has one name for both, and would delete its only shortcut.
+  !ifndef PAP_TRIAL
   !insertmacro IsShortcutTarget "${DIRECTORY}\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
   Pop $R0
   ${If} $R0 = 1
@@ -29,6 +38,7 @@ Var PapResumeMarker
     Rename "${DIRECTORY}\${PRODUCTNAME}.lnk" "${DIRECTORY}\${PAP_DISPLAY_NAME}.lnk"
     ClearErrors
   ${EndIf}
+  !endif
   !endif
 !macroend
 
@@ -121,9 +131,9 @@ Var PapResumeMarker
 
 !macro PAP_ACQUIRE_LOCK KIND FILE ATTEMPTS BUSY_MESSAGE
   ${If} $Pap${KIND}LockHeld != 1
-    ReadEnvStr $PapLockPath "PRIVATE_AI_PROXY_DATA_DIR"
+    ReadEnvStr $PapLockPath "${PAP_ENVIRONMENT}_DATA_DIR"
     ${If} $PapLockPath == ""
-      ReadEnvStr $PapLockPath "PRIVATE_AI_PROXY_HOME"
+      ReadEnvStr $PapLockPath "${PAP_ENVIRONMENT}_HOME"
       ${If} $PapLockPath == ""
         ReadEnvStr $PapLockPath "APPDATA"
         ${If} $PapLockPath == ""
@@ -131,7 +141,7 @@ Var PapResumeMarker
         ${EndIf}
         StrCpy $PapLockPath "$PapLockPath\${BUNDLEID}"
       ${Else}
-        StrCpy $PapLockPath "$PapLockPath\.private-ai-proxy"
+        StrCpy $PapLockPath "$PapLockPath\.${PAP_SETTINGS_NAME}"
       ${EndIf}
     ${EndIf}
     ClearErrors
@@ -185,6 +195,8 @@ Var PapResumeMarker
 !macroend
 
 !macro PAP_CHECK_CLI NAME
+  ; The trial installs no command, so those on PATH may be anybody's.
+  !ifndef PAP_TRIAL
   SearchPath $R0 "${NAME}"
   ${If} $R0 != ""
     ${StrCase} $R1 "$R0" "L"
@@ -193,6 +205,7 @@ Var PapResumeMarker
       !insertmacro PAP_FAIL "A different ${NAME} executable is already on PATH at $R0. Remove that installation before installing ${PAP_DISPLAY_NAME}."
     ${EndIf}
   ${EndIf}
+  !endif
   ${If} ${FileExists} "$INSTDIR\${NAME}"
     ReadRegStr $R0 SHCTX "${MANUPRODUCTKEY}" ""
     ${StrCase} $R1 "$R0" "L"
@@ -205,7 +218,11 @@ Var PapResumeMarker
 
 !macro NSIS_HOOK_PREINSTALL
   !insertmacro PAP_ACQUIRE_STARTUP_LOCK
+  ; Before anything there is run or replaced: the folder is empty or this app's own.
   !insertmacro PAP_CHECK_CLI "private-ai-proxy.exe"
+  !insertmacro PAP_CHECK_CLI "private-ai-proxy-service.exe"
+  !insertmacro PAP_CHECK_CLI "private-ai-proxy-helper.exe"
+  !ifndef PAP_TRIAL
   SearchPath $R0 "pap.exe"
   ${If} $R0 != ""
     !insertmacro PAP_FAIL "A pap.exe executable shadows the pap shortcut at $R0. Remove the conflicting executable before installing ${PAP_DISPLAY_NAME}."
@@ -222,6 +239,7 @@ Var PapResumeMarker
     !insertmacro PAP_FAIL "An aci.exe executable shadows the aci shortcut in the install directory. Remove the conflicting executable or choose another directory."
   ${EndIf}
   !insertmacro PAP_CHECK_CLI "aci.cmd"
+  !endif
   ${If} $UpdateMode == 1
     ; The desktop updater already requested UpdateRestart. service stop would
     ; restore agents and end the saved session even after the backend exits.
@@ -349,6 +367,7 @@ FunctionEnd
   !insertmacro PAP_RENAME_SHORTCUT "$DESKTOP"
   ; WinGet reads the quiet command from Apps & Features, as in electron-builder.
   WriteRegStr SHCTX "${UNINSTKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
+  !ifndef PAP_TRIAL
   StrCpy $R0 "cli install"
   StrCpy $R1 30000
   Call PapRunCli
@@ -359,6 +378,9 @@ FunctionEnd
       StrCpy $R0 "the aci shortcut is missing"
     ${EndIf}
   ${EndIf}
+  !else
+  StrCpy $R0 0
+  !endif
   !insertmacro PAP_RELEASE_LOCKS
 
   ; Tauri has already installed the app. A CLI warning must allow it to finish and relaunch.

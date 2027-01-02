@@ -246,8 +246,10 @@ async fn prepare_exit() {
 async fn host() -> Native {
     HOST.get_or_init(|| async {
         #[cfg(windows)]
-        if let Err(error) = blocking(autostart::enable_default).await {
-            tracing::warn!("Cannot enable the default Open at Login setting: {error}");
+        if CAPABILITIES.agents {
+            if let Err(error) = blocking(autostart::enable_default).await {
+                tracing::warn!("Cannot enable the default Open at Login setting: {error}");
+            }
         }
         let (send, receive) = oneshot::channel();
         *NOTICE.lock().await = Some(receive);

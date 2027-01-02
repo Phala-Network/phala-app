@@ -9,6 +9,7 @@ use chat_host::{
     Credential, SealedValues,
 };
 use desktop_core::{
+    brand::{APP_IDENTIFIER, TRIAL},
     client::CallError,
     contracts::{AccountBalance, ServiceProvider},
     protocol::rpc,
@@ -60,7 +61,12 @@ pub(crate) async fn poll(params: &Value) -> Result<Value, CallError> {
 /// Where the chat keeps what only this device has.
 pub(crate) fn values() -> Result<SealedValues, String> {
     let dir = desktop_core::paths::app_data_dir()?.join("chats");
-    Ok(SealedValues::new(dir, credential_store))
+    let values = SealedValues::new(dir, credential_store);
+    Ok(if TRIAL {
+        values.with_key_service(APP_IDENTIFIER)
+    } else {
+        values
+    })
 }
 
 /// The store that keeps the keys. The App Store build has the entitlements of

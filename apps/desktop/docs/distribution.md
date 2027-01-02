@@ -268,6 +268,7 @@ that reads repository secrets, so limit write access to release maintainers.
 | `linux-repos.yml` | `LINUX_SIGNING_KEY`, `PKG_REPO_R2_ACCESS_KEY_ID`, `PKG_REPO_R2_SECRET_ACCESS_KEY` | `PKG_REPO_R2_BUCKET`, `PKG_REPO_R2_ENDPOINT` |
 | `desktop-aur.yml` | optional: `AUR_SSH_PRIVATE_KEY` | |
 | `desktop-winget.yml` | optional: `WINGET_TOKEN` | optional: `WINGET_FORK_OWNER` |
+| `desktop-trial.yml` (job `sign`) | `APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_PRIVATE_KEY`, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD` | |
 | `desktop-e2e.yml` | `PAP_E2E_API_KEY`, required by the [pre-tag gate](#pre-tag-live-e2e-gate); without it, other runs only skip the live requests | |
 | `private-ai-proxy-npm.yml` | none ([trusted publishing](../npm/README.md#trusted-publishing)) | |
 
@@ -562,6 +563,55 @@ update feed.
    newer. Withdraw the App Store submission if it is in review
    ([Submit and rollback](mac-app-store.md#submit-and-rollback)).
 5. Ship the fix as `<next-patch>` with the promotion steps above.
+
+## Chat trial
+
+"Phala Chat Trial" is a separate app with Chat for an internal trial. It runs beside the released app, and removing either leaves the other as it is. Packaging checks that the trial includes the native Chat modules. Both short sign-in options are off. The signed list can add service and gateway releases without another build while the addresses and trust root stay valid.
+
+One build option, `--distribution trial`, selects it. `packaging/trial/variant.json` holds its names and ports. `core/build.rs` makes the Rust constants from it and `scripts/stage-trial.mjs` the app's manifest, the Tauri configuration, the Windows installer's names and the Linux package. The same folder has its icons and what macOS needs for dictation.
+
+| | Released app | Trial |
+| --- | --- | --- |
+| Identifier, link scheme | `org.dstack.private-ai-proxy` | `com.phala.chat.trial` |
+| App data, Windows pipe, lock files | `org.dstack.private-ai-proxy` | `com.phala.chat.trial` |
+| Settings in `~/.config` | `private-ai-proxy` | `phala-chat-trial` |
+| Chat's keys in the system's key store | `com.phala.app.chat` | `com.phala.chat.trial` |
+| macOS app, Windows folder and uninstall entry | Phala, Private AI Proxy | Phala Chat Trial |
+| Windows and macOS executable | `private-ai-proxy-desktop` | `phala-chat-trial` |
+| Linux package and folder | `private-ai-proxy` | `phala-chat-trial` |
+| Local API port | 4180 | 4190 |
+| Variables that move its data, for tests | `PRIVATE_AI_PROXY_*` | `PHALA_CHAT_TRIAL_*` |
+| Updates, `phala-ai` command, start of the background service at login, web UI, coding agents | Yes | None |
+
+The background service refuses to connect an agent, so the trial never edits the settings of Codex or Claude Code. The Linux packages add no package source. A new build is installed over the old one by hand.
+
+### The chat service
+
+One file names the service and the releases it accepts: `addresses`, and `releases` with either the `url` and `root` of the signed list or the releases themselves as `service` and `gateway`. `packaging/trial/service.example.json` shows it. The build takes this form alone, and stops at the example's values.
+
+The trial offers "Continue with RedPill" alone. With `"phalaSignIn": true` in the same file it offers Phala Cloud too, from the next build on. Whoever is signed in with Phala on a computer stays so without it, and can sign in again when that expires, but not after signing out or changing to another account. The accounts of Protection do not depend on it.
+
+```sh
+npm run dist:trial -- --service <service.json>
+```
+
+`PAP_TRIAL_BUILD` sets the last number of the version, such as `0.17.0-trial.7`.
+
+### Building and handing out
+
+1. Put the settings of the service in `packaging/trial/service.json` and commit them.
+2. Push that commit to the branch `trial/desktop-2`: `git push origin <commit>:refs/heads/trial/desktop-2`. This starts `Desktop Chat trial` (`desktop-trial.yml`). Nothing else starts it, and it need not be on `main`.
+3. Download the files from the run's page within three days and hand them out. `unsigned-macos` is only for the second job.
+
+The first job builds without any secret. The second signs and notarizes the macOS app and runs none of this repository's code. Both can only read the repository.
+
+Anybody with a GitHub account can download these files too. They are made for that: the app holds no secret, and the service answers only accounts that were invited. So two things must be true before the first file is handed out: the service runs with `guests` in its settings, and an account without an invitation was tried and refused.
+
+### Checks
+
+- `scripts/check-trial-beside-linux.sh` runs a released package and the trial side by side in a new container and removes each in turn.
+- `scripts/stage-trial.test.mjs` covers the settings of the service, the installers' names and the Linux packages.
+- `cargo test -p private-ai-proxy-core --features trial --lib -- brand paths::tests::the_trial` covers the identity.
 
 ## WinGet
 

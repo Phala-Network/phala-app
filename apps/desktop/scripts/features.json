@@ -1,6 +1,7 @@
 {
   "desktop": { "entry": "src/nsh/App.tsx", "features": ["proxy"], "without": "/demo/" },
   "desktop-preview": { "entry": "AppWithChat.tsx", "features": ["chat", "proxy", "quick window"], "without": "^src/nsh/home/demo/" },
+  "desktop-trial": { "entry": ".nsh/AppWithService.tsx", "features": ["chat", "proxy", "quick window"], "without": "/demo/" },
   "web": { "entry": ".nsh/chat/App.tsx", "features": ["chat"] },
   "phone": { "entry": ".nsh/phone/App.tsx", "features": ["chat"] },
   "phone-service": { "entry": ".nsh/phone-service/App.tsx", "features": ["chat"], "without": "/demo/" },

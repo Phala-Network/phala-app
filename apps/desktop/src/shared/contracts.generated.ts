@@ -418,7 +418,15 @@ export type DistributionChannel = "direct" | "macAppStore" | "web";
 /**
  * What this distribution of the app may offer; the renderer hides the rest.
  */
-export type DistributionCapabilities = { channel: DistributionChannel, nativeUpdates: boolean, cliRegistration: boolean, accountPortalLinks: boolean, sandboxHomeAccess: boolean, launchAtLogin: boolean, backgroundAtLogin: boolean, notifications: boolean, webUi: boolean, };
+export type DistributionCapabilities = { channel: DistributionChannel, nativeUpdates: boolean, cliRegistration: boolean, accountPortalLinks: boolean, sandboxHomeAccess: boolean, launchAtLogin: boolean, backgroundAtLogin: boolean, notifications: boolean, webUi: boolean,
+/**
+ * Connects coding agents to the Local API.
+ */
+agents: boolean,
+/**
+ * The Local API's port until the user chooses another.
+ */
+localApiPort: number, };
 /**
  * `GET /api/bootstrap` on the web UI; it also tells whether this browser has
  * a session.
@@ -721,6 +729,6 @@ export const TAGLINE: string = "Private AI";
 export const LOADING_STATE: AppState = {"sequence":0,"clientKeyRevision":0,"backendConnected":false,"status":"stopped","configurationVerification":false,"checks":[],"activity":[],"reconnecting":false,"verificationFailed":false,"sessionActive":false,"sessionUsage":{"requests":0,"inputTokens":0,"outputTokens":0,"cacheReadTokens":0,"cacheWriteTokens":0,"imageCount":0,"audioSeconds":0,"speechCharacters":0,"costUsd":0.0,"protected":0,"blockedLocally":0,"failedProof":0},"usageRevision":0,"config":{"remoteUrl":"https://rapid.api.redpill.ai"},"profiles":[],"activeProfileId":"","localApi":{"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":4180},"apiKeySaved":false,"webUi":{"enabled":false,"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":4182},"configFiles":{"configPath":"","credentialsPath":"","warnings":[],"revision":0},"agentsRevision":0,"protection":{"phase":"starting","title":"Starting…","titleCode":{"code":"starting"},"tone":"neutral","action":{"operation":"setUpProfile","label":"Add Profile…","labelCode":{"code":"addProfile"},"enabled":false}}};
 export const UNAVAILABLE_STATE: AppState = {"sequence":0,"clientKeyRevision":0,"backendConnected":false,"status":"error","configurationVerification":false,"endpointError":"The background service stopped.","endpointErrorCode":{"code":"serviceStopped"},"checks":[],"activity":[],"reconnecting":false,"verificationFailed":false,"sessionActive":false,"sessionUsage":{"requests":0,"inputTokens":0,"outputTokens":0,"cacheReadTokens":0,"cacheWriteTokens":0,"imageCount":0,"audioSeconds":0,"speechCharacters":0,"costUsd":0.0,"protected":0,"blockedLocally":0,"failedProof":0},"usageRevision":0,"error":"The background service is unavailable.","errorCode":{"code":"serviceUnavailable"},"config":{"remoteUrl":"https://rapid.api.redpill.ai"},"profiles":[],"activeProfileId":"","localApi":{"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":4180},"apiKeySaved":false,"webUi":{"enabled":false,"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":4182},"configFiles":{"configPath":"","credentialsPath":"","warnings":[],"revision":0},"agentsRevision":0,"protection":{"phase":"localApiUnavailable","title":"Background service stopped","titleCode":{"code":"serviceStoppedTitle"},"tone":"danger","action":{"operation":"setUpProfile","label":"Add Profile…","labelCode":{"code":"addProfile"},"enabled":false}}};
 export const WEB_UI_PASSWORD_MIN_LENGTH: number = 12;
-export const WEB_DISTRIBUTION: DistributionCapabilities = {"channel":"web","nativeUpdates":false,"cliRegistration":false,"accountPortalLinks":true,"sandboxHomeAccess":false,"launchAtLogin":false,"backgroundAtLogin":false,"notifications":false,"webUi":true};
+export const WEB_DISTRIBUTION: DistributionCapabilities = {"channel":"web","nativeUpdates":false,"cliRegistration":false,"accountPortalLinks":true,"sandboxHomeAccess":false,"launchAtLogin":false,"backgroundAtLogin":false,"notifications":false,"webUi":true,"agents":true,"localApiPort":4180};
 export const DEFAULT_LOCAL_API_CONFIG: ListenConfig = {"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":4180};
 export const DEFAULT_WEB_UI_CONFIG: WebUiConfig = {"enabled":false,"listenAddress":"127.0.0.1","allowNetworkAccess":false,"port":4182};

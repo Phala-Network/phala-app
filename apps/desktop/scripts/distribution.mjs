@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { appVersion } from "./release-channel.mjs";
 
 const manifest = JSON.parse(readFileSync(new URL("../packaging/distribution.json", import.meta.url), "utf8"));
@@ -9,6 +10,8 @@ export const cliTargets = manifest.targets;
 
 export const DIRECT_DISTRIBUTION = "direct";
 export const MAC_APP_STORE_DISTRIBUTION = "mac-app-store";
+// The internal trial of Chat, an app of its own: "Chat trial" in docs/distribution.md.
+export const TRIAL_DISTRIBUTION = "trial";
 export const MAC_APP_STORE_SIDECARS = Object.freeze([
   "private-ai-proxy-service",
 ]);
@@ -16,11 +19,14 @@ export const MACOS_TARGET = cliTargets.find(({ platform }) => platform === "maco
 
 export function distribution(value = process.env.PAP_DISTRIBUTION) {
   const channel = value?.trim() || DIRECT_DISTRIBUTION;
-  if (channel !== DIRECT_DISTRIBUTION && channel !== MAC_APP_STORE_DISTRIBUTION) {
+  if (![DIRECT_DISTRIBUTION, MAC_APP_STORE_DISTRIBUTION, TRIAL_DISTRIBUTION].includes(channel)) {
     throw new Error(`Unsupported desktop distribution: ${JSON.stringify(channel)}`);
   }
   return channel;
 }
+
+/** Where the programs beside the app are put for a package. The trial has a place of its own, as both may be built at once. */
+export const sidecarDirectory = (channel) => fileURLToPath(new URL(channel === TRIAL_DISTRIBUTION ? "../target/nsh/trial/binaries" : "../src-tauri/binaries", import.meta.url));
 
 export function takeDistributionArgument(args) {
   let selected;

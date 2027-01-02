@@ -61,6 +61,8 @@ export const titleOf = (page: Page) => t(besideChat && page === "overview" ? "pa
 
 export let api: DesktopApi;
 export let capabilities: DistributionCapabilities;
+/** Those of them that this distribution has. */
+export const ownPages = () => pages.filter((name) => name !== "agents" || capabilities.agents);
 let session: WebSession | undefined;
 let generation = 0;
 let removeListeners: (() => void)[] = [];

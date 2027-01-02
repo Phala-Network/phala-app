@@ -9,21 +9,24 @@ import { MAC_APP_STORE_SIDECARS, validateAppStoreBuildNumber } from "./distribut
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-// Give the Store build its own feature selection, lockfile and generated Cargo workspace.
-export async function stageStoreProject(scratch, manifest) {
+// The App Store and trial builds have their own feature selection and Cargo workspace.
+export async function stageProject(scratch, manifest, features) {
+  const chat = features.includes("trial");
   const host = manifest.dependencies["pap-host"];
   const project = path.join(scratch, "store");
   // NSH requires imported assets, including the SVGs in Marks.tsx, inside the staged app.
-  for (const item of ["src", "assets/tray", "src-tauri/icons/icon.png", "node_modules/@lobehub/icons-static-svg"]) {
+  for (const item of ["src", "assets/tray", "src-tauri/icons/icon.png", "node_modules/@lobehub/icons-static-svg", ...(chat ? ["node_modules/pdfjs-dist", "node_modules/@mermaid-js"] : [])]) {
     await cp(path.join(appRoot, item), path.join(project, item), { recursive: true });
   }
   for (const dependency of Object.values(manifest.dependencies)) {
     if (dependency.path) dependency.path = path.relative(project, path.resolve(appRoot, dependency.path));
   }
-  host.features = [...(host.features ?? []), "mac-app-store"];
+  host.features = [...(host.features ?? []), ...features];
   await writeFile(path.join(project, "nsh.json"), JSON.stringify(manifest));
   return project;
 }
+
+export const stageStoreProject = (scratch, manifest) => stageProject(scratch, manifest, ["mac-app-store"]);
 
 export function appStoreRuntimeEntitlements() {
   return {

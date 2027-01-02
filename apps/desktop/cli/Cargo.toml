@@ -9,6 +9,7 @@ rust-version = "1.98"
 [features]
 default = ["web-ui"]
 mac-app-store = ["desktop-runtime/mac-app-store"]
+trial = ["desktop-runtime/trial"]
 # The service-hosted browser UI; App Store builds disable default features to omit it.
 web-ui = ["desktop-runtime/web-ui"]
 

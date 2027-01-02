@@ -96,7 +96,7 @@ async fn run(arguments: Arguments) -> Result<(), String> {
         .as_ref()
         .map(|access| access.home().to_path_buf());
     #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
-    let agent_configuration = true;
+    let agent_configuration = !desktop_core::brand::TRIAL;
     #[cfg(not(all(target_os = "macos", feature = "mac-app-store")))]
     let agent_access_error = None;
     let executable = std::env::current_exe().map_err(|_| "Cannot locate background service")?;

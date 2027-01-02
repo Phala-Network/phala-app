@@ -255,7 +255,7 @@ export function createAccountStore(service: AccountService, device: AccountDevic
   return {
     account, loading, waiting, code: () => waiting() && code(), ending: () => Boolean(givenUp()), error, leaving, cancel, choosing, refresh,
     clearsAllCopies: device.clearsAllCopies ?? false,
-    providers: service.providers ?? ALL_PROVIDERS,
+    get providers() { return service.providers ?? ALL_PROVIDERS; },
 
     signIn: (provider: AccountProvider, adding?: Adding) => run(provider, (signal, choose, showCode) => service.signIn(provider, signal, choose, adding, showCode)),
 

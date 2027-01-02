@@ -3,10 +3,16 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-const root = path.resolve(import.meta.dirname, "..");
-const { addresses, releases } = JSON.parse(await readFile(process.argv[2], "utf8"));
-if (!Array.isArray(addresses) || !addresses.length) throw new Error("`addresses` names at least one instance of the service.");
-const entry = path.join(root, ".nsh/AppWithService.tsx");
-await mkdir(path.dirname(entry), { recursive: true });
-await writeFile(entry, `import { startWithService } from "../src/nsh/AppWithService";\nawait startWithService(${JSON.stringify({ addresses, releases })});\n`);
-console.log(entry);
+/** The source of such an entry, which finds `AppWithService` at `app`. */
+export function entryFor({ addresses, releases, providers }, app) {
+  if (!Array.isArray(addresses) || !addresses.length) throw new Error("`addresses` names at least one instance of the service.");
+  return `import { startWithService } from "${app}";\nawait startWithService(${JSON.stringify({ addresses, releases, providers })});\n`;
+}
+
+if (import.meta.main) {
+  const entry = path.resolve(import.meta.dirname, "../.nsh/AppWithService.tsx");
+  const settings = JSON.parse(await readFile(process.argv[2], "utf8"));
+  await mkdir(path.dirname(entry), { recursive: true });
+  await writeFile(entry, entryFor(settings, "../src/nsh/AppWithService"));
+  console.log(entry);
+}

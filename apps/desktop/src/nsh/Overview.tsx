@@ -61,29 +61,31 @@ export function Overview(props: { /** The app has Chat, too, which this page is 
           />
           <LocalApiPanel visible={client.visible()} onToggle={client.toggle} token={client.key() || undefined} onExamples={() => examplesOpen.set(true)} />
         </View>
-        <View class={`@container/agents ${SURFACE}`}>
-          <CardHeader title={t("common.agents")} action={
-            <View class="-mr-3"><Button label={t("common.viewAll")} accessibilityLabel={t("overview.allAgents")} variant="ghost" trailingIcon={icons.chevronRight} onPress={() => navigate("agents")} /></View>
-          } />
-          <View class="min-h-40 grow @max-[340px]/agents:min-h-52">
-            <If when={agentsView.access() === "authorized"} else={<AccessNotice />}>
-              <If when={previewAgents().length > 0} else={
-                <View class="grow justify-center">
-                  <Empty text={agentsView.problem() ? t("overview.agentsUnavailable") : agentsView.detecting() ? t("agents.detecting") : t("agents.none")} />
-                </View>
-              }>
-                <Each of={previewAgents()} key={(agent) => agent.id}>
-                  {(agent, index) => (
-                    <View class="grow max-h-20">
-                      <If when={index() > 0}><Divider /></If>
-                      <AgentRow compact agent={agent()} detectionLabel={agentsView.detectionLabel()} disabled={agentsView.locked() || Boolean(agentsView.detectionLabel())} />
-                    </View>
-                  )}
-                </Each>
+        <If when={capabilities.agents}>
+          <View class={`@container/agents ${SURFACE}`}>
+            <CardHeader title={t("common.agents")} action={
+              <View class="-mr-3"><Button label={t("common.viewAll")} accessibilityLabel={t("overview.allAgents")} variant="ghost" trailingIcon={icons.chevronRight} onPress={() => navigate("agents")} /></View>
+            } />
+            <View class="min-h-40 grow @max-[340px]/agents:min-h-52">
+              <If when={agentsView.access() === "authorized"} else={<AccessNotice />}>
+                <If when={previewAgents().length > 0} else={
+                  <View class="grow justify-center">
+                    <Empty text={agentsView.problem() ? t("overview.agentsUnavailable") : agentsView.detecting() ? t("agents.detecting") : t("agents.none")} />
+                  </View>
+                }>
+                  <Each of={previewAgents()} key={(agent) => agent.id}>
+                    {(agent, index) => (
+                      <View class="grow max-h-20">
+                        <If when={index() > 0}><Divider /></If>
+                        <AgentRow compact agent={agent()} detectionLabel={agentsView.detectionLabel()} disabled={agentsView.locked() || Boolean(agentsView.detectionLabel())} />
+                      </View>
+                    )}
+                  </Each>
+                </If>
               </If>
-            </If>
+            </View>
           </View>
-        </View>
+        </If>
       </View>
       <View class={`@container/history ${SURFACE} gap-1.5`}>
         <CardHeader title={t("overview.recent")} action={
@@ -349,7 +351,7 @@ function GettingStarted(): JSX.Element {
   const steps = () => [
     { step: t("overview.step.profile"), text: t("overview.step.profileText") },
     { step: t("overview.step.start"), text: t("overview.step.startText") },
-    { step: t("overview.step.connect"), text: t("overview.step.connectText") },
+    ...capabilities.agents ? [{ step: t("overview.step.connect"), text: t("overview.step.connectText") }] : [],
   ];
   return (
     <View class={`${SUMMARY_CARD} gap-2`}>

@@ -1,16 +1,43 @@
 // Builds each target's entry and fails unless it bundles exactly the features
 // listed in features.json. The source map of a bundle names every module in it.
 // "desktop" is also the web UI that the desktop app's service hosts.
+//   check-features.mjs --packed <target> <file or folder>...
+// looks at finished programs instead, as nsh-package.mjs does with each package: what is
+// written in Rust is in no source map.
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
 const targets = JSON.parse(await readFile(path.join(import.meta.dirname, "features.json"), "utf8"));
 const nsh = process.env.NSH_BIN || "nsh";
 
+/** Texts that the native side of Chat cannot do without, each from another part of it: the module
+ *  of its channel, the one of its key store, the app's calls for it, and the background service's. */
+const NATIVE_CHAT = ["ChatChannel", "ChatValues", "chat_remove_payer", "finish_chat_login"];
+
+const [packed, packedTarget, ...places] = process.argv.slice(2);
+if (packed === "--packed") {
+  const files = (await Promise.all(places.map(async (place) => (await stat(place)).isDirectory()
+    ? (await readdir(place, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name)) : [place]))).flat();
+  const wanted = targets[packedTarget].features.includes("chat");
+  const found = new Map(NATIVE_CHAT.map((text) => [text, []]));
+  for (const file of files) {
+    const content = await readFile(file);
+    for (const [text, where] of found) if (content.includes(text)) where.push(path.basename(file));
+  }
+  const wrong = [...found].filter(([, where]) => wanted !== where.length > 0);
+  if (!files.length || wrong.length) {
+    for (const [text, where] of wrong) console.error(wanted ? `${packedTarget}: no program has "${text}"` : `${packedTarget}: "${text}" is in ${where.join(", ")}`);
+    console.error(`${packedTarget}: the packed programs ${wanted ? "lack the native side of Chat" : "have something of Chat"}`);
+    process.exit(1);
+  }
+  console.log(`${packedTarget}: ${files.length} packed programs ${wanted ? "with" : "without"} the native side of Chat`);
+  process.exit(0);
+}
+
 /** Whatever is neither shared nor chat belongs to the proxy, so a new file counts until it is listed here. */
-const SHARED = [/^src\/nsh\/(ui\/|theme\.json$|(count-text|device-choice|download|language)\.ts$)/, /^src\/nsh\/assets\/service-/, /^src\/shared\/(contracts(\.generated)?|lib\/intl)\.ts$/, /^node_modules\/@lobehub\/icons-static-svg\//, /^src\/phone\//];
+const SHARED = [/^src\/nsh\/(ui\/|theme\.json$|(count-text|device-choice|download|language|product)\.ts$)/, /^src\/nsh\/assets\/service-/, /^src\/shared\/(contracts(\.generated)?|lib\/intl)\.ts$/, /^node_modules\/@lobehub\/icons-static-svg\//, /^src\/phone\//];
 const featureOf = (module) => SHARED.some((shared) => shared.test(module)) ? undefined
   : /^src\/nsh\/chat\/(Ask|ask-)/.test(module) ? "quick window"
   : /^(src\/nsh\/chat|node_modules\/(katex|pdfjs-dist|@mermaid-js))\//.test(module) ? "chat" : "proxy";
@@ -20,6 +47,7 @@ const PROXY_WORDS = /\bproxy\b|local api|coding agent|background service|codex/i
 const service = path.join(root, ".nsh/phone-service.json");
 await writeFile(service, JSON.stringify({ addresses: ["https://chat.example.com"], releases: { service: [], gateway: [] } }));
 execFileSync(process.execPath, ["scripts/stage-phone.mjs", "--service", service], { cwd: root, stdio: "ignore" });
+execFileSync(process.execPath, ["scripts/chat-entry.mjs", service], { cwd: root, stdio: "ignore" });
 // After it, as both stage the web app, which is checked here without a service.
 execFileSync(process.execPath, ["scripts/stage-phone.mjs"], { cwd: root, stdio: "ignore" });
 const sample = path.join(root, ".nsh/share.json");

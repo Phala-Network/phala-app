@@ -55,7 +55,8 @@ fn relocated() -> bool {
 }
 
 fn supported() -> bool {
-    let available = service_manager_platform_supported() && !relocated();
+    // The trial runs until it is quit, and so leaves no registration behind.
+    let available = service_manager_platform_supported() && !relocated() && !crate::brand::TRIAL;
     #[cfg(target_os = "macos")]
     let available = available
         && std::env::current_exe()

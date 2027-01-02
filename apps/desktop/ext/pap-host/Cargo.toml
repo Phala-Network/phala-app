@@ -12,6 +12,7 @@ name = "dock"
 harness = false
 
 [features]
+trial = ["private-ai-proxy-core/trial"]
 mac-app-store = ["private-ai-proxy-core/mac-app-store", "apple-native-keyring-store/protected"]
 
 [dependencies]

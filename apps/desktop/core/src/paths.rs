@@ -8,22 +8,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::brand::APP_IDENTIFIER;
+use crate::brand::{APP_IDENTIFIER, CONFIG_DIR_NAME};
 
-/// Test-only override for the home directory (and the app data directory).
-pub const HOME_OVERRIDE_ENV: &str = "PRIVATE_AI_PROXY_HOME";
-/// Exact app-data override used by sandboxed desktop distributions.
-pub const APP_DATA_OVERRIDE_ENV: &str = "PRIVATE_AI_PROXY_DATA_DIR";
-/// Exact override for the settings directory (`config.toml`, `credentials.toml`).
-pub const CONFIG_OVERRIDE_ENV: &str = "PRIVATE_AI_PROXY_CONFIG_DIR";
+pub use crate::brand::{APP_DATA_OVERRIDE_ENV, CONFIG_OVERRIDE_ENV, HOME_OVERRIDE_ENV};
 pub const XDG_CONFIG_HOME: &str = "XDG_CONFIG_HOME";
 pub const XDG_DATA_HOME: &str = "XDG_DATA_HOME";
 
 /// Environment that changes which agent configs the backend manages.
 pub mod agent_environment;
 
-/// The settings directory name under `~/.config` (`$XDG_CONFIG_HOME` on Linux).
-const CONFIG_DIR_NAME: &str = "private-ai-proxy";
 /// The settings subdirectory of the app directory where settings cannot live
 /// in `~/.config`: the Mac App Store container and the overrides.
 const CONFIG_SUBDIR: &str = "Config";
@@ -68,7 +61,7 @@ fn app_data_dir_in(platform: Platform, env: Env) -> Result<PathBuf, String> {
         };
     }
     if let Some(home) = env(HOME_OVERRIDE_ENV) {
-        return Ok(home.join(".private-ai-proxy"));
+        return Ok(home.join(format!(".{CONFIG_DIR_NAME}")));
     }
     let base = match platform {
         Platform::MacOs | Platform::MacAppStore => home_dir_in(platform, env)?
@@ -308,6 +301,30 @@ mod tests {
             ),
             expected
         );
+    }
+
+    /// Both apps run in one session, and its variables are for the released one.
+    #[cfg(feature = "trial")]
+    #[test]
+    fn the_trial_ignores_the_overrides_of_the_released_app() {
+        let vars: Vec<(&str, PathBuf)> = vec![
+            ("HOME", absolute("home")),
+            ("APPDATA", absolute("appdata")),
+            ("PRIVATE_AI_PROXY_HOME", absolute("released-home")),
+            ("PRIVATE_AI_PROXY_DATA_DIR", absolute("released-data")),
+            ("PRIVATE_AI_PROXY_CONFIG_DIR", absolute("released-config")),
+        ];
+        let env = |name: &str| {
+            let found = vars.iter().find(|(known, _)| *known == name);
+            found.map(|(_, path)| path.clone())
+        };
+        for platform in [Platform::Linux, Platform::MacOs, Platform::Windows] {
+            let data = app_data_dir_in(platform, &env).unwrap();
+            let config = config_dir_in(platform, &env).unwrap();
+            assert!(data.ends_with(APP_IDENTIFIER), "{data:?}");
+            assert_eq!(config, absolute("home/.config").join(CONFIG_DIR_NAME));
+            assert!(!data.starts_with(absolute("released-data")));
+        }
     }
 
     #[test]

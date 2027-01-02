@@ -273,6 +273,6 @@ export async function createBackend(): Promise<Backend> {
   };
   return {
     desktopApi: createDesktopApi(transport, platform), session: undefined,
-    distributionCapabilities: { channel: "direct", nativeUpdates: true, cliRegistration: true, accountPortalLinks: true, sandboxHomeAccess: false, launchAtLogin: true, backgroundAtLogin: true, notifications: true, webUi: true },
+    distributionCapabilities: { channel: "direct", nativeUpdates: true, cliRegistration: true, accountPortalLinks: true, sandboxHomeAccess: false, launchAtLogin: true, backgroundAtLogin: true, notifications: true, webUi: true, agents: true, localApiPort: 4180 },
   };
 }

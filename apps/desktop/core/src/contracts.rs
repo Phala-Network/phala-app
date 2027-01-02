@@ -528,7 +528,7 @@ impl Default for ListenConfig {
         Self {
             listen_address: "127.0.0.1".to_string(),
             allow_network_access: false,
-            port: 4180,
+            port: crate::brand::LOCAL_API_PORT,
             client_host: None,
         }
     }
@@ -598,6 +598,10 @@ pub struct DistributionCapabilities {
     pub background_at_login: bool,
     pub notifications: bool,
     pub web_ui: bool,
+    /// Connects coding agents to the Local API.
+    pub agents: bool,
+    /// The Local API's port until the user chooses another.
+    pub local_api_port: u16,
 }
 
 impl DistributionCapabilities {
@@ -614,6 +618,8 @@ impl DistributionCapabilities {
         background_at_login: false,
         notifications: false,
         web_ui: true,
+        agents: true,
+        local_api_port: crate::brand::LOCAL_API_PORT,
     };
 }
 

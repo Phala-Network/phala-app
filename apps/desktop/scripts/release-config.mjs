@@ -1,5 +1,5 @@
 import { appVersion, versionRelease } from "./release-channel.mjs";
-import { MAC_APP_STORE_DISTRIBUTION, validateAppStoreBuildNumber } from "./distribution.mjs";
+import { MAC_APP_STORE_DISTRIBUTION, TRIAL_DISTRIBUTION, validateAppStoreBuildNumber } from "./distribution.mjs";
 
 // Release-only Tauri settings from the CI environment, merged by
 // `tauri bundle --config <JSON>` over the committed tauri.conf.json.
@@ -11,6 +11,9 @@ export function releaseConfig(buildDistribution, env = process.env, version = ap
   const appStore = buildDistribution === MAC_APP_STORE_DISTRIBUTION;
   if (appStore && (updaterKey || updaterEndpoint)) {
     throw new Error("Mac App Store builds cannot include the native updater");
+  }
+  if (buildDistribution === TRIAL_DISTRIBUTION && (updaterKey || updaterEndpoint || env.RELEASE_CHANNEL?.trim())) {
+    throw new Error("The Chat trial has no updater and no release channel");
   }
   if (appStoreBuildNumber) {
     if (!appStore) throw new Error("APPLE_APP_STORE_BUILD_NUMBER is only valid for Mac App Store builds");

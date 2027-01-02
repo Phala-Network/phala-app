@@ -15,7 +15,7 @@ async function start(platform: "macos" | "windows", storage?: Record<string, str
     "pap-host": {
       "PapHost.call": async (method: string, params: string) => { return JSON.stringify({ result: answers[method]?.(JSON.parse(params) as never) ?? null }); },
       "PapHost.drainEvents": async () => "[]",
-      "PapHost.distribution": JSON.stringify({ channel: "direct", nativeUpdates: false, cliRegistration: false, accountPortalLinks: true, sandboxHomeAccess: false, launchAtLogin: true, backgroundAtLogin: true, notifications: true, webUi: true }),
+      "PapHost.distribution": JSON.stringify({ channel: "direct", nativeUpdates: false, cliRegistration: false, accountPortalLinks: true, sandboxHomeAccess: false, launchAtLogin: true, backgroundAtLogin: true, notifications: true, webUi: true, agents: true, localApiPort: 4180 }),
     },
   } });
   await app.waitFor("id:composer", { timeout: 20_000 });

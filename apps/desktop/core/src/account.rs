@@ -16,7 +16,7 @@ pub const IMAGE_SOURCES: [&str; 3] = [
 ];
 
 /// The deep link that brings the desktop app forward after browser sign-in.
-pub const ACCOUNT_RETURN_URL: &str = concat!(crate::app_identifier!(), "://oauth/return");
+pub use crate::brand::ACCOUNT_RETURN_URL;
 
 pub fn account_return_url() -> String {
     ACCOUNT_RETURN_URL.to_string()

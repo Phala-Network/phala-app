@@ -246,7 +246,7 @@
   "bin.none": "The bin is empty.",
   "bin.count.one": "1 chat can be restored.",
   "bin.count.other": "%{count} chats can be restored.",
-  "bin.until": "Deleted on %{date}",
+  "bin.until": "Will be deleted on %{date}",
   "bin.here": "This chat is in the bin until %{date}.",
   "bin.restore": "Restore",
   "bin.restoreChat": "Restore %{title}",

@@ -80,7 +80,8 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
         const restored = joinDrafts(data.message, data.draft);
         const matches = (draft: Draft) => current.text === draft.text &&
           current.attachments.map((part) => part.id).join() === draft.attachments?.map((part) => part.id).join();
-        const extra = matches(data.draft) || matches(restored) ? restored : joinDrafts(restored, current);
+        const extra = matches(data.draft) || matches(restored) || (!current.text && !current.attachments.length)
+          ? restored : joinDrafts(data.message, current);
         return { ...extra, reading: current.reading };
       }, chat);
       await box.flush();
@@ -115,7 +116,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
         const data: Point = {
           revision: current.state, parent: message.parentId, draft: draftOf(draft),
           message: { id: message.id, text: textOf(message), attachments: attachmentsOf(message) },
-          runs: path.slice(index).flatMap((item) => item.role === "assistant" ? [item.run.id] : []),
+          runs: [...new Set(path.slice(index).flatMap((item) => item.role === "assistant" ? [item.run.id, ...item.responses.map((r) => r.runId)] : []))],
         };
         record = await control<Pending>("rewind", { chat, id: crypto.randomUUID(), phase: "prepare", data });
       } catch (error) {

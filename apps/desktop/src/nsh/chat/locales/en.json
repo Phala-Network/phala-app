@@ -879,6 +879,7 @@
   "folderStep.read.failed": "Could not read %{path}",
   "folderStep.read.unfinished": "Reading %{path} did not finish",
   "folderStep.create.running": "Creating %{path}",
+  "folderStep.create.checking": "Checking whether %{path} was created",
   "folderStep.create.done": "Created %{path}",
   "folderStep.create.failed": "Could not create %{path}",
   "folderStep.create.denied": "You did not allow %{path}",

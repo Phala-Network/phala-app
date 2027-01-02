@@ -879,6 +879,7 @@
   "folderStep.read.failed": "无法读取 %{path}",
   "folderStep.read.unfinished": "读取 %{path} 未完成",
   "folderStep.create.running": "正在创建 %{path}",
+  "folderStep.create.checking": "正在检查 %{path} 是否已创建",
   "folderStep.create.done": "已创建 %{path}",
   "folderStep.create.failed": "无法创建 %{path}",
   "folderStep.create.denied": "你没有允许创建 %{path}",

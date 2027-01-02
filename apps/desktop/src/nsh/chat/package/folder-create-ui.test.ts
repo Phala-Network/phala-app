@@ -130,3 +130,15 @@ test("Allow is there only while the whole table is, also when it is drawn again 
   await app.setLocaleSettings({ languages: ["zh-CN"] });
   expect([isWhole(), isOn("允许")]).toEqual([true, true]);
 }, 90_000);
+
+test("whether a file was created is being checked until it is known (7)", async () => {
+  const app = await start();
+  await manual(app);
+  await ask(app, "Save the stock list.");
+  await asked(app, "stock⟨U+202E⟩.xlsx");
+  await app.press("label:/^Where this chat works: /");
+  await app.press("role:menuitemcheckbox[Workshop]");
+  await app.waitFor("label:/^Checking whether stock.* was created/");
+  expect(app.count("label:/^Could not create/")).toBe(0);
+  await app.waitFor("label:/^Could not create stock.*: the folder was taken off/", { timeout: 10_000 });
+}, 90_000);

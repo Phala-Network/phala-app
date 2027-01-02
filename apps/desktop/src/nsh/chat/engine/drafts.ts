@@ -180,9 +180,11 @@ export function createRecords(storage: ChatStorage, window: string) {
       }
     }
   };
-  const remove = async (id: string) => {
-    const isOwn = !known.has(id) || await fenced(id, (before) => storage.remove({ chat: keyOf(id), revision: before!.revision }));
-    if (isOwn) known.delete(id);
+  /** `noted`: the revision of one that was taken in. A later one stays, also when it was read meanwhile. */
+  const remove = async (id: string, noted?: number) => {
+    const isLater = () => noted !== undefined && known.get(id)?.revision !== noted;
+    const isOwn = !known.has(id) || await fenced(id, async (before) => { if (!isLater()) await storage.remove({ chat: keyOf(id), revision: before!.revision }); });
+    if (isOwn && !isLater()) known.delete(id);
     return isOwn;
   };
 
@@ -264,7 +266,7 @@ export function createRecords(storage: ChatStorage, window: string) {
 
     /** Writes a message, or removes it. Returns false when it, or one that it took in, belongs to another window now. That one stays as it is. */
     async save(id: string, next: Unsent | undefined) {
-      const taken = [...next ? notesOf(next) : [], ...known.get(id)?.item.replaces ?? []].filter(isKnown).map((one) => one.id);
+      const taken = [...next ? notesOf(next) : [], ...known.get(id)?.item.replaces ?? []].filter(isKnown).map(({ id }) => ({ id, revision: known.get(id)!.revision }));
       const isKept = next && (next.state !== "draft" || next.text.trim() || next.attachments.length);
       if (isKept) {
         const before = images(known.get(id)?.item);
@@ -274,7 +276,8 @@ export function createRecords(storage: ChatStorage, window: string) {
       }
       let isOwn = true;
       // What it took in goes first. If that fails it stays, or those words would come back.
-      for (const one of isKept ? taken : [...taken, id]) isOwn = await remove(one) && isOwn;
+      for (const one of taken) isOwn = await remove(one.id, one.revision) && isOwn;
+      if (!isKept) isOwn = await remove(id) && isOwn;
       return isOwn;
     },
     /** Takes all off this device, whichever window it belongs to. */

@@ -88,6 +88,27 @@ test("a draft written anew under the id of a replaced one is not removed with th
   }
 });
 
+test("newer words that are recovered while the draft that took in the old ones is written are not removed with those", async () => {
+  const disk = memoryStorage();
+  const old: Unsent = { ...withPicture, attachments: [] };
+  const resumed = createRecords(disk, "resumed");
+  await resumed.save("a", old);
+  let [reached, go] = [() => {}, () => {}];
+  const writing = new Promise<void>((resolve) => { reached = resolve; });
+  const finished = new Promise<void>((resolve) => { go = resolve; });
+  const records = createRecords({ ...disk, write: async (record) => { if (record.id === "item-b") { reached(); await finished; } await disk.write(record); } }, "open");
+  await records.left("resumed");
+  const saved = records.save("b", { ...old, id: "b", text: "replacement", replaces: [takenOf(old)] });
+  await writing;
+  await resumed.save("a", { ...old, text: "newer" });
+  const [newer] = (await records.left("resumed")).messages;
+  go();
+  expect([await saved, newer?.text, await textsOn(disk)]).toEqual([true, "newer", ["newer", "replacement"]]);
+  // This window goes on with them.
+  await records.save("a", { ...old, text: "newer still" });
+  expect(await textsOn(disk)).toEqual(["newer still", "replacement"]);
+});
+
 /** A page whose lock can be lost, with a chat that is known and another one that is empty. */
 function pageOn(disk: ChatStorage, service = memoryStorage(), ready: Promise<unknown> = Promise.resolve()) {
   const chat = (id: string, texts: readonly string[] = []): Conversation => texts.reduce((all, text) => append(all, { role: "user", id: `${id}-${text}`, parentId: null, createdAt: 0, parts: [{ type: "text", text }] }), { id, title: "", createdAt: 0, updatedAt: 0, messages: [], chosen: {} } as Conversation);

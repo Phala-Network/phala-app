@@ -207,22 +207,43 @@ fn changed(step: &str) -> Value {
     json!({"step":step,"text":"Changed."})
 }
 
+impl Entry {
+    // A disconnected drive tells us nothing about the document. Once the
+    // original root opens, a missing name or another identity is conclusive.
+    pub(super) fn replaced(&self, grant: &Grant) -> io::Result<bool> {
+        let root = grant.open()?;
+        let (parent, name) = self.path.rsplit_once('/').unwrap_or(("", &self.path));
+        let missing = match root
+            .directory(parent)
+            .and_then(|d| d.symlink_metadata(name))
+        {
+            Ok(meta) => {
+                !regular(&meta) || Some(identity(&meta)) != self.identity || meta.len() > MAX_BYTES
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+            Err(error) => return Err(error),
+        };
+        root.check(&grant.path)?;
+        Ok(missing)
+    }
+}
+
 impl Store<'_> {
     pub(super) fn snapshot(&self, entry: &Entry, intended: bool) -> io::Result<String> {
         if entry.kind != journal::Kind::Changed {
             return Err(denied());
         }
         let key = &entry.keys()[usize::from(intended)];
-        let Opened::Ready {
-            mut items,
-            unreadable: 0,
-        } = self
+        match self
             .values
             .open_selected(&format!("chat folders.{}", self.account), Some(key))?
-        else {
-            return Err(denied());
-        };
-        items.pop().map(|(_, body)| body).ok_or_else(denied)
+        {
+            Opened::Ready { mut items, .. } => items
+                .pop()
+                .map(|(_, body)| body)
+                .ok_or_else(|| io::ErrorKind::InvalidData.into()),
+            _ => Err(denied()),
+        }
     }
 
     pub fn edit(
@@ -431,40 +452,48 @@ impl Store<'_> {
         let id = entry.identity.clone().ok_or_else(denied)?;
         let queue = queue(id.clone())?;
         let _turn = queue.lock().map_err(|_| denied())?;
-        let mut file = Open::new(grant, &entry.path, id, true)?;
-        let actual = file.bytes()?;
-        let result = if hash(&actual) == entry.hash {
-            file.file.sync_all()?;
-            changed(&entry.step)
-        } else {
-            let from = self.snapshot(&entry, false)?;
-            if actual == from.as_bytes()
-                || partial(
+        let recover = || -> io::Result<Value> {
+            let mut file = Open::new(grant, &entry.path, id, true)?;
+            let actual = file.bytes()?;
+            let digest = hash(&actual);
+            if digest == entry.hash {
+                file.file.sync_all()?;
+                return Ok(changed(&entry.step));
+            }
+            if digest != entry.previous {
+                let from = self.snapshot(&entry, false)?;
+                if !partial(
                     &actual,
                     from.as_bytes(),
                     self.snapshot(&entry, true)?.as_bytes(),
-                )
-            {
-                if actual != from.as_bytes() {
-                    self.with(false, |_, p| {
-                        p.selected(&entry.chat)
-                            .contains(&grant)
-                            .then_some(())
-                            .ok_or_else(denied)
-                    })?;
-                    file.publish(&actual, from.as_bytes())?;
+                ) {
+                    return Err(io::ErrorKind::InvalidData.into());
                 }
-                refused(
-                    &entry.step,
-                    "Interrupted. Original file intact. Check available space and read again.",
-                )
-            } else {
+                self.with(false, |_, p| {
+                    p.selected(&entry.chat)
+                        .contains(&grant)
+                        .then_some(())
+                        .ok_or_else(denied)
+                })?;
+                file.publish(&actual, from.as_bytes())?;
+            }
+            Ok(refused(
+                &entry.step,
+                "Interrupted. Original file intact. Check available space and read again.",
+            ))
+        };
+        let result = match recover() {
+            Ok(result) => result,
+            Err(error)
+                if error.kind() == io::ErrorKind::InvalidData || entry.replaced(grant)? =>
+            {
                 entry.uncertain = true;
                 refused(
                     &entry.step,
                     "Could not verify this change. Backup kept. Check the file.",
                 )
             }
+            Err(error) => return Err(error),
         };
         entry.result = Some(result.clone());
         self.note(&entry)?;

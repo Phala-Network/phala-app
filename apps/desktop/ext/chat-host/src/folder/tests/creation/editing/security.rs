@@ -366,3 +366,62 @@ fn waiting_copy_can_be_saved_without_waiting_for_the_drive() {
         assert_eq!(store.recovery().unwrap()["backups"], json!([]));
     });
 }
+
+#[test]
+fn missing_or_replaced_file_closes_interrupted_step_as_uncertain() {
+    for rewind in [false, true] {
+        for removed in [false, true] {
+            with_store(|store, root| {
+                let file = interrupted(store, root, rewind);
+                fs::rename(&file, root.join("away.md")).unwrap();
+                if !removed {
+                    fs::write(&file, "new bytes").unwrap();
+                }
+                let recovery = store.recovery().unwrap();
+                assert_eq!(recovery["waiting"], json!({}));
+                if !rewind {
+                    phase(store, "prepare");
+                }
+                assert_eq!(phase(store, "files")["skipped"], json!(["mine.md"]));
+                assert_eq!(
+                    store.original("one", "r", "s", false).unwrap(),
+                    b"my own text"
+                );
+                if removed {
+                    assert!(!file.exists());
+                } else {
+                    assert_eq!(fs::read(file).unwrap(), b"new bytes");
+                }
+            })
+        }
+    }
+}
+
+#[test]
+fn broken_snapshot_cannot_trap_an_edit_or_rewind() {
+    for rewind in [false, true] {
+        with_store(|store, root| {
+            let file = interrupted(store, root, rewind);
+            let key = store
+                .with(false, |_, p| Ok(p.journal.entries[0].keys()[1].clone()))
+                .unwrap();
+            store.values.remove(PLACE, &key).unwrap();
+            assert_eq!(store.recovery().unwrap()["waiting"], json!({}));
+            if rewind {
+                assert_eq!(phase(store, "files")["skipped"], json!(["mine.md"]));
+            }
+            assert_eq!(
+                store.original("one", "r", "s", false).unwrap(),
+                b"my own text"
+            );
+            assert_eq!(
+                fs::read(file).unwrap(),
+                if rewind {
+                    b"my ted text"
+                } else {
+                    b"ediown text"
+                }
+            );
+        })
+    }
+}

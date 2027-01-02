@@ -189,8 +189,6 @@ impl Store<'_> {
                     Ok(skipped) => skipped,
                     Err(error) if error.kind() == io::ErrorKind::StorageFull => return Err(error),
                     Err(error) => {
-                        // Once a write could have started, an I/O error says
-                        // nothing about its bytes. Keep the intent and retry.
                         let (started, grant) = self.with(false, |_, p| {
                             Ok((
                                 p.journal.rewinds.get(chat).is_some_and(|r| r.started),
@@ -200,10 +198,27 @@ impl Store<'_> {
                                     .cloned(),
                             ))
                         })?;
-                        if (started && entry.kind == journal::Kind::Changed)
-                            || grant.is_some_and(|g| g.open().is_err())
-                        {
-                            return Err(error);
+                        if let Some(grant) = grant {
+                            if entry.kind == journal::Kind::Changed
+                                && (error.kind() == io::ErrorKind::InvalidData
+                                    || entry.replaced(&grant)?)
+                            {
+                                self.with(true, |_, p| {
+                                    p.journal
+                                        .entries
+                                        .iter_mut()
+                                        .find(|e| e.temporary == entry.temporary)
+                                        .ok_or_else(denied)?
+                                        .uncertain = true;
+                                    p.journal.rewinds.get_mut(chat).ok_or_else(denied)?.started =
+                                        false;
+                                    Ok(())
+                                })?;
+                            } else if (started && entry.kind == journal::Kind::Changed)
+                                || grant.open().is_err()
+                            {
+                                return Err(error);
+                            }
                         }
                         true
                     }
@@ -242,7 +257,7 @@ impl Store<'_> {
                 .values
                 .contains(&format!("chat folders.{}", self.account), &e.keys()[0])?
             {
-                return Err(denied());
+                return Err(io::ErrorKind::InvalidData.into());
             }
         }
         for pair in chain.windows(2) {
@@ -293,17 +308,7 @@ impl Store<'_> {
                 return Ok(false);
             }
             if !partial(&actual, after.as_bytes(), before.as_bytes()) {
-                self.with(true, |_, p| {
-                    p.journal
-                        .entries
-                        .iter_mut()
-                        .find(|e| e.temporary == entry.temporary)
-                        .ok_or_else(denied)?
-                        .uncertain = true;
-                    p.journal.rewinds.get_mut(chat).ok_or_else(denied)?.started = false;
-                    Ok(())
-                })?;
-                return Ok(true);
+                return Err(io::ErrorKind::InvalidData.into());
             }
         }
         self.with(true, |_, p| {

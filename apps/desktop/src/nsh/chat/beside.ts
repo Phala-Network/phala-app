@@ -95,7 +95,9 @@ export function createBeside({ service, storage, device, offered, confirmed, rea
   /** `stays`: it still goes along with the next question. */
   const close = (stays?: boolean) => chosen.update((one) => stays && one?.goes ? { ...one, shows: false } : undefined);
   /** It is deleted, in whatever way: nothing of it goes anywhere. */
+  const unseen = new Map<string, Pen>();
   const forget = (id: string) => {
+    unseen.delete(id);
     if (chosen()?.pen.current().value.id === id) chosen.set(undefined);
     listed.update(({ chat: one, all }) => ({ chat: one, all: all.filter(({ value }) => value.id !== id) }));
     taken.update((all) => Object.fromEntries(Object.entries(all).filter(([, file]) => file?.id !== id)));
@@ -151,7 +153,15 @@ export function createBeside({ service, storage, device, offered, confirmed, rea
       .sort((a, b) => documentTitle(a.record.value).localeCompare(documentTitle(b.record.value)));
   });
   const sentFiles = new WeakMap<FilePart, Pen>();
-  const show = (pen: Pen) => chosen.set({ pen, shows: true, goes: true });
+  const show = (pen: Pen) => {
+    unseen.delete(pen.current().value.id);
+    chosen.set({ pen, shows: true, goes: true });
+  };
+  const writer = (record: DocumentRecord) => {
+    const open = chosen()?.pen;
+    const pen = open?.current().value.id === record.value.id ? open : unseen.get(record.value.id);
+    return pen && pen.current().chat === record.chat && !pen.deleted() ? pen : core()?.open(record, lettersIn(record.value.text));
+  };
   /** Whether another may be added. If not it says so. */
   const hasRoom = () => {
     const room = entries().length < MAX_DOCUMENTS;
@@ -169,8 +179,8 @@ export function createBeside({ service, storage, device, offered, confirmed, rea
       if (hasRoom()) show(core()!.open({ chat: here()!, from, text }, lettersIn(text)));
     },
     open({ record, pen }: Entry) {
-      const open = chosen()?.pen;
-      show(pen ?? (open?.current().value.id === record.value.id ? open : core()!.open(record, lettersIn(record.value.text))));
+      const next = pen ?? writer(record);
+      if (next) { next.receive(record); show(next); }
     },
     forget, service, taken, sentFiles,
     writing: {
@@ -180,12 +190,11 @@ export function createBeside({ service, storage, device, offered, confirmed, rea
         sentFiles.delete(id);
         return pen;
       },
-      pen(record: DocumentRecord) {
-        const pen = chosen()?.pen;
-        return pen && pen.current().chat === record.chat && pen.current().value.id === record.value.id
-          ? pen : core()?.open(record, lettersIn(record.value.text));
+      pen: writer,
+      show(pen: Pen, previous?: Pen) {
+        if (here() === pen.current().chat && (!shown() || shown() === previous && pen !== previous)) show(pen);
+        else if (pen !== shown() && pen.previousEdit()) unseen.set(pen.current().value.id, pen);
       },
-      show(pen: Pen, previous?: Pen) { if (here() === pen.current().chat && (!shown() || shown() === previous && pen !== previous)) show(pen); },
     },
     target: () => chosen()?.pen,
     /** Ends the words of one that was deleted elsewhere. Tells whether it could. */

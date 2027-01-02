@@ -214,7 +214,7 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
         try {
           if (editor) return editor.apply(text);
           if (!pen.change(before, text, letters)) return false;
-          previousEdit = before || undefined;
+          previousEdit ??= before || undefined;
           return true;
         }
         finally { applying = undefined; }
@@ -235,7 +235,7 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
         if ((count > MAX_DOCUMENT && count >= prior) || text.length > MAX_STORED) return false;
         visible = letters;
         if (text === current().value.text) return true;
-        previousEdit = undefined;
+        if (!applying) previousEdit = undefined;
         replace({ ...current(), value: { ...current().value, text, ...applying && { step: applying } } });
         if (!dirty()) {
           dirty.set(true);

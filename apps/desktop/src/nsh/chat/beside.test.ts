@@ -321,3 +321,26 @@ test("what was offered last writes nothing before the service has said what it o
   await settle(200);
   expect(await texts()).toEqual(["Left behind"]);
 });
+
+test("two changes while another chat is open keep Undo back to the original draft", async () => {
+  const { store: { beside, engine } } = await opened();
+  beside.begin("r", LETTER);
+  const pen = beside.shown();
+  if (!pen) throw new Error("No open letter");
+  pen.change(LETTER, "First");
+  await pen.save();
+  beside.close();
+  engine.create();
+  for (const [before, after] of [["First", "Second"], ["Second", "Third"]] as const) {
+    const writer = beside.writing.pen(pen.current());
+    if (!writer) throw new Error("No writer");
+    expect(writer.apply(before, after, after.length, crypto.randomUUID())).toBe(true);
+    beside.writing.show(writer, pen);
+    await writer.save();
+    pen.receive(writer.current());
+  }
+  engine.select("c");
+  await beside.refresh();
+  beside.open({ record: pen.current() });
+  expect(beside.shown()?.previousEdit()).toBe("First");
+});

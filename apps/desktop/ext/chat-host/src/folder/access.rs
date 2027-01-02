@@ -128,10 +128,7 @@ impl<'a> Store<'a> {
             );
         }
         let p = Permissions::opened(self.values, &place, opened)?;
-        if chat
-            .as_ref()
-            .is_some_and(|id| p.journal.rewinds.contains_key(id))
-        {
+        if chat.as_ref().is_some_and(|id| p.journal.working(id)) {
             return Err(denied());
         }
         handles.schedule(self.account, &p);

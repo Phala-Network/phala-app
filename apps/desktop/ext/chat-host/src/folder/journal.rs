@@ -19,7 +19,12 @@ pub(super) struct Rewind {
     pub phase: String,
     pub data: Value,
     pub remaining: Vec<String>,
+    // Older records could have only the last step in flight.
     pub started: bool,
+    #[serde(default)]
+    pub writing: Vec<String>,
+    #[serde(default)]
+    pub paused: Vec<String>,
     pub pristine: bool,
     pub skipped: Vec<String>,
 }
@@ -88,7 +93,17 @@ struct Late {
     result: Value,
 }
 
+impl Rewind {
+    pub fn writing(&self, key: &String) -> bool {
+        self.writing.contains(key) || self.started && self.remaining.last() == Some(key)
+    }
+}
+
 impl Journal {
+    pub fn working(&self, chat: &str) -> bool {
+        self.rewinds.get(chat).is_some_and(|r| r.phase != "paused")
+    }
+
     #[cfg(feature = "folder-edit")]
     pub fn reserved(&self, id: &Option<Identity>, own: Option<&str>) -> bool {
         self.entries.iter().any(|e| {
@@ -96,8 +111,8 @@ impl Journal {
                 && (e.uncertain
                     || e.result.is_none()
                     || self.rewinds.get(&e.chat).is_some_and(|r| {
-                        r.started
-                            && r.remaining.last() == Some(&e.temporary)
+                        (r.writing(&e.temporary)
+                            || (r.phase == "paused" && r.remaining.contains(&e.temporary)))
                             && own != Some(&e.temporary)
                     }))
         })
@@ -150,9 +165,9 @@ impl Journal {
                 return true;
             }
             if let Some(r) = self.rewinds.get_mut(&e.chat) {
-                if e.kind == Kind::Changed && r.started && r.remaining.last() == Some(&e.temporary)
-                {
+                if e.kind == Kind::Changed && r.writing(&e.temporary) {
                     r.started = false;
+                    r.writing.retain(|id| id != &e.temporary);
                     e.uncertain = true;
                 }
                 if r.remaining.contains(&e.temporary) && !r.skipped.contains(&e.path) {
@@ -188,7 +203,7 @@ impl Journal {
                 || e.leave_for_review(
                     self.rewinds
                         .get(&e.chat)
-                        .is_some_and(|r| r.started && r.remaining.last() == Some(&e.temporary)),
+                        .is_some_and(|r| r.writing(&e.temporary)),
                 )
         });
         self.rewinds.retain(|chat, _| !chats.contains(chat));

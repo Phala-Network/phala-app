@@ -540,7 +540,7 @@ impl Permissions {
             } => {
                 if create && !cfg!(feature = "folder-create")
                     || edit && (!create || !cfg!(feature = "folder-edit"))
-                    || self.journal.rewinds.contains_key(&chat)
+                    || self.journal.working(&chat)
                 {
                     return Err(denied());
                 }

@@ -358,7 +358,7 @@ impl Store<'_> {
                 || p.runs[run].token() != token
                 || p.runs[run].versions.get(&key) != version.as_ref()
                 || (!approved && p.journal.mode(chat.clone(), None))
-                || p.journal.rewinds.contains_key(&chat)
+                || p.journal.working(&chat)
             {
                 return Err(denied());
             }

@@ -151,7 +151,7 @@ fn unplugged_rewind_resumes_its_partial_write() {
         fs::rename(root, &away).unwrap();
         let result = store.rewind("one", "rewind", "files", None);
         fs::rename(&away, root).unwrap();
-        assert!(result.is_err());
+        assert_eq!(result.unwrap()["paused"], json!(["mine.md"]));
         assert_eq!(phase(store, "files")["skipped"], json!([]));
         assert_eq!(fs::read(file).unwrap(), b"my own text");
     });
@@ -287,7 +287,7 @@ fn drive_missing_before_first_undo_does_not_finish_rewind() {
         fs::rename(root, &away).unwrap();
         let result = store.rewind("one", "rewind", "files", None);
         fs::rename(&away, root).unwrap();
-        assert!(result.is_err());
+        assert_eq!(result.unwrap()["paused"], json!(["mine.md"]));
         assert_eq!(phase(store, "files")["skipped"], json!([]));
         assert_eq!(fs::read(file).unwrap(), b"my own text");
     });
@@ -424,4 +424,93 @@ fn broken_snapshot_cannot_trap_an_edit_or_rewind() {
             );
         })
     }
+}
+
+#[test]
+fn waiting_edit_holds_only_its_own_file_during_rewind() {
+    with_store(|store, root| {
+        let file = interrupted(store, root, false);
+        begin(store, root, "one", "next");
+        let other = root.join("other.md");
+        fs::write(&other, "mine").unwrap();
+        read(store, "next", "other.md");
+        assert_eq!(
+            change(store, "next", "s2", "other.md", "mine", "ours")["text"],
+            "Changed."
+        );
+        finish(store, "next");
+        store
+            .rewind(
+                "one",
+                "rewind",
+                "prepare",
+                Some(json!({"runs":["r","next"]})),
+            )
+            .unwrap();
+        assert_eq!(phase(store, "files")["skipped"], json!(["mine.md"]));
+        assert_eq!(fs::read(file).unwrap(), b"ediown text");
+        assert_eq!(fs::read(other).unwrap(), b"mine");
+    });
+}
+
+#[test]
+fn end_here_lists_the_waiting_file_and_keeps_a_partial_undo() {
+    with_store(|store, root| {
+        let file = interrupted(store, root, true);
+        let away = root.with_extension("offline");
+        fs::rename(root, &away).unwrap();
+        let waiting = store.rewind("one", "rewind", "files", None);
+        fs::rename(away, root).unwrap();
+        let waiting = waiting.unwrap();
+        assert_eq!(waiting["paused"], json!(["mine.md"]));
+        assert!(store
+            .control(Action::Folders {
+                chat: Some("one".into())
+            })
+            .is_ok());
+        let result = phase(store, "endHere");
+        assert_eq!(result["phase"], "chat");
+        assert_eq!(result["skipped"], json!(["mine.md"]));
+        phase(store, "draft");
+        phase(store, "done");
+        assert_eq!(
+            store.original("one", "r", "s", false).unwrap(),
+            b"my own text"
+        );
+        assert_eq!(fs::read(file).unwrap(), b"my ted text");
+    });
+}
+
+#[test]
+fn a_locked_file_does_not_delay_other_files_in_the_same_rewind() {
+    with_store(|store, root| {
+        for name in ["available.md", "locked.md"] {
+            fs::write(root.join(name), "first").unwrap();
+            read(store, "r", name);
+            assert_eq!(
+                change(store, "r", name, name, "first", "next")["text"],
+                "Changed."
+            );
+        }
+        finish(store, "r");
+        let file = root.join("locked.md");
+        let original = fs::metadata(&file).unwrap().permissions();
+        let mut locked = original.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&file, locked).unwrap();
+        phase(store, "prepare");
+        let paused = phase(store, "files");
+        fs::set_permissions(&file, original).unwrap();
+        assert_eq!(paused["paused"], json!(["locked.md"]));
+        assert_eq!(fs::read(root.join("available.md")).unwrap(), b"first");
+        begin(store, root, "two", "second");
+        read(store, "second", "locked.md");
+        assert_eq!(
+            change(store, "second", "x", "locked.md", "next", "foreign")["error"],
+            "refused"
+        );
+        finish(store, "second");
+        assert_eq!(phase(store, "files")["skipped"], json!([]));
+        assert_eq!(fs::read(file).unwrap(), b"first");
+    });
 }

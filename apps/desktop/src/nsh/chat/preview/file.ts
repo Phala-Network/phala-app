@@ -52,8 +52,7 @@ export interface Table {
   titles?: readonly string[];
   /** There is more in the file. */
   cut: boolean;
-  /** Some cells show the results of formulas that were saved, and others formulas without one. */
-  formulas?: boolean;
+  /** Some cells show a formula, as it has no result. */
   unsaved?: boolean;
 }
 

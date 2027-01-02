@@ -25,7 +25,7 @@ import type { SaveFile } from "./save-file";
 import { smoothText } from "./smooth-text";
 import type { ThinkingLevel } from "./thinking";
 import type { ReturnedEdit } from "./unsent";
-import { ComputerNote, ComputerStep, type End, filesNote, hasDetails, Line, StepDetails, stepsIcon, stepsLabel } from "./Computer";
+import { ComputerNote, ComputerStep, type End, filesNote, hasDetails, Line, StepDetails, stepsIcon, workLabel } from "./Computer";
 import { LinkedPage, readingOf, UnreadLinks } from "./LinkedPage";
 import { unreadLinks } from "./engine/links";
 import { costOf, isPlan, linksFor, openPlan, plannedFor, workIn } from "./engine/research";
@@ -586,7 +586,7 @@ function Steps(props: { steps: readonly ShownPart[]; active: boolean; /** How th
   const thinks = () => Boolean(thought(props.steps.length - 1));
   /** The only one, which opens with the line. */
   const only = () => several() ? undefined : at(0);
-  const label = () => tools().length ? stepsLabel(tools(), { thinks: thinks(), active: props.active, end: props.end }) : thoughtLabel(thought(0)!, props.active);
+  const label = () => tools().length ? workLabel(tools(), { thinks: thinks(), active: props.active, end: props.end }) : thoughtLabel(thought(0)!, props.active);
   const toggle = () => {
     // Should another one come, this one is open among them.
     if (only() && props.isOpen(props.steps[0]!.index) === props.isOpen(all())) props.onToggle(props.steps[0]!.index);

@@ -74,7 +74,7 @@ export function LinkedPage(props: { part: PagePart; active: boolean; open: boole
         <Icon source={icons.link} size={14} muted />
         <View class="min-w-0 shrink py-1">
           <Text class="text-sm text-muted-foreground">{label()}</Text>
-          <If when={props.part.read}>{(read) => <Text class="text-xs leading-4 text-muted-foreground">{amountOf(read())}</Text>}</If>
+          <If when={props.part.read?.more}><Text class="text-xs leading-4 text-muted-foreground">{t("links.shortened")}</Text></If>
         </View>
         <If when={sent()}><Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted /></If>
       </PressTarget>
@@ -84,6 +84,7 @@ export function LinkedPage(props: { part: PagePart; active: boolean; open: boole
             <Text class="text-xs font-medium text-muted-foreground">{t("webSearch.sent")}</Text>
             <Text class="select-text text-sm text-foreground">{props.part.address}</Text>
           </View>
+          <If when={props.part.read}>{(read) => <Text class="text-xs leading-4 text-muted-foreground">{amountOf(read())}</Text>}</If>
           <If when={props.part.passages?.length}>
             <View class="gap-2">
               <Text class="text-xs font-medium text-muted-foreground">{t("links.passages")}</Text>

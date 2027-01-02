@@ -41,6 +41,11 @@ test("a copy has what readers see and nothing else of the chat", () => {
   ]);
 });
 
+test("a research start stays out of a shared copy", () => {
+  const start: Message = { role: "user", id: "start-id", parentId: "done-id", createdAt: 3, parts: [{ type: "text", text: "Start the research with this plan:\n1. Hidden protocol step" }], research: { steps: ["Hidden protocol step"] } };
+  expect(sharedMessages([chat[0]!, chat[1]!, start], choice).map(({ role, text }) => [role, text])).toEqual([["user", "你好"], ["assistant", "Hello [1]"]]);
+});
+
 test("a picture that is too large to open is left out, and the next one is not", () => {
   for (const height of [60_000, 0]) {
     const huge = HEAD.slice();

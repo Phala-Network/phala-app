@@ -18,7 +18,7 @@ export function Step(props: { icon: IconSource; title: string; text: string; qui
   const { quiet } = props;
   return (
     <View class="w-full items-center gap-6">
-      <View class="size-12 items-center justify-center rounded-full bg-muted"><Icon source={props.icon} size={22} /></View>
+      <View class="size-12 items-center justify-center rounded-full bg-muted"><Icon source={props.icon} size={24} /></View>
       <View class="items-center gap-2">
         <Text ref={(title) => { if (!quiet) requestAnimationFrame(() => setAccessibilityFocus(title)); }} role="header" class="text-center text-2xl font-medium tracking-[-0.018em] outline-none text-foreground">{props.title}</Text>
         <Text class="text-pretty text-center text-sm text-muted-foreground">{props.text}</Text>

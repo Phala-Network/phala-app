@@ -26,7 +26,7 @@ function calendarItem(item: CalendarEntry) {
     case "weekday": return <Text class="text-xs text-muted-foreground">{t("usage.weekdays").split(" ")[item.value]}</Text>;
     case "month": return <Text>{monthName(item.value)}</Text>;
     case "monthToggle": return <Text class="font-medium">{twoMonths() ? t("usage.monthYear", { month: monthName(item.month), year: item.year }) : monthName(item.month)}</Text>;
-    default: return <Text class={item.today && !item.outside ? "font-bold" : ""}>{String(item.value)}</Text>;
+    default: return <Text class={item.today && !item.outside ? "font-semibold" : ""}>{String(item.value)}</Text>;
   }
 }
 

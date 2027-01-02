@@ -123,7 +123,7 @@ export function SearchDialog(props: { store: ChatStore; onChosen: () => void; /*
         // The field and the room around the dialog stay, and the line below the list, which grows with the text.
         listStyle={{ maxHeight: Math.min(384, isLow() ? Math.max(56, heightLeft() - 72 - (footer() ? 22 + 16 * fontScale() : 0)) : windowSize().height * 0.88 - 144) }}
         groupClass="px-3 py-1.5 text-xs font-medium text-muted-foreground"
-        itemClass="min-h-9 pointer-coarse:min-h-(--touch) justify-center rounded-(--radius-item) px-3 py-2 hover:bg-popover-accent focus:bg-popover-accent active:bg-accent-active"
+        itemClass="min-h-(--height-item) pointer-coarse:min-h-(--touch) justify-center rounded-(--radius-item) px-3 py-1.5 hover:bg-popover-accent focus:bg-popover-accent active:bg-accent-active"
         renderItem={(entry) => {
           const result = results().find((current) => rowId(current) === entry.id);
           const { id } = result?.conversation ?? {};

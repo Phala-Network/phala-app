@@ -375,7 +375,7 @@ function SessionSummary(props: { active: boolean }): JSX.Element {
     <View class={`@container/session ${SUMMARY_CARD}`}>
       <View class="gap-3 @max-[340px]/session:flex-row @max-[340px]/session:items-center @max-[340px]/session:justify-between">
         <View class="min-h-8 shrink flex-row items-center gap-2">
-          <View class="@max-[256px]/session:hidden"><Icon source={icons.chartNoAxesColumn} size={18} muted /></View>
+          <View class="@max-[256px]/session:hidden"><Icon source={icons.chartNoAxesColumn} muted /></View>
           <Text class="shrink text-base font-semibold text-foreground">{t("overview.session")}</Text>
         </View>
         <If when={state().protection.phase === "protected" ? state().protectedSince : undefined}>

@@ -47,7 +47,7 @@ export function UsageList(props: { items: RequestActivity[]; onOpen: (activity: 
           <View>
             <If when={startsDay(index(), item().at)} else={<View class="mx-2 h-px bg-border/50" />}>
               <View class={`${COLUMNS} rounded-(--radius-item) bg-foreground/4 py-2 @max-[720px]/records:flex`} classList={{ "mt-3": index() > 0 }}>
-                <Text class="text-xs font-semibold text-foreground">{formatDay(item().at * 1_000)}</Text>
+                <Text class="text-xs font-medium text-foreground">{formatDay(item().at * 1_000)}</Text>
                 <Text class={HEADING}>{t("common.agent")}</Text>
                 <Text class={HEADING}>{t("common.model")}</Text>
                 <Text class={HEADING}>{t("common.status")}</Text>

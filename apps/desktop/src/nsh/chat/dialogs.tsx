@@ -141,7 +141,9 @@ export async function deleteMessage(store: ChatStore, { id: messageId }: Message
     announce(t("erase.done"));
     return true;
   } catch (error) {
-    if (error instanceof ChatError && error.kind === "conflict" && !again) return deleteMessage(store, message, true);
+    if (error instanceof ChatError && error.kind === "conflict") {
+      return store.selected().id === chat && deleteMessage(store, message, true);
+    }
     notify(t("erase.failed"), "danger");
     return false;
   }

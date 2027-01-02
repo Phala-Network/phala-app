@@ -213,3 +213,34 @@ test("a message that another device added meanwhile is not deleted with those th
   expect([shown(now()), now().messages.map(textOf).includes("Question q2")]).toEqual([["q1b", "a1b"], false]);
   expect(/Question q[23]|Answer a2/.test(await everything())).toBe(false);
 });
+
+test("after a document changes, each deletion question covers only the chat as shown then", async () => {
+  let state = 1;
+  const { storage, open } = await saved((storage) => ({
+    ...storage,
+    heads: async () => (await storage.heads()).map((head) => ({ ...head, state })),
+    async erase(id, erased) {
+      if (erased.state !== state) throw new ChatError("conflict", "The chat was changed.");
+      return storage.erase(id, erased);
+    },
+  }));
+  const { engine, now } = await open();
+  const first = engine.askedMessage("q2");
+  const document = { role: "document", id: "doc", from: "a2", session: "s", text: "Kept" };
+  await storage.write({ chat: "chat", id: "doc", revision: 1, data: encode(document) });
+  state++;
+  await expect(engine.erase(first, true)).rejects.toMatchObject({ kind: "conflict" });
+  const second = engine.askedMessage("q2");
+  expect(second.state).toBe(state);
+  // A new question arrives while this confirmation is on screen.
+  await storage.write({ chat: "chat", id: "q3", revision: 1, data: encode(user("q3", "a2", 7)) });
+  state++;
+  await engine.refresh("chat");
+  await expect(engine.erase(second, true)).rejects.toMatchObject({ kind: "conflict" });
+  expect(shown(now())).toEqual(["q1b", "a1b", "q2", "a2", "q3"]);
+  await engine.erase(engine.askedMessage("q2"), true);
+  await engine.saved();
+  expect(shown(now())).toEqual(["q1b", "a1b"]);
+  expect((await storage.record("chat", "doc"))?.data).toBe(encode(document));
+  engine.dispose();
+});

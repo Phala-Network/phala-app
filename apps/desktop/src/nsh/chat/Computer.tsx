@@ -119,7 +119,8 @@ export function FolderWork(props: { steps: readonly ToolPart[]; active: boolean;
     /** Whether a file was made is said of each, and never in a number of steps. */
     const creations = props.steps.filter(isCreation);
     const say = (those: readonly ToolPart[], several: "folder.created" | "folder.unverified" | "folder.notCreated") => those.length === 1 ? labelOf(those[0]!, false) : those.length && countText(several, those.length);
-    const isUnverified = (part: ToolPart) => saidOf(part) === "unverified";
+    /** One without a result may have made its file too. */
+    const isUnverified = (part: ToolPart) => part.state === "input-available" || saidOf(part) === "unverified";
     const others = props.steps.filter((part) => !isCreation(part));
     const done = others.filter(({ state }) => state === "output-available");
     const read = new Set(done.filter(({ name }) => name === "folder_read").map(({ input }) => `${input.folder} ${words(input.path)}`)).size;

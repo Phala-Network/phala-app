@@ -131,9 +131,16 @@ test("Allow is there only while the whole table is, also when it is drawn again 
   expect([isWhole(), isOn("允许")]).toEqual([true, true]);
 }, 90_000);
 
-test("whether a file was created is being checked until it is known (7)", async () => {
+test("whether a file was created is being checked until it is known, and an unfinished step is not one without a file (7)", async () => {
   const app = await start();
   await manual(app);
+  await ask(app, FILES);
+  await asked(app, "notes/workshop-summary.md");
+  await app.press("role:button[Deny]");
+  await asked(app, "budget.xlsx");
+  await app.press("label:Stop the reply");
+  await app.waitFor("label:/^Creating budget\\.xlsx did not finish · You did not allow notes\\/workshop-summary\\.md/", { timeout: 10_000 });
+
   await ask(app, "Save the stock list.");
   await asked(app, "stock⟨U+202E⟩.xlsx");
   await app.press("label:/^Where this chat works: /");

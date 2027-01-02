@@ -28,7 +28,7 @@ import type { ReturnedEdit } from "./unsent";
 import { ComputerStep, ComputerUse, filesNote } from "./Computer";
 import { LinkedPage, readingOf, UnreadLinks } from "./LinkedPage";
 import { unreadLinks } from "./engine/links";
-import { costOf, isPlan, linksFor, openPlan, plannedFor, startedPlan, workIn } from "./engine/research";
+import { costOf, isPlan, isResearchStart, linksFor, openPlan, plannedFor, startedPlan, workIn } from "./engine/research";
 import { PlanCard, ReadSources, type ResearchOffer, ResearchStep, SteerBar, WorkLine } from "./Research";
 import { WebSearch } from "./WebSearch";
 
@@ -216,6 +216,7 @@ function Attached(props: { of: readonly Attachment[]; actions: MessageActions })
 
 export function SentMessage(props: { message: UserMessage; version: Version; found: (place: number) => Found | undefined; edits: Edits; actions: MessageActions }) {
   const text = () => textOf(props.message);
+  const researchStart = () => isResearchStart(props.message);
   /** The first passage in the user's own words. */
   const own = () => pieces().flatMap(({ passages }) => passages).find(({ quote }) => !quote)?.place;
   /** What was attached and what was written, in their order. A message from another app may have a picture after its text. */
@@ -250,7 +251,8 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
     <View style={motion.style} class="group/message items-end gap-1 pb-1 pt-2">
       <If when={editing() && attachmentsOf(props.message).length}><Attached of={attachmentsOf(props.message)} actions={props.actions} /></If>
       <If when={!editing()} else={<EditedMessage message={props.message} edits={props.edits} actions={props.actions} onCancel={cancel} />}>
-      <Each of={pieces()}>{(piece) => <If when={piece().passages.length} else={<Attached of={piece().attachments} actions={props.actions} />}>
+      <If when={researchStart()}><Text class="text-xs text-muted-foreground">{t("research.started")}</Text></If>
+      <If when={!researchStart()}><Each of={pieces()}>{(piece) => <If when={piece().passages.length} else={<Attached of={piece().attachments} actions={props.actions} />}>
         <View class={BUBBLE}>
           <Each of={piece().passages}>
             {(passage) => (
@@ -268,7 +270,7 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
             )}
           </Each>
         </View>
-      </If>}</Each>
+      </If>}</Each></If>
       <View class={`-mr-2 flex-row items-center ${REVEALED}`}>
         <MessageTime message={props.message} />
         <Versions message={props.message} version={props.version} actions={props.actions} />

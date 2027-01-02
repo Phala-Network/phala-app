@@ -2,7 +2,7 @@
 // through it. Here is what that means for the messages of a chat.
 import { tokensOf } from "./compaction";
 import { activePath, textOf } from "./tree";
-import type { AssistantMessage, ChatModel, Conversation, MessagePart, PagePart, SearchPart, StepPart, UserMessage } from "./types";
+import type { AssistantMessage, ChatModel, Conversation, Message, MessagePart, PagePart, SearchPart, StepPart, UserMessage } from "./types";
 
 export const MOST_STEPS = 6;
 export const STEP_LENGTH = 500;
@@ -40,6 +40,9 @@ export const isPlan = (conversation: Conversation, reply: AssistantMessage): boo
   const asked = question(conversation, reply)?.research;
   return Boolean(asked && !asked.steps);
 };
+
+/** A user record that carries the plan to the research run. Its text is protocol, not a person's words. */
+export const isResearchStart = (message: Message): message is UserMessage => message.role === "user" && message.research?.steps !== undefined;
 
 /** Whether the plan reply has a research start below it, so its numbered text is already shown there. */
 export const startedPlan = (conversation: Conversation, reply: AssistantMessage): boolean =>

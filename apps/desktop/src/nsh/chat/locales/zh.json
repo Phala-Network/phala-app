@@ -796,6 +796,7 @@
   "research.cost": "预计费用：%{from} 至 %{to}。此数值尚未经过实测。",
   "research.costUnknown": "此模型的费用未知。",
   "research.start": "开始研究",
+  "research.started": "研究已开始",
   "research.startText": "按此计划开始研究：",
   "research.running": "正在研究，第 %{step} 步，共 %{of} 步",
   "research.searches.one": "1 次搜索",

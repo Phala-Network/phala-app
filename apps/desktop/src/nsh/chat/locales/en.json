@@ -796,6 +796,7 @@
   "research.cost": "Estimated cost: %{from} to %{to}. This is not measured yet.",
   "research.costUnknown": "The cost of this model is not known.",
   "research.start": "Start research",
+  "research.started": "Research started",
   "research.startText": "Start the research with this plan:",
   "research.running": "Researching, step %{step} of %{of}",
   "research.searches.one": "1 search",

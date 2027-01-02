@@ -109,9 +109,7 @@ fn a_replaced_parent_or_a_change_during_read_discards_the_result() {
         .unwrap();
     fs::rename(&dir, top.path().join("old")).unwrap();
     fs::create_dir(&dir).unwrap();
-    for mut handles in [handles, Handles::default()] {
-        assert!(handles.root(&saved.grants[0]).is_err());
-    }
+    assert!(saved.grants[0].open().is_err());
 }
 
 #[test]
@@ -209,18 +207,14 @@ fn a_renamed_folder_is_told_and_keeps_its_permission_when_picked_again() {
         saved
             .action(handles, "a", Action::Allow { id, chat })
             .unwrap();
-        saved
-            .action(handles, "a", Action::Folders { chat: None })
-            .unwrap()
+        access::display(saved.grants.clone(), true)
     };
     assert_eq!(
         allow(&mut saved, &mut handles, &before, "one")[0]["available"],
         true
     );
     fs::rename(&before, &after).unwrap();
-    let listed = saved
-        .action(&mut handles, "a", Action::Folders { chat: None })
-        .unwrap();
+    let listed = access::display(saved.grants.clone(), true);
     assert_eq!(listed[0]["available"], false);
     let listed = allow(&mut saved, &mut handles, &after, "two");
     assert_eq!(listed.as_array().unwrap().len(), 1);
@@ -292,4 +286,90 @@ fn expiry_rewrites_the_sealed_journal_and_sign_out_forgets_the_account() {
     assert!(handles.open.is_empty() && handles.chosen.is_empty());
     let restored = Permissions::load(&values, place).unwrap();
     assert!(restored.runs.is_empty() && restored.grants.is_empty());
+}
+
+#[test]
+fn a_stuck_read_holds_neither_permissions_nor_other_files_and_is_rechecked() {
+    use std::{sync::mpsc, thread};
+    let top = tempfile::tempdir().unwrap();
+    let docs = tempfile::tempdir().unwrap();
+    let values = sealed(top.path());
+    let handles = Mutex::new(Handles::default());
+    let store = Store {
+        account: "a",
+        values: &values,
+        handles: &handles,
+    };
+    let picked = handles
+        .lock()
+        .unwrap()
+        .choose("a".into(), docs.path().into())
+        .unwrap();
+    let id = picked["id"].as_str().unwrap().to_owned();
+    store
+        .control(Action::Allow {
+            id: id.clone(),
+            chat: "one".into(),
+        })
+        .unwrap();
+    assert!(handles.lock().unwrap().open.is_empty());
+    store
+        .control(Action::Add {
+            id: id.clone(),
+            chat: "two".into(),
+        })
+        .unwrap();
+    for chat in ["one", "two"] {
+        store
+            .control(Action::Begin {
+                chat: chat.into(),
+                run: chat.into(),
+            })
+            .unwrap();
+    }
+    let until = 4_000_000_000_000;
+    fs::write(docs.path().join("one.txt"), "private").unwrap();
+    fs::write(docs.path().join("two.txt"), "ok").unwrap();
+    let (waiting, started) = mpsc::channel();
+    let (release, blocked) = mpsc::channel();
+    thread::scope(|scope| {
+        let shared = &store;
+        let first = scope.spawn(move || {
+            shared.read("one", 0, until, |root, check| {
+                root.read_checked("one.txt", check, || {
+                    waiting.send(()).unwrap();
+                    blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+                })
+            })
+        });
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            store
+                .read("two", 0, until, |root, check| root.read_checked(
+                    "two.txt",
+                    check,
+                    || {}
+                ))
+                .unwrap(),
+            b"ok"
+        );
+        store
+            .control(Action::Remove {
+                id,
+                chat: Some("one".into()),
+            })
+            .unwrap();
+        release.send(()).unwrap();
+        assert!(first.join().unwrap().is_err());
+    });
+    assert_eq!(handles.lock().unwrap().open.len(), 1);
+    store.control(Action::Finish { run: "two".into() }).unwrap();
+    assert!(handles.lock().unwrap().open.is_empty());
+    let listed = store.control(Action::Folders { chat: None }).unwrap();
+    assert_eq!(listed[0]["available"], true);
+    assert!(handles.lock().unwrap().open.is_empty());
+    let parent = docs.path().parent().unwrap();
+    let moved = parent.join(Uuid::new_v4().to_string());
+    fs::rename(docs.path(), &moved).unwrap();
+    fs::rename(moved, docs.path()).unwrap();
 }

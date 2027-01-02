@@ -1,6 +1,8 @@
 //! Desktop-only authority. The renderer gets local display labels and per-run
 //! proofs. Only the native picker can introduce an ambient path.
+mod access;
 mod files;
+use access::{bounded, Store};
 #[cfg(test)]
 mod tests;
 
@@ -8,7 +10,7 @@ use std::{
     collections::HashMap,
     io,
     path::PathBuf,
-    sync::{LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::{Duration, SystemTime},
 };
 
@@ -26,7 +28,7 @@ fn denied() -> io::Error {
     io::ErrorKind::PermissionDenied.into()
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Grant {
     id: String,
     path: PathBuf,
@@ -108,16 +110,16 @@ enum Action {
 
 #[derive(Default)]
 struct Handles {
-    chosen: HashMap<String, (Grant, Root)>,
-    open: HashMap<String, Root>,
+    chosen: HashMap<String, Grant>,
+    open: HashMap<String, Arc<Root>>,
     expiry: HashMap<String, SystemTime>,
 }
 
-// A single queue for all reads, even across windows and different names for one file.
+// Only permissions and their journal are serialized here. Never touch a picked drive under this lock.
 static HANDLES: LazyLock<Mutex<Handles>> = LazyLock::new(Mutex::default);
 
-impl Handles {
-    fn choose(&mut self, account: String, path: PathBuf) -> io::Result<Value> {
+impl Grant {
+    fn picked(path: PathBuf) -> io::Result<Self> {
         let name = path
             .file_name()
             .and_then(|s| s.to_str())
@@ -134,22 +136,28 @@ impl Handles {
             name,
             chats: vec![],
         };
-        let display = json!({"id":grant.id,"name":grant.name,"path":grant.path});
-        self.chosen.insert(account, (grant, root));
-        Ok(display)
+        Ok(grant)
     }
 
-    fn root(&mut self, grant: &Grant) -> io::Result<&Root> {
-        if !self.open.contains_key(&grant.id) {
-            let root = Root::open(&grant.path)?;
-            if root.id != grant.identity {
-                return Err(denied());
-            }
-            self.open.insert(grant.id.clone(), root);
+    fn open(&self) -> io::Result<Root> {
+        let root = Root::open(&self.path)?;
+        if root.id != self.identity {
+            return Err(denied());
         }
-        let root = &self.open[&grant.id];
-        root.check(&grant.path)?;
         Ok(root)
+    }
+}
+
+impl Handles {
+    fn pick(&mut self, account: String, grant: Grant) -> Value {
+        let display = json!({"id":grant.id,"name":grant.name,"path":grant.path});
+        self.chosen.insert(account, grant);
+        display
+    }
+
+    #[cfg(test)]
+    fn choose(&mut self, account: String, path: PathBuf) -> io::Result<Value> {
+        Ok(self.pick(account, Grant::picked(path)?))
     }
 }
 
@@ -204,30 +212,17 @@ impl Permissions {
     ) -> io::Result<Value> {
         match action {
             Action::Clear => return Err(denied()),
-            Action::Folders { chat } => {
-                return Ok(Value::Array(
-                    self.grants
-                        .iter()
-                        .map(|g| {
-                            json!({
-                                "id":g.id,"name":g.name,"path":g.path,"chats":g.chats,
-                                "available":chat.is_none() && handles.root(g).is_ok()
-                            })
-                        })
-                        .collect(),
-                ))
-            }
+            Action::Folders { .. } | Action::List { .. } => return Err(denied()),
             Action::Dismiss { id } => {
-                if handles.chosen.get(account).is_some_and(|(g, _)| g.id == id) {
+                if handles.chosen.get(account).is_some_and(|g| g.id == id) {
                     handles.chosen.remove(account);
                 }
             }
             Action::Allow { id, chat } => {
-                let (mut grant, root) = handles.chosen.remove(account).ok_or_else(denied)?;
+                let mut grant = handles.chosen.remove(account).ok_or_else(denied)?;
                 if grant.id != id || self.selected(&chat).len() >= 8 {
                     return Err(denied());
                 }
-                root.check(&grant.path)?;
                 if let Some(previous) = self
                     .grants
                     .iter_mut()
@@ -236,13 +231,11 @@ impl Permissions {
                     // The same folder, picked again after it was moved or renamed.
                     previous.path = grant.path;
                     previous.name = grant.name;
-                    handles.open.insert(previous.id.clone(), root);
                     if !previous.chats.contains(&chat) {
                         previous.chats.push(chat);
                     }
                 } else {
                     grant.chats.push(chat);
-                    handles.open.insert(id, root);
                     self.grants.push(grant);
                 }
             }
@@ -255,7 +248,6 @@ impl Permissions {
                     .iter_mut()
                     .find(|g| g.id == id)
                     .ok_or_else(denied)?;
-                handles.root(grant)?;
                 if !grant.chats.contains(&chat) {
                     grant.chats.push(chat);
                 }
@@ -277,9 +269,6 @@ impl Permissions {
                 let selected = self.selected(&chat);
                 if selected.is_empty() {
                     return Ok(Value::Null);
-                }
-                for grant in &selected {
-                    handles.root(grant)?;
                 }
                 let names: Vec<_> = selected.iter().map(|g| g.name.clone()).collect();
                 let grants: Vec<_> = selected.iter().map(|g| g.id.clone()).collect();
@@ -329,19 +318,6 @@ impl Permissions {
             Action::Finish { run } => {
                 self.runs.remove(&run);
             }
-            Action::List {
-                run,
-                folder,
-                path,
-                search,
-                until,
-            } => {
-                let grant = self.grant(&run, folder, until)?;
-                let root = handles.root(grant)?;
-                let found = root.list(&path, search.as_deref())?;
-                root.check(&grant.path)?;
-                return Ok(json!(found));
-            }
         }
         Ok(Value::Null)
     }
@@ -358,6 +334,8 @@ impl Handles {
     // A quiet app must discard expired journals too. Reopening also prunes
     // anything that expired while the desktop was closed.
     fn schedule(&mut self, account: &str, permissions: &Permissions) {
+        self.open
+            .retain(|id, _| permissions.runs.values().any(|r| r.grants.contains(id)));
         let Some(at) = permissions.runs.values().map(|r| r.until).min() else {
             self.expiry.remove(account);
             return;
@@ -391,23 +369,6 @@ pub(crate) fn clear_account(account: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn with_permissions<T>(
-    account: String,
-    work: impl FnOnce(&mut Handles, &mut Permissions) -> io::Result<T>,
-    save: bool,
-) -> io::Result<T> {
-    let mut handles = HANDLES.lock().map_err(|_| denied())?;
-    let values = values().ok().flatten().ok_or_else(denied)?;
-    let place = format!("chat folders.{account}");
-    let mut permissions = Permissions::load(values, &place)?;
-    let answer = work(&mut handles, &mut permissions)?;
-    if save {
-        values.set(&place, "permissions", &serde_json::to_string(&permissions)?)?;
-    }
-    handles.schedule(&account, &permissions);
-    Ok(answer)
-}
-
 async fn local<T: Send + 'static>(
     work: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> Result<T, String> {
@@ -427,10 +388,11 @@ impl ChatFolders {
             let Some(path) = rfd::FileDialog::new().pick_folder() else {
                 return Ok("null".into());
             };
+            let grant = bounded(move || Grant::picked(path))?;
             Ok(HANDLES
                 .lock()
                 .map_err(|_| denied())?
-                .choose(account, path)?
+                .pick(account, grant)
                 .to_string())
         })
         .await
@@ -443,19 +405,10 @@ impl ChatFolders {
                 clear_account(&account)?;
                 return Ok("null".into());
             }
-            let save = !matches!(
-                action,
-                Action::Folders { .. }
-                    | Action::Resume { .. }
-                    | Action::List { .. }
-                    | Action::Dismiss { .. }
-            );
-            let answer = with_permissions(
-                account.clone(),
-                |handles, permissions| permissions.action(handles, &account, action),
-                save,
-            )?;
-            Ok(answer.to_string())
+            if matches!(action, Action::List { .. }) {
+                return bounded(move || Ok(Store::new(&account)?.control(action)?.to_string()));
+            }
+            Ok(Store::new(&account)?.control(action)?.to_string())
         })
         .await
     }
@@ -476,17 +429,11 @@ impl ChatFolders {
                 path,
                 until,
             } = serde_json::from_str(&request)?;
-            with_permissions(
-                account,
-                |handles, permissions| {
-                    let grant = permissions.grant(&run, folder, until)?;
-                    let root = handles.root(grant)?;
-                    let bytes = root.read(&path, || {})?;
-                    root.check(&grant.path)?;
-                    Ok(bytes)
-                },
-                false,
-            )
+            bounded(move || {
+                Store::new(&account)?.read(&run, folder, until, |root, check| {
+                    root.read_checked(&path, check, || {})
+                })
+            })
         })
         .await
     }

@@ -65,6 +65,8 @@ export interface MessageActions {
   openMemory: () => void;
   /** Opens something the reply made beside the chat. */
   preview: (item: PreviewItem | FileItem) => void;
+  /** Its parts as this device knows them, where it has folders. */
+  partsOf?: (message: AssistantMessage) => readonly MessagePart[];
   /** The files that it made in a folder, where this device may have them. */
   created: (message: Message) => readonly FileItem[];
   /** Opens a copy of a reply beside the chat, to write in. Absent where that cannot be done. */
@@ -401,7 +403,7 @@ export function Reply(props: {
   /** Its last step in a folder got no answer, as the user or this computer was away. */
   const unanswered = () => { const last = props.message.parts.at(-1); return isFolderStep(last) && last.state === "input-available"; };
   /** As they are stored. What one shows may be less: `shown`. */
-  const parts = () => props.message.parts;
+  const parts = () => props.actions?.partsOf?.(props.message) ?? props.message.parts;
   const planned = () => props.research?.offer && openPlan(props.research.chat, props.message, text());
   const work = computed(() => workIn(parts()));
   /** Open while it goes on, and folded behind its line once the report is there, unless the user says otherwise. */

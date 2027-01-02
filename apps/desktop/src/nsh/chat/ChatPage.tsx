@@ -395,6 +395,7 @@ export function ChatPage(props: {
               },
               openMemory: () => part.set("memory"),
               preview: opened.set,
+              partsOf: store.folders?.partsOf,
               created: (message) => createdFiles(store, message),
               write: beside.able() ? (message) => beside.begin(message.id, editedOf(message)) : undefined,
               openGiven: (message, file) => opened.set(givenItem(message.id, file, () => store.engine.givenFile(file.blob!))),

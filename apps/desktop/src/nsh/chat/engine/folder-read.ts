@@ -7,7 +7,7 @@ import { t } from "../i18n";
 import { ChangedDocument, documentCache, range, textSearch } from "./folder-text";
 import { fit } from "../documents/document";
 import type { ReadPdf } from "../documents/document";
-import { ChatError, type ChatTransport, type FolderStep, type FolderResult, type Turn } from "./types";
+import { type AssistantMessage, ChatError, type ChatTransport, type MessagePart, type FolderStep, type FolderResult, type Turn } from "./types";
 
 export type FolderCleanup = Set<(chats: readonly string[]) => Promise<void>>;
 
@@ -34,6 +34,7 @@ const permission = async ({ name, path }: Chosen, writes: boolean) => await ask(
 }) === "allow";
 const unavailable = () => new ChatError("folderUnavailable", "The folder is unavailable.");
 const batch = "folder-read";
+const REMOVED = "Folder access was removed. Do not retry.";
 /** In one chat, as the native part keeps it. */
 const MAX_FOLDERS = 8;
 const cap = 32 * 1024;
@@ -50,7 +51,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
   /** The keys of the runs that go on here. They still reach the service once a folder was taken off, and open nothing. */
   const keys = new Map<string, { chat: string; key: string }>();
   /** The runs that a folder was taken off while a step was under way. */
-  const cut = new Set<string>();
+  const cut = signal<readonly string[]>([]);
   const clear = (run?: string, id?: string, chat?: string) => {
     for (const [key, item] of active) {
       if (run && key !== run || chat && chat !== item.chat || id && item.grants && !item.grants.includes(id)) continue;
@@ -92,7 +93,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     if (action === "remove") {
       const before = [...active.keys()];
       clear(undefined, id, chat);
-      for (const run of before) if (!active.has(run)) cut.add(run);
+      cut.update((all) => [...all, ...before.filter((run) => !active.has(run))]);
     }
     await control(action, { id, chat });
     await refresh();
@@ -203,14 +204,14 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     if (!pending) return;
     // Its file may have been made just before.
     const made = pending.name === "folder_create" && await writing?.outcome(chat, run, pending.step);
-    await transport.folder(run, known.key, signal, made || { step: pending.step, text: "Folder access was removed. Do not retry.", error: "refused" });
+    await transport.folder(run, known.key, signal, made || { step: pending.step, text: REMOVED, error: "refused" });
   };
 
   const answer = async (chat: string, run: string, signal: AbortSignal) => {
     try {
       if (await settle(chat, run, signal)) return;
     } catch (error) {
-      if (!cut.has(run)) throw error;
+      if (!cut().includes(run)) throw error;
     }
     await refuse(chat, run, signal);
   };
@@ -266,7 +267,13 @@ export function createFolders(account: string, host: NativeFolders, transport: C
   return {
     writing, blocked, startOver, trusted, selected, full: (ids: readonly string[]) => ids.length >= MAX_FOLDERS, refresh, enabled, choose, add, remove: (chat: string, id: string) => change("remove", id, chat),
     forget: (id: string) => change("remove", id), prepare, answer,
-    finish: (run: string) => { keys.delete(run); cut.delete(run); clear(run); return control("finish", { run }); },
+    /** The steps of a reply as they stand here: one whose folder was taken off is over, also before the service was told. */
+    partsOf: ({ run, parts }: AssistantMessage): readonly MessagePart[] => {
+      const last = parts.at(-1);
+      if (!cut().includes(run.id) || last?.type !== "tool" || !last.name.startsWith("folder_") || last.state !== "input-available") return parts;
+      return [...parts.slice(0, -1), { ...last, state: "output-error", error: "refused", output: { text: REMOVED } }];
+    },
+    finish: (run: string) => { keys.delete(run); cut.update((all) => all.filter((one) => one !== run)); clear(run); return control("finish", { run }); },
   };
 }
 

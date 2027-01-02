@@ -7,7 +7,7 @@ import { createWriter } from "./folder-create";
 import { createFolders, type FolderCleanup } from "./folder-read";
 import { decodeMessage } from "./stored";
 import { memoryValues } from "./storage";
-import { ChatError, type FolderResult, type FolderStep, type Turn } from "./types";
+import { type AssistantMessage, ChatError, type FolderResult, type FolderStep, type Turn } from "./types";
 
 const turn: Turn = { id: "run", model: "m", messages: [] };
 const proposal = (path = "summary.md"): FolderStep => ({
@@ -161,6 +161,24 @@ test("a folder that is taken off ends the open question and each later step at t
   await folders.finish(turn.id);
   await folders.answer("chat", turn.id, signal);
   expect(results.length).toBe(2);
+});
+
+test("without a connection the open step of a folder that is taken off is over here at once", async () => {
+  const { folders, writing, transport, pending } = await setup();
+  await writing.setMode("chat", "manual");
+  await folders.prepare("chat", turn);
+  const waiting = folders.answer("chat", turn.id, new AbortController().signal).catch(() => "lost");
+  await wait(() => writing.questions().length > 0);
+  const reply: AssistantMessage = {
+    role: "assistant", id: "reply", parentId: "question", createdAt: 0, model: "m", status: "streaming", responses: [], run: { id: turn.id, cursor: 1, at: 0, state: "open" },
+    parts: [{ type: "tool", name: pending.name, callId: pending.step, input: pending.input, state: "input-available" }],
+  };
+  expect(folders.partsOf(reply)).toBe(reply.parts);
+  transport.folder = async () => { throw new ChatError("network", "Offline"); };
+  await folders.remove("chat", "workshop");
+  expect(await waiting).toBe("lost");
+  const last = folders.partsOf(reply).at(-1);
+  expect(last?.type === "tool" && [last.state, last.output?.text]).toEqual(["output-error", "Folder access was removed. Do not retry."]);
 });
 
 test("a file that was made as its folder was taken off is told as made", async () => {

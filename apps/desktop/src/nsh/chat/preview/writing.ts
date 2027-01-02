@@ -127,8 +127,38 @@ export function positionMap(before: string, after: string) {
 }
 
 // One code unit per editor position, including the two edges of a block.
-const positions = (nodes: readonly RichNodeJSON[]): string => nodes.map((node) =>
+export const positions = (nodes: readonly RichNodeJSON[]): string => nodes.map((node) =>
   node.text ?? (sizeOf(node) === 1 ? "\n" : "\u0002" + positions(node.content ?? []) + "\u0003")).join("");
+
+/** Translate text positions to and from the Markdown, skipping block edges and markup. */
+export function sourcePositions(session: RichEditorSession, markdown: string) {
+  const spans: { rich: number; plain: number; length: number }[] = [];
+  let plain = 0;
+  const walk = (nodes: readonly RichNodeJSON[], rich: number) => {
+    for (const node of nodes) {
+      if (node.text) {
+        // Escapes split a run of visible letters into several pieces of source.
+        for (let i = 0; i < node.text.length;) {
+          const whole = i === 0 ? markdown.indexOf(node.text, plain) : -1;
+          const at = whole >= 0 ? whole : markdown.indexOf(node.text.charAt(i), plain);
+          if (at < 0) break;
+          let length = 1;
+          while (i + length < node.text.length && markdown[at + length] === node.text[i + length]) length++;
+          spans.push({ rich: rich + i, plain: at, length });
+          plain = at + length;
+          i += length;
+        }
+      } else if (node.content) walk(node.content, rich + 1);
+      rich += sizeOf(node);
+    }
+  };
+  walk(session.doc.content ?? [], 0);
+  const map = (from: "rich" | "plain", to: "rich" | "plain") => (at: number) => {
+    const span = spans.findLast((one) => one[from] <= at);
+    return span ? span[to] + Math.min(span.length, at - span[from]) : spans[0]?.[to] ?? 0;
+  };
+  return { plain: map("rich", "plain"), rich: map("plain", "rich") };
+}
 
 const isBlank = (gap: string) => /\n[^\S\n]*\n/.test(gap);
 

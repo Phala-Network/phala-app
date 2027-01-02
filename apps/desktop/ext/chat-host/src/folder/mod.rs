@@ -61,6 +61,7 @@ impl Run {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 enum Action {
+    Clear,
     Folders {
         chat: Option<String>,
     },
@@ -109,6 +110,7 @@ enum Action {
 struct Handles {
     chosen: HashMap<String, (Grant, Root)>,
     open: HashMap<String, Root>,
+    expiry: HashMap<String, SystemTime>,
 }
 
 // A single queue for all reads, even across windows and different names for one file.
@@ -165,7 +167,11 @@ impl Permissions {
             [(key, text)] if key == "permissions" => serde_json::from_str(text)?,
             _ => return Err(denied()),
         };
+        let before = saved.runs.len();
         saved.runs.retain(|_, r| r.until > SystemTime::now());
+        if saved.runs.len() != before {
+            values.set(place, "permissions", &serde_json::to_string(&saved)?)?;
+        }
         Ok(saved)
     }
 
@@ -197,6 +203,7 @@ impl Permissions {
         action: Action,
     ) -> io::Result<Value> {
         match action {
+            Action::Clear => return Err(denied()),
             Action::Folders { chat } => {
                 return Ok(Value::Array(
                     self.grants
@@ -294,7 +301,7 @@ impl Permissions {
                     return Ok(Value::Null);
                 };
                 return Ok(
-                    json!({"token":run.token(),"results":run.results,"versions":run.versions}),
+                    json!({"token":run.token(),"grants":run.grants,"results":run.results,"versions":run.versions, "expires":run.until.duration_since(SystemTime::UNIX_EPOCH).map_err(|_| denied())?.as_millis()}),
                 );
             }
             Action::Remember {
@@ -340,6 +347,50 @@ impl Permissions {
     }
 }
 
+impl Handles {
+    fn clear(&mut self, account: &str, values: &SealedValues) -> io::Result<()> {
+        self.chosen.remove(account);
+        self.open.clear();
+        self.expiry.remove(account);
+        values.clear(&format!("chat folders.{account}"))
+    }
+
+    // A quiet app must discard expired journals too. Reopening also prunes
+    // anything that expired while the desktop was closed.
+    fn schedule(&mut self, account: &str, permissions: &Permissions) {
+        let Some(at) = permissions.runs.values().map(|r| r.until).min() else {
+            self.expiry.remove(account);
+            return;
+        };
+        if self.expiry.insert(account.to_owned(), at) == Some(at) {
+            return;
+        }
+        let account = account.to_owned();
+        drop(chat_channel::on_network(async move {
+            tokio::time::sleep(at.duration_since(SystemTime::now()).unwrap_or_default()).await;
+            let _ = tokio::task::spawn_blocking(move || {
+                let mut handles = HANDLES.lock().map_err(|_| denied())?;
+                if handles.expiry.get(&account) == Some(&at) {
+                    handles.expiry.remove(&account);
+                    let values = values().ok().flatten().ok_or_else(denied)?;
+                    let saved = Permissions::load(values, &format!("chat folders.{account}"))?;
+                    handles.schedule(&account, &saved);
+                }
+                Ok::<_, io::Error>(())
+            })
+            .await;
+        }));
+    }
+}
+
+pub(crate) fn clear_account(account: &str) -> io::Result<()> {
+    let mut handles = HANDLES.lock().map_err(|_| denied())?;
+    if let Some(values) = values().map_err(|_| denied())? {
+        handles.clear(account, values)?;
+    }
+    Ok(())
+}
+
 fn with_permissions<T>(
     account: String,
     work: impl FnOnce(&mut Handles, &mut Permissions) -> io::Result<T>,
@@ -353,6 +404,7 @@ fn with_permissions<T>(
     if save {
         values.set(&place, "permissions", &serde_json::to_string(&permissions)?)?;
     }
+    handles.schedule(&account, &permissions);
     Ok(answer)
 }
 
@@ -387,6 +439,10 @@ impl ChatFolders {
     pub async fn control(account: String, request: String) -> Result<String, String> {
         local(move || {
             let action = serde_json::from_str(&request)?;
+            if matches!(action, Action::Clear) {
+                clear_account(&account)?;
+                return Ok("null".into());
+            }
             let save = !matches!(
                 action,
                 Action::Folders { .. }

@@ -49,7 +49,12 @@ test("signing out leaves nothing of the account: no key, copy or draft, and no l
     keys = async () => [...copies.keys()];
     write = async (changes: string) => { await null; for (const [key, value] of JSON.parse(changes)) copies.set(key, value); };
   }
-  const device = nativeVaultDevice(files, { ChatCopy, ChatCopies: { clear: async () => copies.clear() } } as unknown as ChatHostModule);
+  const revoked: string[] = [];
+  const device = nativeVaultDevice(files, { ChatCopy, ChatCopies: { clear: async () => copies.clear() } } as unknown as ChatHostModule, {
+    async control(account, request) { if (JSON.parse(request).action === "clear") revoked.push(account); return "null"; },
+    async choose() { throw new Error("unused"); },
+    async read() { throw new Error("unused"); },
+  });
   const raw = newAccountKey();
   for (const account of ["alice", "bob"]) await device.writeKey(account, await holdKey(raw, { vault: "v", version: 1 }), raw);
   const copy = device.openCopy("alice", "v");
@@ -61,6 +66,7 @@ test("signing out leaves nothing of the account: no key, copy or draft, and no l
 
   const late = [copy.setItem("cursor/", "2"), copy.write([["chat/one", "3"]])];
   await device.forget("alice");
+  expect(revoked).toEqual(["alice"]);
   await Promise.allSettled(late);
   expect([copies.size, [...saved.keys()], await device.readKey("alice")]).toEqual([0, ["vault.bob"], undefined]);
   for (const write of [copy.setItem("cursor/", "3"), copy.write([["cursor/", "3"]])]) expect(await write.then(() => true, () => false)).toBe(false);

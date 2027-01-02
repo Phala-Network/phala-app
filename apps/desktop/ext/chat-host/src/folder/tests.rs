@@ -228,3 +228,68 @@ fn a_renamed_folder_is_told_and_keeps_its_permission_when_picked_again() {
     assert_eq!(listed[0]["chats"], json!(["one", "two"]));
     assert_eq!(listed[0]["available"], true);
 }
+
+fn sealed(dir: &std::path::Path) -> SealedValues {
+    let keyring = keyring_core::mock::Store::new().unwrap();
+    SealedValues::new(dir.into(), move || Some(keyring.clone()))
+}
+
+#[test]
+fn expiry_rewrites_the_sealed_journal_and_sign_out_forgets_the_account() {
+    let top = tempfile::tempdir().unwrap();
+    let values = sealed(top.path());
+    let mut handles = Handles::default();
+    let mut saved = Permissions::default();
+    let picked = handles.choose("a".into(), top.path().into()).unwrap();
+    let id = picked["id"].as_str().unwrap().to_owned();
+    saved
+        .action(
+            &mut handles,
+            "a",
+            Action::Allow {
+                id,
+                chat: "one".into(),
+            },
+        )
+        .unwrap();
+    for run in ["old", "current"] {
+        saved
+            .action(
+                &mut handles,
+                "a",
+                Action::Begin {
+                    run: run.into(),
+                    chat: "one".into(),
+                },
+            )
+            .unwrap();
+        saved
+            .runs
+            .get_mut(run)
+            .unwrap()
+            .results
+            .insert("s".into(), json!({"text": format!("{run} result")}));
+    }
+    saved.runs.get_mut("old").unwrap().until = SystemTime::UNIX_EPOCH;
+    let place = "chat folders.a";
+    values.open(place).unwrap();
+    values
+        .set(
+            place,
+            "permissions",
+            &serde_json::to_string(&saved).unwrap(),
+        )
+        .unwrap();
+    let restored = Permissions::load(&values, place).unwrap();
+    assert_eq!(restored.runs.len(), 1);
+    let Opened::Ready { items, .. } = values.open(place).unwrap() else {
+        panic!()
+    };
+    assert!(!items[0].1.contains("old result"));
+    assert!(items[0].1.contains("current result"));
+    handles.choose("a".into(), top.path().into()).unwrap();
+    handles.clear("a", &values).unwrap();
+    assert!(handles.open.is_empty() && handles.chosen.is_empty());
+    let restored = Permissions::load(&values, place).unwrap();
+    assert!(restored.runs.is_empty() && restored.grants.is_empty());
+}

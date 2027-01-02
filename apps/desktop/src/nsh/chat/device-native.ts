@@ -1,6 +1,7 @@
 // What the desktop and phone apps keep of a chat on this device. Rust seals each value in a
 // file of its own, with a key that only the system's key store holds and that
 // never comes here: `ext/chat-host/src/sealed_values.rs`.
+import type { NativeFolders } from "./engine/folder-read";
 import { KeyLost } from "./engine/sealed";
 import { type ChatStorage, inTurns, type KeyValues, plainStorage, unshared } from "./engine/storage";
 import { fromBase64, toBase64 } from "./service/bytes";
@@ -63,7 +64,7 @@ const KEY = "account key";
 const draftsOf = (account: string) => `drafts.${account}`;
 
 /** The account key, sealed like the drafts, and the copies. Without a key store the key stays only while the app runs. */
-export function nativeVaultDevice(files: SealedValues, host: ChatHostModule): VaultDevice {
+export function nativeVaultDevice(files: SealedValues, host: ChatHostModule, folders?: NativeFolders): VaultDevice {
   const held = new Map<string, AccountKey>();
   const shared = new Map<string, ChatStorage>();
   const placeOf = (account: string) => `vault.${account}`;
@@ -126,12 +127,14 @@ export function nativeVaultDevice(files: SealedValues, host: ChatHostModule): Va
       const { writes } = open;
       open = { writes: new Set(), over: false };
       // What is written after the deletion would stay.
+      const cleared = folders?.control(account, JSON.stringify({ action: "clear" })).then(() => true, () => false);
       await Promise.all(writes);
       await files.clear(placeOf(account));
       await files.clear(draftsOf(account));
       shared.clear();
       // Of every account. The others keep their keys, and read their chats from the service again.
       await host.ChatCopies.clear();
+      if (cleared && !await cleared) throw new Error("Could not clear folder permissions.");
     },
   };
 }

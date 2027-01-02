@@ -309,6 +309,11 @@ pub(crate) fn keep_login(
     let _one = CHANGE.lock().unwrap_or_else(PoisonError::into_inner);
     let mut kept = sign_in_or_none()?;
     let same = kept.account == account;
+    #[cfg(feature = "folder-read")]
+    if !same && !kept.account.is_empty() {
+        crate::folder::clear_account(&kept.account)
+            .map_err(|_| "Could not forget the previous account's folders.")?;
+    }
     kept.retain(|held| same && held.payer != payer);
     kept.account = account;
     kept.name = name;

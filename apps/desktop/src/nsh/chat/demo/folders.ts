@@ -16,6 +16,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
     async control(_account, request) {
       const { action, chat, run, step, result, search, version } = JSON.parse(request);
       switch (action) {
+        case "clear": runs.clear(); attached.clear(); trusted = false; break;
         case "folders": return JSON.stringify(trusted ? [{ ...picked, available: true, chats: [...attached] }] : []);
         case "allow":
         case "add": trusted = true; attached.add(chat); break;

@@ -23,7 +23,7 @@ export interface Trusted extends Chosen {
 type Blocked = "noKeyStore" | "lostKey";
 interface List { paths: string[]; truncated: boolean }
 type LocalResult = FolderResult & { version?: [string, string] };
-interface Session { token: string; results: Record<string, FolderResult>; versions?: Record<string, string> }
+interface Session { token: string; expires?: number; grants?: string[]; results: Record<string, FolderResult>; versions?: Record<string, string> }
 
 const permission = async ({ name, path }: Chosen) => await ask({
   title: t("folder.allowTitle", { name }), description: path, note: t("folder.notice"),
@@ -37,16 +37,27 @@ const limited = (text: string, more = false) => {
   return result.text + (more || result.extent ? "\n[Partial result]" : "");
 };
 
-export function createFolders(account: string, host: NativeFolders, transport: ChatTransport, enabled: (model?: string) => boolean, readPdf?: ReadPdf, connected?: () => Promise<void>) {
+export function createFolders(account: string, host: NativeFolders, transport: ChatTransport, enabled: (model?: string) => boolean, readPdf?: ReadPdf, connected?: () => Promise<void>, lifetime?: AbortSignal) {
   const documents = documentCache(readPdf);
   const blocked = signal<Blocked | undefined>(undefined);
   const trusted = signal<readonly Trusted[]>([]);
+  const active = new Map<string, { stop: AbortController; timer?: ReturnType<typeof setTimeout>; grants?: string[]; chat: string }>();
+  const clear = (run?: string, id?: string, chat?: string) => {
+    for (const [key, item] of active) {
+      if (run && key !== run || chat && chat !== item.chat || id && item.grants && !item.grants.includes(id)) continue;
+      item.stop.abort();
+      clearTimeout(item.timer);
+      active.delete(key);
+      documents.clear(key);
+    }
+  };
+  lifetime?.addEventListener("abort", () => { clear(); trusted.set([]); });
   const control = async <T>(action: string, args: object = {}): Promise<T> => JSON.parse(await host.control(account, JSON.stringify({ action, ...args })));
   const list = async (chat?: string) => {
     const reply = await control<Trusted[] | { blocked: Blocked; attached: boolean }>("folders", { chat });
     if (!Array.isArray(reply)) {
       blocked.set(reply.blocked);
-      documents.clear();
+      clear();
       return reply.attached;
     }
     blocked.set(undefined);
@@ -57,14 +68,14 @@ export function createFolders(account: string, host: NativeFolders, transport: C
   const startOver = async () => {
     if (blocked() !== "lostKey") return;
     await control("startOver");
-    documents.clear();
+    clear();
     trusted.set([]);
     await refresh();
   };
   const selected = (chat: string) => trusted().filter((g) => g.chats.includes(chat));
   const change = async (action: string, id: string, chat?: string) => {
+    if (action === "remove") clear(undefined, id, chat);
     await control(action, { id, chat });
-    if (action === "remove") documents.clear();
     await refresh();
   };
   const add = async (chat: string, id: string) => {
@@ -159,7 +170,16 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     if (!enabled() && !signal.aborted) await connected?.();
     if (!enabled() || !transport.folder || signal.aborted) return;
     const session = await control<Session | null>("resume", { chat, run });
-    if (!session) return;
+    if (!session || lifetime?.aborted || signal.aborted) return;
+    let item = active.get(run);
+    if (!item) {
+      const remaining = session.expires === undefined ? undefined : session.expires - Date.now();
+      if (remaining !== undefined && remaining <= 0) return;
+      item = { chat, grants: session.grants, stop: new AbortController(),
+        timer: remaining === undefined ? undefined : setTimeout(() => clear(run), remaining) };
+      active.set(run, item);
+    }
+    signal = AbortSignal.any([signal, item.stop.signal]);
     const exchange = transport.folder;
     const sent = Date.now();
     const { pending } = await exchange(run, session.token, signal);
@@ -173,15 +193,15 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     }));
     signal.throwIfAborted();
     if (Date.now() >= until || !enabled()) return;
-    const noted = saved ?? await control<FolderResult>("remember", { run, step: pending.step, result, version });
+    const noted = await control<FolderResult>("remember", { run, step: pending.step, result, version });
     signal.throwIfAborted();
-    await exchange(run, session.token, signal, noted);
+    if (Date.now() < until && enabled()) await exchange(run, session.token, signal, noted);
   };
 
   return {
     blocked, startOver, trusted, selected, refresh, enabled, choose, add, remove: (chat: string, id: string) => change("remove", id, chat),
     forget: (id: string) => change("remove", id), prepare, answer,
-    finish: (run: string) => { documents.clear(run); return control("finish", { run }); },
+    finish: (run: string) => { clear(run); return control("finish", { run }); },
   };
 }
 

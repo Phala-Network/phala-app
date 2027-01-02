@@ -127,6 +127,7 @@ async function saved() {
   const order: string[] = [];
   let waiting = false;
   let offline = false;
+  let pristine = true;
   let locked = false;
   let review = false;
   let receipt = "";
@@ -157,7 +158,7 @@ async function saved() {
       receipt = request;
       before();
     }
-    if (phase === "files" && offline) return receipt = JSON.stringify({ ...JSON.parse(receipt), phase: "paused", pristine: true, paused: ["drive.md"] });
+    if (phase === "files" && offline) return receipt = JSON.stringify({ ...JSON.parse(receipt), phase: "paused", pristine, paused: ["drive.md"] });
     if (phase === "files" || phase === "endHere") {
       receipt = JSON.stringify({ ...JSON.parse(receipt), phase: "chat", paused: [], skipped: phase === "endHere" ? ["drive.md"] : ["changed.md"] });
       after();
@@ -202,7 +203,7 @@ async function saved() {
     };
     return { chat, engine, box, controls, close, folders, editor };
   };
-  return { open, order, service, lock: (on: boolean) => { locked = on; }, offline: () => { offline = true; }, unplug: () => { waiting = true; }, reconnect: () => { waiting = false; review = true; }, branch: () => branch, crash: (at: string) => { stop = at; },
+  return { open, order, service, lock: (on: boolean) => { locked = on; }, offline: (untouched = true) => { offline = true; pristine = untouched; }, online: () => { offline = false; }, unplug: () => { waiting = true; }, reconnect: () => { waiting = false; review = true; }, branch: () => branch, crash: (at: string) => { stop = at; },
     changeAfterPause: () => { revision++; }, changeBefore: () => { before = () => { revision++; }; }, changeAfter: () => { after = () => { revision++; }; } };
 }
 
@@ -346,4 +347,49 @@ test("an unreadable first recovery is retried on folder refresh and foreground",
     expect(data.order).toEqual(["prepare", "files", "draft", "done"]);
     await next.close();
   }
+});
+
+test("a new question during a pause leaves the decision to the person, also on restart", async () => {
+  for (const end of [false, true]) {
+    const data = await saved();
+    data.offline(end);
+    const first = await data.open();
+    await first.controls.rewind("chat", "second");
+    expect(first.engine.send({ text: "another question" }, "m", "chat")).toBe(true);
+    for (let i = 0; i < 200 && first.chat().messages.some((m) => m.role === "assistant" && m.status === "streaming"); i++) await tick();
+    await first.engine.saved();
+    const later = activePath(first.chat()).map((m) => m.id);
+    expect(later.length).toBe(6);
+    data.online();
+    if (end) data.changeAfterPause();
+    await first.editor.retry(true);
+    await first.folders.refresh();
+    expect(activePath(first.chat()).map((m) => m.id)).toEqual(later);
+    expect(first.editor.blocked("chat")).toBe(false);
+    expect(first.box.draft().text).toBe("");
+    await first.close();
+    const next = await data.open();
+    expect(activePath(next.chat()).map((m) => m.id)).toEqual(later);
+    expect(next.controls.paused().get("chat")).toEqual(["drive.md"]);
+    expect(data.order).toEqual(["prepare", "files"]);
+    if (end) await next.controls.endHere("chat");
+    else await next.controls.again("chat");
+    expect(activePath(next.chat()).map((m) => m.id)).toEqual(["first", "a"]);
+    expect(next.chat().messages.length).toBe(8);
+    expect(next.box.draft().text).toBe("second");
+    expect(data.order).toEqual(["prepare", "files", end ? "endHere" : "files", "draft", "done"]);
+    await next.close();
+  }
+});
+
+test("a paused Rewind resumes on its own in an unchanged conversation", async () => {
+  const data = await saved();
+  data.offline(false);
+  const { controls, folders, box, close } = await data.open();
+  await controls.rewind("chat", "second");
+  data.online();
+  await folders.refresh();
+  expect(controls.paused().size).toBe(0);
+  expect(box.draft().text).toBe("second");
+  await close();
 });

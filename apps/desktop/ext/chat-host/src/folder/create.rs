@@ -372,6 +372,10 @@ impl Store<'_> {
         let result = entry.write(self, &grant, &bytes, || self.with(false, |_, p| check(p)));
         let answer = match result {
             Ok(()) => success(step),
+            #[cfg(windows)]
+            Err(error) if error.kind() == io::ErrorKind::InvalidFilename => {
+                refused(step, destination::REFUSAL)
+            }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 refused(step, "Name already in use. Choose another name.")
             }
@@ -421,6 +425,8 @@ impl Entry {
         let root = grant.open()?;
         let (parent, name) = split(&self.path);
         let dir = root.directory(parent)?;
+        #[cfg(windows)]
+        destination::opened(&root.dir, &dir)?;
         let directory = identity(&dir.dir_metadata()?);
         let mut options = OpenOptions::new();
         options
@@ -464,6 +470,8 @@ impl Entry {
             {
                 return Err(denied());
             }
+            #[cfg(windows)]
+            destination::opened(&root.dir, &dir)?;
             check()?;
             #[cfg(unix)]
             rustix::fs::renameat_with(

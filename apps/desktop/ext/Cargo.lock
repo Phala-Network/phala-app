@@ -1023,6 +1023,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uuid",
+ "winx",
  "zip",
 ]
 

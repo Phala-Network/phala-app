@@ -793,3 +793,54 @@ fn a_chosen_emoji_root_is_usable_but_new_names_still_have_to_be_visible() {
         );
     });
 }
+
+#[cfg(windows)]
+#[test]
+fn a_short_alias_cannot_hide_an_instruction_directory_but_a_real_tilde_is_allowed() {
+    // Use the runner's system volume, where NTFS creates short names.
+    // Ask cmd for the alias actually assigned by Windows.
+    let documents = tempfile::Builder::new()
+        .prefix("documents")
+        .tempdir_in(std::env::var_os("LOCALAPPDATA").unwrap())
+        .unwrap();
+    let root = documents.path();
+    let top = tempfile::tempdir().unwrap();
+    let store = Store {
+        account: "a",
+        values: &sealed(top.path()),
+        handles: &Mutex::default(),
+    };
+    fs::create_dir_all(root.join(".claude/commands")).unwrap();
+    let short = Command::new("cmd.exe")
+        .current_dir(root)
+        .args(["/D", "/C", "for %I in (.claude) do @echo %~snxI"])
+        .output()
+        .unwrap();
+    assert!(short.status.success());
+    let alias = std::str::from_utf8(&short.stdout).unwrap().trim();
+    assert!(
+        !alias.starts_with('.'),
+        "expected an NTFS short name, got {alias}"
+    );
+    assert!(root.join(alias).join("commands").is_dir());
+    begin(&store, root, "one", "r");
+    let request = text(&format!("{alias}/commands/go.md"));
+    assert_eq!(
+        create(&store, "r", "s", request)["text"],
+        destination::REFUSAL
+    );
+    assert_eq!(
+        fs::read_dir(root.join(".claude/commands")).unwrap().count(),
+        0
+    );
+
+    fs::create_dir(root.join("NOTES~1")).unwrap();
+    assert_eq!(
+        create(&store, "r", "valid", text("NOTES~1/plan.md"))["text"],
+        "Created."
+    );
+    assert_eq!(
+        fs::read(root.join("NOTES~1/plan.md")).unwrap(),
+        b"a whole document"
+    );
+}

@@ -96,3 +96,21 @@ pub(super) fn root(path: &Path) -> bool {
         _ => false,
     })
 }
+
+// GetFinalPathNameByHandleW with FILE_NAME_NORMALIZED expands every 8.3
+// alias. Check the directories we actually opened, including ancestors of
+// the destination. A literal tilde in a long name is harmless.
+#[cfg(windows)]
+pub(super) fn opened(picked: &cap_std::fs::Dir, parent: &cap_std::fs::Dir) -> std::io::Result<()> {
+    use std::io::ErrorKind::InvalidFilename;
+    let long =
+        |dir: &cap_std::fs::Dir| winx::file::get_file_path(&dir.try_clone()?.into_std_file());
+    let base = long(picked)?;
+    let path = long(parent)?;
+    let parts = path.strip_prefix(&base).map_err(|_| InvalidFilename)?;
+    if !local(&base) || !root(&base) || !parts.iter().all(|name| name.to_str().is_some_and(visible))
+    {
+        return Err(InvalidFilename.into());
+    }
+    Ok(())
+}

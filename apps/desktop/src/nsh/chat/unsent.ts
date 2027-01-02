@@ -217,8 +217,10 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     // What it took in goes first, so that a cut between the two brings nothing back.
     for (const { id, replaces = [] } of gone) for (const one of [...replaces, { id }]) touch(one.id);
   };
+  /** An empty Ask chat has no page of its own. Only the user can send its question from a new chat. */
+  const lacksPage = ({ mine, edits, place: key }: Waiting) => Boolean(mine && !edits && key !== NEW && place(key) === NEW);
   /** What was on its way or belonged to another message, as one that waits for the user. A draft stays one. */
-  const forUser = ({ state: is }: Waiting) => ({ ...is !== "draft" && { state: "waiting" as const, held: true as const }, mine: undefined, missing: undefined, offered: undefined, back: undefined, edits: undefined });
+  const forUser = (message: Waiting) => ({ ...message.state !== "draft" && { state: "waiting" as const, held: true as const }, ...lacksPage(message) && { place: NEW }, mine: undefined, missing: undefined, offered: undefined, back: undefined, edits: undefined });
   /** Goes on with a message under another id. The words under an id never change once it may have been sent. */
   const anew = (message: Waiting, more: Partial<Waiting>) => {
     const next = { ...message, ...more, id: crypto.randomUUID(), replaces: [takenOf({ ...message, text: cameAs.get(message.id) ?? message.text }), ...message.replaces ?? []] };
@@ -423,11 +425,10 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   const isGoing = (key: string) => messages().some((message) => message.place === key && leaving().has(message.id));
   /** It does not go now. `waits`: it does as soon as it can. */
   const stay = (id: string, waits = false) => {
-    // An empty Ask chat has no page of its own. Only the user can send its question from a new chat.
     const sending = find(id);
-    if (sending?.mine && !sending.edits && sending.place !== NEW && place(sending.place) === NEW) {
+    if (sending && lacksPage(sending)) {
       disallow([sending]);
-      return change(id, (one) => ({ ...one, ...forUser(one), place: NEW }));
+      return change(id, (one) => ({ ...one, ...forUser(one) }));
     }
     if (!waits) disallow([{ id }]);
     if (!sending?.mine) return;

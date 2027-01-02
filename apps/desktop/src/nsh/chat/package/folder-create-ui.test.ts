@@ -1,8 +1,8 @@
 // New files in a folder: what is asked, and what the reply says of them. Numbers are those of "What the screens must do" in the security review.
 import { expect, open, test } from "nsh/test";
 
-const start = async (folder = true) => {
-  const app = await open("../demo/NewFiles.tsx", { platform: "windows", width: 1280, height: 800 });
+const start = async (folder = true, clock?: {}) => {
+  const app = await open("../demo/NewFiles.tsx", { platform: "windows", width: 1280, height: 800, clock });
   await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });
   if (!folder) return app;
   await app.press("label:/^Where this chat works: /");
@@ -102,4 +102,31 @@ test("a long table is there to its last row before Allow, and what was not made 
   expect(app.count("label:Open lost.md")).toBe(0);
   await app.press("label:Open moved.md");
   await app.waitFor("text:/^This file cannot be opened\\. It was changed or moved/");
+}, 90_000);
+
+test("Allow is there only while the whole table is, also when it is drawn again (1)", async () => {
+  const app = await start(true, {});
+  await manual(app);
+  await ask(app, "Save the stock list.");
+  await asked(app, "stock⟨U+202E⟩.xlsx");
+  await app.setViewport(400, 800);
+  const isOn = (allow = "Allow") => app.enabled(`role:button[${allow}]`);
+  const isWhole = () => app.count("text:Part 1500") === 1;
+  await app.waitUntil(() => isOn(), { timeout: 10_000 });
+  expect(isWhole()).toBe(true);
+  // So narrow that each cell takes a line of its own, and back.
+  for (const width of [200, 400]) {
+    app.clock!.pause();
+    await app.setViewport(width, 800);
+    expect([isWhole(), isOn()]).toEqual([false, false]);
+    await app.press("role:button[Allow]").catch(() => {});
+    app.clock!.resume();
+    await app.waitUntil(() => isOn(), { timeout: 10_000 });
+    expect(isWhole()).toBe(true);
+  }
+  // Nothing of it is drawn again for these.
+  app.clock!.pause();
+  await app.setColorScheme("dark");
+  await app.setLocaleSettings({ languages: ["zh-CN"] });
+  expect([isWhole(), isOn("允许")]).toEqual([true, true]);
 }, 90_000);

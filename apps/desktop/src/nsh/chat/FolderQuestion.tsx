@@ -31,8 +31,8 @@ export function FolderQuestion(props: { store: ChatStore; onDone: () => void }) 
           <StepQuestion title={t("create.title")} folder={store.folders?.trusted().find(({ id }) => id === question().grant)} path={question().path} whole={whole()}
             about={[sizeOf(question()), hidden() && countText("create.hidden", hidden())].filter(Boolean).join(" · ")}
             onAllow={() => { question().allow(); props.onDone(); }} onDeny={() => { question().deny(); props.onDone(); }}>
-            <If when={question().rows} else={<Plain text={marked(question().content ?? "", question().invisible)} onWhole={() => whole.set(true)} />}>
-              <Cells of={question()} onWhole={() => whole.set(true)} />
+            <If when={question().rows} else={<Plain text={marked(question().content ?? "", question().invisible)} onWhole={whole.set} />}>
+              <Cells of={question()} onWhole={whole.set} />
             </If>
           </StepQuestion>
         );
@@ -45,7 +45,7 @@ export function FolderQuestion(props: { store: ChatStore; onDone: () => void }) 
 const SETTLES = 500;
 
 /** One step that waits for the user: where it writes, and as children what. Nothing of it takes the focus. */
-function StepQuestion(props: { title: string; folder?: { name: string; path: string }; path: string; about: string; /** Whether all of it is there to be read. */ whole: boolean; onAllow: () => void; onDeny: () => void; children: JSX.Element }) {
+function StepQuestion(props: { title: string; folder?: { name: string; path: string }; path: string; about: string; /** Whether all of it is there to be read now. */ whole: boolean; onAllow: () => void; onDeny: () => void; children: JSX.Element }) {
   const settled = signal(false);
   const timer = setTimeout(() => settled.set(true), SETTLES);
   cleanup(() => clearTimeout(timer));
@@ -83,8 +83,8 @@ const WRITTEN = "min-w-0 select-text font-mono text-xs leading-5 text-foreground
 const BOX = "overflow-hidden rounded-(--radius-group) border border-border bg-background";
 
 /** A text as it will be written, Markdown too: shown as it looks, it would hide comments and where links lead. */
-function Plain(props: { text: string; onWhole: () => void }) {
-  untracked(props.onWhole);
+function Plain(props: { text: string; onWhole: (is: boolean) => void }) {
+  untracked(() => props.onWhole(true));
   return <View class={`${BOX} px-3 py-2`}><Text testID="written" class={WRITTEN}>{props.text}</Text></View>;
 }
 
@@ -94,11 +94,13 @@ const COLUMN = 80;
 const AT_ONCE = 400;
 
 /** A table as it will be written, to its last cell. */
-function Cells(props: { of: Document; onWhole: () => void }) {
+function Cells(props: { of: Document; onWhole: (is: boolean) => void }) {
   const { rows = [], numeric, cellInvisible } = untracked(() => props.of);
   const columns = columnsOf(rows);
   const room = signal(0);
   const beside = () => columns * COLUMN <= room();
+  // Without room nothing of it shows.
+  effect(() => { if (!room()) untracked(() => props.onWhole(false)); });
   /** Rows, or the cells by themselves. */
   const parts = () => {
     const all = beside() ? rows.map((_, row) => ({ row, column: -1 })) : rows.flatMap((cells, row) => cells.map((_, column) => ({ row, column })));
@@ -116,7 +118,10 @@ function Cells(props: { of: Document; onWhole: () => void }) {
           const all = untracked(parts);
           const shown = signal(1);
           effect(() => {
-            if (shown() >= all.length) return untracked(props.onWhole);
+            // Another layout begins again from its first part.
+            const isWhole = shown() >= all.length;
+            untracked(() => props.onWhole(isWhole));
+            if (isWhole) return;
             const frame = requestAnimationFrame(() => shown.set(shown() + 1));
             return () => cancelAnimationFrame(frame);
           });

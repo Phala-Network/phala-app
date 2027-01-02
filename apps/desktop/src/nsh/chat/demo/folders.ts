@@ -1,7 +1,7 @@
 // A local-only set of documents for previews and scripted runs. No system picker.
 import type { NativeFolders } from "../engine/folder-read";
 import type { FolderResult } from "../engine/types";
-import { utf8 } from "../service/bytes";
+import { fromUtf8, toHex, utf8 } from "../service/bytes";
 
 export function sampleFolders(files: Record<string, Uint8Array> = {
   "agenda.md": utf8("Thursday, 10 am — workshop"),
@@ -18,7 +18,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
   let lastManual = false;
   const modes = new Map<string, boolean>();
   const created = new Map<string, { chat: string; grant: string; path: string; result: FolderResult }>();
-  const runs = new Map<string, { chat: string; create: boolean; grants: string[]; token: string; versions: Record<string, string>; results: Record<string, FolderResult> }>();
+  const runs = new Map<string, { chat: string; create: boolean; edit: boolean; grants: string[]; token: string; versions: Record<string, string>; results: Record<string, FolderResult> }>();
   return {
     // Each time the next one, as if the user had picked it.
     async choose() {
@@ -26,7 +26,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
       return JSON.stringify({ id, name, path });
     },
     async control(_account, request) {
-      const { action, id, chats, chat, run, step, result, search, version, folders, create, input, manual } = JSON.parse(request);
+      const { action, id, chats, chat, run, step, result, search, version, folders, create, edit, input, manual } = JSON.parse(request);
       switch (action) {
         case "clear": modes.clear(); created.clear(); lastManual = false; runs.clear(); for (const one of all) { one.trusted = false; one.chats.clear(); } break;
         case "startOver": blocked = undefined; break;
@@ -57,6 +57,21 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           if (!modes.has(chat) || manual !== undefined) modes.set(chat, lastManual);
           return JSON.stringify(modes.get(chat));
         case "outcome": return JSON.stringify(created.get(step)?.result ?? null);
+        case "recovery": return JSON.stringify({ rewinds: {}, review: {} });
+        case "edit": {
+          const session = runs.get(run);
+          const bytes = files[input.path];
+          if (!session?.edit || !bytes) throw new Error("Closed");
+          const digest = toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes.slice())));
+          const text = fromUtf8(bytes);
+          if (session.versions[input.folder + "/" + input.path] !== digest || text.split(input.before).length !== 2) {
+            return JSON.stringify({ step, error: "refused", text: "Read again." });
+          }
+          files[input.path] = utf8(text.replace(input.before, () => input.after));
+          const result = { step, text: "Changed." };
+          created.set(step, { chat: session.chat, grant: session.grants[input.folder]!, path: input.path, result });
+          return JSON.stringify(result);
+        }
         case "create": {
           const session = runs.get(run);
           if (!session?.create) throw new Error("Closed");
@@ -74,7 +89,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           if (!attached(chat).length && !folders) return "null";
           const given = (folders as string[] | undefined)?.map((id) => attached(chat).find((one) => one.id === id)) ?? attached(chat);
           if (!given.length || given.some((one) => !one || isGone(one))) throw new Error("Gone");
-          if (!runs.has(run)) runs.set(run, { chat, create: Boolean(create), grants: given.map((one) => one!.id), token: "d".repeat(64), results: {}, versions: {} });
+          if (!runs.has(run)) runs.set(run, { chat, create: Boolean(create), edit: Boolean(edit), grants: given.map((one) => one!.id), token: "d".repeat(64), results: {}, versions: {} });
           return JSON.stringify({ token: runs.get(run)?.token, names: given.map((one) => one!.name) });
         }
         case "list": return JSON.stringify({ paths: Object.keys(files).filter((path) => path.includes(search ?? "")), truncated: false });
@@ -92,6 +107,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
     },
     async read(_account, request) {
       const { path, step } = JSON.parse(request);
+      if (step === "sample-edited") return utf8("Thursday, 11 am — workshop");
       if (step === "sample-created") return utf8("Workshop starts Thursday at 10 am.");
       const bytes = files[created.get(step)?.path ?? path];
       if (!bytes) throw new Error("Missing");

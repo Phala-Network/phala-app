@@ -8,7 +8,7 @@ use journal::{unverified, Entry, Journal};
 use rust_xlsxwriter::Workbook;
 use std::io::{Read, Seek, Write};
 
-const BYTES: usize = 64 * 1024;
+pub(super) const BYTES: usize = 64 * 1024;
 const MAX_FILES: usize = 8;
 const MAX_ATTEMPTS: usize = 32;
 
@@ -31,7 +31,7 @@ impl Journal {
         }
     }
 
-    fn find(&self, run: &str, step: &str) -> Option<&Entry> {
+    pub(super) fn find(&self, run: &str, step: &str) -> Option<&Entry> {
         self.entries.iter().find(|e| e.run == run && e.step == step)
     }
 }
@@ -72,7 +72,7 @@ fn spreadsheet_number(text: &str, allow_plus: bool) -> Option<f64> {
 
 // Some importers split on a different delimiter even inside quoted cells.
 // Keep plain signed numbers intact, including an explicit plus in CSV.
-fn csv_cell(cell: &str) -> String {
+pub(super) fn csv_cell(cell: &str) -> String {
     if spreadsheet_number(cell, true).is_some() {
         return cell.to_owned();
     }
@@ -142,10 +142,10 @@ impl Input {
 fn split(path: &str) -> (&str, &str) {
     path.rsplit_once('/').unwrap_or(("", path))
 }
-fn hash(bytes: &[u8]) -> String {
+pub(super) fn hash(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
-fn refused(step: &str, text: &str) -> Value {
+pub(super) fn refused(step: &str, text: &str) -> Value {
     json!({"step":step,"text":text,"error":"refused"})
 }
 fn success(step: &str) -> Value {
@@ -155,7 +155,7 @@ fn success(step: &str) -> Value {
 impl Store<'_> {
     // Writers and recovery of the same run share one queue across windows.
     // Separate chats compete at the exclusive publish operation.
-    fn writer(&self, run: &str) -> io::Result<Arc<Mutex<()>>> {
+    pub(super) fn writer(&self, run: &str) -> io::Result<Arc<Mutex<()>>> {
         let mut handles = self.handles.lock().map_err(|_| denied())?;
         handles.writing.retain(|_, v| v.strong_count() > 0);
         if let Some(lock) = handles.writing.get(run).and_then(|v| v.upgrade()) {
@@ -168,7 +168,7 @@ impl Store<'_> {
         Ok(lock)
     }
 
-    fn note(&self, entry: &Entry) -> io::Result<()> {
+    pub(super) fn note(&self, entry: &Entry) -> io::Result<()> {
         self.with(true, |_, p| {
             if let Some(saved) = p
                 .journal
@@ -195,7 +195,11 @@ impl Store<'_> {
             let entry = p
                 .journal
                 .find(run, step)
-                .filter(|e| e.chat == chat && e.result.as_ref() == Some(&success(step)))
+                .filter(|e| {
+                    e.chat == chat
+                        && !e.undone
+                        && e.result.as_ref().is_some_and(|r| r["error"].is_null())
+                })
                 .ok_or_else(denied)?;
             let grant = p
                 .selected(chat)
@@ -221,7 +225,7 @@ impl Store<'_> {
         self.settle(chat, run, step)
     }
 
-    fn settle(&self, chat: &str, run: &str, step: &str) -> io::Result<Value> {
+    pub(super) fn settle(&self, chat: &str, run: &str, step: &str) -> io::Result<Value> {
         let (pending, reply) = self.with(false, |_, p| {
             let Some(e) = p.journal.find(run, step).filter(|e| e.chat == chat) else {
                 return Ok((None, p.journal.late(chat, run, step).cloned()));
@@ -239,6 +243,12 @@ impl Store<'_> {
         let Some((mut entry, grant)) = pending else {
             return Ok(reply.unwrap_or_default());
         };
+        if entry.change.is_some() {
+            #[cfg(feature = "folder-edit")]
+            return self.reconcile(entry, grant);
+            #[cfg(not(feature = "folder-edit"))]
+            return Err(denied());
+        }
         let verified = grant.ok_or_else(denied).and_then(|grant| {
             let root = grant.open().map_err(|_| denied())?;
             let (parent, _) = split(&entry.path);
@@ -319,6 +329,9 @@ impl Store<'_> {
             return Ok(refused(step, destination::REFUSAL));
         }
         let mut entry = Entry {
+            change: None,
+            undone: false,
+            uncertain: false,
             at: SystemTime::now(),
             chat,
             run: run.into(),
@@ -356,7 +369,9 @@ impl Store<'_> {
                 )));
             }
             if attempts
-                .filter(|e| e.result.as_ref().is_none_or(|r| r["error"].is_null()))
+                .filter(|e| {
+                    e.change.is_none() && e.result.as_ref().is_none_or(|r| r["error"].is_null())
+                })
                 .count()
                 >= MAX_FILES
             {
@@ -402,11 +417,19 @@ impl Entry {
     }
 
     fn verify(&self, root: &Root) -> io::Result<Vec<u8>> {
-        let (_, _, meta) = root.file(&self.path)?;
-        if self.identity.as_ref() != Some(&identity(&meta)) || meta.len() > BYTES as u64 {
+        let queue = files::queue(self.identity.clone().ok_or_else(denied)?)?;
+        let _turn = queue.lock().map_err(|_| denied())?;
+        self.verify_locked(root)
+    }
+
+    fn verify_locked(&self, root: &Root) -> io::Result<Vec<u8>> {
+        let (dir, name, meta) = root.file(&self.path)?;
+        if self.identity.as_ref() != Some(&identity(&meta))
+            || (self.change.is_none() && meta.len() > BYTES as u64)
+        {
             return Err(denied());
         }
-        let bytes = root.read_checked(&self.path, || Ok(()), || {})?;
+        let bytes = root.read_opened(&self.path, dir, name, meta, || {})?;
         if hash(&bytes) != self.hash
             || self.identity.as_ref() != Some(&identity(&root.file(&self.path)?.2))
         {
@@ -441,7 +464,10 @@ impl Entry {
         check()?;
         let mut file = dir.open_with(&self.temporary, &options)?;
         checkpoint("allocated");
-        self.identity = Some(identity(&file.metadata()?));
+        let id = identity(&file.metadata()?);
+        let queue = files::queue(id.clone())?;
+        let _turn = queue.lock().map_err(|_| denied())?;
+        self.identity = Some(id);
         let result = (|| {
             store.note(self)?;
             checkpoint("opened");
@@ -489,7 +515,7 @@ impl Entry {
             #[cfg(unix)]
             dir.open(".")?.sync_all()?;
             checkpoint("directory");
-            self.verify(&root)?;
+            self.verify_locked(&root)?;
             root.check(&grant.path)?;
             checkpoint("verified");
             Ok(())
@@ -501,7 +527,7 @@ impl Entry {
     }
 }
 
-fn checkpoint(_stage: &str) {
+pub(super) fn checkpoint(_stage: &str) {
     #[cfg(test)]
     if std::env::var("CHAT_TEST_KILL").as_deref() == Ok(_stage) {
         std::process::abort();

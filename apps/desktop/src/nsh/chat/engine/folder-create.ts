@@ -2,6 +2,7 @@
 // and renew the same step, and Rust checks the grant again before publication.
 import { signal } from "nsh";
 import { utf8 } from "../service/bytes";
+import type { Editor } from "./folder-edit";
 import type { FolderCleanup, NativeFolders } from "./folder-read";
 import { hiddenIn } from "./hidden";
 import { ChatError, type AssistantMessage, type FolderResult, type FolderStep, type ToolPart } from "./types";
@@ -11,6 +12,10 @@ export interface Document {
   folder: number;
   path: string;
   content?: string;
+  before?: string;
+  after?: string;
+  beforeInvisible?: number[];
+  afterInvisible?: number[];
   rows?: string[][];
   /** Zero-based numeric column indices by row in the workbook. */
   numeric?: number[][];
@@ -63,7 +68,7 @@ function document({ folder, path, content, rows }: ToolPart["input"]): Document 
     && rows.every((row) => Array.isArray(row) && row.length && row.every((value) => typeof value === "string"))) return { folder, path, ...table(path, rows) };
 }
 
-export function createWriter(account: string, host: NativeFolders, enabled: () => boolean, cleanup?: FolderCleanup) {
+export function createWriter(account: string, host: NativeFolders, enabled: () => boolean, cleanup?: FolderCleanup, editor?: Editor) {
   const control = async <T>(action: string, args: object): Promise<T> => JSON.parse(await host.control(account, JSON.stringify({ action, ...args })));
   const modes = signal<ReadonlyMap<string, Mode>>(new Map());
   const questions = signal<readonly Question[]>([]);
@@ -88,14 +93,15 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
     until: number, fetch: () => Promise<{ pending?: FolderStep }>) => {
     const { step, input } = pending;
     if (utf8(JSON.stringify(input)).length > 65536) return { step, text: "File too large.", error: "tooLarge" } satisfies FolderResult;
-    const doc = document(input);
+    const edit = pending.name === "folder_edit";
+    const doc = edit ? editor?.proposal(input) : document(input);
     const grant = doc && grants[doc.folder];
     if (!doc || !grant) return { step, text: "Invalid folder request.", error: "invalid" } satisfies FolderResult;
     const prior = await outcome(chat, run, step);
     if (prior) return prior;
     const check = () => {
       signal.throwIfAborted();
-      if (!enabled() || Date.now() >= until) throw new ChatError("interrupted", "The folder step expired.");
+      if (!enabled() || (edit && !editor?.enabled()) || Date.now() >= until) throw new ChatError("interrupted", "The folder step expired.");
     };
     const renew = async () => {
       check();
@@ -134,14 +140,14 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
       }
     }
     check();
-    return control<FolderResult>("create", { run, step, input, until, approved });
+    return control<FolderResult>(edit ? "edit" : "create", { run, step, input, until, approved });
   };
 
   // An ended run no longer accepts POSTs. Restore its tool part from this
   // device's sealed journal, then use the ordinary revisioned message save.
   const recover = async (chat: string, reply: AssistantMessage) => {
     const last = reply.parts.at(-1);
-    if (last?.type !== "tool" || last.name !== "folder_create" || last.state !== "input-available") return;
+    if (last?.type !== "tool" || (last.name !== "folder_create" && !(editor && last.name === "folder_edit")) || last.state !== "input-available") return;
     const result = await outcome(chat, reply.run.id, last.callId);
     if (!result) return;
     const part: ToolPart = { ...last, output: { text: result.text }, state: result.error ? "output-error" : "output-available", error: result.error };
@@ -149,12 +155,12 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
   };
 
   const card = (chat: string, run: string, part: ToolPart) => {
-    if (part.name !== "folder_create" || part.state !== "output-available" || part.error) return;
-    const doc = document(part.input);
+    if (part.state !== "output-available" || part.error) return;
+    const doc = part.name === "folder_edit" ? editor?.proposal(part.input) : part.name === "folder_create" ? document(part.input) : undefined;
     if (!doc) return;
     return { ...doc, step: part.callId, open: () => host.read(account, JSON.stringify({ chat, run, step: part.callId })) };
   };
-  return { enabled, mode, setMode, questions, card, answer, outcome, recover };
+  return { editor, enabled, mode, setMode, questions, card, answer, outcome, recover };
 }
 
 export type Writer = ReturnType<typeof createWriter>;

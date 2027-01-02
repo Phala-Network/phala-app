@@ -29,6 +29,9 @@ made() {
 made least; made all
 jq '.folder += ["folder-create"]' all.json >create.json
 made create
+jq '.folder += ["folder-edit"]' create.json >edit.json
+made edit
+jq -e '.folder == ["folder-read","folder-create","folder-edit"]' edit.settings >/dev/null || fail "editing was not passed through"
 jq -e '.folder == ["folder-read","folder-create"]' create.settings >/dev/null || fail "creation was not passed through"
 jq -e '.gateway_releases.list.root.signed.price == "$5" and .folder == [] and .documents == false and .push == null and .computer == null' least.settings >/dev/null || fail "the least settings are not as given"
 jq -e '.search | has("links") | not' least.settings >/dev/null || fail "changed search defaults"
@@ -43,7 +46,7 @@ secrets=$(grep -oE 'env::var\("[A-Z_]+"\)' "$program" | grep -oE '[A-Z_]{2,}' | 
 [ "$(jq -r '.services.chat.environment | keys[]' all.compose | sort)" = "$secrets" ] || fail "the program reads other secrets: $secrets"
 [ "$(jq -c '.services.chat.environment | keys' least.compose)" = '["DATABASE_PASSWORD","SEARCH_KEY"]' ] || fail "a secret that nothing needs"
 
-for wrong in '.folder = false' '.folder = ["folder-create"]' '.links = "false"' '.push = {contact: "us"}' '.push.key = "secret"' '.computer.release = "root.json"' '.origin = []' '.instances = ["https://two.example.test", "https://three.example.test"]'; do
+for wrong in '.folder = false' '.folder = ["folder-create"]' '.folder = ["folder-read","folder-edit"]' '.links = "false"' '.push = {contact: "us"}' '.push.key = "secret"' '.computer.release = "root.json"' '.origin = []' '.instances = ["https://two.example.test", "https://three.example.test"]'; do
     jq "$wrong" all.json >wrong.json
     if "$here/make-compose.sh" wrong.json https://one.example.test >/dev/null 2>&1; then fail "it takes $wrong"; fi
 done

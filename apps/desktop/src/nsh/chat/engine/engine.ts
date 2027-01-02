@@ -141,6 +141,7 @@ export function createChatEngine(options: EngineOptions) {
   const asking = createAsking({
     transport, chats, records, now, newId, answered, follow, reconnect,
     foldersIn: (chat) => options.folders?.selected(chat).map(({ id }) => id),
+    blocked: options.folders?.writing?.editor?.blocked,
     contextLength: options.contextLength, searches: options.searches, readsLinks: options.readsLinks, thinking: options.thinking, limit: options.limit, nameOf: options.nameOf,
   });
   const { wishes, setMemory, answer, run, free } = asking;
@@ -839,6 +840,17 @@ export function createChatEngine(options: EngineOptions) {
       publish({ ...state(), settings: { ...state().settings, autoDeleteDays: days } });
       // A message may have been sent meanwhile.
       renewDates();
+    },
+
+    /** End the selected branch explicitly, including before its first message. */
+    async checkpoint(id: string, parent: string | null) {
+      if (!options.folders?.writing?.editor?.blocked(id) || !find(id) || (parent && !messageOf(id, parent))) {
+        throw new ChatError("conflict", "The return point is unavailable.");
+      }
+      change(id, (chat) => ({ ...chat, chosen: { ...(parent ? reveal(chat, parent) : chat).chosen, [parent ?? ""]: "" } }));
+      save(id);
+      await records.saved();
+      if (records.storedChoice(id, parent ?? "") !== "" || find(id)?.chosen[parent ?? ""] !== "") throw new ChatError("conflict", "The return point could not be saved.");
     },
 
     /** Sends to a conversation, the selected one unless another is named. Returns whether it was accepted. */

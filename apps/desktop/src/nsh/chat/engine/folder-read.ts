@@ -26,7 +26,7 @@ export interface Trusted extends Chosen {
 type Blocked = "noKeyStore" | "lostKey";
 interface List { paths: string[]; truncated: boolean }
 type LocalResult = FolderResult & { version?: [string, string] };
-interface Session { create?: boolean; token: string; expires?: number; grants?: string[]; results: Record<string, FolderResult>; versions?: Record<string, string> }
+interface Session { edit?: boolean; create?: boolean; token: string; expires?: number; grants?: string[]; results: Record<string, FolderResult>; versions?: Record<string, string> }
 
 const permission = async ({ name, path }: Chosen, writes: boolean) => await ask({
   title: t("folder.allowTitle", { name }), description: path, note: t(writes ? "folder.noticeWrite" : "folder.notice"),
@@ -134,8 +134,10 @@ export function createFolders(account: string, host: NativeFolders, transport: C
       const create = Boolean(writing?.enabled());
       if (create && writing) await writing.setMode(chat);
       const batches = create ? [batch, "folder-create"] : [batch];
+      const edit = Boolean(create && writing?.editor?.enabled());
+      if (edit) batches.push("folder-edit");
       if (turn.folder && turn.folder.batches.join() !== batches.join()) throw unavailable();
-      const start = await control<{ token: string; names: string[] } | null>("begin", { chat, run: turn.id, folders: wanted, create });
+      const start = await control<{ token: string; names: string[] } | null>("begin", { chat, run: turn.id, folders: wanted, create, edit });
       if (!start || (turn.folder && turn.folder.token !== start.token)) throw unavailable();
       keys.set(turn.id, { chat, key: start.token });
       return { names: start.names, token: start.token, batches };
@@ -243,13 +245,15 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     const until = Math.min(sent + pending.remaining_ms, session.expires ?? Infinity);
     if (signal.aborted || Date.now() >= until) return true;
     const saved = session.results[pending.step];
-    if (pending.name === "folder_create") {
+    const edit = pending.name === "folder_edit";
+    if (edit && (!writing?.editor?.enabled() || !session.edit)) return true;
+    if (pending.name === "folder_create" || edit) {
       if (!writing?.enabled() || !session.create || !session.grants) return true;
       const result = saved ?? await writing.answer(chat, run, pending, session.grants, signal, until, () => exchange(run, session.token, signal));
       signal.throwIfAborted();
       const noted = await control<FolderResult>("remember", { run, step: pending.step, result });
       signal.throwIfAborted();
-      if (enabled() && writing.enabled()) await exchange(run, session.token, signal, noted);
+      if (enabled() && writing.enabled() && (!edit || writing.editor?.enabled())) await exchange(run, session.token, signal, noted);
       return true;
     }
     const { version, ...result }: LocalResult = saved ?? await perform(run, pending, until, signal, session.versions ?? {}).catch((error): FolderResult => ({

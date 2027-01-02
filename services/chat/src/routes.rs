@@ -493,7 +493,13 @@ async fn models(State(app): State<App>, caller: Caller) -> Result<Json<Value>> {
 async fn features(State(app): State<App>, _member: Member) -> Json<Value> {
     let mut features = json!({ "reasoning": {} });
     if app.folder.contains(&crate::FolderBatch::Read) {
-        features["folder"] = json!(app.folder);
+        features["folder"] = json!(
+            app.folder
+                .iter()
+                .filter(|batch| **batch != crate::FolderBatch::Edit
+                    || app.folder.contains(&crate::FolderBatch::Create))
+                .collect::<Vec<_>>()
+        );
     }
     if app.documents {
         features["documents"] = json!({});

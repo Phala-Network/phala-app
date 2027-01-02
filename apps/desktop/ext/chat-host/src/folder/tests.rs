@@ -127,6 +127,7 @@ fn approval_is_local_to_this_chat_and_the_result_survives_restart_until_revocati
     let id = picked["id"].as_str().unwrap().to_owned();
     let begin = |chat: &str| Action::Begin {
         create: false,
+        edit: false,
         folders: None,
         chat: chat.into(),
         run: "r".into(),
@@ -255,6 +256,7 @@ fn expiry_rewrites_the_sealed_journal_and_sign_out_forgets_the_account() {
                 "a",
                 Action::Begin {
                     create: false,
+                    edit: false,
                     folders: None,
                     run: run.into(),
                     chat: "one".into(),
@@ -327,6 +329,7 @@ fn a_stuck_read_holds_neither_permissions_nor_other_files_and_is_rechecked() {
         store
             .control(Action::Begin {
                 create: false,
+                edit: false,
                 folders: None,
                 chat: chat.into(),
                 run: chat.into(),
@@ -474,6 +477,7 @@ fn changed_device_needs_a_new_pick_and_never_transfers_an_existing_run() {
     };
     let begin = |run: &str| Action::Begin {
         create: false,
+        edit: false,
         folders: None,
         chat: "one".into(),
         run: run.into(),

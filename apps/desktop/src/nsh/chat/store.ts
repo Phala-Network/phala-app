@@ -1,5 +1,6 @@
 import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked } from "nsh";
 import type { FolderCleanup, NativeFolders, Trusted } from "./engine/folder-read";
+import { folderEditor } from "./package/folder-edit";
 import { folderWriter } from "./package/folder-create";
 import { folderChoice, folderEngine } from "./package/folder-read";
 import { usesComputer } from "./package/computer";
@@ -141,8 +142,10 @@ export function createChatStore(options: ChatStoreOptions) {
   } } : options.storage;
   const lifetime = new AbortController();
   const folderCleanup: FolderCleanup = new Set();
+  const editing = options.host?.folders && folderEditor?.(options.signedIn ?? options.account, options.host.folders,
+    () => untracked(() => Boolean(features()?.folder?.includes("folder-edit"))));
   const writing = options.host?.folders && folderWriter?.(options.signedIn ?? options.account, options.host.folders,
-    () => untracked(() => Boolean(features()?.folder?.includes("folder-read") && features()?.folder?.includes("folder-create"))), folderCleanup);
+    () => untracked(() => Boolean(features()?.folder?.includes("folder-read") && features()?.folder?.includes("folder-create"))), folderCleanup, editing);
   const folders = options.host?.folders && folderEngine?.(options.signedIn ?? options.account, options.host.folders, options.transport,
     (model) => untracked(() => readsFolders(model)), options.host.readPdf, () => connecting, lifetime.signal, writing, folderCleanup);
   const readsFolders = (model?: string) => Boolean(features()?.folder?.includes("folder-read") && (!model || takesTools(model)));
@@ -222,7 +225,7 @@ export function createChatStore(options: ChatStoreOptions) {
     const answer = await options.transport.features(AbortSignal.timeout(10_000)).catch(() => undefined);
     if (lifetime.signal.aborted) return;
     if (!answer) return void heard.set(true);
-    features.set({ ...answer, folder: folders && answer.folder?.includes("folder-read") ? answer.folder.filter((batch) => batch === "folder-read" || writing && batch === "folder-create") : undefined, documents: editsDocuments ? answer.documents : undefined, workspace: usesComputer ? answer.workspace : undefined });
+    features.set({ ...answer, folder: folders && answer.folder?.includes("folder-read") ? answer.folder.filter((batch) => batch === "folder-read" || writing && (batch === "folder-create" || editing && answer.folder?.includes("folder-create") && batch === "folder-edit")) : undefined, documents: editsDocuments ? answer.documents : undefined, workspace: usesComputer ? answer.workspace : undefined });
     if (choice) await choice.refresh().catch(() => {});
     // Known in time for the question before a chat goes.
     if (answer.shares) void links.refresh().catch(() => {});
@@ -365,6 +368,8 @@ export function createChatStore(options: ChatStoreOptions) {
     tabs: options.host?.tabs,
     onForget: (chats) => dictations.forget(chats),
   });
+  const rewind = editing?.attach(engine, unsent, lifetime.signal);
+  if (rewind) void loaded.then(rewind.recover).catch(() => notify(t("error.folderUnavailable"), "neutral"));
   effect(() => {
     if (lifecycle() === "background") void unsent.flush();
     else void unsent.back();
@@ -420,7 +425,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const waitsWith = new Map<string, string>();
   const sendDraft = (id = selected().id, file = id === selected().id ? along() : null): "sent" | "queued" | "proving" | "waits" | undefined => {
     const chat = conversationOf(id);
-    if (!chat || chat.binnedUntil || unreadableIn(chat, unsent.draft(id).attachments) || !foldersGo(chat)) return undefined;
+    if (editing?.blocked(id) || !chat || chat.binnedUntil || unreadableIn(chat, unsent.draft(id).attachments) || !foldersGo(chat)) return undefined;
     const queues = unsent.writing(id);
     const canGo = readyIn(chat);
     if (!queues && !canGo && !proving() && !readingIn(chat)) return undefined;
@@ -534,7 +539,7 @@ export function createChatStore(options: ChatStoreOptions) {
     },
     push,
     beside, along, documentFits, unsent,
-    folders, dictations, aloud, features: () => features() ?? {}, searches, linksToAsk, researches,
+    folders, rewind, dictations, aloud, features: () => features() ?? {}, searches, linksToAsk, researches,
     asks,
     /** What such a message of the open chat may do with the user's computer: only with `on` it is offered. `off`: the user turned it off there. `preparing` and `offline` pass by themselves. `unavailable`: it cannot be had now, though it is chosen. The rest say why it cannot be chosen. */
     computerUse({ model, research }: Asks): ComputerUse {

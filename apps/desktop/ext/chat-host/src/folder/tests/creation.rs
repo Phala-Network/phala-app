@@ -2,6 +2,9 @@ use super::*;
 use keyring_core::api::CredentialStoreApi;
 use std::{path::Path, process::Command};
 
+#[cfg(feature = "folder-edit")]
+mod editing;
+
 const UNTIL: u64 = 4_000_000_000_000;
 fn begin(store: &Store, root: &Path, chat: &str, run: &str) {
     let picked = store
@@ -23,6 +26,7 @@ fn begin(store: &Store, root: &Path, chat: &str, run: &str) {
             run: run.into(),
             folders: None,
             create: true,
+            edit: cfg!(feature = "folder-edit"),
         })
         .unwrap();
 }
@@ -195,6 +199,7 @@ fn writing_needs_a_live_run_the_same_folder_and_manual_approval() {
                 run: "read".into(),
                 folders: None,
                 create: false,
+                edit: false,
             })
             .unwrap();
         assert!(store
@@ -292,21 +297,22 @@ fn two_chats_race_for_the_same_name() {
     });
 }
 
+// Each process gets the same ephemeral key through its own mock keychain.
+fn open(root: &Path, key: &str) -> SealedValues {
+    let keys = keyring_core::mock::Store::new().unwrap();
+    keys.build(
+        crate::KEY_SERVICE,
+        &hex::encode(Sha256::digest(b"chat folders.a")),
+        None,
+    )
+    .unwrap()
+    .set_password(key)
+    .unwrap();
+    SealedValues::new(root.join("sealed"), move || Some(keys.clone()))
+}
+
 #[test]
 fn power_loss() {
-    // Each process gets the same ephemeral key through its own mock keychain.
-    let open = |root: &Path, key: &str| {
-        let keys = keyring_core::mock::Store::new().unwrap();
-        keys.build(
-            crate::KEY_SERVICE,
-            &hex::encode(Sha256::digest(b"chat folders.a")),
-            None,
-        )
-        .unwrap()
-        .set_password(key)
-        .unwrap();
-        SealedValues::new(root.join("sealed"), move || Some(keys.clone()))
-    };
     if let Ok(root) = std::env::var("CHAT_TEST_DOCUMENTS") {
         let root = Path::new(&root);
         let values = open(root, &std::env::var("CHAT_TEST_MOCK_KEY").unwrap());
@@ -650,6 +656,9 @@ fn revocation_during_staging_reports_the_interruption_and_forgets_the_file() {
                 .unwrap();
             let bytes = b"a whole document";
             let mut entry = journal::Entry {
+                change: None,
+                undone: false,
+                uncertain: false,
                 at: SystemTime::now(),
                 chat: "one".into(),
                 run: "r".into(),

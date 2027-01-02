@@ -15,6 +15,8 @@ export function Menu(props: {
   trigger: JSX.Element;
   placement?: "top" | "bottom";
   align?: "start" | "end";
+  /** Between it and its trigger. */
+  offset?: number;
   children?: JSX.Element;
 }): JSX.Element {
   const insets = safeAreaInsets();
@@ -23,7 +25,7 @@ export function Menu(props: {
       trigger={props.trigger}
       placement={props.placement}
       align={props.align}
-      offset={4}
+      offset={props.offset ?? 4}
       margin={8}
       {...popup(MENU)}
       backdropClass="bg-neutral-950/40"

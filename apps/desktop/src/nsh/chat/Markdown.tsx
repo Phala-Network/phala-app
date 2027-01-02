@@ -193,10 +193,10 @@ function Written(props: MarkdownProps & { /** What of it shows while it is writt
       classes={{
         // Closer to their own text than to the one before. NSH gives them twice the room that other chats do.
         heading: "mt-3 -mb-1.5",
-        heading1: "text-[1.35em] leading-[1.35] tracking-[-0.018em]",
-        heading2: "text-[1.15em] leading-[1.4] tracking-[-0.014em]",
-        code: "rounded-[6px] bg-accent px-1.5 py-px text-[0.85em] text-foreground",
-        heading3: "text-[1em]",
+        heading1: "text-2xl leading-[var(--text-2xl--line-height)] tracking-[-0.018em]",
+        heading2: "text-xl leading-[var(--text-xl--line-height)] tracking-[-0.014em]",
+        code: "rounded-(--radius-tag) bg-accent px-1.5 py-px text-[0.85em] text-foreground",
+        heading3: "text-(length:--text-reading) leading-[var(--leading-reading)]",
         link: "text-success",
         // The gap after a bullet or number is as in other chats: NSH's own is half of it.
         listMarker: "mr-1.5",
@@ -205,8 +205,8 @@ function Written(props: MarkdownProps & { /** What of it shows while it is writt
         // Without columns of its own the grid makes all alike. Only lines between the rows.
         tableGrid: `min-w-0 grid-cols-none auto-cols-[minmax(${COLUMN}px,auto)] border-l-0 border-t-0`,
         tableHead: "bg-transparent",
-        tableCell: "border-r-0 border-border px-4 py-2 text-[14px] leading-[22px]",
-        tableHeaderCell: "border-r-0 border-border px-4 py-2 text-xs font-medium text-muted-foreground",
+        tableCell: "border-r-0 border-border px-4 py-2 text-base leading-[var(--text-base--line-height)]",
+        tableHeaderCell: "border-r-0 border-border px-4 py-2 text-xs leading-4 font-medium text-muted-foreground",
         // For a finger its menu has a line of its own, which is room enough above it.
         table: `group/table ${props.found ? "" : "pointer-coarse:-mt-3"}`,
       }}
@@ -241,7 +241,7 @@ function CodeFrame(props: { language?: string; code: string; /** A press on its 
   );
 }
 
-const CODE_CLASSES = { codeBlock: "rounded-none border-0 bg-transparent", codeBlockCode: "px-4 pb-4 pt-1 text-[13px] leading-5" };
+const CODE_CLASSES = { codeBlock: "rounded-none border-0 bg-transparent", codeBlockCode: "px-4 pb-4 pt-1 text-sm leading-5" };
 
 /** Code whose end is yet to come. It has no colors, which would take more of each frame the longer it gets. */
 function OpenCode(props: { language: string; code: string; soft: boolean; ending: Ending }) {

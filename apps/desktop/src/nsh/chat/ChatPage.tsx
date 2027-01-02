@@ -448,7 +448,7 @@ export function ChatPage(props: {
       <If when={choosing()}>
         {(reply) => (
           <SheetFrame open title={t("again.modelTitle")} onClose={() => choosing.set(undefined)}>
-            <ModelList store={store} once current={reply().model} only={plannedFor(selected(), reply()) ? store.researches : undefined} images={store.messages().some((message) => attachmentsOf(message).some(({ type }) => type === "image"))}
+            <ModelList store={store} current={reply().model} only={plannedFor(selected(), reply()) ? store.researches : undefined} images={store.messages().some((message) => attachmentsOf(message).some(({ type }) => type === "image"))}
               onCancel={() => choosing.set(undefined)} onSelect={(id) => { const again = reply(); choosing.set(undefined); askOnceMore(again, id); }} />
           </SheetFrame>
         )}

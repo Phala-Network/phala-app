@@ -48,7 +48,7 @@ export function conversationActions(store: ChatStore, conversation: Conversation
 }
 
 /** The look of a "…" button in a list. */
-export const MORE = `size-(--height-more) pointer-coarse:size-(--touch) shrink-0 items-center justify-center rounded-(--radius-icon) ${LIT_QUIET} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-foreground/8`;
+export const MORE = `size-6 pointer-coarse:size-(--touch) shrink-0 items-center justify-center rounded-(--radius-icon) ${LIT_QUIET} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-foreground/8`;
 
 /** The same behind a "…" button. */
 export function ConversationMenu(props: Extra & {

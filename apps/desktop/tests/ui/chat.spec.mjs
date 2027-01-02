@@ -1224,7 +1224,7 @@ for (const { width, height } of [{ width: 1280, height: 844 }, { width: 1280, he
       for (let step = 1; step < await rows.count(); step++) await page.keyboard.press("ArrowDown");
       await expect(rows.last()).toBeInViewport({ ratio: 0.95 });
       // A search makes it short, and it stays where it is.
-      await search.fill("kimi");
+      await search.fill("gemma 4 31b");
       await expect(rows).toHaveCount(1);
       expect(await isBelow()).toBe(below);
       await search.fill("");
@@ -1963,8 +1963,6 @@ test("how long a model thinks is chosen below the models, and remembered for tha
   await page.keyboard.press("Tab");
   await expect(page.getByRole("listbox", { name: "Models" })).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("switch", { name: /^Uncensored/ })).toBeFocused();
-  await page.keyboard.press("Tab");
   await expect(level("Standard")).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(level("Longest")).toBeChecked();
@@ -1986,73 +1984,43 @@ test("how long a model thinks is chosen below the models, and remembered for tha
   await expect(page.getByRole("radio")).toHaveCount(0);
 });
 
-test("an uncensored variant is a switch on its model, off until it is asked for, and the search finds it", async ({ page }) => {
+test("the uncensored models are rows of a last group, which says what they are, and one keeps its word outside the list", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
   const picker = page.getByRole("button", { name: /^Model: / });
-  const uncensored = page.getByRole("switch", { name: /^Uncensored/ });
   const search = page.getByRole("textbox", { name: "Search models" }).or(page.getByRole("combobox", { name: "Search models" }));
+  const option = page.getByRole("option");
+  await expect(picker).toHaveAccessibleName("Model: DeepSeek V4.1 Flash, TEE");
   await picker.click();
-  await expect(page.getByRole("option", { name: /^DeepSeek V4\.1 Flash/ })).toHaveCount(1);
-  await expect(uncensored).not.toBeChecked();
-  await uncensored.click();
-  await expect(uncensored).toBeChecked();
-  await expectAccessible(page, "the switch of an uncensored variant", POPUP);
-  await page.keyboard.press("Escape");
-  await expect(picker).toHaveAccessibleName(/^Model: DeepSeek V4\.1 Flash Uncensored, TEE/);
+  await expect(page.getByRole("switch", { name: /^Uncensored/ })).toHaveCount(0);
+  await expect(option.first()).toHaveAccessibleName("DeepSeek V4.1 Flash, TEE, Fast");
+  for (const word of ["uncensored", "phala/"]) {
+    await search.fill(word);
+    await expect(option).toHaveCount(5);
+  }
+  await expect(page.getByText("Uncensored · refuses less often than the original", { exact: true })).toBeVisible();
+  await expectAccessible(page, "the uncensored models", POPUP);
+  await search.fill("kimi");
+  await expect(option).toHaveCount(2);
+  await page.getByRole("option", { name: "Kimi K3.1 Pro, TEE, Uncensored", exact: true }).click();
+  await expect(option).toHaveCount(0);
+  await expect(picker).toHaveAccessibleName(/^Model: Kimi K3\.1 Pro Uncensored, TEE/);
   await expect(picker.getByText(/Uncensored/)).toBeVisible();
-  // It stays with the model that is on already, and goes with the choice of another.
+  // It is the chosen one of the two with that name.
   await picker.click();
-  await page.getByRole("option", { name: /^DeepSeek V4\.1 Flash/ }).click();
-  await expect(picker).toHaveAccessibleName(/^Model: DeepSeek V4\.1 Flash Uncensored/);
-  await picker.click();
-  await page.getByRole("option", { name: /^Kimi K3\.1 Pro/ }).click();
+  await expect(page.getByRole("option", { name: "Kimi K3.1 Pro, TEE, Uncensored", exact: true })).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("option", { name: "Kimi K3.1 Pro, TEE, Best answers", exact: true }).click();
   await expect(picker).toHaveAccessibleName(/^Model: Kimi K3\.1 Pro, TEE/);
-  // One without a variant has no switch, and one without its original has a row.
-  await picker.click();
-  await expect(uncensored).toBeVisible();
-  await page.getByRole("option", { name: /^Qwen2\.5 7B/ }).click();
-  await picker.click();
-  await expect(page.getByRole("option").first()).toBeVisible();
-  await expect(uncensored).toHaveCount(0);
-  // What else finds a row, such as a mark or a note in it, does not ask for the variant.
-  await search.fill("fast");
-  await expect(page.getByRole("option", { name: "DeepSeek V4.1 Flash, TEE, Fast" })).toBeVisible();
-  await search.fill("phala");
-  await expect(page.getByRole("option", { name: /Uncensored$/ })).toHaveCount(1);
-  await search.fill("tee");
-  await search.press("Enter");
-  await expect(picker).toHaveAccessibleName(/^Model: DeepSeek V4\.1 Flash, TEE/);
-  await picker.click();
-  await expect(uncensored).toBeVisible();
-  // The rows say it themselves now, so the switch does not say otherwise.
-  await search.fill("uncensored");
-  await expect(page.getByRole("option")).toHaveCount(5);
-  await expect(uncensored).toHaveCount(0);
-  await search.fill("deepseek");
-  await expect(uncensored).not.toBeChecked();
-  await search.fill("uncensored");
-  await page.getByRole("option", { name: "GLM 5.3, TEE, Uncensored" }).click();
-  await expect(picker).toHaveAccessibleName(/^Model: GLM 5\.3 Uncensored, TEE/);
 });
 
-test("an answer is asked for again from the uncensored variant, which its head names", async ({ page }) => {
+test("an answer is asked for again from an uncensored model by one press, and its head names it", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
   await page.getByRole("button", { name: "The quadratic formula", exact: true }).click({ force: true });
   await page.getByRole("button", { name: "Regenerate" }).last().click();
   await page.getByRole("menuitem", { name: /^Another model/ }).click();
-  const uncensored = page.getByRole("switch", { name: /^Uncensored/ });
-  await expect(uncensored).not.toBeChecked();
   await expect(page.getByRole("option", { name: "Kimi K3.1 Pro, TEE, Best answers" })).toBeVisible();
-  const search = page.getByRole("textbox", { name: "Search models" }).or(page.getByRole("combobox", { name: "Search models" }));
-  await search.fill("uncensored");
-  await expect(uncensored).toHaveCount(0);
-  await search.fill("");
-  await uncensored.click();
-  await expect(page.getByRole("option")).toHaveCount(5);
-  await expect(page.getByRole("option", { name: /, TEE, Uncensored$/ })).toHaveCount(5);
-  await expectAccessible(page, "the uncensored models for another answer", POPUP);
+  await expect(page.getByRole("switch", { name: /^Uncensored/ })).toHaveCount(0);
   await page.getByRole("option", { name: "Kimi K3.1 Pro, TEE, Uncensored" }).click();
   await expect(page.getByText("Kimi K3.1 Pro Uncensored", { exact: true }).first()).toBeVisible();
 });
@@ -2417,7 +2385,7 @@ for (const width of [360, 1280]) {
     }
     // By what it is made for, which only the catalog's description says.
     await search.fill("long-running agent");
-    await expect(options).toHaveCount(1);
+    await expect(options.first()).toHaveAccessibleName(/^GLM 5\.3, TEE, Text only/);
     await search.press("Enter");
     await expect(page.getByRole("button", { name: "Model: GLM 5.3, TEE" })).toBeVisible();
   });

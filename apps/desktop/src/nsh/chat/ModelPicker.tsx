@@ -1,10 +1,10 @@
 import { announce, cleanup, computed, effect, fontScale, type JSX, Scroll, type Signal, signal, Text, View, type ViewRef, windowSize } from "nsh";
 import { Command, type CommandRef, HoverCard, type Placement, Popover } from "nsh/base";
 import { formatCompact, shortCurrency } from "../../shared/lib/intl";
-import { CONTROL_TEXT, FLOATING, Hint, Icon, IconButton, icons, isLow, isPhone, Layer, popup, Segmented, SheetFrame, SheetHead, Switch, TEE, TeeMark } from "../ui";
+import { CONTROL_TEXT, FLOATING, Hint, Icon, IconButton, icons, isLow, isPhone, Layer, popup, Segmented, SheetFrame, SheetHead, TEE, TeeMark } from "../ui";
 import { t } from "./i18n";
 import type { ChatModel } from "./engine/types";
-import { asksForVariant, type ListedModel, listModels, modelName, plainName, remarksOn, rowOf } from "./models";
+import { listModels, modelName, plainName, remarksOn } from "./models";
 import type { ChatStore } from "./store";
 
 /** Whether there are no models yet, but they are on their way. */
@@ -26,7 +26,6 @@ export function ModelPicker(props: { store: ChatStore; /** Whether the list is o
   /** Stays as it opened, however short a search makes the list. */
   const side = signal<Placement>("bottom");
   const inSheet = signal(isPhone);
-  const row = computed(() => rowOf(listModels(store.models()), store.model()));
   const uncensored = () => store.selectedModel()?.uncensored ? t("models.uncensored") : undefined;
   const label = () => store.models().length ? modelName(store.models(), store.model(), store.selected().names) : t(areComing(store) ? "models.loading" : "models.none");
   /** Said only when it is not the usual one. */
@@ -65,9 +64,7 @@ export function ModelPicker(props: { store: ChatStore; /** Whether the list is o
       <Icon source={icons.chevronDown} size={12} muted />
     </View>
   );
-  const list = (beside: boolean) => <ModelList store={store} beside={beside} room={inSheet() ? undefined : room()} variant={<If when={row()?.uncensored}>
-    {(variant) => <Uncensored on={store.model() === variant().id} explained={inSheet()} onToggle={(on) => store.chooseModel(on ? variant().id : row()!.model.id)} />}
-  </If>} foot={<Thinking store={store} explained={inSheet()} />} onCancel={() => open.set(false)} onSelect={(id) => { store.chooseModel(id); open.set(false); props.onChosen?.(); }} />;
+  const list = (beside: boolean) => <ModelList store={store} beside={beside} room={inSheet() ? undefined : room()} foot={<Thinking store={store} explained={inSheet()} />} onCancel={() => open.set(false)} onSelect={(id) => { store.chooseModel(id); open.set(false); props.onChosen?.(); }} />;
   const sheet = <If when={open() && inSheet()}><SheetFrame open title={t("models.title")} onClose={() => open.set(false)}>{list(false)}</SheetFrame></If>;
   if (isPhone) return <>{button(() => void show(true))}{sheet}</>;
   return <>
@@ -90,19 +87,6 @@ export function ModelPicker(props: { store: ChatStore; /** Whether the list is o
 /** The model of a message that waits. It keeps the one it was written for. */
 export function ModelName(props: { store: ChatStore; id: string }) {
   return <Text class="min-w-0 shrink px-1.5 text-xs leading-4 text-muted-foreground" style={{ numberOfLines: 1 }}>{modelName(props.store.models(), props.id, props.store.selected().names)}</Text>;
-}
-
-/** Turns uncensored variants on. Each is a model of its own: only which one is chosen changes. */
-function Uncensored(props: { on: boolean; explained: boolean; onToggle: (on: boolean) => void }) {
-  return (
-    <View class="shrink-0 border-t border-border px-4 py-2">
-      <View tooltip={props.explained ? undefined : <Hint label={t("models.about.uncensored")} />} class="min-h-(--height-button) flex-row items-center justify-between gap-3">
-        <Text class="text-sm text-foreground">{t("models.uncensored")}</Text>
-        <Switch small label={`${t("models.uncensored")}. ${t("models.about.uncensored")}`} checked={props.on} onToggle={props.onToggle} />
-      </View>
-      <If when={props.explained}><Text class="text-xs leading-4 text-muted-foreground">{t("models.about.uncensored")}</Text></If>
-    </View>
-  );
 }
 
 /** How long the chosen model thinks. What that costs is a tooltip of the choices, or a line where nothing hovers. */
@@ -139,21 +123,15 @@ export function ModelList(props: {
   beside?: boolean;
   /** The height it has, if not that of a sheet. */
   room?: number;
-  /** One press is the whole choice, so nothing is chosen yet that a switch could change: the one here leaves the uncensored models alone in the list. */
-  once?: boolean;
-  /** Below the list: the switch for the variant of the chosen one, */
-  variant?: JSX.Element;
-  /** and what else there is. */
+  /** Below the list. */
   foot?: JSX.Element;
   onCancel: () => void;
   onSelect: (id: string) => void;
 }) {
   const { store } = props;
   const query = signal("");
-  const uncensored = signal(false);
-  const offered = computed(() => listModels(store.models().filter(({ id, acceptsImages }) => (acceptsImages || !props.images) && (props.only?.(id) ?? true))));
-  const listed = computed(() => uncensored() ? offered().filter((row) => row.uncensored || row.model.uncensored) : offered());
-  const byId = (id?: string) => listed().find(({ model }) => model.id === id);
+  const listed = computed(() => listModels(store.models().filter(({ id, acceptsImages }) => (acceptsImages || !props.images) && (props.only?.(id) ?? true))));
+  const byId = (id?: string) => listed().find(({ model }) => model.id === id)?.model;
   /** The row with the card, and the one that is opened. */
   const about = signal<string | undefined>(undefined);
   const opened = signal<string | undefined>(undefined);
@@ -162,18 +140,10 @@ export function ModelList(props: {
   /** Escape with the card open is asked of the card alone. As without it, it first clears what was typed. */
   const leave = () => { if (query()) about.set(undefined); else props.onCancel(); };
   const chosen = () => props.current ?? store.model();
-  const current = computed(() => rowOf(listed(), chosen())?.model.id);
+  const current = computed(() => byId(chosen())?.id);
   const command = signal<CommandRef | undefined>(undefined);
   // The list may be open before there are models.
   effect(() => { const id = current(); if (id) command()?.highlight(id); });
-  /** What a press on the row chooses: the variant if the search asks for it, and what is chosen already stays. */
-  const choiceOf = (row: ListedModel) => {
-    const { model, uncensored: variant } = row;
-    const isOn = props.once ? uncensored() : variant?.id === chosen();
-    return variant && (isOn || asksForVariant(row, query(), t("models.uncensored"))) ? variant : model;
-  };
-  /** The rows then say "Uncensored" whatever the switch does, so it is away for that time. */
-  const searchDecides = () => offered().some((row) => asksForVariant(row, query(), t("models.uncensored")));
   // A finger does not rest on a row, whatever else the device has.
   let rests = true;
   let resting: ReturnType<typeof setTimeout> | undefined;
@@ -186,7 +156,7 @@ export function ModelList(props: {
       if (!rests) return;
       about.set(id);
       const shown = byId(id);
-      if (shown) announce([choiceOf(shown).fullName, ...factsOf(choiceOf(shown)).map(({ term, value }) => `${term}: ${value}`)].join(". "));
+      if (shown) announce([shown.fullName, ...factsOf(shown).map(({ term, value }) => `${term}: ${value}`)].join(". "));
     }, about() ? 0 : 400);
   };
   /** The search, the list and what is below it then scroll as one. Beside its button there is always enough for a few models between them, at the usual text size. */
@@ -203,12 +173,12 @@ export function ModelList(props: {
         ref={(list) => command.set(list)}
         class="min-h-0 shrink"
         autoFocus={!isPhone && windowSize().width >= 480}
-        items={listed().map((row) => {
-          const { note } = remarksOn(choiceOf(row));
+        items={listed().map(({ model, group }) => {
+          const { note } = remarksOn(model);
           return {
-            id: row.model.id, label: [plainName(row.model), TEE, note && t(note)].filter(Boolean).join(", "),
-            keywords: [row.model.id, row.model.name, row.model.maker ?? "", row.model.description ?? "", ...row.uncensored ? [row.uncensored.id, row.uncensored.name, t("models.uncensored")] : []],
-            group: t(`models.group.${row.group}`), checked: choiceOf(row).id === chosen(),
+            id: model.id, label: [plainName(model), TEE, model.uncensored && t("models.uncensored"), note && t(note)].filter(Boolean).join(", "),
+            keywords: [model.id, model.name, model.maker ?? "", model.description ?? ""],
+            group: t(`models.group.${group}`), checked: model.id === chosen(),
           };
         })}
         placeholder={t("models.search")}
@@ -216,12 +186,12 @@ export function ModelList(props: {
         searchAccessibilityLabel={t("models.search")}
         onCancel={props.onCancel}
         onQueryChange={(event) => query.set(event.query)}
-        onSelect={({ id }) => { const row = byId(id); if (row) props.onSelect(choiceOf(row).id); }}
+        onSelect={({ id }) => props.onSelect(id)}
         onHighlightChange={(event) => { highlighted.set(event.highlighted ?? undefined); if (props.beside) rest(highlighted()); }}
         searchPrefix={<Icon source={icons.search} muted />}
         // Nothing in a row can take the focus, so this one button is for the row that the keys are on. It shows once reached.
         searchSuffix={<If when={props.beside ? undefined : byId(highlighted())}>
-          {(shown) => <View class="-mr-2 opacity-0 focus-within:opacity-100"><IconButton ghost size="sm" icon={icons.info} label={t("models.details", { name: shown().model.name })} onPress={() => toggle(shown().model.id)} /></View>}
+          {(shown) => <View class="-mr-2 opacity-0 focus-within:opacity-100"><IconButton ghost size="sm" icon={icons.info} label={t("models.details", { name: shown().name })} onPress={() => toggle(shown().id)} /></View>}
         </If>}
         searchBarClass="flex-row items-center gap-2.5 border-b border-border px-4"
         searchClass={`h-(--touch) min-w-0 flex-1 ${CONTROL_TEXT} text-foreground placeholder:text-muted-foreground`}
@@ -232,10 +202,7 @@ export function ModelList(props: {
         itemClass="group min-h-(--height-nav) pointer-coarse:min-h-(--touch) flex-row items-center rounded-(--radius-nav) px-3 py-1 focus:bg-popover-accent"
         renderItem={(entry) => {
           const item = () => byId(entry.id);
-          const choice = () => item() && choiceOf(item()!);
-          const note = () => choice() && remarksOn(choice()!).note;
-          /** Below the name, where it would break the name of the chosen model in two. */
-          const below = () => stacked() || (note() === "models.uncensored" && windowSize().width < 480);
+          const note = () => item() && remarksOn(item()!).note;
           let line: ViewRef | undefined;
           // Where all of it scrolls as one, the list brings no row into view by itself.
           effect(() => { if (low() && highlighted() === entry.id) void line?.measure().then(() => line?.reveal({ vertical: "nearest", animated: false })); });
@@ -244,21 +211,21 @@ export function ModelList(props: {
               <View class="w-full min-w-0 flex-row items-center gap-2">
                 <View class="min-w-0 flex-1">
                   <View classList={{ "flex-row items-center gap-2": !stacked(), "items-start gap-1": stacked() }}>
-                    <Text class="min-w-0 shrink text-sm text-foreground">{item() && plainName(item()!.model)}</Text>
+                    <Text class="min-w-0 shrink text-sm text-foreground">{item() && plainName(item()!)}</Text>
                     <TeeMark />
                   </View>
-                  <If when={below() ? note() : undefined}>{(short) => <Text class="text-xs leading-4 text-muted-foreground">{t(short())}</Text>}</If>
+                  <If when={stacked() ? note() : undefined}>{(short) => <Text class="text-xs leading-4 text-muted-foreground">{t(short())}</Text>}</If>
                 </View>
-                <If when={below() ? undefined : note()}>{(short) => <Text class="shrink-0 text-xs text-muted-foreground">{t(short())}</Text>}</If>
-                <If when={choice()?.id === chosen()}><Icon source={icons.check} /></If>
+                <If when={stacked() ? undefined : note()}>{(short) => <Text class="shrink-0 text-xs text-muted-foreground">{t(short())}</Text>}</If>
+                <If when={entry.id === chosen()}><Icon source={icons.check} /></If>
                 {/* Nothing hovers on a touch screen, however wide it is. */}
-                <View accessibilityElementsHidden testID={`about-${entry.id}`} tooltip={<Hint label={t("models.details", { name: item()?.model.name ?? "" })} />}
+                <View accessibilityElementsHidden testID={`about-${entry.id}`} tooltip={<Hint label={t("models.details", { name: item()?.name ?? "" })} />}
                   onPress={() => toggle(entry.id)}
                   class={`size-(--height-button) pointer-coarse:size-(--touch) -my-1 -mr-2 pointer-coarse:-ml-2 shrink-0 items-center justify-center rounded-(--radius-control) hover:bg-foreground/8 pointer-coarse:hover:bg-transparent ${props.beside ? "hidden pointer-coarse:flex" : ""}`}><Icon source={icons.info} muted /></View>
               </View>
-              <If when={opened() === entry.id ? choice() : undefined}>{(shown) => <View class="pb-2"><Facts of={shown()} /></View>}</If>
+              <If when={opened() === entry.id ? item() : undefined}>{(shown) => <View class="pb-2"><Facts of={shown()} /></View>}</If>
               {/* Over the row, not around it: around it, it would take the tap that chooses the model. */}
-              <If when={props.beside && about() === entry.id && opened() !== entry.id ? choice() : undefined}>
+              <If when={props.beside && about() === entry.id && opened() !== entry.id ? item() : undefined}>
                 {(shown) => (
                   <HoverCard open onOpenChange={({ reason }) => { if (reason === "cancel") leave(); }} openDelay={Infinity} placement="left" align="start" offset={20} margin={8}
                     class="absolute inset-0" style={{ pointerEvents: "none" }} trigger={<View class="size-full" />}
@@ -275,10 +242,6 @@ export function ModelList(props: {
         }}
         empty={<Text role="status" class="px-4 py-6 text-center text-sm text-muted-foreground">{t(areComing(store) ? "models.loading" : store.models().length ? "models.noMatch" : "models.none")}</Text>}
       />
-      <If when={!searchDecides()}>
-        {props.variant}
-        <If when={props.once && offered().some((row) => row.uncensored)}><Uncensored on={uncensored()} explained onToggle={uncensored.set} /></If>
-      </If>
       {props.foot}
     </View>
     </Scroll>

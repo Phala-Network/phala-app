@@ -63,10 +63,10 @@ export function ProjectPage(props: {
         </If>
         <Section title={t("list.chats")}>
           <If when={chats().length} else={<Muted text={t("project.empty")} />}>
-            <List viewport="parent" each={chats()} keyExtractor={({ id }) => id} estimatedItemSize={40} class="-mx-3">
+            <List viewport="parent" each={chats()} keyExtractor={({ id }) => id} estimatedItemSize={32} class="-mx-3">
               {(chat) => (
                 <PressTarget accessibilityLabel={chat().unread ? t("list.unreadChat", { title: chat().title }) : chat().title} onPress={() => props.onChosen(chat())}
-                  class={`min-h-10 pointer-coarse:min-h-(--touch) flex-row items-center gap-3 rounded-(--radius-item) px-3 ${LIT}`}>
+                  class={`min-h-(--height-item) pointer-coarse:min-h-(--touch) flex-row items-center gap-3 rounded-(--radius-item) px-3 ${LIT}`}>
                   <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": Boolean(chat().unread) }}>{chat().title}</Text>
                   <If when={chat().unread}><UnreadDot /></If>
                   <Text class="shrink-0 text-sm text-muted-foreground">{formatDay(chat().updatedAt)}</Text>

@@ -69,7 +69,7 @@ export function LocalApiExamples(props: { token?: string; visible: boolean; onCl
           />
         </View>
         <View class="rounded-(--radius-group) bg-code">
-          <Text class="select-text p-4 font-mono text-xs leading-relaxed text-foreground">{examples()?.shown ?? t("example.unavailable")}</Text>
+          <Text class="select-text p-4 font-mono text-xs leading-5 text-foreground">{examples()?.shown ?? t("example.unavailable")}</Text>
         </View>
         <If when={!props.token}>
           <Text class="text-sm text-destructive">{t("menus.tokenUnavailable")}</Text>

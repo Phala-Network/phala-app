@@ -67,7 +67,7 @@ export function AccountAvatar(props: { account: Account; small?: boolean }) {
   // Grows with the initials.
   const size = () => (props.small ? 24 : 32) * Math.min(2, fontScale());
   return <Avatar name={props.account.name} accessibilityLabel="" class="shrink-0 rounded-full" style={{ width: size(), height: size() }}
-    fallbackClass={`items-center justify-center rounded-full font-medium text-muted-foreground ${props.small ? "bg-accent text-[12px] leading-4" : "bg-muted text-xs"}`} />;
+    fallbackClass={`items-center justify-center rounded-full font-medium text-muted-foreground ${props.small ? "bg-accent text-xs" : "bg-muted text-xs"}`} />;
 }
 
 export function AccountMenu(props: { store: AccountStore; account: Account; onSettings: () => void; onPlan: () => void; onSignOut: () => void; onShortcuts?: () => void }) {

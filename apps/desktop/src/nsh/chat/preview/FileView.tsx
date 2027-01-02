@@ -187,7 +187,7 @@ function Grid(props: { name: string; columns: readonly Column[]; rows: Table["ro
     const fills = last && !numbers;
     return (
       <View role={head ? "columnheader" : "cell"} class={`h-full shrink-0 justify-center px-3 ${fills ? "flex-1" : ""}`} style={fills ? undefined : { width }}>
-        <Text class={`truncate select-text ${head ? "text-xs font-semibold" : "text-[13px]"} text-foreground ${numbers ? "text-right" : ""}`}>{text}</Text>
+        <Text class={`truncate select-text ${head ? "text-xs font-medium" : "text-sm"} text-foreground ${numbers ? "text-right" : ""}`}>{text}</Text>
       </View>
     );
   };
@@ -199,9 +199,9 @@ function Grid(props: { name: string; columns: readonly Column[]; rows: Table["ro
           return (
             <View role="table" accessibilityLabel={props.name} class="min-h-0 flex-1" onLayout={({ bounds }) => room.set(bounds.size.width)}>
               <Scroll horizontal class="min-h-0 flex-1" contentStyle={{ width: width(), height: "100%" }}>
-                <View role="row" class="h-9 flex-row border-b border-border bg-muted">{shown.map((each, at) => cell(each, at === last, each.title, true))}</View>
+                <View role="row" class="h-8 flex-row border-b border-border bg-muted">{shown.map((each, at) => cell(each, at === last, each.title, true))}</View>
                 <Scroll class="min-h-0 flex-1">
-                  {untracked(rows).map((cells) => <View role="row" class="h-[34px] flex-row border-b border-border">{shown.map((each, at) => cell(each, at === last, cells[first + at] ?? ""))}</View>)}
+                  {untracked(rows).map((cells) => <View role="row" class="h-8 flex-row border-b border-border">{shown.map((each, at) => cell(each, at === last, cells[first + at] ?? ""))}</View>)}
                   <If when={!props.rows.length}><Text class="p-4 text-sm text-muted-foreground">{t("file.noRows")}</Text></If>
                 </Scroll>
               </Scroll>

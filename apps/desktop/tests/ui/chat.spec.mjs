@@ -1339,8 +1339,8 @@ test("a phone's browser that moved the page for its keyboard brings the head of 
   for (const target of [sheet.getByRole("button", { name: "Close" }), sheet.getByRole("button", { name: "Create" })]) await inSight(target, 71);
   await page.setViewportSize({ width: 412, height: 786 });
   await page.evaluate(() => window.keyboard([312, 40]));
+  await expect.poll(() => page.evaluate(() => visualViewport.offsetTop)).toBe(0);
   for (const target of [field, sheet.getByRole("button", { name: "Close" }), sheet.getByRole("button", { name: "Create" })]) await inSight(target, 474);
-  expect(await page.evaluate(() => visualViewport.offsetTop)).toBe(0);
   // A finger that moves the page has it until it lets go, also when the keyboard changes meanwhile.
   const finger = (type, touches) => page.evaluate(([type, touches]) => document.body.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches: Array(touches) })), [type, touches]);
   await finger("touchstart", 1);
@@ -2105,7 +2105,7 @@ test("the menu of the message box stays open, with its place, when the box goes 
   for (const [width, lines] of [[825, 2], [1440, 1]]) {
     await page.setViewportSize({ width, height: 900 });
     await expect.poll(rows).toBe(lines);
-    await expect(page.getByRole("menuitem")).toHaveCount(4);
+    await expect(page.getByRole("menuitem")).toHaveCount(5);
     expect(await chosen()).toBe("Add files");
   }
   await page.keyboard.press("Escape");

@@ -479,6 +479,76 @@ async fn nothing_is_left_of_a_command_that_is_over() {
 }
 
 #[tokio::test]
+async fn a_workbook_leaves_with_its_totals_and_formatting() {
+    let owner = owned().await;
+    owner
+        .run(
+            r#"python3 - <<'PY'
+from openpyxl import Workbook
+from openpyxl.chart import BarChart, Reference
+from openpyxl.formatting.rule import ColorScaleRule
+
+book = Workbook()
+sheet = book.active
+sheet.title = "Sales"
+sheet.column_dimensions["A"].width = 24
+for value in (1200, 950, 1410, "=SUM(A1:A3)"):
+    sheet.append([value])
+sheet["A4"].number_format = "$#,##0.00"
+sheet.conditional_formatting.add("A1:A3", ColorScaleRule(
+    start_type="min", start_color="FF0000", end_type="max", end_color="00FF00"))
+chart = BarChart()
+chart.add_data(Reference(sheet, min_col=1, min_row=1, max_row=3))
+sheet.add_chart(chart, "C1")
+book.save("before.xlsx")
+sheet["A4"] = "=1/0"
+book.save("broken.xlsx")
+PY"#,
+        )
+        .await;
+    let (_, original) = owner.read("before.xlsx").await;
+    assert_eq!(owner.write("sales.xlsx", original.clone()).await, 204);
+    let recalc = "python3 /usr/local/share/xlsx/recalc.py";
+    // No time to start LibreOffice. The workbook must stay byte for byte.
+    let (_, last) = owner.run_for(&format!("{recalc} sales.xlsx 0"), 10).await;
+    assert_eq!(last["exit"], 1);
+    assert_eq!(owner.read("sales.xlsx").await.1, original);
+
+    let report = owner.run(&format!("{recalc} sales.xlsx")).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&report).unwrap()["status"],
+        "success"
+    );
+    let (status, file) = owner.read("sales.xlsx").await;
+    assert_eq!(status, 200);
+    assert_eq!(owner.write("received.xlsx", file).await, 204);
+    owner
+        .run(
+            r#"python3 - <<'PY'
+from zipfile import ZipFile
+from openpyxl import load_workbook
+
+assert load_workbook("received.xlsx", data_only=True).active["A4"].value == 3560
+with ZipFile("before.xlsx") as before, ZipFile("received.xlsx") as after:
+    assert before.namelist() == after.namelist()
+    for name in before.namelist():
+        expected = before.read(name)
+        if name == "xl/worksheets/sheet1.xml":
+            expected = expected.replace(b"<v></v>", b"<v>3560</v>")
+        assert after.read(name) == expected, name
+PY"#,
+        )
+        .await;
+
+    let report = owner.run(&format!("{recalc} broken.xlsx")).await;
+    let report: Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(
+        report["error_summary"]["#DIV/0!"]["locations"],
+        json!(["Sales!A4"])
+    );
+}
+
+#[tokio::test]
 async fn output_and_files_arrive_as_they_are() {
     let owner = owned().await;
     let (output, last) = owner

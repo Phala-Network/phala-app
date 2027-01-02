@@ -10,6 +10,12 @@ It has run on two Intel TDX test machines with dstack 0.6.9, not in production. 
 - **Box.** Every command runs in a new [gVisor](https://gvisor.dev) box: an ordinary user without rights, a system folder that cannot be written to, no network. Only `/workspace` stays from one command to the next. When a command is over, the kernel ends all that is left in the box's group.
 - **Files.** `/workspace` is memory, and so is all else that can be written to. This program never opens a file there: `tar`, `cat` and `head` do that inside a box, so a link that leads out ends in the box.
 
+## Spreadsheets
+
+After saving formulas with openpyxl, run `python3 /usr/local/share/xlsx/recalc.py sales.xlsx` before giving the file. Read the JSON even on exit code zero. `errors_found` lists broken cells and `not_computed` lists formulas that could not be evaluated. An `error` means recalculation failed. Older computers have no script, so the model is asked to use it only where installed.
+
+The box includes Debian's headless Calc and Impress. [Anthropic's xlsx script](https://github.com/anthropics/skills/tree/719bc4d770751e89b8937629f83a2f87bcdef070/skills/xlsx) runs Calc on a copy, then writes cached results into the original using an atomic file replacement. The unmodified scripts, license and attribution are in `/usr/local/share/xlsx`.
+
 ## Requests
 
 HTTPS on port 8443. All but the claim need `Authorization: Bearer <secret>`. One thing runs at a time; others wait.

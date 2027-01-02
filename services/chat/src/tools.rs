@@ -12,6 +12,8 @@ const ID_LENGTH: usize = 256;
 const NAME_LENGTH: usize = 64;
 /// Searches and pages of one run together, with those that came to nothing.
 const LOOKUPS: usize = 10;
+/// Leave room for discovery, twenty documents and follow-up reads.
+const FOLDER_STEPS: usize = 32;
 
 /// What a run may do. Searches and pages count as one, and go together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,7 +112,7 @@ impl Tool {
         match self {
             // What opened nothing takes no page away, but a step.
             Self::Web(Web { searches, pages }) => (searches > 0 || pages > 0) && taken < LOOKUPS,
-            Self::Folder => taken < LOOKUPS,
+            Self::Folder => taken < FOLDER_STEPS,
             Self::Computer { .. } => taken < workspace::STEPS,
         }
     }
@@ -123,7 +125,9 @@ impl Tool {
             }
             // Most runs never use it. It is taken at the first step.
             Self::Computer { .. } => 0,
-            Self::Folder => LOOKUPS * 4 * crate::folder::RESULT_BYTES,
+            // The log charges every escaped argument and result to the same
+            // reply limit. Reserve copies for the model and serialization.
+            Self::Folder => 4 * crate::reply::TEXT_LIMIT,
         }
     }
 
@@ -187,6 +191,17 @@ impl Tools {
             *about = [about.as_str().unwrap_or_default(), EITHER].concat().into();
         }
         offer
+    }
+
+    /// Folder calls never use a web lookup, and vice versa.
+    pub fn remaining(self, other: usize, folder: usize) -> Option<Self> {
+        let mut left = self
+            .all()
+            .filter(|tool| tool.has_step(if *tool == Tool::Folder { folder } else { other }));
+        Some(Self {
+            first: left.next()?,
+            second: left.next(),
+        })
     }
 
     /// Whether a run that took so many steps may take another one.
@@ -318,6 +333,15 @@ mod tests {
             (vec![Search], true)
         );
         assert_eq!(Web::new(false, false), None);
+    }
+
+    #[test]
+    fn web_and_folder_steps_run_out_independently() {
+        let both = Tools::new(Web::new(true, true), Some(Tool::Folder)).unwrap();
+        assert_eq!(both.remaining(9, 31), Some(both));
+        assert_eq!(both.remaining(10, 1), Some(Tool::Folder.into()));
+        assert_eq!(both.remaining(1, 32), Some(both.first.into()));
+        assert_eq!(both.remaining(10, 32), None);
     }
 
     #[test]

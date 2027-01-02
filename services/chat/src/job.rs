@@ -233,6 +233,7 @@ impl Job {
         if let Some(research) = self.research.take() {
             return self.research(research, &cache_key, deadline, held).await;
         }
+        let mut folder_steps = 0;
         for steps in 0.. {
             // The start or a step may have taken long, or the run was ended since.
             match self.renew_lease().await {
@@ -242,10 +243,12 @@ impl Job {
             }
             let has_room = |job: &Self| job.active.log.borrow().has_step_room();
             let gone = workspace.as_ref().is_some_and(|workspace| workspace.gone);
-            let has_step = |tools: &Tools| !gone && tools.has_step(steps) && has_room(self);
-            let tools = self.tools.filter(has_step);
+            let tools = self
+                .tools
+                .filter(|_| !gone && has_room(self))
+                .and_then(|tools| tools.remaining(steps - folder_steps, folder_steps));
             let mut offer = tools.map_or_else(Vec::new, |tools| tools.offer(&self.links));
-            if tools.is_some()
+            if tools.is_some_and(|tools| tools.all().any(|tool| tool == Tool::Folder))
                 && let Some(folder) = &self.active.folder
             {
                 offer.extend(folder.tools());
@@ -268,10 +271,13 @@ impl Job {
                 return self.cut_off();
             }
             // Only the remote computer and web exclude each other.
-            let folder = self.active.folder.as_ref().map(|_| Tool::Folder);
+            let folder = tools.all().find(|tool| *tool == Tool::Folder);
             self.tools = Some(if folder.is_some() { tools } else { tool.into() });
             let step = match (tool, &mut *workspace) {
-                (Tool::Folder, _) => self.folder_step(wish, &exchange, deadline).await,
+                (Tool::Folder, _) => {
+                    folder_steps += 1;
+                    self.folder_step(wish, &exchange, deadline).await
+                }
                 (Tool::Computer { .. }, Some(workspace)) => {
                     if !workspace.has_room {
                         let allowance = &self.active.allowance;

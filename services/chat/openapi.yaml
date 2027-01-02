@@ -1210,6 +1210,18 @@ paths:
         The model can ask for `folder_list`, `folder_search` (name or text), or
         `folder_read`. Each request names a folder by its zero-based index in
         `folder.names`. Paths are relative. The app enforces all permissions.
+        Up to 32 folder calls per run independently of the 10 web lookups.
+        The existing time, model context and 512 KiB reply limits still apply.
+        `folder_read` accepts optional positive integers `start` (line), `length`
+        (lines across sections), `page` (PDF) or `sheet` (Excel), and `column`
+        (Unicode character on the first line). Positions start at one. Lines
+        count extracted text, restarting on each page or sheet. Defaults start
+        at the beginning, up to 8 KiB, or up to 32 KiB with an explicit length.
+        Partial output names the range, total and next arguments or end. If
+        file content changed between reads the app says to read earlier parts again.
+        Text search returns matching lines with path, the same coordinates and
+        a short excerpt. It accepts `offset` (matching lines to skip, default 0)
+        and reports more hits or incomplete coverage. Name search returns paths.
 
         The service commits the pending step inside the sealed reply as a `tool`
         part before announcing it. Its `callId` is the service's fresh step UUID.

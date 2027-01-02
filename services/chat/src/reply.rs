@@ -15,7 +15,7 @@ use crate::store::{RECORD_CONTENT_LIMIT, RunKind};
 
 const RECORD_VERSION: u64 = 1;
 /// What a run may add to a reply, counted as it is stored: escaped JSON.
-const TEXT_LIMIT: usize = 512 * 1024;
+pub const TEXT_LIMIT: usize = 512 * 1024;
 /// Less room than this is not worth a model call.
 const LEAST_ROOM: usize = 64 * 1024;
 /// What a step needs before the next call can write: what the model asked for, what

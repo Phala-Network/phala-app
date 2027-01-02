@@ -218,3 +218,65 @@ async fn a_failed_pending_write_never_announces_a_step(pool: PgPool) {
     assert_eq!(fetch(&there, run).await.status, 404);
     assert_eq!(replies(&upstream), 1);
 }
+
+#[sqlx::test(migrations = false)]
+async fn twenty_documents_leave_room_for_web_and_follow_up_ranges(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let enabled = Instance::start_with(&upstream, &pool, enable).await;
+    let there = device.at(enabled.address).await;
+    let chat = ChatOnDevice::new(&there);
+    let mut script = vec![json!(["folder_list", {"folder":0, "path":""}])];
+    for n in 1..=20 {
+        script.push(
+            json!(["folder_read", {"folder":0,"path":format!("{n}.txt"),"start":5,"length":8}]),
+        );
+    }
+    script.push(json!(["say", "Read twenty."]));
+    let (run, reply, mut body) = chat.first_run("worker", &json!(script).to_string());
+    body["title"] = false.into();
+    body["search"] = true.into();
+    body["folder"] = json!({"names":["Notes"],"batches":["folder-read"],"token":"a".repeat(64)});
+    assert_eq!(there.put_run(run, &body).await.status, 201);
+    let mut stream = there.follow(run, 0).await;
+    let mut count = 0;
+    while let Some(event) = stream.event().await {
+        let event = &event["event"];
+        if event["type"] == "end" {
+            break;
+        }
+        if event["type"] != "tool" && event["type"] != "snapshot" {
+            continue;
+        }
+        let pending = fetch(&there, run).await.json().await["pending"].take();
+        if pending.is_null() {
+            continue;
+        }
+        if count > 0 {
+            assert_eq!(pending["input"]["start"], 5);
+            assert_eq!(pending["input"]["length"], 8);
+        }
+        let result = json!({"token":"a".repeat(64),"result":{"step":pending["step"],"text":"a".repeat(8190)}});
+        assert_eq!(
+            there
+                .post_json(&format!("/v1/runs/{run}/folder"), &result)
+                .await
+                .status,
+            200
+        );
+        count += 1;
+    }
+    assert_eq!(count, 21);
+    assert_eq!(text_of(&chat.read(&there, reply).await), "Read twenty.");
+    let calls = upstream.calls.lock().unwrap();
+    let tools = calls.replies.last().unwrap()["tools"].to_string();
+    for name in [
+        "web_search",
+        "folder_read",
+        "column",
+        "page",
+        "sheet",
+        "offset",
+    ] {
+        assert!(tools.contains(name), "{name}");
+    }
+}

@@ -96,17 +96,29 @@ impl Folder {
         let names = json!(self.start.names);
         [
             (LIST, "List documents and subfolders."),
-            (SEARCH, "Find documents by name or text below a folder."),
-            (READ, "Read a document (.md .txt .csv .docx .xlsx .pdf)."),
+            (SEARCH, "Find documents by name or matching lines by literal text. Use returned locations with folder_read."),
+            (READ, "Read a document (.md .txt .csv .docx .xlsx .pdf). Locations are one-based. Follow the next range for more. If changed, read earlier parts again."),
         ].into_iter().map(|(name, about)| {
             let mut properties = json!({
                 "folder": {"type":"integer", "description":format!("Zero-based index in {names}")},
                 "path": {"type":"string", "description":"Relative path using /, empty for root"}
             });
             let mut required = vec!["folder", "path"];
+            if name == READ {
+                for (key, description) in [
+                    ("start", "First extracted line in the file, page or sheet. Default 1."),
+                    ("length", "Number of lines, continuing across pages or sheets. Results are byte limited."),
+                    ("page", "First PDF page. Default 1."),
+                    ("sheet", "First Excel sheet. Default 1."),
+                    ("column", "First Unicode character of the starting line. Default 1."),
+                ] {
+                    properties[key] = json!({"type":"integer","minimum":1,"description":description});
+                }
+            }
             if name == SEARCH {
                 properties["by"] = json!({"type":"string","enum":["name","text"]});
                 properties["query"] = json!({"type":"string"});
+                properties["offset"] = json!({"type":"integer","minimum":0,"description":"Skip this many matching lines for text search."});
                 required.extend(["by", "query"]);
             }
             json!({"type":"function", "function":{

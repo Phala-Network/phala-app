@@ -472,16 +472,131 @@ function channel(): () => ErasedNews {
     return { tell: (news) => all.forEach((one) => { if (one !== own) one.notice(news); }), hear: (notice) => { own.notice = notice; } };
   };
 }
-test("each tab recovers its own text and picture on a single or simultaneous reload", async () => {
-  const disk = Promise.resolve(locked());
+
+/** Each tab has its own session storage. Only a living page holds an exclusive window lock. */
+function browser() {
+  const disk = memoryStorage();
+  const alone = inTurns();
+  const holders = new Map<string, string>();
   const tab = channel();
-  const session = (previous: string | null = null) => ({
+  const recover: NonNullable<ChatStorage["recover"]> = (key, work, ifFree) => alone(key, () => alone(`recover/${key}`, work, ifFree), ifFree);
+  const session = (previous: readonly string[] = []) => ({
     previous: () => previous,
-    async open() {
-      const news = { ...tab(), remember(id: string) { const before = previous; previous = id; return before; } };
-      return (await device()).start(disk, undefined, undefined, undefined, news);
+    async open(more: Partial<ChatStorage> = {}, lifetime = new AbortController(), client: string = crypto.randomUUID(), ready = Promise.resolve()) {
+      const storage: ChatStorage = {
+        ...disk, recover, holder: async (key) => holders.get(key),
+        alone: (key, work, ifFree) => alone(key, async () => {
+          holders.set(key, client);
+          try { await work(); } finally { holders.delete(key); }
+        }, ifFree),
+        ...more,
+      };
+      return (await device()).start(ready.then(() => storage), undefined, lifetime, undefined, {
+        ...tab(), remember(id, keep) {
+          const before = previous;
+          previous = [id, ...keep ?? before];
+          return before;
+        },
+      });
     },
   });
+  return { disk, recover, session };
+}
+
+test("a second reload before the first read finishes still finds the draft and retires both old page ids", async () => {
+  const { disk, session } = browser();
+  const tab = session();
+  const first = await tab.open();
+  first.write("typed");
+  await first.close();
+  const reading = gate();
+  const life = new AbortController();
+  const interrupted = await tab.open({ heads: async () => { await reading.passed; return disk.heads(); } }, life);
+  life.abort();
+  reading.open();
+  await interrupted.flush();
+  for (let n = 0; n < 2; n++) {
+    const page = await tab.open();
+    await page.flush();
+    expect([page.draft().text, (await itemsOn(disk)).drafts, tab.previous().length]).toEqual(["typed", ["typed"], 1]);
+    await page.close();
+  }
+});
+
+test("reopening chats on the same page waits for its final write", async () => {
+  const { disk, session } = browser();
+  const tab = session();
+  const life = new AbortController();
+  const saving = gate();
+  const first = await tab.open({ write: async (record) => { await saving.passed; await disk.write(record); } }, life, "same");
+  first.write("last words");
+  life.abort();
+  const next = await tab.open({}, undefined, "same");
+  saving.open();
+  await first.flush();
+  await settle();
+  await next.flush();
+  expect([next.draft().text, next.waiting(), tab.previous().length]).toEqual(["last words", [], 1]);
+});
+
+test("a fresh tab recovers a closed draft after another tab releases its recovery lock", async () => {
+  const { recover, session } = browser();
+  const closed = await session().open();
+  closed.write("closed");
+  await closed.close();
+  const reading = gate();
+  const reload = await session(["gone"]).open({
+    recover: (key, work, ifFree) => recover(key, async () => {
+      if (key !== "window/gone") await reading.passed;
+      await work();
+    }, ifFree),
+  });
+  const tab = session();
+  const fresh = await tab.open();
+  reading.open();
+  await reload.flush();
+  await settle();
+  await fresh.flush();
+  expect([reload.draft().text, fresh.draft().text, tab.previous().length]).toEqual(["", "closed", 1]);
+});
+
+test("a failed join keeps all three page ids until a reload saves the words and pictures together", async () => {
+  const { disk, session } = browser();
+  const originals = [];
+  const images = ["one", "two", "three"].map((id) => ({ ...picture, id, dataUrl: picture.dataUrl + id }));
+  for (const image of images) {
+    const page = await session().open();
+    page.writeDraft((draft) => ({ ...draft, text: image.id, attachments: [image] }));
+    await page.flush();
+    originals.push(page);
+  }
+  for (const page of originals) await page.close();
+  const tab = session();
+  const full = await tab.open({ write: async () => { throw new Error("Full"); } });
+  const joined = "one\n\ntwo\n\nthree";
+  expect([full.draft().text, (await itemsOn(disk)).drafts, tab.previous().length]).toEqual([joined, ["one", "two", "three"], 4]);
+  await full.close();
+  const retry = await tab.open();
+  await retry.flush();
+  expect([retry.draft().text, retry.draft().attachments, (await itemsOn(disk)).drafts, tab.previous().length]).toEqual([joined, images, [joined], 1]);
+});
+
+test("a tab remembers words typed and closed before storage opens", async () => {
+  const { session } = browser();
+  const tab = session(["before"]);
+  const opening = gate();
+  const life = new AbortController();
+  const first = await tab.open({}, life, "same", opening.passed);
+  first.write("early");
+  life.abort();
+  opening.open();
+  await first.flush();
+  const next = await tab.open();
+  expect([next.draft().text, tab.previous().length]).toEqual(["early", 1]);
+});
+
+test("each tab recovers its own text and picture on a single or simultaneous reload", async () => {
+  const { session } = browser();
   const red = session();
   const a = await red.open();
   const first = { text: "red", attachments: [picture] };
@@ -1602,7 +1717,7 @@ test("a changed waiting message stays until noted, with a warning only if the wr
     await waitFor(trouble === "fails" ? 20 : 2100);
     expect([app.sent, page.waiting(), (await itemsOn(disk)).waiting]).toEqual([["before (m)"], ["new"], ["old"]]);
     expect([told, page.lasting()]).toEqual(trouble === "fails" ? [1, false] : [0, undefined]);
-    if (trouble === "hangs") continue;
+    if (trouble === "hangs") { expect(page.hold()).toBe("saving"); continue; }
     now.trouble = undefined;
     page.sendQueued();
     await settle();
@@ -1641,7 +1756,7 @@ test("a slow startup read and a slow draft write both finish without a storage w
   writing.write("typed");
   const savedBoth = Promise.all([reading.flush(), writing.flush()]);
   await waitFor(2100);
-  expect([warnings, reading.lasting(), writing.lasting()]).toEqual([0, true, true]);
+  expect([warnings, reading.lasting(), writing.lasting()]).toEqual([0, undefined, undefined]);
   slow.open();
   await savedBoth;
   expect([warnings, reading.draft().text, (await itemsOn(other)).drafts]).toEqual([0, "saved", ["typed"]]);

@@ -180,12 +180,13 @@ export const vaultDevice: VaultDevice = {
     const name = `${databaseOf(account)}/drafts/${vault}`;
     const channel = new BroadcastChannel(name);
     return {
-      remember(id) {
+      remember(id, keep) {
         try {
-          const previous = sessionStorage.getItem(name);
-          sessionStorage.setItem(name, id);
+          // A single id, as written by earlier versions, is a list of one.
+          const previous = sessionStorage.getItem(name)?.split(" ") ?? [];
+          if (!keep || previous[0] === id) sessionStorage.setItem(name, [id, ...keep ?? previous].join(" "));
           return previous;
-        } catch { return null; }
+        } catch { return []; }
       },
       tell: (messages) => channel.postMessage(messages),
       hear: (notice, until) => {

@@ -1,7 +1,7 @@
 // Several windows on one device write, send, close and are killed at random, while the device is slow and fails.
 // After each step no message may be in two windows. Whatever happened, each text that the person still wants is somewhere, and none that was sent is there again.
 import { effect, mount, signal, type Signal, Storage, untracked } from "nsh";
-import type { Unsent } from "./engine/drafts";
+import { lockOf, type Unsent } from "./engine/drafts";
 import { type ChatStorage, inTurns, memoryStorage, RevisionConflict } from "./engine/storage";
 import { decode, encode, encodeMessage } from "./engine/stored";
 import { append } from "./engine/tree";
@@ -18,7 +18,7 @@ const conversation = (id: string, messages: readonly UserMessage[]): Conversatio
 const answerTo = (chat: string, parentId: string | null): AssistantMessage => ({ role: "assistant", id: `reply-${chat}-${parentId}`, parentId, createdAt: 0, model: "m", status: "streaming", parts: [], responses: [], run: { id: `run-${chat}-${parentId}`, cursor: 0, at: 0, state: "open" } });
 
 /** Two windows or more, and a person who remembers what they wrote. Returns what went wrong. */
-async function play(seed: number, { windows = 3, faults = true, steps = 40, freezes = false, hangs = false, retry = false } = {}) {
+async function play(seed: number, { windows = 3, faults = true, steps = 40, freezes = false, hangs = false, retry = false, stall = false } = {}) {
   let state = seed * 7919;
   const below = (limit: number) => {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
@@ -34,6 +34,11 @@ async function play(seed: number, { windows = 3, faults = true, steps = 40, free
   const inTwo = new Set<string>();
   /** `refusing`: the device takes no note that a message is on its way, as if it had room for less only. */
   const now = { failing: false, offline: false, refusing: false, hung: undefined as { promise: Promise<void>; end: () => void } | undefined };
+  const hang = () => {
+    const held = { promise: Promise.resolve(), end: () => {} };
+    held.promise = new Promise((resolve) => { held.end = resolve; });
+    now.hung = held;
+  };
   const answerAgain = () => { now.hung?.end(); now.hung = undefined; };
   /** What the device has of each message, and the picture of each text. */
   const onDevice = new Map<string, Unsent>();
@@ -115,7 +120,7 @@ async function play(seed: number, { windows = 3, faults = true, steps = 40, free
     chats.update((all) => ({ ...all, selectedId }));
     return [...all, ...page.returned().map(({ text }) => ({ kind: "edit", text, chat: "", attachments: undefined }))];
   };
-  const openWindow = async (name: string, typed?: string) => {
+  const openWindow = async (name: string, history: { pages: readonly string[] } = { pages: [] }, typed?: string) => {
     const over = { promise: Promise.resolve(), resolve: () => {} };
     over.promise = new Promise((resolve) => { over.resolve = resolve; });
     const life = { dead: false, closing: false, frozen: false, sure: !freezes, sending: new Set<string>() };
@@ -131,6 +136,16 @@ async function play(seed: number, { windows = 3, faults = true, steps = 40, free
     };
     /** The first picture that it reads cannot be read then. */
     let blinks = faults && below(2) === 0 && name !== "last";
+    // Only the living page holds an exclusive lock. Recovery takes turns under a shared lock.
+    const lock = (owner: boolean): NonNullable<ChatStorage["alone"]> => (key, work, how) => new Promise((resolve, reject) => {
+      let ran = how === true;
+      if (!life.dead) alone(key, async () => {
+        if (life.dead || life.frozen) return;
+        ran = true;
+        if (owner) holders.set(key, name);
+        try { await Promise.race([work(), over.promise]); } finally { if (owner) holders.delete(key); }
+      }, how).then(() => { if (ran) resolve(); }, reject);
+    });
     const device: ChatStorage = {
       ...disk, heads: step(retry && name === "w1" ? readDuringHandoff : disk.heads), record: step(disk.record),
       write: step(async (record) => {
@@ -144,11 +159,7 @@ async function play(seed: number, { windows = 3, faults = true, steps = 40, free
       }),
       remove: step(async (shown) => { await disk.remove(shown); onDevice.delete(shown.chat); }),
       readBlob: step(async (chat, id) => { if (blinks) { blinks = false; throw new Error("Busy"); } return disk.readBlob(chat, id); }), writeBlob: step(disk.writeBlob), removeBlob: step(disk.removeBlob),
-      // A page that is closed or frozen gets no lock, and hears nothing of it.
-      alone: (key, work, how) => new Promise((resolve, reject) => {
-        let ran = how === true;
-        if (!life.dead) alone(key, () => { if (life.dead || life.frozen) return Promise.resolve(); ran = true; holders.set(key, name); const { promise } = over; return Promise.race([work(), promise]).finally(() => holders.delete(key)); }, how).then(() => { if (ran) resolve(); }, reject);
-      }),
+      alone: lock(true), recover: lock(false),
       holder: async (key) => holders.get(key),
     };
     const fresh = `new-${name}-${everTyped.size}-${log.length}`;
@@ -218,7 +229,16 @@ async function play(seed: number, { windows = 3, faults = true, steps = 40, free
     const leave = mount(() => {
       page = createUnsent({
         device: Promise.resolve(device), loaded: Promise.resolve(), signal: lifetime.signal, state: chats, open: () => true, modelFor: () => "m", takes: () => true, onLeft: () => {}, onHeld: () => {},
-        tabs: { tell: (news) => { for (const other of tabs) if (other !== tab && !other.life.dead) void wait(below(3)).then(() => { if (!other.life.dead) other.hear(news); }); }, hear: (notice) => { tab.hear = notice; } },
+        tabs: {
+          // The separate retry test exercises immediate handoff between windows without tab history.
+          remember: retry ? undefined : (id, keep) => {
+            const before = history.pages;
+            if (!keep || before[0] === id) history.pages = [id, ...keep ?? before];
+            return before;
+          },
+          tell: (news) => { for (const other of tabs) if (other !== tab && !other.life.dead) void wait(below(3)).then(() => { if (!other.life.dead) other.hear(news); }); },
+          hear: (notice) => { tab.hear = notice; },
+        },
         storage: { ...memoryStorage(), records: async () => [], record: async (chat, id) => { await wait(below(4)); if (now.offline) throw new Error("No answer"); return messageOf(chat, id); }, gone: async (ids) => ids.filter((id) => !service.chats.has(id)) },
         engine: { state: chats, send: (draft, model, chat) => send({ ...draft, attachments: draft.attachments ?? [] }, model, chat), edit: (_original, { id, text }, model, chat) => send({ id, text }, model, chat), stop: () => {}, reconnect: () => {} },
       });
@@ -263,10 +283,27 @@ async function play(seed: number, { windows = 3, faults = true, steps = 40, free
       melt();
       await Promise.race([page!.back(), wait(60)]);
     };
-    return { name, life, edited: false, edit, fields, page: page!, chats, show, endReply, kill, close, freeze, back };
+    return { name, life, history, edited: false, edit, fields, page: page!, chats, show, endReply, kill, close, freeze, back };
   };
 
   open.push(...await Promise.all(Array.from({ length: windows }, (_, index) => openWindow(`w${index}`))));
+  if (stall) {
+    const writer = open[0];
+    if (!writer) throw new Error("No writer");
+    await writer.page.flush();
+    hang();
+    writer.page.writeDraft((draft) => ({ ...draft, text: "draft" }));
+    const writing = writer.page.flush();
+    await wait(29_000);
+    if (writer.page.lasting() !== undefined || writer.page.late()) throw new Error("Reported a failure while still waiting");
+    await wait(2_000);
+    if (writer.page.lasting() !== false || !writer.page.late()) throw new Error("No late notice");
+    answerAgain();
+    await writing;
+    if (!writer.page.lasting() || writer.page.late() || !saved.has("draft")) throw new Error("The write did not recover");
+    await writer.close();
+    return;
+  }
   if (retry) {
     const writer = open[0];
     if (!writer) throw new Error("No writer");
@@ -336,16 +373,14 @@ async function play(seed: number, { windows = 3, faults = true, steps = 40, free
       window.edit(word);
       await wait(below(20));
       await window.close();
-      open[index] = await openWindow(`w${index}-${at}`);
+      open[index] = await openWindow(`w${index}-${at}`, window.history);
       now.offline = false;
     }
     else if (action === 31) { replaced(draft.text); page.writeDraft((before) => ({ ...before, text: "", attachments: [] })); }
     else if (action > 31) {
       if (now.hung) answerAgain();
       else {
-        const held = { promise: Promise.resolve(), end: () => {} };
-        held.promise = new Promise((resolve) => { held.end = resolve; });
-        now.hung = held;
+        hang();
         // Something is changed or written and sent, and waits for the device as long as it ever does.
         const waiting = page.queue()[0];
         if (waiting && below(3)) { replaced(waiting.text); write(); wanted.add(word); page.changeQueued(waiting.id, word); page.sendQueued(); }
@@ -355,14 +390,14 @@ async function play(seed: number, { windows = 3, faults = true, steps = 40, free
       }
     }
     else if (action === 27 && freezes) { window.freeze(); await wait(below(40)); if (below(2)) await window.back(); }
-    else if (action === 24) { now.offline = true; await window.kill(); open[index] = await openWindow(`w${index}-${at}`); now.offline = false; }
+    else if (action === 24) { now.offline = true; await window.kill(); open[index] = await openWindow(`w${index}-${at}`, window.history); now.offline = false; }
     else if (action === 9 && queued) { if (below(2)) { replaced(queued.text); page.removeQueued(queued.id); } else page.moveQueued(queued.id, below(2) ? 1 : -1); }
     else if (action === 10) { const missing = page.pending().find((message) => message.missing); if (freezes && missing) wordsIn(`${missing.text}\n\n${draft.text}`).forEach((old) => inTwo.add(old)); if (missing) await Promise.race([page.takeBack(missing.id), wait(20)]); }
-    else if (action === 11) { await (below(2) ? window.kill() : window.close()); open[index] = await openWindow(`w${index}-${at}`, below(2) ? word : undefined); }
+    else if (action === 11) { await (below(2) ? window.kill() : window.close()); open[index] = await openWindow(`w${index}-${at}`, window.history, below(2) ? word : undefined); }
     else if (action === 12 && faults) now.failing = !now.failing;
     // What is read from the service counts as received.
     else if (action === 13) for (const [chat, messages] of service.chats) for (const [id, text] of messages) window.show(chat, id, text);
-    else if (action === 14 && draft.text && page.sendDraft("m")) { wordsIn(draft.text).forEach((one) => wanted.add(one)); await wait(below(10)); await window.kill(); open[index] = await openWindow(`w${index}-${at}`); }
+    else if (action === 14 && draft.text && page.sendDraft("m")) { wordsIn(draft.text).forEach((one) => wanted.add(one)); await wait(below(10)); await window.kill(); open[index] = await openWindow(`w${index}-${at}`, window.history); }
     else if (action === 15) now.offline = !now.offline;
     else if (action === 20 && faults) {
       now.refusing = !now.refusing;
@@ -410,7 +445,7 @@ async function play(seed: number, { windows = 3, faults = true, steps = 40, free
   now.refusing = false;
   old.writes = false;
   recovered = true;
-  // The draft of a window that closes is in one of the others, and need not wait for the next start.
+  // A fresh tab must find what a closed window left, even while the others are still open.
   // Only what an old tab wrote may wait for it, if the window that had just taken it closes in that moment.
   let stranded: string[] = [];
   const atClose = new Set<string>();
@@ -427,6 +462,15 @@ async function play(seed: number, { windows = 3, faults = true, steps = 40, free
       if (reads !== 3) throw new Error(`Expected three reads, got ${reads}`);
       resume();
       await Promise.all(others.map(({ page }) => page.flush()));
+    } else {
+      const fresh = await openWindow("fresh");
+      open.push(fresh);
+      others.push(fresh);
+      await fresh.page.flush();
+      // Other tabs may still be copying the queue. Wait behind the fresh tab for that same lock.
+      const [owner] = leaving.history.pages;
+      if (!owner) throw new Error("No page remembered");
+      await alone(lockOf(owner), async () => {});
     }
     for (let tries = 0; tries < 20; tries++) {
       await wait(20);
@@ -477,7 +521,7 @@ const counted = (found: Awaited<ReturnType<typeof many>>) => ({ failed: found.le
 // The manual clock belongs to the opened app. Run both the device and the windows on it.
 async function run() {
   const options: SimulationOptions = JSON.parse(await Storage.getItem("options") ?? "{}");
-  const result = counted(await many(1, options.retry ? 1 : 250, options));
+  const result = counted(await many(1, options.retry || options.stall ? 1 : 250, options));
   await Storage.setItem("result", JSON.stringify(result));
 }
 void run().catch((error) => Storage.setItem("result", JSON.stringify(String(error))));

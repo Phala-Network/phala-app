@@ -512,7 +512,7 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; 
       return { tone: "warning", icon: icons.triangleAlert, text: t("composer.filesTooLong") };
     }
     if (store.folderElsewhere()) return { tone: "neutral", icon: icons.folder, text: t("folder.elsewhere") };
-    if (store.unsent.lasting() === false && !told()) return { tone: "neutral", icon: icons.info, text: t("drafts.unkept"), retry: t("common.ok"), act: tell };
+    if (store.unsent.lasting() === false && !store.unsent.late() && !told()) return { tone: "neutral", icon: icons.info, text: t("drafts.unkept"), retry: t("common.ok"), act: tell };
     return undefined;
   };
   const unread = (): Reason => ({ tone: "warning", icon: icons.triangleAlert, text: t("list.failed"), retry: t("common.tryAgain"), act: () => void store.engine.load() });

@@ -18,9 +18,9 @@ export interface Change {
   below: readonly string[];
 }
 /** A file that a rewind would touch. `kept`: it stays as it is. */
-export interface Rewound { path: string; restore?: string; waiting?: boolean; moves?: readonly [string, string][]; created: boolean; kept: boolean; /** Its folder, and the steps to undo. Without them it cannot be put back here. */ grant?: string; steps?: readonly string[] }
-/** A file that was left out: with its folder where two of them have one of this path. */
-export type Left = string | { path: string; grant: string };
+export interface Rewound { path: string; /** Its former name, if it was moved. */ restore?: string; /** It cannot be looked at now. */ waiting?: boolean; /** It may still have this name: whether it was moved is not certain. */ former?: string; moves?: readonly [string, string][]; created: boolean; kept: boolean; /** Its folder, and the steps to undo. Without them it cannot be put back here. */ grant?: string; steps?: readonly string[] }
+/** A file that was left out: with its folder where two of them have one of this path, and as in `Rewound`. */
+export type Left = string | { path: string; grant?: string; waiting?: boolean; former?: string };
 /** How a rewind ended: what stayed as it was, that it is not finished, or that it never began. */
 export type Outcome = readonly Left[] | "stopped" | "changed";
 
@@ -60,7 +60,9 @@ interface Point {
   /** Paths that files in several folders have. */
   twice?: string[];
   /** Files of this chat that this computer cannot put back. */
-  left?: string[];
+  left?: Left[];
+  /** Of each file that was moved, the names it had here, the last one first. */
+  names?: string[][];
 }
 interface Pending {
   id: string;
@@ -75,6 +77,12 @@ function proposal({ folder, path, before, after }: Record<string, unknown>) {
   if (typeof folder !== "number" || !Number.isSafeInteger(folder) || folder < 0 || typeof path !== "string" ||
     !/\.(md|txt|csv)$/i.test(path) || typeof before !== "string" || !before || typeof after !== "string") return;
   return { folder, path, before, after };
+}
+
+/** The native part names a file by each step that is left of it. It is where the last of them put it, and the names before that are no files. */
+export function whereNow(paths: readonly string[], names: readonly (readonly string[])[] = []): string[] {
+  const last = new Set(names.map((all) => all.find((name) => paths.includes(name))));
+  return paths.filter((path) => last.has(path) || !names.some((all) => all.includes(path)));
 }
 
 /** As many lines show on each side as in a unified diff. */
@@ -151,13 +159,15 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       const files = receipts.filter((item): item is Receipt => !("untouched" in item));
       return { files, receipts };
     };
-    /** Tells files of one path apart, by what is still to be undone. */
-    const placed = async (chat: string, { runs, twice = [] }: Point, paths: readonly string[]): Promise<Left[]> => {
-      if (!paths.some((path) => twice.includes(path))) return [...paths];
-      const { files } = await preview(chat, runs);
+    /** Each file where it is now. Files of one path are told apart by what is still to be undone. `ended`: nothing waits for those that cannot be looked at. */
+    const placed = async (chat: string, { runs, twice = [], names }: Point, skipped: readonly string[], ended = false): Promise<Left[]> => {
+      const paths = whereNow(skipped, names);
+      const isTwice = paths.some((path) => twice.includes(path));
+      if (!isTwice && !(ended && paths.length)) return paths;
+      const { files } = await preview(chat, runs).catch((error) => { if (isTwice) throw error; return { files: [] }; });
       return paths.flatMap((path): Left[] => {
-        const those = twice.includes(path) ? files.filter((file) => file.path === path) : [];
-        return those.length ? those.map(({ grant }) => ({ path, grant })) : [path];
+        const those = files.filter((file) => file.path === path && (twice.includes(path) || file.waiting));
+        return those.length ? those.map(({ grant, waiting }) => ({ path, ...twice.includes(path) && { grant }, ...ended && waiting && { waiting } })) : [path];
       });
     };
     const resume = async (chat: string, record: Pending, decision?: Decision) => {
@@ -216,7 +226,8 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       }, chat);
       await box.flush();
       if (!box.lasting()) throw unavailable();
-      const stayed = await placed(chat, data, [...new Set([...record.skipped, ...data.left ?? []])]);
+      const there = new Set(record.skipped);
+      const stayed = [...await placed(chat, data, record.skipped, true), ...(data.left ?? []).filter((one) => typeof one !== "string" || !there.has(one))];
       await advance("done");
       note(chat, stayed);
       release(chat);
@@ -225,7 +236,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
     const finish = async (chat: string, record: Pending, decision?: Decision) => {
       note(chat);
       if (record.phase === "paused") {
-        pause(chat, record.paused);
+        pause(chat, whereNow(record.paused, record.data.names));
         if (box.waiting(chat) || find(chat)?.messages.some((m) => m.role === "assistant" && m.status === "streaming")) {
           release(chat);
           note(chat, "stopped");
@@ -311,21 +322,22 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       const placeOf = ({ input }: ToolPart) => `${input.folder} ${input.path}`;
       const listed = new Set(steps.filter(({ callId }) => known.has(callId)).map(placeOf));
       // Of another computer, of a folder that was taken off, or not certain.
-      const left = [...new Set(steps.flatMap((part) => {
+      const left = new Map(steps.flatMap((part): Left[] => {
         if (!mayHaveWritten(part)) return [];
         if (part.name === "folder_move" && Array.isArray(part.input.moves)) {
-          return part.input.moves.map((pair) => pair?.to).filter((path): path is string =>
-            typeof path === "string" && !pairs.has(JSON.stringify([part.callId, path])));
+          const isCertain = part.state === "output-available" && !part.error;
+          return part.input.moves.filter((pair) => typeof pair?.from === "string" && typeof pair.to === "string" && !pairs.has(JSON.stringify([part.callId, pair.to])))
+            .map(({ from, to }) => isCertain ? to : { path: to, former: from });
         }
         const path = part.input.path;
         return typeof path === "string" && !listed.has(placeOf(part)) ? [path] : [];
-      }))];
-      return { files, left };
+      }).map((one) => [JSON.stringify(one), one]));
+      return { files, left: [...left.values()] };
     };
     /** What a rewind to this message would do now. */
     const look = async (chat: string, messageId: string): Promise<Rewound[]> => {
       const { files, left } = await inspect(chat, messageId);
-      return [...files, ...left.map((path) => ({ path, created: false, kept: true }))];
+      return [...files, ...left.map((one) => ({ ...typeof one === "string" ? { path: one } : one, created: false, kept: true }))];
     };
     const rewind = async (chat: string, messageId: string, agreed: readonly Rewound[]) => {
       const current = find(chat);
@@ -344,6 +356,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
           lastMessage: current.messages.at(-1)?.id, revision: current.state, parent: message.parentId, draft: draftOf(draft),
           message: { id: message.id, text: textOf(message), attachments: attachmentsOf(message) },
           runs, left, approved: approvalOf(agreed),
+          names: files.flatMap(({ moves = [], restore }) => moves.length ? [[...moves.map(([, to]) => to), ...restore ? [restore] : []]] : []),
           twice: files.flatMap(({ path, grant }) => files.some((other) => other.path === path && other.grant !== grant) ? path : []),
         };
         record = await control<Pending>("rewind", { chat, id: crypto.randomUUID(), phase: "prepare", data });

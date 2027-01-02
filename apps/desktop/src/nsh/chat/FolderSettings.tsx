@@ -22,6 +22,7 @@ export function FolderSetting(props: { store: ChatStore }) {
     if (!trusted().length) return t("folder.noneTrusted");
     // Windows keeps other apps out meanwhile.
     // Each was allowed for something of its own, which stands at it.
+    if (props.store.folderMoves()) return sentences(t("folder.trustedAboutMove"), t("move.copies"), platform.os !== "windows" && t("edit.sameMoment"), t("move.close"), t("move.emptyFolder"));
     return edits() ? sentences(t("folder.trustedAboutEdit"), t("edit.copies"), platform.os !== "windows" && t("edit.sameMoment")) : t(props.store.folderWriter() ? "folder.trustedAboutWrite" : "folder.trustedAbout");
   };
   const isLast = (index: number) => index === trusted().length - 1 && !former().length;

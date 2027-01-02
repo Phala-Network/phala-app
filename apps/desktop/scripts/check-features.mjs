@@ -118,7 +118,10 @@ try {
   await selectFeatures(web, "desktop-folder-create", ["chat", "documents", "computer", "folder-read", "folder-create"]);
   execFileSync(nsh, ["test", "src/nsh/chat/package/folder-create-ui.test.ts"], { cwd: web, stdio: "inherit" });
   await selectFeatures(web, "desktop-folder-edit", ["chat", "documents", "computer", "folder-read", "folder-create", "folder-edit"]);
-  execFileSync(nsh, ["test", "src/nsh/chat/package/folder-edit-ui.test.ts"], { cwd: web, stdio: "inherit" });
+  // Without moves the last one only looks that nothing is said of them.
+  execFileSync(nsh, ["test", "src/nsh/chat/package/folder-edit-ui.test.ts", "src/nsh/chat/package/folder-move-ui.test.ts"], { cwd: web, stdio: "inherit" });
+  await selectFeatures(web, "desktop-folder-move", ["chat", "documents", "computer", "folder-read", "folder-create", "folder-edit", "folder-move"]);
+  execFileSync(nsh, ["test", "src/nsh/chat/package/folder-move-ui.test.ts"], { cwd: web, stdio: "inherit" });
 } finally {
   await selectFeatures(web, "web");
 }

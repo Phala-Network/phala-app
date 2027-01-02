@@ -222,7 +222,14 @@ once per backend version.
   This covers every chat that uses the folder. Use the same notice for
   `question.upgrade === "move"` on a narrower grant.
   Manual presents all `question.moves` pairs as plain paths, from and to,
-  for one decision. Report the result in words. See `#sample-sort`.
+  for one decision. Allow also needs the last pair to have been in view once.
+  Report the result in words, with the pairs by name in the opened step: no
+  cards for moved files. `movedOf` in `reply-parts.ts` reads what came of each
+  pair from the fixed words for the model. See `#sample-sort`.
+  `shownPath` in `engine/hidden.ts` marks hidden characters in a path and
+  isolates each name of it for text direction. Before Rewind each file shows
+  its current and former name. A name that a file only had in between is not
+  told as a file. One that cannot be looked at now is told as not checked yet.
   The native host records file identities, sizes and modification
   times before review and checks again before renaming. An exclusive rename
   cannot replace a name. A locked file can prevent it. Unix applications with

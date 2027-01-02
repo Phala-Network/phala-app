@@ -287,6 +287,8 @@ export const folderSample: Sample & { steps: readonly SampleStep[] } = {
   ],
 };
 
+export const SAMPLE_PHOTOS: readonly string[] = Array.from({ length: 32 }, (_, index) => `IMG_${1201 + index}.jpg`);
+
 /** What questions for new files get, where the service makes them. Each step waits for the app. */
 export const creationSamples: readonly (Sample & { steps: readonly SampleStep[] })[] = [{
   prompt: "Save a summary and a budget of the workshop.", title: "Workshop files",
@@ -324,9 +326,24 @@ Access\u200bcode for the door:\tat the front desk\u202e
     { name: "folder_edit", input: { folder: 0, path: "schedule.csv", before: "Studio,12", after: "Studio,21" } },
     { name: "folder_create", input: { folder: 0, path: "invitation.md", content: "The workshop is on Friday, 11 am." } },
   ],
+}, {
+  prompt: "Sort the workshop files.", title: "Workshop files sorted", text: "Everything is in its folder now.",
+  steps: [
+    { name: "folder_list", input: { folder: 0, path: "" } },
+    { name: "folder_move", input: { folder: 0, moves: [
+      { from: "agenda.md", to: "Workshop/agenda.md" },
+      { from: "Screenshot 9.41\u202fAM.png", to: "Workshop/Studio → garden.png" },
+      { from: "יוני.pdf", to: "Workshop/תוכניות/יוני 2027.pdf" },
+    ] } },
+  ],
+}, {
+  prompt: "Sort the photos by month.", title: "Photos by month", text: "The photos are sorted by month now.",
+  steps: [
+    { name: "folder_move", input: { folder: 0, moves: SAMPLE_PHOTOS.map((from, index) => ({ from, to: `Photos/2027-${String(1 + index % 12).padStart(2, "0")}/${from}` })) } },
+  ],
 }];
 
-/** The file that the last of them changes. */
+/** The file that the third of them changes. */
 export const SAMPLE_PLAN = `# Workshop
 
 <!-- Ask Kim before this changes -->

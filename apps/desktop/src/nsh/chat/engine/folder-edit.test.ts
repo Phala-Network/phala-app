@@ -6,7 +6,7 @@ import { createUnsent } from "../unsent";
 import { createChatEngine } from "./engine";
 import { fakeService, idleService } from "./fake-service";
 import { createWriter } from "./folder-create";
-import { addsTo, changeOf, createEditor } from "./folder-edit";
+import { addsTo, changeOf, createEditor, whereNow } from "./folder-edit";
 import { createFolders } from "./folder-read";
 import { memoryStorage, memoryValues, type ChatStorage } from "./storage";
 import { recordsOf } from "./stored";
@@ -424,7 +424,18 @@ test("Rewind names each unverified move and omits pairs never attempted", async 
     const { controls, close } = await (await saved({ verified })).open();
     const files = await controls.look("chat", "second");
     expect(files.map(({ path, kept }) => [path, kept])).toEqual([["out/a", !verified], ["out/b", true]]);
+    // It may have either name.
+    expect(files.at(-1)?.former).toBe("b");
     await controls.rewind("chat", "second", files);
     await close();
   }
+});
+
+test("of the names that a moved file had, only the one it has now is a file that was left", () => {
+  // A to T to B, and B to A: both stay.
+  const names = [["b", "t", "a"], ["a", "b"]];
+  expect(whereNow(["t", "a", "b", "other"], names)).toEqual(["a", "b", "other"]);
+  // The last move went back, and the one before could not.
+  expect(whereNow(["t"], names)).toEqual(["t"]);
+  expect(whereNow(["a", "b"])).toEqual(["a", "b"]);
 });

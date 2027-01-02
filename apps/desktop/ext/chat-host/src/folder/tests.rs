@@ -194,3 +194,33 @@ fn approval_is_local_to_this_chat_and_the_result_survives_restart_until_revocati
     assert!(restored.grant("r", 0, 4_000_000_000_000).is_err());
     assert!(restored.grants.is_empty());
 }
+
+#[test]
+fn a_renamed_folder_is_told_and_keeps_its_permission_when_picked_again() {
+    let top = tempfile::tempdir().unwrap();
+    let (before, after) = (top.path().join("before"), top.path().join("after"));
+    fs::create_dir(&before).unwrap();
+    let mut handles = Handles::default();
+    let mut saved = Permissions::default();
+    let allow = |saved: &mut Permissions, handles: &mut Handles, path: &PathBuf, chat: &str| {
+        let picked = handles.choose("a".into(), path.clone()).unwrap();
+        let id = picked["id"].as_str().unwrap().to_owned();
+        let chat = chat.to_owned();
+        saved
+            .action(handles, "a", Action::Allow { id, chat })
+            .unwrap();
+        saved.action(handles, "a", Action::Folders).unwrap()
+    };
+    assert_eq!(
+        allow(&mut saved, &mut handles, &before, "one")[0]["available"],
+        true
+    );
+    fs::rename(&before, &after).unwrap();
+    let listed = saved.action(&mut handles, "a", Action::Folders).unwrap();
+    assert_eq!(listed[0]["available"], false);
+    let listed = allow(&mut saved, &mut handles, &after, "two");
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["name"], "after");
+    assert_eq!(listed[0]["chats"], json!(["one", "two"]));
+    assert_eq!(listed[0]["available"], true);
+}

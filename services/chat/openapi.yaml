@@ -2336,7 +2336,14 @@ components:
             callId: {type: string}
             name: {type: string, description: "`run_command`, `write_file`, `edit_file`, `give_file`, or what else the model wrote."}
             state: {type: string, enum: [input-available, output-available, output-error]}
-            input: {type: object, description: "`command` and `timeout_seconds`; `path` and `content`; `path`, `old_string`, `new_string` and `replace_all`; `path`. Empty for a call that was not understood."}
+            input:
+              type: object
+              description: "`command`, `timeout_seconds` and optional `description`; `path` and `content`; `path`, `old_string`, `new_string` and `replace_all`; `path`. Empty for a call that was not understood."
+              properties:
+                description:
+                  type: string
+                  maxLength: 200
+                  description: What the model says the command does. Show as plain text.
             shortened: {type: boolean, description: Input has only the beginning, 4 KiB as JSON. Absent when false.}
             output:
               type: object

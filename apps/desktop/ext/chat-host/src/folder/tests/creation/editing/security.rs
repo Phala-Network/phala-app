@@ -250,3 +250,45 @@ fn old_permission_does_not_expand_on_auto_or_manual() {
         assert_eq!(saved(store)["grants"][0]["scope"], "change");
     });
 }
+
+#[test]
+fn missing_older_snapshot_leaves_the_entire_chain_alone() {
+    with_store(|store, root| {
+        let file = root.join("mine.md");
+        fs::write(&file, "original").unwrap();
+        for (old, new) in [("original", "first"), ("first", "second")] {
+            read(store, "r", "mine.md");
+            assert_eq!(
+                change(store, "r", new, "mine.md", old, new)["text"],
+                "Changed."
+            );
+        }
+        finish(store, "r");
+        let key = store
+            .with(false, |_, p| Ok(p.journal.entries[0].keys()[0].clone()))
+            .unwrap();
+        store.values.remove(PLACE, &key).unwrap();
+        assert_eq!(
+            store.preview("one", &[json!("r")]).unwrap()[0]["kept"],
+            true
+        );
+        phase(store, "prepare");
+        assert_eq!(phase(store, "files")["skipped"], json!(["mine.md"]));
+        assert_eq!(fs::read(file).unwrap(), b"second");
+    });
+}
+
+#[test]
+fn drive_missing_before_first_undo_does_not_finish_rewind() {
+    with_store(|store, root| {
+        let file = edited(store, root);
+        phase(store, "prepare");
+        let away = root.with_extension("offline");
+        fs::rename(root, &away).unwrap();
+        let result = store.rewind("one", "rewind", "files", None);
+        fs::rename(&away, root).unwrap();
+        assert!(result.is_err());
+        assert_eq!(phase(store, "files")["skipped"], json!([]));
+        assert_eq!(fs::read(file).unwrap(), b"my own text");
+    });
+}

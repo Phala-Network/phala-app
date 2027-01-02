@@ -179,10 +179,17 @@ impl Store<'_> {
                     Err(error) => {
                         // Once a write could have started, an I/O error says
                         // nothing about its bytes. Keep the intent and retry.
-                        if entry.kind == journal::Kind::Changed
-                            && self.with(false, |_, p| {
-                                Ok(p.journal.rewinds.get(chat).is_some_and(|r| r.started))
-                            })?
+                        let (started, grant) = self.with(false, |_, p| {
+                            Ok((
+                                p.journal.rewinds.get(chat).is_some_and(|r| r.started),
+                                p.selected(chat)
+                                    .into_iter()
+                                    .find(|g| g.id == entry.grant)
+                                    .cloned(),
+                            ))
+                        })?;
+                        if (started && entry.kind == journal::Kind::Changed)
+                            || grant.is_some_and(|g| g.open().is_err())
                         {
                             return Err(error);
                         }
@@ -218,6 +225,14 @@ impl Store<'_> {
         let entry = &chain[0];
         // Check every link before touching even the newest version. A save
         // between two of our steps must not disappear during Rewind.
+        for e in chain.iter().filter(|e| e.kind == journal::Kind::Changed) {
+            if !self
+                .values
+                .contains(&format!("chat folders.{}", self.account), &e.keys()[0])?
+            {
+                return Err(denied());
+            }
+        }
         for pair in chain.windows(2) {
             let [newer, older] = pair else {
                 return Err(denied());
@@ -250,7 +265,8 @@ impl Store<'_> {
                     && entry.kind == journal::Kind::Made
                     && e.kind() == io::ErrorKind::NotFound =>
             {
-                return Ok(false)
+                grant.open()?;
+                return Ok(false);
             }
             Err(e) => return Err(e),
         };

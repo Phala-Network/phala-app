@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
-import type { MessagePart } from "./engine/types";
-import { replyRows, shownParts } from "./reply-parts";
+import type { AssistantMessage, MessagePart } from "./engine/types";
+import { replyRows, shownParts, workEnd } from "./reply-parts";
 
 const thought = (text: string, ms = 1): MessagePart => ({ type: "reasoning", text, ms });
 const text = (words: string): MessagePart => ({ type: "text", text: words });
@@ -18,8 +18,27 @@ test("thinking before and after an answer stays apart", () => {
   expect(shownParts(parts)).toEqual(parts.map((part, index) => ({ index, part })));
 });
 
-test("steps in a folder that follow one another are one row, with the thoughts between them", () => {
+test("steps in one place that follow one another are one row, with the thoughts around them", () => {
   const step = (name: string): MessagePart => ({ type: "tool", callId: name, name, state: "output-available", input: {} });
   const parts = [thought("One"), step("folder_list"), thought("two"), step("folder_read"), thought("three"), text("Hello"), step("folder_read"), step("run_command"), step("folder_read")];
-  expect(replyRows(shownParts(parts)).map(({ index, work }) => work ? work.map((item) => item.index) : index)).toEqual([0, [1, 2, 3], 4, 5, [6], 7, [8]]);
+  expect(replyRows(shownParts(parts)).map(({ index, work }) => work ? work.map((item) => item.index) : index)).toEqual([[0, 1, 2, 3, 4], 5, [6], [7], [8]]);
+  // A tool of another app, in a chat that was taken over, is a row of its own.
+  expect(replyRows(shownParts([thought("One"), step("read_chart"), thought("two"), step("write_file"), step("no_tool")])).map(({ index, work }) => work ? work.map((item) => item.index) : index)).toEqual([[0], 1, [2, 3], 4]);
+});
+
+test("how the work ended counts its last step, whatever came before it", () => {
+  const step = (state: "input-available" | "output-available", output = {}, name = "run_command"): MessagePart => ({ type: "tool", callId: name, name, state, input: {}, output });
+  const [done, failed, open] = [step("output-available", { exit: 0 }), step("output-available", { exit: 2 }), step("input-available")];
+  const gave = step("output-available", { file: { blob: "b", name: "a.csv", size: 1 } }, "give_file");
+  const end = (status: AssistantMessage["status"], parts: MessagePart[], state: AssistantMessage["run"]["state"] = "over") => workEnd({ status, parts, run: { id: "r", cursor: 0, state } as AssistantMessage["run"] })?.how;
+  expect([end("done", [failed, done, text("Yes")]), end("done", [done, failed, text("No")]), end("done", [gave, failed, text("Here")])]).toEqual([undefined, "failed", "failed"]);
+  expect([end("stopped", [done, open]), end("stopped", [done, thought("so")]), end("stopped", [done, text("It is")]), end("streaming", [done, open], "cancelling")]).toEqual(["stopped", "stopped", undefined, "stopped"]);
+  expect([end("interrupted", [done, open]), end("streaming", [failed]), end("done", [text("Hi")])]).toEqual(["unfinished", undefined, undefined]);
+});
+
+test("many steps are put together in no time", () => {
+  const parts = Array.from({ length: 20_000 }, (_, index): MessagePart => ({ type: "tool", callId: String(index), name: "run_command", state: "output-available", input: {} }));
+  const started = Date.now();
+  expect(replyRows(shownParts(parts))[0]!.work!.length).toBe(20_000);
+  expect(Date.now() - started).toBeLessThan(300);
 });

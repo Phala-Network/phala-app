@@ -15,7 +15,7 @@ import { MORE } from "../ConversationMenu";
 import type { WrittenItem } from "./DocumentEditor";
 import { fileName, hasScripts, itemsOf, needsOthers, type PreviewItem, type PreviewKind, replacesCode, sameItem, tooLarge, versionsOfItem } from "./find";
 import type { FileItem } from "./file";
-import { FileActions, FileBody, type FileReaders } from "./FileView";
+import { Bar, FileActions, FileBody, type FileReaders } from "./FileView";
 import { canRun, Frame } from "./Frame";
 import { Reading } from "./Reading";
 import { shortName } from "./name";
@@ -80,8 +80,17 @@ interface PreviewProps {
   onWrite?: (item: PreviewItem) => void;
 }
 
+interface Versions {
+  /** From 0. */
+  index: number;
+  count: number;
+  go: (index: number) => void;
+}
+
 interface WithPreviewProps extends Omit<PreviewProps, "item"> {
   item?: Opened;
+  /** Of a file that the chat has several versions of, and how to open another one. */
+  versions?: Versions;
   readers: FileReaders;
   onClose: () => void;
   children: JSX.Element;
@@ -101,6 +110,7 @@ export function WithPreview(props: WithPreviewProps) {
   </>;
   const body = () => <>
     <If when={made()}>{(item) => <If when={item().kind === "reading"} else={<Body messages={props.messages} saveFile={props.saveFile} onItem={props.onItem} item={item()} />}><Reading item={item()} /></If>}</If>
+    <If when={file() ? props.versions : undefined}>{(versions) => <Bar><Text class="pl-1 text-xs text-muted-foreground">{t(versions().index === versions().count - 1 ? "file.isNewest" : "file.isEarlier")}</Text><View class="flex-1" /><VersionButtons {...versions()} /></Bar>}</If>
     <Each of={file() ? [file()!] : []} key={({ messageId, id }) => `${messageId} ${id}`}>
       {(item) => (
         <FileBody item={item()} readers={props.readers} saveFile={props.saveFile}
@@ -176,6 +186,16 @@ function Actions(props: { item: PreviewItem; saveFile?: SaveFile; onWrite?: (ite
   </>;
 }
 
+function VersionButtons(props: Versions) {
+  return (
+    <View role="group" accessibilityLabel={t("preview.version", { index: props.index + 1, count: props.count })} class="flex-row items-center">
+      <IconButton ghost size="sm" label={t("preview.earlier")} icon={icons.chevronLeft} disabled={props.index === 0} onPress={() => props.go(props.index - 1)} />
+      <Text accessibilityLiveRegion="polite" class="text-xs text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{`${props.index + 1}/${props.count}`}</Text>
+      <IconButton ghost size="sm" label={t("preview.later")} icon={icons.chevronRight} disabled={props.index === props.count - 1} onPress={() => props.go(props.index + 1)} />
+    </View>
+  );
+}
+
 function Body(props: PreviewProps) {
   const view = signal<"shown" | "source">("shown");
   const unavailable = signal<"unavailable" | "unloaded" | undefined>(undefined);
@@ -186,7 +206,7 @@ function Body(props: PreviewProps) {
   const running = () => { const item = started(); return Boolean(item && sameItem(item, props.item)); };
   const versions = () => versionsOfItem(props.messages, props.item);
   const index = () => versions().findIndex((item) => sameItem(item, props.item));
-  const go = (step: number) => { const item = versions()[index() + step]; if (item) { started.set(undefined); props.onItem(item); } };
+  const go = (to: number) => { const item = versions()[to]; if (item) { started.set(undefined); props.onItem(item); } };
   const framed = () => props.item.kind !== "document";
   const onlySource = () => {
     const why = tooLarge(props.item) ? "large" : framed() ? unavailable() : undefined;
@@ -201,11 +221,7 @@ function Body(props: PreviewProps) {
           options={[{ value: "shown", label: t("preview.shown") }, { value: "source", label: t("preview.source") }]} />
         <View class="flex-1" />
         <If when={versions().length > 1}>
-          <View role="group" accessibilityLabel={t("preview.version", { index: index() + 1, count: versions().length })} class="flex-row items-center">
-            <IconButton ghost size="sm" label={t("preview.earlier")} icon={icons.chevronLeft} disabled={index() === 0} onPress={() => go(-1)} />
-            <Text accessibilityLiveRegion="polite" class="text-xs text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{`${index() + 1}/${versions().length}`}</Text>
-            <IconButton ghost size="sm" label={t("preview.later")} icon={icons.chevronRight} disabled={index() === versions().length - 1} onPress={() => go(1)} />
-          </View>
+          <VersionButtons index={index()} count={versions().length} go={go} />
         </If>
       </View>
       <If when={onlySource()}>{(why) => <Notice text={why()} />}</If>

@@ -1,5 +1,5 @@
 // Recorded chats for the preview. Nothing here came from a real account.
-import { demoFiles } from "./files";
+import { demoFiles, salesWorkbook } from "./files";
 import type { PagePart, Source, StepOutput, ToolPart } from "../engine/types";
 
 export interface Sample {
@@ -257,10 +257,16 @@ export const researchSample = {
   ],
 } as const;
 
-type SampleStep = Pick<ToolPart, "name" | "input" | "error"> & { printed?: readonly string[]; output?: Omit<StepOutput, "text"> };
+type SampleStep = Pick<ToolPart, "name" | "input" | "error"> & { /** What the model thinks before it. */ thought?: string;  printed?: readonly string[]; output?: Omit<StepOutput, "text"> };
+
+interface ComputerSample extends Sample {
+  steps: readonly SampleStep[];
+  files: Readonly<Record<string, () => Uint8Array<ArrayBuffer>>>;
+}
 
 /** A sales report that exercises the computer and file previews. */
-export const computerSample: Sample & { steps: readonly SampleStep[] } = {
+const salesReport: ComputerSample = {
+  files: demoFiles,
   prompt: "Make a sales report.", title: "",
   text: "This is a sample reply. No computer was used, and nothing left this device. The numbers and the files are made up.",
   steps: [
@@ -273,6 +279,30 @@ export const computerSample: Sample & { steps: readonly SampleStep[] } = {
     ...Object.entries(demoFiles).map(([name, make]) => ({ name: "give_file", input: { path: `/workspace/${name}` }, output: { file: { name, size: make().length } } })),
   ],
 };
+
+/** A workbook whose numbers a second question changes, by a model that says in words what its commands do. */
+const workbookOf = (prompt: string, text: string, march: number, steps: readonly SampleStep[]): ComputerSample => {
+  const files = { "sales_by_month.xlsx": () => salesWorkbook(march) };
+  return { prompt, title: "Sales by month", text, files, steps: [...steps, { name: "give_file", input: { path: "/workspace/sales_by_month.xlsx" }, output: { file: { name: "sales_by_month.xlsx", size: salesWorkbook(march).length } } }] };
+};
+const command = (description: string, command: string, printed: string, exit = 0): SampleStep => ({ name: "run_command", input: { command, description, timeout_seconds: 120 }, printed: [printed], output: { exit } });
+
+export const computerSamples: readonly ComputerSample[] = [
+  salesReport,
+  workbookOf("Make a workbook of sales by month.", "The workbook has the sales of January to March, with their total of 50 below the table. This is a sample, and the numbers are made up.", 16, [
+    { thought: "Which tools are there?", ...command("Checking the tools for spreadsheets", "python3 -c 'import openpyxl; print(openpyxl.__version__)'", "3.1.5\n") },
+    { thought: "I can write it with openpyxl.", ...command("Making sales_by_month.xlsx", "python3 make_workbook.py", "Saved sales_by_month.xlsx\n") },
+  ]),
+  workbookOf("Change March to 19.", "March is now 19, and the total is 53.", 19, [
+    { thought: "Where is the workbook?", ...command("Looking for the workbook", "ls uploads/*.xlsx", "ls: cannot access 'uploads/*.xlsx': No such file or directory\n", 2) },
+    command("Changing March to 19", "python3 change.py", "B4: 16 -> 19\n"),
+    { thought: "Is the sum right?", ...command("Checking the total", "python3 check.py", "53\n") },
+  ]),
+  { prompt: "Open the old workbook.", title: "The old workbook", text: "I could not open the file, as it is damaged. Could you attach it again? This is a sample.", files: {}, steps: [
+    command("Looking for the workbook", "ls", "old.xlsx\n"),
+    { thought: "It is there.", ...command("Reading old.xlsx", "python3 read.py old.xlsx", "zipfile.BadZipFile: File is not a zip file\n", 1) },
+  ] },
+];
 
 /** What a question in a chat with a folder gets. */
 export const folderSample: Sample & { steps: readonly SampleStep[] } = {

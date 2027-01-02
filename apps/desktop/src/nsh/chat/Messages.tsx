@@ -1,5 +1,5 @@
 import { type ClipboardItem, computed, createMotion, effect, type InputRef, linkedSignal, platform, signal, Text, untracked, View, type ViewRef, type JSX } from "nsh";
-import { ActionMenu, type ActionSection, BUBBLE, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, SENT, toneColor, type IconSource, Unfold, WorkingMark, WRITING } from "../ui";
+import { ActionMenu, type ActionSection, BUBBLE, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, SENT, toneColor, type IconSource, Unfold, WorkingMark, WRITING } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
 import { AttachedInReply } from "./AttachmentSheet";
 import { copyItem } from "./clipboard";
@@ -20,12 +20,12 @@ import { FileCards } from "./preview/FileCards";
 import { PreviewCard, PreviewCards } from "./preview/Preview";
 import type { ReadAloud } from "./read-aloud";
 import { cutShort, endedBy, shownProof } from "./reply-end";
-import { isFolderStep, replyRows, type ShownPart, shownParts } from "./reply-parts";
+import { replyRows, type ShownPart, shownParts, workEnd } from "./reply-parts";
 import type { SaveFile } from "./save-file";
 import { smoothText } from "./smooth-text";
 import type { ThinkingLevel } from "./thinking";
 import type { ReturnedEdit } from "./unsent";
-import { ComputerStep, ComputerUse, filesNote, FolderWork } from "./Computer";
+import { ComputerNote, ComputerStep, type End, filesNote, hasDetails, Line, StepDetails, stepsIcon, stepsLabel } from "./Computer";
 import { LinkedPage, readingOf, UnreadLinks } from "./LinkedPage";
 import { unreadLinks } from "./engine/links";
 import { costOf, isPlan, isResearchStart, linksFor, openPlan, plannedFor, startedPlan, workIn } from "./engine/research";
@@ -68,6 +68,10 @@ export interface MessageActions {
   write?: (message: AssistantMessage) => void;
   /** Opens a file that the model gave beside the chat. */
   openGiven: (message: Message, file: GivenFile) => void;
+  /** Which version of a file in the chat it is. */
+  fileVersion: (message: Message, file: GivenFile) => Version;
+  /** Whether the computer has been used before. */
+  knowsComputer: () => boolean;
   /** Saves a file that the model gave. */
   saveGiven: (file: GivenFile) => Promise<void>;
   /** Absent where the provider has no page for it. */
@@ -441,6 +445,8 @@ export function Reply(props: {
   const settled = () => !streaming() && !flows();
   /** The part being written now. */
   const active = (place: number) => streaming() && !stopping() && place === shown().length - 1;
+  const ended = computed(() => workEnd(props.message));
+  const endOf = (steps: readonly ShownPart[]) => steps.some(({ index }) => index === ended()?.index) ? ended()!.how : undefined;
   const early = () => cutShort(props.message, props.temporary);
   const proof = () => shownProof(props.message);
   /** The reply whose check has yet to end. */
@@ -459,7 +465,7 @@ export function Reply(props: {
       <If when={work()}><WorkLine message={props.message} of={props.research && plannedFor(props.research.chat, props.message)?.length} cost={streaming() || !price() ? undefined : costOf(props.message, price()!)} open={workOpen()} onToggle={() => props.unfolded.toggle(props.message.id, WORK)} /></If>
       <Each of={shown().map(({ index }) => index)}>
         {(index, place) => <If when={shown()[place()]?.work} else={<Part part={shown()[place()]?.part} broken={brokenStep(index())} sources={sources()} active={active(place())} complete={props.message.status === "done"} onFlow={place() === shown().length - 1 ? flows.set : undefined} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} onText={props.actions && ((page) => props.actions!.preview(readingOf(props.message.id, page)))} found={props.found?.(index())} instead={instead} />}>
-          {(steps) => <FolderSteps steps={steps()} active={active(place())} isOpen={(index) => props.unfolded.has(props.message.id, index)} onToggle={(index) => props.unfolded.toggle(props.message.id, index)} />}
+          {(steps) => <Steps steps={steps()} active={active(place())} end={endOf(steps())} lost={props.reconnecting} isOpen={(index) => props.unfolded.has(props.message.id, index)} onToggle={(index) => props.unfolded.toggle(props.message.id, index)} />}
         </If>}
       </Each>
       <If when={planned()}>{(steps) => <PlanCard id={props.message.id} steps={steps()} offer={props.research!.offer!()} />}</If>
@@ -468,12 +474,12 @@ export function Reply(props: {
       <If when={settled() && unread().length}><UnreadLinks links={unread()} /></If>
       <If when={settled() && work() && text()}><ReadSources message={props.message} /></If>
       <If when={(streaming() || settled()) && !planned() ? props.actions : undefined}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
-      <FileCards message={props.message} onOpen={props.actions && ((file) => props.actions!.openGiven(props.message, file))} onSave={props.saveFile && props.actions?.saveGiven} />
-      {/* As high as the lines that may take its place, with the mark where theirs is. */}
-      <If when={streaming() && !stopping() && thinking()}><View class="min-h-7 pointer-coarse:min-h-(--touch) justify-center"><WorkingMark working /></View></If>
+      <FileCards message={props.message} versionOf={props.actions && ((file) => props.actions!.fileVersion(props.message, file))} onOpen={props.actions && ((file) => props.actions!.openGiven(props.message, file))} onSave={props.saveFile && props.actions?.saveGiven} />
+      {/* As high as the lines that may take its place, with the mark where theirs is. The line of steps has its own. */}
+      <If when={streaming() && !stopping() && thinking() && !shown().at(-1)?.work}><View class="min-h-7 pointer-coarse:min-h-(--touch) justify-center"><WorkingMark working /></View></If>
       <If when={streaming() && !stopping() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
       <If when={stopping() && (props.reconnecting || stopsSlowly())}><Note text={t(props.reconnecting ? "message.stopsLater" : "message.stopping")} /></If>
-      <ComputerUse message={props.message} working={streaming() && !stopping()} onStop={props.actions?.stop} />
+      <If when={settled()}><ComputerNote message={props.message} known={Boolean(props.actions?.knowsComputer())} /></If>
       <If when={settled() ? filesNote(props.message) : undefined}>{(note) => <View role="status"><Note text={note()} /></View>}</If>
       <If when={settled() && early()}>
         <View class="flex-row flex-wrap items-center gap-2">
@@ -567,33 +573,69 @@ function Again(props: { message: AssistantMessage; actions: MessageActions }) {
   );
 }
 
-/** One step in a folder stands for itself. More of them are folded into one line. */
-function FolderSteps(props: { steps: readonly ShownPart[]; active: boolean; /** By place among the reply's parts. */ isOpen: (index: number) => boolean; onToggle: (index: number) => void }) {
+/**
+ * A thought, a step, or several of them in one line. It stays the same line when the next one comes, so what was
+ * opened stays open, and the focus stays on it.
+ */
+function Steps(props: { steps: readonly ShownPart[]; active: boolean; /** How the work ended with these, if not well. */ end?: End; /** Whether the stream is lost for now. */ lost: boolean; /** By place among the reply's parts. */ isOpen: (index: number) => boolean; onToggle: (index: number) => void }) {
   /** Apart from those of its steps, and from `WORK`. */
   const all = () => -2 - props.steps[0]!.index;
-  const step = (place: number) => { const item = props.steps[place]; return item && isFolderStep(item.part) ? item.part : undefined; };
-  const thought = (place: number) => { const item = props.steps[place]; return item?.part.type === "reasoning" ? item.part : undefined; };
-  const row = (index: number, place: () => number) => <>
-    <If when={step(place())}>{(part) => <ComputerStep part={part()} active={props.active && place() === props.steps.length - 1} open={props.isOpen(index)} onToggle={() => props.onToggle(index)} />}</If>
-    <If when={thought(place())}>{(part) => <Reasoning part={part()} text={part().text} active={false} open={props.isOpen(index)} onToggle={() => props.onToggle(index)} />}</If>
-  </>;
+  const tools = computed(() => props.steps.flatMap(({ part }) => part.type === "tool" ? part : []));
+  const several = () => props.steps.length > 1;
+  const at = (place: number) => props.steps[place]?.part;
+  const step = (place: number) => { const part = at(place); return part?.type === "tool" ? part : undefined; };
+  const thought = (place: number) => { const part = at(place); return part?.type === "reasoning" ? part : undefined; };
+  const isLast = (place: number) => props.active && place === props.steps.length - 1;
+  const thinks = () => Boolean(thought(props.steps.length - 1));
+  /** The only one, which opens with the line. */
+  const only = () => several() ? undefined : at(0);
+  const label = () => tools().length ? stepsLabel(tools(), { thinks: thinks(), active: props.active, end: props.end }) : thoughtLabel(thought(0)!, props.active);
+  const toggle = () => {
+    // Should another one come, this one is open among them.
+    if (only() && props.isOpen(props.steps[0]!.index) === props.isOpen(all())) props.onToggle(props.steps[0]!.index);
+    props.onToggle(all());
+  };
+  const opens = () => { const part = only(); return part?.type !== "tool" || hasDetails(part); };
+  const open = () => props.isOpen(all()) && opens();
   return (
-    <If when={props.steps.length > 1} else={row(props.steps[0]!.index, () => 0)}>
-      <FolderWork steps={props.steps.flatMap(({ part }) => isFolderStep(part) ? part : [])} active={props.active} open={props.isOpen(all())} onToggle={() => props.onToggle(all())}>
-        <Each of={props.steps.map(({ index }) => index)}>{(index, place) => row(index(), place)}</Each>
-      </FolderWork>
+    // A file that it gave is among those below the reply.
+    <If when={props.active || !(only() && step(0)?.output?.file)}>
+      <View class="gap-2">
+        <Line label={label()} icon={tools().length ? stepsIcon(tools()) : "thought"} active={props.active} open={open()} opens={opens()} onToggle={toggle}>
+          <If when={only() && thought(0)}>{(part) => <ThoughtTime part={part()} active={props.active} />}</If>
+        </Line>
+        <If when={open()}>
+          <If when={several()} else={<>
+            <If when={step(0)}>{(part) => <StepDetails part={part()} />}</If>
+            <If when={thought(0)}>{(part) => <ThoughtText part={part()} active={props.active} lost={props.lost} />}</If>
+          </>}>
+            <Unfold class="gap-2 pl-5">
+              <Each of={props.steps.map(({ index }) => index)}>
+                {(index, place) => <>
+                  <If when={step(place())}>{(part) => <ComputerStep part={part()} active={isLast(place()) && part().state === "input-available"} open={props.isOpen(index())} onToggle={() => props.onToggle(index())} />}</If>
+                  <If when={thought(place())}>{(part) => (
+                    <View class="gap-2">
+                      <Line label={thoughtLabel(part(), isLast(place()))} icon="thought" active={isLast(place())} open={props.isOpen(index())} onToggle={() => props.onToggle(index())}><ThoughtTime part={part()} active={isLast(place())} /></Line>
+                      <If when={props.isOpen(index())}><ThoughtText part={part()} active={isLast(place())} lost={props.lost} /></If>
+                    </View>
+                  )}</If>
+                </>}
+              </Each>
+            </Unfold>
+          </If>
+        </If>
+      </View>
     </If>
   );
 }
 
 /** One piece of a reply, at its place. Kinds without a look of their own are left out. */
 function Part(props: { part?: MessagePart; /** A step of a research that broke off. */ broken: boolean; sources: readonly Source[]; active: boolean; /** Whether the reply ended by itself. */ complete: boolean; /** Is told whether its words are still coming to the page. */ onFlow?: (flows: boolean) => void; /** Whether it begins in front of the reader. */ fresh: boolean; /** Whether its stream is lost for now. */ lost: boolean; open: boolean; onToggle: () => void; folds?: CodeFolds; saveFile?: SaveFile; /** Opens the text of a linked page. */ onText?: (page: PagePart) => void; found?: Found; instead?: (code: string) => (() => JSX.Element) | undefined }) {
-  const reasoning = () => props.part?.type === "reasoning" ? props.part : undefined;
   const text = () => props.part?.type === "text" ? props.part.text : undefined;
   const search = () => props.part?.type === "search" ? props.part : undefined;
   const plan = () => props.part?.type === "step" ? props.part : undefined;
   const page = () => props.part?.type === "page" ? props.part : undefined;
-  const smooth = smoothText({ text: () => text() ?? reasoning()?.text ?? "", live: () => props.active, fresh: untracked(() => props.fresh), lost: () => props.lost, complete: () => props.complete && Boolean(props.onFlow) });
+  const smooth = smoothText({ text: () => text() ?? "", live: () => props.active, fresh: untracked(() => props.fresh), lost: () => props.lost, complete: () => props.complete && Boolean(props.onFlow) });
   effect(() => props.onFlow?.(smooth.flowing()));
   const step = () => props.part?.type === "tool" ? props.part : undefined;
   const attached = () => props.part?.type === "image" || props.part?.type === "file" ? props.part : undefined;
@@ -603,12 +645,10 @@ function Part(props: { part?: MessagePart; /** A step of a research that broke o
     <If when={page()}>{(part) => <LinkedPage part={part()} active={props.active} open={props.open} onToggle={props.onToggle} onText={props.onText && (() => props.onText!(part()))} />}</If>
     <If when={plan()}>{(part) => <ResearchStep part={part()} broken={props.broken} open={props.open} onToggle={props.onToggle} />}</If>
     <If when={props.part?.type === "steer" ? props.part : undefined}>{(part) => <Text class="text-sm text-muted-foreground">{t("research.added", { text: part().text })}</Text>}</If>
-    <If when={step()}>{(part) => <ComputerStep part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>
+    <If when={step()}>{(part) => <ComputerStep part={part()} active={props.active && part().state === "input-available"} open={props.open} onToggle={props.onToggle} />}</If>
   </>;
   return (
-    <If when={reasoning()} else={<If when={text()} else={line()}>{(value) => <Markdown text={props.found ? value() : smooth.text()} sources={props.sources} streaming={smooth.flowing()} soft={smooth.soft()} folds={props.folds} saveFile={props.saveFile} found={props.found} instead={props.instead} />}</If>}>
-      {(part) => <Reasoning part={part()} text={smooth.text()} active={props.active} open={props.open} onToggle={props.onToggle} />}
-    </If>
+    <If when={text()} else={line()}>{(value) => <Markdown text={props.found ? value() : smooth.text()} sources={props.sources} streaming={smooth.flowing()} soft={smooth.soft()} folds={props.folds} saveFile={props.saveFile} found={props.found} instead={props.instead} />}</If>
   );
 }
 
@@ -619,12 +659,10 @@ function Note(props: { text: string }) {
 /** From so many seconds on it says how long it has been thinking. */
 const LONG_THOUGHT = 10;
 
-function Reasoning(props: { part: ReasoningPart; /** As much of it as shows now. */ text: string; active: boolean; open: boolean; onToggle: () => void }) {
-  const label = () => {
-    const { ms } = props.part;
-    return props.active ? t("message.thinking") : ms ? t("message.thought", { seconds: Math.max(1, Math.round(ms / 1000)) }) : t("message.thoughts");
-  };
-  /** How long it has been thinking, once that is long. */
+const thoughtLabel = ({ ms }: ReasoningPart, active: boolean) => active ? t("message.thinking") : ms ? t("message.thought", { seconds: Math.max(1, Math.round(ms / 1000)) }) : t("message.thoughts");
+
+/** How long it has been thinking, once that is long. */
+function ThoughtTime(props: { part: ReasoningPart; active: boolean }) {
   const seconds = signal(0);
   /** Stays the same while new thoughts come. */
   const active = computed(() => props.active);
@@ -637,21 +675,11 @@ function Reasoning(props: { part: ReasoningPart; /** As much of it as shows now.
     }, 1000);
     return () => clearInterval(timer);
   });
-  return (
-    <View class="gap-2">
-      <PressTarget accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-        class={`-ml-2 min-h-7 pointer-coarse:min-h-(--touch) flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
-        <WorkingMark working={props.active} />
-        <Text class="text-sm text-muted-foreground">{label()}</Text>
-        <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted />
-        {/* For the eye alone: read out, it would interrupt each second. Last, so that it moves nothing. */}
-        <If when={seconds()}>{(passed) => <Unfold><Text accessibilityElementsHidden class="text-xs text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{t("message.seconds", { seconds: passed() })}</Text></Unfold>}</If>
-      </PressTarget>
-      <If when={props.open}>
-        <Unfold class="rounded-(--radius-group) bg-muted px-4 py-3">
-          <Text class="select-text text-sm leading-normal text-muted-foreground">{props.text}</Text>
-        </Unfold>
-      </If>
-    </View>
-  );
+  // For the eye alone: read out, it would interrupt each second. Last in its line, so that it moves nothing.
+  return <If when={seconds()}>{(passed) => <Unfold><Text accessibilityElementsHidden class="text-xs text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>{t("message.seconds", { seconds: passed() })}</Text></Unfold>}</If>;
+}
+
+function ThoughtText(props: { part: ReasoningPart; active: boolean; lost: boolean }) {
+  const smooth = smoothText({ text: () => props.part.text, live: () => props.active, fresh: false, lost: () => props.lost, complete: () => false });
+  return <Unfold class="rounded-(--radius-group) bg-muted px-4 py-3"><Text class="select-text text-sm leading-normal text-muted-foreground">{smooth.text()}</Text></Unfold>;
 }

@@ -1374,7 +1374,7 @@ test("the first question has the computer, also when it is asked at once", async
   const message = page.getByRole("textbox", { name: "Message", exact: true });
   await message.fill("Make a sales report.");
   await message.press("Enter");
-  await expect(page.getByText("Using the computer", { exact: true })).toBeVisible(START);
+  await expect(page.getByText("Writing report.py", { exact: true })).toBeVisible(START);
 });
 
 test("on a phone held sideways the chats scroll with what stands above them, and keep their place when it is turned", async ({ page }) => {
@@ -2718,34 +2718,35 @@ test.describe("before the chats", () => {
   });
 });
 
-test("a question for the computer shows each step, what is used and how to stop it, and the settings turn it off", async ({ page }) => {
+test("a question for the computer shows what is done in one line that opens to the steps, and the settings turn it off", async ({ page }) => {
   test.setTimeout(60_000);
   await open(page);
   const message = page.getByRole("textbox", { name: "Message", exact: true });
-  const about = page.getByText("This is a private computer without internet access.", { exact: false });
+  const about = page.getByText("This runs on a private computer without internet access.", { exact: true });
   await message.fill("Make a sales report.");
   await message.press("Enter");
-  await expect(page.getByText("Using the computer", { exact: true })).toBeVisible();
+  await expect(page.getByText("Writing report.py", { exact: true })).toBeVisible();
+  await expect(page.getByText("This is a sample reply. No computer was used", { exact: false })).toBeVisible({ timeout: 20_000 });
   await expect(about).toHaveCount(1);
+  await expect(page.getByText("ended with an error", { exact: false })).toHaveCount(0);
+  await page.getByRole("button", { name: "Worked on the computer · 9 steps", exact: true }).click();
   await page.getByRole("button", { name: "Changed report.py", exact: true }).click();
   await expect(page.getByText("uploads/sales-2026.csv", { exact: true })).toBeVisible();
   await expect(page.getByText("Before", { exact: true })).toBeVisible();
   await expect(page.getByText("Changed in 1 place.", { exact: true })).toBeVisible();
-  await expect(page.getByText("This is a sample reply. No computer was used", { exact: false })).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByText("Using the computer", { exact: true })).toHaveCount(0);
 
-  // The second reply with a step does not say it again. This one is stopped beside the steps.
+  // The second reply with a step does not say it again. This one is stopped.
   await page.keyboard.press("Control+Shift+O");
   await page.getByRole("switch", { name: "Web search", exact: true }).click();
   await page.getByRole("button", { name: "Turn on", exact: true }).click();
   await message.fill("Make a sales report.");
   await message.press("Enter");
-  const inUse = page.getByText("Using the computer", { exact: true });
+  const inUse = page.getByText("Writing report.py", { exact: true });
   await expect(inUse).toBeVisible();
   await expect(about).toHaveCount(0);
   // A reply has the one or the other.
   await expect(page.getByText("example of a short search query", { exact: false })).toHaveCount(0);
-  await page.getByTestId("transcript").getByRole("button", { name: "Stop the reply", exact: true }).click();
+  await page.getByRole("button", { name: "Stop the reply", exact: true }).click();
   await expect(inUse).toHaveCount(0);
   await expect(page.getByTestId("transcript").getByText("You stopped this reply.", { exact: true })).toBeVisible();
 
@@ -2764,6 +2765,47 @@ test("a question for the computer shows each step, what is used and how to stop 
   await page.getByRole("tab", { name: "Privacy and security", exact: true }).click();
   await expect(allow).not.toBeChecked();
 });
+
+test("a step that was opened stays open and keeps the focus when the next one begins", async ({ page }) => {
+  await open(page);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await message.fill("Make a sales report.");
+  await message.press("Enter");
+  await page.getByRole("button", { name: "Writing report.py", exact: true }).press("Enter");
+  const code = page.getByText("import csv", { exact: false });
+  await expect(code).toBeVisible();
+  const line = page.getByRole("button", { name: /^(Working on the computer|Changing report\.py)$/ });
+  await expect(line).toBeVisible();
+  await expect(line).toBeFocused();
+  await expect(line).toHaveAttribute("aria-expanded", "true");
+  await expect(code).toBeVisible();
+  // And closes as a whole.
+  await page.keyboard.press("Enter");
+  await expect(code).toHaveCount(0);
+});
+
+for (const [locale, begins, ends] of [["en-US", "Working on the computer", "The last step on the computer failed."], ["zh-CN", "正在使用电脑", "电脑上的最后一步失败。"]]) {
+  test.describe(`in ${locale}`, () => {
+    test.use({ locale });
+    test("a screen reader hears once that the computer is used, and once what came of it", async ({ page }) => {
+      await page.goto("https://chat.test/");
+      const message = page.getByRole("textbox").last();
+      await expect(message).toBeVisible(START);
+      await page.waitForTimeout(1500);
+      await page.evaluate(() => {
+        window.heard = [];
+        new MutationObserver(([{ target }]) => window.heard.push(target.textContent)).observe(document.querySelector(".nsh-live"), { childList: true, characterData: true, subtree: true });
+      });
+      const times = (words) => page.evaluate((words) => window.heard.filter((text, index, all) => text.includes(words) && !all[index - 1]?.includes(words)).length, words);
+      await message.fill("Open the old workbook.");
+      await message.press("Enter");
+      await expect.poll(() => times(begins), { timeout: 15_000 }).toBe(1);
+      await expect.poll(() => times(ends), { timeout: 20_000 }).toBe(1);
+      await page.waitForTimeout(1500);
+      expect([await times(begins), await times(ends)]).toEqual([1, 1]);
+    });
+  });
+}
 
 /** The place in the line under the message box, by all that it says. */
 const placeIn = (page) => page.getByRole("button", { name: /^Where this chat works: / });
@@ -2792,7 +2834,7 @@ test("the line under the message box says where the chat works, and what is chos
   await expect(place).toHaveAccessibleName("Where this chat works: No computer");
   await message.press("Enter");
   await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByRole("button", { name: "Changed report.py", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Worked on the computer/ })).toHaveCount(0);
 
   // In use from the first step on, and a run that has begun keeps it.
   await page.keyboard.press("Control+Shift+O");

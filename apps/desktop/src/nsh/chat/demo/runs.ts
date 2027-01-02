@@ -2,6 +2,7 @@
 // with the page open or not. It opens no connection and proves nothing.
 import { storeStart } from "../engine/fake-service";
 import { isMemoryAsk } from "../engine/memory";
+import { isRewriteAsk } from "../engine/rewrite";
 import { applyEvent } from "../engine/reply";
 import { type ChatStorage, type KeyValues, memoryValues, RevisionConflict } from "../engine/storage";
 import { decode, decodeMessage, encode, encodeMessage, type StoredComputer } from "../engine/stored";
@@ -121,7 +122,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
     keepPush: async () => {},
     forgetPush: async () => {},
-    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100, links: true }, research: { stepsPerDay: 18, maxSteps: 6 }, ...(options.computer !== false && { workspace: { maxFileBytes: 10 * 1024 * 1024, maxFiles: 10 } }), transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {}, limit: { maxSeconds: 60, maxBytes: 16 * 1024 } }),
+    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100, links: true }, research: { stepsPerDay: 18, maxSteps: 6 }, ...(options.computer !== false && { workspace: { maxFileBytes: 10 * 1024 * 1024, maxFiles: 10 } }), transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {}, documents: {}, limit: { maxSeconds: 60, maxBytes: 16 * 1024 } }),
 
     async transcribe({ data }, signal) {
       if (state() === "offline") throw new ChatError("network", "You are offline.");
@@ -196,6 +197,14 @@ function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
     return {
       id: turn.id, model: turn.model, before: [], startedAt, pace: PACE, truncated: false, verified: true, usage: { inputTokens: 300, outputTokens: 10 }, reasoning: "",
       text: /Lisbon|里斯本/.test(textOf(turn.messages[0]!)) ? `ADD ${t("demo.memory")}` : "NONE",
+    };
+  }
+  if (!turn.store && isRewriteAsk(turn.instructions)) {
+    // A model that knows one sentence.
+    const passage = /<passage>\n([^]*)\n<\/passage>/.exec(textOf(turn.messages[0]!))?.[1] ?? "";
+    return {
+      id: turn.id, model: turn.model, before: [], startedAt, pace: PACE, truncated: false, verified: state !== "unverified", usage: { inputTokens: 300, outputTokens: 30 }, reasoning: "",
+      text: /as soon as possible/.test(passage) ? "Could you please send somebody to repair it this week?" : t("demo.rewritten"),
     };
   }
   const asked = turn.messages.findLast(({ role }) => role === "user")!;

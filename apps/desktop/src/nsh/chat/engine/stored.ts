@@ -102,6 +102,7 @@ export function encodeMessage(message: Message): string {
 /** A chat as records written once. Its images are kept apart. */
 export const recordsOf = (conversation: Conversation): ChatRecord[] => [
   ...conversation.messages.map((message) => ({ chat: conversation.id, id: message.id, revision: 1, data: encodeMessage(message) })),
+  ...conversation.documents?.map((value) => ({ chat: conversation.id, id: value.id, revision: 1, data: encode(value) })) ?? [],
   { chat: conversation.id, id: conversation.id, revision: 1, data: encode(headOf(conversation)) },
 ];
 
@@ -258,4 +259,30 @@ export function mergeMessage(theirs: Message, ours: Message): Message {
   if (theirs.role !== "assistant" || ours.role !== "assistant" || theirs.run.id !== ours.run.id) return theirs;
   if (theirs.run.state !== "over") return ours.run.state === "over" ? ours : theirs;
   return ours.verification && !theirs.verification ? { ...theirs, verification: ours.verification } : theirs;
+}
+
+export const MAX_STORED = 300_000;
+
+export interface StoredDocument {
+  role: "document";
+  id: string;
+  from: string;
+  session: string;
+  text: string;
+  copy?: true;
+  erased?: never;
+}
+type Deleted = Pick<StoredDocument, "role" | "id"> & { erased: true };
+
+export function validDocument(item: StoredDocument) {
+  return item.role === "document" && typeof item.id === "string" && typeof item.from === "string"
+    && typeof item.session === "string" && typeof item.text === "string" && item.text.length <= MAX_STORED
+    && (item.copy === undefined || item.copy === true) && item.erased === undefined;
+}
+
+export function documentIn({ id, data }: ChatRecord) {
+  const item = decode<StoredDocument | Deleted>(data);
+  if (item.role !== "document") return undefined;
+  if (item.id !== id || (!item.erased && !validDocument(item))) throw new Error("This document is damaged.");
+  return item;
 }

@@ -1684,7 +1684,7 @@ test("every text that says what is final, or can be brought back, is one of thos
     vault: ["delete.final", "vault.deleteAbout", "vault.askAbout"],
   };
   // The others speak of something else. A new one belongs into one of these lists, once it is known to be true.
-  const others = ["signOut.deletions.one", "signOut.deletions.other", "archive.about", "drafts.againAbout", "share.days.7", "erase.temporary", "message.stopsLater"];
+  const others = ["signOut.deletions.one", "signOut.deletions.other", "archive.about", "drafts.againAbout", "share.days.7", "erase.temporary", "message.stopsLater", "document.goneAbout", "document.deleteFinal", "document.unverified"];
   expect(found.filter((key) => ![...Object.values(held).flat(), ...others].includes(key))).toEqual([]);
   expect(Object.values(held).flat().filter((key) => !(key in en))).toEqual([]);
   expect(SAYS.vault.map((key) => en[key]).some((text) => /You can bring it back/.test(text))).toBe(false);

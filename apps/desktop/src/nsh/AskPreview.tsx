@@ -5,6 +5,7 @@ import { askEntry, askWindow } from "./chat/AskWindow";
 import type { Speech } from "./chat/dictation";
 import { deviceChoice } from "./device-choice";
 import { ChatDemo } from "./chat/demo/Demo";
+import { guardClose } from "./quit";
 import { Notifications } from "./ui/Notifications";
 
 const appearance = deviceChoice("chat.appearance", ["system", "light", "dark"], setColorScheme);
@@ -20,5 +21,5 @@ const speech: Speech = {
 mount(() => {
   const entry = askEntry(() => Window.get("main")?.focus());
   Menu.setApplicationMenu([{ label: "Tray", submenu: [{ ...entry(), shortcut: "mod+shift+u" }] }]);
-  return <Window id="main">{() => <><ChatDemo host={{ askWindow, speech }} model="" appearance={appearance} /><Notifications /></>}</Window>;
+  return <Window id="main">{() => <><ChatDemo host={{ askWindow, speech, guardClose }} model="" appearance={appearance} /><Notifications /></>}</Window>;
 });

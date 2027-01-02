@@ -491,6 +491,9 @@ async fn models(State(app): State<App>, caller: Caller) -> Result<Json<Value>> {
 
 async fn features(State(app): State<App>, _member: Member) -> Json<Value> {
     let mut features = json!({ "reasoning": {} });
+    if app.documents {
+        features["documents"] = json!({});
+    }
     if app.limited_runs {
         features["limit"] = json!({ "maxSeconds": LIMIT_SECONDS, "maxBytes": LIMIT_BYTES });
     }

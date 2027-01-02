@@ -365,6 +365,7 @@ paths:
                 type: object
                 properties:
                   reasoning: {type: object, description: "A run takes `RunStart.reasoning`. It has no members yet."}
+                  documents: {type: object, description: "The client may offer document editing beside a chat. Enable only after updating clients."}
                   limit:
                     type: object
                     description: The most that `RunStart.limit` may ask for.
@@ -1886,7 +1887,7 @@ components:
         | what came from the old RedPill Chat | the same id | `StoredMoves` |
         | an unverified chat | the same id | StoredSummary with kind checking, invisible until the service copy is read back |
         | the import secret | any other | `StoredReceipt` |
-        | a chat | any other | `StoredUserMessage`, `StoredReply` or `StoredCompaction`, by `role`; `ErasedMessage` if `erased`; `value.id` is the record id |
+        | a chat | any other | `StoredUserMessage`, `StoredReply`, `StoredCompaction` or `StoredDocument`, by `role`; `ErasedMessage` if `erased`; `value.id` is the record id |
         | the vault id | the vault id | `StoredSettings` |
 
         To the storage a project or a computer is a chat: it is made, sealed, binned and
@@ -1907,6 +1908,7 @@ components:
             - {$ref: "#/components/schemas/StoredUserMessage"}
             - {$ref: "#/components/schemas/StoredReply"}
             - {$ref: "#/components/schemas/StoredCompaction"}
+            - {$ref: "#/components/schemas/StoredDocument"}
             - {$ref: "#/components/schemas/ErasedMessage"}
             - {$ref: "#/components/schemas/StoredSummary"}
             - {$ref: "#/components/schemas/StoredProject"}
@@ -1918,6 +1920,24 @@ components:
       type: integer
       minimum: 0
       description: The place of a message from another app among those with the same parent, where its time does not tell it. Starts at zero. Messages that were written here come after them.
+    StoredDocument:
+      description: >-
+        One document in a chat, independent of its source reply. Each save replaces
+        the revision seen. A deletion leaves only role, id and erased. Only the
+        immediately preceding revision may be restored over that shell.
+      type: object
+      required: [role, id]
+      properties:
+        role: {const: document}
+        id: {$ref: "#/components/schemas/Id"}
+        from: {type: string, description: Source reply id.}
+        session: {type: string, description: Id of the writing session.}
+        text: {type: string, maxLength: 300000}
+        copy: {const: true, description: This text was saved separately after a conflict.}
+        erased: {const: true}
+      oneOf:
+        - {required: [from, session, text], not: {required: [erased]}}
+        - {required: [erased], maxProperties: 3}
     StoredUserMessage:
       type: object
       required: [role, id, parentId, createdAt, parts]

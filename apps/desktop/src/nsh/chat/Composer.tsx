@@ -187,6 +187,8 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     problems.set([]);
     store.unsent.writeDraft((draft) => ({ ...draft, attachments: draft.attachments.filter((item) => item.id !== id) }));
   };
+  /** The document that goes along. */
+  const document = () => props.editing ? undefined : store.along();
   const wrongModel = () => store.unreadable(attachments());
   let left = false;
   effect(() => {
@@ -363,7 +365,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
             <IconButton ghost size="sm" label={t("composer.cancelEditing")} icon={icons.x} onPress={props.onEditEnd} />
           </View>
         </If>
-        <If when={!cramped() && attachments().length + reading().length}>
+        <If when={!cramped() && (attachments().length + reading().length || document())}>
           <Scroll horizontal fadingEdgeLength={FADE} keyboardShouldPersistTaps="handled" class="shrink-0 cursor-default" contentClass="flex-row gap-2 px-2 pt-2">
             <Each of={attachments()} key={({ id }) => id}>
               {(item) => (
@@ -373,6 +375,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
                 </View>
               )}
             </Each>
+            <If when={document()}>{(file) => <AttachmentChip attachment={file()} about={t(store.documentFits(file()) ? "document.goes" : "document.stays")} onRemove={() => { store.unsent.holdBack(store.selected().id); store.beside.takeOff(); refocus(); }} />}</If>
             <Each of={reading()} key={({ id }) => id}>{(item) => <View ref={(view: ViewRef) => showAdded(item().id, view)}><ReadingChip reading={item()} /></View>}</Each>
           </Scroll>
         </If>

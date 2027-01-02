@@ -6,7 +6,7 @@ import { move, preview } from "./move";
 import { isUsable } from "./compaction";
 import { createProof } from "./proof";
 import { passagesOf } from "./quote";
-import { createRecords, type RemovedEntry, type RemovedList, whyUnread } from "./records";
+import { createRecords, documentRecords, type RemovedEntry, type RemovedList, whyUnread } from "./records";
 import { cutTitle } from "./reply";
 import { planText, plannedFor, workIn } from "./research";
 import { offered } from "./trial";
@@ -642,7 +642,7 @@ export function createChatEngine(options: EngineOptions) {
           const chat = { ...next, project: next.project && places.get(next.project) };
           await tried(chat.title, async () => {
             await records.add(chat);
-            fresh.push({ ...chat, messages: [], body: "absent" });
+            fresh.push({ ...chat, messages: [], documents: undefined, body: "absent" });
             onProgress(imported += 1);
             if (fresh.length === LISTED) list();
           });
@@ -716,6 +716,9 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Whether what was deleted can be brought back at all: only the service keeps it. */
     keepsRemoved: Boolean(storage.removed),
+    documents: documentRecords(storage),
+    /** Has a model write one passage of a document anew. */
+    rewrite: asking.rewrite,
 
     /** What was deleted, erased or replaced in the last 7 days. Rejects when the service cannot be asked. */
     removed: (): Promise<RemovedList> => records.removed(),

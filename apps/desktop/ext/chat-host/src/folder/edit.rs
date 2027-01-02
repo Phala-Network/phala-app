@@ -49,16 +49,23 @@ impl Input {
         if changed.starts_with('\u{feff}') || changed == text {
             return Err("Keep the byte order mark and supply different text.");
         }
-        if self.path.to_ascii_lowercase().ends_with(".csv")
-            && changed
-                .split([',', ';', '|', '\t', '\r', '\n'])
-                .any(|cell| {
-                    let cell =
-                        cell.trim_matches(|c| c == '"' || c == ' ' || destination::invisible(c));
-                    create::csv_cell(cell) != cell
-                })
-        {
-            return Err("CSV could contain a spreadsheet formula. Use literal values.");
+        if self.path.to_ascii_lowercase().ends_with(".csv") {
+            // Include both boundary cells, since deleting a separator can expose a formula.
+            let separators = [',', ';', '|', '\t', '\r', '\n'];
+            let start = text[..at].rfind(separators).map_or(0, |i| i + 1);
+            let tail = &text[at + old.len()..];
+            let end = at + tail.find(separators).unwrap_or(tail.len());
+            let mut prior = text[start..end + old.len()].split(separators);
+            for cell in changed[start..end + new.len()].split(separators) {
+                if prior.next() == Some(cell) {
+                    continue;
+                }
+                let value =
+                    cell.trim_matches(|c| c == '"' || c == ' ' || destination::invisible(c));
+                if create::csv_cell(value) != value {
+                    return Err("CSV could contain a spreadsheet formula. Use literal values.");
+                }
+            }
         }
         let result = format!("{}{changed}", &original[..original.len() - text.len()]);
         if result.len() as u64 > MAX_BYTES {

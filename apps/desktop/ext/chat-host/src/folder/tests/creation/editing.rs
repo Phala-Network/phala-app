@@ -520,3 +520,5 @@ fn ntfs_aliases_cannot_hide_an_instruction_file_or_its_parent() {
         assert_eq!(fs::read(&target).unwrap(), b"original");
     }
 }
+
+mod security;

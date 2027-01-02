@@ -419,6 +419,21 @@ test("a question that waits for the computer goes at once without it when the us
   expect(turns.map(({ computer }) => computer)).toEqual([undefined]);
 });
 
+test("an edit and another answer have the computer as the chat has it then", async () => {
+  const { engine, send, turns } = await device(memoryStorage());
+  await send("One");
+  for (const on of [false, true]) {
+    engine.setChatComputer(on);
+    const before = turns.length;
+    const path = () => activePath(engine.state().conversations.find(({ id }) => id === engine.state().selectedId)!);
+    engine.retry(path().at(-1)!.id, "m");
+    await settle();
+    engine.edit(path()[0]!.id, { text: `Edited ${on}` }, "m");
+    await settle();
+    expect(turns.slice(before).map(({ computer }) => Boolean(computer))).toEqual([on, on]);
+  }
+});
+
 test("a new chat without the computer makes no place for it and does not wait, and turning it off ends a wait", async () => {
   for (const before of [true, false]) {
     const { engine, turns } = await withoutPlace();

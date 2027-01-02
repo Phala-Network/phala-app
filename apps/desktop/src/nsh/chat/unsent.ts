@@ -117,9 +117,11 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     const conversation = conversationOf(chat);
     return conversation?.messages.length || conversation?.body || conversation?.temporary ? chat : NEW;
   };
-  /** Whether the computer is off in the chat of a place. A new chat is stored with its first message, so until then that says it. */
-  const isWithoutComputer = (key: string) => conversationOf(key === NEW ? state().selectedId : key)?.computer === false
-    || (key === NEW && messages().some((message) => message.place === NEW && message.state !== "sending" && !message.held && message.computer === false));
+  /** Whether the computer is off in a chat: for the menu, and for what is sent. A new chat is not stored yet, so all that is written on its page says it too, whichever window that is from. */
+  const isWithoutComputer = (chat = state().selectedId) => conversationOf(chat)?.computer === false
+    || (place(chat) === NEW && messages().some((message) => message.place === NEW && message.computer === false && (message.state !== "sending" || message.chat === chat)));
+  /** The same as a message notes it, which outlasts the page. */
+  const computerIn = (chat?: string) => ({ computer: isWithoutComputer(chat) ? false as const : undefined });
   const inChat = (chat: string | undefined, id: string) => chat === undefined ? undefined : conversationOf(chat)?.messages.find((message) => message.id === id);
   /** The messages that wait in a place. */
   const queueAt = (key: string) => messages().filter((message) => message.state === "waiting" && message.place === key);
@@ -249,7 +251,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
 
   const fieldAt = (key: string) => drafts()[key] ?? NO_DRAFT;
   const isEmpty = ({ text, attachments }: Pick<ComposerDraft, "text" | "attachments">) => !text.trim() && !attachments.length;
-  const changeDraft = (key: string, update: (draft: ComposerDraft) => ComposerDraft, taken: readonly Taken[] = [], computerOff = isWithoutComputer(key)) => batch(() => {
+  const changeDraft = (key: string, update: (draft: ComposerDraft) => ComposerDraft, taken: readonly Taken[] = [], noted = computerIn(key === NEW ? undefined : key)) => batch(() => {
     const before = fieldAt(key);
     const { reading, goesTo, ...next } = update(before);
     const draft = draftAt(key);
@@ -259,15 +261,15 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     const again = draft && unsure.has(draft.id) ? draft : undefined;
     if (again) { messages.update((all) => all.filter((message) => message !== again)); dirty.delete(again.id); }
     const id = draft && !again ? draft.id : crypto.randomUUID();
-    add({ id, state: "draft", place: key, chat: key === NEW ? state().selectedId : key, order: Date.now(), ...contentOf(next), ...computerOff && { computer: false }, replaces: [...again ? [takenOf(again)] : [], ...taken, ...draft?.replaces ?? []] });
+    add({ id, state: "draft", place: key, chat: key === NEW ? state().selectedId : key, order: Date.now(), ...contentOf(next), ...noted, replaces: [...again ? [takenOf(again)] : [], ...taken, ...draft?.replaces ?? []] });
     touch(id);
   });
   /** Puts a message before what is in the field. */
   const intoField = (message: Unsent) => {
-    const computerOff = message.computer === false || isWithoutComputer(message.place);
+    const noted = message.computer === false ? { computer: message.computer } : undefined;
     messages.update((all) => all.filter(({ id }) => id !== message.id));
     dirty.delete(message.id);
-    changeDraft(message.place, (draft) => ({ ...draft, ...joinDrafts(message, draft), goesTo: undefined }), [takenOf(message), ...message.replaces ?? []], computerOff);
+    changeDraft(message.place, (draft) => ({ ...draft, ...joinDrafts(message, draft), goesTo: undefined }), [takenOf(message), ...message.replaces ?? []], noted);
   };
 
   let whole = false;
@@ -471,7 +473,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     if (message.attachments.some(lacksData)) return stay(id);
     sentHere.add(id);
     // Without a connection it waits for that.
-    if (!chat || !model || !engine.send({ id, ...contentOf(message), computer: message.computer }, model, chat)) return stay(id, Boolean(chat && !model));
+    if (!chat || !model || !engine.send({ id, ...contentOf(message), ...computerIn(chat) }, model, chat)) return stay(id, Boolean(chat && !model));
     const rest = queueAt(key);
     disallow([message]);
     if (conversationOf(chat)?.temporary) messages.update((all) => all.filter((other) => other.id !== id));
@@ -485,7 +487,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   };
   const order = (before?: number, after?: number) => after === undefined ? Math.max(Date.now(), (before ?? 0) + 1) : before === undefined ? after - 1 : (before + after) / 2;
   const depart = (message: Waiting, chat: string, queued: boolean) => {
-    add({ ...message, chat, state: "sending", mine: true });
+    add({ ...message, ...computerIn(chat), chat, state: "sending", mine: true });
     // If the page closes before it goes, it is written all the same.
     touch(message.id);
     if (conversationOf(chat)!.temporary) send(message.id, queued); else void leave(message.id, () => send(message.id, queued));
@@ -734,11 +736,11 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       });
     },
     /** Whether the computer is off in the open chat. */
-    withoutComputer: () => isWithoutComputer(place()),
+    withoutComputer: () => isWithoutComputer(),
     /** Notes with what is written for the open chat whether the computer is off there. */
     noteComputer: (on: boolean) => batch(() => {
-      const key = place();
-      for (const { id } of messages().filter((message) => message.place === key && (message.computer === false) === on)) change(id, (message) => ({ ...message, computer: on ? undefined : false }));
+      const [key, open] = [place(), state().selectedId];
+      for (const { id } of messages().filter((message) => (message.place === key || message.chat === open) && (message.computer === false) === on)) change(id, (message) => ({ ...message, computer: on ? undefined : false }));
     }),
     /** Sends the draft once its files are read: `whole` names the chat then. */
     sendWhenRead: (chat: string) => changeDraft(place(chat), (draft) => ({ ...draft, goesTo: chat })),
@@ -789,7 +791,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       const id = crypto.randomUUID();
       messages.update((all) => all.filter((message) => !old.includes(message)));
       for (const message of old) dirty.delete(message.id);
-      add({ id, state: "sending", mine: true, place: before?.place ?? chat, chat, order: order(), text, attachments: attachmentsOf(original), edits, computer: before?.computer, replaces: old.flatMap((message) => [takenOf(message), ...message.replaces ?? []]) });
+      add({ id, state: "sending", mine: true, place: before?.place ?? chat, chat, order: order(), text, attachments: attachmentsOf(original), edits, ...computerIn(chat), replaces: old.flatMap((message) => [takenOf(message), ...message.replaces ?? []]) });
       touch(id);
       await new Promise<void>((resolve) => {
         void leave(id, () => {

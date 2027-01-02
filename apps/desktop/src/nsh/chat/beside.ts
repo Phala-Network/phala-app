@@ -185,11 +185,7 @@ export function createBeside({ service, storage, device, offered, confirmed, rea
     forget, service, taken, sentFiles,
     writing: {
       service, letters: lettersIn,
-      source(id: FilePart) {
-        const pen = sentFiles.get(id);
-        sentFiles.delete(id);
-        return pen;
-      },
+      source: (file: FilePart) => sentFiles.get(file),
       pen: writer,
       show(pen: Pen, previous?: Pen) {
         if (here() === pen.current().chat && (!shown() || shown() === previous && pen !== previous)) show(pen);

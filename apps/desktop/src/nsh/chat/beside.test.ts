@@ -12,7 +12,7 @@ import { chatModels } from "./engine/wire";
 import { createChatStore } from "./store";
 
 const settle = (wait = 40) => new Promise((resolve) => setTimeout(resolve, wait));
-const models = chatModels({ data: [{ id: "m", context_length: 100_000 }] });
+const models = chatModels({ data: [{ id: "m", context_length: 100_000, supported_features: ["tools"] }] });
 const LETTER = "# Letter\n\nDear Mr. Wang,";
 const CHAT: Conversation = {
   id: "c", title: "Water", createdAt: 1, updatedAt: 1, chosen: {}, messages: [
@@ -28,6 +28,7 @@ async function opened(features: Features | Promise<Features> | "unheard" = { doc
     account: "account", storage, device, selected: "c", online: () => true, host: { openDevice: async () => kept },
     transport: {
       ...fakeService({ chats: storage, answer: (turn) => { turns.push(turn); return {}; } }).transport, listModels: async () => models,
+      document: async () => ({}),
       features: async () => { if (features === "unheard") throw new ChatError("network", "No answer."); return { ...await features }; },
     },
   });
@@ -343,4 +344,18 @@ test("two changes while another chat is open keep Undo back to the original draf
   await beside.refresh();
   beside.open({ record: pen.current() });
   expect(beside.shown()?.previousEdit()).toBe("First");
+});
+
+test("regenerating a reply and editing its question keep the document bound at Send", async () => {
+  const { store, turns, ask } = await opened({ documents: { write: true } });
+  store.beside.begin("r", LETTER);
+  await ask("Shorter");
+  const reply = store.messages().at(-1);
+  if (!reply?.parentId) throw new Error("Missing reply");
+  store.beside.close();
+  store.engine.retry(reply.id, "m");
+  await settle();
+  store.engine.edit(reply.parentId, { text: "Make it shorter" }, "m");
+  await settle();
+  expect(turns.map((turn) => turn.document?.open)).toEqual([true, true, true]);
 });

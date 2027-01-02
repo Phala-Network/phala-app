@@ -7,9 +7,9 @@ import { applyEvent } from "../engine/reply";
 import { type ChatStorage, type KeyValues, memoryValues, RevisionConflict } from "../engine/storage";
 import { decode, decodeMessage, encode, encodeMessage, type StoredComputer } from "../engine/stored";
 import { attachmentsOf, textOf } from "../engine/tree";
-import { type AssistantMessage, type ChannelCheckId, ChatError, type ChatModel, type ChatTransport, type MessagePart, type ReplyEvent, type RunEvent, type Source, type Turn, type Usage } from "../engine/types";
+import { type AssistantMessage, type ChannelCheckId, ChatError, type ChatModel, type ChatTransport, type FolderResult, type MessagePart, type ReplyEvent, type RunEvent, type Source, type Turn, type Usage } from "../engine/types";
 import type { DemoState } from "./mock";
-import { computerSamples, folderSample, pageSample, planSample, researchSample, sampleFor, searchSample } from "./samples";
+import { computerSamples, folderSample, pageSample, planSample, researchSample, sampleFor, samples, searchSample } from "./samples";
 import { t } from "../i18n";
 
 interface SampleServiceOptions {
@@ -42,6 +42,7 @@ interface SampleRun {
   /** The question that its steps on the computer are for. */
   computer?: string;
   folder?: boolean;
+  document?: { name: string; step: string; result?: FolderResult; photo?: boolean; shortened?: FolderResult };
   reasoning: string;
   text: string;
   truncated: boolean;
@@ -71,6 +72,8 @@ const SAMPLE_PROOF = {
 export function sampleService(options: SampleServiceOptions): ChatTransport {
   const { state, storage, chats } = options;
   const temporary = memoryValues();
+  // The demo knows one letter. Like the service, it never saves the app token.
+  const proofs = new Map<string, string>();
   const memoryRuns = new Set<string>();
   const place = (id: string) => memoryRuns.has(id) ? temporary : storage;
   void expire(storage, Date.now());
@@ -125,10 +128,34 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
     keepPush: async () => {},
     forgetPush: async () => {},
-    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100, links: true }, research: { stepsPerDay: 18, maxSteps: 6 }, ...(options.computer !== false && { workspace: { maxFileBytes: 10 * 1024 * 1024, maxFiles: 10 } }), transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {}, documents: {}, ...(options.folder && { folder: ["folder-read"] }), limit: { maxSeconds: 60, maxBytes: 16 * 1024 } }),
+    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100, links: true }, research: { stepsPerDay: 18, maxSteps: 6 }, ...(options.computer !== false && { workspace: { maxFileBytes: 10 * 1024 * 1024, maxFiles: 10 } }), transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {}, documents: { write: true }, ...(options.folder && { folder: ["folder-read"] }), limit: { maxSeconds: 60, maxBytes: 16 * 1024 } }),
 
     // The steps of a sample are settled when it starts.
     folder: options.folder ? async () => ({}) : undefined,
+
+    async document(id, token, _signal, result) {
+      const { run } = await load(id) ?? {};
+      const item = run?.document;
+      if (!run || !item || proofs.get(id) !== token || item.result) return {};
+      if (result) {
+        if (result.step === item.step) {
+          if (item.photo && !item.shortened && !result.error) {
+            item.shortened = result;
+            item.step = crypto.randomUUID();
+          } else {
+            item.result = result;
+            proofs.delete(id);
+          }
+          await place(id).setItem(RUN + id, JSON.stringify(run));
+        }
+        return {};
+      }
+      const input = item.name === "document_create"
+        ? { text: samples.letter.text.split("\n").slice(3, -1).join("\n") }
+        : item.shortened ? { old: "Thank you,", text: "![Water heater](heater.jpg)\n\nThank you," }
+        : { old: "The water heater in the kitchen has had no hot water since Monday. I switched it off and on again, which did not help.", text: "There’s been no hot water since Monday." };
+      return { pending: { ...item, input, remaining_ms: 120_000 } };
+    },
 
     async transcribe({ data }, signal) {
       if (state() === "offline") throw new ChatError("network", "You are offline.");
@@ -150,7 +177,9 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
       await storeStart({ ...chats, write }, turn, startedAt);
       const work = computerSampleFor(turn);
       if (work) await saveComputer(turn.computer!.chat, turn, work.files, startedAt);
-      await place(turn.id).setItem(RUN + turn.id, JSON.stringify(record(turn, state(), startedAt)));
+      const run = record(turn, state(), startedAt);
+      if (turn.document && run.document) proofs.set(turn.id, turn.document.token);
+      await place(turn.id).setItem(RUN + turn.id, JSON.stringify(run));
       return { startedAt, created: true };
     },
 
@@ -171,7 +200,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
           yield item;
           cursor = item.cursor;
         }
-        if (cursor >= events.at(-1)!.cursor) return;
+        if (cursor >= events.at(-1)!.cursor && events.at(-1)?.event.type === "end") return;
         if (!first) await wait(PACE, signal);
       }
     },
@@ -217,13 +246,17 @@ function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
   const asked = turn.messages.findLast(({ role }) => role === "user")!;
   const computer = computerSampleFor(turn);
   const sample = turn.plan ? planSample : turn.research ? { ...planSample, text: researchSample.text, reasoning: "" } : computer ? computer : turn.folder ? folderSample : turn.links && !turn.resume ? pageSample : turn.search && !turn.resume ? searchSample : sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));
+  const photo = textOf(asked) === "Shorten the letter and add a picture of the heater.";
+  const action = turn.document && (textOf(asked) === "Write me a letter" ? "document_create"
+    : turn.document.open && (photo || textOf(asked) === "Make the second paragraph shorter.") ? "document_edit" : undefined);
   const truncated = state === "cutOff" && !turn.resume;
   return {
     id: turn.id, model: turn.model,
+    document: action && { name: action, step: crypto.randomUUID(), photo },
     reply: turn.store && { chat: turn.store.chat, id: turn.store.reply.id }, before: turn.resume ? turn.messages.at(-1)!.parts : [],
     startedAt, pace: PACE, truncated, verified: state !== "unverified",
     usage: { inputTokens: 400, outputTokens: 200 },
-    title: turn.title ? sample.title : undefined,
+    title: turn.title ? action ? samples.letter.title : sample.title : undefined,
     research: turn.research,
     links: turn.resume || turn.research ? undefined : turn.links,
     search: turn.search && !turn.links && !turn.resume && !computer && !turn.folder ? searchSample.search : undefined,
@@ -244,13 +277,27 @@ function thoughts(usual: string, level: string | undefined) {
 const placeOf = (text: string) => ({ start: pageSample.read.text.indexOf(text), text });
 
 /** Everything a run ever says and when: the same on each visit. */
-function timeline({ id, startedAt, pace, title, search, links = [], research = [], computer, folder, reasoning, text, truncated, verified, usage }: SampleRun): RunEvent[] {
+function timeline({ id, document, startedAt, pace, title, search, links = [], research = [], computer, folder, reasoning, text, truncated, verified, usage }: SampleRun): RunEvent[] {
   const events: RunEvent[] = [];
   let at = startedAt + pace * 10;
   const add = (event: ReplyEvent, steps: number) => {
     at += steps * pace;
     events.push({ cursor: events.length + 1, at, event });
   };
+  if (document) {
+    const edit = (step: string, result?: FolderResult) => {
+      add({ type: "tool", name: document.name, input: {}, call_id: step, usage }, 30);
+      if (!result) return;
+      add({ type: "tool_output", text: result.text }, 1);
+      add({ type: "receipt", receipt: { valid: verified } }, 1);
+      add({ type: "tool_result", error: result.error }, 1);
+    };
+    if (document.shortened) edit(document.shortened.step, document.shortened);
+    edit(document.step, document.result);
+    if (!document.result) return events;
+    text = document.result.error ? "I couldn’t edit the document." : document.name === "document_create" ? "I drafted a letter asking your landlord to repair the water heater." : document.shortened ? "I shortened the letter and added the picture." : "I shortened the second paragraph to one sentence and kept the date.";
+    reasoning = "";
+  }
   for (const piece of chunks(reasoning)) add({ type: "reasoning", text: piece }, 1);
   if (search) {
     add({ type: "search", query: search.query, usage: { inputTokens: 300, outputTokens: 20 } }, 5);

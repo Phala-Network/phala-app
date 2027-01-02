@@ -18,10 +18,10 @@ test("thinking before and after an answer stays apart", () => {
   expect(shownParts(parts)).toEqual(parts.map((part, index) => ({ index, part })));
 });
 
-test("steps in one place that follow one another are one row, with the thoughts around them", () => {
+test("each kind of work between passages has one row with its thoughts", () => {
   const step = (name: string): MessagePart => ({ type: "tool", callId: name, name, state: "output-available", input: {} });
   const parts = [thought("One"), step("folder_list"), thought("two"), step("folder_read"), thought("three"), text("Hello"), step("folder_read"), step("run_command"), step("folder_read")];
-  expect(replyRows(shownParts(parts)).map(({ index, work }) => work ? work.map((item) => item.index) : index)).toEqual([[0, 1, 2, 3, 4], 5, [6], [7], [8]]);
+  expect(replyRows(shownParts(parts)).map(({ index, work }) => work ? work.map((item) => item.index) : index)).toEqual([[0, 1, 2, 3, 4], 5, [6, 8], [7]]);
   // A tool of another app, in a chat that was taken over, is a row of its own.
   expect(replyRows(shownParts([thought("One"), step("read_chart"), thought("two"), step("write_file"), step("no_tool")])).map(({ index, work }) => work ? work.map((item) => item.index) : index)).toEqual([[0], 1, [2, 3], 4]);
 });
@@ -41,4 +41,31 @@ test("many steps are put together in no time", () => {
   const started = Date.now();
   expect(replyRows(shownParts(parts))[0]!.work!.length).toBe(20_000);
   expect(Date.now() - started).toBeLessThan(300);
+});
+
+test("the saved step determines what changed and which document the line opens", () => {
+  const step = { type: "tool", callId: "s", state: "output-available", input: {}, output: { text: "other" } } as const;
+  for (const name of ["document_create", "document_read", "run_command"]) {
+    const [shown] = shownParts([{ ...step, name }], () => ({ id: "letter", from: "earlier", step: "s" }), "reply");
+    expect(shown?.part).toMatchObject({ name: "document_edit", output: { text: "letter" } });
+  }
+});
+
+test("a reply shows only the last change per document, skipping re-reads and superseded errors", () => {
+  const step = (name: string, id: string, error?: string): MessagePart => ({
+    type: "tool", name, callId: crypto.randomUUID(), input: {}, state: error ? "output-error" : "output-available", output: { text: id }, error,
+  });
+  const parts = [
+    step("document_edit", "Read again", "invalid"), step("document_read", ""), step("document_edit", "first"),
+    step("document_create", "second"), step("document_write", "first"), text("Done"),
+  ];
+  expect(shownParts(parts).map(({ index }) => index)).toEqual([3, 4, 5]);
+  expect(shownParts([step("document_edit", "first"), step("document_edit", "Retry", "invalid")]).map(({ index }) => index)).toEqual([1]);
+});
+
+test("cloud work continues around a document edit and page details keep their original indexes", () => {
+  const step = (name: string): MessagePart => ({ type: "tool", name, callId: name, input: {}, state: "output-available" });
+  const page: MessagePart = { type: "page", address: "https://example.com/" };
+  const parts = [step("run_command"), step("document_edit"), step("write_file"), page, page, text("Done")];
+  expect(replyRows(shownParts(parts)).map(({ index, work }) => work ? work.map((item) => item.index) : index)).toEqual([[0, 2], [1], [3, 4], 5]);
 });

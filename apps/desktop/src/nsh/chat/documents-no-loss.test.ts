@@ -3,7 +3,11 @@
 // the revision on screen may take its words away. Run a failing seed with FIRST.
 import { expect, test } from "nsh/test";
 import { createDocuments, type Pen } from "./engine/documents";
+import { openWriting } from "./preview/writing";
+import { createWrites, replaceOnce } from "./engine/document-writes";
+import type { FolderResult, FolderStep, Turn } from "./engine/types";
 import { createChatEngine } from "./engine/engine";
+import { uuidv7 } from "./engine/ids";
 import { idleService } from "./engine/fake-service";
 import { type DeletedDocument, type DocumentRecord, documentRecords } from "./engine/records";
 import { sealedStorage } from "./engine/sealed";
@@ -126,7 +130,7 @@ async function model() {
   const open = (on: ReturnType<typeof device>) => {
     const { storage: disk, lose } = on.connect();
     const life = new AbortController();
-    const line = { online: true, loseAnswer: false, accepted: async () => {} };
+    const line = { online: true, writable: true, loseAnswer: false, accepted: async () => {} };
     const ask = () => { if (!line.online) throw new ChatError("network", "Offline"); };
     const remote = documentRecords({
       ...storage,
@@ -134,6 +138,7 @@ async function model() {
       gone: async () => { ask(); return state.gone ? [chat] : []; },
       write: async (record) => {
         ask();
+        if (!line.writable) throw new ChatError("network", "Write unavailable");
         await storage.write(record);
         await line.accepted();
         if (line.loseAnswer) {
@@ -1005,5 +1010,249 @@ test("a restored document opens separately from the deleted pen's waiting words"
   expect(restored.current().value.text).toBe(one.value.text);
   expect(restored.deleted()).toBe(false);
   expect(page.docs.pending().map((item) => item.current().value.text)).toEqual(["Letter first waiting"]);
+  page.close();
+});
+
+test("a chat edit accepts just one exact passage, including overlapping matches", () => {
+  expect(replaceOnce("ababa", "aba", "z")).toBe(undefined);
+  expect(replaceOnce("One", "one", "z")).toBe(undefined);
+  expect(replaceOnce("One", "", "z")).toBe(undefined);
+  expect(replaceOnce("A 💧 B", "💧", "$&")).toBe("A $& B");
+});
+
+async function writingRun(open = true, unsaved = false) {
+  const world = await model();
+  const original = await initial(world);
+  const disk = device();
+  const page = world.open(disk);
+  const pen = unsaved ? page.docs.open(source) : page.docs.open(original);
+  if (unsaved) pen.change(source.text, original.value.text);
+  const turn: Turn = { id: crypto.randomUUID(), model: "writer", messages: [{
+    role: "user", id: "question", parentId: null, createdAt: 2,
+    parts: [{ type: "file", id: "attached", name: "Letter.md", text: original.value.text, size: 12, mediaType: "text/markdown" }],
+  }] };
+  const control = { enabled: true, lose: false, fetch: async () => {}, calls: 0, showing: pen };
+  const results: FolderResult[] = [];
+  const pending: FolderStep = { step: crypto.randomUUID(), name: "document_edit", input: { old: "first", text: "first edited" }, remaining_ms: 120_000 };
+  const transport = idleService({
+    async document(_run, token, _signal, result) {
+      check(token === turn.document?.token, "A different proof was used");
+      control.calls++;
+      if (!result) { await control.fetch(); return { pending }; }
+      if (control.lose) throw new ChatError("network", "Lost result");
+      results.push(result);
+      return {};
+    },
+  });
+  const client = (on = disk, here = page) => {
+    const life = new AbortController();
+    const writes = createWrites(Promise.resolve(on.connect().storage), transport, () => control.enabled, {
+      service: here.remote, source: () => open ? pen : undefined,
+      pen: (record) => here === page && control.showing.current().value.id === record.value.id ? control.showing : here.docs.open(record),
+      letters: (text) => text.length, show: () => {},
+    }, life.signal);
+    return { life, writes, answer: (shown = { name: pending.name, callId: pending.step }) => writes.answer(chat, source.from, turn.id, life.signal, shown) };
+  };
+  const owner = client();
+  turn.document = await owner.writes.prepare(chat, turn);
+  expect(turn.document?.open).toBe(open);
+  return { world, owner, client, turn, pen, control, page, disk, pending, results };
+}
+
+test("two windows and two devices with a lost result apply one chat change and keep all three writers' words", async () => {
+  const { world, owner, client, turn, pen, control, page, disk, results } = await writingRun();
+  const other = device(), elsewhere = world.open(other);
+  const second = elsewhere.docs.open(pen.current());
+  const tab = client(), remote = client(other, elsewhere);
+  await Promise.all([tab.answer(), remote.answer()]);
+  expect(control.calls).toBe(0);
+  control.fetch = async () => {
+    pen.change("Letter first", "Letter first typed");
+    second.change("Letter first", "Letter first elsewhere");
+    await second.save();
+  };
+  control.lose = true;
+  expect(await denied(owner.answer())).toBe(true);
+  owner.life.abort();
+  await disk.connect().storage.alone?.("window/write-" + turn.id, async () => {});
+  page.close();
+  control.lose = false;
+  control.fetch = async () => {};
+  const reopened = client(disk, world.open(disk));
+  await reopened.answer();
+  const live = await world.live();
+  expect(live.map(({ value }) => value.text).sort()).toEqual(["Letter first edited typed", "Letter first elsewhere"]);
+  expect(first(results).text).toBe(live.find(({ value }) => value.copy)?.value.id);
+  expect(world.errors).toEqual([]);
+  await reopened.writes.finish(turn.id);
+  elsewhere.close();
+});
+
+test("a stale edit or whole rewrite is refused until the current words are read", async () => {
+  const { owner, turn, pen, pending, results, world } = await writingRun();
+  pen.change("Letter first", "Letter second");
+  await owner.answer();
+  expect(first(results).error).toBe("invalid");
+  const ask = async (name: string, input: FolderStep["input"]) => {
+    Object.assign(pending, { name, input, step: crypto.randomUUID() });
+    await owner.answer();
+    return results.at(-1);
+  };
+  expect((await ask("document_write", { text: "Overwrite" }))?.error).toBe("invalid");
+  expect(pen.current().value.text).toBe("Letter second");
+  expect((await ask("document_read", {}))?.text).toBe("Letter second");
+  expect((await ask("document_write", { text: "Letter second revised" }))?.text).toBe(pen.current().value.id);
+  expect(first(await world.live()).value.text).toBe("Letter second revised");
+  await owner.writes.finish(turn.id);
+});
+
+test("closing and reopening the same draft during a reply keeps typing in the new editor", async () => {
+  const { owner, turn, pen, page, control, world } = await writingRun();
+  const reopened = page.docs.open(pen.current());
+  control.showing = reopened;
+  reopened.change("Letter first", "Letter first typed again");
+  await owner.answer();
+  expect(reopened.current().value.text).toBe("Letter first edited typed again");
+  expect((await world.live()).map(({ value }) => value.text)).toEqual(["Letter first edited typed again"]);
+  await owner.writes.finish(turn.id);
+});
+
+test("Stop, expiry and a disabled feature leave the draft alone", async () => {
+  for (const reason of ["stop", "expired", "off"]) {
+    const { owner, turn, control, pending, pen, results } = await writingRun();
+    if (reason === "expired") pending.remaining_ms = 0;
+    if (reason === "off") control.enabled = false;
+    if (reason === "stop") control.fetch = () => owner.writes.finish(turn.id);
+    await owner.answer();
+    expect(results).toEqual([]);
+    expect(pen.current().value.text).toBe("Letter first");
+    await owner.writes.finish(turn.id);
+  }
+});
+
+test("a new letter after reload cannot target another document or repeat a committed creation", async () => {
+  const { world, owner, turn, client, disk, pending, results } = await writingRun(false);
+  owner.life.abort();
+  await disk.connect().storage.alone?.("window/write-" + turn.id, async () => {});
+  const resumed = client(disk, world.open(disk));
+  await resumed.answer();
+  expect(first(results).error).toBe("unavailable");
+  Object.assign(pending, { step: crypto.randomUUID(), name: "document_create", input: { text: "A new letter" } });
+  await resumed.answer();
+  await resumed.answer();
+  expect(results[1]).toEqual(results[2]);
+  expect((await world.live()).map(({ value }) => value.text).sort()).toEqual(["A new letter", "Letter first"]);
+  await resumed.writes.finish(turn.id);
+});
+
+test("a chat change saved on the device is acknowledged while the service cannot save", async () => {
+  const { owner, page, pen, results, world } = await writingRun();
+  page.line.writable = false;
+  await owner.answer();
+  expect(pen.status()).toBe("device");
+  expect(first(results).text).toBe(pen.current().value.id);
+  page.line.writable = true;
+  await page.docs.flush();
+  expect(first(await world.live()).value.text).toBe("Letter first edited");
+});
+
+test("a failed or stalled device lock leaves plain questions available", async () => {
+  const base = memoryStorage();
+  for (const alone of [async () => { throw new Error("Lock failed"); }, () => latch().wait]) {
+    const writes = createWrites(Promise.resolve({ ...base, alone }), idleService({ document: async () => ({}) }), () => true, {
+      service: documentRecords(base, () => true), source: () => undefined, pen: () => undefined, letters: (text) => text.length, show: () => {},
+    }, new AbortController().signal);
+    const turn: Turn = { id: crypto.randomUUID(), model: "m", messages: [
+      { role: "user", id: "q", parentId: null, createdAt: 1, parts: [{ type: "text", text: "Hello" }] },
+    ] };
+    await withClock(async (advance) => {
+      const prepared = writes.prepare(chat, turn);
+      await advance(0);
+      await advance(2000);
+      expect(await prepared).toBe(undefined);
+      expect(writes.owns(turn.id)).toBe(false);
+    });
+  }
+});
+
+test("the app refuses a different step or operation than the one announced", async () => {
+  for (const mismatch of ["name", "id"]) {
+    const { owner, turn, pen, results, pending } = await writingRun();
+    await owner.answer({ name: mismatch === "name" ? "document_read" : pending.name, callId: mismatch === "id" ? crypto.randomUUID() : pending.step });
+    expect(pen.current().value.text).toBe("Letter first");
+    expect(results.some(({ error }) => !error)).toBe(false);
+    await owner.writes.finish(turn.id);
+  }
+});
+
+test("a rich draft falls back to the exact Markdown and keeps Undo for unsupported content", async () => {
+  for (const extra of ["$$x^2$$", "![a](https://example.com/a.png)", "Word[^1]\n\n[^1]: note", "<b>x</b>"]) {
+    const { owner, pen, pending, world } = await writingRun();
+    const before = pen.current().value.text;
+    const next = before + "  \r\n\r\n" + extra + "\r\n";
+    const writing = openWriting(before);
+    check(writing, "No rich editor");
+    pen.connect({ settle: () => {}, apply: (text) => writing.revise(text) });
+    Object.assign(pending, { name: "document_write", input: { text: next } });
+    await owner.answer();
+    expect(first(await world.live()).value.text).toBe(next);
+    expect(pen.previousEdit()).toBe(before);
+    writing.dispose();
+  }
+});
+
+test("a pending edit waits until the input method commits the word", async () => {
+  const { owner, pen, results, world } = await writingRun();
+  pen.composition({ composing: true });
+  const pending = owner.answer();
+  await tick();
+  expect(results).toEqual([]);
+  expect(pen.change("Letter first", "Letter first 中文")).toBe(true);
+  pen.composition({ composing: false });
+  await pending;
+  expect(first(await world.live()).value.text).toBe("Letter first edited 中文");
+});
+
+test("a draft first saved and then deleted after Send cannot be reopened by the reply", async () => {
+  const { owner, world, pen, control, page, results } = await writingRun(true, true);
+  await pen.save();
+  expect(await world.erase(pen.current())).toBe(true);
+  control.showing = page.docs.open(first(await world.live()));
+  await owner.answer();
+  expect(first(results).error).toBe("unavailable");
+  expect(page.docs.pending().length).toBe(0);
+});
+
+test("startup removes expired write journals only after their window is gone", async () => {
+  const { client, disk, owner, turn } = await writingRun();
+  const expired = uuidv7(Date.now() - 26 * 60 * 60_000);
+  const recent = uuidv7(Date.now() - 5 * 60_000);
+  for (const id of [expired, recent]) {
+    await owner.writes.prepare(chat, { ...turn, id, document: undefined });
+  }
+  const left = async () => (await disk.connect().storage.heads()).map(({ chat }) => chat);
+  client();
+  await tick();
+  expect((await left()).includes("write-" + expired)).toBe(true);
+  owner.life.abort();
+  await tick();
+  client();
+  await tick();
+  const kept = await left();
+  expect(kept.includes("write-" + recent)).toBe(true);
+  expect(kept.includes("write-" + expired)).toBe(false);
+});
+
+test("a newer revision takes the keys waiting in the editor into account before replacing it", async () => {
+  const world = await model();
+  const page = world.open(device());
+  const original = await initial(world);
+  const pen = page.docs.open(original);
+  pen.connect({ settle: () => pen.change(original.value.text, "Letter first typed"), apply: () => false });
+  await page.remote.write({ ...original, value: { ...original.value, session: "other", text: "Elsewhere" } });
+  pen.receive(first(await world.live()));
+  expect(pen.current().value.text).toBe("Letter first typed");
+  await pen.save();
+  expect((await world.live()).map(({ value }) => value.text).sort()).toEqual(["Elsewhere", "Letter first typed"]);
   page.close();
 });

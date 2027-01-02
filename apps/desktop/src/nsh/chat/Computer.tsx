@@ -5,7 +5,7 @@ import type { AssistantMessage, GivenFile, Message, ToolPart } from "./engine/ty
 import { countText, sentences, t, type TextKey } from "./i18n";
 import { savedAs } from "./preview/FileCards";
 import { saveItem } from "./preview/save";
-import { hasFailed, isFolderStep, isOthersStep, workEnd } from "./reply-parts";
+import { hasFailed, isDocumentStep, isFolderStep, isOthersStep, workEnd } from "./reply-parts";
 import type { ChatStore } from "./store";
 
 const TOLD = "chat.computerStep";
@@ -79,16 +79,22 @@ function reasonOf(part: ToolPart): string {
 }
 
 /** What opens: a step, a thought, or several of them. */
-export function Line(props: { label: string; icon: "folder" | "computer" | "thought"; active: boolean; open: boolean; /** Whether there is something to open. */ opens?: boolean; onToggle: () => void; /** Beside it. */ children?: JSX.Element }) {
+export function Line(props: { label: string; accessibilityLabel?: string; icon: "folder" | "computer" | "thought" | "link" | "document"; active: boolean; open?: boolean; /** Whether there is something to open. */ opens?: boolean; onToggle: () => void; /** Beside it. */ children?: JSX.Element }) {
   return (
-    <PressTarget disabled={props.opens === false} accessibilityLabel={props.label} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
+    <PressTarget disabled={props.opens === false} accessibilityLabel={props.accessibilityLabel ?? props.label} accessibilityState={props.open === undefined ? undefined : { expanded: props.open }} onPress={props.onToggle}
       class={`-ml-2 min-h-7 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 ${props.opens === false ? "" : LIT_QUIET}`}>
-      <If when={props.active || props.icon === "thought"} else={<Icon source={props.icon === "folder" ? icons.folder : icons.monitor} size={14} muted />}><WorkingMark working={props.active} /></If>
+      <If when={props.active || props.icon === "thought"} else={<Icon source={props.icon === "link" ? icons.link : props.icon === "document" ? icons.fileText : props.icon === "folder" ? icons.folder : icons.monitor} size={14} muted />}><WorkingMark working={props.active} /></If>
       <Text class={`${props.active ? "truncate" : "line-clamp-2"} min-w-0 shrink text-sm text-muted-foreground`}>{props.label}</Text>
       <If when={props.opens !== false}><Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted /></If>
       {props.children}
     </PressTarget>
   );
+}
+
+export function documentLabel({ name, state, error }: ToolPart, active: boolean) {
+  if (error) return t("document.writeFailed");
+  if (state === "input-available") return t(active ? "document.changing" : "document.interrupted");
+  return t(name === "document_create" ? "document.created" : "document.updated");
 }
 
 const iconOf = (part: ToolPart) => folderStep(part) ? "folder" as const : "computer" as const;
@@ -161,9 +167,12 @@ export async function saveGiven(store: ChatStore, file: GivenFile) {
   if (store.saveFile) await saveItem({ name: savedAs(file), load: () => store.engine.givenFile(file.blob!) }, store.saveFile);
 }
 
+const isComputerStep = (part: Message["parts"][number]): part is ToolPart =>
+  part.type === "tool" && !folderStep(part) && !isDocumentStep(part) && !isOthersStep(part);
+
 /** Whether the service saves the files after this reply: it had the computer to the end. */
 const saves = ({ parts }: AssistantMessage) => {
-  const steps = parts.filter((part): part is ToolPart => part.type === "tool" && !folderStep(part));
+  const steps = parts.filter(isComputerStep);
   return steps.length > 0 && !steps.some(({ error }) => known(ENDS, error));
 };
 
@@ -179,7 +188,7 @@ export const hasComputer = (message: Message | undefined) => message?.role === "
   && (message.status === "streaming" || (message.status === "done" && message.run.state === "open"));
 
 /** Whether its model used the computer. */
-export const hasStep = ({ parts }: AssistantMessage) => parts.some((part) => part.type === "tool" && !folderStep(part) && !isOthersStep(part));
+export const hasStep = ({ parts }: AssistantMessage) => parts.some(isComputerStep);
 
 /** What came of the work of a finished reply, in a sentence. Who stopped it hears that of the reply. */
 export function outcomeOf(message: AssistantMessage): string | undefined {

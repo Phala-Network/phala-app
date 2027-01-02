@@ -730,6 +730,12 @@ test("links are read only after a yes, which is asked once, and the text that wa
   await expect(page.getByRole("alertdialog").getByText("2. https://example.com/a这篇")).toBeVisible();
   await page.getByRole("button", { name: "Open the first", exact: true }).click();
   await expect(page.getByText("1 linked page was not read: https://example.com/c")).toBeVisible({ timeout: 20_000 });
+  const pages = page.getByRole("button", { name: "Read 1 page · 1 page not read" });
+  await pages.click();
+  await expect(reading).toBeVisible();
+  await expect(page.getByText("needs a sign-in")).toBeVisible();
+  await pages.click();
+  await expect(reading).toBeHidden();
   expect(elsewhere).toEqual([]);
 });
 
@@ -3230,9 +3236,11 @@ for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]]) {
     await expectAccessible(page, "a document");
     await text.getByText("Please send somebody").click({ clickCount: 3 });
     const menu = page.getByRole("toolbar", { name: "Change the selected text" });
-    await expect(menu.getByRole("button")).toHaveText(["Shorter", "More polite", "Reword", "Own wish…"]);
+    await expect(menu.getByRole("button")).toHaveText(["Edit with Phala…"]);
     await expectAccessible(page, "a document with a selection");
-    await menu.getByRole("button", { name: "More polite" }).click();
+    await menu.getByRole("button", { name: "Edit with Phala…" }).click();
+    await page.getByRole("textbox", { name: "What should be different?" }).fill("Make it more polite.");
+    await menu.getByRole("button", { name: "Change it" }).click();
     await expect(text.getByText("Could you please send somebody to repair it this week?")).toBeVisible();
     await panel.getByRole("button", { name: "Save the file" }).click();
     const word = page.waitForEvent("download");
@@ -3296,4 +3304,83 @@ test("the last words in a long document are kept when it is closed at once", asy
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await page.getByRole("button", { name: "Documents", exact: true }).click();
   await expect(page.getByRole("button", { name: /^Open Last words Line 0/ })).toBeVisible();
+});
+
+for (const width of [1280, 390]) test(`chat edits the same document and explains the change at ${width}`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 });
+  await open(page);
+  const editor = page.getByTestId("document");
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const ask = async (text) => {
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill(text);
+    await button("Send").click();
+  };
+  await ask("Write me a letter");
+  await expect(editor.getByText("Dear Mr. Wang,")).toBeVisible();
+  if (width === 390) await button("Done").click();
+  await expect(button("Document created")).toBeVisible();
+  await expect(button("Regenerate")).toBeVisible();
+  await ask("Make the second paragraph shorter.");
+  if (width === 1280) {
+    await editor.getByText("Alex Chen").click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" Jr.");
+  }
+  await expect(editor.getByText("There’s been no hot water since Monday.")).toBeVisible();
+  await button("Undo").click();
+  await expect(editor.getByText(/^The water heater in the kitchen/)).toBeVisible();
+  if (width === 1280) await expect(editor.getByText("Alex Chen Jr.")).toBeVisible();
+  await button("Done").click();
+  await expect(page.getByText(/I shortened the second paragraph/)).toBeVisible();
+  await button("Document updated").click();
+  await expect(editor.getByText(/^The water heater in the kitchen/)).toBeVisible();
+});
+
+test("discussion leaves the draft alone and an edit above the viewport keeps the reader’s place", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await open(page);
+  const editor = page.getByTestId("document");
+  const ask = async (text) => {
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill(text);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+  };
+  const replies = page.getByRole("button", { name: "Regenerate" });
+  await ask("Write me a letter");
+  await expect(replies).toHaveCount(1);
+  const original = await editor.innerText();
+  await ask("Is the letter polite?");
+  await expect(replies).toHaveCount(2, { timeout: 20_000 });
+  expect(await editor.innerText()).toBe(original);
+  await editor.getByText("Alex Chen").click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(Array.from({ length: 70 }, (_, i) => "\nLine " + i).join(""));
+  const scrolling = editor.locator(".nsh-scroll").first();
+  const position = () => scrolling.evaluate((node) => node.scrollTop);
+  await expect.poll(position).toBeGreaterThan(500);
+  await scrolling.evaluate((node) => { node.scrollTop = 500; });
+  await ask("Make the second paragraph shorter.");
+  await expect(editor.getByText("There’s been no hot water since Monday.")).toBeVisible();
+  expect(await position()).toBe(500);
+});
+
+test("two edits in one reply have one line and Undo crosses the change to plain Markdown", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await open(page);
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const ask = async (text) => {
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill(text);
+    await button("Send").click();
+  };
+  await ask("Write me a letter");
+  await expect(button("Regenerate")).toBeVisible();
+  await ask("Shorten the letter and add a picture of the heater.");
+  const field = page.getByRole("textbox", { name: "Text of the document" });
+  await expect(field).toHaveValue(/!\[Water heater\]\(heater.jpg\)/);
+  await expect(button("Regenerate")).toHaveCount(2);
+  await expect(button("Document updated")).toHaveCount(1);
+  await button("Undo").click();
+  await expect(button("Undo")).toBeEnabled();
+  await expect(page.getByTestId("document").getByText("There’s been no hot water since Monday.")).toBeVisible();
+  await button("Undo").click();
+  await expect(page.getByTestId("document").getByText(/^The water heater in the kitchen/)).toBeVisible();
 });

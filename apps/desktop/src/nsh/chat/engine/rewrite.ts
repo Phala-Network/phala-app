@@ -25,12 +25,6 @@ const ASK = `You edit one passage of a document for its author. The next message
 Write the passage anew as the wish asks. Keep its language, its meaning, its names, numbers and links, and its Markdown, unless the wish says otherwise. It must fit between the text before and after it, which you do not repeat.
 Answer with the new passage alone: no introduction, no quotes around it, no comment.`;
 
-export const REWRITE = {
-  shorter: "Make it shorter. Keep what matters.",
-  politer: "Make it more polite.",
-  reworded: "Say the same in other words.",
-} as const;
-
 export const rewriteInstructions = ASK;
 /** For the sample service. */
 export const isRewriteAsk = (instructions = "") => instructions.startsWith(ASK);

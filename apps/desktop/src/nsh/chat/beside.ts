@@ -94,8 +94,11 @@ export function createBeside({ service, storage, device, offered, confirmed, rea
   effect(() => { const one = shown(); return one && (() => untracked(() => void one.save())); });
   /** `stays`: it still goes along with the next question. */
   const close = (stays?: boolean) => chosen.update((one) => stays && one?.goes ? { ...one, shows: false } : undefined);
+  // A conflict can give a waiting pen a new id when it saves.
+  const unseen = new Set<Pen>();
   /** It is deleted, in whatever way: nothing of it goes anywhere. */
   const forget = (id: string) => {
+    for (const pen of unseen) if (pen.current().value.id === id) unseen.delete(pen);
     if (chosen()?.pen.current().value.id === id) chosen.set(undefined);
     listed.update(({ chat: one, all }) => ({ chat: one, all: all.filter(({ value }) => value.id !== id) }));
     taken.update((all) => Object.fromEntries(Object.entries(all).filter(([, file]) => file?.id !== id)));
@@ -153,7 +156,16 @@ export function createBeside({ service, storage, device, offered, confirmed, rea
     return [...stored.map((record) => ({ record })), ...own.map((one) => ({ record: one.current(), pen: one }))]
       .sort((a, b) => documentTitle(a.record.value).localeCompare(documentTitle(b.record.value)));
   });
-  const show = (pen: Pen) => chosen.set({ pen, shows: true, goes: true });
+  const sentFiles = new WeakMap<FilePart, Pen>();
+  const show = (pen: Pen) => {
+    unseen.delete(pen);
+    chosen.set({ pen, shows: true, goes: true });
+  };
+  const writer = (record: DocumentRecord) => {
+    const open = chosen()?.pen;
+    const pen = open?.current().value.id === record.value.id ? open : [...unseen].find((one) => one.current().value.id === record.value.id);
+    return pen && pen.current().chat === record.chat && !pen.deleted() ? pen : core()?.open(record, lettersIn(record.value.text));
+  };
   /** Whether another may be added. If not it says so. */
   const hasRoom = () => {
     const room = entries().length < MAX_DOCUMENTS;
@@ -171,10 +183,20 @@ export function createBeside({ service, storage, device, offered, confirmed, rea
       if (hasRoom()) show(core()!.open({ chat: here()!, from, text }, lettersIn(text)));
     },
     open({ record, pen }: Entry) {
-      const open = chosen()?.pen;
-      show(pen ?? (open?.current().value.id === record.value.id ? open : core()!.open(record, lettersIn(record.value.text))));
+      const next = pen ?? writer(record);
+      if (next) { next.receive(record); show(next); }
     },
-    forget, service, taken,
+    forget, service, taken, sentFiles,
+    writing: {
+      service, letters: lettersIn,
+      source: (file: FilePart) => sentFiles.get(file),
+      pen: writer,
+      show(pen: Pen, previous?: Pen) {
+        if (here() === pen.current().chat && (!shown() || shown() === previous && pen !== previous)) show(pen);
+        else if (pen !== shown() && pen.previousEdit()) unseen.add(pen);
+      },
+    },
+    target: () => chosen()?.pen,
     /** Ends the words of one that was deleted elsewhere. Tells whether it could. */
     discard: (one: Pen) => one.discard().then(() => { forget(one.current().value.id); return true; }, () => { notify(t("document.notDiscarded"), "danger"); return false; }),
     /** Whether words are on this page alone. */
@@ -216,10 +238,16 @@ export function documentDraft(beside: ReturnType<typeof createBeside>, unsent: R
     const { id } = chat;
     const take = (change: (attachments: readonly Attachment[]) => readonly Attachment[]) => unsent.writeDraft((draft) => ({ ...draft, attachments: change(draft.attachments) }), id);
     const files = file && documentFits(file, chat) ? [{ ...file, id: crypto.randomUUID() }] : [];
+    const pen = beside.target();
+    const attached = files[0];
+    if (attached && pen && pen.current().value.id === file?.id) beside.sentFiles.set(attached, pen);
     if (files.length) take((before) => [...before, ...files]);
     const gone = send();
     if (gone) beside.sent(file);
-    else if (files.length) take((after) => after.filter((part) => part.id !== files[0]?.id));
+    else if (attached) {
+      beside.sentFiles.delete(attached);
+      take((after) => after.filter((part) => part.id !== attached.id));
+    }
     return gone;
   }
   return { along, documentFits, hold, withDocument };

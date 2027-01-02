@@ -148,13 +148,29 @@ function ownChat(chat: Row, { newId, now, missing }: ImportOptions): Conversatio
   const found = rows(chat.messages).filter((message) => words(message.id) && (message.role === "user" || message.role === "assistant"));
   if (!id || !found.length) return undefined;
   const ids = new Map(found.map((message) => [message.id, newId()]));
+  // As long as the message it began from is unknown, a document is still one of the chat.
+  const restored = new Map<string, string>();
+  const documents = rows(chat.documents).flatMap(({ id, from, text, copy }): StoredDocument[] => {
+    const one: StoredDocument = { role: "document", id: newId(), from: ids.get(from) ?? "", session: newId(), text: text as string, ...copy === true && { copy } };
+    if (!validDocument(one)) return [];
+    if (typeof id === "string") restored.set(id, one.id);
+    return [one];
+  });
   let whole = !chat.partial && Array.isArray(chat.messages) && found.length === chat.messages.length && ids.size === found.length;
   const messages = found.map((message): Message => {
     const createdAt = isTime(message.createdAt) ? message.createdAt : undefined;
     const base = {
       id: ids.get(message.id)!, parentId: ids.get(message.parentId) ?? null, ...writtenAt(message.undated === true ? undefined : createdAt, createdAt ?? now), erased: message.erased === true || undefined,
       ...Number.isSafeInteger(message.order) && { order: Number(message.order) },
-      parts: rows(message.parts).filter(isPart).map((part) => part.type === "image" ? ownImage(part, newId(), missing) : part.type === "file" ? { ...part, id: newId() } : withoutFile(part)),
+      parts: rows(message.parts).filter(isPart).map((part) => {
+        if (part.type === "image") return ownImage(part, newId(), missing);
+        if (part.type === "file") return { ...part, id: newId() };
+        if (part.type === "tool" && part.name.startsWith("document_") && part.output?.text) {
+          const text = restored.get(part.output.text);
+          if (text) return withoutFile({ ...part, output: { ...part.output, text } });
+        }
+        return withoutFile(part);
+      }),
     };
     if (!Array.isArray(message.parts) || message.parts.length !== base.parts.length || (message.parentId && !base.parentId)
       || rows(message.parts).some((part, index) => part.type === "image" && base.parts[index]?.type !== "image")) whole = false;
@@ -170,11 +186,6 @@ function ownChat(chat: Row, { newId, now, missing }: ImportOptions): Conversatio
   const origin = row(chat.imported);
   const old = origin.from === "RedPill" && whole && words(origin.account) && words(origin.digest)
     ? { account: words(origin.account), digest: words(origin.digest) } : undefined;
-  // As long as the message it began from is unknown, a document is still one of the chat.
-  const documents = rows(chat.documents).flatMap(({ from, text, copy }): StoredDocument[] => {
-    const one: StoredDocument = { role: "document", id: newId(), from: ids.get(from) ?? "", session: newId(), text: text as string, ...copy === true && { copy } };
-    return validDocument(one) ? [one] : [];
-  });
   return {
     id: newId(), title: words(title) ?? "", renamed, pinned, archived, project, createdAt, updatedAt: Number(chat.updatedAt) || createdAt, messages, ...documents.length && { documents },
     imported: { ...(words(origin.from) && words(origin.id) && (origin.from !== "RedPill" || old) ? { ...old, from: origin.from as ImportSource, id: origin.id as string } : { from: "Phala", id }), at: now },

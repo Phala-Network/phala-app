@@ -43,6 +43,8 @@ interface FrameProps {
   mark?: JSX.Element;
   /** Buttons in its head, before the one that closes it. */
   actions?: JSX.Element;
+  /** Leave the keyboard with a field that moves into the sheet. */
+  autoFocusClose?: boolean;
   /** For a column beside its content: wider, and as high as it may be whatever it shows. */
   wide?: boolean;
   /** The width of a column as high as the sheet, which the head stands beside. The head stays the same one without it. What is beside the column starts with a `SheetHeadRoom`. */
@@ -103,7 +105,7 @@ export function SheetFrame(props: FrameProps): JSX.Element {
   const register = PageSheets();
   if (register) cleanup(register());
   /** The first control has the focus at first, and Enter must not do one of the actions by surprise. */
-  const focusClose = (close: ViewRef) => { if (props.actions && platform.desktop) requestAnimationFrame(() => close.focus()); };
+  const focusClose = (close: ViewRef) => { if (props.actions && platform.desktop) requestAnimationFrame(() => { if (props.autoFocusClose !== false) close.focus(); }); };
   const taken = signal(0);
   const room = signal(0);
   const notices = signal(0);

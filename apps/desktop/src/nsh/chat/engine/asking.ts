@@ -157,7 +157,8 @@ export function createAsking(options: AskingOptions) {
         id: compaction.run.id, model, compaction: true, messages, summary: earlier && textOf(earlier), instructions: instructionsFor(conversation, alone),
       } });
     }
-    if (refused) waiting.set(compaction.id, replyId);
+    // Compaction may retry a question, never a write that may already have landed.
+    if (refused && !replyOf(id, replyId)?.parts.some((part) => part.type === "tool" && part.name.startsWith("document_"))) waiting.set(compaction.id, replyId);
   };
 
   /** Asks again for the reply that waited for this compaction, unless the user went on meanwhile. */

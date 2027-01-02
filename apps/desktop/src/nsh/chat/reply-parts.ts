@@ -1,5 +1,8 @@
 // What of a reply's parts has a place on the page.
+import type { StoredDocument } from "./engine/stored";
 import type { AssistantMessage, MessagePart, ToolPart } from "./engine/types";
+
+export type DocumentFor = (step: string, id?: string) => Pick<StoredDocument, "step" | "id" | "from"> | undefined;
 
 /** A part and its place in the reply. */
 export interface ShownPart { index: number; part: MessagePart }
@@ -8,44 +11,79 @@ export interface ShownPart { index: number; part: MessagePart }
  * Some models send an empty line as text in the middle of their thinking, or think of nothing at all. That is no
  * answer and no thought: the thinking goes on in the line that it has.
  */
-export function shownParts(parts: readonly MessagePart[]): ShownPart[] {
+export function shownParts(parts: readonly MessagePart[], documentFor?: DocumentFor, reply?: string): ShownPart[] {
   const shown: ShownPart[] = [];
+  const latest = new Map<string, number>();
+  let target = "";
   parts.forEach((part, index) => {
     if ((part.type === "text" || part.type === "reasoning") && !part.text.trim()) return;
+    if (part.type === "tool" && documentFor) {
+      const saved = documentFor(part.callId, part.name.startsWith("document_") ? part.output?.text : undefined);
+      // The document itself records the change, even if its acknowledgement was lost.
+      if (saved && (saved.step === part.callId || part.state === "output-available")) {
+        part = { type: "tool", callId: part.callId, input: {}, state: "output-available",
+          name: saved.from === reply ? "document_create" : "document_edit", output: { text: saved.id } };
+      }
+    }
+    if (part.type === "tool" && part.name.startsWith("document_")) {
+      if (part.name === "document_read") return;
+      // Only one draft can be edited in this question. A failed attempt has no id yet.
+      const created = part.name === "document_create";
+      const id = part.state === "output-available" && part.output?.text;
+      if (!created && id) target = id;
+      const key = created ? "new" : target;
+      if (id) latest.delete(created ? "new" : "");
+      latest.set(id || key, index);
+    }
     const last = shown.at(-1);
     if (part.type === "reasoning" && last?.part.type === "reasoning") {
       shown[shown.length - 1] = { index: last.index, part: { ...last.part, text: `${last.part.text}\n\n${part.text}`, ms: last.part.ms + part.ms } };
     } else shown.push({ index, part });
   });
-  return shown;
+  if (!latest.size) return shown;
+  const keep = new Set(latest.values());
+  return shown.filter(({ part, index }) => part.type !== "tool" || !part.name.startsWith("document_") || keep.has(index));
 }
 
 /** A step in a folder of the user's computer. Every device shows it, also those without access to folders. */
 export const isFolderStep = (part: MessagePart | undefined): part is ToolPart => part?.type === "tool" && part.name.startsWith("folder_");
 
+export const isDocumentStep = (part: ToolPart) => part.name.startsWith("document_");
+
 /** A step that an app did in a chat that was taken over from it. */
-export const isOthersStep = ({ name, error }: ToolPart) => !error && !name.startsWith("folder_") && !["run_command", "write_file", "edit_file", "give_file"].includes(name);
+export const isOthersStep = ({ name, error }: ToolPart) => !error && !name.startsWith("folder_") && !name.startsWith("document_") && !["run_command", "write_file", "edit_file", "give_file"].includes(name);
 
-const isWork = (part: MessagePart | undefined): part is ToolPart => part?.type === "tool" && !isOthersStep(part);
+const isWork = (part: MessagePart | undefined): part is ToolPart => part?.type === "tool" && !isDocumentStep(part) && !isOthersStep(part);
 
-/** What has a row of its own in the reply. `work`: a thought, or the steps in a folder or on the computer that follow one another, with the thoughts around them. */
+/** One line per kind of work between passages of the answer. Keep the first index as the line's key as steps arrive. */
 export interface ReplyRow extends ShownPart { work?: readonly ShownPart[] }
+
+function kindOf(part: MessagePart) {
+  if (part.type === "page") return "page";
+  if (part.type !== "tool" || isOthersStep(part)) return;
+  return isDocumentStep(part) ? "document" : isFolderStep(part) ? "folder" : "computer";
+}
 
 export function replyRows(shown: readonly ShownPart[]): ReplyRow[] {
   const rows: ReplyRow[] = [];
-  let work: ShownPart[] | undefined;
-  /** Where the steps of `work` are, once it has one. */
-  let place: "folder" | "computer" | undefined;
+  const groups = new Map<string, ShownPart[]>();
+  let current: ShownPart[] | undefined;
   for (const item of shown) {
-    const { part } = item;
-    const at = !isWork(part) ? undefined : isFolderStep(part) ? "folder" : "computer";
-    if (!at && part.type !== "reasoning") { rows.push(item); work = undefined; continue; }
-    if (!work || (at && place && at !== place)) {
-      rows.push({ ...item, work: work = [] });
-      place = undefined;
+    const kind = kindOf(item.part);
+    if (!kind && item.part.type !== "reasoning") {
+      rows.push(item);
+      groups.clear();
+      current = undefined;
+      continue;
     }
-    work.push(item);
-    place ??= at;
+    // A leading thought keeps its line when the first step begins.
+    if (kind && groups.size) current = groups.get(kind);
+    if (!current) {
+      current = [];
+      rows.push({ ...item, work: current });
+    }
+    current.push(item);
+    if (kind) groups.set(kind, current);
   }
   return rows;
 }

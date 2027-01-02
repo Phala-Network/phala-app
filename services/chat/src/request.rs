@@ -73,6 +73,7 @@ struct RunStart<'a> {
     research: Option<Plan>,
     computer: Option<ComputerIn>,
     folder: Option<crate::folder::Start>,
+    document: Option<crate::folder::Document>,
     reasoning: Option<Reasoning>,
     #[serde(borrow)]
     parts: Option<&'a RawValue>,
@@ -290,7 +291,20 @@ pub fn prepare(
     } else {
         computer
     };
-    let tools = Tools::new(web, local);
+    let mut tools = Tools::new(web, local);
+    let mut folder = start.folder;
+    if let Some(document) = start.document {
+        if compaction
+            || start.store.is_none()
+            || start.research.is_some()
+            || folder.is_some()
+            || !document.valid()
+        {
+            return Err(ErrorKind::InvalidRequest.into());
+        }
+        folder = Some(document.into());
+        tools = Some(Tools::with_document(tools));
+    }
     check_list(start.messages, MESSAGES)?;
     let messages: Vec<Message<'_>> = serde_json::from_str(start.messages.get()).map_err(invalid)?;
     if messages.is_empty() {
@@ -344,7 +358,7 @@ pub fn prepare(
         links: start.links,
         research: start.research,
         computer: start.computer,
-        folder: start.folder,
+        folder,
         parts,
         limit: start.limit,
         store: start.store,

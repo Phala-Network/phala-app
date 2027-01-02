@@ -92,14 +92,23 @@ once per backend version.
   `scripts/stage-*.mjs` put each of them into a folder of its own; `stage-home.mjs`
   makes a web app of the desktop's with sample data, for previews and tests.
 - The staged `web`, `phone`, `phone-service` and `desktop-service` targets can omit
-  `documents` and `computer` independently. Remove the name from that target in
+  `documents`, `document-writes` and `computer`. Remove the name from that target in
   `scripts/features.json`. Staging selects static imports under `chat/package`.
   The development entry `AppWithChat.tsx` uses the full sources. The source map
   check also builds every combination for the web and reads a saved chat with
-  both features omitted.
+  all three omitted. The folder demo also builds with all three enabled.
+- Between passages of an answer, each kind of work has one expandable line.
+  Steps keep their original indexes when the model switches between the computer,
+  folders, linked pages and documents. A single document action opens the saved
+  draft directly. Only the last change to each draft appears.
   - Without `documents`, the editor, draft writer and rewrite requests stay out.
     Every Chat app still understands, syncs, imports and backs up those records,
     including drafts left by an earlier package on the device.
+  - `document-writes` requires `documents`. With `documents.write` from the service,
+    questions can create a draft or change the one sent with the question. The app
+    fetches pending steps using a sealed run proof. It journals intent and result
+    on the sending device. Only a saved draft id goes into a successful tool step.
+    Old services still get the Markdown attachment. Selection editing is independent.
   - Without `computer`, settings and run preparation including uploads stay out.
     Old tool steps, files given by replies and removal of stored data still work.
 - Only the `desktop-folder-read` test variant includes `folder-read`. Staging

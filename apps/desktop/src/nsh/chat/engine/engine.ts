@@ -23,7 +23,7 @@ import {
   type Message, type MessagePart, type Project, type ProjectFile, type UserMessage, type WholeProject,
 } from "./types";
 
-interface EngineOptions extends Pick<RunsOptions, "folders" | "device" | "onReply" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "readsLinks" | "thinking" | "limit" | "nameOf">, Pick<ComputerOptions, "computerFor" | "originalOf"> {
+interface EngineOptions extends Pick<RunsOptions, "folders" | "writes" | "device" | "onReply" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "readsLinks" | "thinking" | "limit" | "nameOf">, Pick<ComputerOptions, "computerFor" | "originalOf"> {
   transport: ChatTransport;
   storage: ChatStorage;
   /** The account's id at the service, under which the settings are stored. */
@@ -128,7 +128,7 @@ export function createChatEngine(options: EngineOptions) {
   const { verify, prove } = proof;
   const runs = createRuns({
     transport, chats, records, proof, stopKey, now, answered, retryDelay, resting: () => resting,
-    folders: options.folders,
+    folders: options.folders, writes: options.writes,
     device: options.device, onReply: options.onReply, awaited: options.awaited, schedule: options.schedule,
     filesFor: (conversation) => asking.filesFor(conversation),
     ...createComputer({ chats, records, computerFor: options.computerFor, originalOf: options.originalOf, makeComputer: () => makeComputer() }),

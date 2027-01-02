@@ -126,6 +126,7 @@ async function saved() {
   const host = sampleFolders();
   const order: string[] = [];
   let waiting = false;
+  let offline = false;
   let review = false;
   let receipt = "";
   let stop = "";
@@ -136,8 +137,8 @@ async function saved() {
   host.control = async (account, request) => {
     const { action, phase, data } = JSON.parse(request);
     if (action === "recovery") return JSON.stringify({
-      rewinds: receipt ? { chat: JSON.parse(receipt) } : {},
       backups: review ? [{ chat: "chat", run: "r", step: "s", path: "mine.md", grant: "workshop", folder: "/Samples/Workshop", waiting: false }] : [],
+      rewinds: receipt ? { chat: JSON.parse(receipt) } : {},
       waiting: waiting ? { chat: ["mine.md"] } : {},
       review: review ? { chat: [{ path: "mine.md", run: "r", step: "s" }] } : {},
     });
@@ -154,8 +155,9 @@ async function saved() {
       receipt = request;
       before();
     }
-    if (phase === "files") {
-      receipt = JSON.stringify({ ...JSON.parse(receipt), phase: "chat", skipped: ["changed.md"] });
+    if (phase === "files" && offline) return receipt = JSON.stringify({ ...JSON.parse(receipt), phase: "paused", pristine: true, paused: ["drive.md"] });
+    if (phase === "files" || phase === "endHere") {
+      receipt = JSON.stringify({ ...JSON.parse(receipt), phase: "chat", paused: [], skipped: phase === "endHere" ? ["drive.md"] : ["changed.md"] });
       after();
     }
     if (phase === "draft") receipt = JSON.stringify({ ...JSON.parse(receipt), phase: "draft" });
@@ -195,10 +197,10 @@ async function saved() {
       engine.dispose();
       await tick();
     };
-    return { chat, engine, box, controls, close, folders };
+    return { chat, engine, box, controls, close, folders, editor };
   };
-  return { open, order, service, unplug: () => { waiting = true; }, reconnect: () => { waiting = false; review = true; }, branch: () => branch, crash: (at: string) => { stop = at; },
-    changeBefore: () => { before = () => { revision++; }; }, changeAfter: () => { after = () => { revision++; }; } };
+  return { open, order, service, offline: () => { offline = true; }, unplug: () => { waiting = true; }, reconnect: () => { waiting = false; review = true; }, branch: () => branch, crash: (at: string) => { stop = at; },
+    changeAfterPause: () => { revision++; }, changeBefore: () => { before = () => { revision++; }; }, changeAfter: () => { after = () => { revision++; }; } };
 }
 
 test("a change is told by whole lines, with three around it", () => {
@@ -292,5 +294,34 @@ test("refresh retries waiting copies even with the switch off and dismisses only
   await controls.dismiss("chat", "r", "s");
   expect(controls.review().size).toBe(0);
   expect(controls.backups().length).toBe(0);
+  await close();
+});
+
+test("a paused drive releases sending and End here names the files left out", async () => {
+  const data = await saved();
+  data.offline();
+  const { controls, editor, box, close } = await data.open();
+  await controls.rewind("chat", "second");
+  expect(controls.paused().get("chat")).toEqual(["drive.md"]);
+  expect(editor.blocked("chat")).toBe(false);
+  await controls.endHere("chat");
+  expect(controls.paused().size).toBe(0);
+  expect(controls.outcomes().get("chat")).toEqual(["drive.md"]);
+  expect(box.draft().text).toBe("second");
+  await close();
+});
+
+test("a paused first file cannot rewind a newer revision", async () => {
+  const data = await saved();
+  data.offline();
+  const { controls, editor, chat, box, close } = await data.open();
+  await controls.rewind("chat", "second");
+  data.changeAfterPause();
+  await controls.again("chat");
+  expect(controls.outcomes().get("chat")).toBe("changed");
+  expect(editor.blocked("chat")).toBe(false);
+  expect(activePath(chat()).length).toBe(4);
+  expect(box.draft().text).toBe("");
+  expect(data.order).toEqual(["prepare", "files", "cancel"]);
   await close();
 });

@@ -34,7 +34,8 @@ interface Point {
 }
 interface Pending {
   id: string;
-  phase: "prepare" | "files" | "chat" | "draft";
+  phase: "prepare" | "files" | "paused" | "chat" | "draft";
+  paused: string[];
   data: Point;
   pristine: boolean;
   skipped: string[];
@@ -84,6 +85,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
   const backups = signal<readonly (Backup & {chat: string; grant: string; folder: string; waiting: boolean})[]>([]);
   const review = signal<ReadonlyMap<string, readonly Backup[]>>(new Map());
   const waiting = signal<ReadonlyMap<string, readonly string[]>>(new Map());
+  const paused = signal<ReadonlyMap<string, readonly string[]>>(new Map());
   const outcomes = signal<ReadonlyMap<string, Outcome>>(new Map());
   const starting = signal(true);
   const blocked = (chat: string) => starting() || pending().has(chat);
@@ -106,20 +108,35 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       next.delete(chat);
       return next;
     });
-    const resume = async (chat: string, record: Pending) => {
+    const pause = (chat: string, paths?: readonly string[]) => paused.update((all) => {
+      const next = new Map(all);
+      if (paths) next.set(chat, paths); else next.delete(chat);
+      return next;
+    });
+    const resume = async (chat: string, record: Pending, end: boolean) => {
       const { id, data } = record;
       const advance = (phase: string) => control<Pending>("rewind", { chat, id, phase });
-      if (record.phase === "prepare" || (record.phase === "files" && record.pristine)) {
+      if (record.phase === "prepare" || ((record.phase === "files" || record.phase === "paused") && record.pristine)) {
         await engine.refresh(chat);
         const current = find(chat);
         if (!current || current.state !== data.revision || current.body || current.behind || current.binnedUntil ||
           !activePath(current).some((item) => item.id === data.message.id && !item.erased)) {
           await advance("cancel");
+          pause(chat);
           release(chat);
           throw conflict();
         }
       }
-      if (record.phase === "prepare" || record.phase === "files") record = await advance("files");
+      if (record.phase === "prepare" || record.phase === "files" || record.phase === "paused") {
+        record = await advance(end && record.phase === "paused" ? "endHere" : "files");
+      }
+      if (record.phase === "paused") {
+        pause(chat, record.paused);
+        release(chat);
+        note(chat, "stopped");
+        return;
+      }
+      pause(chat);
       if (record.phase === "chat") {
         if (record.skipped.length) await status();
         await engine.refresh(chat);
@@ -148,12 +165,22 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       release(chat);
       return stayed;
     };
-    const finish = async (chat: string, record: Pending) => {
+    const finish = async (chat: string, record: Pending, end = false) => {
       note(chat);
+      if (record.phase === "paused") {
+        pause(chat, record.paused);
+        if (box.waiting(chat) || find(chat)?.messages.some((m) => m.role === "assistant" && m.status === "streaming")) {
+          release(chat);
+          note(chat, "stopped");
+          return;
+        }
+        pending.update((all) => new Set(all).add(chat));
+      }
       try {
-        return await resume(chat, record);
+        return await resume(chat, record, end);
       } catch (error) {
         note(chat, pending().has(chat) ? "stopped" : "changed");
+        if (paused().has(chat)) release(chat);
         throw error;
       }
     };
@@ -171,20 +198,20 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       await status();
     };
     /** Goes on with one that could not be finished. */
-    const again = async (chat: string) => {
-      if (outcomes().get(chat) !== "stopped") return;
+    const again = async (chat: string, end = false) => {
+      if (outcomes().get(chat) !== "stopped" || (end && !paused().has(chat))) return;
       note(chat);
       try {
         const record = (await status())[chat];
-        if (record) await finish(chat, record);
-        else release(chat);
+        if (record) await finish(chat, record, end);
+        else { pause(chat); release(chat); }
       } catch {
-        if (pending().has(chat)) note(chat, "stopped");
+        if (pending().has(chat) || paused().has(chat)) note(chat, "stopped");
       }
     };
     retry = async (refresh) => {
       if (refresh || waiting().size) await status();
-      for (const chat of pending()) await again(chat);
+      for (const chat of new Set([...pending(), ...paused().keys()])) await again(chat);
     };
     const recover = async () => {
       try {
@@ -224,7 +251,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
     };
     const rewind = async (chat: string, messageId: string) => {
       const current = find(chat);
-      if (blocked(chat) || !current || current.temporary || current.binnedUntil || current.body || current.behind ||
+      if (blocked(chat) || paused().has(chat) || !current || current.temporary || current.binnedUntil || current.body || current.behind ||
         current.state === undefined || box.waiting(chat) || current.messages.some((m) => m.role === "assistant" && m.status === "streaming")) throw unavailable();
       const { message, runs } = from(chat, messageId);
       pending.update((all) => new Set(all).add(chat));
@@ -246,7 +273,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       }
       return finish(chat, record);
     };
-    return { look, rewind, recover, again, pending, outcomes, waiting, review, backups, dismiss, forget: (chat: string) => note(chat), enabled };
+    return { look, rewind, recover, again, endHere: (chat: string) => again(chat, true), paused, pending, outcomes, waiting, review, backups, dismiss, forget: (chat: string) => note(chat), enabled };
   };
   /** The text from before a change that could not be verified. */
   const copy = (chat: string, run: string, step: string) => host.read(account, JSON.stringify({ chat, run, step, backup: true }));

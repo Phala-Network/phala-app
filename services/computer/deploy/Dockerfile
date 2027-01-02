@@ -32,7 +32,7 @@ RUN sed -i -e 's|deb.debian.org/debian|snapshot.debian.org/archive/debian|g' \
       python3-pypdf python3-reportlab \
     && rm -rf /var/lib/apt/lists/* /var/log/* /var/cache/ldconfig/* /var/cache/fontconfig/* \
     && find /usr -name __pycache__ -type d -prune -exec rm -rf {} + \
-    && mkdir /workspace \
+    && mkdir -p /workspace /usr/local/share/xlsx/office \
     && useradd --uid 1000 --home-dir /tmp --no-create-home user \
     && chage --lastday 20000 user \
     && rm -f /etc/shadow-
@@ -45,7 +45,7 @@ ADD --chmod=644 --checksum=sha256:bcfa227707681ffbecc0f0af5c4e7155407b3baaf5cec5
     ${XLSX}/scripts/office/soffice.py /usr/local/share/xlsx/office/
 ADD --chmod=644 --checksum=sha256:58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd \
     ${XLSX}/LICENSE.txt /usr/local/share/xlsx/
-COPY services/computer/deploy/xlsx-NOTICE.txt /usr/local/share/xlsx/NOTICE.txt
+COPY --chmod=644 services/computer/deploy/xlsx-NOTICE.txt /usr/local/share/xlsx/NOTICE.txt
 
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS computer
 COPY --from=gvisor /opt/gvisor /opt/gvisor

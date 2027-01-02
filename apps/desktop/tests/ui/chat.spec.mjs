@@ -3232,3 +3232,30 @@ for (const width of [1280, 390]) test(`chat edits the same document and explains
   await button("Document updated").click();
   await expect(editor.getByText(/^The water heater in the kitchen/)).toBeVisible();
 });
+
+test("discussion leaves the draft alone and an edit above the viewport keeps the reader’s place", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await open(page);
+  const editor = page.getByTestId("document");
+  const ask = async (text) => {
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill(text);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+  };
+  const replies = page.getByRole("button", { name: "Regenerate" });
+  await ask("Write me a letter");
+  await expect(replies).toHaveCount(1);
+  const original = await editor.innerText();
+  await ask("Is the letter polite?");
+  await expect(replies).toHaveCount(2, { timeout: 20_000 });
+  expect(await editor.innerText()).toBe(original);
+  await editor.getByText("Alex Chen").click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(Array.from({ length: 70 }, (_, i) => "\nLine " + i).join(""));
+  const scrolling = editor.locator(".nsh-scroll").first();
+  const position = () => scrolling.evaluate((node) => node.scrollTop);
+  await expect.poll(position).toBeGreaterThan(500);
+  await scrolling.evaluate((node) => { node.scrollTop = 500; });
+  await ask("Make the second paragraph shorter.");
+  await expect(editor.getByText("There’s been no hot water since Monday.")).toBeVisible();
+  expect(await position()).toBe(500);
+});

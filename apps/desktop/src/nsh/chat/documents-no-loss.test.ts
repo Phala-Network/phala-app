@@ -1027,7 +1027,7 @@ async function writingRun(open = true) {
     role: "user", id: "question", parentId: null, createdAt: 2,
     parts: [{ type: "file", id: "attached", name: "Letter.md", text: original.value.text, size: 12, mediaType: "text/markdown" }],
   }] };
-  const control = { enabled: true, lose: false, fetch: async () => {}, calls: 0 };
+  const control = { enabled: true, lose: false, fetch: async () => {}, calls: 0, showing: pen };
   const results: FolderResult[] = [];
   const pending: FolderStep = { step: crypto.randomUUID(), name: "document_edit", input: { old: "first", text: "first edited" }, remaining_ms: 120_000 };
   const transport = idleService({
@@ -1043,7 +1043,9 @@ async function writingRun(open = true) {
   const client = (on = disk, here = page) => {
     const life = new AbortController();
     const writes = createWrites(Promise.resolve(on.connect().storage), transport, () => control.enabled, {
-      service: here.remote, source: () => open ? pen : undefined, pen: (record) => here.docs.open(record), letters: (text) => text.length, show: () => {},
+      service: here.remote, source: () => open ? pen : undefined,
+      pen: (record) => here === page && control.showing.current().value.id === record.value.id ? control.showing : here.docs.open(record),
+      letters: (text) => text.length, show: () => {},
     }, life.signal);
     return { life, writes, answer: () => writes.answer(chat, source.from, turn.id, life.signal) };
   };
@@ -1100,13 +1102,24 @@ test("a stale edit or whole rewrite is refused until the current words are read"
   await owner.writes.finish(turn.id);
 });
 
-test("Stop, expiry, a disabled feature and a question without a request to edit leave the draft alone", async () => {
-  for (const reason of ["stop", "expired", "off", "discuss"]) {
+test("closing and reopening the same draft during a reply keeps typing in the new editor", async () => {
+  const { owner, turn, pen, page, control, world } = await writingRun();
+  const reopened = page.docs.open(pen.current());
+  control.showing = reopened;
+  reopened.change("Letter first", "Letter first typed again");
+  await owner.answer();
+  expect(reopened.current().value.text).toBe("Letter first edited typed again");
+  expect((await world.live()).map(({ value }) => value.text)).toEqual(["Letter first edited typed again"]);
+  await owner.writes.finish(turn.id);
+});
+
+test("Stop, expiry and a disabled feature leave the draft alone", async () => {
+  for (const reason of ["stop", "expired", "off"]) {
     const { owner, turn, control, pending, pen, results } = await writingRun();
     if (reason === "expired") pending.remaining_ms = 0;
     if (reason === "off") control.enabled = false;
     if (reason === "stop") control.fetch = () => owner.writes.finish(turn.id);
-    if (reason !== "discuss") await owner.answer();
+    await owner.answer();
     expect(results).toEqual([]);
     expect(pen.current().value.text).toBe("Letter first");
     await owner.writes.finish(turn.id);

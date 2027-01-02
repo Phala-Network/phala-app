@@ -91,7 +91,9 @@ export function createWrites(device: Promise<ChatStorage | undefined>, transport
     } });
     const base = create ? fresh() : current ?? target;
     if (!base || (!base.revision && all.length >= MAX_DOCUMENTS)) return unavailable;
-    const pen = !create && owner.pen || page.pen(base);
+    // Closing and reopening the same document can give it a new editor.
+    if (!create && owner.pen && owner.pen.current().value.id !== target?.value.id) return unavailable;
+    const pen = page.pen(base);
     if (!pen || pen.deleted()) return unavailable;
     pen.settle();
     if (!create) {

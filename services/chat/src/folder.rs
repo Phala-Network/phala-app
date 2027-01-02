@@ -276,16 +276,17 @@ impl Job {
         } else {
             4096
         };
-        let input = serde_json::from_str::<Value>(&wish.arguments)
+        let parsed = serde_json::from_str::<Value>(&wish.arguments)
             .ok()
-            .filter(|v| v.is_object() && v.to_string().len() <= limit)
-            .unwrap_or(json!({}));
+            .filter(|v| v.is_object() && v.to_string().len() <= limit);
+        let empty = parsed.as_ref().is_some_and(|input| input == &json!({}));
+        let input = parsed.unwrap_or(json!({}));
         let valid = match document {
             Some(open) => match name.as_str() {
                 CREATE => input["text"].is_string(),
                 EDIT => open && input["old"].is_string() && input["text"].is_string(),
                 WRITE => open && input["text"].is_string(),
-                VIEW => open,
+                VIEW => open && empty,
                 _ => false,
             },
             None => {

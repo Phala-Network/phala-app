@@ -60,7 +60,7 @@ export function serviceTransport({ service, inVault, chats, platform }: {
     return JSON.parse(fromUtf8(await readAll(reply.body)));
   };
   return {
-    folder: folderEngine && exchange,
+    folder: typeof folderEngine === "function" ? exchange : undefined,
     document: writesDocuments ? exchange : undefined,
     verify: service.verify,
     listModels: async (signal) => chatModels(await service.ask({ method: "GET", path: "/v1/models", signal })),

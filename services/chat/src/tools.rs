@@ -204,10 +204,12 @@ impl Tools {
         if name.starts_with("document_") && self.all().any(|t| t == Tool::Document) {
             return Tool::Document;
         }
-        match self.second {
-            Some(second) if ![search::NAME, page::NAME].contains(&name) => second,
-            _ => self.first,
+        if [search::NAME, page::NAME].contains(&name) {
+            return self.first;
         }
+        self.all()
+            .find(|tool| !matches!(tool, Tool::Web(_)))
+            .unwrap_or(self.first)
     }
 
     /// As the model is told of them.
@@ -378,6 +380,19 @@ mod tests {
         assert_eq!(both.remaining(10, 1), Some(Tool::Folder.into()));
         assert_eq!(both.remaining(1, 32), Some(both.first.into()));
         assert_eq!(both.remaining(10, 32), None);
+    }
+
+    #[test]
+    fn offering_document_creation_keeps_commands_on_the_computer() {
+        let computer = Tool::Computer { edits: true };
+        for web in [None, Web::new(true, true)] {
+            let tools = Tools::with_document(Tools::new(web, Some(computer)));
+            assert_eq!(tools.named("run_command"), computer);
+            assert_eq!(tools.named("document_create"), Tool::Document);
+            if let Some(web) = web {
+                assert_eq!(tools.named("web_search"), Tool::Web(web));
+            }
+        }
     }
 
     #[test]

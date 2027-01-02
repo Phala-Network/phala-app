@@ -342,7 +342,15 @@ async fn document_steps_are_scoped_to_this_question(pool: PgPool) {
         ] {
             loop {
                 let event = stream.event().await.unwrap();
-                if event["event"]["type"] == "tool" || event["event"]["type"] == "snapshot" {
+                let hint = &event["event"];
+                if hint["type"] == "tool"
+                    || hint["parts"]
+                        .as_array()
+                        .and_then(|parts| parts.last())
+                        .is_some_and(|part| {
+                            part["name"] == name && part["state"] == "input-available"
+                        })
+                {
                     break;
                 }
             }

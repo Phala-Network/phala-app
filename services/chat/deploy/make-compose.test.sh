@@ -16,7 +16,7 @@ jq -n --arg commit "$(zeros 40)" --arg digest "$(zeros 64)" '{
   image: "ghcr.io/example/chat@sha256:\($digest)", commit: $commit, instances: ["https://one.example.test", "https://two.example.test"],
   origins: ["https://chat.example.test"], gateway: "https://gateway.example.test/v1", transcription_model: "speech", searches_per_day: 50,
   database: {settings: "database.json", authority: "ca.crt"}, list: {url: "https://list.example.test", root: "root.json"}}' >least.json
-jq '. + {links: false, documents: true, guests: {code_sha256: "00", places: 30}, push: {contact: "mailto:chat@example.test"}, computer: {release: "computer.json"}}' least.json >all.json
+jq '. + {links: false, documents: true, folder: ["folder-read"], guests: {code_sha256: "00", places: 30}, push: {contact: "mailto:chat@example.test"}, computer: {release: "computer.json"}}' least.json >all.json
 # made <settings>: the compose, and the settings in it as the program reads them.
 made() {
     "$here/make-compose.sh" "$1.json" https://one.example.test >"$1.compose"
@@ -27,10 +27,10 @@ made() {
     "$here/../release-list/check-compose.sh" chat-entry.json "$1.app" >/dev/null || fail "the rules refuse what it makes of $1.json"
 }
 made least; made all
-jq -e '.gateway_releases.list.root.signed.price == "$5" and .documents == false and .push == null and .computer == null' least.settings >/dev/null || fail "the least settings are not as given"
+jq -e '.gateway_releases.list.root.signed.price == "$5" and .folder == [] and .documents == false and .push == null and .computer == null' least.settings >/dev/null || fail "the least settings are not as given"
 jq -e '.search | has("links") | not' least.settings >/dev/null || fail "changed search defaults"
 jq -e '.search.links == false' all.settings >/dev/null || fail "links is not passed through"
-jq -e '.documents == true' all.settings >/dev/null || fail "documents is not passed through"
+jq -e '.folder == ["folder-read"] and .documents == true' all.settings >/dev/null || fail "folder or documents was not passed through"
 
 # Without the two that are left out on purpose: of a throwaway machine, and for sharing (SPEC §9).
 fields=$(sed -n '/^struct Settings {/,/^}/s/^    \([a-z_]*\): .*/\1/p' "$program" | grep -vx -e test_machine -e share_page | sort)
@@ -40,7 +40,7 @@ secrets=$(grep -oE 'env::var\("[A-Z_]+"\)' "$program" | grep -oE '[A-Z_]{2,}' | 
 [ "$(jq -r '.services.chat.environment | keys[]' all.compose | sort)" = "$secrets" ] || fail "the program reads other secrets: $secrets"
 [ "$(jq -c '.services.chat.environment | keys' least.compose)" = '["DATABASE_PASSWORD","SEARCH_KEY"]' ] || fail "a secret that nothing needs"
 
-for wrong in '.links = "false"' '.push = {contact: "us"}' '.push.key = "secret"' '.computer.release = "root.json"' '.origin = []' '.instances = ["https://two.example.test", "https://three.example.test"]'; do
+for wrong in '.folder = false' '.folder = ["folder-create"]' '.links = "false"' '.push = {contact: "us"}' '.push.key = "secret"' '.computer.release = "root.json"' '.origin = []' '.instances = ["https://two.example.test", "https://three.example.test"]'; do
     jq "$wrong" all.json >wrong.json
     if "$here/make-compose.sh" wrong.json https://one.example.test >/dev/null 2>&1; then fail "it takes $wrong"; fi
 done

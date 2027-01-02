@@ -233,6 +233,7 @@ impl Job {
         if let Some(research) = self.research.take() {
             return self.research(research, &cache_key, deadline, held).await;
         }
+        let mut folder_steps = 0;
         for steps in 0.. {
             // The start or a step may have taken long, or the run was ended since.
             match self.renew_lease().await {
@@ -242,9 +243,16 @@ impl Job {
             }
             let has_room = |job: &Self| job.active.log.borrow().has_step_room();
             let gone = workspace.as_ref().is_some_and(|workspace| workspace.gone);
-            let has_step = |tools: &Tools| !gone && tools.has_step(steps) && has_room(self);
-            let tools = self.tools.filter(has_step);
-            let offer = tools.map_or_else(Vec::new, |tools| tools.offer(&self.links));
+            let tools = self
+                .tools
+                .filter(|_| !gone && has_room(self))
+                .and_then(|tools| tools.remaining(steps - folder_steps, folder_steps));
+            let mut offer = tools.map_or_else(Vec::new, |tools| tools.offer(&self.links));
+            if tools.is_some_and(|tools| tools.all().any(|tool| tool == Tool::Folder))
+                && let Some(folder) = &self.active.folder
+            {
+                offer.extend(folder.tools());
+            }
             let body = self.request.body(&added, offer, &cache_key);
             if tools.is_none() {
                 // It is not sent again.
@@ -259,12 +267,24 @@ impl Job {
                 return Outcome::Done(exchange);
             };
             let tool = tools.named(&wish.name);
+            // An exhausted folder search must never become a web search.
+            if self.active.folder.is_some()
+                && wish.name.starts_with("folder_")
+                && tool != Tool::Folder
+            {
+                return self.cut_off();
+            }
             if !has_room(self) {
                 return self.cut_off();
             }
-            // The first that it uses takes the other away.
-            self.tools = Some(tool.into());
+            // Only the remote computer and web exclude each other.
+            let folder = tools.all().find(|tool| *tool == Tool::Folder);
+            self.tools = Some(if folder.is_some() { tools } else { tool.into() });
             let step = match (tool, &mut *workspace) {
+                (Tool::Folder, _) => {
+                    folder_steps += 1;
+                    self.folder_step(wish, &exchange, deadline).await
+                }
                 (Tool::Computer { .. }, Some(workspace)) => {
                     if !workspace.has_room {
                         let allowance = &self.active.allowance;
@@ -278,13 +298,13 @@ impl Job {
                 }
                 (Tool::Web(web), _) => {
                     let (lookup, left) = web.take(&wish.name);
-                    self.tools = Some(Tool::Web(left).into());
+                    self.tools = Tools::new(left.available(), folder);
                     match lookup {
                         Lookup::Search => self.search(wish, &exchange, deadline).await,
                         Lookup::Page => {
                             let step = self.read_page(wish, &exchange, deadline, left).await;
                             if self.links.was_idle() {
-                                self.tools = Some(Tool::Web(web).into());
+                                self.tools = Tools::new(Some(web), folder);
                             }
                             step
                         }
@@ -531,10 +551,16 @@ impl Job {
 
     /// Saves the reply so far. False when the run was ended elsewhere.
     pub async fn save(&mut self) -> Result<bool> {
-        let Some(store) = &mut self.store else {
+        if self.store.is_none() {
             return Ok(true);
-        };
+        }
         let content = Zeroizing::new(self.active.log.borrow().record());
+        self.commit_reply(&content).await
+    }
+
+    /// A desktop step must never be handed out on the no-store path.
+    pub async fn commit_reply(&mut self, content: &[u8]) -> Result<bool> {
+        let store = self.store.as_mut().ok_or(ErrorKind::InvalidRequest)?;
         let mut writer = Writer::begin(&self.app.database.runs, self.vault).await?;
         let running = writer
             .set_run_state(self.id, RunState::Running, None)
@@ -542,7 +568,7 @@ impl Job {
         if running.is_err() {
             return Ok(false);
         }
-        write_and_commit(store, writer, self.vault, &content).await?;
+        write_and_commit(store, writer, self.vault, content).await?;
         Ok(true)
     }
 

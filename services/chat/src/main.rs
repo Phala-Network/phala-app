@@ -45,6 +45,8 @@ struct Settings {
     /// Advertise document editing after all clients understand the records.
     #[serde(default)]
     documents: bool,
+    #[serde(default)]
+    folder: Vec<chat_service::FolderBatch>,
     /// Without it no device is told of a reply while it is closed.
     push: Option<PushSettings>,
     /// Web origins that may call the service.
@@ -211,6 +213,7 @@ async fn serve() -> Result<(), Failure> {
         computer,
         limited_runs: settings.limited_runs,
         documents: settings.documents,
+        folder: settings.folder,
         push,
         origins: origins
             .map(|origin| HeaderValue::from_str(origin))

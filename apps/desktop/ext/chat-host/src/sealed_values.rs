@@ -125,6 +125,14 @@ impl SealedValues {
         Ok(Opened::Ready { items, unreadable })
     }
 
+    /// Only presence is needed to prevent sending an attached question when
+    /// its key is unavailable. Neither a folder name nor a path is in the filename.
+    #[cfg(feature = "folder-read")]
+    pub(crate) fn contains(&self, account: &str, key: &str) -> io::Result<bool> {
+        let _order = self.lock();
+        self.account_dir(account).join(file_name(key)).try_exists()
+    }
+
     /// Replaces an item in one step: a crash leaves the old one or the new one.
     pub fn set(&self, account: &str, key: &str, data: &str) -> io::Result<()> {
         let state = self.lock();

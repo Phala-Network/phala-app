@@ -5,6 +5,8 @@
 pub mod account;
 mod channel;
 mod copy;
+#[cfg(feature = "folder-read")]
+mod folder;
 #[cfg(feature = "microphone")]
 mod microphone;
 mod records;
@@ -34,6 +36,8 @@ fn module(registry: &mut Registry) {
         .module::<releases::ChatReleases>()
         .module::<values::ChatValues>()
         .module::<records::ChatRecords>();
+    #[cfg(feature = "folder-read")]
+    registry.module::<folder::ChatFolders>();
     #[cfg(feature = "microphone")]
     registry
         .module::<microphone::Microphone>()
@@ -50,4 +54,16 @@ async fn aside<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> 
 
 fn failure(code: &'static str, message: impl ToString) -> JsError {
     JsError::Error(message.to_string()).with_code(code)
+}
+
+#[test]
+fn folder_module_is_only_exposed_by_opt_in_builds() {
+    let modules = __nsh_native_module().module_specs();
+    let folders = modules.iter().find(|module| module.name == "ChatFolders");
+    assert_eq!(folders.is_some(), cfg!(feature = "folder-read"));
+    if let Some(module) = folders {
+        let mut names: Vec<_> = module.functions.iter().map(|f| f.name).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["choose", "control", "read"]);
+    }
 }

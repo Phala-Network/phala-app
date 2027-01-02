@@ -224,6 +224,9 @@ export type ChatErrorKind =
   | "accountUnsupported"
   /** Only invited people may use the service for now, and this account has not used a code yet. */
   | "notInvited"
+  | "folderUnavailable"
+  | "folderKeyLost"
+  | "folderNoKeyStore"
   | "invalidRequest"
   /** The service has too many runs of this chat or account, or writes this reply itself right now. */
   | "busy"
@@ -538,8 +541,22 @@ export interface TurnStore {
   readTo?: number;
 }
 
+export interface FolderResult {
+  step: string;
+  text: string;
+  error?: "refused" | "invalid" | "tooLarge" | "unavailable";
+}
+
+export interface FolderStep {
+  step: string;
+  remaining_ms: number;
+  name: string;
+  input: Record<string, unknown>;
+}
+
 /** One question to a model. The service answers it in a run of its own. */
 export interface Turn {
+  folder?: { names: readonly string[]; batches: readonly string[]; token: string };
   /** The run's id, a UUIDv7 made on this device. */
   id: string;
   model: string;
@@ -646,6 +663,7 @@ export interface Transcript {
 
 /** What the service offers besides models. What is absent is not shown. */
 export interface Features {
+  folder?: readonly string[];
   /** `provider`: who gets the queries, by the name to show. `links`: it also reads pages that the user links. Absent in an older service, which refuses them. */
   search?: { provider: string; perDay: number; links?: boolean };
   /** A computer that the user's models may use. `maxFileBytes`, `maxFiles`: what a message may bring for it. */
@@ -679,6 +697,7 @@ export interface Features {
  * content or report analytics.
  */
 export interface ChatTransport {
+  folder?: (run: string, token: string, signal: AbortSignal, result?: FolderResult) => Promise<{ pending?: FolderStep }>;
   /**
    * Makes the checks before anything is encrypted to the service, and reports
    * after each one. Throws when one fails or could not be made. Unless `again`,

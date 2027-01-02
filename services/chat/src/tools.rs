@@ -12,6 +12,8 @@ const ID_LENGTH: usize = 256;
 const NAME_LENGTH: usize = 64;
 /// Searches and pages of one run together, with those that came to nothing.
 const LOOKUPS: usize = 10;
+/// Leave room for discovery, twenty documents and follow-up reads.
+const FOLDER_STEPS: usize = 32;
 
 /// What a run may do. Searches and pages count as one, and go together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,7 +22,10 @@ pub enum Tool {
     Web(Web),
     /// It may use the user's computer. Older clients do not know the step that edits a
     /// file.
-    Computer { edits: bool },
+    Computer {
+        edits: bool,
+    },
+    Folder,
 }
 
 /// The tools of a run. A page from the web must not steer commands, and no query may
@@ -60,6 +65,10 @@ impl Web {
         })
     }
 
+    pub fn available(self) -> Option<Self> {
+        (self.searches > 0 || self.pages > 0).then_some(self)
+    }
+
     /// Whether more pages can be read.
     pub fn has_page(self) -> bool {
         self.pages > 0
@@ -93,6 +102,7 @@ impl Web {
 impl Tool {
     fn offer(self, links: &Links) -> Vec<Value> {
         match self {
+            Self::Folder => vec![], // Job adds the tools with the run's folder names.
             Self::Web(web) => web.offer(links),
             Self::Computer { edits } => workspace::tools(edits),
         }
@@ -102,6 +112,7 @@ impl Tool {
         match self {
             // What opened nothing takes no page away, but a step.
             Self::Web(Web { searches, pages }) => (searches > 0 || pages > 0) && taken < LOOKUPS,
+            Self::Folder => taken < FOLDER_STEPS,
             Self::Computer { .. } => taken < workspace::STEPS,
         }
     }
@@ -114,12 +125,15 @@ impl Tool {
             }
             // Most runs never use it. It is taken at the first step.
             Self::Computer { .. } => 0,
+            // The log charges every escaped argument and result to the same
+            // reply limit. Reserve copies for the model and serialization.
+            Self::Folder => 4 * crate::reply::TEXT_LIMIT,
         }
     }
 
     fn arguments_length(self) -> usize {
         match self {
-            Self::Web(_) => 4096,
+            Self::Web(_) | Self::Folder => 4096,
             Self::Computer { .. } => workspace::ARGUMENTS_LENGTH,
         }
     }
@@ -140,8 +154,15 @@ impl Tools {
             let mut all = parts.iter().filter_map(|part| part["type"].as_str());
             all.any(|kind| kinds.contains(&kind))
         };
-        let (web, computer) = (used(&["search", "page"]), used(&["tool"]));
+        let web = used(&["search", "page"]);
+        let computer = parts.iter().any(|part| {
+            part["type"] == "tool"
+                && !part["name"]
+                    .as_str()
+                    .is_some_and(|name| name.starts_with("folder_"))
+        });
         let mut left = self.all().filter(|tool| match tool {
+            Tool::Folder => !computer,
             Tool::Web(_) => !computer,
             Tool::Computer { .. } => !web,
         });
@@ -165,11 +186,22 @@ impl Tools {
     /// As the model is told of them.
     pub fn offer(self, links: &Links) -> Vec<Value> {
         let mut offer: Vec<Value> = self.all().flat_map(|tool| tool.offer(links)).collect();
-        if self.second.is_some() {
+        if matches!(self.second, Some(Tool::Computer { .. })) {
             let about = &mut offer[0]["function"]["description"];
             *about = [about.as_str().unwrap_or_default(), EITHER].concat().into();
         }
         offer
+    }
+
+    /// Folder calls never use a web lookup, and vice versa.
+    pub fn remaining(self, other: usize, folder: usize) -> Option<Self> {
+        let mut left = self
+            .all()
+            .filter(|tool| tool.has_step(if *tool == Tool::Folder { folder } else { other }));
+        Some(Self {
+            first: left.next()?,
+            second: left.next(),
+        })
     }
 
     /// Whether a run that took so many steps may take another one.
@@ -179,6 +211,9 @@ impl Tools {
 
     /// What a run with them holds more from its start, besides its request.
     pub fn memory(self) -> usize {
+        if self.all().any(|tool| tool == Tool::Folder) {
+            return self.all().map(Tool::memory).sum();
+        }
         self.most(Tool::memory)
     }
 
@@ -298,6 +333,15 @@ mod tests {
             (vec![Search], true)
         );
         assert_eq!(Web::new(false, false), None);
+    }
+
+    #[test]
+    fn web_and_folder_steps_run_out_independently() {
+        let both = Tools::new(Web::new(true, true), Some(Tool::Folder)).unwrap();
+        assert_eq!(both.remaining(9, 31), Some(both));
+        assert_eq!(both.remaining(10, 1), Some(Tool::Folder.into()));
+        assert_eq!(both.remaining(1, 32), Some(both.first.into()));
+        assert_eq!(both.remaining(10, 32), None);
     }
 
     #[test]

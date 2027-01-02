@@ -129,6 +129,13 @@ function sampleChats(now: number): Conversation[] {
   const minutes = (n: number) => Math.max(now - n * 60 * 1000, new Date(now).setHours(0, 0, 0, 0));
   return [
     versions("announcement", noon - 9 * DAY),
+    conversation("folders", minutes(125), [{
+      title: "Workshop notes", prompt: "When is the workshop?", text: "The workshop starts at 10 am on Thursday.",
+      folderSteps: [
+        { type: "tool", name: "folder_list", callId: "list", input: { folder: 0, path: "" }, state: "output-available", output: { text: "agenda.md\nschedule.csv" } },
+        { type: "tool", name: "folder_read", callId: "read", input: { folder: 0, path: "agenda.md" }, state: "output-available", output: { text: "Thursday, 10 am — workshop" } },
+      ],
+    }], { model: GLM }),
     conversation("sql", minutes(12), [samples.sql], { model: GLM }),
     conversation("kyoto", minutes(95), [samples.kyoto]),
     conversation("house", noon - DAY - HOUR, [samples.heatPump, samples.sourdough, samples.quadratic, samples.report], { title: t("demo.longChat") }),
@@ -157,11 +164,11 @@ function sent(id: string, parentId: string | null, createdAt: number, text: stri
   return { role: "user", id, parentId, createdAt, parts: [...attachments, { type: "text", text }] };
 }
 
-function replied(id: string, parentId: string, createdAt: number, { reasoning, text }: Sample, model: string): AssistantMessage {
+function replied(id: string, parentId: string, createdAt: number, { reasoning, text, folderSteps }: Sample, model: string): AssistantMessage {
   return {
     role: "assistant", id, parentId, createdAt, model, status: "done",
     responses: [{ runId: id, model, receipt: { valid: true }, usage: { inputTokens: 1200, outputTokens: 300 } }], verification: { state: "verified" }, run: { id, cursor: 1, at: createdAt, state: "over" },
-    parts: [...(reasoning ? [{ type: "reasoning" as const, text: reasoning, ms: 4000 }] : []), { type: "text", text }],
+    parts: [...folderSteps ?? [], ...(reasoning ? [{ type: "reasoning" as const, text: reasoning, ms: 4000 }] : []), { type: "text", text }],
   };
 }
 

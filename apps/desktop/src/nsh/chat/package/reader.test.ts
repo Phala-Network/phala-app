@@ -1,4 +1,7 @@
 import { expect, test } from "nsh/test";
+import { filesNote, hasComputer } from "../Computer";
+import { applyEvent } from "../engine/reply";
+import type { AssistantMessage } from "../engine/types";
 import { idleService } from "../engine/fake-service";
 import { memoryStorage, memoryValues } from "../engine/storage";
 import { encode, recordsOf } from "../engine/stored";
@@ -29,5 +32,34 @@ test("a package reads and backs up a chat with a document even without its edito
   const backup = await store.beside.withDocuments([store.selected()]);
   expect(backup.chats[0]?.documents).toEqual([value]);
   expect([backup.unread.size, backup.missed]).toEqual([0, false]);
+  store.engine.dispose();
+});
+
+test("a folder step survives sync as part of the answer, without taking the remote computer", async () => {
+  const storage = memoryStorage();
+  const message: AssistantMessage = {
+    id: "answer", role: "assistant", parentId: "question", createdAt: 2, model: "m", parts: [],
+    run: { id: "run", at: 2, cursor: 0, state: "open" }, responses: [{ runId: "run", model: "m" }], status: "streaming",
+  };
+  const pending = applyEvent(message, { cursor: 1, at: 3, event: { type: "tool", call_id: "step", name: "folder_read", input: { folder: 0, path: "note.txt" } } });
+  expect(hasComputer(pending)).toBe(false);
+  const read = applyEvent(pending, { cursor: 2, at: 4, event: { type: "tool_output", text: "two" } });
+  const done = applyEvent(read, { cursor: 3, at: 5, event: { type: "tool_result" } });
+  expect(filesNote({ ...done, status: "done" })).toBe(undefined);
+  const answer = applyEvent(done, { cursor: 4, at: 6, event: { type: "text", text: "Two." } });
+  const chat = "folder";
+  for (const record of recordsOf({
+    id: chat, title: "Notes", chosen: {}, createdAt: 1, updatedAt: 6,
+    messages: [
+      { role: "user", id: "question", parentId: null, createdAt: 1, parts: [{ type: "text", text: "How many?" }] },
+      { ...answer, status: "done", run: { ...answer.run, state: "over" } },
+    ],
+  })) await storage.write(record);
+  const store = createChatStore({ account: "owner", device: memoryValues(), storage, selected: chat, online: () => true, transport: idleService() });
+  await store.loaded;
+  await store.engine.readAll([chat]);
+  expect(store.messages().map(textOf)).toEqual(["How many?", "Two."]);
+  const step = store.messages()[1]?.parts[0];
+  expect(step?.type === "tool" && [step.name, step.state, step.output?.text]).toEqual(["folder_read", "output-available", "two"]);
   store.engine.dispose();
 });

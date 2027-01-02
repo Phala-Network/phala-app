@@ -1,7 +1,7 @@
 import { announce, cleanup, createMotion, effect, keyboardFrame, keymap, lifecycle, platform, Scroll, signal, Storage, Text, untracked, View, type ViewRef, windowSize, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
-import { ActionMenu, Button, Hint, Icon, IconButton, icons, isCovered, isPhone, isTiny, LIT_QUIET, PressTarget, sizeOf, SWAP, TONE_TEXT, toneColor, type IconSource, WRITING } from "../ui";
+import { ActionMenu, Button, Hint, Icon, IconButton, icons, isCovered, isLow, isPhone, isTiny, LIT_QUIET, PressTarget, sizeOf, SWAP, TONE_TEXT, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri, takeOne } from "./attachments";
 import { type Dictated, type DictationField, withSpoken } from "./dictation";
@@ -356,8 +356,11 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   const fits = () => !shown() || (measurable() && (!row() || line() <= row() - ADD - GAP - end() - 2 * BESIDE - 2));
   /** Somebody dictates into the empty field. The bar then takes its row, so that the box does not move. What went wrong needs more room. */
   const listens = () => Boolean(dictation()) && !text() && dictation()!.state().step !== "failed";
+  const hasFiles = () => Boolean(attachments().length || reading().length || document());
+  /** Leave room for the files and the line of tools on a phone turned on its side. The rest of the text scrolls in the field. */
+  const lines = () => cramped() ? 1 : hasFiles() && isLow() ? 2 : 7;
   /** One row, as long as there is nothing but one line of words: the field between its buttons. Else the text has the whole width, and the buttons stand below it. They all stay the same ones when that changes, with the keyboard's place and an open menu. */
-  const slim = () => fits() && !document() && !attachments().length && !reading().length && !cramped() && !props.editing && (!dictation() || listens()) && !researches() && !problems().length && !wrongModel() && !waits();
+  const slim = () => fits() && !hasFiles() && !cramped() && !props.editing && (!dictation() || listens()) && !researches() && !problems().length && !wrongModel() && !waits();
 
   /** Such a chat is only read. What was written for it is back once it is restored. */
   const binned = () => Boolean(store.selected().binnedUntil);
@@ -380,7 +383,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
             <IconButton ghost size="sm" label={t("composer.cancelEditing")} icon={icons.x} onPress={props.onEditEnd} />
           </View>
         </If>
-        <If when={!cramped() && (attachments().length + reading().length || document())}>
+        <If when={!cramped() && hasFiles()}>
           <Scroll horizontal fadingEdgeLength={FADE} keyboardShouldPersistTaps="handled" class="shrink-0 cursor-default" contentClass="flex-row gap-2 px-2 pt-2">
             <Each of={attachments()} key={({ id }) => id}>
               {(item) => (
@@ -408,7 +411,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               label={t("composer.message")}
               placeholder={props.editing || store.messages().length || store.selected().body ? undefined : t("composer.askAnything")}
               testID="composer"
-              maxLines={cramped() ? 1 : 7}
+              maxLines={lines()}
               value={text()}
               onChange={setText}
               onSubmit={send}

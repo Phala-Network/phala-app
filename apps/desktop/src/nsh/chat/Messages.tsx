@@ -405,6 +405,7 @@ export function Reply(props: {
   const moreAtError = () => Boolean(props.message.error) && props.message.error?.kind !== "verification" && !waiting();
   /** As they are stored. What one shows may be less: `shown`. */
   const parts = () => props.message.parts;
+  const requested = () => props.research ? linksFor(props.research.chat, props.message) : [];
   const planned = () => props.research?.offer && openPlan(props.research.chat, props.message, text());
   const work = computed(() => workIn(parts()));
   /** Open while it goes on, and folded behind its line once the report is there, unless the user says otherwise. */
@@ -413,7 +414,8 @@ export function Reply(props: {
   const onlyPlan = () => Boolean(planned()) && text().split("\n").filter((line) => line.trim()).length === planned()!.length;
   const started = () => Boolean(props.research?.chat && startedPlan(props.research.chat, props.message));
   /** Each part that shows, with its place among all. */
-  const visible = computed(() => onlyPlan() ? [] : shownParts(parts(), props.actions?.documentFor, props.message.id)
+  const resolved = computed(() => shownParts(parts(), { documentFor: props.actions?.documentFor, reply: props.message.id, requested: requested() }));
+  const visible = computed(() => onlyPlan() ? [] : resolved()
     .filter(({ index, part }) => (index >= work() || workOpen()) && (!started() || part.type !== "text")));
   const shown = computed(() => replyRows(visible()));
   const brokenStep = (index: number) => {
@@ -421,7 +423,7 @@ export function Reply(props: {
     return step?.type === "step" && step.notes === undefined && (!streaming() || parts().slice(index + 1).some(({ type }) => type === "step"));
   };
   /** The linked pages that the finished reply was written without. */
-  const unread = () => { const chat = props.research?.chat; return chat && props.message.status === "done" && !isPlan(chat, props.message) ? unreadLinks(linksFor(chat, props.message), parts()) : []; };
+  const unread = () => { const chat = props.research?.chat; return chat && props.message.status === "done" && !isPlan(chat, props.message) ? unreadLinks(requested(), parts()) : []; };
   const price = () => props.research?.offer?.().price;
   /** A research that broke off goes on behind its last notes. */
   const goesOn = () => props.last && work() > 0 && !streaming() && props.message.status !== "done";
@@ -441,7 +443,7 @@ export function Reply(props: {
   };
   /** The model has yet to write its first words, or reads what a search or a step gave. */
   const thinking = () => {
-    const last = shownParts(parts(), props.actions?.documentFor, props.message.id).at(-1)?.part;
+    const last = resolved().at(-1)?.part;
     return !last || (last.type === "search" && Boolean(last.sources ?? last.error)) || (last.type === "page" && Boolean(last.read ?? last.error)) || last.type === "step" || last.type === "steer" || (last.type === "tool" && last.state !== "input-available");
   };
   /** Whether the last words are still coming to the page. What stands below them waits, as it would be pushed down. */

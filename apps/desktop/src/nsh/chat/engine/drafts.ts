@@ -22,6 +22,8 @@ export interface Unsent extends Draft {
   computer?: boolean;
   /** Empty when the models were not known yet. */
   model?: string;
+  /** The reply this question waits for. */
+  queued?: { after: string };
   /** Written in a window that closed, beside the draft here. Only the user can send it. */
   held?: true;
   /** The message that this is another wording of. */
@@ -89,9 +91,9 @@ async function messagesIn({ chat: place, revision, data }: ChatRecord): Promise<
 /** A window holds its own lock for life. A second window can take what it left only under that same lock. */
 export function draftWindow(storage: ChatStorage, window: string) {
   const alone = storage.alone ?? inTurns();
-  const take = (other: string, work: () => Promise<void>, ifFree?: true) => alone(lockOf(other), work, ifFree);
+  const take = (other: string, work: () => Promise<void>, ifFree?: true) => (storage.recover ?? alone)(lockOf(other), work, ifFree);
   const hold = (until: Promise<void>, ifFree?: true) => new Promise<boolean>((resolve, reject) => {
-    take(window, () => { resolve(true); return until; }, ifFree).then(() => resolve(false), reject);
+    alone(lockOf(window), () => { resolve(true); return until; }, ifFree).then(() => resolve(false), reject);
   });
   return { alone, take, hold, holder: storage.holder };
 }
@@ -229,7 +231,7 @@ export function createRecords(storage: ChatStorage, window: string) {
     },
     /** Whether a start after this one could offer something else than a message that has gone, if that is not noted first: what it took in, what it said before it was changed in the queue, or all of it as nobody would look for it in its chat. */
     mustNote(message: Unsent) {
-      return [known.get(message.id)?.item, writing].some((before) => before?.id === message.id && (before.chat !== message.chat || (before.state === "waiting" && !sameWords(before, message))))
+      return [known.get(message.id)?.item, writing].some((before) => before?.id === message.id && (before.chat !== message.chat || (before.state === "waiting" && (before.queued || !sameWords(before, message)))))
         || Boolean(message.replaces?.some((taken) => known.has(taken.id)));
     },
 

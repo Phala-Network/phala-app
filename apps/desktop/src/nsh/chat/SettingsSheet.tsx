@@ -237,7 +237,7 @@ export function ChatSettings(props: ChatSettingsProps) {
           <If when={store.dictations.available()}><Text class="py-2 text-sm text-muted-foreground">{t("common.pair", { name: t("dictation.title"), value: aboutDictation(store.dictations) })}</Text></If>
         </Section>
         <Section title={t("settings.chats")}>
-          <SettingRow title={t("import.title")} description={t("import.setting")}>
+          <SettingRow title={t("import.title")} description={t(offered.oldChats ? "import.settingWithRedPill" : "import.setting")}>
             <Button label={t("import.open")} accessibilityLabel={t("import.title")} icon={icons.upload} disabled={store.history().state !== "ready"} onPress={() => props.onOpen("import")} />
           </SettingRow>
           <SettingRow title={t("archive.title")} description={store.archived().length ? countText("archive.count", store.archived().length) : none("archive.none")}>

@@ -730,7 +730,7 @@ test("links are read only after a yes, which is asked once, and the text that wa
   await expect(page.getByRole("alertdialog").getByText("2. https://example.com/a这篇")).toBeVisible();
   await page.getByRole("button", { name: "Open the first", exact: true }).click();
   await expect(page.getByText("1 linked page was not read: https://example.com/c")).toBeVisible({ timeout: 20_000 });
-  const pages = page.getByRole("button", { name: "Read 1 page · 1 page not read" });
+  const pages = page.getByRole("button", { name: "Last step failed · Read 1 page" });
   await pages.click();
   await expect(reading).toBeVisible();
   await expect(page.getByText("needs a sign-in")).toBeVisible();

@@ -165,8 +165,15 @@ export const vaultDevice: VaultDevice = {
   removeKey: async (account) => done((await store(database(databaseOf(account)), "keys", "readwrite")).delete(ACCOUNT_KEY)),
   openCopy: (account, vault) => copyOf(databaseOf(account), `copy/${vault}/`, "cursor/"),
   openDrafts: async (account, vault) => {
-    const values = valuesOf(databaseOf(account), `drafts/${vault}/`);
-    return { ...sealedStorage(plainStorage(values), await sealingKey(databaseOf(account), DRAFTS_KEY)), alone: values.alone, holder: values.holder };
+    const prefix = `drafts/${vault}/`;
+    const values = valuesOf(databaseOf(account), prefix);
+    // A suspended tab waiting for a close must not block the reloading tab. Only contenders that
+    // actually wake up take turns reading and claiming the records, under a second, exclusive lock.
+    const recover: SharedValues["alone"] = (key, work, ifFree) =>
+      navigator.locks.request(`${databaseOf(account)}/${prefix}${key}`, { mode: "shared", ifAvailable: Boolean(ifFree) }, async (lock) => {
+        if (lock) await values.alone(`recover/${key}`, work, ifFree);
+      });
+    return { ...sealedStorage(plainStorage(values), await sealingKey(databaseOf(account), DRAFTS_KEY)), alone: values.alone, holder: values.holder, recover };
   },
   tabsOf(account, vault) {
     const name = `${databaseOf(account)}/drafts/${vault}`;

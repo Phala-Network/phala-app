@@ -15,12 +15,14 @@ const data: OldData = {
   unread: [{ id: "c", failed: true }], manifest: { account: { id: "demo", email: "a@example.com" } },
 };
 
-async function choose(app: Awaited<ReturnType<typeof open>>) {
+async function choose(app: Awaited<ReturnType<typeof open>>, enabled = true) {
   await app.press("label:/^Account: /");
   await app.waitFor("text:Settings");
   await app.press("text:Settings");
   await app.press("role:tab[Chat]");
+  expect(app.texts().some((text) => text.includes("RedPill Chat"))).toBe(enabled);
   await app.press("label:Import chats");
+  expect(app.texts().some((text) => text.includes("RedPill Chat"))).toBe(enabled);
   await app.press("label:Choose file");
 }
 
@@ -105,7 +107,7 @@ test("while it is switched off the package is a file like any other that is no e
   await app.waitFor("label:/^Account: /", { timeout: 20_000 });
   const file = await packageOf(data);
   app.onPick(() => [{ name: "redpill-chats.zip", data: file }]);
-  await choose(app);
+  await choose(app, false);
   await app.waitFor("role:alert");
   expect(app.texts().some((text) => text.includes("RedPill account") || text === "Import and check")).toBe(false);
 }, 90_000);

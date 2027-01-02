@@ -472,6 +472,115 @@ function channel(): () => ErasedNews {
     return { tell: (news) => all.forEach((one) => { if (one !== own) one.notice(news); }), hear: (notice) => { own.notice = notice; } };
   };
 }
+test("two questions survive a reload mid-answer with another chat open in the first tab", async () => {
+  const disk = Promise.resolve(locked());
+  const tab = channel();
+  const [a, b] = [await device(), await device()];
+  a.addChat("other");
+  a.state.update((state) => ({ ...state, selectedId: "other" }));
+  const first = await a.start(disk, undefined, undefined, undefined, tab());
+  const second = await b.start(disk, undefined, undefined, undefined, tab());
+  second.write("one");
+  second.sendDraft("m");
+  await settle();
+  second.queueUp("two", "three");
+  await second.close();
+
+  const reload = await device(b);
+  const page = await reload.start(disk, undefined, undefined, undefined, tab());
+  expect(page.waiting()).toEqual(["two", "three"]);
+  reload.end();
+  await settle();
+  expect([reload.sent, page.waiting()]).toEqual([["two (m)"], ["three"]]);
+  reload.end();
+  await settle();
+  await first.close();
+  expect([a.sent, b.sent, reload.sent, page.waiting()]).toEqual([[], ["one (m)"], ["two (m)", "three (m)"], []]);
+});
+
+test("an older completed reply in the other tab cannot take a queue from a reload", async () => {
+  const disk = Promise.resolve(locked());
+  const tab = channel();
+  const a = await device();
+  a.engine.send({ text: "earlier" }, "m");
+  a.end();
+  const b = await device(a);
+  a.addChat("other");
+  a.state.update((state) => ({ ...state, selectedId: "other" }));
+  const first = await a.start(disk, undefined, undefined, undefined, tab());
+  const second = await b.start(disk, undefined, undefined, undefined, tab());
+  b.engine.send({ text: "one" }, "m");
+  second.queueUp("two");
+  await second.close();
+  const reload = await device(b);
+  const page = await reload.start(disk, undefined, undefined, undefined, tab());
+  expect(page.waiting()).toEqual(["two"]);
+  await first.close();
+});
+
+test("on a fresh start a queue behind a first question that never arrived is still recoverable", async () => {
+  const disk = Promise.resolve(locked());
+  const tab = channel();
+  const first = await (await device()).start(disk, undefined, undefined, undefined, tab());
+  first.write("one");
+  first.sendDraft("m");
+  await settle();
+  first.queueUp("two");
+  await first.close();
+  const app = await device();
+  app.state.update((all) => ({ ...all, selectedId: "new-chat", conversations: all.conversations.map((chat) => ({ ...chat, id: "new-chat" })) }));
+  const page = await app.start(disk, undefined, undefined, undefined, tab());
+  expect([page.waiting(), app.sent]).toEqual([["two"], []]);
+});
+
+test("the other tab follows a closed tab's queue offline and sends it once on reconnect without switching chats", async () => {
+  const disk = Promise.resolve(locked());
+  const tab = channel();
+  const b = await device();
+  b.engine.send({ text: "one" }, "m");
+  const a = await device(b);
+  a.addChat("other");
+  a.state.update((state) => ({ ...state, selectedId: "other" }));
+  const first = await a.start(disk, undefined, undefined, undefined, tab());
+  const second = await b.start(disk, undefined, undefined, undefined, tab());
+  second.write("two");
+  second.enqueueDraft("chosen");
+  second.queueUp("three");
+  a.online.set(false);
+  await second.close();
+  expect(a.woken.at(-1)).toBe(true);
+  a.end();
+  await settle();
+  expect(a.sent).toEqual([]);
+  a.online.set(true);
+  await settle();
+  expect(a.sent).toEqual(["two (chosen)"]);
+  a.end();
+  await settle();
+  expect([a.state().selectedId, a.sent, first.waiting()]).toEqual(["other", ["two (chosen)", "three (m)"], []]);
+});
+
+test("after sleep only the original device sends the queue for the original reply, even if the chat moved or its computer changed", async () => {
+  for (const change of ["none", "computer", "project", "reply"]) {
+    const phone = await device();
+    phone.engine.send({ text: "one" }, "m");
+    const page = await phone.start();
+    page.queueUp("two");
+    await page.close();
+    phone.end();
+    const other = await device();
+    other.state.set(phone.state());
+    await other.start();
+    expect(other.sent).toEqual([]);
+    const back = await device(phone);
+    if (change === "computer") back.turnOff();
+    if (change === "project") back.state.update((state) => ({ ...state, conversations: state.conversations.map((chat) => ({ ...chat, project: "elsewhere" })) }));
+    if (change === "reply") back.reply("done", "over", { id: "another" });
+    const awake = await back.start();
+    expect([back.sent, back.withComputer, awake.waiting()]).toEqual(change === "reply" ? [[], [], ["two"]] : [["two (m)"], ["two"], []]);
+  }
+});
+
 /** Something that the test ends when it likes. */
 const gate = () => {
   let open = () => {};

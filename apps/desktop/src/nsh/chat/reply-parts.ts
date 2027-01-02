@@ -1,4 +1,5 @@
 // What of a reply's parts has a place on the page.
+import { unreadLinks } from "./engine/links";
 import type { StoredDocument } from "./engine/stored";
 import type { AssistantMessage, MessagePart, PagePart, ToolPart } from "./engine/types";
 
@@ -11,7 +12,7 @@ export interface ShownPart { index: number; part: MessagePart }
  * Some models send an empty line as text in the middle of their thinking, or think of nothing at all. That is no
  * answer and no thought: the thinking goes on in the line that it has.
  */
-export function shownParts(parts: readonly MessagePart[], documentFor?: DocumentFor, reply?: string): ShownPart[] {
+export function shownParts(parts: readonly MessagePart[], { documentFor, reply, requested = [] }: { documentFor?: DocumentFor; reply?: string; requested?: readonly string[] } = {}): ShownPart[] {
   const shown: ShownPart[] = [];
   const latest = new Map<string, number>();
   let target = "";
@@ -34,6 +35,11 @@ export function shownParts(parts: readonly MessagePart[], documentFor?: Document
       const key = created ? "new" : target;
       if (id) latest.delete(created ? "new" : "");
       latest.set(id || key, index);
+    }
+    // notLinked has no address. Only a later successful read of the requested pages resolves it.
+    if (part.type === "page" && part.error === "notLinked" && requested.length) {
+      const read = parts.slice(index + 1).filter((later) => later.type === "page" && later.read);
+      if (!unreadLinks(requested, read).length) return;
     }
     const last = shown.at(-1);
     if (part.type === "reasoning" && last?.part.type === "reasoning") {

@@ -46,7 +46,7 @@ test("many steps are put together in no time", () => {
 test("the saved step determines what changed and which document the line opens", () => {
   const step = { type: "tool", callId: "s", state: "output-available", input: {}, output: { text: "other" } } as const;
   for (const name of ["document_create", "document_read", "run_command"]) {
-    const [shown] = shownParts([{ ...step, name }], () => ({ id: "letter", from: "earlier", step: "s" }), "reply");
+    const [shown] = shownParts([{ ...step, name }], { documentFor: () => ({ id: "letter", from: "earlier", step: "s" }), reply: "reply" });
     expect(shown?.part).toMatchObject({ name: "document_edit", output: { text: "letter" } });
   }
 });
@@ -68,4 +68,17 @@ test("cloud work continues around a document edit and page details keep their or
   const page: MessagePart = { type: "page", address: "https://example.com/" };
   const parts = [step("run_command"), step("document_edit"), step("write_file"), page, page, text("Done")];
   expect(replyRows(shownParts(parts)).map(({ index, work }) => work ? work.map((item) => item.index) : index)).toEqual([[0, 2], [1], [3, 4], 5]);
+});
+
+test("a later read of the requested page resolves only the earlier attempt with no valid page", () => {
+  const address = "https://example.org/park";
+  const missed: MessagePart = { type: "page", address: "", error: "notLinked" };
+  const read: MessagePart = { type: "page", address, read: { url: address, title: "Park", text: "Open", n: 1 } };
+  const failed: MessagePart = { type: "page", address, error: "unreachable" };
+  const indices = (parts: MessagePart[], links = [address]) => shownParts(parts, { requested: links }).map(({ index }) => index);
+  expect(indices([missed, text("Checking"), read], [address + "#top"])).toEqual([1, 2]);
+  expect(indices([missed, failed])).toEqual([0, 1]);
+  expect(indices([failed, read, missed])).toEqual([0, 1, 2]);
+  expect(indices([missed, read], ["https://example.org/other"])).toEqual([0, 1]);
+  expect(indices([missed, read], [])).toEqual([0, 1]);
 });

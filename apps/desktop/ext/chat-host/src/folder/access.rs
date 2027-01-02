@@ -223,6 +223,16 @@ impl<'a> Store<'a> {
         } else {
             vec![]
         };
+        // A decision on a waiting copy and another recovery attempt must not race.
+        #[cfg(feature = "folder-edit")]
+        let writer;
+        #[cfg(feature = "folder-edit")]
+        let _decision;
+        #[cfg(feature = "folder-edit")]
+        if let Action::DismissBackup { run, .. } = &action {
+            writer = self.writer(run)?;
+            _decision = writer.lock().map_err(|_| denied())?;
+        }
         let save = !matches!(action, Action::Resume { .. } | Action::Dismiss { .. });
         self.with(save, |handles, p| {
             if !selected(&action, handles, p)?

@@ -320,6 +320,7 @@ impl Store<'_> {
             run: run.into(),
             step: step.into(),
             grant: grant.id.clone(),
+            folder: None,
             path: input.path.clone(),
             hash: hash(after.as_bytes()),
             temporary: Uuid::new_v4().to_string(),
@@ -417,7 +418,7 @@ impl Store<'_> {
                                 && e.result.as_ref().is_some_and(|r| r["error"].is_null())
                                 && p.selected(chat).iter().any(|g| g.id == e.grant)
                         } else {
-                            e.uncertain
+                            e.protected()
                         }
                 })
                 .ok_or_else(denied)?;

@@ -345,6 +345,7 @@ impl Store<'_> {
             run: run.into(),
             step: step.into(),
             grant: grant.id.clone(),
+            folder: None,
             path,
             hash: hash(&bytes),
             temporary: format!(".{}.tmp", Uuid::new_v4()),

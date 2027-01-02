@@ -38,6 +38,8 @@ pub(super) struct Entry {
     pub(super) run: String,
     pub(super) step: String,
     pub(super) grant: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<PathBuf>,
     pub(super) path: String,
     pub(super) hash: String,
     pub(super) temporary: String,
@@ -55,8 +57,19 @@ pub(super) struct Entry {
 }
 
 impl Entry {
-    fn protected(&self) -> bool {
+    pub fn protected(&self) -> bool {
         self.kind == Kind::Changed && (self.result.is_none() || self.uncertain)
+    }
+
+    // Once the chat or permission is gone, recovery cannot write through it.
+    // Keep only unresolved originals for a decision in Trusted folders.
+    fn leave_for_review(&mut self, started: bool) -> bool {
+        if self.protected() || (self.kind == Kind::Changed && started) {
+            self.uncertain = true;
+            self.result.get_or_insert_with(|| unverified(&self.step));
+            return true;
+        }
+        false
     }
 
     pub fn keys(&self) -> [String; 2] {
@@ -124,7 +137,13 @@ impl Journal {
         self.entries.len() + self.late.len() != before
     }
 
-    pub fn detach(&mut self, id: &str, chat: Option<&str>, runs: &HashMap<String, Run>) {
+    pub fn detach(
+        &mut self,
+        id: &str,
+        chat: Option<&str>,
+        runs: &HashMap<String, Run>,
+        folder: Option<&PathBuf>,
+    ) {
         let mut last = HashMap::new();
         self.entries.retain_mut(|e| {
             if e.grant != id || chat.is_some_and(|c| c != e.chat) {
@@ -140,9 +159,10 @@ impl Journal {
                     r.skipped.push(e.path.clone());
                 }
             }
-            if e.protected() {
-                e.uncertain = true;
-                e.result.get_or_insert_with(|| unverified(&e.step));
+            if e.leave_for_review(false) {
+                if let Some(folder) = folder {
+                    e.folder = Some(folder.clone());
+                }
                 return true;
             }
             if e.result.is_none() || runs.contains_key(&e.run) {
@@ -163,7 +183,14 @@ impl Journal {
     }
 
     pub fn gone(&mut self, chats: &[String]) {
-        self.entries.retain(|e| !chats.contains(&e.chat));
+        self.entries.retain_mut(|e| {
+            !chats.contains(&e.chat)
+                || e.leave_for_review(
+                    self.rewinds
+                        .get(&e.chat)
+                        .is_some_and(|r| r.started && r.remaining.last() == Some(&e.temporary)),
+                )
+        });
         self.rewinds.retain(|chat, _| !chats.contains(chat));
         self.modes.retain(|chat, _| !chats.contains(chat));
         self.late.retain(|reply| !chats.contains(&reply.chat));

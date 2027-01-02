@@ -137,6 +137,7 @@ async function saved() {
     const { action, phase, data } = JSON.parse(request);
     if (action === "recovery") return JSON.stringify({
       rewinds: receipt ? { chat: JSON.parse(receipt) } : {},
+      backups: review ? [{ chat: "chat", run: "r", step: "s", path: "mine.md", grant: "workshop", folder: "/Samples/Workshop", waiting: false }] : [],
       waiting: waiting ? { chat: ["mine.md"] } : {},
       review: review ? { chat: [{ path: "mine.md", run: "r", step: "s" }] } : {},
     });
@@ -285,9 +286,11 @@ test("refresh retries waiting copies even with the switch off and dismisses only
   await folders.refresh();
   expect(controls.waiting().size).toBe(0);
   expect(controls.review().get("chat")).toEqual([{ path: "mine.md", run: "r", step: "s" }]);
+  expect(controls.backups()).toEqual([{ chat: "chat", run: "r", step: "s", path: "mine.md", grant: "workshop", folder: "/Samples/Workshop", waiting: false }]);
   await expect(controls.dismiss("chat", "r", "wrong")).rejects.toThrow("Different copy");
   expect(controls.review().size).toBe(1);
   await controls.dismiss("chat", "r", "s");
   expect(controls.review().size).toBe(0);
+  expect(controls.backups().length).toBe(0);
   await close();
 });

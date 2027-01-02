@@ -671,6 +671,7 @@ fn revocation_during_staging_reports_the_interruption_and_forgets_the_file() {
                 run: "r".into(),
                 step: "s".into(),
                 grant: grant.id.clone(),
+                folder: None,
                 path: "late.md".into(),
                 hash: hex::encode(Sha256::digest(bytes)),
                 temporary: ".staging.tmp".into(),

@@ -81,6 +81,7 @@ const unavailable = () => new ChatError("folderUnavailable", "Rewind is unavaila
 export function createEditor(account: string, host: NativeFolders, enabled: () => boolean) {
   const pending = signal<ReadonlySet<string>>(new Set());
   type Backup = { path: string; run: string; step: string };
+  const backups = signal<readonly (Backup & {chat: string; grant: string; folder: string; waiting: boolean})[]>([]);
   const review = signal<ReadonlyMap<string, readonly Backup[]>>(new Map());
   const waiting = signal<ReadonlyMap<string, readonly string[]>>(new Map());
   const outcomes = signal<ReadonlyMap<string, Outcome>>(new Map());
@@ -157,9 +158,10 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       }
     };
     const status = async () => {
-      const { rewinds, review: copies, waiting: drives } = await control<{
-        rewinds: Record<string, Pending>; review: Record<string, Backup[]>; waiting: Record<string, string[]>;
+      const { rewinds, review: copies, waiting: drives, backups: all } = await control<{
+        rewinds: Record<string, Pending>; review: Record<string, Backup[]>; waiting: Record<string, string[]>; backups: ReturnType<typeof backups>;
       }>("recovery");
+      backups.set(all ?? []);
       review.set(new Map(Object.entries(copies ?? {})));
       waiting.set(new Map(Object.entries(drives ?? {})));
       return rewinds;
@@ -244,7 +246,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       }
       return finish(chat, record);
     };
-    return { look, rewind, recover, again, pending, outcomes, waiting, review, dismiss, forget: (chat: string) => note(chat), enabled };
+    return { look, rewind, recover, again, pending, outcomes, waiting, review, backups, dismiss, forget: (chat: string) => note(chat), enabled };
   };
   /** The text from before a change that could not be verified. */
   const copy = (chat: string, run: string, step: string) => host.read(account, JSON.stringify({ chat, run, step, backup: true }));

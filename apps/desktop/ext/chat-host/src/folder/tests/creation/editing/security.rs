@@ -292,3 +292,77 @@ fn drive_missing_before_first_undo_does_not_finish_rewind() {
         assert_eq!(fs::read(file).unwrap(), b"my own text");
     });
 }
+
+#[test]
+fn deleted_chat_leaves_only_the_unresolved_copy_in_settings() {
+    for case in ["uncertain", "partial", "undo"] {
+        with_store(|store, root| {
+            let file = interrupted(store, root, case == "undo");
+            if case == "uncertain" {
+                fs::write(&file, "foreign").unwrap();
+                store.recovery().unwrap();
+            }
+            let away = root.with_extension("offline");
+            fs::rename(root, &away).unwrap();
+            let grant = saved(store)["grants"][0]["id"].as_str().unwrap().to_owned();
+            store
+                .control(Action::Gone {
+                    chats: vec!["one".into()],
+                })
+                .unwrap();
+            let status = store.recovery().unwrap();
+            fs::rename(away, root).unwrap();
+            assert_eq!(status["rewinds"], json!({}));
+            assert_eq!(
+                status["backups"],
+                json!([{"chat":"one","run":"r","step":"s","grant":grant,"folder":root,"path":"mine.md","waiting":false}]),
+                "{case}"
+            );
+            assert_eq!(saved(store)["grants"][0]["chats"], json!([]));
+            assert_eq!(
+                store.original("one", "r", "s", false).unwrap(),
+                b"my own text"
+            );
+            store
+                .control(Action::Remove {
+                    id: grant,
+                    chat: None,
+                })
+                .unwrap();
+            assert_eq!(store.recovery().unwrap()["backups"], status["backups"]);
+            store
+                .control(Action::DismissBackup {
+                    chat: "one".into(),
+                    run: "r".into(),
+                    step: "s".into(),
+                })
+                .unwrap();
+            assert!(store.original("one", "r", "s", false).is_err());
+            assert_eq!(store.recovery().unwrap()["backups"], json!([]));
+        });
+    }
+}
+
+#[test]
+fn waiting_copy_can_be_saved_without_waiting_for_the_drive() {
+    with_store(|store, root| {
+        interrupted(store, root, false);
+        let away = root.with_extension("offline");
+        fs::rename(root, &away).unwrap();
+        let status = store.recovery().unwrap();
+        fs::rename(away, root).unwrap();
+        assert_eq!(status["backups"][0]["waiting"], true);
+        assert_eq!(
+            store.original("one", "r", "s", false).unwrap(),
+            b"my own text"
+        );
+        store
+            .control(Action::DismissBackup {
+                chat: "one".into(),
+                run: "r".into(),
+                step: "s".into(),
+            })
+            .unwrap();
+        assert_eq!(store.recovery().unwrap()["backups"], json!([]));
+    });
+}

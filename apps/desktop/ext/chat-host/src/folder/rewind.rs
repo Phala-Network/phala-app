@@ -73,7 +73,19 @@ impl Store<'_> {
                     .or_default()
                     .push(json!({"path":entry.path,"run":entry.run,"step":entry.step}));
             }
-            Ok(json!({"rewinds":p.journal.rewinds,"review":review,"waiting":waiting}))
+            let mut backups = Vec::new();
+            for e in p.journal.entries.iter().filter(|e| e.protected()) {
+                let folder = p.grants.iter().find(|g| g.id == e.grant)
+                    .map(|g| &g.path).or(e.folder.as_ref());
+                backups.push(json!({
+                    "chat": e.chat, "run": e.run, "step": e.step, "path": e.path,
+                    "grant": e.grant, "waiting": !e.uncertain,
+                    "folder": folder.and_then(|p| p.to_str()).unwrap_or_default()
+                }));
+            }
+            Ok(json!({
+                "rewinds": p.journal.rewinds, "review": review, "waiting": waiting, "backups": backups
+            }))
         })
     }
 

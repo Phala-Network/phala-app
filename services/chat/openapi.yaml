@@ -1173,7 +1173,7 @@ paths:
           reply `[n]` stands for the mark, and the words of those lines are in
           `passages` of the page. That the model names them is its own word; that they
           stand in the page is checked.
-        - `invalidRequest` for a `compaction`, or when the feature `search` has no `links`.
+        - `invalidRequest` for a `compaction`, or unless `search.links` is true, including in research.
 
         **Deep research.** With `research` the run works through a plan that the user has
         seen, step after step, and then writes a report. Making the plan is a reply like

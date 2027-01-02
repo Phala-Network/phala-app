@@ -499,7 +499,7 @@ async fn features(State(app): State<App>, _member: Member) -> Json<Value> {
     }
     if let Some(search) = &app.search {
         features["search"] =
-            json!({ "provider": PROVIDER, "perDay": search.per_day(), "links": true });
+            json!({ "provider": PROVIDER, "perDay": search.per_day(), "links": search.links() });
         if search.research_steps() > 0 {
             features["research"] = json!({
                 "stepsPerDay": search.research_steps(),

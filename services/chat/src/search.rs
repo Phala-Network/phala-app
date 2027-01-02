@@ -51,6 +51,8 @@ pub struct SearchConfig {
     pub key: Zeroizing<String>,
     /// How often a person may search in a day.
     pub per_day: i32,
+    /// Whether a user may supply pages to open.
+    pub links: bool,
     /// How many steps of a deep research a person may have in a day.
     pub research_steps: i32,
 }
@@ -75,6 +77,10 @@ impl Search {
 
     pub fn per_day(&self) -> i32 {
         self.config.per_day
+    }
+
+    pub fn links(&self) -> bool {
+        self.config.links
     }
 
     pub fn research_steps(&self) -> i32 {
@@ -558,6 +564,7 @@ mod tests {
                 address: format!("http://{address}/search").parse().unwrap(),
                 key: "PLANTED".to_owned().into(),
                 per_day: 1,
+                links: true,
                 research_steps: 1,
             };
             let asked = Search::new(config, Client::new()).ask("PLANTED").await;

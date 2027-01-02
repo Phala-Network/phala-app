@@ -526,6 +526,31 @@ async fn the_bin_stops_a_research(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn without_links_search_and_research_still_work(pool: PgPool) {
+    let upstream = upstream().await;
+    let off = |config: &mut Config| config.search.as_mut().unwrap().links = false;
+    let home = Instance::start_with(&upstream, &pool, off).await;
+    let device = Device::new(home.address, "redpill", "sk-alice").await;
+    device.make_vault().await;
+    let features = device.get("/v1/features").await.json().await;
+    assert_eq!(features["search"]["links"], false);
+    assert!(features["research"].is_object());
+
+    let research = planned(&device, &["spring tides"]);
+    let chat = ChatOnDevice::new(&device);
+    let (run, _, mut start) = chat.first_run("curious", "When is high tide?");
+    start["search"] = true.into();
+    for (id, mut start) in [(run, start), (research.run, research.start)] {
+        start["messages"][0]["content"] = "See https://example.com/tides".into();
+        start["links"] = json!(["https://example.com/tides"]);
+        assert_eq!(device.put_run(id, &start).await.status, 400);
+        start.as_object_mut().unwrap().remove("links");
+        assert_eq!(device.put_run(id, &start).await.status, 201);
+        assert_eq!(device.ended(id).await["state"], "done");
+    }
+}
+
+#[sqlx::test(migrations = false)]
 async fn without_steps_a_day_there_is_no_research(pool: PgPool) {
     let upstream = upstream().await;
     let off = |config: &mut Config| config.search.as_mut().unwrap().research_steps = 0;

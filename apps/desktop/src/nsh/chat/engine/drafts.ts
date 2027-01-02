@@ -38,9 +38,12 @@ export interface Taken {
   chat?: string;
   text: string;
   files: readonly string[];
-  /** The one that was taken in. A later one has other words, and stays. Unset in what older versions wrote. */
+  /** The one that was taken in, or 0 if none was kept. A later one has other words, and stays. Unset in what older versions wrote. */
   revision?: number;
 }
+
+/** Whether this is a note of that very record. */
+const isNoteOf = (note: Taken, { revision, item }: { revision: number; item: Unsent }) => note.id === item.id && (note.revision ?? revision) === revision;
 
 export const takenOf = ({ id, chat, text, attachments }: Unsent): Taken => ({ id, chat, text, files: attachments.map((part) => part.id) });
 
@@ -120,11 +123,7 @@ export function createRecords(storage: ChatStorage, window: string) {
         return typeof item.text === "string" && Array.isArray(item.attachments) ? [{ revision, item: { ...item, window: item.window ?? OLD } }] : [];
       } catch { return []; }
     });
-    // A window that was frozen can write late that it took one in, which another window has gone on with since.
-    const revisions = new Map(items.map(({ item, revision }) => [item.id, revision]));
-    for (const { item } of items) item.replaces = item.replaces?.filter(({ id, revision }) => revision === undefined || (revisions.get(id) ?? revision) === revision);
-    const replaced = new Set(items.flatMap(({ item }) => item.replaces?.map(({ id }) => id) ?? []));
-    return { heads, items: items.sort((a, b) => b.item.order - a.item.order), replaced };
+    return { heads, items: items.sort((a, b) => b.item.order - a.item.order) };
   };
   /** Rejects when it cannot be read now: then nothing that names it is written, and nothing that has it is removed. */
   const pictureOf = async ({ id: message, replaces = [] }: Unsent, { id, dataUrl }: { id: string; dataUrl: string }) => {
@@ -136,27 +135,36 @@ export function createRecords(storage: ChatStorage, window: string) {
   const fill = async (item: Unsent): Promise<Unsent> => ({ ...item, attachments: await Promise.all(item.attachments.map(async (part) =>
     part.type === "image" ? { ...part, dataUrl: await pictureOf(item, part) || "" } : part)) });
 
-  const put = async (item: Stored, before?: { revision: number; item: Stored }): Promise<void> => {
+  const isKnown = (note: Taken) => { const there = known.get(note.id); return Boolean(there && isNoteOf(note, there)); };
+  /** What it took in, each as it was then: another window can write one anew under the same id. */
+  const notesOf = ({ id, replaces = [] }: Unsent): readonly Taken[] => replaces.map((one) => ({
+    ...one, revision: one.revision ?? known.get(id)?.item.replaces?.find((before) => before.id === one.id)?.revision ?? known.get(one.id)?.revision ?? 0,
+  }));
+
+  const put = async (item: Stored, before?: { revision: number; item: Stored }) => {
     const key = keyOf(item.id);
+    const replaces = notesOf(item);
+    let missed: { error: unknown } | undefined;
     for (const part of images(item)) {
+      // One that it took in goes only once its pictures are here.
+      const isThere = replaces.some((one) => isKnown(one) && one.files.includes(part.id));
+      if (!isThere && images(before?.item).some(({ id }) => id === part.id)) continue;
       try {
-        const data = !images(before?.item).some(({ id }) => id === part.id) && await pictureOf(item, part);
+        const data = await pictureOf(item, part);
         if (data) await storage.writeBlob(key, part.id, data);
       } catch (error) {
-        // What it took this picture in with stays until the next try. The words written since do not wait for that.
-        const behind = item.replaces?.filter(({ id, files }) => known.has(id) && files.includes(part.id)) ?? [];
-        const rest = { ...behind.reduce(withoutTaken, item), replaces: item.replaces?.filter((one) => !behind.includes(one)) };
-        if (behind.length && (rest.text.trim() || rest.attachments.length)) await put(rest, before);
-        throw error;
+        if (!isThere) throw error;
+        missed = { error };
       }
     }
     // One that is written again after its removal does not count from 1 again, or a page that knows the one before could follow it.
     const revision = before ? before.revision + 1 : Date.now();
     const bare = item.attachments.map((part): Attachment => part.type === "image" ? { ...part, dataUrl: "" } : part);
-    const replaces = item.replaces?.map((one) => ({ revision: known.get(one.id)?.revision, ...one }));
     writing = item;
     await storage.write({ chat: key, id: key, revision, data: encode({ ...item, attachments: bare, replaces }), follows: Boolean(before) }).finally(() => { writing = undefined; });
-    known.set(item.id, { revision, item });
+    known.set(item.id, { revision, item: { ...item, replaces } });
+    // The words are kept. What it took in stays until the next try.
+    if (missed) throw missed.error;
   };
   /** Does a write or removal that holds only for the revision this window knows. Returns false when another window has the message now, or removed it. */
   const fenced = async (id: string, work: (before?: { revision: number; item: Stored }) => Promise<void>) => {
@@ -213,7 +221,6 @@ export function createRecords(storage: ChatStorage, window: string) {
 
   return {
     ...draftWindow(storage, window), fill,
-    has: (id: string) => known.has(id),
     /** The other windows that something on this device belongs to. The last one that wrote comes first. */
     async windows() {
       const { heads, items } = await readAll();
@@ -222,23 +229,28 @@ export function createRecords(storage: ChatStorage, window: string) {
     /** What a closed window left, the newest first. Whoever asks holds its lock, until none of it `isLeft`. `whole`: nothing is there that could be read later. */
     async left(other: string) {
       const unfinished = other === OLD ? await convert() : undefined;
-      const { items, replaced } = await readAll();
+      const { items } = await readAll();
       const messages: Unsent[] = [];
       for (const one of items) {
-        const { item, revision } = one;
+        const { item } = one;
         if (item.window !== other || unfinished?.has(item.id)) continue;
         known.set(item.id, one);
         // What it took in is removed with it, whichever closed window had that.
-        for (const there of items) if (!known.has(there.item.id) && item.replaces?.some(({ id }) => id === there.item.id)) known.set(there.item.id, there);
-        // It was cut off before it removed this one.
-        if (replaced.has(item.id)) await storage.remove({ chat: keyOf(item.id), revision });
+        for (const there of items) if (!known.has(there.item.id) && item.replaces?.some((note) => isNoteOf(note, there))) known.set(there.item.id, there);
+        // The one that took it in removes it, once it has its pictures too.
+        if (items.some(({ item }) => item.replaces?.some((note) => isNoteOf(note, one)))) continue;
         // One may be without its picture for now. It does not go before that can be read.
-        else messages.push(await fill(item).catch(() => item));
+        messages.push(await fill(item).catch(() => item));
       }
       return { messages, whole: !unfinished?.size };
     },
     isLeft: (id: string) => known.has(id) && known.get(id)!.item.window !== window,
 
+    /** Those of them that a start after this one offers again. One that another of them took in comes back in that one. */
+    comingBack(replaces: readonly Taken[]) {
+      const all = replaces.filter(isKnown);
+      return all.filter((one) => !all.some(({ id }) => known.get(id)!.item.replaces?.some((note) => note.id === one.id)));
+    },
     /** Whether the device has other words of it, or none. */
     isNew(message: Unsent) {
       const before = known.get(message.id);
@@ -252,7 +264,7 @@ export function createRecords(storage: ChatStorage, window: string) {
 
     /** Writes a message, or removes it. Returns false when it, or one that it took in, belongs to another window now. That one stays as it is. */
     async save(id: string, next: Unsent | undefined) {
-      const taken = [...next?.replaces ?? [], ...known.get(id)?.item.replaces ?? []].map((one) => one.id);
+      const taken = [...next ? notesOf(next) : [], ...known.get(id)?.item.replaces ?? []].filter(isKnown).map((one) => one.id);
       const isKept = next && (next.state !== "draft" || next.text.trim() || next.attachments.length);
       if (isKept) {
         const before = images(known.get(id)?.item);

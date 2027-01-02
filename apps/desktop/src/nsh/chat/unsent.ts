@@ -40,6 +40,8 @@ export interface Waiting extends Unsent {
   /** An edit that is shown at its original, and `back` once it is known that it did not arrive. */
   offered?: true;
   back?: true;
+  /** The first question of a chat that the Ask window began. That chat has no page before it is sent. */
+  first?: true;
 }
 
 /** An edit that did not arrive. `at`: the message in whose place it waits. */
@@ -151,7 +153,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   const toStore = (id: string): Unsent | undefined => {
     const message = find(id);
     if (!message || conversationOf(message.chat ?? message.place)?.temporary) return undefined;
-    const { mine: _mine, missing: _missing, offered: _offered, back: _back, ...stored } = message;
+    const { mine: _mine, missing: _missing, offered: _offered, back: _back, first: _first, ...stored } = message;
     return stored;
   };
   const notKept = () => {
@@ -218,9 +220,9 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     for (const { id, replaces = [] } of gone) for (const one of [...replaces, { id }]) touch(one.id);
   };
   /** An empty Ask chat has no page of its own. Only the user can send its question from a new chat. */
-  const lacksPage = ({ mine, edits, place: key }: Waiting) => Boolean(mine && !edits && key !== NEW && place(key) === NEW);
+  const lacksPage = ({ first, place: key }: Waiting) => Boolean(first && place(key) === NEW);
   /** What was on its way or belonged to another message, as one that waits for the user. A draft stays one. */
-  const forUser = (message: Waiting) => ({ ...message.state !== "draft" && { state: "waiting" as const, held: true as const }, ...lacksPage(message) && { place: NEW }, mine: undefined, missing: undefined, offered: undefined, back: undefined, edits: undefined });
+  const forUser = ({ state: is }: Waiting) => ({ ...is !== "draft" && { state: "waiting" as const, held: true as const }, first: undefined, mine: undefined, missing: undefined, offered: undefined, back: undefined, edits: undefined });
   /** Goes on with a message under another id. The words under an id never change once it may have been sent. */
   const anew = (message: Waiting, more: Partial<Waiting>) => {
     const next = { ...message, ...more, id: crypto.randomUUID(), replaces: [takenOf({ ...message, text: cameAs.get(message.id) ?? message.text }), ...message.replaces ?? []] };
@@ -231,16 +233,20 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   };
   /** The lock of this window was freed while the page was away, so others may go on with what it had. It is another window from now on. Only words that were never written stay. */
   const beginAnew = () => batch(() => {
-    const { isNew, has } = records!;
+    const { isNew, comingBack } = records!;
     records = undefined;
     close();
     own = crypto.randomUUID();
     const kept = messages().flatMap((message): Waiting[] => {
       if (!toStore(message.id)) return [message];
       if (!isNew(message)) return [];
-      // What it took in comes back by itself.
-      const rest = (message.replaces ?? []).filter(({ id }) => has(id)).reduce(withoutTaken, message);
-      return isEmpty(rest) ? [] : [{ ...rest, ...forUser(message), id: crypto.randomUUID(), replaces: undefined }];
+      const rest = comingBack(message.replaces ?? []).reduce(withoutTaken, message);
+      if (isEmpty(rest)) return [];
+      const next = { ...rest, ...forUser(message), id: crypto.randomUUID(), replaces: undefined };
+      if (message.state !== "sending") return [next];
+      // It may have gone already. Its chat is asked for it before it can go again.
+      unsure.set(message.id, message.chat ?? "");
+      return [{ ...next, ...!sentHere.has(message.id) && lacksPage(message) && { place: NEW }, replaces: [{ ...takenOf(rest), revision: 0 }] }];
     });
     messages.set(kept);
     dirty.clear();
@@ -428,7 +434,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     const sending = find(id);
     if (sending && lacksPage(sending)) {
       disallow([sending]);
-      return change(id, (one) => ({ ...one, ...forUser(one) }));
+      return change(id, (one) => ({ ...one, ...forUser(one), place: NEW }));
     }
     if (!waits) disallow([{ id }]);
     if (!sending?.mine) return;
@@ -775,7 +781,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     }),
     /** The Ask window writes in its own chat, even before the first message arrives. */
     sendTo: (chat: string, text: string, model: string) =>
-      batch(() => sendNow({ id: crypto.randomUUID(), state: "waiting", place: chat, chat, order: order(), model, text, attachments: [] }, chat)),
+      batch(() => sendNow({ id: crypto.randomUUID(), state: "waiting", place: chat, chat, order: order(), model, text, attachments: [], ...place(chat) === NEW && { first: true } }, chat)),
     /** What is being sent to a chat and is not in it yet: shown there at once. */
     departing: (chat: string): readonly UserMessage[] => messages().flatMap(({ id, text, attachments, mine, edits, chat: to, order }) => mine && !edits && to === chat && !inChat(chat, id)
       ? [{ role: "user", id, parentId: null, createdAt: order, parts: draftParts({ text, attachments }) }] : []),

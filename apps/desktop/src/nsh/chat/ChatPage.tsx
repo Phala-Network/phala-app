@@ -26,8 +26,10 @@ import { askAboutLinks, asksAboutLinks } from "./LinkedPage";
 import { type FileItem, fileOf, givenItem } from "./preview/file";
 import { offerAt, PlanCard } from "./Research";
 import { plannedFor } from "./engine/research";
-import type { PreviewItem } from "./preview/find";
-import { WithPreview } from "./preview/Preview";
+import { DocumentsSheet } from "./DocumentsSheet";
+import type { WrittenItem } from "./preview/DocumentEditor";
+import { editedOf, type PreviewItem } from "./preview/find";
+import { isBeside, WithPreview } from "./preview/Preview";
 import { MoveSheet, ProjectSheet } from "./Projects";
 import { followNotices } from "./reply-notice";
 import { createCodeOffer } from "./RecoveryCode";
@@ -71,7 +73,11 @@ export function ChatPage(props: {
   const wide = () => !isPhone && windowSize().width >= (around ? WIDE_IN_APP : WIDE);
   const navigation = createChatNavigation(around?.onChat);
   const places = tabPlaces(store);
-  const edits = createEdits(store.unsent.endEdit);
+  const edits = createEdits((isSent, returned) => {
+    if (returned && !isSent) store.unsent.endEdit(returned);
+    // Another one that came back shows now, unless the one that is being sent is still among them.
+    if (!returned) edits.bringBack(store.unsent.returned());
+  });
   effect(() => { const back = store.unsent.returned(); untracked(() => edits.bringBack(back)); });
   const insets = safeAreaInsets();
   const editing = signal<UserMessage | undefined>(undefined);
@@ -103,11 +109,11 @@ export function ChatPage(props: {
   const endEditing = () => { changed.set(undefined); editing.set(undefined); wishing.set(undefined); store.unsent.editing.set(undefined); };
   const change = (): Editing | undefined => {
     const message = editing();
-    if (message) return { ...textFor(message.id, textOf(message)), attachments: attachmentsOf(message), note: t("composer.editing"), save: (text) => void store.unsent.edit(message.id, text, store.model()) };
+    if (message) return { ...textFor(message.id, textOf(message)), attachments: attachmentsOf(message), note: t("composer.editing"), asks: { model: store.model(), research: Boolean(message.research && !message.research.steps) }, save: (text) => void store.unsent.edit(message.id, text, store.model()) };
     const reply = wishing();
-    if (reply) return { ...textFor(reply.id, ""), attachments: [], note: t("again.note"), save: (wish) => store.engine.retry(reply.id, store.model(), wish) };
+    if (reply) return { ...textFor(reply.id, ""), attachments: [], note: t("again.note"), asks: { model: store.model(), research: false }, save: (wish) => store.engine.retry(reply.id, store.model(), wish) };
     const item = queued();
-    return item && { ...textFor(item.id, item.text), attachments: item.attachments, note: t("queue.editing"), queued: true, save: (text) => store.unsent.changeQueued(item.id, text) };
+    return item && { ...textFor(item.id, item.text), attachments: item.attachments, note: t("queue.editing"), queued: true, asks: { model: item.model || store.model(), research: Boolean(item.research) && store.researches(item.model || store.model()) }, save: (text) => store.unsent.changeQueued(item.id, text) };
   };
 
   // Once the start is over, which ends with the models.
@@ -185,13 +191,23 @@ export function ChatPage(props: {
   /** A picture or file that is shown as a whole. */
   const attachment = signal<Attachment | undefined>(undefined);
   const opened = signal<PreviewItem | FileItem | undefined>(undefined);
+  const { beside } = store;
+  /** The sheet with the documents of the open chat. */
+  const documents = signal(false);
+  const writing = computed((): WrittenItem | undefined => {
+    const pen = beside.shown();
+    return pen && { kind: "written", pen, behind: beside.behind, discard: beside.discard, asks: store.ready, rewrite: (passage, wish, stop) => store.engine.rewrite(passage, wish, store.model(), stop) };
+  });
+  // One of them has the place beside the chat.
+  effect(() => { if (opened()) untracked(() => beside.close()); });
+  effect(() => { if (beside.shown()) untracked(() => opened.set(undefined)); });
   /** A picture or file of a message. */
   const openSent = (attachment: Attachment) => {
     const message = store.messages().find((message) => attachmentsOf(message).some(({ id }) => id === attachment.id));
     if (message) opened.set(fileOf(message.id, attachment));
   };
   /** What is shown beside the chat, as long as its reply is: another page closes it for that time, and so stops one that runs. */
-  const preview = () => { const item = opened(); return item && shown(item.messageId) ? item : undefined; };
+  const preview = () => { const item = opened(); return around?.page() ? undefined : writing() ?? (item && shown(item.messageId) ? item : undefined); };
 
   const savingCode = signal(false);
   const paying = signal(false);
@@ -232,7 +248,7 @@ export function ChatPage(props: {
   const openChosen = () => { forgetPlace(); endEditing(); navigation.openChat(); };
   const closePart = () => { part.set(undefined); if (place.list) settings.set(true); };
   const leaving = signal<Leaving | undefined>(undefined);
-  const askLeaving = (onSaveCode: () => void) => askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any() || store.engine.waits(), links: store.links, onSaveCode });
+  const askLeaving = async (onSaveCode: () => void) => askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any() || store.engine.waits() || await beside.waits(), links: store.links, onSaveCode });
   const signOut = () => void askLeaving(() => savingCode.set(true)).then(leaving.set);
   const askAgain = () => {
     props.show?.();
@@ -256,9 +272,6 @@ export function ChatPage(props: {
   /** Whether a reply is in front of the user, and no other page of the app in its place. */
   const shown = (id: string) => !around?.page() && store.messages().some((message) => message.id === id && !message.erased);
   cleanup(store.aloud.stop);
-  // Not while another page or something that is being changed has the user, or nothing pays for a message.
-  effect(() => store.next.inView.set(!around?.page() && !change() && !usedUp() && store.messages().every(({ id }) => edits.text(id) === undefined)));
-  cleanup(() => store.next.inView.set(false));
   announceReply(() => selected().id, () => store.messages().at(-1), () => Boolean(selected().temporary));
 
   /** Said on the page of a new chat, and in the list only where that page or its message box is not in view. */
@@ -305,13 +318,14 @@ export function ChatPage(props: {
   /** On a phone they are at the end of the bar, where its apps have them. */
   const optionsLast = () => (isMobileApp || isPhone) && !wide();
   const options = () => (
-    <If when={written() && !selected().temporary && !selected().binnedUntil}>
-      <ConversationMenu store={store} conversation={selected()} onRename={rename} onMove={moving.set} onShare={sharing.set} onFind={() => find?.()} />
+    <If when={(written() || beside.entries().length) && !selected().temporary && !selected().binnedUntil}>
+      <ConversationMenu store={store} conversation={selected()} onRename={rename} onMove={moving.set} onShare={sharing.set} onFind={() => find?.()} onDocuments={beside.able() ? () => documents.set(true) : undefined} />
     </If>
   );
   const trailing = () => <>
     {props.corner}
     {/* A narrow bar has room for the title instead: there it is in the menu alone. */}
+    <If when={wide() && beside.entries().length}><Button variant="ghost" label={t("document.list")} icon={icons.fileText} onPress={() => documents.set(true)} /></If>
     <If when={wide() && canShare(store, selected())}><Button variant="ghost" label={t("share.action")} icon={icons.link} onPress={() => sharing.set(selected())} /></If>
     <ChannelLock compact={!wide()} store={store} sample={props.sample} />
     <If when={!wide() && (written() || store.opening())}><IconButton ghost label={t("page.newChat")} icon={icons.squarePen} onPress={create} /></If>
@@ -343,7 +357,7 @@ export function ChatPage(props: {
       <Each of={[selected().id]}>
         {() => (
           <If when={written() || store.opening()} else={
-            <If when={store.project()} else={<NewChat store={store} composer={atFoot() ? undefined : composer} onExample={focusMessage} />}>
+            <If when={store.project()} else={<NewChat store={store} composer={atFoot() ? undefined : composer} />}>
               {(current) => (
                 <ProjectPage store={store} project={current()} composer={atFoot() ? undefined : composer} onEdit={() => project.set({ project: current() })} onOpenFile={attachment.set}
                   onChosen={({ id }) => { endEditing(); store.engine.select(id); navigation.openChat(); }} />
@@ -351,14 +365,14 @@ export function ChatPage(props: {
             </If>
           }>
             <If when={!selected().body && !store.opening()} else={<Unread body={selected().body} onRetry={() => void store.engine.readAll([selected().id])} />}>
-            <Transcript conversation={selected()} next={{ of: store.next.of, disabled: () => !store.next.usable(), ask: (question) => { if (store.next.ask(question)) backToMessage(); } }} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} sought={sought()} onSought={() => sought.set(undefined)} wentAlone={store.unsent.wentAlone} edits={edits} onEditLast={(edit) => { editLast = edit; }} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
+            <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} sought={sought()} onSought={() => sought.set(undefined)} wentAlone={store.unsent.wentAlone} edits={edits} onEditLast={(edit) => { editLast = edit; }} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
               busy: store.streaming,
               openAttachment: openSent,
               ready: store.ready,
               edit: (message) => { endEditing(); editing.set(message); },
-              sendEdited: (message, text) => {
+              sendEdited: (message, text, again) => {
                 endEditing();
-                void store.unsent.edit(message.id, text, store.model());
+                void store.unsent.edit(message.id, text, store.model(), again);
                 backToMessage();
               },
               askFirst: (text) => asksAboutLinks(store, text) ? askAboutLinks(store, text).catch(() => false) : undefined,
@@ -380,6 +394,7 @@ export function ChatPage(props: {
               },
               openMemory: () => part.set("memory"),
               preview: opened.set,
+              write: beside.able() ? (message) => beside.begin(message.id, editedOf(message)) : undefined,
               openGiven: (message, file) => opened.set(givenItem(message.id, file, () => store.engine.givenFile(file.blob!))),
               saveGiven: (file) => saveGiven(store, file),
               branch: selected().temporary ? undefined : (reply) => {
@@ -409,7 +424,9 @@ export function ChatPage(props: {
 
   return (
     <View class="flex-1">
-      <WithPreview item={preview()} messages={store.messages()} readers={{ drawPdf: store.drawPdf, readPdf: store.readPdf }} saveFile={store.saveFile} onItem={opened.set} onClose={() => { opened.set(undefined); backToMessage(); }}>
+      <WithPreview item={preview()} messages={store.messages()} readers={{ drawPdf: store.drawPdf, readPdf: store.readPdf }} saveFile={store.saveFile} onItem={opened.set} onWrite={beside.able() ? (item) => beside.begin(item.messageId, item.source) : undefined}
+        // Where it covers the chat, the next question can only be written once it is closed.
+        onClose={() => { opened.set(undefined); beside.close(!isBeside()); backToMessage(); }}>
         <ChatLayout wide={wide()} navigation={navigation} page={around?.page()} title={title()} unread={store.unread()} attention={around?.attention()} trouble={store.history().unsaved ? t("list.unsaved") : undefined} onCreate={create} onSkip={focusMessage} list={list} settings={settingsPage} onPane={(pane) => { place.pane = pane; }} onSettingsClose={closeSettings} chat={chat} heading={heading} trailing={trailing} />
       </WithPreview>
       <If when={signingIn()}>
@@ -417,6 +434,7 @@ export function ChatPage(props: {
       </If>
       <SettingsPartSheet part={paying() ? "payer" : undefined} store={store} accounts={props.accounts} account={props.account} onChosen={openChosen} onClose={() => paying.set(false)} />
       <If when={searching()}><SearchDialog store={store} onChosen={navigation.openChat} onFound={sought.set} onClose={() => { endEditing(); searching.set(false); }} /></If>
+      <If when={documents() && beside.able()}><DocumentsSheet store={store} onClose={() => documents.set(false)} /></If>
       <If when={renaming()}>{(conversation) => <RenameSheet store={store} conversation={conversation()} onClose={() => renaming.set(undefined)} />}</If>
       <If when={moving()}>{(conversation) => <MoveSheet store={store} conversation={conversation()} onClose={() => moving.set(undefined)} />}</If>
       <If when={sharing()}>{(conversation) => <ShareSheet store={store} conversation={conversation()} onLinks={() => { sharing.set(undefined); part.set("links"); }} onClose={() => sharing.set(undefined)} />}</If>
@@ -426,11 +444,11 @@ export function ChatPage(props: {
             onSaved={({ id }) => { if (!shown().project) { endEditing(); store.engine.create({ project: id }); navigation.openChat(); } }} />
         )}
       </If>
-      <SettingsPartSheet part={part()} store={store} accounts={props.accounts} account={props.account} onChosen={openChosen} onClose={closePart} />
+      <SettingsPartSheet part={part()} store={store} accounts={props.accounts} account={props.account} vault={props.vault} onChosen={openChosen} onSaveCode={() => { part.set(undefined); savingCode.set(true); }} onClose={closePart} />
       <If when={choosing()}>
         {(reply) => (
           <SheetFrame open title={t("again.modelTitle")} onClose={() => choosing.set(undefined)}>
-            <ModelList store={store} once current={reply().model} only={plannedFor(selected(), reply()) ? store.researches : undefined} images={store.messages().some((message) => attachmentsOf(message).some(({ type }) => type === "image"))}
+            <ModelList store={store} current={reply().model} only={plannedFor(selected(), reply()) ? store.researches : undefined} images={store.messages().some((message) => attachmentsOf(message).some(({ type }) => type === "image"))}
               onCancel={() => choosing.set(undefined)} onSelect={(id) => { const again = reply(); choosing.set(undefined); askOnceMore(again, id); }} />
           </SheetFrame>
         )}
@@ -460,7 +478,7 @@ function Rest(props: { why: "stopped" | "damaged" | "newer"; onRetry: () => void
   const text = () => t(props.why === "stopped" ? "page.restStopped" : props.why === "newer" ? "page.restNewer" : "page.restDamaged");
   return (
     <View role="status" class="mx-auto w-full max-w-(--width-column) flex-row flex-wrap items-center gap-3 px-4 py-2">
-      <Text class="min-w-0 flex-1 text-sm leading-5 text-muted-foreground">{text()}</Text>
+      <Text class="min-w-0 flex-1 text-sm text-muted-foreground">{text()}</Text>
       <Button size="sm" label={t("common.tryAgain")} icon={icons.rotateCw} onPress={props.onRetry} />
     </View>
   );
@@ -471,7 +489,7 @@ function Unread(props: { body: Conversation["body"]; onRetry: () => void }) {
   return (
     <View class="min-h-0 flex-1 items-center justify-center gap-3 px-4">
       <If when={props.body !== "absent" && props.body}>
-        <Text role="alert" class="max-w-sm text-center text-sm leading-5 text-muted-foreground">{t(props.body === "newer" ? "page.newer" : "page.unread")}</Text>
+        <Text role="alert" class="max-w-sm text-center text-sm text-muted-foreground">{t(props.body === "newer" ? "page.newer" : "page.unread")}</Text>
         <Button label={t("common.tryAgain")} icon={icons.rotateCw} onPress={props.onRetry} />
       </If>
     </View>

@@ -35,7 +35,7 @@ export function ReadingChip(props: { reading: Reading }) {
 }
 
 /** A picture or a file, in the composer (with `onRemove`) or above a sent message. `onInsert` gets the text of a file that is only text. `onOpen` shows it as a whole. */
-export function AttachmentChip(props: { attachment: Attachment; onOpen?: () => void; onRemove?: () => void; onInsert?: (text: string) => void }) {
+export function AttachmentChip(props: { attachment: Attachment; onOpen?: () => void; onRemove?: () => void; onInsert?: (text: string) => void; /** In place of its size. */ about?: string }) {
   const file = () => props.attachment.type === "file" ? props.attachment : undefined;
   /** Also for a picture that is not opened here, neither small nor whole. */
   const card = computed(() => props.attachment.type === "file" || !canShow(props.attachment.dataUrl) ? props.attachment : undefined);
@@ -64,7 +64,7 @@ export function AttachmentChip(props: { attachment: Attachment; onOpen?: () => v
             <If when={file()} else={<Text class="text-xs text-muted-foreground">{t(props.attachment.type === "image" && !props.attachment.dataUrl ? "attach.gone" : "attach.notShown")}</Text>}>
               {(file) => (
                 <If when={props.onInsert && file().mediaType === "text/plain" && !file().extent} else={
-                  <Text class="text-xs" classList={{ "text-muted-foreground": !incomplete(file()), "text-warning": incomplete(file()) }}>{extentOf(file())}</Text>
+                  <Text class="text-xs" classList={{ "text-muted-foreground": !incomplete(file()), "text-warning": incomplete(file()) }}>{props.about ?? extentOf(file())}</Text>
                 }>
                   <PressTarget onPress={() => props.onInsert?.(file().text)} class={`-my-1 -ml-1.5 h-6 pointer-coarse:-my-[calc(var(--touch-over)+4px)] pointer-coarse:h-(--touch) justify-center self-start rounded-(--radius-tag) px-1.5 ${LIT_QUIET}`}>
                     <Text class="text-xs font-medium text-foreground underline">{t("paste.insert")}</Text>

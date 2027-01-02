@@ -72,6 +72,8 @@ if (service) {
   // The apps for phones have a sign-in of their own.
   const { addresses, releases, signIn = {}, passkeys } = settings;
   if (!Array.isArray(addresses) || !addresses.length) throw new Error("`addresses` names at least one instance of the service.");
+  if (signIn.phala) signIn.phala.shortTokens = process.env.CHAT_PHALA_SHORT_TOKENS === "1";
+  if (signIn.redpill) signIn.redpill.shortTokens = process.env.CHAT_REDPILL_SHORT_TOKENS === "1";
   const reached = [...addresses, ...(releases.url ? [releases.url] : []), ...Object.values(signIn).flatMap(({ token, account, key, balance, revoke }) => [token, account, key, balance, revoke].filter(Boolean))];
   const manifest = path.join(app, "nsh.json");
   const declared = JSON.parse(await readFile(manifest, "utf8"));

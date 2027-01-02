@@ -100,7 +100,7 @@ export function serviceTransport({ service, inVault, chats, platform }: {
       instances.set(turn.id, run.instance);
       const created = reply.status === 201;
       // The service has the message, whatever becomes of this device's copy.
-      if (created && store) await chats.keepTurn(store).catch(console.error);
+      if (created && store) await chats.keepTurn(store, turn.compaction || turn.resume ? undefined : { id: turn.id, model: turn.model, at: run.started_at }).catch(console.error);
       return { startedAt: run.started_at, created, withoutThinking: thinking !== turn.thinking };
     },
     async *follow(id, after, signal) {

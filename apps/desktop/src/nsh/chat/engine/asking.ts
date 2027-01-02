@@ -5,14 +5,15 @@ import { offeredLinks } from "./links";
 import { cleanName } from "./names";
 import { askMemory, memoryText, ownWords, withAnswer } from "./memory";
 import type { Records } from "./records";
-import { beginRun } from "./reply";
+import { applyEvent, beginRun, weakest } from "./reply";
 import { isPlan, plannedFor, withoutReport } from "./research";
+import { cleanPassage, type Passage, rewriteInstructions, rewriteQuestion } from "./rewrite";
 import type { Start } from "./runs";
 import { allowsComputer, type Chats } from "./state";
 import { mergeItems } from "./stored";
 import { activePath, append, attachmentsOf, isWholeFile, textOf, versionsOf } from "./tree";
 import { type Bytes, utf8 } from "../service/bytes";
-import type { AssistantMessage, ChatSettings, ChatTransport, Conversation, Features, FilePart, Memory, Turn } from "./types";
+import { ChatError, type AssistantMessage, type ChatSettings, type ChatTransport, type Conversation, type Features, type FilePart, type Memory, type Turn } from "./types";
 
 export interface AskingOptions {
   transport: ChatTransport;
@@ -39,8 +40,8 @@ export interface AskingOptions {
   answered: <T>(task: Promise<T>) => Promise<T>;
   follow: (id: string, replyId: string, begin: Start) => Promise<void>;
   reconnect: () => void;
-  /** Has the place for the computer made, which takes a while. */
-  makeComputer: () => void;
+  /** Has the place for the computer made, which takes a while. Never rejects. */
+  makeComputer: () => Promise<void>;
 }
 
 /** Names of 255 bytes at most, each a single step of a path that reads as it is, and no two alike. */
@@ -63,13 +64,15 @@ export function uploadNames(names: readonly string[]): string[] {
 
 /** After this a question goes without the computer. */
 const FILES_TIME = 60_000;
+/** The same, while it is not known whether there is one: for all questions together, from the first that waits. */
+const COMPUTER_TIME = 3_000;
 
 /** A reply to write again: the messages down to it, and what should be different. */
 type Again = Required<Pick<Turn, "messages" | "wish">>;
 
 export function createAsking(options: AskingOptions) {
   const { transport, records, now, newId, answered, follow, reconnect } = options;
-  const { lifetime, state, publish, find, change, updateReply, replyOf, open, streaming } = options.chats;
+  const { lifetime, state, publish, whileTrue, find, change, updateReply, replyOf, open, streaming } = options.chats;
   /** How replies were asked for that are written in place of another. */
   const wishes = new Map<string, Again>();
   /** Replies that a model refused as too long, by the compaction that makes room for them. */
@@ -88,8 +91,41 @@ export function createAsking(options: AskingOptions) {
       return { ...file, type: "file" as const, text: await text };
     })) : undefined;
   };
+  /** A temporary chat has no computer, nor one where the user turned it off. */
+  const isWithout = (id: string) => { const chat = find(id); return chat?.temporary === true || chat?.computer === false; };
   /** What this model may use of the computer in this chat now. */
-  const computerNow = (id: string, model: string) => find(id)?.temporary !== true && allowsComputer(state()) ? options.computerFor?.(model) : undefined;
+  const computerNow = (id: string, model: string) => !isWithout(id) && allowsComputer(state()) ? options.computerFor?.(model) : undefined;
+  /** Aborts when no question waits for the computer any more. */
+  let patience: AbortController | undefined;
+  /**
+   * Waits a little for the computer where there is no place for it yet, as in the first question of a new person: until
+   * the settings are read and the place is made. It ends at once when the computer is off, and with the signal.
+   */
+  const awaitComputer = (id: string, model: string, signal: AbortSignal): Promise<void> | undefined => {
+    const isUnknown = () => state().history.state === "loading" || (state().history.state === "ready" && !state().history.settingsHeard);
+    const isAwaited = () => !records.computerPlace() && !isWithout(id) && state().settings.computer !== false && (isUnknown() || Boolean(computerNow(id, model)));
+    if (patience?.signal.aborted || signal.aborted || !options.computerFor?.(model) || !isAwaited()) return undefined;
+    if (!patience) {
+      const begun = patience = new AbortController();
+      setTimeout(() => begun.abort(), COMPUTER_TIME);
+    }
+    const unknown = whileTrue(isUnknown);
+    const awaited = whileTrue(isAwaited);
+    const ends = [patience.signal, signal, awaited.signal];
+    return new Promise((resolve) => {
+      const end = () => {
+        unknown.end();
+        awaited.end();
+        for (const over of ends) over.removeEventListener("abort", end);
+        resolve();
+      };
+      for (const over of ends) over.addEventListener("abort", end);
+      // It goes on when the wait is over. What fails is tried again with the next question.
+      const make = () => { if (computerNow(id, model)) void options.makeComputer().then(end); };
+      if (unknown.signal.aborted) make();
+      else unknown.signal.addEventListener("abort", make);
+    });
+  };
   /**
    * Sends the documents of the question to the service, for this run alone, as they were attached. Of one that is not
    * at hand any more it gets the text. It ends with each of the signals. Whatever goes wrong, the question goes without the computer.
@@ -101,7 +137,7 @@ export function createAsking(options: AskingOptions) {
     const chat = records.computerPlace();
     if (!chat) {
       // For the next question.
-      options.makeComputer();
+      void options.makeComputer();
       return undefined;
     }
     const files = attachmentsOf(question).flatMap((part) => {
@@ -170,6 +206,41 @@ export function createAsking(options: AskingOptions) {
     const { remember: on, memories = [] } = state().settings;
     const next = withAnswer(memories, answer, (said): Memory => ({ id: newId(), text: said, createdAt: now(), from: question.id }), asked);
     if (on && next !== memories && !lifetime.signal.aborted && find(id)) setMemory({ memories: next });
+  };
+
+  /**
+   * Has a model write one passage of a document anew, in a run that is not stored. Rejects when it
+   * could not, or only in part, so that nothing is changed then.
+   */
+  const rewrite = async (passage: Passage, wish: string, model: string, signal: AbortSignal): Promise<{ text: string; verified: boolean }> => {
+    const at = now();
+    const turn: Turn = {
+      id: uuidv7(at), model, instructions: rewriteInstructions,
+      messages: [{ role: "user", id: newId(), parentId: null, createdAt: at, parts: [{ type: "text", text: rewriteQuestion(passage, wish) }] }],
+    };
+    let reply = beginRun({ role: "assistant", id: newId(), parentId: null, createdAt: at, model, status: "streaming", parts: [], responses: [], run: { id: turn.id, cursor: 0, at, state: "open" } }, { id: turn.id, startedAt: at });
+    const stopped = AbortSignal.any([signal, lifetime.signal]);
+    const stop = () => void transport.cancel(turn.id).catch(() => {});
+    stopped.addEventListener("abort", stop, { once: true });
+    try {
+      stopped.throwIfAborted();
+      await answered(transport.start(turn, stopped));
+      let [finished, ended] = [false, false];
+      for await (const item of transport.follow(turn.id, 0, stopped)) {
+        if (item === "alive") continue;
+        reply = applyEvent(reply, item);
+        finished ||= item.event.type === "finish" && !item.event.truncated;
+        ended ||= item.event.type === "end" && item.event.state === "done";
+      }
+      stopped.throwIfAborted();
+      if (reply.error) throw new ChatError(reply.error.kind, reply.error.message);
+      const text = cleanPassage(textOf(reply), passage.text);
+      if (!finished || !ended || !text) throw new ChatError("interrupted", "The passage is not whole.");
+      const found = await Promise.all(reply.responses.flatMap(({ receipt }) => receipt ? answered(transport.check(receipt, model, stopped)).catch(() => ({ state: "unreachable" as const })) : []));
+      return { text, verified: weakest(reply.responses, found)?.state === "verified" };
+    } finally {
+      stopped.removeEventListener("abort", stop);
+    }
   };
 
   /** Starts a run that writes a reply already in the conversation. */
@@ -258,5 +329,5 @@ export function createAsking(options: AskingOptions) {
     return open();
   };
 
-  return { wishes, filesFor, computerNow, prepareComputer, setMemory, remember, makeRoom, goOn, answer, run, free };
+  return { wishes, filesFor, computerNow, awaitComputer, prepareComputer, setMemory, remember, rewrite, makeRoom, goOn, answer, run, free };
 }

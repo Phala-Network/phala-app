@@ -1,10 +1,12 @@
 // Conversations and the runs that answer in them. No UI, storage or platform code.
 import { dateFits } from "./auto-delete";
 import { type AskingOptions, createAsking } from "./asking";
+import type { OldChats } from "./import-redpill";
+import { move, preview } from "./move";
 import { isUsable } from "./compaction";
 import { createProof } from "./proof";
 import { passagesOf } from "./quote";
-import { createRecords, type RemovedEntry, type RemovedList, whyUnread } from "./records";
+import { createRecords, documentRecords, type RemovedEntry, type RemovedList, whyUnread } from "./records";
 import { cutTitle } from "./reply";
 import { planText, plannedFor, workIn } from "./research";
 import { offered } from "./trial";
@@ -18,7 +20,7 @@ import {
   type Message, type MessagePart, type Project, type ProjectFile, type UserMessage, type WholeProject,
 } from "./types";
 
-interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "onAnswered" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "readsLinks" | "computerFor" | "originalOf" | "thinking" | "limit" | "nameOf"> {
+interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "awaited" | "schedule">, Pick<AskingOptions, "contextLength" | "searches" | "readsLinks" | "computerFor" | "originalOf" | "thinking" | "limit" | "nameOf"> {
   transport: ChatTransport;
   storage: ChatStorage;
   /** The account's id at the service, under which the settings are stored. */
@@ -52,8 +54,8 @@ export interface Draft {
   attachments?: readonly Attachment[];
   /** It asks for the plan of a research. */
   research?: true;
-  /** A model proposed it. So no address in it is the user's own word. */
-  suggested?: true;
+  /** `false`: the computer was turned off for the new chat that this begins. */
+  computer?: false;
 }
 
 /** Where the device notes the runs that the user stopped and the service has not confirmed. */
@@ -114,9 +116,10 @@ export function createChatEngine(options: EngineOptions) {
   const { verify, prove } = proof;
   const runs = createRuns({
     transport, chats, records, proof, stopKey, now, answered, retryDelay, resting: () => resting,
-    device: options.device, onReply: options.onReply, onAnswered: options.onAnswered, awaited: options.awaited, schedule: options.schedule,
+    device: options.device, onReply: options.onReply, awaited: options.awaited, schedule: options.schedule,
     filesFor: (conversation) => asking.filesFor(conversation),
     prepareComputer: (...question) => asking.prepareComputer(...question),
+    awaitComputer: (...question) => asking.awaitComputer(...question),
     computerNow: (id, model) => asking.computerNow(id, model),
     onLost: () => { doubtSettings(); void hearSettings(); },
     remember: (id, replyId) => asking.remember(id, replyId),
@@ -125,7 +128,7 @@ export function createChatEngine(options: EngineOptions) {
   });
   const { followers, cancelling, follow, close, noteEnd, reconnect, cancel, stopping, stop, discard } = runs;
   const asking = createAsking({
-    transport, chats, records, now, newId, answered, follow, reconnect, makeComputer: () => void makeComputer(),
+    transport, chats, records, now, newId, answered, follow, reconnect, makeComputer: () => makeComputer(),
     contextLength: options.contextLength, searches: options.searches, readsLinks: options.readsLinks, computerFor: options.computerFor, originalOf: options.originalOf, thinking: options.thinking, limit: options.limit, nameOf: options.nameOf,
   });
   const { wishes, setMemory, answer, run, free } = asking;
@@ -152,7 +155,7 @@ export function createChatEngine(options: EngineOptions) {
     }, () => {});
   };
   const computerNow = () => ({ computer: records.computer(), computerReady: Boolean(records.computerPlace()) });
-  const makeComputer = () => records.makeComputer().then(() => publish({ ...state(), ...computerNow() }), () => {});
+  const makeComputer = () => records.makeComputer().then(() => publish({ ...state(), ...computerNow(), computerFailed: false }), () => publish({ ...state(), computerFailed: true }));
 
   const load = async () => {
     doubtSettings();
@@ -397,6 +400,11 @@ export function createChatEngine(options: EngineOptions) {
     return left ? "left" : unknown ? "unknown" : "done";
   };
 
+  const checkImport = async () => {
+    if (!offered.oldChats) throw new ChatError("invalidRequest", "Import is disabled.");
+    if (!await records.sync() || !await takeAll()) throw new ChatError("network", "Cannot read the full list.");
+  };
+
   return {
     state,
 
@@ -564,6 +572,12 @@ export function createChatEngine(options: EngineOptions) {
       save(state().selectedId);
     },
 
+    /** Lets the models of the open chat use the user's computer, or no longer, as far as the settings let them. */
+    setChatComputer(on: boolean) {
+      change(state().selectedId, (conversation) => ({ ...conversation, computer: on ? undefined : false }));
+      save(state().selectedId);
+    },
+
     /** Lets models use the user's computer, in every chat and on every device, or no longer. */
     setComputer: (on: boolean) => setMemory({ computer: on ? undefined : false }),
 
@@ -636,7 +650,7 @@ export function createChatEngine(options: EngineOptions) {
           const chat = { ...next, project: next.project && places.get(next.project) };
           await tried(chat.title, async () => {
             await records.add(chat);
-            fresh.push({ ...chat, messages: [], body: "absent" });
+            fresh.push({ ...chat, messages: [], documents: undefined, body: "absent" });
             onProgress(imported += 1);
             if (fresh.length === LISTED) list();
           });
@@ -644,9 +658,26 @@ export function createChatEngine(options: EngineOptions) {
       };
       await Promise.all(Array.from({ length: LANES }, lane));
       list();
+      // A restored chat may be deleted offline before the next poll. Show its service state first.
+      if (offered.oldChats && !lifetime.signal.aborted && chats.some((one) => one.imported?.from === "RedPill")) await takeAll();
       renewDates();
       return { imported, refused, whole: !over && !waiting.length };
     },
+
+    async previewOld(old: OldChats) {
+      await checkImport();
+      return (await preview(storage, old)).plans;
+    },
+    async moveChats(old: OldChats, allowed: ReadonlySet<string>, stop: AbortSignal, progress: (done: number) => void) {
+      await checkImport();
+      const result = await move(storage, old, allowed, AbortSignal.any([stop, lifetime.signal]), progress);
+      if (!lifetime.signal.aborted) {
+        await takeAll();
+        renewDates();
+      }
+      return result;
+    },
+    importSettings: (...args: Parameters<typeof records.importSettings>) => offered.oldChats ? records.importSettings(...args).catch(() => false) : Promise.resolve(false),
 
     /** Takes a chat out of the list, or puts it back. Nothing is deleted. */
     archive(id: string, archived: boolean) {
@@ -693,6 +724,9 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Whether what was deleted can be brought back at all: only the service keeps it. */
     keepsRemoved: Boolean(storage.removed),
+    documents: documentRecords(storage),
+    /** Has a model write one passage of a document anew. */
+    rewrite: asking.rewrite,
 
     /** What was deleted, erased or replaced in the last 7 days. Rejects when the service cannot be asked. */
     removed: (): Promise<RemovedList> => records.removed(),
@@ -793,10 +827,10 @@ export function createChatEngine(options: EngineOptions) {
       if (!conversation || conversation.body || !parts.length || !free(conversation.id)) return false;
       const { id } = conversation;
       const message: UserMessage = {
-        role: "user", id: draft.id ?? newId(), parentId: activePath(conversation).at(-1)?.id ?? null, createdAt: now(), parts, links: draft.suggested ? undefined : linksOf(draft.text),
+        role: "user", id: draft.id ?? newId(), parentId: activePath(conversation).at(-1)?.id ?? null, createdAt: now(), parts, links: linksOf(draft.text),
         research: draft.research && options.researches?.(model) ? {} : undefined,
       };
-      change(id, (current) => append({ ...current, title: current.title || firstLine(message) }, message));
+      change(id, (current) => append({ ...current, title: current.title || firstLine(message), ...draft.computer === false && !current.messages.length && { computer: false } }, message));
       answer(id, message.id, model);
       return true;
     },
@@ -921,7 +955,7 @@ export function createChatEngine(options: EngineOptions) {
       });
       const compactions = (conversation.compactions ?? []).filter((compaction) => isUsable(compaction) && copies.has(compaction.parentId!))
         .map((compaction) => ({ ...compaction, id: newId(), parentId: copies.get(compaction.parentId!)! }));
-      const next = { ...empty({ project: conversation.project }), title, messages, compactions, thinking: conversation.thinking, names: conversation.names };
+      const next = { ...empty({ project: conversation.project }), title, messages, compactions, computer: conversation.computer, thinking: conversation.thinking, names: conversation.names };
       show([next, ...state().conversations], next.id);
       save(next.id);
       renewDates();
@@ -978,7 +1012,7 @@ const LISTED = 50;
 /** Chats of a file that are stored at the same time: the service works on so many requests of a person. What the person does meanwhile takes its turn. */
 const LANES = 3;
 
-function draftParts({ text, attachments = [] }: Draft): MessagePart[] {
+export function draftParts({ text, attachments = [] }: Draft): MessagePart[] {
   const trimmed = text.trim();
   return trimmed ? [...attachments, { type: "text", text: trimmed }] : [...attachments];
 }

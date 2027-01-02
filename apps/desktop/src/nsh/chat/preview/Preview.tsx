@@ -2,14 +2,18 @@
 // diagram or a document, its source, and its earlier versions in the same chat.
 import { colorScheme, Scroll, signal, Text, View, windowSize, type JSX, type ViewRef } from "nsh";
 import { titleBar } from "nsh/desktop";
-import { Button, Icon, IconButton, icons, isLow, LIT, PressTarget, Segmented, SheetFrame, type IconSource } from "../../ui";
+import { ActionMenu, Button, Icon, IconButton, icons, isLow, LIT, PressTarget, Segmented, SheetFrame, type IconSource } from "../../ui";
 import { notify } from "../../ui/Notifications";
 import { formatBytes } from "../attachments";
-import { copyItem } from "../clipboard";
+import { copyDocument, copyItem } from "../clipboard";
 import type { Message } from "../engine/types";
 import { t } from "../i18n";
 import { Markdown } from "../Markdown";
 import { type SaveFile, savedName } from "../save-file";
+import { documentTitle } from "../beside";
+import { saveActions } from "../DocumentsSheet";
+import { MORE } from "../ConversationMenu";
+import { DocumentEditor, type WrittenItem } from "./DocumentEditor";
 import { fileName, hasScripts, itemsOf, needsOthers, type PreviewItem, type PreviewKind, replacesCode, sameItem, tooLarge, versionsOfItem } from "./find";
 import type { FileItem } from "./file";
 import { FileActions, FileBody, type FileReaders } from "./FileView";
@@ -20,6 +24,7 @@ import { Notice, Source } from "./parts";
 
 /** From this width there is room for the chats, the chat and a preview. */
 const BESIDE = 1080;
+export const isBeside = () => windowSize().width >= BESIDE;
 /** Up to this width it takes the whole screen. */
 const NARROW = 768;
 const LANGUAGE: Record<PreviewKind, string> = { page: "html", drawing: "xml", diagram: "", document: "markdown", reading: "" };
@@ -29,11 +34,14 @@ const nameOf = (item: PreviewItem) => item.title ?? t(`preview.${item.kind}`);
 /** For a screen reader: the content chooses its title, so what the app calls it comes first. */
 const headingOf = (item: PreviewItem) => t("preview.region", { title: nameOf(item) });
 
-type Opened = PreviewItem | FileItem;
-const iconOf = (item: Opened) => item.kind === "file" ? icons.fileText : ICON[item.kind];
-const titleOf = (item: Opened) => item.kind === "file" ? shortName(item.name, windowSize().width < NARROW ? 26 : 48) : nameOf(item);
+export type Opened = PreviewItem | FileItem | WrittenItem;
+const nameOfWritten = ({ pen }: WrittenItem) => documentTitle(pen.current().value);
+/** In one line of a phone. Elsewhere it is cut where the room ends. */
+const shortTitle = (title: string) => windowSize().width < NARROW && title.length > 22 ? `${[...title].slice(0, 20).join("").trimEnd()}…` : title;
+const iconOf = (item: Opened) => item.kind === "file" || item.kind === "written" ? icons.fileText : ICON[item.kind];
+const titleOf = (item: Opened) => item.kind === "written" ? shortTitle(nameOfWritten(item)) : item.kind === "file" ? shortName(item.name, windowSize().width < NARROW ? 26 : 48) : nameOf(item);
 /** In full, whatever there is room for. */
-const regionOf = (item: Opened) => item.kind === "file" ? t("preview.region", { title: item.name }) : headingOf(item);
+const regionOf = (item: Opened) => item.kind === "written" ? t("document.region", { title: nameOfWritten(item) }) : item.kind === "file" ? t("preview.region", { title: item.name }) : headingOf(item);
 const aboutOf = (item: Opened) => item.kind === "file" ? formatBytes(item.size) : undefined;
 
 /** Opens what a reply made. */
@@ -69,6 +77,8 @@ interface PreviewProps {
   messages: readonly Message[];
   saveFile?: SaveFile;
   onItem: (item: PreviewItem) => void;
+  /** Opens a copy of a document to write in, where that can be done. */
+  onWrite?: (item: PreviewItem) => void;
 }
 
 interface WithPreviewProps extends Omit<PreviewProps, "item"> {
@@ -80,14 +90,15 @@ interface WithPreviewProps extends Omit<PreviewProps, "item"> {
 
 /** The chat, with the preview beside it where there is room and in a sheet elsewhere. */
 export function WithPreview(props: WithPreviewProps) {
-  const beside = () => windowSize().width >= BESIDE;
   const narrow = () => windowSize().width < NARROW;
   const fills = () => narrow() || isLow();
-  const made = () => props.item?.kind === "file" ? undefined : props.item;
+  const made = () => props.item?.kind === "file" || props.item?.kind === "written" ? undefined : props.item;
   const file = () => props.item?.kind === "file" ? props.item : undefined;
+  const written = () => props.item?.kind === "written" ? props.item : undefined;
   const actions = () => <>
-    <If when={made()}>{(item) => <Actions item={item()} saveFile={props.saveFile} />}</If>
+    <If when={made()}>{(item) => <Actions item={item()} saveFile={props.saveFile} onWrite={props.onWrite} />}</If>
     <If when={file()}>{(item) => <FileActions item={item()} saveFile={props.saveFile} />}</If>
+    <If when={written()}>{(item) => <WrittenActions item={item()} saveFile={props.saveFile} />}</If>
   </>;
   const body = () => <>
     <If when={made()}>{(item) => <If when={item().kind === "reading"} else={<Body messages={props.messages} saveFile={props.saveFile} onItem={props.onItem} item={item()} />}><Reading item={item()} /></If>}</If>
@@ -98,13 +109,14 @@ export function WithPreview(props: WithPreviewProps) {
           made={(part) => <Body messages={[]} saveFile={props.saveFile} onItem={() => {}} item={part} />} />
       )}
     </Each>
+    <Each of={written() ? [written()!] : []} key={({ pen }) => pen}>{(item) => <DocumentEditor {...item()} onClose={props.onClose} />}</Each>
   </>;
   return (
     <View class="min-h-0 flex-1 flex-row">
       <View class="min-w-0 flex-1">{props.children}</View>
       <If when={props.item}>
         {(item) => (
-          <If when={beside()} else={
+          <If when={isBeside()} else={
             <SheetFrame open full={narrow()} title={regionOf(item())} heading={titleOf(item())} description={aboutOf(item())} mark={<Icon source={iconOf(item())} muted />} actions={actions()} onClose={props.onClose}>
               <View class="min-h-0" classList={{ "flex-1": fills(), shrink: !fills() }} style={{ height: fills() ? undefined : Math.round(windowSize().height * 0.75) }}>
                 {body()}
@@ -127,20 +139,28 @@ function Heading(props: { item: Opened; actions: JSX.Element; onClose: () => voi
   // For a keyboard and a screen reader the preview begins here.
   requestAnimationFrame(() => close?.focus());
   return (
-    <View desktop={{ windowDrag: true }} class="h-14 flex-row items-center gap-1 pl-5" style={{ paddingRight: titleBar().right + 14 }}>
+    <View desktop={{ windowDrag: true }} class="h-(--height-bar) flex-row items-center gap-1 pl-5" style={{ paddingRight: titleBar().right + 14 }}>
       <Icon source={iconOf(props.item)} muted />
       <View class="ml-1 min-w-0 flex-1 flex-row items-baseline gap-2">
         <Text role="header" accessibilityLevel={2} accessibilityLabel={regionOf(props.item)} class="min-w-0 shrink truncate text-sm font-medium text-foreground">{titleOf(props.item)}</Text>
         <If when={aboutOf(props.item)}>{(about) => <Text class="text-xs text-muted-foreground">{about()}</Text>}</If>
       </View>
       {props.actions}
-      <IconButton ref={(button) => { close = button; }} ghost label={t("preview.close")} icon={icons.x} onPress={props.onClose} />
+      <IconButton ref={(button) => { close = button; }} ghost label={t(props.item.kind === "written" ? "document.close" : "preview.close")} icon={icons.x} onPress={props.onClose} />
     </View>
   );
 }
 
+function WrittenActions(props: { item: WrittenItem; saveFile?: SaveFile }) {
+  const value = () => props.item.pen.current().value;
+  return <>
+    <IconButton ghost size="sm" label={t("document.copy")} icon={icons.copy} onPress={() => copyDocument(value().text)} />
+    <If when={props.saveFile}>{(saveFile) => <ActionMenu align="end" label={t("preview.save")} sections={[{ actions: saveActions(saveFile(), value) }]} class={MORE}><Icon source={icons.download} /></ActionMenu>}</If>
+  </>;
+}
+
 /** What can be done with it, whichever way it is looked at. */
-function Actions(props: { item: PreviewItem; saveFile?: SaveFile }) {
+function Actions(props: { item: PreviewItem; saveFile?: SaveFile; onWrite?: (item: PreviewItem) => void }) {
   const save = async (saveFile: SaveFile) => {
     const { item } = props;
     try {
@@ -151,6 +171,7 @@ function Actions(props: { item: PreviewItem; saveFile?: SaveFile }) {
     }
   };
   return <>
+    <If when={props.item.kind === "document" ? props.onWrite : undefined}>{(write) => <IconButton ghost size="sm" label={t("document.write")} icon={icons.pencil} onPress={() => write()(props.item)} />}</If>
     <IconButton ghost size="sm" label={t("preview.copySource")} icon={icons.copy} onPress={() => void copyItem({ text: props.item.source })} />
     <If when={props.saveFile}>{(saveFile) => <IconButton ghost size="sm" label={t("preview.save")} icon={icons.download} onPress={() => void save(saveFile())} />}</If>
   </>;

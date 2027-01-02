@@ -21,6 +21,7 @@ pub struct Login {
 
 /// The key of a finished sign-in.
 pub struct Made {
+    pub pair: Option<account_login::short::Pair>,
     pub credential: Credential,
     pub account_id: String,
     /// Whether the provider still takes it.
@@ -56,7 +57,7 @@ impl KeyLeft {
 }
 
 /// A sign-in goes alone: a provider can give the key again that it is just asked to end.
-static KEYS: RwLock<()> = RwLock::const_new(());
+pub(crate) static KEYS: RwLock<()> = RwLock::const_new(());
 /// The sign-ins that the user cancelled. One can still get its key after the next began.
 static CANCELLED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -88,7 +89,7 @@ pub async fn finish_login<E: From<String>>(
             name,
             payer,
         } = login;
-        let credential = made.credential;
+        let mut credential = made.credential;
         let used = if !made.active {
             Ok(Finished::Ended)
         } else if account != format!("{}-{}", credential.issuer, made.account_id) {
@@ -96,11 +97,24 @@ pub async fn finish_login<E: From<String>>(
         } else if cancelled().contains(&id) {
             Ok(Finished::Cancelled)
         } else {
-            sign_in::keep_sign_in(account, name.clone(), payer, credential.clone())
-                .map(|()| Finished::InUse)
+            sign_in::keep_login(
+                account,
+                name.clone(),
+                payer,
+                credential.clone(),
+                made.pair.clone(),
+            )
+            .map(|()| Finished::InUse)
         };
         if used != Ok(Finished::InUse) {
-            sign_in::give_up_key(GivenUp { credential, name })?;
+            if let Some(pair) = &made.pair {
+                credential.token = pair.refresh.clone().into();
+            }
+            sign_in::give_up_key(GivenUp {
+                direct: made.pair.is_some(),
+                credential,
+                name,
+            })?;
         }
         used
     });
@@ -111,11 +125,12 @@ pub async fn finish_login<E: From<String>>(
 /// all the same.
 pub async fn cancel_login<E: From<String>>(
     id: String,
-    cancelling: impl Future<Output = Result<Option<Credential>, E>>,
+    cancelling: impl Future<Output = Result<Option<(Credential, bool)>, E>>,
 ) -> Result<(), E> {
     cancelled().push(id);
-    if let Some(credential) = cancelling.await? {
+    if let Some((credential, direct)) = cancelling.await? {
         let key = GivenUp {
+            direct,
             credential,
             name: None,
         };
@@ -142,8 +157,19 @@ pub async fn payers() -> Result<Vec<String>, String> {
     blocking(sign_in::payers).await
 }
 
-pub async fn payer_credential(payer: String) -> Result<Option<Credential>, String> {
-    blocking(move || Ok(sign_in::payer_credential(&payer))).await
+/// Can this device reopen a short sign-in after the app exits?
+pub async fn can_store() -> bool {
+    blocking(|| Ok(sign_in::can_store())).await.unwrap_or(false)
+}
+
+/// A renewable credential stays in the Chat host even if new issuance was switched off.
+pub async fn payer_access(payer: String) -> Result<Option<(Credential, bool)>, String> {
+    match sign_in::access(None, Some(payer), None).await {
+        sign_in::SignIn::In(credential) => Ok(Some((credential, false))),
+        sign_in::SignIn::Renewable(credential) => Ok(Some((credential, true))),
+        sign_in::SignIn::Out => Ok(None),
+        _ => Err("The sign-in cannot be renewed now.".into()),
+    }
 }
 
 pub async fn use_payer(payer: String) -> Result<(), String> {
@@ -164,7 +190,7 @@ pub async fn end_keys<F: Future<Output = bool>>(
     for key in blocking(|| Ok(sign_in::keys_to_end())).await? {
         let _keys = KEYS.read().await;
         let place = KeyLeft::of(&key);
-        let ended = end_key(&end, &key.credential).await;
+        let ended = end_key(&end, &key).await;
         if blocking(move || sign_in::key_ended(&key.credential, ended)).await?
             && !left.contains(&place)
         {
@@ -175,16 +201,21 @@ pub async fn end_keys<F: Future<Output = bool>>(
 }
 
 /// One that is in use again since it was given up stays.
-async fn end_key<F: Future<Output = bool>>(
-    end: &impl Fn(Credential) -> F,
-    credential: &Credential,
-) -> bool {
+async fn end_key<F: Future<Output = bool>>(end: &impl Fn(Credential) -> F, key: &GivenUp) -> bool {
+    let credential = &key.credential;
     let one = credential.clone();
     match blocking(move || sign_in::holds_key(&one)).await {
         Ok(false) => {}
         held => return held.is_ok(),
     }
-    let ended = end(credential.clone()).await;
+    let ended = if key.direct {
+        let Some(api) = account_login::short::Issuer::of(&credential.issuer) else {
+            return false;
+        };
+        api.revoke(&credential.token).await
+    } else {
+        end(credential.clone()).await
+    };
     if !ended {
         tracing::warn!("A key of the chat could not be ended at its provider");
     }
@@ -198,17 +229,26 @@ pub async fn sign_out<F: Future<Output = bool> + Send>(
     let mut ending = JoinSet::new();
     let keys = blocking(sign_in::forget_sign_in).await?;
     let _keys = KEYS.read().await;
-    for key in keys.clone() {
+    for key in keys {
         let end = end.clone();
         ending.spawn(async move {
-            let ended = end_key(&end, &key.credential).await;
-            (!ended).then(|| KeyLeft::of(&key))
+            let ended = end_key(&end, &key).await;
+            (key, ended)
         });
     }
-    let mut left: Vec<_> = ending.join_all().await.into_iter().flatten().collect();
+    let mut left = Vec::new();
+    let mut done = Vec::new();
+    for (key, ended) in ending.join_all().await {
+        if !ended {
+            left.push(KeyLeft::of(&key));
+        }
+        if ended || !key.retry() {
+            done.push(key);
+        }
+    }
     left.sort();
     left.dedup();
     // Not before the providers have answered: the app may end until then.
-    blocking(move || sign_in::forget_keys(&keys)).await?;
+    blocking(move || sign_in::forget_keys(&done)).await?;
     Ok(left)
 }

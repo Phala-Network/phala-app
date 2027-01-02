@@ -93,8 +93,8 @@ function Option(props: { label: string; about: string; checked: boolean; disable
       indicatorClass="mt-0.5 size-4 shrink-0 items-center justify-center rounded border border-muted-foreground checked:border-signal checked:bg-signal"
       indicator={<If when={props.checked}><Icon source={icons.check} size={12} color={token("brand-foreground")} /></If>}>
       <View class="min-w-0 flex-1 gap-0.5">
-        <Text class="text-sm leading-5 text-foreground">{props.label}</Text>
-        <Text ref={about.set} class="text-sm leading-5 text-muted-foreground">{props.about}</Text>
+        <Text class="text-sm text-foreground">{props.label}</Text>
+        <Text ref={about.set} class="text-sm text-muted-foreground">{props.about}</Text>
       </View>
     </Checkbox>
   );
@@ -136,7 +136,7 @@ export function SignOutSheet(props: { leaving: Leaving; onClose: () => void }): 
       <Button variant="danger" label={t("common.signOut")} loading={ending()} onPress={() => void signOut()} />
     </>}>
       <View class="gap-4">
-        <If when={hasChats}><Text class="text-sm leading-5 text-foreground">{t("signOut.about")}</Text></If>
+        <If when={hasChats}><Text class="text-sm text-foreground">{t("signOut.about")}</Text></If>
         <If when={lines.length}>
           <View class="gap-3">
             <Each of={lines}>
@@ -144,7 +144,7 @@ export function SignOutSheet(props: { leaving: Leaving; onClose: () => void }): 
                 <View class="flex-row items-start gap-3">
                   <View class="mt-0.5"><Icon source={line().icon} color={toneColor(line().tone ?? "neutral")} /></View>
                   <View class="min-w-0 flex-1 items-start gap-2">
-                    <Text class={`text-sm leading-5 ${line().tone === "danger" ? "text-destructive" : "text-foreground"}`}>{line().text}</Text>
+                    <Text class={`text-sm ${line().tone === "danger" ? "text-destructive" : "text-foreground"}`}>{line().text}</Text>
                     <If when={line().onSaveCode}>{(save) => <Button label={t("signOut.saveCode")} disabled={ending()} onPress={() => { props.onClose(); save()(); }} />}</If>
                   </View>
                 </View>

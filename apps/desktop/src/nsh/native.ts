@@ -1,12 +1,13 @@
 import { platform as device } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import { mainWindow } from "./main-window";
+import { mayQuit } from "./quit";
 import { SETTINGS_WINDOW } from "./settings-window";
 import { ServiceError } from "../shared/lib/error-message";
 let PapHost: typeof import("pap-host").PapHost;
 import { createDesktopApi, type Backend, type UiPlatform, type UiTransport } from "../shared/backends/create-api";
 import { UNAVAILABLE_STATE } from "../shared/contracts";
-import type { DownloadEvent, TextCode, UiEvent, UiEventPayloads } from "../shared/contracts";
+import type { LoginPresentation, DownloadEvent, TextCode, UiEvent, UiEventPayloads } from "../shared/contracts";
 
 async function invoke<T>(method: string, params: object = {}): Promise<T> {
   const reply: { result: T } | { error: { message: string; messageCode?: TextCode } } = JSON.parse(await PapHost.call(method, JSON.stringify(params)));
@@ -63,6 +64,8 @@ export async function createBackend(): Promise<Backend> {
   const stopQuit = Application.on("quit", () => invoke<void>("prepare_exit").catch(() => undefined));
   const subscribe = eventStream((event) => download?.(event));
   const transport: UiTransport = { call: (method, ...[params]) => invoke(method, params), subscribe };
+  const short = await invoke<{ phala: boolean; redpill: boolean }>("chat_short_tokens");
+  let phalaLogin: string | undefined;
   const platform: UiPlatform = {
     getAppVersion: () => invoke("get_app_version"),
     setUpdateChannel: (channel) => invoke("set_update_channel", { channel }),
@@ -79,10 +82,10 @@ export async function createBackend(): Promise<Backend> {
     setCliRegistration: (installed) => invoke("set_cli_registration", { installed }),
     takeSupervisionNotice: () => invoke("take_supervision_notice"),
     // The host exits once the background service has stopped.
-    stopAllAndQuit: () => invoke("stop_all_and_quit"),
+    stopAllAndQuit: async () => { if (await mayQuit()) await invoke("stop_all_and_quit"); },
     closeWindow,
     // The app's own Quit lets the host finish its full cleanup before it exits.
-    quit: () => invoke("quit_app"),
+    quit: async () => { if (await mayQuit()) await invoke("quit_app"); },
     relaunch: () => invoke("relaunch_app"),
     copyText: (text, secret = false) => invoke("copy_text", { text, secret }),
     selectProfileBackup: () => invoke("select_profile_backup"),
@@ -92,6 +95,16 @@ export async function createBackend(): Promise<Backend> {
     readPdf: (file, room) => PapHost.readPdf(file, room),
     shrinkPicture: (file, side) => PapHost.shrinkPicture(file, side),
     chatSignIn: {
+      retryRevocations: short.phala || short.redpill,
+      ...short.phala && {
+        async beginAccountLogin(profile) {
+          if (profile.provider !== "phala") return invoke<LoginPresentation>("begin_account_login", { profile });
+          const login = await invoke<LoginPresentation>("chat_begin_phala", { profile });
+          phalaLogin = login.id;
+          return login;
+        },
+        pollAccountLogin: (id) => invoke(id === phalaLogin ? "chat_poll_phala" : "poll_account_login", { id }),
+      },
       finish: (login) => invoke("chat_sign_in", login),
       cancel: (id) => invoke("chat_cancel_sign_in", { id }),
       payers: () => invoke("chat_payers"),

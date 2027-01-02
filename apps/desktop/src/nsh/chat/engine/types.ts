@@ -1,6 +1,7 @@
 // The conversation model and the seam between the engine and a network channel.
 // Messages, events and error kinds are those of services/chat/openapi.yaml.
 import type { ChatRecord } from "./storage";
+import type { StoredDocument } from "./stored";
 
 interface TextPart {
   type: "text";
@@ -216,6 +217,8 @@ export type ChatErrorKind =
   /** A research read no page, so there is no report. */
   | "nothingFound"
   | "unauthorized"
+  | "deviceDisabled"
+  | "renewal"
   | "forbidden"
   /** The provider does not tell the service which user this is. Signing in again changes nothing. */
   | "accountUnsupported"
@@ -312,6 +315,8 @@ interface MessageBase {
   parts: readonly MessagePart[];
   /** It was deleted. Only its place is left, for the messages after it. */
   erased?: boolean;
+  /** Its place among the versions beside it, in a chat from another app: times do not tell that. */
+  order?: number;
 }
 
 export interface UserMessage extends MessageBase {
@@ -367,8 +372,8 @@ export interface AssistantMessage extends MessageBase {
 
 export type Message = UserMessage | AssistantMessage;
 
-/** `Phala`: the file that "Export all chats" saves. */
-export type ImportSource = "ChatGPT" | "Claude" | "Phala";
+/** `Phala`: the file that "Export all chats" saves. `RedPill`: the package of the old RedPill Chat. */
+export type ImportSource = "ChatGPT" | "Claude" | "Phala" | "RedPill";
 
 export interface Conversation {
   id: string;
@@ -380,6 +385,8 @@ export interface Conversation {
   archived?: boolean;
   /** The user turned web search on for this chat. */
   search?: boolean;
+  /** `false`: the user turned the computer off for this chat. An earlier version noted `true` here, which means nothing more. */
+  computer?: false;
   /** How long each of its models thinks: one of `ChatModel.thinking.levels`, or empty for as usual. */
   thinking?: Readonly<Record<string, string>>;
   /** What its models were called when they answered: one that is taken out of the catalog has no name there any more. */
@@ -387,7 +394,7 @@ export interface Conversation {
   /** The project it is in. One that is gone counts as none. */
   project?: string;
   /** Where it came from, its id there, and when. A chat is taken over once, and kept from then on as if just written in. */
-  imported?: { from: ImportSource; id: string; at: number };
+  imported?: { from: ImportSource; /** The account it is from there, where two may have a chat of the same id. */ account?: string; digest?: string; id: string; at: number };
   /** Kept in memory only, and gone once the user leaves it. */
   temporary?: boolean;
   /** It is in the bin, and deleted for good at this time. */
@@ -412,6 +419,8 @@ export interface Conversation {
    * is being read; or `stopped`, as that failed too often; or something of it is `damaged`, or from a `newer` version.
    */
   behind?: true | "stopped" | "damaged" | "newer";
+  /** Those beside the chat, on their way from or to a backup alone. */
+  documents?: readonly StoredDocument[];
   /** The version shown under each parent, by parent id (`""` for the first message). The newest when unset. */
   chosen: Readonly<Record<string, string>>;
 }
@@ -429,6 +438,8 @@ export interface Project {
   instructions: string;
   files: readonly ProjectFile[];
   createdAt: number;
+  /** The folder it was made from, if that may be taken over again. */
+  imported?: { from: "RedPill"; account: string; digest: string; id: string };
 }
 
 /** A project with the texts of its files, as an export has it. */
@@ -478,6 +489,8 @@ export interface ChatState {
   computer?: SavedComputer;
   /** It has its place at the service, so runs can use it. */
   computerReady?: boolean;
+  /** That place could not be made. The next question tries again. */
+  computerFailed?: boolean;
   /** One was deleted here, and the service has not confirmed it. */
   computerWaits?: RemovalWaits;
   selectedId: string;
@@ -557,7 +570,7 @@ export interface Turn {
   /** Also give the conversation a short title. */
   title?: boolean;
   /** The service ends the run when it has lasted or written so much. Only for one that is not stored and does nothing but write. */
-  limit?: { seconds: number; bytes: number; /** It ends when another such run needs its place. */ yields?: boolean };
+  limit?: { seconds: number; bytes: number };
   /** Absent for a temporary chat, of which the service stores nothing. */
   store?: TurnStore;
 }
@@ -644,6 +657,8 @@ export interface Features {
   shares?: { page: string; maxBytes: number; maxDays: number };
   /** A run may say how long the model thinks. */
   reasoning?: object;
+  /** Documents may be written beside a chat. */
+  documents?: object;
   /** A run on the side may have a limit of its own, up to this. */
   limit?: { maxSeconds: number; maxBytes: number };
   /** It tells closed devices that a reply is ready. `web`: by the push services of browsers, which need its key. */

@@ -179,21 +179,53 @@ What the service does, stores and sees, and which claims hold, is in its
 - **Queue** (`unsent.ts`). A message written during a reply goes once that reply is whole,
   or once it was stopped before the message was written. Otherwise it waits for the user. One sent while the connection is being proven goes
   by itself after the proof. That permission belongs to the one message, is never
-  stored, and ends with a failed proof, a stopped reply or a reload. The device
-  notes that a message is on its way before it goes, so that it does not go twice.
-  What was not sent for a chat stays on the device, sealed, as long as the chat can be
-  brought back, and waits for the user then. It goes once the service has the chat no more.
-- **What to ask next** (`next-questions.ts`). Under a reply that ended in front of the
-  user, up to three questions. Only the device that sent the message asks for them, once
-  the reply is proven, and only where a message could be sent. It asks the reply's model in
-  a run like those of temporary chats, which the service does not store, with a limit that
-  the service keeps to (`Turn.limit`): one that offers none is not asked. The model reads
-  the beginning of the user's own words, without quotes, and the end of the answer; the
-  answer stays out if the chat has files, a search or commands in it. The run is no part of
-  the chat, so nothing waits for it. It counts for nothing that a message needs, and it is
-  cancelled once the user writes, sends or leaves. Without a receipt that holds nothing
-  shows, and nothing is tried again. The switch is a setting of the device, on until it is
-  turned off, as each run costs a little.
+  stored, and ends with a failed proof, a stopped reply or a reload.
+- **One record for each unsent message** (`engine/drafts.ts`, written by `unsent.ts`). From the
+  first letter until the chat has it, a message is one sealed record on the device, in one of
+  three states: `draft`, `waiting`, `sending`. Its id is the id of the message in the chat. Every
+  step writes one record, so closing the app between two steps loses and doubles nothing.
+  - *One owner.* Each record names its window, which holds the browser lock `window/<id>`
+    while it lives. Only that window shows, writes, sends and removes it. When it ends, one
+    other window gets the lock, goes on with its records, writes each with its own name, and
+    then frees the lock. A draft goes into the field if that is empty, otherwise into the
+    queue for the user. Windows tell each other when they open, so each waits for the end of
+    every other. Phones and the desktop app have one window; who opens an account again there
+    waits in the same way for the last words of the one before. No record is written without
+    an owner, and a window that is closed takes no lock any more.
+  - *On its way.* The record says `sending` before the request leaves. A Send shows at once;
+    only the request waits for that note. If the device fails, or does not answer for 2
+    seconds, the page says so, and the message goes all the same. It stays and waits for the
+    user only if something else could come back: what it took in, or the old words of a
+    waiting message that was changed. After a restart the chat is asked for the id of every message, also of
+    drafts. What it has is removed here; what it does not have is shown as not sent, and
+    never goes by itself.
+  - *A lock that was lost.* Each write and removal names the revision that it follows, in one
+    storage transaction, so a page that another one went on from changes nothing. A record that is
+    written again after its removal does not count from 1 again. Each time a
+    page shows again it asks who holds its lock. If that is not itself, it begins anew as
+    another window and keeps only words that were never written, as a message of their own.
+  - *Nothing is removed on a hint.* Words leave the device only because the chat has them, or
+    because a person sent, moved or deleted them. Once a message may have been sent, another
+    wording gets another id, so what arrives late takes only its own words away. An old record
+    is removed only if it still says what was read, whatever its revision. That a chat is
+    absent says nothing. A window that deletes a chat removes what it wrote itself. The others
+    do the same once they hear of it. Only deleting all with its key clears the device whole.
+  - *A picture that is missing* is kept as missing. The message waits and says so; it never
+    goes without the picture unless the user removes it.
+  - *Words taken into another message* ("Add to draft", a new wording). The new record names
+    those that it `replaces`. From then on they do not count, and only afterwards are they removed. While a picture of
+    theirs cannot be read, the new record is not written and the old ones stay.
+  - *Several edits of one message that came back* wait one behind the other, at the version that
+    the page shows. Cancel and Send act on the one whose words are in the field.
+  - Records that cannot be read stay as they are. What versions before kept in one record for
+    each place is turned into these at the start, each message by itself and the old record
+    last, so it goes on after a cut. Those versions do not show the new records, but leave them alone.
+  - What was not sent for a chat that is deleted while the app runs stays on the device,
+    sealed, as long as the chat can be brought back, and waits for the user then. After that
+    it is removed. If the app only finds at its start that the service has no such chat, it
+    cannot tell a deleted one from one that never came to be: the words then wait on the page
+    for a new chat.
+- **New chat.** By design, the new chat page shows the greeting and message box without suggested prompts.
 - **Notices on a closed device** (`push.ts`, `push-web.ts`, `app/host.js`, `app/notice.js`).
   Where the service offers it, a press on the switch for notices makes an address at the
   browser's push service and gives it to the service, which hears it again at every start.

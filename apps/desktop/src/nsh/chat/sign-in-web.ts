@@ -4,17 +4,19 @@
 // for each way to pay that the user approved.
 import { host } from "nsh";
 import { API_KEY_PAGES } from "../../shared/contracts";
-import { type Account, type AccountProvider, type AccountService, type Adding, ALL_PROVIDERS, type ChoosePayer, type Funding, type KeyLeft, LAST_REPLY, type PayerFacts, type PayerPlace } from "./account-store";
+import { type Account, type AccountProvider, type AccountService, type Adding, ALL_PROVIDERS, type ChoosePayer, type Funding, type KeyLeft, LAST_REPLY, type PayerFacts, type PayerPlace, type TellKeysLeft } from "./account-store";
 import { type ChatStorage, NotKept } from "./engine/storage";
 import { ChatError } from "./engine/types";
 import { planFacts, refreshFacts } from "./payer-facts";
 import { choosePayer, payerId } from "./payer-choice";
 import { randomBytes, toBase64Url, utf8 } from "./service/bytes";
 import type { Credential } from "./service/platform-web";
+import { access, issuer, type Secret, tokens, unavailable } from "./short-tokens";
 import { keepSelected } from "./tab";
 
 /** One provider's registration of this page, and its addresses. */
 interface Registration {
+  shortTokens?: boolean;
   client: string;
   /** `private-ai:api-key` at Phala. Its sign-in with a device code has another one. */
   scope: string;
@@ -25,7 +27,7 @@ interface Registration {
 }
 
 export interface SignInConfig {
-  /** The token is the key. */
+  /** A bearer and, for a short sign-in, its refresh token. */
   phala: Registration & {
     /** What the key is for: RFC 8707. */
     resource: string;
@@ -45,10 +47,9 @@ interface Leaving {
 }
 
 /** A key, and what it pays with. */
-interface Held extends PayerPlace {
+interface Held extends PayerPlace, Secret {
   /** The workspace, as the provider's requests name it. */
   place: string;
-  key: string;
   /** When no reply can be using it any more, once it does not pay. */
   until?: number;
   /** RedPill drops a new key that nobody says is kept. */
@@ -65,6 +66,7 @@ interface Kept {
 
 /** A key that is not used any more, until the provider has deleted it. */
 interface Dropped extends KeyLeft {
+  retry?: boolean;
   key: string;
   /** When no reply can be using it any more. */
   after: number;
@@ -96,12 +98,12 @@ const END_TIME = 5_000;
 const ANSWER_TIME = 15_000;
 
 async function ask(address: string, init: RequestInit): Promise<Response> {
-  const response = await fetch(address, { credentials: "omit", signal: AbortSignal.timeout(ANSWER_TIME), ...init });
+  const response = await fetch(address, { redirect: "error", credentials: "omit", signal: AbortSignal.timeout(ANSWER_TIME), ...init });
   if (!response.ok) throw new Error(`The provider refused (HTTP ${response.status}).`);
   return response;
 }
 
-const answer = async (address: string, init: RequestInit): Promise<any> => (await ask(address, init)).json();
+const answer = async (address: string, init: RequestInit): Promise<any> => (await ask(address, init)).json().catch(() => { throw new Error("Invalid provider response."); });
 
 const placesOf = (keys: readonly Dropped[]): KeyLeft[] =>
   keys.filter((key, at) => keys.findIndex(({ provider, account }) => provider === key.provider && account === key.account) === at).map(({ provider, account }) => ({ provider, account }));
@@ -126,7 +128,7 @@ const numberOf = (value: unknown): number | undefined => {
 };
 
 /** One that `registered` lacks is not offered. `page` is the page's address. `storage` is this device's sealed one, so that no key lies there in the open. */
-export function webSignIn(registered: Partial<SignInConfig>, page: URL, storage: Promise<ChatStorage>): AccountService & { credential: (account: string) => Credential } {
+export function webSignIn(registered: Partial<SignInConfig>, page: URL, storage: Promise<ChatStorage>): AccountService & { credential: (account: string, rejected?: string) => Promise<Credential> } {
   const at = <P extends AccountProvider>(provider: P): SignInConfig[P] => {
     const registration = registered[provider];
     if (!registration) throw new Error(`There is no sign-in at ${provider} here.`);
@@ -142,13 +144,17 @@ export function webSignIn(registered: Partial<SignInConfig>, page: URL, storage:
     }
     kept = next;
   };
+  const enabled = (provider: AccountProvider) => registered[provider]?.shortTokens === true;
+  const issuers = { phala: registered.phala && issuer(registered.phala), redpill: registered.redpill && issuer(registered.redpill) };
   const redirect = `${page.origin}${page.pathname}`;
 
   // Each read tells of it.
   storage.catch(() => {});
   const read = async (): Promise<State> => {
     const saved = await (await storage.catch((error) => { throw new NotKept(error); })).readBlob(...PLACE);
-    return saved ? JSON.parse(saved) : { dropped: [] };
+    if (!saved) return { dropped: [] };
+    try { return JSON.parse(saved); }
+    catch { throw new SyntaxError("Unreadable sign-in."); }
   };
   const tabs = new BroadcastChannel(LEAVING);
   /** One change at a time over all tabs, each on what the one before left. */
@@ -158,15 +164,22 @@ export function webSignIn(registered: Partial<SignInConfig>, page: URL, storage:
       if (["SyntaxError", "OperationError", "InvalidCharacterError"].includes(error?.name)) return { dropped: [] };
       throw error;
     }));
+    await write({ kept: next, dropped });
+  });
+  const write = async ({ kept: next, dropped }: State, renewing = false) => {
     // A key that a provider gave again is in use.
-    const left = dropped.filter(({ key }) => !next?.held.some((held) => held.key === key));
+    const left = dropped.filter(({ key }) => !next?.held.some((held) => held.key === key || held.pair?.refresh === key));
     const device = await storage;
     // Taking it away needs no room, so that signing out works on a full device too.
     if (!next && !left.length) await device.removeBlob(...PLACE);
     else await device.writeBlob(...PLACE, JSON.stringify({ kept: next, dropped: left } satisfies State)).catch((error) => { throw new NotKept(error); });
-    replace(next);
+    const verify = renewing || next?.held.some((held) => held.pair);
+    if (verify && JSON.stringify(await read()) !== JSON.stringify({ kept: next, dropped: left })) throw unavailable();
+    // Renewing a token preserves the billing read that requested it.
+    if (renewing && next?.person.id === kept?.person.id) kept = next;
+    else replace(next);
     tabs.postMessage(null);
-  });
+  };
   /** What the tabs left, in its turn, so that nothing older comes over it. */
   const follow = (): Promise<void> => navigator.locks.request(LEAVING, async () => {
     const { kept: next } = await read();
@@ -185,22 +198,36 @@ export function webSignIn(registered: Partial<SignInConfig>, page: URL, storage:
   // --- Keys that are not used any more ---
   /** Resolves to whether it has ended. */
   const revoke = async ({ provider, key }: Pick<Dropped, "provider" | "key">): Promise<boolean> => {
-    const always = { credentials: "omit", keepalive: true, signal: AbortSignal.timeout(END_TIME) } as const;
+    const always = { redirect: "error", credentials: "omit", keepalive: true, signal: AbortSignal.timeout(END_TIME) } as const;
     try {
-      const { ok } = await (provider === "phala"
+      const response = await (provider === "phala"
         ? fetch(at("phala").revoke, { ...always, method: "POST", body: new URLSearchParams({ token: key, client_id: at("phala").client }) })
         : fetch(at("redpill").key, { ...always, method: "DELETE", headers: bearer(key) }));
-      // Both answer so for one that is gone already too.
-      return ok;
+      if (response.ok) return true;
+      if (provider === "phala") return response.status === 400;
+      return response.status === 401 && (await response.json()).detail?.error === "device_unavailable";
     } catch {
       return false;
     }
+  };
+  /** Failed revocations of short sessions stay sealed, even when nobody is signed in. */
+  const retire = async (due: readonly Dropped[], tell: TellKeysLeft, signingOut = false) => {
+    if (!due.length) return;
+    const ended = new Map(await Promise.all(due.map(async (one) => [one.key, await revoke(one)] as const)));
+    tell(placesOf(due.filter(({ key, told }) => !told && !ended.get(key))));
+    await change((state) => ({
+      ...state, dropped: state.dropped.flatMap((one) => {
+        if (!ended.has(one.key)) return [one];
+        if (ended.get(one.key) || !one.retry && (signingOut || !state.kept)) return [];
+        return [{ ...one, told: true as const }];
+      }),
+    }));
   };
   /** Those that could not even be written down. */
   const unsaved: Dropped[] = [];
   /** For a key that was made, and then something went wrong. */
   const giveUp = async (provider: AccountProvider, key: string, account?: string) => {
-    const one: Dropped = { provider, account, key, after: 0 };
+    const one: Dropped = { provider, account, key, after: 0, retry: enabled(provider) || undefined };
     try {
       await change((state) => [...state.kept?.held ?? [], ...state.dropped].some((other) => other.key === key) ? state : { ...state, dropped: [...state.dropped, one] });
     } catch {
@@ -209,7 +236,7 @@ export function webSignIn(registered: Partial<SignInConfig>, page: URL, storage:
     }
   };
   const drop = ({ provider, name }: Person, held: readonly Held[], paying: string): Dropped[] =>
-    held.map(({ id, key, until }) => ({ provider, account: name, key, after: id === paying ? Date.now() + LAST_REPLY : until ?? 0 }));
+    held.filter((one) => !one.ended).map(({ id, key, until, pair }) => ({ provider, account: name, key: pair?.refresh ?? key, retry: Boolean(pair || enabled(provider)) || undefined, after: id === paying ? Date.now() + LAST_REPLY : until ?? 0 }));
   /** The one that paid until now may still pay for a reply. */
   const resting = (held: readonly Held[], paying: string) => held.map((one) => one.id === paying ? { ...one, until: Date.now() + LAST_REPLY } : one);
 
@@ -227,7 +254,7 @@ export function webSignIn(registered: Partial<SignInConfig>, page: URL, storage:
     facts.delete(held.id);
   };
   const confirm = async (held: Held) => {
-    if (!held.unconfirmed) return;
+    if (!held.unconfirmed || held.pair) return;
     await ask(`${at("redpill").key}/activate`, { method: "POST", headers: bearer(held.key) });
     await change((state) => ({
       ...state,
@@ -236,15 +263,15 @@ export function webSignIn(registered: Partial<SignInConfig>, page: URL, storage:
   };
 
   // --- What a sign-in gave ---
-  const phala = async (token: string): Promise<Made> => {
+  const phala = async (token: string, pair?: Secret["pair"]): Promise<Made> => {
     try {
       const data = await answer(at("phala").account, { headers: bearer(token) });
       const { user, workspace } = data;
       const funding = fundingOf(data.funding);
-      const held: Held = { id: payerId(workspace.slug, funding), workspace: workspace.name, funding, place: workspace.slug, key: token };
+      const held: Held = { id: payerId(workspace.slug, funding), workspace: workspace.name, funding, place: workspace.slug, key: token, pair };
       return { person: { id: `phala-${user.id ?? user.username}`, provider: "phala", name: user.username, email: user.email }, key: async () => held };
     } catch (failure) {
-      await giveUp("phala", token);
+      await giveUp("phala", pair?.refresh ?? token);
       throw failure;
     }
   };
@@ -275,17 +302,48 @@ export function webSignIn(registered: Partial<SignInConfig>, page: URL, storage:
     };
   };
 
+  // KEYS excludes a simultaneous issuance or revocation. LEAVING protects the
+  // entire read/rotate/write against every other change, including sign-out.
+  const credential = async (account: string, rejected?: string, payer?: string): Promise<Credential> => {
+    const find = (state?: Kept) => {
+      const one = state?.person.id === account ? state.held.find(({ id }) => id === (payer ?? state.paying)) : undefined;
+      if (!state || !one) throw new ChatError("unauthorized", "This account is not signed in.");
+      return { one, provider: state.person.provider };
+    };
+    const { one, provider } = find(kept);
+    if (!enabled(provider) && !one.pair && !one.ended) return { issuer: provider, token: one.key };
+    return navigator.locks.request(KEYS, () => navigator.locks.request(LEAVING, async () => {
+      const state = await read();
+      const current = state.kept;
+      if (!current || current.person.id !== account) throw new ChatError("unauthorized", "This account is not signed in.");
+      const { one: latest } = find(current);
+      const save = async (next: Secret) => {
+        const held = current.held.map((one) => one.key !== latest.key ? one :
+          { ...one, pair: undefined, swapping: undefined, retry: undefined, unconfirmed: undefined, ...next });
+        await write({ ...state, kept: { ...current, held } }, true);
+      };
+      const api = issuers[provider];
+      if (!api) throw unavailable();
+      const token = await access(api, latest, save, rejected);
+      return { issuer: provider, token, renewable: true };
+    })).catch((error) => { throw error instanceof ChatError ? error : unavailable(); });
+  };
+
   const refresh = async (notice?: (account: Account | undefined) => void, missingOnly = false) => {
     if (!kept) {
       notice?.(undefined);
       return undefined;
     }
-    const { person: { provider }, held } = kept;
+    const { person: { provider, id: account }, held } = kept;
     const payers = missingOnly ? held.filter(({ id }) => !facts.has(id)) : held;
-    return refreshFacts(facts, payers, async ({ key, funding }) => {
-      const response = await fetch(provider === "phala" ? at("phala").account : at("redpill").balance, {
-        credentials: "omit", signal: AbortSignal.timeout(ANSWER_TIME), headers: bearer(key),
+    return refreshFacts(facts, payers, async ({ id, funding, key: saved, pair, ended }) => {
+      const rotating = enabled(provider) || pair || ended;
+      const key = rotating ? (await credential(account, undefined, id)).token : saved;
+      const balance = (token: string) => fetch(provider === "phala" ? at("phala").account : at("redpill").balance, {
+        credentials: "omit", redirect: "error", signal: AbortSignal.timeout(ANSWER_TIME), headers: bearer(token),
       });
+      let response = await balance(key);
+      if (rotating && response.status === 401) response = await balance((await credential(account, key, id)).token);
       if (response.status === 401) return { withoutBilling: true };
       if (response.status === 403) {
         if (provider === "phala") return { withoutBilling: true };
@@ -306,16 +364,13 @@ export function webSignIn(registered: Partial<SignInConfig>, page: URL, storage:
   };
 
   return {
+    retryRevocations: enabled("phala") || enabled("redpill"),
     providers: ALL_PROVIDERS.filter((provider) => registered[provider]),
-    credential(account) {
-      const held = kept?.person.id === account ? kept.held.find(({ id }) => id === kept?.paying) : undefined;
-      if (!kept || !held) throw new ChatError("unauthorized", "This account is not signed in.");
-      return { issuer: kept.person.provider, token: held.key };
-    },
+    credential,
     async restore() {
       replace((await read()).kept);
       // Without an answer it is tried again with the next start.
-      void Promise.all(kept?.held.map(confirm) ?? []).catch(() => {});
+      if (!enabled("redpill")) void Promise.all(kept?.held.map(confirm) ?? []).catch(() => {});
       return shown();
     },
     /** The page came back from the provider: with a code, or without one when the user refused. */
@@ -330,27 +385,30 @@ export function webSignIn(registered: Partial<SignInConfig>, page: URL, storage:
       if (!code || query.get("state") !== state) return undefined;
       const { token, client } = at(provider);
       // Once only: a code that comes twice ends the key made for it.
-      const { access_token } = await answer(token, {
+      const started = Date.now();
+      const data = await answer(token, {
         method: "POST",
         body: new URLSearchParams({
           grant_type: "authorization_code", code, code_verifier: verifier, client_id: client, redirect_uri: redirect,
           ...provider === "phala" && { resource: at("phala").resource },
         }),
       });
-      const made = await (provider === "phala" ? phala(access_token) : redpill(access_token, choose, adding));
+      const pair = provider === "phala" && enabled(provider) && data.refresh_token != null ? tokens(data, started) : undefined;
+      const made = await (provider === "phala" ? phala(data.access_token, pair) : redpill(data.access_token, choose, adding));
       if (!made) return undefined;
       const held = await navigator.locks.request(KEYS, async () => {
         const held = await made.key();
         try {
           await take(made.person, held);
         } catch (failure) {
-          await giveUp(provider, held.key, made.person.name);
+          await giveUp(provider, held.pair?.refresh ?? held.key, made.person.name);
           throw failure;
         }
         return held;
       });
       // Without an answer it is tried again with the next start.
-      await confirm(held).catch(() => {});
+      if (enabled(provider) && !held.pair) await credential(made.person.id).catch(() => {});
+      else await confirm(held).catch(() => {});
       return shown();
     },
     async signIn(provider, signal, _choose, adding) {
@@ -366,7 +424,7 @@ export function webSignIn(registered: Partial<SignInConfig>, page: URL, storage:
       const suggested = paying && (!adding || adding.funding) ? { workspace: paying.place, ...funding && { funding } } : {};
       const address = new URL(authorize);
       address.search = String(new URLSearchParams({
-        response_type: "code", client_id: client, redirect_uri: redirect, scope, state, code_challenge: challenge, code_challenge_method: "S256",
+        response_type: "code", client_id: client, redirect_uri: redirect, scope: provider === "phala" && enabled(provider) ? scope + " offline_access" : scope, state, code_challenge: challenge, code_challenge_method: "S256",
         ...provider === "phala" && { resource: at("phala").resource, installation_id: installation(), ...suggested },
       }));
       keepSelected();
@@ -393,13 +451,7 @@ export function webSignIn(registered: Partial<SignInConfig>, page: URL, storage:
       end: (tell) => navigator.locks.request(KEYS, { mode: "shared" }, async () => {
         const { dropped } = await read();
         const due = [...dropped.filter(({ after }) => after <= Date.now()), ...unsaved.splice(0)];
-        if (!due.length) return;
-        const ended = new Map(await Promise.all(due.map(async (one) => [one.key, await revoke(one)] as const)));
-        tell(placesOf(due.filter(({ key, told }) => !told && !ended.get(key))));
-        await change((state) => ({
-          // Once nobody is signed in, no sign-out would ever take them away.
-          ...state, dropped: state.dropped.flatMap((one) => ended.get(one.key) || !state.kept && ended.has(one.key) ? [] : [ended.has(one.key) ? { ...one, told: true as const } : one]),
-        })).catch(console.error);
+        await retire(due, tell).catch(console.error);
       }),
       refresh,
     },
@@ -416,10 +468,8 @@ export function webSignIn(registered: Partial<SignInConfig>, page: URL, storage:
       await navigator.locks.request(KEYS, { mode: "shared" }, async () => {
         // Another tab may have signed in again since.
         const { kept: again } = await read();
-        const due = all.filter(({ key }) => !again?.held.some((held) => held.key === key));
-        const ended = await Promise.all(due.map(revoke));
-        tell(placesOf(due.filter((_, index) => !ended[index])));
-        await change((state) => ({ ...state, dropped: state.dropped.filter(({ key }) => !due.some((one) => one.key === key)) }));
+        const due = all.filter(({ key }) => !again?.held.some((held) => held.key === key || held.pair?.refresh === key));
+        await retire(due, tell, true);
       });
     },
     leave() { kept = undefined; facts.clear(); },

@@ -857,6 +857,7 @@ pub fn config(address: SocketAddr, upstream: &Upstream, timing: Timing) -> Confi
         }),
         computer: None,
         limited_runs: true,
+        documents: false,
         push: None,
         origins: Vec::new(),
         share_page: Some(HeaderValue::from_static(SHARE_PAGE)),

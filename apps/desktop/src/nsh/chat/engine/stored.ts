@@ -31,13 +31,13 @@ export function decode<T>(data: string): T {
 }
 
 /** What the list needs to know of a chat, so its messages and images can stay unread. */
-export type Head = Pick<Conversation, "title" | "renamed" | "pinned" | "archived" | "project" | "search" | "thinking" | "names" | "imported" | "unread" | "createdAt" | "updatedAt" | "chosen"> & {
+export type Head = Pick<Conversation, "title" | "renamed" | "pinned" | "archived" | "project" | "search" | "computer" | "thinking" | "names" | "imported" | "unread" | "createdAt" | "updatedAt" | "chosen"> & {
   /** A reply is still being written. */
   unfinished?: boolean;
 };
 
-export function headOf({ title, renamed, pinned, archived, project, search, thinking, names, imported, unread, createdAt, updatedAt, chosen }: Head): Head {
-  return { title, renamed, pinned, archived, project, search, thinking, names, imported, unread, createdAt, updatedAt, chosen };
+export function headOf({ title, renamed, pinned, archived, project, search, computer, thinking, names, imported, unread, createdAt, updatedAt, chosen }: Head): Head {
+  return { title, renamed, pinned, archived, project, search, computer, thinking, names, imported, unread, createdAt, updatedAt, chosen };
 }
 
 /** A project takes the place of a chat, so that it has a key of its own and goes with all its files in one step. */
@@ -58,7 +58,10 @@ export interface StoredComputer {
 
 export const isComputer = (stored: Entry): stored is StoredComputer => "kind" in stored && stored.kind === "computer";
 
-type Entry = Head | StoredProject | StoredComputer;
+/** Private import metadata. Neither a receipt nor an unverified summary is a visible chat. */
+export type ImportHead = { kind: "moves"; secret: string } | (Head & { kind: "checking" });
+export const isImport = (value: Entry): value is ImportHead => "kind" in value && (value.kind === "moves" || value.kind === "checking");
+type Entry = Head | StoredProject | StoredComputer | ImportHead;
 
 /** Only a chat has no `kind`. An entry of one that this version does not know is left alone: it is nothing that the user sees or deletes here. */
 export const isChat = (stored: Entry): stored is Head => !("kind" in stored);
@@ -83,7 +86,7 @@ export function decodeMessage(data: string): Message {
 /** Images have entries of their own: the message only names them. */
 export function encodeMessage(message: Message): string {
   const { role, id, parentId, createdAt, erased } = message;
-  if (erased) return encode({ role, id, parentId, createdAt, erased });
+  if (erased) return encode({ role, id, parentId, createdAt, order: message.order, erased });
   const parts = message.parts.map((part) => part.type === "image" ? { ...part, dataUrl: "" } : part);
   if (message.role === "user") return encode({ ...message, parts });
   const { status, error, verification, compaction, ...reply } = message;
@@ -99,6 +102,7 @@ export function encodeMessage(message: Message): string {
 /** A chat as records written once. Its images are kept apart. */
 export const recordsOf = (conversation: Conversation): ChatRecord[] => [
   ...conversation.messages.map((message) => ({ chat: conversation.id, id: message.id, revision: 1, data: encodeMessage(message) })),
+  ...conversation.documents?.map((value) => ({ chat: conversation.id, id: value.id, revision: 1, data: encode(value) })) ?? [],
   { chat: conversation.id, id: conversation.id, revision: 1, data: encode(headOf(conversation)) },
 ];
 
@@ -109,7 +113,7 @@ export function mergeHead(base: Head | undefined, theirs: Head, ours: Head): Hea
 }
 
 /** What the user sets of a chat in the list, and all that is noted of it: nothing that says when it was used or is to be deleted. */
-const SET = ["title", "renamed", "pinned", "archived", "project", "search", "thinking"] as const;
+const SET = ["title", "renamed", "pinned", "archived", "project", "search", "computer", "thinking"] as const;
 type SetField = typeof SET[number];
 /** The fields of a head that were changed here, and when. `null` took one away. Of `thinking` it has the levels that changed. */
 export type HeadNote = { [Field in SetField]?: { to: Head[Field] | null; at: number } };
@@ -255,4 +259,30 @@ export function mergeMessage(theirs: Message, ours: Message): Message {
   if (theirs.role !== "assistant" || ours.role !== "assistant" || theirs.run.id !== ours.run.id) return theirs;
   if (theirs.run.state !== "over") return ours.run.state === "over" ? ours : theirs;
   return ours.verification && !theirs.verification ? { ...theirs, verification: ours.verification } : theirs;
+}
+
+export const MAX_STORED = 300_000;
+
+export interface StoredDocument {
+  role: "document";
+  id: string;
+  from: string;
+  session: string;
+  text: string;
+  copy?: true;
+  erased?: never;
+}
+type Deleted = Pick<StoredDocument, "role" | "id"> & { erased: true };
+
+export function validDocument(item: StoredDocument) {
+  return item.role === "document" && typeof item.id === "string" && typeof item.from === "string"
+    && typeof item.session === "string" && typeof item.text === "string" && item.text.length <= MAX_STORED
+    && (item.copy === undefined || item.copy === true) && item.erased === undefined;
+}
+
+export function documentIn({ id, data }: ChatRecord) {
+  const item = decode<StoredDocument | Deleted>(data);
+  if (item.role !== "document") return undefined;
+  if (item.id !== id || (!item.erased && !validDocument(item))) throw new Error("This document is damaged.");
+  return item;
 }

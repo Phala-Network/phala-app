@@ -69,7 +69,7 @@ function ModelRow(props: { model: ModelSummary; columns: ModelColumn[]; hidden: 
         <TableCell class="min-w-0 flex-1 flex-row items-center gap-2 @max-[420px]/models:min-w-full">
           <row.Target />
           <View class="@container/identity min-w-0 flex-1">
-            <View class="flex-row items-center gap-x-1.5 gap-y-1 @max-[320px]/identity:flex-wrap">
+            <View class="min-h-5 flex-row items-center gap-x-1.5 gap-y-1 @max-[320px]/identity:flex-wrap">
               <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground @max-[320px]/identity:w-full">{title()}</Text>
               <If when={props.model.isTee}><TeeMark /></If>
               <If when={props.model.uncensored}><Badge text={t("models.uncensored")} /></If>

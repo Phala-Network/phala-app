@@ -1,6 +1,7 @@
 // The device's copy of the chats: what is asked of the service, and when.
+import { mount, signal } from "nsh";
 import { expect, test } from "nsh/test";
-import { type ChatStorage, type ManyValues, memoryValues, roomy, type SharedValues, staged, unshared } from "../engine/storage";
+import { type ChatStorage, inTurns, type ManyValues, memoryStorage, memoryValues, roomy, type SharedValues, staged, unshared } from "../engine/storage";
 import { createChatEngine } from "../engine/engine";
 import { fakeService, idleService } from "../engine/fake-service";
 import { deleteDate } from "../engine/auto-delete";
@@ -10,10 +11,14 @@ import { chatModels } from "../engine/wire";
 import { ChatError, type ChatSettings, type Conversation, type Memory, type MessagePart } from "../engine/types";
 import en from "../locales/en.json" with { type: "json" };
 import { createChatStore } from "../store";
+import { createUnsent } from "../unsent";
 import { SAYS } from "../way-back";
 import { type Bytes, fromBase64, fromUtf8, randomBytes, toBase64, utf8 } from "./bytes";
 import { carryNote, deletionsWaiting, vaultChats } from "./chats";
-import { type AccountKey, holdKey, newAccountKey, wrapChatKey } from "./keys";
+import { openZip } from "../documents/zip";
+import { readOldPackage } from "../engine/import-redpill";
+import { history, packageOf, plainChat, said } from "../engine/old-chats-fixture";
+import { type AccountKey, holdKey, idFrom, newAccountKey, wrapChatKey } from "./keys";
 import { modelService, type Stored, wired } from "./model-service";
 import { createService, type VaultService } from "./service";
 import { sumOf } from "./sum";
@@ -1037,6 +1042,26 @@ async function sharedChat(about: Partial<Conversation> | "no chat" = {}) {
   return { open, stored, copy, elsewhereChange, settings, settingsData, settingsElsewhere, forgetElsewhere };
 }
 
+test("the computer turned off in a chat without a connection is kept, beside what another device changed, and can be turned on again", async () => {
+  const { open, stored, copy, elsewhereChange } = await sharedChat();
+  const here = await open();
+  here.own.up = false;
+  here.engine.select(id(10));
+  here.engine.setChatComputer(false);
+  await pause();
+  here.engine.dispose();
+  await elsewhereChange({ search: true });
+  const again = await open();
+  await arrived(again);
+  expect([stored().computer, stored().search, again.chat().computer, again.chat().search, await copy.keysOf("noted/")]).toEqual([false, true, false, true, []]);
+  again.engine.select(id(10));
+  await pause();
+  again.engine.setChatComputer(true);
+  await arrived(again);
+  expect([stored().computer, stored().search, again.chat().computer]).toEqual([undefined, true, undefined]);
+  again.engine.dispose();
+});
+
 test("a note never takes back when a chat was last used, nor when it is to be deleted", async () => {
   const DAY = 24 * 60 * 60_000;
   const { open, stored, copy, elsewhereChange } = await sharedChat({ createdAt: Date.now() - 60 * DAY, updatedAt: Date.now() - 60 * DAY });
@@ -1317,6 +1342,39 @@ test("what is done to all chats is done to those that only the service has, or n
     expect(store.unsent.draft().text).toBe(task === "emptyBin" ? "Not sent" : "");
     store.engine.dispose();
   }
+});
+
+test("old chats come into a vault under ids that only its devices can make, once for all of them, and a deleted one stays away", async () => {
+  const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const { tab, rows, records, blobs } = await devices([]);
+  const file = await packageOf({ chats: ["a", "b"].map((name) => plainChat(name, name.toUpperCase(), { history: history(said("m1", null, "user", "Hi", { files: [{ type: "image", url: PNG }] }), said("m2", "m1", "assistant", "Hello")) })) });
+  const old = await readOldPackage(openZip(file, 1e8), { now: 1, missing: () => "", lostBefore: "" });
+  if (!old || old === "newer") throw new Error("No package.");
+  const open = async () => {
+    const engine = createChatEngine({ transport: idleService(), storage: tab(), account: VAULT, device: memoryValues(), retryDelay: () => 10, onChange: () => {} });
+    await Promise.all([engine.load(), engine.verify()]);
+    return { engine, move: () => engine.moveChats(old, new Set(), new AbortController().signal, () => {}) };
+  };
+  const [one, other] = await Promise.all([open(), open()]);
+  const both = await Promise.all([one.move(), other.move()]);
+  expect(both.map(({ whole, leftOut }) => [whole, leftOut])).toEqual([[true, []], [true, []]]);
+  expect([rows.size, records.size, blobs.size]).toEqual([3, 9, 2]);
+  // The old ids are nowhere but in what is sealed, and nothing made of them alone is an id here.
+  const made = [...rows.keys(), ...records.keys(), ...blobs.keys()];
+  const guess = new Set(await Promise.all(["RedPill chat a", "m1", "m2"].map((name) => idFrom(new Uint8Array(32), name))));
+  expect([made.every((one) => /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(one)), made.some((one) => guess.has(one))]).toEqual([true, false]);
+
+  const gone = one.engine.state().conversations.find(({ title }) => title === "A")?.id;
+  if (!gone) throw new Error("Missing imported chat.");
+  // Nothing is deleted before this device has heard of the state that the chat is in.
+  await pause();
+  one.engine.remove(gone);
+  await one.engine.saved();
+  await pause();
+  expect(rows.get(gone)?.deleted).toBe(true);
+  const last = await open();
+  expect(await last.move()).toEqual({ added: 0, separate: [], preserved: [], same: 1, messages: 0, projects: 0, leftOut: [{ title: "A", why: "deleted" }], folders: [], whole: true });
+  for (const { engine } of [one, other, last]) engine.dispose();
 });
 
 // --- What was lost once. `no-loss.test.ts` looks for the rest. ---
@@ -1638,13 +1696,15 @@ test("every text that says what is final, or can be brought back, is one of thos
     file: ["project.fileFinal"],
     // What changed since the question stays: "a deletion that waited takes nothing that was written since".
     refused: ["delete.changed"],
+    // A changed source chat or project is offered switched off after a local deletion (move.test.ts).
+    import: ["old.deletedBefore", "old.deletedProject", "old.backup"],
     // Nothing brings a link back: `what_was_deleted_erased_or_replaced_comes_back_for_seven_days`.
     links: ["delete.links", "share.ends.one", "share.ends.other", "share.maybe"],
     // `a_deleted_vault_is_final`.
     vault: ["delete.final", "vault.deleteAbout", "vault.askAbout"],
   };
   // The others speak of something else. A new one belongs into one of these lists, once it is known to be true.
-  const others = ["signOut.deletions.one", "signOut.deletions.other", "archive.about", "drafts.againAbout", "share.days.7", "erase.temporary", "message.stopsLater"];
+  const others = ["signOut.deletions.one", "signOut.deletions.other", "archive.about", "drafts.againAbout", "share.days.7", "erase.temporary", "message.stopsLater", "document.goneAbout", "document.deleteFinal", "document.unverified"];
   expect(found.filter((key) => ![...Object.values(held).flat(), ...others].includes(key))).toEqual([]);
   expect(Object.values(held).flat().filter((key) => !(key in en))).toEqual([]);
   expect(SAYS.vault.map((key) => en[key]).some((text) => /You can bring it back/.test(text))).toBe(false);
@@ -1920,4 +1980,101 @@ test("a chat that was deleted and brought back elsewhere shows all of itself, al
   for (let tries = 0; tries < 100 && textsOf(chat(10))?.length !== 8; tries++) await pause();
   expect([textsOf(chat(10)), chat(10)!.behind]).toEqual([texts, undefined]);
   engine.dispose();
+});
+
+test("a question that arrives from another window reports its receipt", async () => {
+  const { tab } = await devices([]);
+  const elsewhere = tab();
+  for (const record of recordsOf(saying(10, "One"))) await elsewhere.write(record);
+  const received: string[] = [];
+  const engine = createChatEngine({
+    transport: idleService(), storage: tab(sharedCopy(memoryValues(), async () => {})), account: VAULT, device: memoryValues(),
+    retryDelay: () => 5, onChange: () => {}, onStored: (message) => { received.push(message); },
+  });
+  await Promise.all([engine.load(), engine.verify()]);
+  await pause();
+  engine.select(id(10));
+  await pause();
+  engine.dispose();
+  expect(received).toEqual([id(11)]);
+});
+
+const both = ["Earlier", "Same words", "Reply", "Same words", "Reply"];
+for (const [name, way, whole] of [
+  ["the same words written in two tabs and sent through the queue are two questions, each with its reply", "draft", both],
+  ["the same words sent in two tabs while the connection is proven are two questions, each with its reply", "proof", both],
+  ["one queued message shows in one of two tabs, and is one question", "queued", both.slice(0, 3)],
+  ["one queued message that two tabs send in the same moment is one question", "at once", both.slice(0, 3)],
+  ["one queued message that two tabs send in the same moment is one question, also when one device write is slow", "slow", both.slice(0, 3)],
+] as const) test(name, async () => {
+  const isQueued = way !== "draft" && way !== "proof";
+  const made = await devices([]);
+  /** Where each of the questions was stored. */
+  const parents = new Map<string, Set<unknown>>();
+  made.connection.answer = () => {
+    for (const { id, ciphertext } of made.records.values()) {
+      const text = ciphertext && fromUtf8(fromBase64(ciphertext));
+      if (text && text.includes('"user"') && text.includes("Same words")) parents.set(id, (parents.get(id) ?? new Set()).add(decode<{ parentId?: unknown }>(text).parentId));
+    }
+  };
+  const elsewhere = made.tab();
+  for (const record of recordsOf(saying(10, "Earlier"))) await elsewhere.write(record);
+  const copy = sharedCopy(memoryValues(), async () => {});
+  const device = { ...memoryStorage(), alone: inTurns() };
+  const open = async (slow = 0) => {
+    const lifetime = new AbortController();
+    const storage = made.tab(copy);
+    const { transport } = fakeService({ chats: storage, answer: () => ({ text: "Reply" }) });
+    let page: ReturnType<typeof createUnsent> | undefined;
+    const engine = createChatEngine({
+      transport, storage, account: VAULT, device: memoryValues(), retryDelay: () => 5, onChange: (next) => state.set(next), onStored: (message) => page?.noteStored(message),
+    });
+    const state = signal(engine.state());
+    await Promise.all([engine.load(), engine.verify()]);
+    await pause();
+    engine.select(id(10));
+    await pause();
+    const leave = mount(() => {
+      page = createUnsent({
+        engine, state, storage, device: Promise.resolve({ ...device, write: async (record) => { await new Promise((resolve) => setTimeout(resolve, slow)); await device.write(record); } }), loaded: Promise.resolve(), signal: lifetime.signal,
+        open: () => true, modelFor: () => "m", takes: () => true, onLeft: () => {}, onHeld: () => {},
+      });
+      return null;
+    });
+    await pause();
+    if (!page) throw new Error("The tab did not open.");
+    return {
+      unsent: page, texts: () => activePath(engine.state().conversations.find((one) => one.id === id(10))!).map((message) => textOf(message)),
+      close: () => { lifetime.abort(); leave(); engine.dispose(); },
+    };
+  };
+  const before = await open();
+  before.unsent.writeDraft((draft) => ({ ...draft, text: "Same words" }));
+  if (isQueued) before.unsent.enqueueDraft("m");
+  else before.unsent.writeDraft((draft) => ({ ...draft, text: "" }));
+  await before.unsent.flush();
+  before.close();
+  const tabs = [await open(), await open(way === "slow" ? 120 : 0)];
+  if (way === "at once" || way === "slow") {
+    tabs.forEach(({ unsent }) => unsent.sendQueued());
+    for (let tries = 0; tries < 80 && tabs.some(({ unsent }) => unsent.queue().length || unsent.pending().length); tries++) await pause();
+    await pause();
+    await pause();
+  } else
+  for (const [at, { unsent, texts }] of tabs.entries()) {
+    if (!isQueued) unsent.writeDraft((draft) => ({ ...draft, text: "Same words" }));
+    else if (!at) expect(tabs.map((tab) => tab.unsent.queue().map(({ text }) => text))).toEqual([["Same words"], []]);
+    if (way === "draft") unsent.enqueueDraft("m");
+    if (way === "proof") unsent.sendWhenProven();
+    else unsent.sendQueued();
+    for (let tries = 0; tries < 50 && texts().length < (at ? whole.length : 3); tries++) await pause();
+    await pause();
+  }
+  expect(tabs[1]!.texts()).toEqual(whole);
+  tabs.forEach(({ close }) => close());
+  await pause();
+  const later = await open();
+  expect([later.texts(), later.unsent.queue(), later.unsent.pending()]).toEqual([whole, [], []]);
+  expect([...parents.values()].map(({ size }) => size)).toEqual(isQueued ? [1] : [1, 1]);
+  later.close();
 });

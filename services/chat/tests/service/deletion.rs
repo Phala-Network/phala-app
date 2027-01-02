@@ -622,3 +622,30 @@ async fn a_deleted_vault_is_final(pool: PgPool) {
     .unwrap();
     assert_eq!(keys, 0);
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_late_document_write_cannot_replace_its_deletion(pool: PgPool) {
+    let (_, _home, device) = setup(&pool).await;
+    let chat = ChatOnDevice::new(&device);
+    assert_eq!(device.put(&chat.path(), &chat.created()).await.status, 204);
+    let id = Uuid::now_v7();
+    let path = format!("{}/records/{id}", chat.path());
+    let write = |revision, value: &Value| {
+        let record = json!({ "version": 1, "value": value });
+        json!({ "revision": revision, "ciphertext": chat.seal(id, revision, &record) })
+    };
+    let mut document = json!({
+        "role": "document", "id": id, "from": Uuid::now_v7(),
+        "session": Uuid::now_v7(), "text": "First"
+    });
+    assert_eq!(device.put(&path, &write(1, &document)).await.status, 200);
+    let shell = json!({ "role": "document", "id": id, "erased": true });
+    assert_eq!(device.put(&path, &write(2, &shell)).await.status, 200);
+    document["text"] = "Later".into();
+    let refused = device.put(&path, &write(2, &document)).await;
+    assert_eq!(refused.status, 409);
+    let current = &refused.json().await["current"];
+    assert_eq!(current["revision"], 2);
+    assert_eq!(chat.open(current).unwrap()["value"], shell);
+    assert_eq!(chat.read(&device, id).await, shell);
+}

@@ -94,9 +94,9 @@ export function WorkLine(props: { message: AssistantMessage; of?: number; cost?:
   };
   return (
     <PressTarget accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-      class={`-ml-2 min-h-8 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
+      class={`-ml-2 min-h-7 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
       <Icon source={icons.listChecks} size={14} muted />
-      <Text class="min-w-0 shrink text-sm leading-5 text-muted-foreground">{label()}</Text>
+      <Text class="min-w-0 shrink text-sm text-muted-foreground">{label()}</Text>
       <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted />
     </PressTarget>
   );
@@ -108,15 +108,15 @@ export function ResearchStep(props: { part: StepPart; /** Nothing works on it an
   return (
     <View class="gap-2 pt-1">
       <PressTarget disabled={!noted()} accessibilityLabel={sentences(t("research.stepTitle", { number: props.part.index + 1, title: props.part.title }), noted() && t("research.notes"))} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-        class={`-ml-2 min-h-8 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
-        <Text class="min-w-0 shrink text-sm font-medium leading-5 text-foreground">{t("research.stepTitle", { number: props.part.index + 1, title: props.part.title })}</Text>
+        class={`-ml-2 min-h-7 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
+        <Text class="min-w-0 shrink text-sm font-medium text-foreground">{t("research.stepTitle", { number: props.part.index + 1, title: props.part.title })}</Text>
         <If when={noted()}><Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted /></If>
       </PressTarget>
       <If when={props.broken}><Text class="text-xs text-muted-foreground">{t("research.broken")}</Text></If>
       <If when={props.open && noted()}>
         <View class="gap-1 rounded-(--radius-group) bg-muted px-4 py-3">
           <Text class="text-xs font-medium text-muted-foreground">{t("research.notes")}</Text>
-          <Text class="select-text text-sm leading-5 text-foreground">{withoutMarks(props.part.notes!)}</Text>
+          <Text class="select-text text-sm text-foreground">{withoutMarks(props.part.notes!)}</Text>
         </View>
       </If>
     </View>

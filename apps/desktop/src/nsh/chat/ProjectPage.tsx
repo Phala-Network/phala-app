@@ -41,7 +41,7 @@ export function ProjectPage(props: {
           <Icon source={icons.folder} size={24} />
           <Text role="header" accessibilityLevel={2} class="min-w-0 flex-1 text-2xl font-medium tracking-[-0.018em] text-foreground">{props.project.name}</Text>
         </View>
-        <Text class="text-pretty text-sm leading-5 text-muted-foreground">{projectAbout(props.project)}</Text>
+        <Text class="text-pretty text-sm text-muted-foreground">{projectAbout(props.project)}</Text>
         <View class="flex-row pt-1"><Button label={t("project.edit")} icon={icons.pencil} onPress={props.onEdit} /></View>
       </View>
       {props.composer?.()}
@@ -63,10 +63,10 @@ export function ProjectPage(props: {
         </If>
         <Section title={t("list.chats")}>
           <If when={chats().length} else={<Muted text={t("project.empty")} />}>
-            <List viewport="parent" each={chats()} keyExtractor={({ id }) => id} estimatedItemSize={40} class="-mx-3">
+            <List viewport="parent" each={chats()} keyExtractor={({ id }) => id} estimatedItemSize={32} class="-mx-3">
               {(chat) => (
                 <PressTarget accessibilityLabel={chat().unread ? t("list.unreadChat", { title: chat().title }) : chat().title} onPress={() => props.onChosen(chat())}
-                  class={`min-h-10 pointer-coarse:min-h-(--touch) flex-row items-center gap-3 rounded-(--radius-item) px-3 ${LIT}`}>
+                  class={`min-h-(--height-item) pointer-coarse:min-h-(--touch) flex-row items-center gap-3 rounded-(--radius-item) px-3 ${LIT}`}>
                   <Text class="min-w-0 flex-1 truncate text-sm text-foreground" classList={{ "font-medium": Boolean(chat().unread) }}>{chat().title}</Text>
                   <If when={chat().unread}><UnreadDot /></If>
                   <Text class="shrink-0 text-sm text-muted-foreground">{formatDay(chat().updatedAt)}</Text>
@@ -97,7 +97,7 @@ function Instructions(props: { text: string }) {
   return <>
     <View class="overflow-hidden" style={{ maxHeight: all() ? undefined : folded() }}>
       <View class="shrink-0" onLayout={({ bounds }) => height.set(bounds.size.height)}>
-        <Text class="select-text text-sm leading-5 text-foreground">{props.text}</Text>
+        <Text class="select-text text-sm text-foreground">{props.text}</Text>
       </View>
     </View>
     <If when={height() > folded()}>

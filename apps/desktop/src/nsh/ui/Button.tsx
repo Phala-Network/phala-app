@@ -5,6 +5,7 @@ import { Hint } from "./Hint";
 import { BrandMark } from "./Marks";
 import { Icon } from "./Icon";
 import { icons, type IconSource } from "./icons";
+import { ICON } from "./platform";
 
 export type ButtonVariant = "primary" | "danger" | "outline" | "link" | "ghost";
 export type ButtonSize = "xs" | "sm" | "md";
@@ -146,7 +147,7 @@ export function IconButton(props: { label: string; about?: string; icon: IconSou
       onPress={() => props.onPress()}
       class={`shrink-0 items-center justify-center rounded-(--radius-icon) border border-transparent transition duration-150 ease-out motion-safe:active:scale-[0.97] ${FOCUS} ${ICON_BUTTON_SIZE[props.size ?? "default"]} ${props.primary ? props.disabled ? "bg-accent" : VARIANT.primary : `disabled:opacity-50 ${props.ghost ? VARIANT.ghost : "border-control-border bg-control hover:bg-control-hover active:bg-accent-active shadow-[0_2px_8px_rgba(0,0,0,0.08)]"}`}`}
     >
-      <Icon source={props.icon} size={props.size === "xs" ? 14 : props.muted ? 16 : 18} color={props.primary ? token(props.disabled ? "muted-foreground" : "brand-foreground") : props.muted ? token("muted-foreground") : undefined} />
+      <Icon source={props.icon} size={props.size === "xs" ? 14 : props.muted ? 16 : ICON} color={props.primary ? token(props.disabled ? "muted-foreground" : "brand-foreground") : props.muted ? token("muted-foreground") : undefined} />
     </BaseButton>
   );
 }

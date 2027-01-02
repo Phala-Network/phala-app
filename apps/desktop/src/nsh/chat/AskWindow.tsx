@@ -132,7 +132,7 @@ function Ask(props: Page & { show: () => void }) {
   return (
     // Clear room around it: Linux has the window manager place windows, some of them in a corner.
     <View class="p-3"><View class={`rounded-(--radius-composer) ${WRITING} p-1.5`}>
-      <If when={!dictation()} else={<View class="min-h-[42px] justify-center"><DictationBar dictation={dictation()!} sends={!writing()} /></View>}>
+      <If when={!dictation()} else={<View class="min-h-[34px] justify-center"><DictationBar dictation={dictation()!} sends={!writing()} /></View>}>
       <View class="flex-row items-end gap-1">
         <View class="min-w-0 flex-1">
           <MessageInput ref={(input) => { field = input; }} autoFocus label={t(conversation() ? "ask.more" : "ask.title")} value={question()} onChange={(text) => { question.set(text); refused.set(undefined); }} onSubmit={send} />
@@ -153,7 +153,7 @@ function Ask(props: Page & { show: () => void }) {
         {(answer) => (
           <View role="region" accessibilityLabel={t("ask.answer")} class="mt-1.5 border-t border-border">
             <Scroll class="max-h-96" contentClass="gap-2 px-3 py-3">
-              <Text class="select-text line-clamp-3 text-sm leading-5 text-muted-foreground">{asked()}</Text>
+              <Text class="select-text line-clamp-3 text-sm text-muted-foreground">{asked()}</Text>
               <Reply message={answer()} version={{ index: 1, count: 1 }} asked last modelName={modelName(store.models(), answer().model)} temporary={false} sample={props.sample} saveFile={store.saveFile}
                 reconnecting={store.reconnecting().includes(answer().id)} makingRoom={makingRoom(conversation())} onProof={openPage}
                 aloud={store.aloud} shown={(id) => open() && reply()?.id === id} unfolded={unfolded} />

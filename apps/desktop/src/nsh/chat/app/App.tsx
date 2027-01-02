@@ -6,6 +6,7 @@ import { Chat } from "../Chat";
 import { setCodeColors } from "../code-colors";
 import { workerColors } from "../code-colors-web";
 import { deviceTrouble, openDevice, releaseValues, vaultDevice } from "../device-web";
+import { guardClose } from "../close-web";
 import { drawPdf } from "../documents/pdf-pages-web";
 import { readPdf } from "../documents/pdf-web";
 import { shrinkPicture } from "../picture-web";
@@ -38,7 +39,7 @@ export async function startWeb({ addresses, releases, signIn, passkeys = true }:
   const accepted = webReleases(releases, releaseValues);
   loadAhead(accepted);
   const setup = {
-    addresses, accounts, platform: webPlatform(accepted, accounts.credential), device: vaultDevice, host: { readPdf, drawPdf, shrinkPicture, speech, voices, shareLink: await shareMenu(), push: await webPush() },
+    addresses, accounts, platform: webPlatform(accepted, accounts.credential), device: vaultDevice, host: { readPdf, drawPdf, shrinkPicture, speech, voices, shareLink: await shareMenu(), guardClose, push: await webPush() },
     passkeys: passkeys ? passkeysOf(page.hostname) : undefined,
   };
   setCodeColors(workerColors);

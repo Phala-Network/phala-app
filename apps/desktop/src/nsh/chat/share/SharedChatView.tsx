@@ -64,7 +64,7 @@ function Sent(props: { text: string }) {
         {(passage) => (
           <View classList={{ "border-l-2 border-input pl-3": passage().quote }}>
             <Text accessibilityLabel={passage().quote ? t("message.quoted", { text: passage().text }) : undefined}
-              class="select-text" classList={{ "text-sm leading-5 text-muted-foreground": passage().quote, "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground": !passage().quote }}>{passage().text}</Text>
+              class="select-text" classList={{ "text-sm text-muted-foreground": passage().quote, "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground": !passage().quote }}>{passage().text}</Text>
           </View>
         )}
       </Each>
@@ -88,7 +88,7 @@ function Attached(props: { part: SharedAttachment; open: boolean; onToggle: () =
             <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground">{part().name}</Text>
             <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted />
           </PressTarget>
-          <If when={props.open}><Text class="select-text pb-2 text-sm leading-5 text-foreground">{part().text}</Text></If>
+          <If when={props.open}><Text class="select-text pb-2 text-sm text-foreground">{part().text}</Text></If>
         </View>
       )}
     </If>

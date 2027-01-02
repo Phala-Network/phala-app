@@ -10,7 +10,7 @@ import { offered } from "./engine/trial";
 import { aboutDictation } from "./DictationBar";
 import { language, languageOptions } from "../language";
 import { countText, sentences, t } from "./i18n";
-import { enterKey, lockAfter, nextQuestions, nextQuestionsOn, readingSpeed, textSize } from "./preferences";
+import { enterKey, lockAfter, readingSpeed, textSize } from "./preferences";
 import { noticePermission, noticesOn, setReplyNotices } from "./reply-notice";
 import { MAX_INSTRUCTIONS } from "./engine/types";
 import { MemoryList } from "./MemorySheet";
@@ -217,11 +217,6 @@ export function ChatSettings(props: ChatSettingsProps) {
               <Switch label={t("links.setting")} checked={Boolean(store.settings().links)} disabled={unknown()} onToggle={store.engine.setLinks} />
             </SettingRow>
           </If>
-          <If when={store.features().limit}>
-            <SettingRow title={t("next.setting")} description={t("next.about")}>
-              <Switch label={t("next.setting")} checked={nextQuestionsOn()} onToggle={(on) => nextQuestions.set(on ? "on" : "off")} />
-            </SettingRow>
-          </If>
           <If when={store.aloud.offered()}>
             <SettingRow title={t("aloud.start")} description={t("aloud.about")}>
               <Select compact label={t("aloud.speed")} value={readingSpeed.value()} options={SPEEDS.map((value) => ({ value, label: `${value}×` }))} onChange={readingSpeed.set} />
@@ -238,7 +233,7 @@ export function ChatSettings(props: ChatSettingsProps) {
             <Select compact label={t("settings.textSize")} value={textSize.value()} options={TEXT_SIZES.map((value) => ({ value, label: t(`settings.textSize.${value}`) }))} onChange={textSize.set} />
           </SettingRow>
           {/* Nothing to set, but a phone has no tip at the button that says it. */}
-          <If when={store.dictations.available()}><Text class="py-2 text-sm leading-5 text-muted-foreground">{t("common.pair", { name: t("dictation.title"), value: aboutDictation(store.dictations) })}</Text></If>
+          <If when={store.dictations.available()}><Text class="py-2 text-sm text-muted-foreground">{t("common.pair", { name: t("dictation.title"), value: aboutDictation(store.dictations) })}</Text></If>
         </Section>
         <Section title={t("settings.chats")}>
           <SettingRow title={t("import.title")} description={t("import.setting")}>
@@ -304,7 +299,7 @@ export function ChatSettings(props: ChatSettingsProps) {
             </SettingRow>
           </If>
         </Section>
-        <If when={props.vault}>{(vault) => <VaultSettings vault={vault()} onDelete={() => store.unsent.clear()} />}</If>
+        <If when={props.vault}>{(vault) => <VaultSettings vault={vault()} onDelete={() => store.unsent.clear(undefined, true)} />}</If>
       </If>
     </View>
   );

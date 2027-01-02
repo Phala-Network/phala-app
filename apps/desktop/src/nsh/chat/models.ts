@@ -10,12 +10,10 @@ const RECOMMENDED = new Map<string, "fast" | "best" | "cheap">([
   ["qwen/qwen4-35b-a3b", "cheap"],
 ]);
 
-export type ModelGroup = "recommended" | "more";
+export type ModelGroup = "recommended" | "more" | "uncensored";
 
 export interface ListedModel {
   model: ChatModel;
-  /** The same model made to refuse less, when that is on offer too. It has no row of its own. */
-  uncensored?: ChatModel;
   group: ModelGroup;
 }
 
@@ -27,49 +25,23 @@ interface Remarks {
 }
 
 export function remarksOn(model: ChatModel): Remarks {
-  if (model.uncensored) return { note: "models.uncensored", about: "models.about.uncensored" };
   const why = RECOMMENDED.get(model.id);
-  return why ? { note: `models.why.${why}`, about: `models.about.${why}` } : { note: model.acceptsImages ? undefined : "models.textOnly" };
+  if (why) return { note: `models.why.${why}`, about: `models.about.${why}` };
+  // Its group says what it is.
+  return { note: model.acceptsImages ? undefined : "models.textOnly", about: model.uncensored ? "models.about.uncensored" : undefined };
 }
 
-const slug = (id: string) => id.slice(id.indexOf("/") + 1).toLowerCase();
-
-/** The uncensored variants by the id of their original: "phala/kimi-k3-uncensored" is that of "moonshotai/kimi-k3". One that could be of two models is of none. */
-function variants(models: readonly ChatModel[]) {
-  const found = new Map<string, ChatModel>();
-  for (const variant of models) {
-    const name = slug(variant.id);
-    if (!variant.uncensored || !name.endsWith("-uncensored")) continue;
-    const [original, another] = models.filter(({ id, uncensored }) => !uncensored && `${slug(id)}-uncensored` === name);
-    if (original && !another && !found.has(original.id)) found.set(original.id, variant);
-  }
-  return found;
-}
-
-/** The models in the order of the picker: the recommended ones, then the others by maker, and last the uncensored ones whose original is not on offer. */
+/** The models in the order of the picker: the recommended ones, then the others by maker, and last those made to refuse less. */
 export function listModels(models: readonly ChatModel[]): ListedModel[] {
   // Those for OCR only read a page out. The catalog has no field for that. A chat that uses one keeps it.
-  const all = models.filter(({ name }) => !name.includes("OCR"));
-  const uncensored = variants(all);
-  const paired = new Set(uncensored.values());
-  const rows = all.filter((model) => !paired.has(model)).map((model): ListedModel => ({
-    model, uncensored: uncensored.get(model.id), group: RECOMMENDED.has(model.id) ? "recommended" : "more",
-  }));
-  const more = rows.filter(({ group }) => group === "more")
-    .sort((a, b) => Number(a.model.uncensored) - Number(b.model.uncensored) || (a.model.maker ?? "").localeCompare(b.model.maker ?? ""));
-  return [...[...RECOMMENDED.keys()].flatMap((id) => rows.find(({ model }) => model.id === id) ?? []), ...more];
-}
-
-/** The row that a model stands in, itself or as the uncensored variant. */
-export const rowOf = (rows: readonly ListedModel[], id: string | undefined) => rows.find(({ model, uncensored }) => model.id === id || uncensored?.id === id);
-
-/** Whether a search asks for the uncensored variant: only by what its name has over that of the original, or by `word` for it. Not by its maker, or by anything else that finds the row. */
-export function asksForVariant({ model, uncensored }: ListedModel, query: string, word: string) {
-  const asked = query.trim().toLowerCase();
-  if (!uncensored || !asked) return false;
-  const isIn = ({ id, name }: ChatModel, before = "") => (before + slug(id)).includes(before + slug(asked)) || (before + name.toLowerCase()).includes(before + asked);
-  // From the start of a word on: "red" stands within "uncensored" and does not ask for it.
-  return !isIn(model) && (isIn(uncensored, "-") || isIn(uncensored, " ") || word.toLowerCase().startsWith(asked));
+  const rows = models.filter(({ name }) => !name.includes("OCR"))
+    .map((model): ListedModel => ({ model, group: model.uncensored ? "uncensored" : RECOMMENDED.has(model.id) ? "recommended" : "more" }));
+  const of = (wanted: ModelGroup) => rows.filter(({ group }) => group === wanted);
+  return [
+    ...[...RECOMMENDED.keys()].flatMap((id) => of("recommended").find(({ model }) => model.id === id) ?? []),
+    ...of("more").sort((a, b) => (a.model.maker ?? "").localeCompare(b.model.maker ?? "")),
+    ...of("uncensored"),
+  ];
 }
 
 /** The model of somebody who chose none: never an uncensored one. */

@@ -17,6 +17,7 @@ import wasm from "./web/records.wasm?url";
 export interface Credential {
   issuer: string;
   token: string;
+  renewable?: boolean;
 }
 
 const address = async (asset: string) => String(await host.call("asset.url", asset));
@@ -71,7 +72,7 @@ async function inTime(address: RequestInfo | URL, init: RequestInit = {}): Promi
   }
 }
 
-function openChannel(origin: string, releases: Releases, credential: () => Credential): SealedChannel {
+function openChannel(origin: string, releases: Releases, credential: (rejected?: string) => Promise<Credential>): SealedChannel {
   const client = part(async () => (await verifier()).createOhttpFetch({ gateway: origin, acceptedReleases: releases.service, fetch: inTime, reportTranscript: reports.check }));
   const proven = dated(async () => (await (await client()).confirm()).transcript);
   const explained = async (error: unknown, report?: (proof: ChannelProof) => void): Promise<never> => {
@@ -90,11 +91,16 @@ function openChannel(origin: string, releases: Releases, credential: () => Crede
       report(proofOf(proof, at));
     },
     async send({ method, path, headers, body }, signal) {
-      const { issuer, token } = credential();
+      const first = await credential();
       // It would check the key itself, but then nobody knew when.
-      const response = await proven().then(client).then((ready) => ready.fetch(`${origin}${path}`, {
+      const send = ({ issuer, token }: Credential) => proven().then(client).then((ready) => ready.fetch(`${origin}${path}`, {
         method, signal, body: body as Uint8Array<ArrayBuffer>, headers: { ...headers, authorization: `Bearer ${token}`, "x-issuer": issuer },
       })).catch((error) => explained(error));
+      let response = await send(first);
+      if (first.renewable && response.status === 401) {
+        await response.body?.cancel();
+        response = await send(await credential(first.token));
+      }
       const answer = response.body ?? new ReadableStream<Uint8Array>({ start: (controller) => controller.close() });
       const size = response.headers.get("content-size");
       return { status: response.status, body: size === null ? answer : contentOf(answer, size) };
@@ -117,8 +123,8 @@ export function loadAhead(accepted: AcceptedReleases) {
 }
 
 /** `credential` gives that of an account, and throws when another one is signed in. */
-export const webPlatform = (accepted: AcceptedReleases, credential: (account: string) => Credential): ServicePlatform => ({
-  openChannel: (origin, account) => listedChannel(accepted, (releases) => openChannel(origin, releases, () => credential(account))),
+export const webPlatform = (accepted: AcceptedReleases, credential: (account: string, rejected?: string) => Promise<Credential>): ServicePlatform => ({
+  openChannel: (origin, account) => listedChannel(accepted, (releases) => openChannel(origin, releases, (rejected) => credential(account, rejected))),
   cipher: {
     sealRecord: async (key, { vault, chat, record, revision }, content) => (await records()).sealRecord(key, vault, chat, record, revision, content),
     openRecord: async (key, { vault, chat, record, revision }, sealed) => (await records()).openRecord(key, vault, chat, record, revision, sealed),

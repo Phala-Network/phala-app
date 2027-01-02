@@ -15,6 +15,7 @@ harness = false
 mac-app-store = ["private-ai-proxy-core/mac-app-store", "apple-native-keyring-store/protected"]
 
 [dependencies]
+account-login = { path = "../../account-login" }
 private-ai-proxy-core = { path = "../../core" }
 chat-host = { path = "../chat-host" }
 nsh-core = "=0.12.0"

@@ -55,6 +55,12 @@ cd services/computer && cargo test --no-run
 tests/run.sh "$PWD/target/debug/deps/computer-<hash>" "$PWD/target:$PWD/target"
 ```
 
+## Release image
+
+The [Chat image workflow](../../.github/workflows/chat-image.yml) compares two builds and runs the box tests from this commit in the first image. Pull requests stop before publication. An approved `chat-service-v<number>` tag publishes that same archive as `ghcr.io/phala-network/phala-chat-computer`, with its own provenance attestation. A tag already in use must match the proven digest.
+
+From a clean checkout run `services/chat/deploy/build-image.sh computer computer.oci.tar` and compare the printed digest with the published one. Pin the digest in the template. Refresh the signed Debian snapshot in [the Dockerfile](deploy/Dockerfile) when updating the software in the box.
+
 ## On a real machine
 
 The container writes the chip's log and switches the machine off with `nsenter` in the machine itself, which the tests do without. It needs these rights, and not `privileged`:

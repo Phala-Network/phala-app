@@ -1,6 +1,7 @@
 import { type ClipboardItem, computed, createMotion, effect, type InputRef, linkedSignal, platform, signal, Text, untracked, View, type ViewRef, type JSX } from "nsh";
 import { ActionMenu, type ActionSection, BUBBLE, Button, Icon, IconButton, icons, isPhone, LIT_QUIET, PressTarget, SENT, toneColor, type IconSource, Unfold, WorkingMark, WRITING } from "../ui";
 import { AttachmentChip } from "./AttachmentChip";
+import { AttachedInReply } from "./AttachmentSheet";
 import { copyItem } from "./clipboard";
 import { ReplyLock } from "./Encryption";
 import { attachmentsOf, sourcesOf, textOf, textWithSources } from "./engine/tree";
@@ -23,6 +24,7 @@ import { shownParts } from "./reply-parts";
 import type { SaveFile } from "./save-file";
 import { smoothText } from "./smooth-text";
 import type { ThinkingLevel } from "./thinking";
+import type { ReturnedEdit } from "./unsent";
 import { ComputerStep, ComputerUse, filesNote } from "./Computer";
 import { LinkedPage, readingOf, UnreadLinks } from "./LinkedPage";
 import { unreadLinks } from "./engine/links";
@@ -36,8 +38,8 @@ export interface MessageActions {
   ready: () => boolean;
   /** On phones, where the message field is the place for it. */
   edit: (message: UserMessage) => void;
-  /** Sends a message again with another text. */
-  sendEdited: (message: UserMessage, text: string) => void;
+  /** Sends a message again with another text. `again`: the edit that had come back, if it is one. */
+  sendEdited: (message: UserMessage, text: string, again?: string) => void;
   /** What the user is asked about such a text before it goes, if anything. False when it is not to go. */
   askFirst: (text: string) => Promise<boolean> | undefined;
   /** Whether the chosen model cannot read what is attached. */
@@ -62,6 +64,8 @@ export interface MessageActions {
   openMemory: () => void;
   /** Opens something the reply made beside the chat. */
   preview: (item: PreviewItem) => void;
+  /** Opens a copy of a reply beside the chat, to write in. Absent where that cannot be done. */
+  write?: (message: AssistantMessage) => void;
   /** Opens a file that the model gave beside the chat. */
   openGiven: (message: Message, file: GivenFile) => void;
   /** Saves a file that the model gave. */
@@ -142,6 +146,7 @@ function More(props: { message: Message; actions: MessageActions; /** Begins to 
       ...onAloud ? [{ label: t("aloud.start"), icon: icons.volume, symbol: "speaker.wave.2", onSelect: onAloud }] : [],
       // Elsewhere what is marked can be quoted. An entry of ours would take Android's own, such as Share, out of the menu of a selection.
       ...platform.os === "android" && text && quote ? [{ label: t("message.quote"), icon: icons.textQuote, symbol: "text.quote", onSelect: () => quote(text) }] : [],
+      ...message.role === "assistant" && text && message.status !== "streaming" && props.actions.write ? [{ label: t("document.write"), icon: icons.pencil, symbol: "square.and.pencil", onSelect: () => props.actions.write!(message) }] : [],
       ...message.role === "assistant" && text && branch ? [{ label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", disabled, onSelect: () => branch(message) }] : [],
     ];
     return [
@@ -155,7 +160,7 @@ function More(props: { message: Message; actions: MessageActions; /** Begins to 
 /** Where a deleted message was, while others still follow it. */
 export function DeletedMessage(props: { message: Message; version: Version; actions: MessageActions }) {
   return (
-    <View class="min-h-8 flex-row flex-wrap items-center gap-2 py-2" classList={{ "justify-end": props.message.role === "user" }}>
+    <View class="min-h-7 flex-row flex-wrap items-center gap-2 py-2" classList={{ "justify-end": props.message.role === "user" }}>
       <Note text={t("message.deleted")} />
       <Versions message={props.message} version={props.version} actions={props.actions} />
     </View>
@@ -164,9 +169,9 @@ export function DeletedMessage(props: { message: Message; version: Version; acti
 
 export type Edits = ReturnType<typeof createEdits>;
 
-/** The messages being edited in their place, by id, in all chats: they stay while another one is open. `onEnd` is told of each that is sent or given up. */
-export function createEdits(onEnd: (id: string) => void) {
-  const edits = signal<Readonly<Record<string, { before: string; text: string; back?: () => void; returned?: boolean }>>>({});
+/** The messages being edited in their place, by id, in all chats: they stay while another one is open. `onEnd` is told of each that is given up or sent, with the id of one that had come back. */
+export function createEdits(onEnd: (isSent: boolean, returned?: string) => void) {
+  const edits = signal<Readonly<Record<string, { before: string; text: string; back?: () => void; returned?: string }>>>({});
   const entered = signal<string | undefined>(undefined);
   return {
     text: (id: string) => edits()[id]?.text,
@@ -175,29 +180,57 @@ export function createEdits(onEnd: (id: string) => void) {
       edits.update((all) => ({ ...all, [id]: { ...(all[id] ?? { before: text, text }), back } }));
       entered.set(id);
     },
-    /** The edits that were sent and never arrived, by message. None takes the focus, and one that is not among them any more is closed. */
-    bringBack: (returned: Readonly<Record<string, { text: string }>>) => edits.update((all) => ({
-      ...Object.fromEntries(Object.entries(returned).map(([id, { text }]) => [id, { before: "", text, returned: true }])),
-      ...Object.fromEntries(Object.entries(all).filter(([id, edit]) => !edit.returned || returned[id])),
-    })),
-    returned: (id: string) => Boolean(edits()[id]?.returned),
+    /** The edits that were sent and never arrived. None takes the focus, and one that is not among them any more is closed. Of several for one message the next shows once the first is sent or given up. */
+    bringBack: (returned: readonly ReturnedEdit[]) => edits.update((all) => {
+      const next = Object.fromEntries(Object.entries(all).filter(([, edit]) => !edit.returned));
+      const shown = (id: string) => Object.entries(all).find(([, edit]) => edit.returned === id);
+      // What is written in a field stays, and goes where its message is shown.
+      for (const { id, at, text } of [...returned].sort((a, b) => Number(Boolean(shown(b.id))) - Number(Boolean(shown(a.id))))) {
+        const [from, edit] = shown(id) ?? [at, { before: "", text, returned: id }];
+        next[next[at] ? from : at] ??= edit;
+      }
+      return next;
+    }),
+    returned: (id: string) => edits()[id]?.returned,
     back: (id: string) => edits()[id]?.back,
     /** The one whose field is to take the focus. Not by `autoFocus`: scrolled back into view, the field would take it again. */
     entered,
     write: (id: string, text: string) => edits.update((all) => all[id] ? { ...all, [id]: { ...all[id], text } } : all),
-    end: (id: string) => {
+    end: (id: string, isSent = false) => {
+      const returned = edits()[id]?.returned;
       edits.update(({ [id]: _, ...others }) => others);
-      onEnd(id);
+      onEnd(isSent, returned);
     },
     /** Whether something is written that was not sent. */
     any: () => Object.values(edits()).some(({ before, text }) => text !== before),
   };
 }
 
+function Attached(props: { of: readonly Attachment[]; actions: MessageActions }) {
+  return (
+    <View class="mb-1 max-w-full flex-row flex-wrap items-end justify-end gap-2">
+      <Each of={props.of} key={({ id }) => id}>{(item) => <AttachmentChip attachment={item()} onOpen={() => props.actions.openAttachment(item())} />}</Each>
+    </View>
+  );
+}
+
 export function SentMessage(props: { message: UserMessage; version: Version; found: (place: number) => Found | undefined; edits: Edits; actions: MessageActions }) {
   const text = () => textOf(props.message);
   /** The first passage in the user's own words. */
-  const own = () => passagesOf(text()).findIndex(({ quote }) => !quote);
+  const own = () => pieces().flatMap(({ passages }) => passages).find(({ quote }) => !quote)?.place;
+  /** What was attached and what was written, in their order. A message from another app may have a picture after its text. */
+  const pieces = computed(() => {
+    const all: { attachments: Attachment[]; passages: { quote: boolean; text: string; place: number }[] }[] = [];
+    let place = 0;
+    for (const part of props.message.parts) {
+      const attachments = attachmentsOf({ ...props.message, parts: [part] });
+      const passages = part.type === "text" ? passagesOf(part.text).map((passage) => ({ ...passage, place: place++ })) : [];
+      const last = all.at(-1);
+      if (last && Boolean(last.passages.length) === Boolean(passages.length)) { last.attachments.push(...attachments); last.passages.push(...passages); }
+      else if (attachments.length || passages.length) all.push({ attachments, passages });
+    }
+    return all;
+  });
   const editing = () => props.edits.text(props.message.id) !== undefined;
   let pencil: ViewRef | undefined;
   const edit = () => {
@@ -215,31 +248,27 @@ export function SentMessage(props: { message: UserMessage; version: Version; fou
   const motion = createMotion(untracked(() => Date.now() - props.message.createdAt < 1200) ? { enter: SENT } : {});
   return (
     <View style={motion.style} class="group/message items-end gap-1 pb-1 pt-2">
-      <If when={attachmentsOf(props.message).length}>
-        <View class="mb-1 max-w-full flex-row flex-wrap items-end justify-end gap-2">
-          <Each of={attachmentsOf(props.message)} key={({ id }) => id}>{(item) => <AttachmentChip attachment={item()} onOpen={() => props.actions.openAttachment(item())} />}</Each>
-        </View>
-      </If>
+      <If when={editing() && attachmentsOf(props.message).length}><Attached of={attachmentsOf(props.message)} actions={props.actions} /></If>
       <If when={!editing()} else={<EditedMessage message={props.message} edits={props.edits} actions={props.actions} onCancel={cancel} />}>
-      <If when={text()}>
+      <Each of={pieces()}>{(piece) => <If when={piece().passages.length} else={<Attached of={piece().attachments} actions={props.actions} />}>
         <View class={BUBBLE}>
-          <Each of={passagesOf(text())}>
-            {(passage, index) => (
+          <Each of={piece().passages}>
+            {(passage) => (
               <View classList={{ "border-l-2 border-input pl-3": passage().quote }}>
-                <If when={!props.found(index())} else={
-                  <FoundText selectable document={asDocument(passage().text)} found={props.found(index())}
-                    class={passage().quote ? "text-sm leading-5 text-muted-foreground" : "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground"} />
+                <If when={!props.found(passage().place)} else={
+                  <FoundText selectable document={asDocument(passage().text)} found={props.found(passage().place)}
+                    class={passage().quote ? "text-sm text-muted-foreground" : "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground"} />
                 }>
                 {/* A heading, as over a reply. Without a role a browser leaves the label out. */}
-                <Text role={index() === own() ? "header" : undefined} accessibilityLevel={index() === own() ? 2 : undefined}
-                  accessibilityLabel={passage().quote ? t("message.quoted", { text: passage().text }) : index() === own() ? t("message.sent", { text: passage().text }) : undefined}
-                  class="select-text" classList={{ "text-sm leading-5 text-muted-foreground": passage().quote, "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground": !passage().quote }}>{passage().text}</Text>
+                <Text role={passage().place === own() ? "header" : undefined} accessibilityLevel={passage().place === own() ? 2 : undefined}
+                  accessibilityLabel={passage().quote ? t("message.quoted", { text: passage().text }) : passage().place === own() ? t("message.sent", { text: passage().text }) : undefined}
+                  class="select-text" classList={{ "text-sm text-muted-foreground": passage().quote, "text-(length:--text-reading) leading-[var(--leading-reading)] text-foreground": !passage().quote }}>{passage().text}</Text>
                 </If>
               </View>
             )}
           </Each>
         </View>
-      </If>
+      </If>}</Each>
       <View class={`-mr-2 flex-row items-center ${REVEALED}`}>
         <MessageTime message={props.message} />
         <Versions message={props.message} version={props.version} actions={props.actions} />
@@ -276,13 +305,14 @@ function EditedMessage(props: { message: UserMessage; edits: Edits; actions: Mes
       void answer.then((goes) => { asking = false; if (goes) send(true); });
       return;
     }
-    props.edits.end(props.message.id);
-    props.actions.sendEdited(props.message, edited);
+    const again = props.edits.returned(props.message.id);
+    props.edits.end(props.message.id, true);
+    props.actions.sendEdited(props.message, edited, again);
   };
   return (
     <View class={`w-full gap-1 rounded-(--radius-composer) ${WRITING} p-1.5`}>
       <MessageInput ref={field} label={t("message.edit")} testID="edited" maxLines={12} value={text()} onChange={(value) => props.edits.write(props.message.id, value)} onSubmit={send} onEscape={props.onCancel} />
-      <If when={unreadable()}><Text role="alert" class="px-3 text-sm leading-5 text-destructive">{t("composer.textOnly")}</Text></If>
+      <If when={unreadable()}><Text role="alert" class="px-3 text-sm text-destructive">{t("composer.textOnly")}</Text></If>
       <View class="flex-row justify-end gap-2">
         <Button label={t("common.cancel")} onPress={props.onCancel} />
         <Button variant="primary" label={t("composer.send")} disabled={!canSend()} onPress={send} />
@@ -435,7 +465,7 @@ export function Reply(props: {
       <If when={(streaming() || settled()) && !planned() ? props.actions : undefined}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
       <FileCards message={props.message} onOpen={props.actions && ((file) => props.actions!.openGiven(props.message, file))} onSave={props.saveFile && props.actions?.saveGiven} />
       {/* As high as the lines that may take its place, with the mark where theirs is. */}
-      <If when={streaming() && !stopping() && thinking()}><View class="min-h-8 pointer-coarse:min-h-(--touch) justify-center"><WorkingMark working /></View></If>
+      <If when={streaming() && !stopping() && thinking()}><View class="min-h-7 pointer-coarse:min-h-(--touch) justify-center"><WorkingMark working /></View></If>
       <If when={streaming() && !stopping() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
       <If when={stopping() && (props.reconnecting || stopsSlowly())}><Note text={t(props.reconnecting ? "message.stopsLater" : "message.stopping")} /></If>
       <ComputerUse message={props.message} working={streaming() && !stopping()} onStop={props.actions?.stop} />
@@ -459,7 +489,7 @@ export function Reply(props: {
           <View role="alert" class="flex-row items-start gap-2 rounded-(--radius-group) bg-destructive/10 px-4 py-3">
             <View class="pt-0.5"><Icon source={error().kind === "verification" ? icons.shieldX : icons.triangleAlert} color={toneColor("danger")} /></View>
             <View class="min-w-0 flex-1 gap-2">
-              <Text class="text-sm leading-5 text-foreground">{errorText(error().kind)}</Text>
+              <Text class="text-sm text-foreground">{errorText(error().kind)}</Text>
               <If when={error().kind === "verification" ? undefined : props.actions}>
                 {(actions) => (
                   <View class="flex-row gap-2">
@@ -542,11 +572,13 @@ function Part(props: { part?: MessagePart; /** A step of a research that broke o
   const smooth = smoothText({ text: () => text() ?? reasoning()?.text ?? "", live: () => props.active, fresh: untracked(() => props.fresh), lost: () => props.lost, complete: () => props.complete && Boolean(props.onFlow) });
   effect(() => props.onFlow?.(smooth.flowing()));
   const step = () => props.part?.type === "tool" ? props.part : undefined;
+  const attached = () => props.part?.type === "image" || props.part?.type === "file" ? props.part : undefined;
   const line = () => <>
+    <If when={attached()}>{(part) => <AttachedInReply attachment={part()} />}</If>
     <If when={search()}>{(part) => <WebSearch part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>
     <If when={page()}>{(part) => <LinkedPage part={part()} active={props.active} open={props.open} onToggle={props.onToggle} onText={props.onText && (() => props.onText!(part()))} />}</If>
     <If when={plan()}>{(part) => <ResearchStep part={part()} broken={props.broken} open={props.open} onToggle={props.onToggle} />}</If>
-    <If when={props.part?.type === "steer" ? props.part : undefined}>{(part) => <Text class="text-sm leading-5 text-muted-foreground">{t("research.added", { text: part().text })}</Text>}</If>
+    <If when={props.part?.type === "steer" ? props.part : undefined}>{(part) => <Text class="text-sm text-muted-foreground">{t("research.added", { text: part().text })}</Text>}</If>
     <If when={step()}>{(part) => <ComputerStep part={part()} active={props.active} open={props.open} onToggle={props.onToggle} />}</If>
   </>;
   return (
@@ -584,7 +616,7 @@ function Reasoning(props: { part: ReasoningPart; /** As much of it as shows now.
   return (
     <View class="gap-2">
       <PressTarget accessibilityLabel={label()} accessibilityState={{ expanded: props.open }} onPress={props.onToggle}
-        class={`-ml-2 min-h-8 pointer-coarse:min-h-(--touch) flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
+        class={`-ml-2 min-h-7 pointer-coarse:min-h-(--touch) flex-row items-center gap-1.5 self-start rounded-(--radius-control) px-2 ${LIT_QUIET}`}>
         <WorkingMark working={props.active} />
         <Text class="text-sm text-muted-foreground">{label()}</Text>
         <Icon source={props.open ? icons.chevronDown : icons.chevronRight} size={14} muted />
@@ -593,7 +625,7 @@ function Reasoning(props: { part: ReasoningPart; /** As much of it as shows now.
       </PressTarget>
       <If when={props.open}>
         <Unfold class="rounded-(--radius-group) bg-muted px-4 py-3">
-          <Text class="select-text text-sm leading-6 text-muted-foreground">{props.text}</Text>
+          <Text class="select-text text-sm leading-normal text-muted-foreground">{props.text}</Text>
         </Unfold>
       </If>
     </View>

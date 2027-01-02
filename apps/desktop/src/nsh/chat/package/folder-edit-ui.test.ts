@@ -101,14 +101,14 @@ else {
     await app.waitFor(DONE, { timeout: 30_000 });
     await app.waitFor("label:/^Changed schedule\\.csv · Created invitation\\.md|Could not verify the change to plan\\.md/");
     expect(app.count("label:Open plan.md")).toBe(0);
-    const FORMER = "text:/^A change to plan\\.md could not be verified\\./";
+    const FORMER = "text:/^A change to plan\\.md \\(.+\\) could not be verified\\./";
     await app.waitFor(FORMER);
-    const save = "label:Save the former text of plan.md as a new file";
+    const save = "label:/^Save the former text of plan\\.md \\(.+\\) as a new file$/";
     // Nothing was saved, so nothing is given up.
     await app.press(save);
     await ready();
     expect(app.count(FORMER)).toBe(1);
-    await app.press("label:Discard the former text of plan.md");
+    await app.press("label:/^Discard the former text of plan\\.md \\(.+\\)$/");
     await app.press("role:button[Cancel]");
     expect(app.count(FORMER)).toBe(1);
     await rewind(app);
@@ -118,9 +118,9 @@ else {
     await app.press("label:/^Account/");
     await app.press("text:Settings");
     await app.press("role:tab[Privacy and security]");
-    await app.waitFor("text:/^A change could not be verified\\./");
+    await app.waitFor("text:/A change could not be verified\\./");
     await app.press(`${save} >> nth=0`);
-    await app.waitUntil(() => app.count("text:/^A change could not be verified\\./") === 0);
+    await app.waitUntil(() => app.count("text:/A change could not be verified\\./") === 0);
     expect(app.count(FORMER)).toBe(0);
   }, 90_000);
 

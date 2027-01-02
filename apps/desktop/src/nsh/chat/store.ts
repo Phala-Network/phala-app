@@ -376,7 +376,7 @@ export function createChatStore(options: ChatStoreOptions) {
     const unavailable = async () => { await connecting?.catch(() => {}); if (folderEdits() && !lifetime.signal.aborted) notify(t("error.folderUnavailable"), "neutral"); };
     void loaded.then(rewind.recover).catch(unavailable);
     // What the lost connection held up.
-    effect(() => { if (open()) untracked(() => { for (const chat of rewind.outcomes().keys()) void rewind.again(chat); }); });
+    effect(() => { if (open()) untracked(() => void editing?.retry(true)?.catch(() => {})); });
     let away = false;
     effect(() => {
       const active = lifecycle() === "active";

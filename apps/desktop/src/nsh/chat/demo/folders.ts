@@ -18,7 +18,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
   let lastManual = false;
   const modes = new Map<string, boolean>();
   /** What was done, the last one last. `before`: the text that was changed. */
-  const created = new Map<string, { chat: string; grant: string; path: string; /** Also once it is not opened any more. */ file: string; result: FolderResult; run?: string; before?: string; left?: string; undone?: boolean; decided?: boolean }>();
+  const created = new Map<string, { chat: string; grant: string; path: string; /** Also once it is not opened any more. */ file: string; at: number; result: FolderResult; run?: string; before?: string; left?: string; undone?: boolean; decided?: boolean }>();
   const rewinds: Record<string, { id: string; phase: string; data: { runs: string[] }; pristine: boolean; skipped: string[] }> = {};
   const doneIn = (chat: string, of: readonly string[]) => [...created].filter(([, one]) => one.chat === chat && one.run && of.includes(one.run) && !one.undone && !one.result.error).reverse();
   const textOf = (path: string) => files[path] && fromUtf8(files[path]);
@@ -65,11 +65,11 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           return JSON.stringify(modes.get(chat));
         case "outcome": return JSON.stringify(created.get(step)?.result ?? null);
         case "recovery": {
-          const review: Record<string, { run?: string; step: string; path: string }[]> = {};
+          const review: Record<string, { run?: string; step: string; path: string; at: number }[]> = {};
           const backups = [];
           for (const [step, one] of created) if (one.before !== undefined && one.result.error && !one.decided) {
-            (review[one.chat] ??= []).push({ run: one.run, step, path: one.file });
-            backups.push({ grant: one.grant, folder: find(one.grant).path, chat: one.chat, run: one.run, step, path: one.file, waiting: false });
+            (review[one.chat] ??= []).push({ run: one.run, step, path: one.file, at: one.at });
+            backups.push({ grant: one.grant, folder: find(one.grant).path, chat: one.chat, run: one.run, step, path: one.file, at: one.at, waiting: false });
           }
           return JSON.stringify({ rewinds, review, waiting: {}, backups });
         }
@@ -115,7 +115,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           const left = text.replace(input.before, () => input.after);
           files[input.path] = utf8(left);
           const result: FolderResult = unsure.includes(input.path) ? { step, error: "refused", text: "Could not verify this change. Backup kept. Check the file." } : { step, text: "Changed." };
-          created.set(step, { chat: session.chat, grant: session.grants[input.folder]!, path: input.path, file: input.path, result, run, before: text, left });
+          created.set(step, { chat: session.chat, grant: session.grants[input.folder]!, path: input.path, file: input.path, at: Date.now(), result, run, before: text, left });
           return JSON.stringify(result);
         }
         case "create": {
@@ -128,7 +128,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           if (Object.hasOwn(files, input.path)) return JSON.stringify({ step, text: "Name already in use. Choose another name.", error: "refused" });
           files[input.path] = utf8(input.content ?? input.rows.map((row: string[]) => row.join(",")).join("\n"));
           const saved = { step, text: "Created." };
-          created.set(step, { chat: session.chat, grant, path: input.path, file: input.path, result: saved, run, left: textOf(input.path) });
+          created.set(step, { chat: session.chat, grant, path: input.path, file: input.path, at: Date.now(), result: saved, run, left: textOf(input.path) });
           return JSON.stringify(saved);
         }
         case "begin": {

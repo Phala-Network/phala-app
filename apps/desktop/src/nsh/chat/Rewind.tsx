@@ -1,6 +1,6 @@
 // "Rewind to here": files and chat go back to before a message of the user's own. What it would do is said before, and what it did afterwards.
 import { signal, Text, View } from "nsh";
-import { formatList } from "../../shared/lib/intl";
+import { formatList, formatMoment } from "../../shared/lib/intl";
 import { Button, Icon, icons, Sheet, toneColor, WorkingMark } from "../ui";
 import { confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
@@ -74,12 +74,13 @@ export function RewindSheet(props: { store: ChatStore; message: UserMessage; onC
 
 const named = (paths: readonly string[]) => formatList([...new Set(paths)].map((path) => marked(path)));
 
-interface Former { chat: string; run: string; step: string; path: string }
+interface Former { chat: string; run: string; step: string; path: string; /** Just before the change. */ at: number }
+/** A file can have several, which their times tell apart. */
+const which = ({ path, at }: Pick<Former, "path" | "at">) => ({ name: marked(path), time: formatMoment(at) });
 
 /** Saves what stood in a file before a change that could not be verified, or gives it up. Until one of them was done it is kept. */
 function FormerText(props: { store: ChatStore; of: Former; onDone?: () => void }) {
   const { store } = props;
-  const name = () => marked(props.of.path);
   const saving = signal(false);
   const save = async () => {
     const { chat, run, step, path } = props.of;
@@ -96,14 +97,14 @@ function FormerText(props: { store: ChatStore; of: Former; onDone?: () => void }
   };
   const discard = async () => {
     const { chat, run, step } = props.of;
-    if (!await confirmed({ title: t("edit.discardTitle"), description: t("edit.discardAbout", { name: name() }), confirm: t("edit.discard"), cancel: t("common.cancel") })) return;
+    if (!await confirmed({ title: t("edit.discardTitle"), description: t("edit.discardAbout", which(props.of)), confirm: t("edit.discard"), cancel: t("common.cancel") })) return;
     await store.rewind!.dismiss(chat, run, step).catch(() => notify(t("edit.copyFailed"), "danger"));
     props.onDone?.();
   };
   return (
     <View class="ml-auto flex-row items-center gap-2">
-      <Button size="xs" variant="ghost" label={t("edit.discard")} accessibilityLabel={t("edit.discardNamed", { name: name() })} disabled={saving()} onPress={() => void discard()} />
-      <If when={store.saveFile}><Button size="xs" label={t("edit.saveFormer")} accessibilityLabel={t("edit.saveNamed", { name: name() })} disabled={saving()} onPress={() => void save()} /></If>
+      <Button size="xs" variant="ghost" label={t("edit.discard")} accessibilityLabel={t("edit.discardNamed", which(props.of))} disabled={saving()} onPress={() => void discard()} />
+      <If when={store.saveFile}><Button size="xs" label={t("edit.saveFormer")} accessibilityLabel={t("edit.saveNamed", which(props.of))} disabled={saving()} onPress={() => void save()} /></If>
     </View>
   );
 }
@@ -116,7 +117,7 @@ export function FormerTexts(props: { store: ChatStore; onDone: () => void }) {
       {(file) => (
         <View role="alert" class="min-h-11 flex-row flex-wrap items-center gap-2 rounded-(--radius-group) bg-warning/10 px-4 py-2">
           <Icon source={icons.triangleAlert} color={toneColor("warning")} />
-          <Text class="min-w-0 flex-1 basis-48 text-sm text-foreground">{t("edit.former", { name: marked(file().path) })}</Text>
+          <Text class="min-w-0 flex-1 basis-48 text-sm text-foreground">{t("edit.former", which(file()))}</Text>
           <FormerText store={props.store} of={{ chat: chat(), ...file() }} onDone={props.onDone} />
         </View>
       )}
@@ -131,7 +132,7 @@ export function FormerRows(props: { store: ChatStore; of: readonly Backup[]; /**
   return (
     <Each of={props.of} key={({ run, step }) => `${run} ${step}`}>
       {(file, index) => (
-        <SettingRow title={marked(file().path)} description={[props.strays && marked(file().folder), t(file().waiting ? "edit.waitingRow" : "edit.formerRow")].filter(Boolean).join(" · ")} last={props.last && index() === props.of.length - 1}>
+        <SettingRow title={marked(file().path)} description={[props.strays && marked(file().folder), formatMoment(file().at), t(file().waiting ? "edit.waitingRow" : "edit.formerRow")].filter(Boolean).join(" · ")} last={props.last && index() === props.of.length - 1}>
           <If when={file().waiting} else={<FormerText store={props.store} of={file()} />}><Button size="xs" label={t("common.tryAgain")} onPress={() => void lookAgain(props.store)} /></If>
         </SettingRow>
       )}

@@ -18,7 +18,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
   let lastManual = false;
   const modes = new Map<string, boolean>();
   /** What was done, the last one last. `before`: the text that was changed. */
-  const created = new Map<string, { chat: string; grant: string; path: string; /** Also once it is not opened any more. */ file?: string; result: FolderResult; run?: string; before?: string; left?: string; undone?: boolean; decided?: boolean }>();
+  const created = new Map<string, { chat: string; grant: string; path: string; /** Also once it is not opened any more. */ file: string; result: FolderResult; run?: string; before?: string; left?: string; undone?: boolean; decided?: boolean }>();
   const rewinds: Record<string, { id: string; phase: string; data: { runs: string[] }; pristine: boolean; skipped: string[] }> = {};
   const doneIn = (chat: string, of: readonly string[]) => [...created].filter(([, one]) => one.chat === chat && one.run && of.includes(one.run) && !one.undone && !one.result.error).reverse();
   const textOf = (path: string) => files[path] && fromUtf8(files[path]);
@@ -128,7 +128,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           if (Object.hasOwn(files, input.path)) return JSON.stringify({ step, text: "Name already in use. Choose another name.", error: "refused" });
           files[input.path] = utf8(input.content ?? input.rows.map((row: string[]) => row.join(",")).join("\n"));
           const saved = { step, text: "Created." };
-          created.set(step, { chat: session.chat, grant, path: input.path, result: saved, run, left: textOf(input.path) });
+          created.set(step, { chat: session.chat, grant, path: input.path, file: input.path, result: saved, run, left: textOf(input.path) });
           return JSON.stringify(saved);
         }
         case "begin": {

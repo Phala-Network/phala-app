@@ -119,7 +119,7 @@ else {
     await app.press("text:Settings");
     await app.press("role:tab[Privacy and security]");
     await app.waitFor("text:/^A change could not be verified\\./");
-    await app.press(`${save} >> nth=-1`);
+    await app.press(`${save} >> nth=0`);
     await app.waitUntil(() => app.count("text:/^A change could not be verified\\./") === 0);
     expect(app.count(FORMER)).toBe(0);
   }, 90_000);

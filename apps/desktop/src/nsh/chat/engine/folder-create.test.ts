@@ -141,6 +141,45 @@ test("revocation and Stop dismiss the question and make even a late Allow harmle
   }
 });
 
+test("a folder that is taken off ends the open question and each later step at the service at once", async () => {
+  const { folders, writing, files, results, change } = await setup();
+  const signal = new AbortController().signal;
+  await writing.setMode("chat", "manual");
+  await folders.prepare("chat", turn);
+  const waiting = folders.answer("chat", turn.id, signal);
+  await wait(() => writing.questions().length > 0);
+  await folders.remove("chat", "workshop");
+  await waiting;
+  expect(results.map(({ error }) => error)).toEqual(["refused"]);
+  expect(results[0]?.text).toContain("Folder access was removed");
+  const next = { ...proposal(), name: "folder_read" };
+  change(next);
+  await folders.answer("chat", turn.id, signal);
+  expect(results[1]?.step).toBe(next.step);
+  expect(Object.keys(files)).toEqual([]);
+  // After Stop nothing more is said.
+  await folders.finish(turn.id);
+  await folders.answer("chat", turn.id, signal);
+  expect(results.length).toBe(2);
+});
+
+test("a file that was made as its folder was taken off is told as made", async () => {
+  const { folders, files, results, transport } = await setup();
+  const signal = new AbortController().signal;
+  await folders.prepare("chat", turn);
+  const exchange = transport.folder!;
+  let lost = false;
+  transport.folder = async (...args) => {
+    if (!args[3] || lost) return exchange(...args);
+    lost = true;
+    await folders.remove("chat", "workshop");
+    throw new ChatError("interrupted", "Cut");
+  };
+  await folders.answer("chat", turn.id, signal);
+  expect(Object.keys(files)).toEqual(["summary.md"]);
+  expect(results[0]?.text).toBe("Created.");
+});
+
 test("Stop and expiry restore a finished write that the service never received", async () => {
   for (const stop of [true, false]) {
     const host = sampleFolders();

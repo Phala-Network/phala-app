@@ -154,7 +154,7 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
     if (!doc) return;
     return { ...doc, step: part.callId, open: () => host.read(account, JSON.stringify({ chat, run, step: part.callId })) };
   };
-  return { enabled, mode, setMode, questions, card, answer, recover };
+  return { enabled, mode, setMode, questions, card, answer, outcome, recover };
 }
 
 export type Writer = ReturnType<typeof createWriter>;

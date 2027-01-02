@@ -28,8 +28,8 @@ interface List { paths: string[]; truncated: boolean }
 type LocalResult = FolderResult & { version?: [string, string] };
 interface Session { create?: boolean; token: string; expires?: number; grants?: string[]; results: Record<string, FolderResult>; versions?: Record<string, string> }
 
-const permission = async ({ name, path }: Chosen) => await ask({
-  title: t("folder.allowTitle", { name }), description: path, note: t("folder.notice"),
+const permission = async ({ name, path }: Chosen, writes: boolean) => await ask({
+  title: t("folder.allowTitle", { name }), description: path, note: t(writes ? "folder.noticeWrite" : "folder.notice"),
   answers: [{ id: "allow", label: t("folder.allow") }], cancel: t("common.cancel"),
 }) === "allow";
 const unavailable = () => new ChatError("folderUnavailable", "The folder is unavailable.");
@@ -47,6 +47,10 @@ export function createFolders(account: string, host: NativeFolders, transport: C
   const blocked = signal<Blocked | undefined>(undefined);
   const trusted = signal<readonly Trusted[]>([]);
   const active = new Map<string, { stop: AbortController; timer?: ReturnType<typeof setTimeout>; grants?: string[]; chat: string }>();
+  /** The keys of the runs that go on here. They still reach the service once a folder was taken off, and open nothing. */
+  const keys = new Map<string, { chat: string; key: string }>();
+  /** The runs that a folder was taken off while a step was under way. */
+  const cut = new Set<string>();
   const clear = (run?: string, id?: string, chat?: string) => {
     for (const [key, item] of active) {
       if (run && key !== run || chat && chat !== item.chat || id && item.grants && !item.grants.includes(id)) continue;
@@ -85,7 +89,11 @@ export function createFolders(account: string, host: NativeFolders, transport: C
   };
   const selected = (chat: string) => trusted().filter((g) => g.chats.includes(chat));
   const change = async (action: string, id: string, chat?: string) => {
-    if (action === "remove") clear(undefined, id, chat);
+    if (action === "remove") {
+      const before = [...active.keys()];
+      clear(undefined, id, chat);
+      for (const run of before) if (!active.has(run)) cut.add(run);
+    }
     await control(action, { id, chat });
     await refresh();
   };
@@ -93,7 +101,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     if (!enabled()) throw unavailable();
     await change("add", id, chat);
   };
-  const choose = async (chat: string, allow: (picked: Chosen) => Promise<boolean> = permission) => {
+  const choose = async (chat: string, allow: (picked: Chosen) => Promise<boolean> = (picked) => permission(picked, Boolean(writing?.enabled()))) => {
     if (!enabled()) throw unavailable();
     const picked: Chosen | null = JSON.parse(await host.choose(account));
     if (!picked) return;
@@ -128,6 +136,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
       if (turn.folder && turn.folder.batches.join() !== batches.join()) throw unavailable();
       const start = await control<{ token: string; names: string[] } | null>("begin", { chat, run: turn.id, folders: wanted, create });
       if (!start || (turn.folder && turn.folder.token !== start.token)) throw unavailable();
+      keys.set(turn.id, { chat, key: start.token });
       return { names: start.names, token: start.token, batches };
     } catch {
       if (blocked() === "lostKey") throw new ChatError("folderKeyLost", "The folder key is missing.");
@@ -186,18 +195,40 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     return { step, text: matches.result(partial) };
   };
 
-  /** Called on a hint and when a stream resumes with an unfinished step. The sealed
-   * journal wins if the result was lost on its way back or another window got there first. */
+  /** Nobody is to wait for a step whose folder was taken off: the service is told at once. */
+  const refuse = async (chat: string, run: string, signal: AbortSignal) => {
+    const known = keys.get(run);
+    if (known?.chat !== chat || !transport.folder || lifetime?.aborted || signal.aborted) return;
+    const { pending } = await transport.folder(run, known.key, signal);
+    if (!pending) return;
+    // Its file may have been made just before.
+    const made = pending.name === "folder_create" && await writing?.outcome(chat, run, pending.step);
+    await transport.folder(run, known.key, signal, made || { step: pending.step, text: "Folder access was removed. Do not retry.", error: "refused" });
+  };
+
   const answer = async (chat: string, run: string, signal: AbortSignal) => {
+    try {
+      if (await settle(chat, run, signal)) return;
+    } catch (error) {
+      if (!cut.has(run)) throw error;
+    }
+    await refuse(chat, run, signal);
+  };
+
+  /** False where the run has no folder here any more. Called on a hint and when a stream resumes with an unfinished step. The sealed
+   * journal wins if the result was lost on its way back or another window got there first. */
+  const settle = async (chat: string, run: string, signal: AbortSignal): Promise<boolean> => {
     // On restart the saved reply can arrive before the service's features.
     if (!enabled() && !signal.aborted) await connected?.();
-    if (!enabled() || !transport.folder || signal.aborted) return;
+    if (!enabled() || !transport.folder || signal.aborted) return true;
     const session = await control<Session | null>("resume", { chat, run });
-    if (!session || lifetime?.aborted || signal.aborted) return;
+    if (lifetime?.aborted || signal.aborted) return true;
+    if (!session) return false;
+    keys.set(run, { chat, key: session.token });
     let item = active.get(run);
     if (!item) {
       const remaining = session.expires === undefined ? undefined : session.expires - Date.now();
-      if (remaining !== undefined && remaining <= 0) return;
+      if (remaining !== undefined && remaining <= 0) return true;
       item = { chat, grants: session.grants, stop: new AbortController(),
         timer: remaining === undefined ? undefined : setTimeout(() => clear(run), remaining) };
       active.set(run, item);
@@ -207,34 +238,35 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     const sent = Date.now();
     const { pending } = await exchange(run, session.token, signal);
     if (!pending || !Number.isInteger(pending.remaining_ms) || pending.remaining_ms < 1 || pending.remaining_ms > 120_000
-      || typeof pending.step !== "string" || !/^[0-9a-f-]{36}$/.test(pending.step) || !pending.input) return;
+      || typeof pending.step !== "string" || !/^[0-9a-f-]{36}$/.test(pending.step) || !pending.input) return true;
     const until = Math.min(sent + pending.remaining_ms, session.expires ?? Infinity);
-    if (signal.aborted || Date.now() >= until) return;
+    if (signal.aborted || Date.now() >= until) return true;
     const saved = session.results[pending.step];
     if (pending.name === "folder_create") {
-      if (!writing?.enabled() || !session.create || !session.grants) return;
+      if (!writing?.enabled() || !session.create || !session.grants) return true;
       const result = saved ?? await writing.answer(chat, run, pending, session.grants, signal, until, () => exchange(run, session.token, signal));
       signal.throwIfAborted();
       const noted = await control<FolderResult>("remember", { run, step: pending.step, result });
       signal.throwIfAborted();
       if (enabled() && writing.enabled()) await exchange(run, session.token, signal, noted);
-      return;
+      return true;
     }
     const { version, ...result }: LocalResult = saved ?? await perform(run, pending, until, signal, session.versions ?? {}).catch((error): FolderResult => ({
       step: pending.step, error: "refused",
       text: error instanceof ChangedDocument ? "File changed and can no longer be read. Discard earlier parts." : "Could not read this document or folder.",
     }));
     signal.throwIfAborted();
-    if (Date.now() >= until || !enabled()) return;
+    if (Date.now() >= until || !enabled()) return true;
     const noted = await control<FolderResult>("remember", { run, step: pending.step, result, version });
     signal.throwIfAborted();
     if (Date.now() < until && enabled()) await exchange(run, session.token, signal, noted);
+    return true;
   };
 
   return {
     writing, blocked, startOver, trusted, selected, full: (ids: readonly string[]) => ids.length >= MAX_FOLDERS, refresh, enabled, choose, add, remove: (chat: string, id: string) => change("remove", id, chat),
     forget: (id: string) => change("remove", id), prepare, answer,
-    finish: (run: string) => { clear(run); return control("finish", { run }); },
+    finish: (run: string) => { keys.delete(run); cut.delete(run); clear(run); return control("finish", { run }); },
   };
 }
 

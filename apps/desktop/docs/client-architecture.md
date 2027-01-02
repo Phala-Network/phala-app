@@ -136,6 +136,8 @@ once per backend version.
   Permanent chat deletion drops that chat’s grants, receipts and settings.
   Opening a card checks the grant, identity and bytes.
   A repeated step reconciles the receipt and never repeats the write.
+  If a folder is taken off during a reply, the app refuses its open and later
+  steps at the service at once, or reports a file that was made just before.
   Auto is initially selected. Manual waits for a decision on the complete
   document and polls every 30 seconds until the run deadline. A finished
   write can be reconciled into the existing tool part even after Stop.

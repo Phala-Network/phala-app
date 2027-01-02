@@ -375,7 +375,8 @@ test("an in-flight parse cannot return or cache text after revocation or expiry"
     else await new Promise((resolve) => setTimeout(resolve, 100));
     release();
     await answer;
-    expect(sent).toEqual([]);
+    // Taken off, the service is told so and nothing else.
+    expect(sent.map(({ text }) => text)).toEqual(reason === "remove" ? ["Folder access was removed. Do not retry."] : []);
   }
 });
 

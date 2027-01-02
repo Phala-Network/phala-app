@@ -28,7 +28,7 @@ const isCreation = ({ name }: ToolPart) => name === "folder_create";
 const isMade = ({ state, error }: ToolPart) => state === "output-available" && !error;
 /** What a step that made no file says of it. The words for the model are fixed English. */
 const SAID = [
-  ["Denied", "denied"], ["Could not verify", "unverified"], ["Name already in use", "taken"], ["Limit of", "limit"], ["File too large", "tooLarge"],
+  ["Denied", "denied"], ["Folder access was removed", "removed"], ["Could not verify", "unverified"], ["Name already in use", "taken"], ["Limit of", "limit"], ["File too large", "tooLarge"],
   ["Cannot create files on a network drive", "network"], ["This name is hidden", "name"], ["Could not open this folder", "folder"], ["Could not create the file", "failed"],
 ] as const;
 const saidOf = ({ error, output }: ToolPart) => error ? SAID.find(([start]) => output?.text?.startsWith(start))?.[1] : undefined;
@@ -43,7 +43,7 @@ function labelOf(part: ToolPart, active: boolean): string {
   if (folderStep(part)) {
     if (isCreation(part)) {
       const said = saidOf(part);
-      return t(`folderStep.create.${said === "denied" || said === "unverified" ? said : stage === "done" && !isMade(part) ? "failed" : stage}`, { path: marked(words(part.input.path)) });
+      return t(`folderStep.create.${said === "denied" || said === "removed" || said === "unverified" ? said : stage === "done" && !isMade(part) ? "failed" : stage}`, { path: marked(words(part.input.path)) });
     }
     const action = known(["list", "search", "read"], name.slice("folder_".length));
     return action ? t(`folderStep.${action}.${stage}`, { path: words(part.input.path) || t("folderStep.root"), query: words(part.input.query) }) : t("folderStep.step");
@@ -64,7 +64,7 @@ function noteOf(part: ToolPart): string {
   const { error, output, shortened } = part;
   if (isCreation(part)) {
     const said = saidOf(part);
-    return said && said !== "denied" ? t(`create.${said}`) : "";
+    return said && said !== "denied" && said !== "removed" ? t(`create.${said}`) : "";
   }
   const limit = known(LIMITS, output?.killed);
   return sentences(

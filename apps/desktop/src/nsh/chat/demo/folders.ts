@@ -47,7 +47,8 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           break;
         case "remove":
           for (const [key, session] of runs) if (session.grants.includes(id) && (!chat || chat === session.chat)) runs.delete(key);
-          for (const [key, receipt] of created) if (receipt.grant === id && (!chat || chat === receipt.chat)) created.delete(key);
+          // What came of a step can still be told, but its file is not opened any more.
+          for (const receipt of created.values()) if (receipt.grant === id && (!chat || chat === receipt.chat)) receipt.path = "";
           if (chat) find(id).chats.delete(chat);
           else { find(id).trusted = false; find(id).chats.clear(); }
           break;

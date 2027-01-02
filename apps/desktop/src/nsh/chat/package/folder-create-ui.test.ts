@@ -7,6 +7,7 @@ const start = async (folder = true) => {
   if (!folder) return app;
   await app.press("label:/^Where this chat works: /");
   await app.press("text:Add folder");
+  await app.waitFor("text:/^Chat can read files in it and create new ones, but not change or delete any\\./");
   await app.press("role:button[Allow]");
   await app.waitFor("label:/^Where this chat works: Workshop$/");
   return app;

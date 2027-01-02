@@ -15,7 +15,12 @@ export interface NativeFolders {
 }
 
 interface Chosen { id: string; name: string; path: string }
-interface Trusted extends Chosen { chats: string[] }
+export interface Trusted extends Chosen {
+  chats: string[];
+  /** False once it was moved, renamed or deleted. */
+  available: boolean;
+}
+type Blocked = "noKeyStore" | "lostKey";
 interface List { paths: string[]; truncated: boolean }
 type LocalResult = FolderResult & { version?: [string, string] };
 interface Session { token: string; results: Record<string, FolderResult>; versions?: Record<string, string> }
@@ -34,9 +39,28 @@ const limited = (text: string, more = false) => {
 
 export function createFolders(account: string, host: NativeFolders, transport: ChatTransport, enabled: (model?: string) => boolean, readPdf?: ReadPdf, connected?: () => Promise<void>) {
   const documents = documentCache(readPdf);
+  const blocked = signal<Blocked | undefined>(undefined);
   const trusted = signal<readonly Trusted[]>([]);
   const control = async <T>(action: string, args: object = {}): Promise<T> => JSON.parse(await host.control(account, JSON.stringify({ action, ...args })));
-  const refresh = async () => trusted.set(await control<Trusted[]>("folders"));
+  const list = async (chat?: string) => {
+    const reply = await control<Trusted[] | { blocked: Blocked; attached: boolean }>("folders", { chat });
+    if (!Array.isArray(reply)) {
+      blocked.set(reply.blocked);
+      documents.clear();
+      return reply.attached;
+    }
+    blocked.set(undefined);
+    if (!chat) trusted.set(reply);
+    return reply.some((g) => chat && g.chats.includes(chat));
+  };
+  const refresh = async () => { await list(); };
+  const startOver = async () => {
+    if (blocked() !== "lostKey") return;
+    await control("startOver");
+    documents.clear();
+    trusted.set([]);
+    await refresh();
+  };
   const selected = (chat: string) => trusted().filter((g) => g.chats.includes(chat));
   const change = async (action: string, id: string, chat?: string) => {
     await control(action, { id, chat });
@@ -53,7 +77,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     if (!picked) return;
     try {
       await refresh();
-      const known = trusted().find((g) => g.path === picked.path);
+      const known = trusted().find((g) => g.path === picked.path && g.available);
       if (known) return await add(chat, known.id);
       if (await allow(picked) && enabled()) await change("allow", picked.id, chat);
     } finally {
@@ -64,8 +88,8 @@ export function createFolders(account: string, host: NativeFolders, transport: C
   const prepare = async (chat: string, turn: Turn, temporary = false): Promise<Turn["folder"]> => {
     try {
       const attached = selected(chat).length > 0;
-      await refresh();
-      if (!selected(chat).length && !attached && !turn.folder) return undefined;
+      if (!await list(chat) && !attached && !turn.folder) return undefined;
+      if (blocked()) throw unavailable();
       if (temporary) throw unavailable();
       if (!enabled(turn.model)) await connected?.();
       if (!enabled(turn.model) || !transport.folder || turn.plan || turn.research) throw unavailable();
@@ -73,6 +97,8 @@ export function createFolders(account: string, host: NativeFolders, transport: C
       if (!start || (turn.folder && turn.folder.token !== start.token)) throw unavailable();
       return { names: start.names, token: start.token, batches: [batch] };
     } catch {
+      if (blocked() === "lostKey") throw new ChatError("folderKeyLost", "The folder key is missing.");
+      if (blocked()) throw new ChatError("folderNoKeyStore", "The folder key store is unavailable.");
       throw unavailable();
     }
   };
@@ -153,7 +179,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
   };
 
   return {
-    trusted, selected, refresh, enabled, choose, add, remove: (chat: string, id: string) => change("remove", id, chat),
+    blocked, startOver, trusted, selected, refresh, enabled, choose, add, remove: (chat: string, id: string) => change("remove", id, chat),
     forget: (id: string) => change("remove", id), prepare, answer,
     finish: (run: string) => { documents.clear(run); return control("finish", { run }); },
   };

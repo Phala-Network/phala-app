@@ -137,3 +137,47 @@ test("only the question of a plan that is changed stays one with a model that ha
   await settle();
   expect(seen()[1]).toEqual([false, false]);
 });
+
+/** The app with a service whose proof and replies the test ends. */
+async function slowly() {
+  const storage = memoryStorage();
+  const service = fakeService({ chats: storage });
+  let pass = () => {};
+  const proof = new Promise<void>((resolve) => { pass = resolve; });
+  const store = createChatStore({
+    storage, account: "account", device: memoryValues(), online: () => true, host: { openDevice: async () => memoryStorage() },
+    transport: {
+      ...service.transport, verify: async (...given) => { await proof; await service.transport.verify(...given); },
+      listModels: async () => chatModels({ data: [{ id: "m", supported_features: ["tools"] }] }), features: async () => ({ workspace: { maxFileBytes: 1000, maxFiles: 2 } }),
+    },
+  });
+  await store.loaded;
+  await settle();
+  const ask = async (text: string) => { store.unsent.writeDraft((draft) => ({ ...draft, text })); const gone = store.sendDraft(); await settle(); return gone; };
+  const end = async () => { const run = service.requests.at(-1)!; run.push({ type: "text", text: "Yes." }, { type: "finish", truncated: false }); run.end(); await run.stored; await settle(); };
+  const had = () => service.requests.map(({ turn }) => Boolean(turn.computer));
+  return { store, ask, end, had, pass: async () => { pass(); await settle(); await settle(); } };
+}
+
+for (const on of [false, true]) {
+  test(`a question sent ${on ? "with" : "without"} the computer stays so when the menu is changed before it goes`, async () => {
+    const { store, ask, end, had, pass } = await slowly();
+    // While the connection is proven, in a chat not begun.
+    store.setChatComputer(on);
+    expect(await ask("One")).toBe("proving");
+    store.setChatComputer(!on);
+    await pass();
+    expect([had(), store.computerUse(store.asks())]).toEqual([[on], on ? "off" : "on"]);
+    // While a reply is written, in a saved one.
+    store.setChatComputer(on);
+    expect(await ask("Two")).toBe("queued");
+    expect(await ask("Three")).toBe("queued");
+    store.setChatComputer(!on);
+    // Changed and saved, it has what stands below it then.
+    store.unsent.changeQueued(store.unsent.queue()[1]!.id, "Three, changed");
+    await end();
+    expect(had()).toEqual([on, on]);
+    await end();
+    expect([had(), store.computerUse(store.asks())]).toEqual([[on, on, !on], on ? "off" : "on"]);
+  });
+}

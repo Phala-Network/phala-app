@@ -8,7 +8,7 @@ import { utf8 } from "../service/bytes";
 import { decode, encode } from "./stored";
 import { type Attachment, ChatError } from "./types";
 
-type Draft = Required<Omit<OwnDraft, "research" | "computer">> & Pick<OwnDraft, "research" | "computer">;
+type Draft = Required<Omit<OwnDraft, "research" | "computer" | "withComputer">> & Pick<OwnDraft, "research">;
 
 export interface Unsent extends Draft {
   /** The id that the message has in its chat too. */
@@ -18,6 +18,8 @@ export interface Unsent extends Draft {
   /** The chat it goes to, as far as that is known. */
   chat?: string;
   order: number;
+  /** Of a draft, `false` turns the computer off for the new chat that it begins. Once sent it is what was chosen then, and unset only while the settings were not read. */
+  computer?: boolean;
   /** Empty when the models were not known yet. */
   model?: string;
   /** Written in a window that closed, beside the draft here. Only the user can send it. */
@@ -39,7 +41,7 @@ export const takenOf = ({ id, chat, text, attachments }: Unsent): Taken => ({ id
 
 const GAP = "\n\n";
 /** One after the other, as when a message that was not sent comes back into a field already written in. */
-export const joinDrafts = (first: OwnDraft, second: OwnDraft) => ({
+export const joinDrafts = (first: Pick<OwnDraft, "text" | "attachments" | "research">, second: Pick<OwnDraft, "text" | "attachments" | "research">) => ({
   text: [first.text, second.text].filter((text) => text.trim()).join(GAP),
   attachments: [...first.attachments ?? [], ...second.attachments ?? []],
   ...(first.research || second.research) && { research: true as const },

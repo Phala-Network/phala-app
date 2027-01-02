@@ -17,13 +17,15 @@ export function shownParts(parts: readonly MessagePart[], documentFor?: Document
   let target = "";
   parts.forEach((part, index) => {
     if ((part.type === "text" || part.type === "reasoning") && !part.text.trim()) return;
-    if (part.type === "tool" && part.name.startsWith("document_")) {
-      const saved = documentFor?.(part.callId, part.output?.text);
+    if (part.type === "tool" && documentFor) {
+      const saved = documentFor(part.callId, part.name.startsWith("document_") ? part.output?.text : undefined);
       // The document itself records the change, even if its acknowledgement was lost.
       if (saved && (saved.step === part.callId || part.state === "output-available")) {
         part = { type: "tool", callId: part.callId, input: {}, state: "output-available",
           name: saved.from === reply ? "document_create" : "document_edit", output: { text: saved.id } };
       }
+    }
+    if (part.type === "tool" && part.name.startsWith("document_")) {
       if (part.name === "document_read") return;
       // Only one draft can be edited in this question. A failed attempt has no id yet.
       const created = part.name === "document_create";

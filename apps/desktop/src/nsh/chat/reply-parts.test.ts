@@ -19,9 +19,11 @@ test("thinking before and after an answer stays apart", () => {
 });
 
 test("the saved step determines what changed and which document the line opens", () => {
-  const step = { type: "tool", callId: "s", name: "document_create", state: "output-available", input: {}, output: { text: "other" } } as const;
-  const [shown] = shownParts([step], () => ({ id: "letter", from: "earlier", step: "s" }), "reply");
-  expect(shown?.part).toMatchObject({ name: "document_edit", output: { text: "letter" } });
+  const step = { type: "tool", callId: "s", state: "output-available", input: {}, output: { text: "other" } } as const;
+  for (const name of ["document_create", "document_read", "run_command"]) {
+    const [shown] = shownParts([{ ...step, name }], () => ({ id: "letter", from: "earlier", step: "s" }), "reply");
+    expect(shown?.part).toMatchObject({ name: "document_edit", output: { text: "letter" } });
+  }
 });
 
 test("a reply shows only the last change per document, skipping re-reads and superseded errors", () => {

@@ -86,6 +86,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
   const outcomes = signal<ReadonlyMap<string, Outcome>>(new Map());
   const starting = signal(true);
   const blocked = (chat: string) => starting() || pending().has(chat);
+  let retry: ((refresh: boolean) => Promise<void>) | undefined;
   const attach = (engine: Engine, box: Composer, lifetime: AbortSignal) => {
     const control = async <T>(action: string, args: object = {}): Promise<T> => {
       lifetime.throwIfAborted();
@@ -119,6 +120,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       }
       if (record.phase === "prepare" || record.phase === "files") record = await advance("files");
       if (record.phase === "chat") {
+        if (record.skipped.length) await status();
         await engine.refresh(chat);
         await engine.checkpoint(chat, data.parent);
         record = await advance("draft");
@@ -177,6 +179,10 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       } catch {
         if (pending().has(chat)) note(chat, "stopped");
       }
+    };
+    retry = async (refresh) => {
+      if (refresh || waiting().size) await status();
+      for (const chat of pending()) await again(chat);
     };
     const recover = async () => {
       try {
@@ -242,7 +248,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
   };
   /** The text from before a change that could not be verified. */
   const copy = (chat: string, run: string, step: string) => host.read(account, JSON.stringify({ chat, run, step, backup: true }));
-  return { attach, enabled, proposal, located, copy, blocked };
+  return { attach, enabled, proposal, located, copy, blocked, retry: (refresh = false) => retry?.(refresh) };
 }
 
 export type Editor = ReturnType<typeof createEditor>;

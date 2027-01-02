@@ -125,6 +125,8 @@ async function saved() {
   const service = fakeService({ chats: storage, answer: () => ({ text: "done" }) });
   const host = sampleFolders();
   const order: string[] = [];
+  let waiting = false;
+  let review = false;
   let receipt = "";
   let stop = "";
   let branch: string[] = [];
@@ -133,7 +135,17 @@ async function saved() {
   const original = host.control;
   host.control = async (account, request) => {
     const { action, phase, data } = JSON.parse(request);
-    if (action === "recovery") return JSON.stringify({ rewinds: receipt ? { chat: JSON.parse(receipt) } : {}, review: {} });
+    if (action === "recovery") return JSON.stringify({
+      rewinds: receipt ? { chat: JSON.parse(receipt) } : {},
+      waiting: waiting ? { chat: ["mine.md"] } : {},
+      review: review ? { chat: [{ path: "mine.md", run: "r", step: "s" }] } : {},
+    });
+    if (action === "dismissBackup") {
+      const { chat, run, step } = JSON.parse(request);
+      if (chat !== "chat" || run !== "r" || step !== "s") throw new Error("Different copy");
+      review = false;
+      return "null";
+    }
     if (action !== "rewind") return original(account, request);
     order.push(phase);
     if (phase === "prepare") {
@@ -182,9 +194,9 @@ async function saved() {
       engine.dispose();
       await tick();
     };
-    return { chat, engine, box, controls, close };
+    return { chat, engine, box, controls, close, folders };
   };
-  return { open, order, service, branch: () => branch, crash: (at: string) => { stop = at; },
+  return { open, order, service, unplug: () => { waiting = true; }, reconnect: () => { waiting = false; review = true; }, branch: () => branch, crash: (at: string) => { stop = at; },
     changeBefore: () => { before = () => { revision++; }; }, changeAfter: () => { after = () => { revision++; }; } };
 }
 
@@ -261,5 +273,21 @@ test("one that was held up goes on when it is asked to, and what this computer c
   expect(controls.pending().size).toBe(0);
   expect(activePath(chat())).toEqual([]);
   expect(box.draft().text).toBe("first");
+  await close();
+});
+
+test("refresh retries waiting copies even with the switch off and dismisses only the chosen one", async () => {
+  const data = await saved();
+  data.unplug();
+  const { controls, folders, close } = await data.open();
+  expect(controls.waiting().get("chat")).toEqual(["mine.md"]);
+  data.reconnect();
+  await folders.refresh();
+  expect(controls.waiting().size).toBe(0);
+  expect(controls.review().get("chat")).toEqual([{ path: "mine.md", run: "r", step: "s" }]);
+  await expect(controls.dismiss("chat", "r", "wrong")).rejects.toThrow("Different copy");
+  expect(controls.review().size).toBe(1);
+  await controls.dismiss("chat", "r", "s");
+  expect(controls.review().size).toBe(0);
   await close();
 });

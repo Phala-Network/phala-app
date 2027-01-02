@@ -161,7 +161,9 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
       await control("upgrade", { run, folder: doc.folder, id: grant, scope: upgrade, until });
       check();
     }
-    return control<FolderResult>(edit ? "edit" : "create", { run, step, input, until, approved });
+    const result = await control<FolderResult>(edit ? "edit" : "create", { run, step, input, until, approved });
+    if (edit && result.error) await editor?.retry(true);
+    return result;
   };
 
   // An ended run no longer accepts POSTs. Restore its tool part from this

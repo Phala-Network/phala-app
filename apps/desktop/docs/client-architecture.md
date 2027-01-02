@@ -131,18 +131,27 @@ once per backend version.
   The staged file is flushed, read back and published exclusively. Sealed
   receipts record its grant, relative path, identity and SHA-256 digest.
   On opening the journal, discard a chat’s receipts after 30 days without
-  a creation or edit attempt. Removing a folder drops the affected receipts. For
+  a creation or edit attempt. Pending edits and copies awaiting a decision survive
+  expiry and folder removal. Removing a folder drops other affected receipts. For
   an interrupted reply only its status can survive for another 31 minutes.
   Permanent chat deletion drops that chat’s grants, receipts and settings.
 - Only `desktop-folder-edit` includes `folder-edit`. Require all three batches.
   `folder_edit` changes one unique passage in .md, .txt or .csv after a fresh
   read in the same run. Use LF in the request. The desktop keeps UTF-8, BOM
   and line endings and refuses unsupported encodings, mixed line endings
-  and possible CSV formulas. Manual presents before and after.
-  The native host seals the backup and intent before changing an open file.
+  and possible formulas in new or altered CSV cells. Manual and successful
+  cards give the first changed line and up to three surrounding lines per side.
+  Each permission records read, create or change. Older grants start at read.
+  Extending access requires explicit consent, even in Auto.
+  The native host flushes the former and intended versions as separate sealed
+  values before naming them in the journal. Both count toward a 64 MiB limit
+  per chat. Earlier apps cannot open the upgraded journal. Only entries marked
+  as creations can go to the trash.
   Windows excludes competing writers. On Unix another program can still
-  save between comparison and verification. A failed verification leaves
-  the backup in the journal. Rewind checks each file’s identity and chain
+  save between comparison and verification. A disconnected drive leaves the
+  file reserved until recovery can read it again. Unexplained bytes leave
+  the original available to save separately or discard. Recovery and Rewind
+  stay available when editing is switched off. Rewind checks identity and chain
   on the selected branch, restores edits newest first and sends unchanged
   creations to system trash. It reports conflicts, keeps earlier messages
   as another version and restores the question above the unsent draft.

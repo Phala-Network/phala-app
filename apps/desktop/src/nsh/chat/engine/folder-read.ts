@@ -68,7 +68,10 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     if (!chat) trusted.set(reply);
     return reply.some((g) => chat && g.chats.includes(chat));
   };
-  const refresh = async () => { await list(); };
+  const refresh = async () => {
+    await list();
+    if (!blocked()) await writing?.editor?.retry();
+  };
   cleanup?.add(async (chats) => {
     for (const chat of chats) clear(undefined, undefined, chat);
     await control("gone", { chats });

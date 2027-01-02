@@ -47,6 +47,8 @@ test("a source number says its page and address to the pointer and the keyboard,
   page.on("request", (request) => { if (!/^(https:\/\/chat\.test\/|blob:|data:)/.test(request.url())) elsewhere.push(request.url()); });
   await open(page);
   const message = page.getByRole("textbox", { name: "Message", exact: true });
+  // The computer button gets narrower when it is ready, moving the switch beside it.
+  await expect(placeIn(page)).toHaveAccessibleName(/starts when needed$/);
   await page.getByRole("switch", { name: "Web search", exact: true }).click();
   await page.getByRole("button", { name: "Turn on", exact: true }).click();
   await message.fill("What is new?");

@@ -214,7 +214,7 @@ export function createChatStore(options: ChatStoreOptions) {
     if (lifetime.signal.aborted) return;
     if (!answer) return void heard.set(true);
     features.set({ ...answer, folder: folders && answer.folder?.includes("folder-read") ? ["folder-read"] : undefined, documents: editsDocuments ? answer.documents : undefined, workspace: usesComputer ? answer.workspace : undefined });
-    if (choice) await choice.refresh().catch(() => notify(t("error.folderUnavailable"), "neutral"));
+    if (choice) await choice.refresh().catch(() => {});
     // Known in time for the question before a chat goes.
     if (answer.shares) void links.refresh().catch(() => {});
   };

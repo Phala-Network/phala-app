@@ -156,7 +156,7 @@ export function createWrites(device: Promise<ChatStorage | undefined>, transport
     owners.delete(run);
     await (await device)?.remove({ chat: keyOf(run), any: true });
   };
-  return { prepare, answer, finish, owns: (run: string) => owners.has(run) };
+  return { enabled, prepare, answer, finish, owns: (run: string) => owners.has(run) };
 }
 
 export type Writes = ReturnType<typeof createWrites>;

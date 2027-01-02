@@ -276,10 +276,13 @@ export function createRuns(options: RunsOptions) {
               return;
             }
           }
-          if (!find(id)?.temporary) unconfirmed.turn.document = await options.writes?.()?.prepare(id, unconfirmed.turn);
-          if (signal.aborted) {
-            if (unconfirmed.turn.document) await options.writes?.()?.finish(progress.id);
-            return;
+          const writes = options.writes?.();
+          if (writes && !find(id)?.temporary && writes.enabled(unconfirmed.turn.model)) {
+            unconfirmed.turn.document = await writes.prepare(id, unconfirmed.turn);
+            if (signal.aborted) {
+              if (unconfirmed.turn.document) await writes.finish(progress.id);
+              return;
+            }
           }
           const files = unconfirmed.turn.compaction ? undefined : filesFor(find(id));
           const turn = { ...unconfirmed.turn, files: files && await answered(files) };

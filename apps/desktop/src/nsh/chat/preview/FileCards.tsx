@@ -2,7 +2,7 @@
 import { signal, Text, View } from "nsh";
 import { Icon, IconButton, icons, pressRow, RowControl } from "../../ui";
 import { formatBytes } from "../attachments";
-import { uploadNames } from "../engine/asking";
+import { uploadNames } from "../engine/names";
 import type { GivenFile, Message } from "../engine/types";
 import { t } from "../i18n";
 import { shortName } from "./name";

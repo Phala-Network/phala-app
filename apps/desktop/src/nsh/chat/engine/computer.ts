@@ -1,6 +1,6 @@
 // Prepare the computer and its uploads for a single run.
 import { type Bytes, utf8 } from "../service/bytes";
-import { cleanName } from "./names";
+import { uploadNames } from "./names";
 import type { Records } from "./records";
 import { allowsComputer, type Chats } from "./state";
 import { attachmentsOf, isWholeFile } from "./tree";
@@ -15,24 +15,6 @@ export interface ComputerOptions {
   originalOf?: (attachment: string) => Bytes | undefined;
   /** Has the place for the computer made, which takes a while. Never rejects. */
   makeComputer: () => Promise<void>;
-}
-
-/** Names of 255 bytes at most, each a single step of a path that reads as it is, and no two alike. */
-export function uploadNames(names: readonly string[]): string[] {
-  const taken = new Set<string>();
-  return names.map((name) => {
-    const clean = cleanName(name);
-    const [, stem, ending] = /^(.+?)(\.[^.]{1,16})?$/s.exec(clean)!;
-    for (let number = 1; ; number++) {
-      const end = `${number > 1 ? ` (${number})` : ""}${ending ?? ""}`;
-      let start = [...stem!];
-      while (utf8(start.join("") + end).length > 255) start = start.slice(0, -1);
-      const unique = start.join("") + end;
-      if (taken.has(unique)) continue;
-      taken.add(unique);
-      return unique;
-    }
-  });
 }
 
 /** After this a question goes without the computer. */

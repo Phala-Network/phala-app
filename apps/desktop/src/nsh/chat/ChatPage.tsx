@@ -26,7 +26,7 @@ import { askAboutLinks, asksAboutLinks } from "./LinkedPage";
 import { type FileItem, fileOf, givenItem } from "./preview/file";
 import { offerAt, PlanCard } from "./Research";
 import { plannedFor } from "./engine/research";
-import { DocumentsSheet } from "./DocumentsSheet";
+import { DocumentsSheet } from "./package/documents-ui";
 import type { WrittenItem } from "./preview/DocumentEditor";
 import { editedOf, type PreviewItem } from "./preview/find";
 import { isBeside, WithPreview } from "./preview/Preview";

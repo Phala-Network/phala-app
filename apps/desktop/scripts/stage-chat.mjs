@@ -10,6 +10,7 @@
 import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { selectFeatures } from "./chat-features.mjs";
 import { NOT_FOUND, permissions, webHeaders } from "./web-headers.mjs";
 
 /** The frames for what a model wrote. Each has a policy of its own, in the file. */
@@ -101,4 +102,5 @@ if (service) {
   for (const file of await readdir(chat, { recursive: true })) if (/\.test\.tsx?$/.test(file)) await rm(path.join(chat, file));
   await writeFile(path.join(app, "App.tsx"), `import { startWeb } from "./src/nsh/chat/app/App";\nvoid startWeb(${JSON.stringify({ addresses, releases, signIn, passkeys })});\n`);
 } else await writeFile(path.join(app, "App.tsx"), 'import "./src/nsh/chat/demo/App";\n');
+await selectFeatures(app, "web");
 console.log(app);

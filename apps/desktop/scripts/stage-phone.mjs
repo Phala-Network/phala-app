@@ -7,6 +7,7 @@ import { cp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { useAuditedCrates } from "./package-crates.mjs";
+import { selectFeatures } from "./chat-features.mjs";
 import "./stage-chat.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -31,6 +32,7 @@ const name = service ? "phone-service" : "phone";
 const phone = path.join(root, "phone"), probe = path.join(module, "probe");
 await stage(name, phone, "test", [path.join(phone, "App.tsx"), path.join(phone, "icon")]);
 const app = path.join(root, ".nsh", name);
+await selectFeatures(app, name);
 for (const file of ["host.ts", ...service ? ["service.tsx", "sign-in.ts", "sign-in-window.ts"] : []]) await cp(path.join(phone, file), path.join(app, "src/phone", file));
 if (service) {
   const { addresses, releases } = JSON.parse(await readFile(service, "utf8"));

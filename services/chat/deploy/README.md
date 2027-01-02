@@ -25,6 +25,12 @@ Measured on dstack 0.6.7 with 4 CPUs and 8 GB, as a guide for planning. The mach
 | Start after a shutdown until the service answers | about 55 s |
 | 507 replies at once with a reader each, the most that one instance took | 275 MiB of memory, 2 CPUs |
 
+## Chat features
+
+- `documents` defaults to false. The app enforces document editing because sealed records hide saves and erasures from the service. Existing documents still sync, export, import and accept deletion. Enable editing only after clients can read document records.
+- `computer` enables both the workspace and uploads for a run. Without it, normal chat attachments still work.
+- `search.links` defaults to true when search is configured, preserving deployments that predate this setting. To refuse user-supplied pages in replies and research, set it to false (`links: false` in the input to `make-compose.sh`). Search and research can still use their own results. Older service binaries reject unknown settings, so omit the new key when running one.
+
 ## Making a release
 
 1. Somebody other than its author approves the commit: in the repository's environment `chat-image` they set `APPROVED_COMMIT` to it. That environment lets in tags `chat-service-v*` alone and asks for a reviewer, a rule of the repository lets nobody change or delete such a tag, and only this workflow may write these packages: the look whether a name is taken comes before the push, and another writer could come between.

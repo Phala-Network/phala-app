@@ -3,7 +3,7 @@ import { SERVICE_PROVIDERS } from "../../shared/contracts";
 import { Button, icons, Muted, type Pane, PaneBack, Panes, panesFit, Section, Segmented, Select, SheetFrame, SheetHeadRoom, SheetScroll, Switch, TextArea } from "../ui";
 import type { Account, AccountStore } from "./account-store";
 import { AccountAvatar } from "./Account";
-import { ComputerSetting, ComputerSwitch } from "./Computer";
+import { ComputerSetting, ComputerSwitch } from "./package/computer-ui";
 import { setLock } from "./AppLock";
 import { binAll, dayOf, exportAll, keepDraftsAgain, setAutoDelete } from "./dialogs";
 import { offered } from "./engine/trial";

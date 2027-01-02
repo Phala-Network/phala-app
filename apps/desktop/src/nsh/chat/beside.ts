@@ -8,7 +8,8 @@ import { createDocuments, MAX_DOCUMENTS, type Pen } from "./engine/documents";
 import { SESSION } from "./engine/drafts";
 import type { DocumentRecord, documentRecords } from "./engine/records";
 import type { ChatStorage } from "./engine/storage";
-import { documentIn, MAX_STORED, type StoredDocument } from "./engine/stored";
+import { documentBackup } from "./engine/document-backup";
+import { MAX_STORED, type StoredDocument } from "./engine/stored";
 import { type Attachment, type ChatModel, type Project, type Conversation, type FilePart } from "./engine/types";
 import { t } from "./i18n";
 import { fileName, titleOf } from "./preview/find";
@@ -49,8 +50,6 @@ const PAUSE = 300;
 /** How long is waited for what is being saved at the end of the page, and for the device. */
 const LAST = 2000;
 const late = () => new Promise<undefined>((resolve) => setTimeout(resolve, LAST));
-/** How many chats are read at once. */
-const AT_ONCE = 200;
 
 export function createBeside({ service, storage, device, offered, confirmed, reachable, chat, changed }: BesideOptions) {
   const { list } = service;
@@ -192,29 +191,12 @@ export function createBeside({ service, storage, device, offered, confirmed, rea
     sent: (file?: FilePart | null) => { if (!chosen()?.shows && chosen()?.pen.current().value.id === file?.id) chosen.set(undefined); },
     /** These chats with their documents, for a backup, and with the words that only this device has. `unread`: the chats of which one cannot be read. `missed`: so are words that wait on this device. */
     async withDocuments(chats: readonly Conversation[]) {
-      const found = new Map<string, StoredDocument[]>();
-      const unread = new Set<string>();
       await Promise.race([begun.then(() => recovery), late()]);
       // Both before the service is asked: one that is saved meanwhile is in neither otherwise. What recovery has not brought by now is missed.
       const left = await Promise.race([device.then((own) => own?.heads() ?? []).catch(() => undefined), late()]);
       const mine = pending();
       const missed = !left || left.some(({ chat: key }) => key.startsWith(SESSION) && !mine.some((one) => one.holds(key)));
-      for (let from = 0; from < chats.length; from += AT_ONCE) {
-        // All was read for the messages just now.
-        const read = await storage.records(chats.slice(from, from + AT_ONCE).map(({ id }) => id), () => 0, true);
-        for (const id of read.partial ?? []) unread.add(id);
-        for (const record of read) {
-          try {
-            const value = record.id !== record.chat && documentIn(record);
-            if (value && !value.erased) found.set(record.chat, [...found.get(record.chat) ?? [], value]);
-          } catch { unread.add(record.chat); }
-        }
-      }
-      for (const { chat: id, value } of mine.map((one) => one.current())) {
-        const other = found.get(id)?.find((one) => one.id === value.id);
-        if (other?.text !== value.text) found.set(id, [...found.get(id) ?? [], other ? { ...value, id: crypto.randomUUID(), copy: true } : value]);
-      }
-      return { missed, chats: chats.map((one) => found.has(one.id) ? { ...one, documents: found.get(one.id) } : one), unread };
+      return documentBackup(storage, chats, mine.map((one) => one.current()), missed);
     },
   };
 }

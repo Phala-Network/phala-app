@@ -1,7 +1,9 @@
 // Conversations and the runs that answer in them. No UI, storage or platform code.
 import { dateFits } from "./auto-delete";
 import { type AskingOptions, createAsking } from "./asking";
-import { type ComputerOptions, createComputer } from "./computer";
+import type { ComputerOptions } from "./computer";
+import { createComputer } from "../package/computer";
+import { editsDocuments } from "../package/documents";
 import type { OldChats } from "./import-redpill";
 import { move, preview } from "./move";
 import { isUsable } from "./compaction";
@@ -725,7 +727,7 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Whether what was deleted can be brought back at all: only the service keeps it. */
     keepsRemoved: Boolean(storage.removed),
-    documents: documentRecords(storage, options.editsDocuments ?? (() => false)),
+    documents: documentRecords(storage, () => editsDocuments && Boolean(options.editsDocuments?.())),
     /** Has a model write one passage of a document anew. */
     rewrite: asking.rewrite,
 

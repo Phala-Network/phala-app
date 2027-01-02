@@ -2,7 +2,7 @@
 // with the page open or not. It opens no connection and proves nothing.
 import { storeStart } from "../engine/fake-service";
 import { isMemoryAsk } from "../engine/memory";
-import { isRewriteAsk } from "../engine/rewrite";
+import { isRewriteAsk } from "../package/documents";
 import { applyEvent } from "../engine/reply";
 import { type ChatStorage, type KeyValues, memoryValues, RevisionConflict } from "../engine/storage";
 import { decode, decodeMessage, encode, encodeMessage, type StoredComputer } from "../engine/stored";

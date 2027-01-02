@@ -1,5 +1,7 @@
 import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked } from "nsh";
-import { createBeside, documentDraft } from "./beside";
+import { usesComputer } from "./package/computer";
+import { editsDocuments } from "./package/documents";
+import { createBeside, documentDraft } from "./package/documents-ui";
 import { createDictations, type Speech } from "./dictation";
 import { type AllDone, type Asked, createChatEngine, type ChatEngine } from "./engine/engine";
 import { isRefused, type Link, linksIn, mayHoldSecret } from "./engine/links";
@@ -191,7 +193,7 @@ export function createChatStore(options: ChatStoreOptions) {
     // A message may wait for it.
     const answer = await options.transport.features(AbortSignal.timeout(10_000)).catch(() => undefined);
     if (!answer || lifetime.signal.aborted) return;
-    features.set(answer);
+    features.set({ ...answer, documents: editsDocuments ? answer.documents : undefined, workspace: usesComputer ? answer.workspace : undefined });
     // Known in time for the question before a chat goes.
     if (answer.shares) void links.refresh().catch(() => {});
   };
@@ -300,8 +302,8 @@ export function createChatStore(options: ChatStoreOptions) {
   /** Without a connection, what the service offered last. */
   const offeredBefore = signal(false);
   const offeredKey = `chat.documents.${options.account}`;
-  void options.device.getItem(offeredKey).then((value) => offeredBefore.set(Boolean(value)), () => {});
-  effect(() => { const now = features(); if (now) void (now.documents ? options.device.setItem(offeredKey, "1") : options.device.removeItem(offeredKey)).catch(() => {}); });
+  if (editsDocuments) void options.device.getItem(offeredKey).then((value) => offeredBefore.set(Boolean(value)), () => {});
+  effect(() => { const now = features(); if (editsDocuments && now) void (now.documents ? options.device.setItem(offeredKey, "1") : options.device.removeItem(offeredKey)).catch(() => {}); });
   const offered = () => { const now = features(); return now ? Boolean(now.documents) : offeredBefore(); };
   const beside = createBeside({ service: engine.documents, storage, device, changed, chat: selected, offered, confirmed: () => Boolean(features()?.documents), reachable: () => open() && !lost() });
   options.host?.guardClose?.(beside.unsafe);

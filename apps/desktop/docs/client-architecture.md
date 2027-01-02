@@ -81,7 +81,7 @@ once per backend version.
 ## Module boundaries
 
 - Each build target has its own entry file, and `scripts/features.json` lists
-  the features it may contain; `npm run check:features` builds all five and fails
+  the features it may contain. `npm run check:features` builds each and fails
   when a bundle has a module of another feature. The released desktop app
   (`src/nsh/App.tsx`) and the web UI it serves contain the proxy pages alone.
   `AppWithChat.tsx` adds Chat, for development only (`npm run dev:chat`):
@@ -91,6 +91,17 @@ once per backend version.
   (`src/nsh/chat/share/page`), which has no sign-in, keys or stored chats either.
   `scripts/stage-*.mjs` put each of them into a folder of its own; `stage-home.mjs`
   makes a web app of the desktop's with sample data, for previews and tests.
+- The staged `web`, `phone`, `phone-service` and `desktop-service` targets can omit
+  `documents` and `computer` independently. Remove the name from that target in
+  `scripts/features.json`. Staging selects static imports under `chat/package`.
+  The development entry `AppWithChat.tsx` uses the full sources. The source map
+  check also builds every combination for the web and reads a saved chat with
+  both features omitted.
+  - Without `documents`, the editor, draft writer and rewrite requests stay out.
+    Every Chat app still understands, syncs, imports and backs up those records,
+    including drafts left by an earlier package on the device.
+  - Without `computer`, settings and run preparation including uploads stay out.
+    Old tool steps, files given by replies and removal of stored data still work.
 - `src/nsh/shell.tsx` composes the desktop window. `session.ts` owns the shared
   state, browser session and navigation. The browser uses same-origin RPC
   and server-sent events. The desktop app calls the Rust module through

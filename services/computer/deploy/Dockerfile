@@ -27,14 +27,25 @@ RUN sed -i -e 's|deb.debian.org/debian|snapshot.debian.org/archive/debian|g' \
     && apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Retries=3 update \
     && apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
       file git jq nodejs pandoc poppler-utils unzip zip \
-      python3 python3-docx python3-matplotlib python3-openpyxl python3-pandas \
+      libreoffice-calc-nogui libreoffice-impress-nogui \
+      python3 python3-defusedxml python3-docx python3-matplotlib python3-openpyxl python3-pandas \
       python3-pypdf python3-reportlab \
     && rm -rf /var/lib/apt/lists/* /var/log/* /var/cache/ldconfig/* /var/cache/fontconfig/* \
     && find /usr -name __pycache__ -type d -prune -exec rm -rf {} + \
-    && mkdir /workspace \
+    && mkdir -p /workspace /usr/local/share/xlsx/office \
     && useradd --uid 1000 --home-dir /tmp --no-create-home user \
     && chage --lastday 20000 user \
     && rm -f /etc/shadow-
+
+# Anthropic's recalculation script and the helper it imports, unchanged.
+ARG XLSX=https://raw.githubusercontent.com/anthropics/skills/719bc4d770751e89b8937629f83a2f87bcdef070/skills/xlsx
+ADD --chmod=644 --checksum=sha256:7265aa4a41f5273596ee5694ce8a4d881c18adafb6203fece769107d08403263 \
+    ${XLSX}/scripts/recalc.py /usr/local/share/xlsx/
+ADD --chmod=644 --checksum=sha256:bcfa227707681ffbecc0f0af5c4e7155407b3baaf5cec5cdd41387c97cdd40c7 \
+    ${XLSX}/scripts/office/soffice.py /usr/local/share/xlsx/office/
+ADD --chmod=644 --checksum=sha256:58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd \
+    ${XLSX}/LICENSE.txt /usr/local/share/xlsx/
+COPY --chmod=644 services/computer/deploy/xlsx-NOTICE.txt /usr/local/share/xlsx/NOTICE.txt
 
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS computer
 COPY --from=gvisor /opt/gvisor /opt/gvisor

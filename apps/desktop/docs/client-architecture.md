@@ -134,7 +134,9 @@ once per backend version.
   a creation or edit attempt. Pending edits and copies awaiting a decision survive
   expiry and folder removal. Removing a folder drops other affected receipts. For
   an interrupted reply only its status can survive for another 31 minutes.
-  Permanent chat deletion drops that chat’s grants, receipts and settings.
+  Permanent chat deletion drops that chat’s access and settings. If an edit
+  or undo was interrupted or uncertain, keep its original under Trusted folders
+  until the person saves or discards it. A deleted chat cannot resume writing.
 - Only `desktop-folder-edit` includes `folder-edit`. Require all three batches.
   `folder_edit` changes one unique passage in .md, .txt or .csv after a fresh
   read in the same run. Use LF in the request. The desktop keeps UTF-8, BOM
@@ -142,7 +144,9 @@ once per backend version.
   and possible formulas in new or altered CSV cells. Manual and successful
   cards give the first changed line and up to three surrounding lines per side.
   Each permission records read, create or change. Older grants start at read.
-  Extending access requires explicit consent, even in Auto.
+  Extending access requires explicit consent, even in Auto. That permission
+  applies in every chat using the folder. The prompt must say so and explain
+  that Auto can make later changes without asking.
   The native host flushes the former and intended versions as separate sealed
   values before naming them in the journal. Both count toward a 64 MiB limit
   per chat. Earlier apps cannot open the upgraded journal. Only entries marked
@@ -157,6 +161,13 @@ once per backend version.
   as another version and restores the question above the unsent draft.
   The empty child ID ends a branch, even under the empty root ID.
   The sealed journal resumes files, chat and draft in order after restart.
+  Retry a failed scan on folder refresh or when the app returns to the foreground.
+  If the folder opens and a file is missing or replaced, keep its former text
+  and name the omission. Unavailable files wait while other files go back.
+  A paused Rewind allows sending and offers Try again or End here. End here
+  names the remaining files and completes the chat and draft. Before the first
+  undo a new chat revision cancels Rewind. After an undo the original list of
+  runs stays fixed and newer messages remain in the previous branch.
   Opening a card checks the grant, identity and bytes.
   A repeated step reconciles the receipt and never repeats the write.
   If a folder is taken off during a reply, the app refuses its open and later

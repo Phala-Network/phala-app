@@ -458,9 +458,9 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Reads a chat as it is stored now, with what other devices changed. Returns how far, as `ChatStorage.readTo`. Rejects when not all of it could be read: a message that another device deleted may still show then. */
     async refresh(id: string): Promise<number> {
-      const head = (await storage.heads()).find(({ chat }) => chat === id);
       if (storage.sync) await storage.sync(id);
       else await storage.records([id], () => Infinity);
+      const head = (await storage.heads()).find(({ chat }) => chat === id);
       // Before the messages are taken over: whatever was deleted up to there is not among them.
       const readTo = await storage.readTo(id);
       if (head) await take([{ chat: id, head }]);
@@ -909,8 +909,8 @@ export function createChatEngine(options: EngineOptions) {
       if (streaming(id)) throw new ChatError("busy", "A reply is being written.");
       const local = following ? withFollowing(conversation.messages, messageId).map((one) => one.id) : [messageId];
       const stored = conversation.temporary ? { ids: [], others: false } : await records.erase(id, messageId, following, shown, local).catch(async (error) => {
-        // Whoever asks again shows what there is now.
-        if (error instanceof ChatError && error.kind === "conflict") await settle(id);
+        // A document alone can change the chat state without changing any message.
+        if (error instanceof ChatError && error.kind === "conflict") await this.refresh(id);
         throw error;
       });
       const gone = new Set([...local, ...stored.ids]);

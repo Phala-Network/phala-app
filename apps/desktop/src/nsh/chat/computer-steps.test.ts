@@ -48,15 +48,14 @@ test("the open file goes on to its new version, with a way back", async () => {
   // Alone it has no number.
   expect(app.count("text:/^Version/")).toBe(0);
   await app.press("label:Open sales_by_month.xlsx");
-  await app.waitFor("text:50");
-  expect(app.count("text:/SUM/")).toBe(0);
+  await app.waitFor("text:16");
   await ask("Change March to 19.", "the total is 53");
-  await app.waitFor("text:53");
-  expect([app.count("text:50"), app.count("text:Newest version")]).toEqual([0, 1]);
+  await app.waitFor("text:19");
+  expect([app.count("text:16"), app.count("text:Newest version")]).toEqual([0, 1]);
   await app.waitFor("text:/^Version 1 · /");
   await app.waitFor("text:/^Version 2, newest · /");
   await app.press("label:Earlier version");
-  await app.waitFor("text:50");
+  await app.waitFor("text:16");
   await app.waitFor("text:Older version");
-  expect(app.count("text:53")).toBe(0);
+  expect(app.count("text:19")).toBe(0);
 }, 90_000);

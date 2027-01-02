@@ -2766,28 +2766,6 @@ test("a question for the computer shows what is done in one line that opens to t
   await expect(allow).not.toBeChecked();
 });
 
-test("at the end of a reply its file is in view, with the answer from its beginning, unless the reader has moved the page", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 440 });
-  await open(page);
-  const message = page.getByRole("textbox", { name: "Message", exact: true });
-  const card = page.getByRole("group", { name: "Files of this reply" }).last();
-  const again = page.getByRole("button", { name: "Copy reply" }).last();
-  await message.fill("Make a workbook of sales by month.");
-  await message.press("Enter");
-  await expect(again).toBeInViewport({ ratio: 1, timeout: 20_000 });
-  await expect(card).toBeInViewport({ ratio: 1 });
-  await expect(page.getByText("Worked on the computer · 3 steps", { exact: true })).toBeInViewport({ ratio: 1 });
-  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible({ timeout: 10_000 });
-  await message.fill("Change March to 19.");
-  await message.press("Enter");
-  await expect(page.getByText("Looking for the workbook", { exact: true })).toBeInViewport();
-  await page.mouse.move(700, 200);
-  await page.mouse.wheel(0, -150);
-  await expect(page.getByText("March is now 19", { exact: false })).toBeAttached({ timeout: 20_000 });
-  await page.waitForTimeout(1000);
-  await expect(again).not.toBeInViewport();
-});
-
 /** The place in the line under the message box, by all that it says. */
 const placeIn = (page) => page.getByRole("button", { name: /^Where this chat works: / });
 

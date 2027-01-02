@@ -9,7 +9,6 @@ import { createUnfolded, DeletedMessage, type Edits, makingRoom, type MessageAct
 import { type Found, findMatches, lineIn, type Sought } from "./find";
 import { FindBar, type FindField } from "./FindBar";
 import { modelName } from "./models";
-import { filesOf } from "./preview/FileCards";
 import type { ReadAloud } from "./read-aloud";
 import type { SaveFile } from "./save-file";
 import { onBeats } from "./smooth-text";
@@ -102,10 +101,7 @@ export function Transcript(props: {
   const toEnd = () => contentHeight() - unused() - offset() - height();
   const atEnd = () => toEnd() <= FOLLOW;
   const following = signal(false);
-  /** Whether the reader has gone anywhere or opened something since the last question. */
-  let touched = false;
-  const leaveEnd = () => { touched = true; towardEnd = false; following.set(false); };
-  const headForEnd = () => { touched = true; towardEnd = true; };
+  const leaveEnd = () => { towardEnd = false; following.set(false); };
   /** The height of everything when the page last moved. */
   let scrolled = 0;
   const height = signal(0);
@@ -138,27 +134,10 @@ export function Transcript(props: {
     const unread = untracked(() => !atEnd() && props.wentAlone(asked));
     resting.set(asked);
     leaveEnd();
-    touched = false;
     below.set(unread);
     if (unread || (opening && place)) return;
     // Two frames later the new rows have their room.
     requestAnimationFrame(() => requestAnimationFrame(() => rest(!opening)));
-  });
-  /** Where the page rested when the last reply ended. */
-  let rested: { id: string; offset: number } | undefined;
-  // The files are what the reader asked for: at the end of a reply the page goes on until they show. Only the question
-  // leaves it for that, and the page stays where even that is not enough, as the answer is read from its beginning.
-  effect(() => {
-    const reply = props.messages.at(-1);
-    contentHeight();
-    height();
-    if (reply?.role !== "assistant" || reply.status === "streaming" || reply.parentId !== resting() || !filesOf(reply).length) return;
-    untracked(() => {
-      if (rested?.id !== reply.id) rested = { id: reply.id, offset: offset() };
-      const end = offset() + toEnd();
-      if (touched || following() || toEnd() <= 0 || end > rested.offset + shown()) return;
-      list?.scrollToOffset({ offset: end, animated: !reduceMotion() });
-    });
   });
   const rest = (animated = true) => untracked(() => goToRow({
     index: props.messages.length - 1 - (heights()[resting()!] ? 0 : 1), viewOffset: shown(), animated: animated && !reduceMotion(),
@@ -229,7 +208,7 @@ export function Transcript(props: {
   effect(() => {
     if (!writing() && !following()) return;
     for (const key of BACK) keymap.bind(key, leaveEnd, { when: "notEditing", passThrough: true });
-    for (const key of FORWARD) keymap.bind(key, headForEnd, { when: "notEditing", passThrough: true });
+    for (const key of FORWARD) keymap.bind(key, () => { towardEnd = true; }, { when: "notEditing", passThrough: true });
   });
   const hold = () => { held = true; towardEnd = false; };
   const release = () => { held = false; follow(); };
@@ -397,7 +376,7 @@ export function Transcript(props: {
           scrollEventThrottle={writing() || following() ? 0 : 100}
           onWheel={({ delta }) => {
             if (delta.y < 0) leaveEnd();
-            else if (delta.y > 0) headForEnd();
+            else if (delta.y > 0) towardEnd = true;
           }}
           onScrollEnd={() => { towardEnd = false; }}
           onScrollDragStart={hold}
@@ -413,7 +392,7 @@ export function Transcript(props: {
             const glided = y >= Math.min(came, gone) - 1 && y <= Math.max(came, gone) + 1;
             // Growing text moves the page neither up nor down, so that was the reader. What got shorter pulls it up.
             if ((held || !glided) && moved < -1 && !shorter) leaveEnd();
-            if (held && moved > 1) headForEnd();
+            if (held && moved > 1) towardEnd = true;
             // Use the end at this event, before the next line moves it.
             if (towardEnd && moved > 0 && contentSize.height - size.height - y <= 1 && writing() && !unused() && !finding()) following.set(true);
             noteMove();

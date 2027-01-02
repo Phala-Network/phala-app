@@ -87,24 +87,18 @@ test("an amount stands under its own title, however far to the right, and one wi
   expect((await both(book(`<row>${word("C1", "c")}${word("A1", "a")}</row>`))).sheet.rows).toEqual([["a", "", "c"]]);
 });
 
-test("for the model a formula without a saved result says so, and the user sees the result of a simple one", async () => {
+test("a formula without a saved result says so, and one with a result that it was saved", async () => {
   const { text, sheet } = await both(book('<row><c r="A1"><f>1+1</f></c><c r="B1"><f>A1*0</f><v>0</v></c><c r="C1" t="str"><f>""</f><v></v></c><c r="D1"><v>5</v></c></row>'));
   expect(text).toBe("[Sheet: S (formulas show their last saved result; a formula in brackets has no saved result)]\n[=1+1]\t0\t\t5");
-  expect(sheet).toMatchObject({ rows: [["2", "0", "", "5"]], unsaved: false });
-  // One that belongs to several cells, one that gives a day, and those below the last row that is read stay as they are.
-  const styles = '<cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs>';
-  const special = book('<row r="3"><c r="A3"><v>5</v></c><c r="B3"><f t="shared" si="0">A3+1</f></c><c r="C3" s="1"><f>A3+1</f></c><c r="D3"><f>A3+1</f></c></row>', { styles });
-  expect((await both(special)).sheet).toMatchObject({ rows: [["5", "[=A3+1]", "[=A3+1]", "6"]], unsaved: true });
-  const long = book('<row r="1"><c r="A1"><f>SUM(A2:A3)</f></c></row><row r="2"><c r="A2"><v>1</v></c></row><row r="3"><c r="A3"><v>2</v></c></row>');
-  expect((await both(long)).sheet.rows[0]).toEqual(["3"]);
-  expect((await both(long, 2)).sheet).toMatchObject({ rows: [["[=SUM(A2:A3)]"], ["1"]], unsaved: true, cut: true });
+  expect(sheet).toMatchObject({ rows: [["[=1+1]", "0", "", "5"]], formulas: true, unsaved: true });
+  expect((await both(book('<row><c r="A1"><v>5</v></c></row>'))).sheet).toMatchObject({ formulas: false, unsaved: false });
 });
 
 test("a workbook from openpyxl has its formulas, and its title is no heading", async () => {
   const { text, sheet } = await both(fromBase64(OPENPYXL));
   expect(sheet.titles).toEqual(["Budget 2026"]);
-  expect(sheet.rows).toEqual([["Item", "Amount", "From"], ["Paint", "120.5", "2026-12-30"], ["Work", "300", "12:00:00"], ["Total", "420.5"], ["241", "600"]]);
-  expect(sheet.unsaved).toBe(false);
+  expect(sheet.rows).toEqual([["Item", "Amount", "From"], ["Paint", "120.5", "2026-12-30"], ["Work", "300", "12:00:00"], ["Total", "[=SUM(B3:B4)]"], ["[=B3*2]", "[=B4*2]"]]);
+  expect(sheet.unsaved).toBe(true);
   expect(text.split("\n").slice(-2)).toEqual(["Total\t[=SUM(B3:B4)]", "[=B3*2]\t[=B4*2]"]);
   // A title beside something else, or one that is not merged, stays where it is.
   const merged = '<mergeCells><mergeCell ref="A1:B1"/></mergeCells>';

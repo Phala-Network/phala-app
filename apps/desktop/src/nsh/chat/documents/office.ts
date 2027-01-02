@@ -2,7 +2,6 @@
 // reads the text alone, in one small way for the three of them, with limits on
 // everything a file can claim about itself.
 import { DocumentError, type DocumentText, numbered, tidy } from "./document";
-import { type CellValue, columnOf, placeOf, resultsOf } from "./formulas";
 import { openZip } from "./zip";
 
 /** All parts read from one file, unpacked. */
@@ -29,7 +28,9 @@ export interface Sheet {
   rows: string[][];
   /** The file has more rows or columns. */
   cut: boolean;
-  /** Some cells show their formula: no result was saved, and it is not one that is worked out here. */
+  /** Some cells have formulas. Their results are those that were saved. */
+  formulas: boolean;
+  /** Of some of them no result was saved: the formula stands there. */
   unsaved: boolean;
 }
 
@@ -37,30 +38,16 @@ export interface Sheet {
 export const readSheets = (file: Uint8Array, signal: AbortSignal, most: { rows: number }): Promise<Sheet[]> => within(file, signal, async (parts) => {
   const all: Sheet[] = [];
   for await (const { name, hidden, rows } of eachSheet(parts)) {
-    const sheet: Sheet = { name: name ?? String(all.length + 1), hidden, titles: [], rows: [], cut: false, unsaved: false };
+    const sheet: Sheet = { name: name ?? String(all.length + 1), hidden, titles: [], rows: [], cut: false, formulas: false, unsaved: false };
     all.push(sheet);
-    const values = new Map<string, CellValue>();
-    const open: { cells: string[]; column: number; place: string }[] = [];
-    let isWhole = true;
-    for await (const { number, cells, beyond, values: found, title } of rows) {
+    for await (const { cells, beyond, formulas, unsaved, title } of rows) {
       if (!cells.some(Boolean) && !beyond.length) continue;
-      if (sheet.rows.length === most.rows) { sheet.cut = true; isWhole = false; break; }
-      const isTitle = title && !sheet.rows.length;
-      for (const [column, value] of found) {
-        const place = placeOf(column, number);
-        values.set(place, value);
-        if (typeof value !== "object") continue;
-        if (isTitle) sheet.unsaved = true; else if (column <= cells.length) open.push({ cells, column, place });
-      }
-      if (isTitle) sheet.titles.push(cells.find(Boolean)!);
+      if (sheet.rows.length === most.rows) { sheet.cut = true; break; }
+      if (title && !sheet.rows.length) sheet.titles.push(cells.find(Boolean)!);
       else sheet.rows.push(cells);
       sheet.cut ||= beyond.length > 0;
-    }
-    // A sum over rows that were not read would be wrong.
-    const result = resultsOf(isWhole ? values : new Map());
-    for (const { cells, column, place } of open) {
-      const shown = result(place);
-      if (shown !== undefined) cells[column - 1] = shown; else sheet.unsaved = true;
+      sheet.formulas ||= formulas;
+      sheet.unsaved ||= unsaved;
     }
   }
   return all;
@@ -354,14 +341,10 @@ function mergedAcross(xml: string): ReadonlySet<number> {
 }
 
 interface Row {
-  /** Counted from 1, as in the formulas. */
-  number: number;
   /** Each at its column, up to the last one that has something. */
   cells: string[];
   /** Further to the right than `COLUMNS`, by their names in the sheet. */
   beyond: { at: string; text: string }[];
-  /** What formulas make of its cells, by column. */
-  values: [column: number, value: CellValue][];
   formulas: boolean;
   unsaved: boolean;
   /** It has one text alone, in cells that are merged. */
@@ -379,8 +362,6 @@ async function* rowsOf(xml: Xml, { shared, dates, since1904, add }: Workbook, me
   let style = 0;
   let text = "";
   let formula = "";
-  /** It belongs to other cells too, or is none that stands for itself. */
-  let special = false;
   /** What the cell has: `f` a formula, `v` a value, even an empty one. */
   let has = { f: false, v: false };
   let reading: "text" | "formula" | undefined;
@@ -394,11 +375,6 @@ async function* rowsOf(xml: Xml, { shared, dates, since1904, add }: Workbook, me
     const dated = type === "n" && text ? dates[style] : undefined;
     return dated ? date(Number(text), dated, since1904) : inOneLine(text);
   };
-  const valueOf = (): CellValue | undefined => {
-    if (isUnsaved()) return { formula: special || dates[style] ? "" : formula };
-    if (type === "n") return text ? Number.isNaN(Number(text)) ? "unknown" : Number(text) : undefined;
-    return ["s", "str", "inlineStr", "b"].includes(type) ? "text" : "unknown";
-  };
   for await (const batch of xml) {
     const whole: Row[] = [];
     for (const { kind, name, value } of batch) {
@@ -411,24 +387,20 @@ async function* rowsOf(xml: Xml, { shared, dates, since1904, add }: Workbook, me
       } else if (name === "f") {
         reading = kind === "open" ? "formula" : undefined;
         has.f = true;
-        if (kind === "open") special = attribute(value, "t") !== undefined;
       } else if (name === "rPh") phonetic = kind === "open";
       else if (name === "row") {
-        if (kind === "open") { column = 0; number = Number(attribute(value, "r")) || number + 1; row = { number, cells: [], beyond: [], values: [], formulas: false, unsaved: false, title: false }; }
+        if (kind === "open") { row = { cells: [], beyond: [], formulas: false, unsaved: false, title: false }; column = 0; number = Number(attribute(value, "r")) || number + 1; }
         else if (row) { row.title = merged.has(number) && !row.beyond.length && row.cells.filter(Boolean).length === 1; whole.push(row); add("\n"); row = undefined; }
       } else if (name === "c" && kind === "open") {
-        column = columnOf(/^[A-Z]{1,3}/.exec(attribute(value, "r") ?? "")?.[0]) || column + 1;
+        column = columnOf(attribute(value, "r")) || column + 1;
         type = attribute(value, "t") ?? "n";
         style = Number(attribute(value, "s") ?? 0);
         text = formula = "";
         has = { f: false, v: false };
-        special = false;
       } else if (name === "c" && row) {
         const said = add(shown());
         row.formulas ||= has.f;
         row.unsaved ||= isUnsaved();
-        const counts = valueOf();
-        if (counts !== undefined) row.values.push([column, counts]);
         if (!said) continue;
         if (column > COLUMNS) { row.beyond.push({ at: nameOf(column), text: said }); continue; }
         // Empty ones count too, as each is a tab.
@@ -440,6 +412,12 @@ async function* rowsOf(xml: Xml, { shared, dates, since1904, add }: Workbook, me
     yield* whole;
   }
 }
+
+const columnOf = (reference = "") => {
+  let column = 0;
+  for (const letter of /^[A-Z]{1,3}/.exec(reference)?.[0] ?? "") column = column * 26 + letter.charCodeAt(0) - 64;
+  return column;
+};
 
 const nameOf = (column: number): string => column > 0 ? nameOf(Math.floor((column - 1) / 26)) + String.fromCharCode(65 + (column - 1) % 26) : "";
 

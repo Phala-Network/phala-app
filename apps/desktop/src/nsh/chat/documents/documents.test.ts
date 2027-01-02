@@ -109,6 +109,11 @@ test("days are those that a spreadsheet shows, from its first one on", async () 
   expect([await shown(1, 1.5), await shown(4, 2), await shown(2, 0.75), await shown(2, 1.5), await shown(3, 12.5), await shown(0, -3)]).toEqual(["36:00:00", "48:00:00", "18:00:00", "12:00:00", "12.5", "-3"]);
 });
 
+test("unclosed brackets in a number format do not stall the spreadsheet reader", async () => {
+  const styles = `<numFmt numFmtId="200" formatCode="${"[".repeat(320_000)}"/>`;
+  expect(await inTime(book('<row><c><v>42</v></c></row>', { styles }), "xlsx")).toBe("read");
+}, 10_000);
+
 test("a long text that many cells share is read once", async () => {
   const rows = Array.from({ length: 750 }, (_, index) => `<row><c r="A${index + 1}" t="s"><v>0</v></c></row>`).join("");
   const file = book(rows, { strings: `<si><t>a${" ".repeat(1024 * 1024)}b</t></si>` });

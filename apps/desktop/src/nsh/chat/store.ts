@@ -340,7 +340,16 @@ export function createChatStore(options: ChatStoreOptions) {
     onForget: (chats) => dictations.forget(chats),
   });
   const rewind = editing?.attach(engine, unsent, lifetime.signal);
-  if (rewind) void loaded.then(rewind.recover).catch(() => notify(t("error.folderUnavailable"), "neutral"));
+  if (rewind) {
+    const unavailable = () => { if (!lifetime.signal.aborted) notify(t("error.folderUnavailable"), "neutral"); };
+    void loaded.then(rewind.recover).catch(unavailable);
+    let away = false;
+    effect(() => {
+      const active = lifecycle() === "active";
+      if (active && away) void loaded.then(() => editing?.retry(true)).catch(unavailable);
+      away = !active;
+    });
+  }
   effect(() => {
     if (lifecycle() === "background") void unsent.flush();
     else void unsent.back();

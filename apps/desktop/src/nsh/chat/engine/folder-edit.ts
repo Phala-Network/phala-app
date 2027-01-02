@@ -209,20 +209,29 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
         if (pending().has(chat) || paused().has(chat)) note(chat, "stopped");
       }
     };
+    let scanned = false;
+    let scanning: Promise<void> | undefined;
+    const discover = async () => {
+      const rewinds = await status();
+      scanned = true;
+      const found = Object.entries(rewinds).filter(([chat]) => !pending().has(chat));
+      pending.update((all) => new Set([...all, ...found.map(([chat]) => chat)]));
+      starting.set(false);
+      // How each ended stands in its chat.
+      await Promise.allSettled(found.map(([chat, record]) => finish(chat, record)));
+    };
+    // A locked keychain can fail the first scan. Wait for load before trying,
+    // then share one scan between foreground and folder refresh.
+    const recover = () => scanning ??= discover().finally(() => {
+      starting.set(false);
+      scanning = undefined;
+    });
     retry = async (refresh) => {
+      if (scanning) return scanning;
+      if (starting()) return;
+      if (!scanned) return recover();
       if (refresh || waiting().size) await status();
       for (const chat of new Set([...pending(), ...paused().keys()])) await again(chat);
-    };
-    const recover = async () => {
-      try {
-        const rewinds = await status();
-        pending.set(new Set(Object.keys(rewinds)));
-        starting.set(false);
-        // How each ended stands in its chat.
-        await Promise.allSettled(Object.entries(rewinds).map(([chat, record]) => finish(chat, record)));
-      } finally {
-        starting.set(false);
-      }
     };
     /** The messages from this one on, and the runs that wrote them. */
     const from = (chat: string, messageId: string) => {

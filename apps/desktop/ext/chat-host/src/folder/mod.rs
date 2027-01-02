@@ -201,7 +201,8 @@ impl Permissions {
                         .iter()
                         .map(|g| {
                             json!({
-                                "id":g.id,"name":g.name,"path":g.path,"chats":g.chats
+                                "id":g.id,"name":g.name,"path":g.path,"chats":g.chats,
+                                "available":handles.root(g).is_ok()
                             })
                         })
                         .collect(),
@@ -223,6 +224,10 @@ impl Permissions {
                     .iter_mut()
                     .find(|g| g.identity == grant.identity)
                 {
+                    // The same folder, picked again after it was moved or renamed.
+                    previous.path = grant.path;
+                    previous.name = grant.name;
+                    handles.open.insert(previous.id.clone(), root);
                     if !previous.chats.contains(&chat) {
                         previous.chats.push(chat);
                     }

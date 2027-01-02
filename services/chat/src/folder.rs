@@ -350,13 +350,19 @@ impl Job {
             }
             // Accept a result posted just before Stop, even if Stop woke us first.
             let pending = folder.pending.lock().expect("folder step lock").take();
-            pending.and_then(|p| p.answer).ok_or_else(|| {
-                if active.stop.is_cancelled() {
-                    Outcome::Stopped
-                } else {
-                    Outcome::Failed(ErrorKind::Timeout)
+            match pending.and_then(|p| p.answer) {
+                Some(answer) => answer,
+                None if active.stop.is_cancelled() => return Err(Outcome::Stopped),
+                None if document.is_some() => {
+                    self.tools = None;
+                    Answer {
+                        step,
+                        text: "The app is unavailable. Write the draft in the reply and do not claim it was saved.".into(),
+                        error: Some(ToolError::Unavailable),
+                    }
                 }
-            })?
+                None => return Err(Outcome::Failed(ErrorKind::Timeout)),
+            }
         } else {
             Answer {
                 step,

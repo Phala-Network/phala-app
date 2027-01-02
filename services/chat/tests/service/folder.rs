@@ -384,3 +384,30 @@ async fn document_steps_are_scoped_to_this_question(pool: PgPool) {
         );
     }
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_closed_app_leaves_the_draft_in_the_reply(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let server = Instance::start_with(&upstream, &pool, |config| {
+        config.documents = true;
+        config.document_writes = true;
+        config.timing.folder_within = Duration::from_millis(300);
+    })
+    .await;
+    let there = device.at(server.address).await;
+    let chat = ChatOnDevice::new(&there);
+    let script = json!([
+        ["document_create", {"text":"Dear reader"}],
+        ["say", "Dear reader"]
+    ]);
+    let (run, reply, mut body) = chat.first_run("worker", &script.to_string());
+    body["title"] = false.into();
+    body["document"] = json!({"open":false,"token":"a".repeat(64)});
+    assert_eq!(there.put_run(run, &body).await.status, 201);
+    assert_eq!(there.ended(run).await["state"], "done");
+    assert_eq!(text_of(&chat.read(&there, reply).await), "Dear reader");
+    let calls = upstream.calls.lock().unwrap();
+    let next = &calls.replies[1];
+    assert!(!next["tools"].to_string().contains("document_"));
+    assert!(next["messages"].to_string().contains("in the reply"));
+}

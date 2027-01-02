@@ -102,6 +102,14 @@ once per backend version.
     including drafts left by an earlier package on the device.
   - Without `computer`, settings and run preparation including uploads stay out.
     Old tool steps, files given by replies and removal of stored data still work.
+- Only the `desktop-folder-read` test variant includes `folder-read`. Staging
+  selects both the renderer and the matching Cargo feature of `chat-host`.
+  The service must separately advertise `folder-read`. All clients can render
+  the ordinary tool steps. The native picker, grants, open directories and
+  per-run keys stay on the desktop. Reads are limited to 10 MiB per document.
+  Lists and searches examine up to 2,000 entries and return up to 128 paths.
+  Text search checks extracted text and marks partial results. The service
+  waits two minutes per step. See `services/chat/openapi.yaml`.
 - `src/nsh/shell.tsx` composes the desktop window. `session.ts` owns the shared
   state, browser session and navigation. The browser uses same-origin RPC
   and server-sent events. The desktop app calls the Rust module through

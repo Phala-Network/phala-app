@@ -7,6 +7,9 @@ const root = path.resolve(import.meta.dirname, "..");
 /** Select static imports in the staged copy. A phone starts with the web copy but has its own selection. */
 export async function selectFeatures(directory, target, features = targets[target].features) {
   const folder = "src/nsh/chat/package";
+  const read = features.includes("folder-read");
+  if (read && (!features.includes("chat") || !target.startsWith("desktop-"))) throw new Error("Folder access needs desktop Chat");
+  await copyFile(path.join(root, folder, read ? "with-folder-read.ts" : "folder-read.ts"), path.join(directory, folder, "folder-read.ts"));
   for (const name of ["documents", "computer"]) {
     for (const file of [`${name}.ts`, `${name}-ui.ts`]) {
       const source = features.includes(name) ? file : `without-${file}`;

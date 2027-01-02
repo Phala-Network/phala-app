@@ -130,6 +130,7 @@ jobs:
           cargo fmt --manifest-path ext/chat-host/Cargo.toml -- --check
           cargo clippy --locked --all-targets --all-features --manifest-path ext/chat-host/Cargo.toml -- -D warnings
           cargo test --locked --manifest-path ext/chat-host/Cargo.toml
+          cargo test --locked --manifest-path ext/chat-host/Cargo.toml --features folder-read --lib folder::
           cargo fmt --manifest-path ext/pdf-reader/Cargo.toml -- --check
           cargo clippy --locked --all-targets --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml -- -D warnings
           cargo test --locked --no-default-features --features program --manifest-path ext/pdf-reader/Cargo.toml

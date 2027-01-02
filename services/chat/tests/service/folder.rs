@@ -280,3 +280,25 @@ async fn twenty_documents_leave_room_for_web_and_follow_up_ranges(pool: PgPool) 
         assert!(tools.contains(name), "{name}");
     }
 }
+
+#[sqlx::test(migrations = false)]
+async fn out_of_folder_steps_never_sends_a_folder_query_to_the_web(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let enabled = Instance::start_with(&upstream, &pool, enable).await;
+    let there = device.at(enabled.address).await;
+    let chat = ChatOnDevice::new(&there);
+    // Invalid arguments count too. No desktop result is needed for these.
+    let mut script = vec![json!(["folder_read", {}]); 32];
+    script.push(json!(["folder_search", {"folder":0,"by":"text","query":"notes","path":""}]));
+    let (run, _, mut body) = chat.first_run("worker", &json!(script).to_string());
+    body["title"] = false.into();
+    body["search"] = true.into();
+    body["folder"] = json!({"names":["Notes"],"batches":["folder-read"],"token":"a".repeat(64)});
+    assert_eq!(there.put_run(run, &body).await.status, 201);
+    assert_eq!(there.ended(run).await["state"], "done");
+    let calls = upstream.calls.lock().unwrap();
+    assert_eq!(calls.replies.len(), 33);
+    let last = calls.replies.last().unwrap()["tools"].to_string();
+    assert!(!last.contains("folder_search") && last.contains("web_search"));
+    assert!(calls.searches.is_empty());
+}

@@ -267,6 +267,13 @@ impl Job {
                 return Outcome::Done(exchange);
             };
             let tool = tools.named(&wish.name);
+            // An exhausted folder search must never become a web search.
+            if self.active.folder.is_some()
+                && wish.name.starts_with("folder_")
+                && tool != Tool::Folder
+            {
+                return self.cut_off();
+            }
             if !has_room(self) {
                 return self.cut_off();
             }

@@ -143,11 +143,12 @@ export function createRecords(storage: ChatStorage, window: string) {
 
   const put = async (item: Stored, before?: { revision: number; item: Stored }) => {
     const key = keyOf(item.id);
-    const replaces = notesOf(item);
+    const notes = notesOf(item);
+    const replaces = notes.length ? notes : undefined;
     let missed: { error: unknown } | undefined;
     for (const part of images(item)) {
       // One that it took in goes only once its pictures are here.
-      const isThere = replaces.some((one) => isKnown(one) && one.files.includes(part.id));
+      const isThere = notes.some((one) => isKnown(one) && one.files.includes(part.id));
       if (!isThere && images(before?.item).some(({ id }) => id === part.id)) continue;
       try {
         const data = await pictureOf(item, part);

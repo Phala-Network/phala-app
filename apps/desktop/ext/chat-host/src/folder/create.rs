@@ -177,6 +177,9 @@ impl Store<'_> {
                 .find(|e| e.temporary == entry.temporary)
             {
                 *saved = entry.clone();
+                if entry.uncertain {
+                    journal::offer(&mut p.journal.entries, |e| e.temporary == entry.temporary);
+                }
             } else if let (Some(result), Some(late)) = (
                 &entry.result,
                 p.journal.late(&entry.chat, &entry.run, &entry.step),

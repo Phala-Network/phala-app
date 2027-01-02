@@ -66,17 +66,6 @@ impl Entry {
         self.kind == Kind::Changed && (self.result.is_none() || self.uncertain)
     }
 
-    // Once the chat or permission is gone, recovery cannot write through it.
-    // Keep only unresolved originals for a decision in Trusted folders.
-    fn leave_for_review(&mut self, started: bool) -> bool {
-        if self.protected() || (self.kind == Kind::Changed && started) {
-            self.uncertain = true;
-            self.result.get_or_insert_with(|| unverified(&self.step));
-            return true;
-        }
-        false
-    }
-
     pub fn keys(&self) -> [String; 2] {
         ["before", "after"].map(|part| format!("copy.{}.{part}", self.temporary))
     }
@@ -91,6 +80,27 @@ struct Late {
     step: String,
     until: SystemTime,
     result: Value,
+}
+
+// Pick both ends when an interruption becomes uncertain. Never recompute
+// the pair on dismissal, which would expose every intermediate version.
+pub(super) fn offer(entries: &mut [Entry], interrupted: impl Fn(&Entry) -> bool) {
+    let mut first: HashMap<_, &mut bool> = HashMap::new();
+    for e in entries
+        .iter_mut()
+        .filter(|e| e.kind == Kind::Changed && !e.undone)
+    {
+        let key = (&e.chat, &e.grant, &e.identity);
+        if interrupted(e) {
+            e.uncertain = true;
+            e.result.get_or_insert_with(|| unverified(&e.step));
+            if let Some(original) = first.remove(&key) {
+                *original = true;
+            }
+        } else if e.result.as_ref().is_some_and(|r| r["error"].is_null()) {
+            first.entry(key).or_insert(&mut e.uncertain);
+        }
+    }
 }
 
 impl Rewind {
@@ -152,6 +162,17 @@ impl Journal {
         self.entries.len() + self.late.len() != before
     }
 
+    fn stop_writing(&mut self, affected: impl Fn(&Entry) -> bool) {
+        offer(&mut self.entries, |e| {
+            affected(e)
+                && (e.result.is_none()
+                    || self
+                        .rewinds
+                        .get(&e.chat)
+                        .is_some_and(|r| r.writing(&e.temporary)))
+        });
+    }
+
     pub fn detach(
         &mut self,
         id: &str,
@@ -159,6 +180,7 @@ impl Journal {
         runs: &HashMap<String, Run>,
         folder: Option<&PathBuf>,
     ) {
+        self.stop_writing(|e| e.grant == id && chat.is_none_or(|c| c == e.chat));
         let mut last = HashMap::new();
         self.entries.retain_mut(|e| {
             if e.grant != id || chat.is_some_and(|c| c != e.chat) {
@@ -168,13 +190,12 @@ impl Journal {
                 if e.kind == Kind::Changed && r.writing(&e.temporary) {
                     r.started = false;
                     r.writing.retain(|id| id != &e.temporary);
-                    e.uncertain = true;
                 }
                 if r.remaining.contains(&e.temporary) && !r.skipped.contains(&e.path) {
                     r.skipped.push(e.path.clone());
                 }
             }
-            if e.leave_for_review(false) {
+            if e.protected() {
                 if let Some(folder) = folder {
                     e.folder = Some(folder.clone());
                 }
@@ -198,14 +219,9 @@ impl Journal {
     }
 
     pub fn gone(&mut self, chats: &[String]) {
-        self.entries.retain_mut(|e| {
-            !chats.contains(&e.chat)
-                || e.leave_for_review(
-                    self.rewinds
-                        .get(&e.chat)
-                        .is_some_and(|r| r.writing(&e.temporary)),
-                )
-        });
+        self.stop_writing(|e| chats.contains(&e.chat));
+        self.entries
+            .retain(|e| !chats.contains(&e.chat) || e.protected());
         self.rewinds.retain(|chat, _| !chats.contains(chat));
         self.modes.retain(|chat, _| !chats.contains(chat));
         self.late.retain(|reply| !chats.contains(&reply.chat));

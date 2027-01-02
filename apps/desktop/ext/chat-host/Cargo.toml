@@ -8,6 +8,7 @@ publish = false
 
 [features]
 folder-read = ["dep:cap-std", "dep:cap-fs-ext", "dep:rfd", "dep:libc", "uuid/v4"]
+folder-create = ["folder-read", "dep:rust_xlsxwriter", "dep:rustix", "dep:icu_normalizer", "dep:icu_properties", "dep:winx"]
 # Dictation. An app without it asks for no microphone.
 microphone = ["dep:apple-speech", "dep:chat-recorder", "dep:nsh-platform-android"]
 # Reading aloud. On iPhone it goes on while the screen is off.
@@ -18,6 +19,9 @@ test-root = ["chat-channel/test-root", "dep:base64", "test-folder"]
 test-folder = ["uuid/v4"]
 
 [dependencies]
+icu_normalizer = { version = "2", optional = true, default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2", optional = true }
+rust_xlsxwriter = { version = "0.109", optional = true }
 cap-std = { version = "4", optional = true }
 cap-fs-ext = { version = "4", optional = true }
 rfd = { version = "0.18", optional = true, default-features = false, features = ["xdg-portal"] }
@@ -45,10 +49,15 @@ apple-speech = { path = "../../apple-speech", optional = true }
 [target.'cfg(target_os = "android")'.dependencies]
 nsh-platform-android = { version = "=0.12.0", optional = true }
 
+[target.'cfg(windows)'.dependencies]
+winx = { version = "0.36", optional = true }
+
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }
+rustix = { version = "1", features = ["fs"], optional = true }
 
 [dev-dependencies]
+zip = { version = "9", default-features = false, features = ["deflate"] }
 account-login = { path = "../../account-login", features = ["test-support"] }
 axum = "0.8"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }

@@ -10,7 +10,7 @@ import { attachmentsOf, textOf } from "../engine/tree";
 import { type AssistantMessage, type ChannelCheckId, ChatError, type ChatModel, type ChatTransport, type MessagePart, type ReplyEvent, type RunEvent, type Source, type Turn, type Usage } from "../engine/types";
 import type { DemoState } from "./mock";
 import { demoFiles } from "./files";
-import { computerSample, folderSample, pageSample, planSample, researchSample, sampleFor, searchSample } from "./samples";
+import { computerSample, creationSamples, folderSample, pageSample, planSample, researchSample, sampleFor, searchSample } from "./samples";
 import { t } from "../i18n";
 
 interface SampleServiceOptions {
@@ -22,8 +22,8 @@ interface SampleServiceOptions {
   chats: ChatStorage;
   /** False: the service has no computers. */
   computer?: boolean;
-  /** Whether the service takes folders. */
-  folder?: boolean;
+  /** What the service does with folders. */
+  folder?: readonly string[];
 }
 
 /** A recorded reply and when it began. What the user wrote is not part of it. */
@@ -42,6 +42,10 @@ interface SampleRun {
   research?: readonly string[];
   computer?: boolean;
   folder?: boolean;
+  /** Which of the samples it is that make new files. */
+  creates?: number;
+  /** What the app said of each new file. */
+  answers?: readonly { at: number; text: string; error?: string }[];
   reasoning: string;
   text: string;
   truncated: boolean;
@@ -55,6 +59,8 @@ const RUN = "demo.run.";
 /** Kept apart from the run, so a stop from another tab, or before the start, always counts. */
 const STOP = "demo.stop.";
 const KEEP = 24 * 60 * 60 * 1000;
+/** A step is not waited for after that. */
+const RUN_TIME = 30 * 60 * 1000;
 
 /** Shaped like a real one. Nothing in it can be mistaken for a measurement. */
 const SAMPLE_PROOF = {
@@ -125,10 +131,19 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
     keepPush: async () => {},
     forgetPush: async () => {},
-    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100, links: true }, research: { stepsPerDay: 18, maxSteps: 6 }, ...(options.computer !== false && { workspace: { maxFileBytes: 10 * 1024 * 1024, maxFiles: 10 } }), transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {}, documents: {}, ...(options.folder && { folder: ["folder-read"] }), limit: { maxSeconds: 60, maxBytes: 16 * 1024 } }),
+    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100, links: true }, research: { stepsPerDay: 18, maxSteps: 6 }, ...(options.computer !== false && { workspace: { maxFileBytes: 10 * 1024 * 1024, maxFiles: 10 } }), transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {}, documents: {}, ...(options.folder && { folder: options.folder }), limit: { maxSeconds: 60, maxBytes: 16 * 1024 } }),
 
-    // The steps of a sample are settled when it starts.
-    folder: options.folder ? async () => ({}) : undefined,
+    // The steps that only read are settled when a sample starts. One that makes a file waits for the app.
+    folder: options.folder ? async (id, _token, _signal, result) => {
+      const { run, events } = await load(id) ?? {};
+      const last = events?.at(-1)?.event;
+      if (!run || last?.type !== "receipt" || events?.at(-2)?.event.type !== "tool") throw new ChatError("notFound", "Nothing is pending.");
+      const answers = run.answers ?? [];
+      const step = creationSamples[run.creates!]!.steps[answers.length]!;
+      const pending = { step: stepId(id, answers.length), name: step.name, input: step.input, remaining_ms: 120_000 };
+      if (result?.step === pending.step) await place(id).setItem(RUN + id, JSON.stringify({ ...run, answers: [...answers, { at: Date.now(), text: result.text, error: result.error }] } satisfies SampleRun));
+      return { pending };
+    } : undefined,
 
     async transcribe({ data }, signal) {
       if (state() === "offline") throw new ChatError("network", "You are offline.");
@@ -170,7 +185,7 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
           yield item;
           cursor = item.cursor;
         }
-        if (cursor >= events.at(-1)!.cursor) return;
+        if (cursor >= events.at(-1)!.cursor && events.at(-1)!.event.type === "end") return;
         if (!first) await wait(PACE, signal);
       }
     },
@@ -196,6 +211,9 @@ const usesComputer = ({ computer, resume, messages }: Turn) => {
   return Boolean(computer && !resume && asked && textOf(asked) === computerSample.prompt);
 };
 
+/** The same at each visit. */
+const stepId = (run: string, step: number) => `${run.slice(0, -2)}${String(step).padStart(2, "0")}`;
+
 const given = (run: string, name: string) => `file-${run}-${name}`;
 
 function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
@@ -215,7 +233,8 @@ function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
   }
   const asked = turn.messages.findLast(({ role }) => role === "user")!;
   const computer = usesComputer(turn);
-  const sample = turn.plan ? planSample : turn.research ? { ...planSample, text: researchSample.text, reasoning: "" } : computer ? computerSample : turn.folder ? folderSample : turn.links && !turn.resume ? pageSample : turn.search && !turn.resume ? searchSample : sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));
+  const creates = turn.folder?.batches.includes("folder-create") ? creationSamples.findIndex(({ prompt }) => prompt === textOf(asked)) : -1;
+  const sample = turn.plan ? planSample : turn.research ? { ...planSample, text: researchSample.text, reasoning: "" } : computer ? computerSample : creates >= 0 ? creationSamples[creates]! : turn.folder ? folderSample : turn.links && !turn.resume ? pageSample : turn.search && !turn.resume ? searchSample : sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));
   const truncated = state === "cutOff" && !turn.resume;
   return {
     id: turn.id, model: turn.model,
@@ -227,7 +246,8 @@ function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
     links: turn.resume || turn.research ? undefined : turn.links,
     search: turn.search && !turn.links && !turn.resume && !computer && !turn.folder ? searchSample.search : undefined,
     computer,
-    folder: Boolean(turn.folder),
+    folder: Boolean(turn.folder) && creates < 0,
+    creates: creates < 0 ? undefined : creates,
     reasoning: turn.resume ? "" : thoughts(sample.reasoning ?? "", turn.thinking),
     text: sample.text.slice(turn.resume ? textOf(turn.messages.at(-1)!).length : 0, truncated ? Math.min(420, sample.text.length - 40) : undefined),
   };
@@ -243,7 +263,7 @@ function thoughts(usual: string, level: string | undefined) {
 const placeOf = (text: string) => ({ start: pageSample.read.text.indexOf(text), text });
 
 /** Everything a run ever says and when: the same on each visit. */
-function timeline({ id, startedAt, pace, title, search, links = [], research = [], computer, folder, reasoning, text, truncated, verified, usage }: SampleRun): RunEvent[] {
+function timeline({ id, startedAt, pace, title, search, links = [], research = [], computer, folder, creates, answers = [], reasoning, text, truncated, verified, usage }: SampleRun): RunEvent[] {
   const events: RunEvent[] = [];
   let at = startedAt + pace * 10;
   const add = (event: ReplyEvent, steps: number) => {
@@ -262,6 +282,19 @@ function timeline({ id, startedAt, pace, title, search, links = [], research = [
     add({ type: "receipt", receipt: { valid: verified } }, 5);
     for (const text of printed) add({ type: "tool_output", text }, 15);
     add({ type: "tool_result", error, ...output, ...(output?.file && { file: { ...output.file, blob: given(id, output.file.name) } }) }, 15);
+  }
+  for (const [index, { name, input }] of creates === undefined ? [] : creationSamples[creates]!.steps.entries()) {
+    add({ type: "tool", call_id: stepId(id, index), name, input, usage: { inputTokens: 300, outputTokens: 200 } }, 10);
+    add({ type: "receipt", receipt: { valid: verified } }, 5);
+    const answer = answers[index];
+    if (!answer) {
+      if (Date.now() > startedAt + RUN_TIME) events.push({ cursor: events.length + 1, at: startedAt + RUN_TIME, event: { type: "end", state: "failed", error: { kind: "timeout", message: "No answer came." } } });
+      return events;
+    }
+    at = Math.max(at, answer.at);
+    add({ type: "tool_output", text: answer.text }, 1);
+    // The receipt is fetched in between.
+    add({ type: "tool_result", error: answer.error }, 5);
   }
   research.forEach((title, index) => {
     const step = researchSample.steps[index % researchSample.steps.length]!;

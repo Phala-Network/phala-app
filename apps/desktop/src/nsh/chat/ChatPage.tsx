@@ -27,6 +27,7 @@ import { type FileItem, fileOf, givenItem } from "./preview/file";
 import { offerAt, PlanCard } from "./Research";
 import { plannedFor } from "./engine/research";
 import { DocumentsSheet } from "./package/documents-ui";
+import { createdFiles } from "./package/folder-create-ui";
 import type { WrittenItem } from "./preview/DocumentEditor";
 import { editedOf, type PreviewItem } from "./preview/find";
 import { isBeside, WithPreview } from "./preview/Preview";
@@ -394,6 +395,8 @@ export function ChatPage(props: {
               },
               openMemory: () => part.set("memory"),
               preview: opened.set,
+              partsOf: store.folders?.partsOf,
+              created: (message) => createdFiles(store, message),
               write: beside.able() ? (message) => beside.begin(message.id, editedOf(message)) : undefined,
               openGiven: (message, file) => opened.set(givenItem(message.id, file, () => store.engine.givenFile(file.blob!))),
               saveGiven: (file) => saveGiven(store, file),

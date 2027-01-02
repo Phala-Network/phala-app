@@ -186,8 +186,19 @@ export function createRuns(options: RunsOptions) {
     }
     save(id);
   };
+  const recover = async (id: string, reply: AssistantMessage) => {
+    const result = await options.folders?.writing?.recover(id, reply).catch(() => undefined);
+    if (!result || lifetime.signal.aborted) return;
+    const current = replyOf(id, reply.id);
+    const last = current?.parts.at(-1);
+    if (current?.run.id !== reply.run.id || current.run.state !== "over" || last?.type !== "tool" || last.callId !== result.callId || last.state !== "input-available") return;
+    updateReply(id, reply.id, (now) => ({ ...now, parts: [...now.parts.slice(0, -1), result] }));
+    save(id);
+  };
   const finishReply = (id: string, replyId: string, update: (reply: AssistantMessage) => AssistantMessage) => {
     updateReply(id, replyId, update);
+    const settled = replyOf(id, replyId);
+    if (settled?.run.state === "over") void recover(id, settled);
     suggestTitle(id, replyId);
     save(id);
     prove(id);
@@ -439,5 +450,5 @@ export function createRuns(options: RunsOptions) {
     for (const run of followers.values()) if (run.conversationId === id) close(run);
   };
 
-  return { followers, cancelling, follow, close, noteEnd, reconnect, cancel, stopping, stop, discard };
+  return { followers, cancelling, recover, follow, close, noteEnd, reconnect, cancel, stopping, stop, discard };
 }

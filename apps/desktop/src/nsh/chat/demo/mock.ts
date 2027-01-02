@@ -150,6 +150,12 @@ function sampleChats(now: number): Conversation[] {
     conversation("sourdough", noon - 4 * DAY, [samples.sourdough], { model: KIMI }),
     { ...conversation("heatPump", noon - 12 * DAY, [samples.heatPump]), project: PROJECT },
     conversation("picture", noon - 20 * DAY, [samples.picture]),
+    conversation("new-files", noon - 21 * DAY, [{
+      title: "Workshop summary", prompt: "Save a short summary in the Workshop folder.", text: "I saved summary.md.",
+      folderSteps: [
+        { type: "tool", name: "folder_create", callId: "sample-created", input: { folder: 0, path: "summary.md", content: "Workshop starts Thursday at 10 am." }, state: "output-available", output: { text: "Created." } },
+      ],
+    }], { model: GLM }),
   ];
 }
 

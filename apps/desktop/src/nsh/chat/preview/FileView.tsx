@@ -59,7 +59,7 @@ export function FileBody(props: FileBodyProps) {
       <If when={!content()}><Loading text={t("preview.loading")} /></If>
       <If when={content() === "failed"}>
         <View class="flex-1 items-center justify-center gap-3 px-6">
-          <Text role="alert" class="max-w-sm text-center text-sm text-muted-foreground">{t("file.failed")}</Text>
+          <Text role="alert" class="max-w-sm text-center text-sm text-muted-foreground">{item.failed ?? t("file.failed")}</Text>
           <Button label={t("common.tryAgain")} icon={icons.rotateCw} onPress={() => void load()} />
         </View>
       </If>

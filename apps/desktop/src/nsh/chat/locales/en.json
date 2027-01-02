@@ -191,6 +191,7 @@
   "models.noMatch": "No models match your search.",
   "models.group.recommended": "Recommended",
   "models.group.more": "More models",
+  "models.group.uncensored": "Uncensored · refuses less often than the original",
   "models.uncensored": "Uncensored",
   "models.why.fast": "Fast",
   "models.why.best": "Best answers",

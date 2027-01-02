@@ -1,4 +1,5 @@
 // The engine's transport, over the chat service.
+import { folderTransport } from "../package/folder-read";
 import { sseData } from "../engine/sse";
 import { ChatError, type ChatTransport, type Receipt, type RunEvent } from "../engine/types";
 import { chatModels, contextOf, reasoningOf } from "../engine/wire";
@@ -54,6 +55,7 @@ export function serviceTransport({ service, inVault, chats, platform }: {
   };
 
   return {
+    folder: folderTransport(askRun),
     verify: service.verify,
     listModels: async (signal) => chatModels(await service.ask({ method: "GET", path: "/v1/models", signal })),
     features: (signal) => inVault.ask({ method: "GET", path: "/v1/features", signal }),
@@ -74,7 +76,7 @@ export function serviceTransport({ service, inVault, chats, platform }: {
         method: "PUT", signal: computer ? withComputer.signal : signal,
         body: {
           kind: turn.compaction ? "compaction" : undefined, model: turn.model, messages: contextOf(turn), title: turn.title, search: turn.search, links, limit: turn.limit, store, research: turn.research && { steps: turn.research },
-          computer, reasoning: thinking && reasoningOf(thinking),
+          folder: turn.folder, computer, reasoning: thinking && reasoningOf(thinking),
           parts: turn.resume && !store ? turn.messages.at(-1)!.parts : undefined,
         },
       });
@@ -90,6 +92,7 @@ export function serviceTransport({ service, inVault, chats, platform }: {
             if (computer && computerOff?.aborted && !signal.aborted) continue;
             if (!moved && refusedWith(error, "service") && await service.leaveDraining()) moved = true;
             // While the service is updated, an older instance may not know the computer as it is now, the setting, or links. The message matters more.
+            else if (turn.folder && refusedWith(error, "invalidRequest")) throw new ChatError("folderUnavailable", "This service refused the folder.");
             else if (computer && refusedWith(error, "invalidRequest")) computer = undefined;
             else if ((thinking || links) && refusedWith(error, "invalidRequest")) thinking = links = undefined;
             else throw error;

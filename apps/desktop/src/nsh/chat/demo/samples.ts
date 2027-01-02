@@ -3,6 +3,7 @@ import { demoFiles } from "./files";
 import type { PagePart, Source, StepOutput, ToolPart } from "../engine/types";
 
 export interface Sample {
+  folderSteps?: readonly ToolPart[];
   prompt: string;
   title: string;
   reasoning?: string;

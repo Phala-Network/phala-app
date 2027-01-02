@@ -1,4 +1,6 @@
 import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked } from "nsh";
+import type { NativeFolders } from "./engine/folder-read";
+import { folderEngine } from "./package/folder-read";
 import { usesComputer } from "./package/computer";
 import { editsDocuments } from "./package/documents";
 import { createBeside, documentDraft } from "./package/documents-ui";
@@ -31,6 +33,7 @@ import { notify } from "../ui/Notifications";
 
 /** What a platform does for the chat. What it cannot do, the app does not offer. */
 export interface ChatHost {
+  folders?: NativeFolders;
   /** Saves a file where the user chooses. */
   saveFile?: SaveFile;
   /** Copies what no clipboard history may keep. Without it the text is copied as any other. */
@@ -131,7 +134,10 @@ export function createChatStore(options: ChatStoreOptions) {
     changed.set(news.changes.map(({ chat }) => chat));
     return news;
   } } : options.storage;
+  const folders = options.host?.folders && folderEngine?.(options.account, options.host.folders, options.transport,
+    (model) => untracked(() => Boolean(features()?.folder?.includes("folder-read") && (!model || takesTools(model)))), options.host.readPdf);
   const engine: ChatEngine = createChatEngine({
+    folders,
     transport: {
       ...options.transport,
       start: startThinking(options.transport.start, (model, level) => thinking.canHave(model, level), () => notify(t("thinking.unset"), "passing")),
@@ -168,7 +174,7 @@ export function createChatStore(options: ChatStoreOptions) {
     onErase: (messages) => unsent.erase(messages),
     // Where the service may tell of it, nothing here does.
     onReply: (id, whole) => void push.mayTell().then((may) => untracked(() => { if (!may) noticeReply(id, whole); })),
-    awaited: (id) => untracked(() => noticesOn() && !push.active() || unsent.waiting(id)),
+    awaited: (id) => untracked(() => noticesOn() && !push.active() || unsent.waiting(id) || Boolean(folders?.selected(id).length)),
     // Text that arrives within one frame renders once.
     schedule: (apply) => void requestAnimationFrame(apply),
   });
@@ -193,7 +199,8 @@ export function createChatStore(options: ChatStoreOptions) {
     // A message may wait for it.
     const answer = await options.transport.features(AbortSignal.timeout(10_000)).catch(() => undefined);
     if (!answer || lifetime.signal.aborted) return;
-    features.set({ ...answer, documents: editsDocuments ? answer.documents : undefined, workspace: usesComputer ? answer.workspace : undefined });
+    features.set({ ...answer, folder: folders && answer.folder?.includes("folder-read") ? ["folder-read"] : undefined, documents: editsDocuments ? answer.documents : undefined, workspace: usesComputer ? answer.workspace : undefined });
+    if (folders) await folders.refresh().catch(() => notify(t("error.folderUnavailable"), "neutral"));
     // Known in time for the question before a chat goes.
     if (answer.shares) void links.refresh().catch(() => {});
   };
@@ -483,7 +490,7 @@ export function createChatStore(options: ChatStoreOptions) {
     },
     push,
     beside, along, documentFits, unsent,
-    dictations, aloud, features: () => features() ?? {}, searches, linksToAsk, researches,
+    folders, dictations, aloud, features: () => features() ?? {}, searches, linksToAsk, researches,
     /** What the next message of the open chat asks, unless another one is being written. */
     asks: (): Asks => ({ model: model(), research: Boolean(unsent.draft().research) && researches(model()) && !selected().temporary }),
     /** What such a message of the open chat may do with the user's computer: only with `on` it is offered. `off`: the user turned it off there. `preparing` and `offline` pass by themselves. `unavailable`: it cannot be had now, though it is chosen. The rest say why it cannot be chosen. */

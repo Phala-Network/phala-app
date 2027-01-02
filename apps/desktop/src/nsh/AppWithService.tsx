@@ -2,6 +2,7 @@
 // `App.tsx`. scripts/chat-entry.mjs writes the entry that calls it.
 import { ServiceError } from "../shared/lib/error-message";
 import { askEntry, askWindow } from "./chat/AskWindow";
+import { nativeFolders } from "./chat/package/folder-read";
 import { Chat } from "./chat/Chat";
 import { deviceValues, nativeVaultDevice } from "./chat/device-native";
 import { pdfReader } from "./chat/documents/pdf-native";
@@ -29,7 +30,7 @@ export async function startWithService({ addresses, releases }: { addresses: rea
     return {
       addresses, platform, device,
       accounts: nativeSignIn({ ...api, ...chatSignIn, answerLost: (error) => error instanceof ServiceError && error.code?.code === "accountAnswerLost" }, values),
-      host: { askWindow, saveFile, copySecret: (text: string) => api.copyText(text, true), readPdf: readPdf && pdfReader(readPdf), shrinkPicture, speech: nativeSpeech(host.Microphone, host.LocalSpeech), voices: nativeVoices(host.LocalVoices) },
+      host: { folders: nativeFolders(host), askWindow, saveFile, copySecret: (text: string) => api.copyText(text, true), readPdf: readPdf && pdfReader(readPdf), shrinkPicture, speech: nativeSpeech(host.Microphone, host.LocalSpeech), voices: nativeVoices(host.LocalVoices) },
     };
   };
   start({ menu: chatMenu, tray: askEntry, home: Home, view: (props) => (

@@ -1,0 +1,167 @@
+import { expect, test } from "nsh/test";
+import { sampleFolders } from "../demo/folders";
+import { zip } from "../documents/zip-fixture";
+import { copyOnly } from "../service/service";
+import { wired } from "../service/model-service";
+import { vaultChats } from "../service/chats";
+import { serviceTransport } from "../service/transport";
+import { holdKey, newAccountKey } from "../service/keys";
+import { fromUtf8, utf8 } from "../service/bytes";
+import { createChatEngine } from "./engine";
+import { fakeService, idleService } from "./fake-service";
+import { createFolders } from "./folder-read";
+import { memoryValues } from "./storage";
+import { ChatError, type FolderResult, type FolderStep, type Turn } from "./types";
+
+const turn: Turn = { id: "run", messages: [], model: "m" };
+const pick = async () => true;
+const step = (path: string, name = "folder_read", more = {}): FolderStep => ({
+  step: crypto.randomUUID(), remaining_ms: 120_000, name, input: { folder: 0, path, ...more },
+});
+const wait = async (ready: () => boolean) => {
+  for (let i = 0; !ready() && i < 100; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(ready()).toBe(true);
+};
+
+test("allow once, attach per chat, revoke locally and refuse a missing batch", async () => {
+  let on = true;
+  const folders = createFolders("account", sampleFolders(), idleService({ folder: async () => ({}) }), () => on);
+  let asked = 0;
+  const allow = async () => ++asked > 1;
+  await folders.choose("a", allow);
+  expect(folders.trusted().length).toBe(0);
+  await folders.choose("a", allow);
+  await folders.choose("b", allow);
+  expect(asked).toBe(2);
+  expect(folders.selected("b")[0]?.name).toBe("Workshop");
+  await folders.remove("b", "workshop");
+  expect(await folders.prepare("b", turn)).toBe(undefined);
+  const folder = await folders.prepare("a", turn);
+  expect(folder?.names).toEqual(["Workshop"]);
+  expect(JSON.stringify(folder).includes("/Samples")).toBe(false);
+  on = false;
+  await expect(folders.prepare("a", turn)).rejects.toThrow("unavailable");
+  await folders.forget("workshop");
+  expect(folders.trusted().length).toBe(0);
+  await expect(folders.prepare("a", { ...turn, folder })).rejects.toThrow("unavailable");
+});
+
+test("the document readers handle folder data and text search only returns matching names", async () => {
+  const host = sampleFolders({
+    "agenda.md": utf8("Thursday"),
+    "schedule.csv": utf8("room,seats\nStudio,12"),
+    "note.txt": utf8("hello"),
+    "word.docx": zip({ "word/document.xml": "<w:p><w:r><w:t>Thursday</w:t></w:r></w:p>" }),
+    "costs.xlsx": zip({
+      "xl/workbook.xml": '<sheets><sheet name="Costs" r:id="r0"/></sheets>',
+      "xl/_rels/workbook.xml.rels": '<Relationships><Relationship Id="r0" Type="http://x/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+      "xl/worksheets/sheet1.xml": '<row><c r="A1"><v>420</v></c></row>',
+    }),
+    "dates.pdf": utf8("%PDF"),
+    "big.txt": utf8("好".repeat(40_000)),
+  });
+  let pending = step("");
+  const results: FolderResult[] = [];
+  const transport = idleService({ folder: async (_run, _token, _signal, result) => {
+    if (result) results.push(result);
+    return { pending };
+  } });
+  const folders = createFolders("account", host, transport, () => true, async () => ({ pages: ["Thursday"], of: 1 }));
+  await folders.choose("chat", pick);
+  await folders.prepare("chat", turn);
+  const ask = async (request: FolderStep) => {
+    pending = request;
+    await folders.answer("chat", "run", new AbortController().signal);
+    const result = results.at(-1);
+    if (result?.step !== request.step) throw new Error("No answer");
+    return result;
+  };
+  for (const [path, expected] of Object.entries({ "agenda.md":"Thursday", "schedule.csv":"Studio", "note.txt":"hello", "word.docx":"Thursday", "costs.xlsx":"420", "dates.pdf":"Thursday" })) {
+    expect((await ask(step(path))).text).toContain(expected);
+  }
+  expect((await ask(step("", "folder_search", { by: "text", query: "thuRsDAY" }))).text).toBe("agenda.md\nword.docx\ndates.pdf");
+  expect((await ask(step("", "folder_search", { by: "name", query: "costs" }))).text).toBe("costs.xlsx");
+  const big = (await ask(step("big.txt"))).text;
+  expect(utf8(JSON.stringify(big)).length <= 32768).toBe(true);
+  expect(big).toContain("Partial");
+  expect((await ask(step("note.txt", "folder_write"))).error).toBe("invalid");
+});
+
+test("a hint fetches the real step, a lost submission reuses the journal, and the model can reply", async () => {
+  const service = fakeService({});
+  const pending = step("agenda.md");
+  const results: FolderResult[] = [];
+  const host = sampleFolders();
+  let reads = 0;
+  const transport = service.transport;
+  transport.folder = async (_run, _token, _signal, result) => {
+    if (!result) return { pending };
+    results.push(result);
+    if (results.length === 1) throw new ChatError("interrupted", "Lost");
+    return {};
+  };
+  const folders = createFolders("account", { ...host, read: (...args) => { reads++; return host.read(...args); } }, transport, () => true);
+  const engine = createChatEngine({
+    transport, storage: service.storage, account: "account", folders, device: memoryValues(), onChange: () => {}, retryDelay: () => 1, searches: () => true,
+  });
+  await Promise.all([engine.verify(), engine.load()]);
+  const chat = engine.state().selectedId;
+  await folders.choose(chat, pick);
+  engine.setSearch(true);
+  engine.send({ text: "When?", attachments: [] }, "m");
+  await wait(() => service.requests.length === 1);
+  const run = service.requests[0];
+  if (!run) throw new Error("Missing run");
+  expect(run.turn.folder?.batches).toEqual(["folder-read"]);
+  expect(run.turn.computer).toBe(undefined);
+  expect(run.turn.search).toBe(true);
+  run.push({ type: "tool", call_id: pending.step, name: "folder_read", input: { path: "wrong.txt" } });
+  await wait(() => results.length === 2);
+  expect(reads).toBe(1);
+  expect(results[0]?.text).toContain("Thursday");
+  expect(results[1]).toEqual(results[0]);
+  run.push({ type: "tool_output", text: "Thursday" }, { type: "tool_result" }, { type: "text", text: "Thursday." }, { type: "finish", truncated: false });
+  run.end();
+  await run.stored;
+  await wait(() => engine.state().conversations.some((c) => c.messages.some((m) => m.role === "assistant" && m.status === "done")));
+  engine.dispose();
+});
+
+test("an expired step, a stopped run and a different chat never open a file", async () => {
+  let reads = 0;
+  const host = sampleFolders();
+  const abort = new AbortController();
+  const pending = step("agenda.md");
+  const transport = idleService({ folder: async () => {
+    if (pending.remaining_ms > 0) abort.abort();
+    return { pending };
+  } });
+  const folders = createFolders("account", { ...host, read: (...args) => { reads++; return host.read(...args); } }, transport, () => true);
+  await folders.choose("chat", pick);
+  await folders.prepare("chat", turn);
+  await folders.answer("elsewhere", turn.id, abort.signal);
+  expect(abort.signal.aborted).toBe(false);
+  pending.remaining_ms = 0;
+  await folders.answer("chat", turn.id, abort.signal);
+  pending.remaining_ms = 500;
+  await folders.answer("chat", turn.id, abort.signal);
+  expect(reads).toBe(0);
+});
+
+test("an older service refusing a folder never gets a second question without it", async () => {
+  const asked: unknown[] = [];
+  const service = wired(async (_method, _path, body) => {
+    if (body) asked.push(JSON.parse(fromUtf8(body)).folder);
+    return [400, { error: { kind: "invalidRequest", message: "unknown field" } }];
+  });
+  const key = await holdKey(newAccountKey(), { vault: crypto.randomUUID(), version: 1 });
+  const unused = async (): Promise<never> => { throw new Error("Unused"); };
+  const cipher = { sealRecord: unused, openRecord: unused, sealBlob: unused, openBlob: unused };
+  const chats = vaultChats({ service, key, cipher, copy: memoryValues() });
+  const transport = serviceTransport({
+    service: copyOnly, inVault: service, chats, platform: { cipher, openChannel: () => { throw new Error("Unused"); }, refuteReceipt: unused },
+  });
+  const folder = { names: ["Workshop"], token: "d".repeat(64), batches: ["folder-read"] };
+  await expect(transport.start({ ...turn, folder, links: ["https://example.com"] }, new AbortController().signal)).rejects.toThrow("refused the folder");
+  expect(asked).toEqual([folder]);
+});

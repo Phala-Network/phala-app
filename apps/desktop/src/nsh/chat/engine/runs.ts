@@ -1,5 +1,6 @@
 // The runs that write replies: followed to their end, however often the stream is lost, or stopped.
 import { deleteDate } from "./auto-delete";
+import type { Folders } from "./folder-read";
 import type { Proof } from "./proof";
 import type { Records } from "./records";
 import { applyEvent, cleanTitle, endReply, noteResponse } from "./reply";
@@ -9,6 +10,7 @@ import { type AssistantMessage, ChatError, type ChatErrorKind, type ChatTranspor
 import { offered } from "./trial";
 
 export interface RunsOptions {
+  folders?: Folders;
   transport: ChatTransport;
   /** Kept on this device: the ids of runs the user stopped and the service has not confirmed. */
   device: KeyValues;
@@ -207,9 +209,25 @@ export function createRuns(options: RunsOptions) {
     };
     followers.set(replyId, run);
     const { signal } = run.abort;
+    const pendingFolder = () => {
+      const last = replyOf(id, replyId)?.parts.at(-1);
+      return last?.type === "tool" && last.name.startsWith("folder_") && last.state === "input-available";
+    };
+    const answerFolder = async (signal: AbortSignal) => {
+      if (!options.folders || !pendingFolder()) return;
+      try {
+        await options.folders.answer(id, progress.id, signal);
+      } catch (error) {
+        // It may already have accepted the result. The stream tells how it ended.
+        if (error instanceof ChatError && error.kind !== "notFound") throw error;
+      }
+    };
     const finish = async (end: End) => {
       const stored = await answered(recall(id, replyId));
       if (signal.aborted) return;
+      if (pendingFolder() || replyOf(id, replyId)?.parts.some((p) => p.type === "tool" && p.name.startsWith("folder_"))) {
+        void options.folders?.finish(progress.id).catch(() => {});
+      }
       settle(run, (reply) => ended(reply, stored, end));
       if (!run.begun || end.state !== "done") return;
       void remember(id, replyId);
@@ -244,12 +262,16 @@ export function createRuns(options: RunsOptions) {
             if (stored && stored.run.id !== before.run.id) return settle(run, () => stored);
           }
           start = false;
+          if (options.folders && !unconfirmed.turn.compaction && !find(id)?.temporary) {
+            // Keep the request on the turn through an uncertain start. No retry can drop it.
+            unconfirmed.turn.folder = await options.folders.prepare(id, unconfirmed.turn);
+          }
           const files = unconfirmed.turn.compaction ? undefined : filesFor(find(id));
           const turn = { ...unconfirmed.turn, files: files && await answered(files) };
           // A research has none: pages of strangers would steer it, and queries could carry its files out.
           // Neither has a reply that goes on after it used the web: the service would not let it, and its files need not leave.
           const usedWeb = before.parts.some(({ type }) => type === "search" || type === "page");
-          const mayCompute = !turn.compaction && !turn.plan && !turn.research && !usedWeb;
+          const mayCompute = !turn.folder && !turn.compaction && !turn.plan && !turn.research && !usedWeb;
           const computerKnown = mayCompute && awaitComputer(id, turn.model, attempt.signal);
           if (computerKnown) await computerKnown;
           if (signal.aborted) return;
@@ -272,6 +294,7 @@ export function createRuns(options: RunsOptions) {
           unconfirmed = undefined;
           updateReply(id, replyId, (reply) => ({ ...reply, run: { ...reply.run, at: startedAt } }));
         }
+        if (pendingFolder()) await answerFolder(attempt.signal);
         const events = transport.follow(progress.id, run.cursor, attempt.signal)[Symbol.asyncIterator]();
         for (;;) {
           const { done, value: item } = await answered(events.next());
@@ -283,6 +306,7 @@ export function createRuns(options: RunsOptions) {
           if (item !== "alive") {
             if (item.event.type === "end") return await finish(item.event);
             receive(run, item);
+            if (item.event.type === "tool" || item.event.type === "snapshot") await answerFolder(attempt.signal);
           }
           if (isLeft(run)) break;
         }

@@ -73,15 +73,45 @@ jobs:
           git fetch --quiet --depth=1 origin "$before"
           tests/previous.sh "$before"
 
-  web-app:
-    name: Use the web app in three browsers
+  web-build:
+    name: Build the chat stand-in and WebAssembly
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: apps/desktop/tests/chat/run.sh --build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chat-build
+          path: |
+            apps/desktop/.nsh/chat-stand-in
+            apps/desktop/.nsh/records
+            apps/desktop/.nsh/hardware-test
+            apps/desktop/.nsh/colors
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  browser:
+    name: Use the web app in ${{ matrix.browser }}
+    needs: web-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - *checkout
       - uses: ./.github/actions/desktop-node
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: chat-build
+          path: apps/desktop/.nsh
+      - run: chmod +x apps/desktop/.nsh/chat-stand-in
       # The image has the browsers of the Playwright in package-lock.json.
       - name: Add NSH to Playwright's image
         run: |
@@ -90,19 +120,37 @@ jobs:
           COPY . /opt/nsh
           ENV PATH=/opt/nsh/bin:$PATH
           END
+      # This script already runs all three browsers in parallel.
       - name: Try to get out of a preview
+        if: matrix.browser == 'chromium'
         run: CHAT_IMAGE=chat-tests apps/desktop/tests/preview/run.sh
-      - run: CHAT_IMAGE=chat-tests apps/desktop/tests/chat/run.sh
+      - run: CHAT_IMAGE=chat-tests apps/desktop/tests/chat/run.sh --run "${{ matrix.browser }}"
+      - name: Show tests that passed on retry
+        if: "!cancelled()"
+        run: |
+          jq -r '"### ${{ matrix.browser }} · \(.stats.flaky) flaky",
+            (.. | objects | .specs[]? | select(any(.tests[]; .status == "flaky")) |
+              "- \(.file):\(.line) \(.title)")' apps/desktop/.nsh/run/report.json >> "$GITHUB_STEP_SUMMARY"
       # The page that was just used, without the release list that the run put beside it.
       - name: Serve it from the image of the page machine
+        if: matrix.browser == 'chromium'
         run: |
           rm -r apps/desktop/.nsh/run/web/Phala/list
           docker build --build-context site=apps/desktop/.nsh/run/web/Phala --build-arg LIST=https://list.example.test/trial --tag chat-page services/chat/page
           services/chat/page/test.sh chat-page
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: "!cancelled()"
         with:
-          name: chat-web-app
-          path: apps/desktop/.nsh/run/results
+          name: chat-web-app-${{ matrix.browser }}
+          path: apps/desktop/.nsh/run/results/*/*
+          if-no-files-found: ignore
           include-hidden-files: true
           retention-days: 14
+
+  web-app:
+    name: Use the web app in three browsers
+    needs: [web-build, browser]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "${{ needs.web-build.result }}" = success && test "${{ needs.browser.result }}" = success

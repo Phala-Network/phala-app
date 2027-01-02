@@ -6,7 +6,11 @@ fn enable(config: &mut Config) {
 }
 
 fn start(chat: &ChatOnDevice) -> (Uuid, Uuid, Value) {
-    let script = json!([["folder_read", {"folder":0,"path":"note.txt"}],["say","Two."]]);
+    scripted(chat, json!(["say", "Two."]))
+}
+
+fn scripted(chat: &ChatOnDevice, next: Value) -> (Uuid, Uuid, Value) {
+    let script = json!([["folder_read", {"folder":0,"path":"note.txt"}],next]);
     let (run, reply, mut body) = chat.first_run("worker", &script.to_string());
     body["title"] = false.into();
     body["search"] = true.into();
@@ -26,6 +30,17 @@ async fn fetch(device: &Device, run: Uuid) -> Answer {
 async fn pending(device: &Device) -> (ChatOnDevice, Uuid, Uuid, Value) {
     let chat = ChatOnDevice::new(device);
     let (run, reply, body) = start(&chat);
+    let step = announced(device, &chat, run, reply, body).await;
+    (chat, run, reply, step)
+}
+
+async fn announced(
+    device: &Device,
+    chat: &ChatOnDevice,
+    run: Uuid,
+    reply: Uuid,
+    body: Value,
+) -> Value {
     assert_eq!(device.put_run(run, &body).await.status, 201);
     // Close the stream after the hint and recover solely through the endpoint.
     let mut stream = device.follow(run, 0).await;
@@ -44,7 +59,7 @@ async fn pending(device: &Device) -> (ChatOnDevice, Uuid, Uuid, Value) {
     assert_eq!(step["step"], stored["parts"][1]["callId"]);
     assert_eq!(stored["parts"][1]["state"], "input-available");
     assert!(!stored.to_string().contains(&"a".repeat(64)));
-    (chat, run, reply, step["step"].clone())
+    step["step"].clone()
 }
 
 #[sqlx::test(migrations = false)]
@@ -113,6 +128,24 @@ async fn only_the_starting_device_can_answer_once(pool: PgPool) {
     assert!(next.to_string().contains("two apples"));
     assert!(!next.to_string().contains(&"a".repeat(64)));
     assert!(next["tools"].to_string().contains("web_search"));
+}
+
+#[sqlx::test(migrations = false)]
+async fn stop_keeps_the_result_just_accepted(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let enabled = Instance::start_with(&upstream, &pool, enable).await;
+    let there = device.at(enabled.address).await;
+    let chat = ChatOnDevice::new(&there);
+    // A second read keeps the model from finishing before the cancellation.
+    let (run, reply, body) = scripted(&chat, json!(["folder_list", {"folder":0,"path":""}]));
+    let step = announced(&there, &chat, run, reply, body).await;
+    let result = json!({"token":"a".repeat(64),"result":{"step":step,"text":"two apples"}});
+    let path = format!("/v1/runs/{run}/folder");
+    assert_eq!(there.post_json(&path, &result).await.status, 200);
+    assert_eq!(there.cancel(run).await.json().await["state"], "stopped");
+    let stored = chat.read(&there, reply).await;
+    assert_eq!(stored["parts"][1]["output"]["text"], "two apples");
+    assert_eq!(fetch(&there, run).await.status, 404);
 }
 
 #[sqlx::test(migrations = false)]

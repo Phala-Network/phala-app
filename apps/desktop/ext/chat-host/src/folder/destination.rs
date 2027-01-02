@@ -55,7 +55,7 @@ const AUTOMATIC: &[&str] = &[
 ];
 
 fn allowed(part: &str) -> bool {
-    if !component(part) || part.contains(invisible) {
+    if !component(part) {
         return false;
     }
     let name = ComposingNormalizer::new_nfkc()
@@ -69,8 +69,14 @@ fn allowed(part: &str) -> bool {
         && !AUTOMATIC.contains(&name.as_str())
 }
 
+// The picker can grant a root containing emoji variation selectors or
+// joiners. Only model-supplied components need the stricter display rule.
+fn visible(part: &str) -> bool {
+    allowed(part) && !part.contains(invisible)
+}
+
 pub(super) fn relative(path: &str) -> bool {
-    path.len() <= 2048 && path.split('/').count() <= 32 && path.split('/').all(allowed)
+    path.len() <= 2048 && path.split('/').count() <= 32 && path.split('/').all(visible)
 }
 
 // On Windows canonicalize uses GetFinalPathNameByHandleW and exposes the

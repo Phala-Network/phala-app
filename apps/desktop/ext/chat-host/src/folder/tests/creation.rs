@@ -772,3 +772,24 @@ fn reserved_and_misleading_names_are_refused_on_all_platforms() {
         );
     });
 }
+
+#[test]
+fn a_chosen_emoji_root_is_usable_but_new_names_still_have_to_be_visible() {
+    with_store(|store, root| {
+        let family = root.join("❤️ Family").join("👩‍👧 Recipes");
+        fs::create_dir_all(family.join("notes")).unwrap();
+        begin(store, &family, "family", "cook");
+        assert_eq!(
+            create(store, "cook", "1", text("notes/menu.md"))["text"],
+            "Created."
+        );
+        assert_eq!(
+            fs::read(family.join("notes/menu.md")).unwrap(),
+            b"a whole document"
+        );
+        assert_eq!(
+            create(store, "cook", "2", text("notes/me\u{200d}nu.md"))["text"],
+            destination::REFUSAL
+        );
+    });
+}

@@ -12,7 +12,7 @@ import { Markdown } from "../Markdown";
 import { type SaveFile, savedName } from "../save-file";
 import { DocumentEditor, documentTitle, saveActions } from "../package/documents-ui";
 import { MORE } from "../ConversationMenu";
-import type { WrittenItem } from "./DocumentEditor";
+import type { EditorFocus, WrittenItem } from "./DocumentEditor";
 import { fileName, hasScripts, itemsOf, needsOthers, type PreviewItem, type PreviewKind, replacesCode, sameItem, tooLarge, versionsOfItem } from "./find";
 import type { FileItem } from "./file";
 import { FileActions, FileBody, type FileReaders } from "./FileView";
@@ -94,6 +94,8 @@ export function WithPreview(props: WithPreviewProps) {
   const made = () => props.item?.kind === "file" || props.item?.kind === "written" ? undefined : props.item;
   const file = () => props.item?.kind === "file" ? props.item : undefined;
   const written = () => props.item?.kind === "written" ? props.item : undefined;
+  const focused: EditorFocus = new WeakMap();
+  const focusClose = () => { const item = written(); return !item || !focused.has(item.pen); };
   const actions = () => <>
     <If when={made()}>{(item) => <Actions item={item()} saveFile={props.saveFile} onWrite={props.onWrite} />}</If>
     <If when={file()}>{(item) => <FileActions item={item()} saveFile={props.saveFile} />}</If>
@@ -108,7 +110,7 @@ export function WithPreview(props: WithPreviewProps) {
           made={(part) => <Body messages={[]} saveFile={props.saveFile} onItem={() => {}} item={part} />} />
       )}
     </Each>
-    <Each of={written() ? [written()!] : []} key={({ pen }) => pen}>{(item) => <DocumentEditor {...item()} onClose={props.onClose} />}</Each>
+    <Each of={written() ? [written()!] : []} key={({ pen }) => pen}>{(item) => <DocumentEditor {...item()} focused={focused} onClose={props.onClose} />}</Each>
   </>;
   return (
     <View class="min-h-0 flex-1 flex-row">
@@ -116,14 +118,14 @@ export function WithPreview(props: WithPreviewProps) {
       <If when={props.item}>
         {(item) => (
           <If when={isBeside()} else={
-            <SheetFrame open full={narrow()} title={regionOf(item())} heading={titleOf(item())} description={aboutOf(item())} mark={<Icon source={iconOf(item())} muted />} actions={actions()} onClose={props.onClose}>
+            <SheetFrame open autoFocusClose={focusClose()} full={narrow()} title={regionOf(item())} heading={titleOf(item())} description={aboutOf(item())} mark={<Icon source={iconOf(item())} muted />} actions={actions()} onClose={props.onClose}>
               <View class="min-h-0" classList={{ "flex-1": fills(), shrink: !fills() }} style={{ height: fills() ? undefined : Math.round(windowSize().height * 0.75) }}>
                 {body()}
               </View>
             </SheetFrame>
           }>
             <View role="region" accessibilityLabel={regionOf(item())} class="w-[42%] border-l border-border bg-background">
-              <Heading item={item()} actions={actions()} onClose={props.onClose} />
+              <Heading item={item()} autoFocusClose={focusClose()} actions={actions()} onClose={props.onClose} />
               {body()}
             </View>
           </If>
@@ -133,10 +135,10 @@ export function WithPreview(props: WithPreviewProps) {
   );
 }
 
-function Heading(props: { item: Opened; actions: JSX.Element; onClose: () => void }) {
+function Heading(props: { item: Opened; autoFocusClose: boolean; actions: JSX.Element; onClose: () => void }) {
   let close: ViewRef | undefined;
   // For a keyboard and a screen reader the preview begins here.
-  requestAnimationFrame(() => close?.focus());
+  requestAnimationFrame(() => { if (props.autoFocusClose) close?.focus(); });
   return (
     <View desktop={{ windowDrag: true }} class="h-(--height-bar) flex-row items-center gap-1 pl-5" style={{ paddingRight: titleBar().right + 14 }}>
       <Icon source={iconOf(props.item)} muted />

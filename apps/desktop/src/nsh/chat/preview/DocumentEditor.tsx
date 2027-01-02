@@ -1,7 +1,7 @@
 // A document to write in, beside the chat. The person types in it, or has a model write a
 // selected passage anew.
 import { cleanup, computed, effect, type InputRef, type Signal, signal, Text, untracked, View, type JSX } from "nsh";
-import { Input, RichEditor, undo } from "nsh/base";
+import { Input, RichEditor, setTextSelection, undo } from "nsh/base";
 import { Button, Icon, IconButton, icons, isPhone } from "../../ui";
 import { FLOATING } from "../../ui/motion";
 import { notify } from "../../ui/Notifications";
@@ -12,7 +12,7 @@ import { ChatError } from "../engine/types";
 import { errorText, t } from "../i18n";
 import { MessageInput } from "../MessageInput";
 import { Notice } from "./parts";
-import { openWriting, positionMap, rangeOf, type Writing } from "./writing";
+import { openWriting, positionMap, positions, rangeOf, sourcePositions, type Writing } from "./writing";
 
 /** A document that is written in. */
 export interface WrittenItem {
@@ -44,7 +44,25 @@ const SAID = { saved: "document.saved", device: "document.onDevice", unsafe: "do
 /** Where the words of a document are. */
 export const savedText = (pen?: Pen) => t(SAID[pen?.status() ?? "saved"]);
 
+// A new view of the same pen takes the keyboard only from its own editor.
+type Place = { text: string; start: number; end: number };
+type Cursor = Place & { rich?: Place };
+export type EditorFocus = WeakMap<Pen, () => Cursor>;
+function focusOf({ pen, cursor, focused }: EditorProps, read: () => Cursor) {
+  const onFocus = () => focused.set(pen, read);
+  if (cursor) onFocus();
+  const onBlur = () => { if (focused.get(pen) === read) focused.delete(pen); };
+  cleanup(() => {
+    if (focused.get(pen) !== read) return;
+    const cursor = untracked(read);
+    focused.set(pen, () => cursor);
+  });
+  return { autoFocus: Boolean(cursor), onFocus, onBlur };
+}
+
 interface EditorProps extends WrittenItem {
+  focused: EditorFocus;
+  cursor?: Cursor;
   /** Takes the whole text after an edit. False when it is too long or not made from the newest text: then the edit is taken back. */
   change: (text: string, letters?: number) => boolean;
   /** Keeps a passage of the model that could not go in, so that the person can copy it. */
@@ -54,9 +72,10 @@ interface EditorProps extends WrittenItem {
   onClose: () => void;
 }
 
-export function DocumentEditor(given: WrittenItem & { onClose: () => void }) {
+export function DocumentEditor(given: WrittenItem & { focused: EditorFocus; onClose: () => void }) {
   const item = untracked(() => ({ ...given }));
-  const { pen } = item;
+  const { pen, focused } = item;
+  untracked(pen.settle);
   /** The text as the editor below has it. When somebody else's is newer, another editor begins with that. */
   let shown = untracked(pen.current).value.text;
   const round = signal(0);
@@ -98,15 +117,19 @@ export function DocumentEditor(given: WrittenItem & { onClose: () => void }) {
         const { text } = untracked(pen.current).value;
         const previous = pen.previousEdit();
         const change = changeFrom(text);
+        const was = untracked(() => focused.get(pen)?.());
+        focused.delete(pen);
+        const map = was && positionMap(was.text, text);
+        const cursor = was && map && { text, start: map(was.start), end: map(was.end), rich: was.rich };
         if (rich && rich.read() !== (previous ?? text)) {
           rich.dispose();
           rich = undefined;
         }
         rich ??= openWriting(previous ?? text, tooLong);
         if (previous && rich?.revise(text) !== true) {
-          return <PlainEditor {...editor} change={change} restore={() => round.update((count) => count + 1)} />;
+          return <PlainEditor {...editor} change={change} cursor={cursor} restore={() => round.update((count) => count + 1)} />;
         }
-        return rich ? <Editor {...editor} change={change} writing={rich} /> : <PlainEditor {...editor} change={change} />;
+        return rich ? <Editor {...editor} change={change} cursor={cursor} writing={rich} /> : <PlainEditor {...editor} change={change} cursor={cursor} />;
       }}</Each>
     </View>
   );
@@ -139,7 +162,9 @@ function PlainEditor(props: EditorProps & { restore?: () => void }) {
   const past = signal<readonly string[]>(previous ? [previous] : []);
   let last = 0;
   let input: InputRef | undefined;
-  let selection = { start: 0, end: 0 };
+  const cursor = props.cursor;
+  let selection = cursor ? { start: cursor.start, end: cursor.end } : { start: 0, end: 0 };
+  const focus = focusOf(props, () => ({ text: text(), ...selection }));
   const write = (value: string) => {
     const before = text();
     text.set(value);
@@ -169,7 +194,7 @@ function PlainEditor(props: EditorProps & { restore?: () => void }) {
   return <>
     <Bar pen={props.pen} canUndo={past().length > 0} onUndo={undoLast} onClose={props.onClose} />
     <Notice text={t("document.onlyPlain")} />
-    <Input multiline ref={(field) => { input = field; }} onSelectionChange={(range) => { selection = range; }}
+    <Input multiline {...focus} selectedRange={cursor && selection} ref={(field) => { input = field; }} onSelectionChange={(range) => { selection = range; }}
       onCompositionChange={props.pen.composition} value={text()} accessibilityLabel={t("document.text")} testID="document-source" autoCorrect={false} class="min-h-0 flex-1 px-5 py-5 font-mono text-sm leading-6 text-foreground"
       onChange={({ value }) => {
         const before = text(), now = Date.now();
@@ -183,6 +208,19 @@ function PlainEditor(props: EditorProps & { restore?: () => void }) {
 function Editor(props: EditorProps & { writing: Writing }): JSX.Element {
   const { writing } = props;
   const { session } = writing;
+  const cursor = props.cursor;
+  if (cursor) {
+    // Two rich views share editor positions, including empty lines and block boundaries.
+    const { start, end } = cursor.rich ?? cursor;
+    const map = cursor.rich ? positionMap(cursor.rich.text, positions(session.doc.content ?? [])) : sourcePositions(session, cursor.text).rich;
+    session.run(setTextSelection(map(start), map(end)));
+  }
+  const focus = focusOf(props, () => {
+    const text = writing.read();
+    const map = sourcePositions(session, text).plain;
+    const { from, to } = rangeOf(session);
+    return { text, start: map(from), end: map(to), rich: { text: positions(session.doc.content ?? []), start: from, end: to } };
+  });
   cleanup(() => untracked(() => {
     if (timer) { take(); void props.pen.save(); }
   }));
@@ -283,7 +321,7 @@ function Editor(props: EditorProps & { writing: Writing }): JSX.Element {
 
   return <>
     <Bar pen={props.pen} behind={props.behind()} canUndo={steps() > 0 && !asking()} onUndo={() => { session.run(undo()); take(); }} onClose={props.onClose} />
-    <RichEditor editor={session} onCompositionChange={props.pen.composition} class="min-h-0 flex-1" testID="document" accessibilityLabel={t("document.text")} placeholder={t("document.empty")} classes={LOOK}
+    <RichEditor editor={session} {...focus} onCompositionChange={props.pen.composition} class="min-h-0 flex-1" testID="document" accessibilityLabel={t("document.text")} placeholder={t("document.empty")} classes={LOOK}
       autoCorrect autoCapitalize="sentences" scrollMargin={{ top: 16, bottom: 64 }} bubbleMenuPlacement="bottom"
       bubbleMenu={isPhone ? undefined : <If when={shown()}>{menu()}</If>} />
     {/* On a phone the system's own menu is at the selection. */}

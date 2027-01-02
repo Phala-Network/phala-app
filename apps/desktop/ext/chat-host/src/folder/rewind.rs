@@ -223,7 +223,20 @@ impl Store<'_> {
                 return Err(denied());
             }
             drop(file);
-            trash::delete(grant.path.join(&entry.path)).map_err(|_| denied())?;
+            // The default macOS backend runs a Finder script. Use the
+            // native API so Rewind needs no automation access.
+            #[cfg(target_os = "macos")]
+            let trash = {
+                use trash::macos::{DeleteMethod, TrashContextExtMacos};
+                let mut context = trash::TrashContext::new();
+                context.set_delete_method(DeleteMethod::NsFileManager);
+                context
+            };
+            #[cfg(not(target_os = "macos"))]
+            let trash = trash::TrashContext::new();
+            trash
+                .delete(grant.path.join(&entry.path))
+                .map_err(|_| denied())?;
             checkpoint("trash");
         }
         Ok(())

@@ -123,7 +123,7 @@ export function rewindReason(store: ChatStore): Reason | undefined {
   const read = { retry: t("common.ok"), act: () => rewind.forget(id) };
   if (outcome === "stopped") return { ...neutral, tone: "warning", text: t(store.ready() ? "rewind.stopped" : "rewind.goesOn"), ...store.ready() && { retry: t("common.tryAgain"), act: () => void rewind.again(id) } };
   const waiting = rewind.waiting().get(id);
-  if (waiting?.length) return { ...neutral, text: t("edit.waiting", { names: named(waiting) }), retry: t("common.tryAgain"), act: () => void rewind.recover().catch(() => {}) };
+  if (waiting?.length) return { ...neutral, text: t("edit.waiting", { names: named(waiting) }), retry: t("common.tryAgain"), act: () => void store.folders!.writing!.editor!.retry(true)?.catch(() => {}) };
   if (rewind.pending().has(id)) return { ...neutral, text: t("rewind.running") };
   if (outcome === "changed") return { ...neutral, text: t("rewind.changed"), ...read };
   return outcome && { ...neutral, text: sentences(t("rewind.done"), outcome.length > 0 && countText("rewind.stayed", outcome.length, { names: named(outcome) })), ...read };

@@ -171,6 +171,12 @@ once per backend version.
   takes what is written as its children. Allow works only while all of it is
   drawn and its folder is known, and after half a second. A key held on a
   button answers once it is released. Every client can show the steps themselves.
+  `package/folder-edit-ui.ts` selects the screens of changes: what goes and what
+  comes in the question, the same above an opened file, "Rewind to here" in the
+  menu of a message of one’s own, and the former text of a file whose change
+  could not be verified, until it is saved or given up. Rewind stays when the
+  service switches changes off. A folder allowed for less is asked about once
+  more at the first step that needs more, also in Auto.
   Stop revokes access locally before confirmation. Revocation or expiry
   discards cached text. Sign-out and account changes forget all permissions.
   A missing key requires explicit recovery. A sealed marker for each attached

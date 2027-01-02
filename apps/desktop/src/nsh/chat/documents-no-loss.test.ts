@@ -1198,3 +1198,15 @@ test("a rich draft falls back to the exact Markdown and keeps Undo for unsupport
     writing.dispose();
   }
 });
+
+test("a pending edit waits until the input method commits the word", async () => {
+  const { owner, pen, results, world } = await writingRun();
+  pen.composition({ composing: true });
+  const pending = owner.answer();
+  await tick();
+  expect(results).toEqual([]);
+  expect(pen.change("Letter first", "Letter first 中文")).toBe(true);
+  pen.composition({ composing: false });
+  await pending;
+  expect(first(await world.live()).value.text).toBe("Letter first edited 中文");
+});

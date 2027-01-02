@@ -75,7 +75,7 @@ export function createWrites(device: Promise<ChatStorage | undefined>, transport
   };
 
   const perform = async (item: Journal, run: string, reply: string, { step, input, name }: FolderStep,
-    valid: () => boolean, interrupted: boolean): Promise<FolderResult> => {
+    valid: () => boolean, interrupted: boolean, until: number, signal: AbortSignal): Promise<FolderResult> => {
     const fail = (text: string, error: FolderResult["error"] = "invalid") => ({ step, text, error });
     const unavailable = fail("Document unavailable. Do not retry or claim success.", "unavailable");
     const all = await page.service.list(item.chat, true);
@@ -98,6 +98,9 @@ export function createWrites(device: Promise<ChatStorage | undefined>, transport
     if (!create && owner.pen && owner.pen.current().value.id !== target?.value.id) return unavailable;
     const pen = page.pen(base);
     if (!pen || pen.deleted()) return unavailable;
+    const waiting = pen.waitForInput(until, signal);
+    if (waiting) await waiting;
+    if (!valid() || pen.deleted()) return unavailable;
     pen.settle();
     if (!create) {
       if (pen.current().value.id !== target?.value.id || (!current && pen.current().revision)) return unavailable;
@@ -137,7 +140,8 @@ export function createWrites(device: Promise<ChatStorage | undefined>, transport
     const { pending } = await transport.document(run, item.token, signal);
     if (!pending || !Number.isInteger(pending.remaining_ms) || pending.remaining_ms > 120_000
       || !/^[a-f0-9-]{36}$/.test(pending.step) || !pending.name.startsWith("document_")) return;
-    const valid = () => !signal.aborted && !lifetime.aborted && enabled() && owners.has(run) && Date.now() < sent + pending.remaining_ms;
+    const until = sent + pending.remaining_ms;
+    const valid = () => !signal.aborted && !lifetime.aborted && enabled() && owners.has(run) && Date.now() < until;
     if (!valid()) return;
     if (pending.step !== shown.callId || pending.name !== shown.name) {
       await transport.document(run, item.token, signal, { step: pending.step, error: "invalid", text: "The announced step does not match." });
@@ -152,7 +156,7 @@ export function createWrites(device: Promise<ChatStorage | undefined>, transport
       await note();
     }
     if (!item.result && valid()) {
-      item.result = await perform(item, run, reply, pending, valid, interrupted);
+      item.result = await perform(item, run, reply, pending, valid, interrupted, until, signal);
       await note();
     }
     if (item.result && valid()) await transport.document(run, item.token, signal, item.result);

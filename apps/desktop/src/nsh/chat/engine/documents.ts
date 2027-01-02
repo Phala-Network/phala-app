@@ -198,13 +198,38 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
     });
     const later = () => void save();
     let editor: { settle: () => void; apply: (text: string) => boolean | "plain" } | undefined;
+    let composing = false;
+    const waiting = new Set<() => void>();
+    const composition = (event: { composing: boolean }) => {
+      composing = event.composing;
+      if (!composing) for (const done of waiting) done();
+    };
     let applying: string | undefined;
     // On small screens the document is closed while the question is sent.
     let previousEdit: string | undefined;
     const pen = {
       connect(view: NonNullable<typeof editor>) {
         editor = view;
-        return () => { if (editor === view) editor = undefined; };
+        return () => {
+          if (editor !== view) return;
+          editor = undefined;
+          composition({ composing: false });
+        };
+      },
+      composition,
+      waitForInput(until: number, signal: AbortSignal) {
+        if (!composing || signal.aborted) return;
+        return new Promise<void>((resolve) => {
+          const done = () => {
+            clearTimeout(timer);
+            waiting.delete(done);
+            signal.removeEventListener("abort", done);
+            resolve();
+          };
+          const timer = setTimeout(done, Math.max(0, until - Date.now()));
+          signal.addEventListener("abort", done, { once: true });
+          waiting.add(done);
+        });
       },
       previousEdit: () => previousEdit,
       settle: () => editor?.settle(),

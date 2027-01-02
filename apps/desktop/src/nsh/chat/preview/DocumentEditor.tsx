@@ -135,7 +135,6 @@ function PlainEditor(props: EditorProps) {
   let last = 0;
   let input: InputRef | undefined;
   let selection = { start: 0, end: 0 };
-  let composing = false;
   const write = (value: string) => {
     const before = text();
     text.set(value);
@@ -147,7 +146,7 @@ function PlainEditor(props: EditorProps) {
     settle: () => {},
     apply(value) {
       const before = text(), { start, end } = selection;
-      if (composing || !write(value)) return false;
+      if (!write(value)) return false;
       const map = positionMap(before, value);
       input?.setSelection(map(start), map(end));
       last = 0;
@@ -159,7 +158,7 @@ function PlainEditor(props: EditorProps) {
     <Bar pen={props.pen} canUndo={past().length > 0} onUndo={() => { last = 0; if (write(past().at(-1)!)) past.update((all) => all.slice(0, -1)); }} onClose={props.onClose} />
     <Notice text={t("document.onlyPlain")} />
     <Input multiline ref={(field) => { input = field; }} onSelectionChange={(range) => { selection = range; }}
-      onCompositionChange={(event) => { composing = event.composing; }} value={text()} accessibilityLabel={t("document.text")} testID="document-source" autoCorrect={false} class="min-h-0 flex-1 px-5 py-5 font-mono text-sm leading-6 text-foreground"
+      onCompositionChange={props.pen.composition} value={text()} accessibilityLabel={t("document.text")} testID="document-source" autoCorrect={false} class="min-h-0 flex-1 px-5 py-5 font-mono text-sm leading-6 text-foreground"
       onChange={({ value }) => {
         const before = text(), now = Date.now();
         if (!write(value)) return;
@@ -273,7 +272,7 @@ function Editor(props: EditorProps & { writing: Writing }): JSX.Element {
 
   return <>
     <Bar pen={props.pen} behind={props.behind()} canUndo={steps() > 0 && !asking()} onUndo={() => { session.run(undo()); take(); }} onClose={props.onClose} />
-    <RichEditor editor={session} class="min-h-0 flex-1" testID="document" accessibilityLabel={t("document.text")} placeholder={t("document.empty")} classes={LOOK}
+    <RichEditor editor={session} onCompositionChange={props.pen.composition} class="min-h-0 flex-1" testID="document" accessibilityLabel={t("document.text")} placeholder={t("document.empty")} classes={LOOK}
       autoCorrect autoCapitalize="sentences" scrollMargin={{ top: 16, bottom: 64 }} bubbleMenuPlacement="bottom"
       bubbleMenu={isPhone ? undefined : <If when={shown()}>{menu()}</If>} />
     {/* On a phone the system's own menu is at the selection. */}

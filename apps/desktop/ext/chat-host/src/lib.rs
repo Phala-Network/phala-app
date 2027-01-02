@@ -5,6 +5,8 @@
 pub mod account;
 mod channel;
 mod copy;
+#[cfg(feature = "folder-read")]
+mod folder;
 #[cfg(feature = "microphone")]
 mod microphone;
 mod records;
@@ -34,6 +36,8 @@ fn module(registry: &mut Registry) {
         .module::<releases::ChatReleases>()
         .module::<values::ChatValues>()
         .module::<records::ChatRecords>();
+    #[cfg(feature = "folder-read")]
+    registry.module::<folder::ChatFolders>();
     #[cfg(feature = "microphone")]
     registry
         .module::<microphone::Microphone>()

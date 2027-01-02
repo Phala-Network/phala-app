@@ -1,0 +1,216 @@
+//! The picker supplies the only ambient path. Every descendant opens one component
+//! at a time, relative to an open directory, without following links.
+use std::{
+    io::{self, Read},
+    path::Path,
+    time::SystemTime,
+};
+
+use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptionsExt, OpenOptionsFollowExt};
+use cap_std::fs::{Dir, Metadata, OpenOptions};
+use serde::{Deserialize, Serialize};
+
+const MAX_BYTES: u64 = 10 * 1024 * 1024;
+const ENTRIES: usize = 2000;
+const FOUND: usize = 128;
+const DEPTH: usize = 32;
+
+fn refused() -> io::Error {
+    io::ErrorKind::PermissionDenied.into()
+}
+
+fn require(ok: bool) -> io::Result<()> {
+    ok.then_some(()).ok_or_else(refused)
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone)]
+pub(super) struct Identity {
+    device: u64,
+    inode: u64,
+    created: Option<SystemTime>,
+}
+
+fn identity(meta: &Metadata) -> Identity {
+    Identity {
+        device: meta.dev(),
+        inode: meta.ino(),
+        created: meta.created().ok().map(|t| t.into_std()),
+    }
+}
+
+pub(super) struct Root {
+    pub dir: Dir,
+    pub id: Identity,
+}
+
+impl Root {
+    pub fn open(picked: &Path) -> io::Result<Self> {
+        let dir = Dir::open_ambient_dir(picked, cap_std::ambient_authority())?;
+        let id = identity(&dir.dir_metadata()?);
+        Ok(Self { dir, id })
+    }
+
+    /// Never follow the old name to a replacement after the folder moved.
+    pub fn check(&self, picked: &Path) -> io::Result<()> {
+        require(Self::open(picked)?.id == self.id)
+    }
+
+    fn directory(&self, path: &str) -> io::Result<Dir> {
+        let mut here = self.dir.try_clone()?;
+        if !path.is_empty() {
+            require(path.len() <= 2048 && path.split('/').count() <= DEPTH)?;
+            for name in path.split('/') {
+                require(component(name))?;
+                let before = here.symlink_metadata(name)?;
+                require(before.is_dir() && plain(&before) && before.dev() == self.id.device)?;
+                here = here.open_dir_nofollow(name)?;
+                require(identity(&here.dir_metadata()?) == identity(&before))?;
+            }
+        }
+        Ok(here)
+    }
+
+    fn file(&self, path: &str) -> io::Result<(Dir, String, Metadata)> {
+        let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+        require(!path.starts_with('/') && document(name))?;
+        let dir = self.directory(parent)?;
+        let meta = dir.symlink_metadata(name)?;
+        require(regular(&meta) && meta.dev() == self.id.device && meta.len() <= MAX_BYTES)?;
+        Ok((dir, name.into(), meta))
+    }
+
+    pub fn read(&self, path: &str, after_read: impl FnOnce()) -> io::Result<Vec<u8>> {
+        let (dir, name, before) = self.file(path)?;
+        let mut options = OpenOptions::new();
+        options.read(true).follow(FollowSymlinks::No);
+        // A FIFO swapped in since the check must never block the app.
+        #[cfg(unix)]
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
+        #[cfg(windows)]
+        options.share_mode(1); // FILE_SHARE_READ
+        let mut file = dir.open_with(name, &options)?;
+        same(&before, &file.metadata()?)?;
+        let mut bytes = Vec::new();
+        (&mut file).take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+        after_read();
+        require(bytes.len() as u64 == before.len())?;
+        same(&before, &file.metadata()?)?;
+        same(&before, &self.file(path)?.2)?;
+        Ok(bytes)
+    }
+
+    /// For text search, the app opens each candidate through the very same read.
+    pub fn list(&self, path: &str, search: Option<&str>) -> io::Result<List> {
+        let mut found = List::default();
+        let query = search.map(str::to_lowercase);
+        let mut visit = vec![path.to_owned()];
+        let mut left = ENTRIES;
+        while let Some(path) = visit.pop() {
+            let dir = self.directory(&path)?;
+            let before = dir.dir_metadata()?;
+            for entry in dir.entries()? {
+                if left == 0 || found.paths.len() == FOUND {
+                    found.truncated = true;
+                    break;
+                }
+                left -= 1;
+                let Some(name) = entry?.file_name().to_str().map(String::from) else {
+                    continue;
+                };
+                if !component(&name) {
+                    continue;
+                }
+                let Ok(meta) = dir.symlink_metadata(&name) else {
+                    continue;
+                };
+                if meta.dev() != self.id.device || !plain(&meta) {
+                    continue;
+                }
+                let relative = if path.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{path}/{name}")
+                };
+                if relative.len() > 2048 || relative.split('/').count() > DEPTH {
+                    found.truncated = true;
+                    continue;
+                }
+                if meta.is_dir() {
+                    if search.is_some() {
+                        visit.push(relative);
+                    } else {
+                        found.paths.push(format!("{relative}/"));
+                    }
+                } else if regular(&meta)
+                    && document(&name)
+                    && meta.len() <= MAX_BYTES
+                    && query
+                        .as_ref()
+                        .is_none_or(|q| name.to_lowercase().contains(q))
+                {
+                    found.paths.push(relative);
+                }
+            }
+            require(identity(&self.directory(&path)?.dir_metadata()?) == identity(&before))?;
+            if left == 0 || found.paths.len() == FOUND {
+                found.truncated = true;
+                break;
+            }
+        }
+        found.paths.sort();
+        Ok(found)
+    }
+}
+
+#[derive(Default, Serialize)]
+pub(super) struct List {
+    pub paths: Vec<String>,
+    pub truncated: bool,
+}
+
+fn plain(meta: &Metadata) -> bool {
+    #[cfg(windows)]
+    if cap_fs_ext::OsMetadataExt::file_attributes(meta) & 0x400 != 0 {
+        return false;
+    }
+    !meta.is_symlink()
+}
+
+fn regular(meta: &Metadata) -> bool {
+    meta.is_file() && plain(meta) && meta.nlink() == 1
+}
+
+fn same(before: &Metadata, after: &Metadata) -> io::Result<()> {
+    require(
+        regular(after)
+            && identity(before) == identity(after)
+            && before.len() == after.len()
+            && before.modified()? == after.modified()?,
+    )?;
+    #[cfg(unix)]
+    {
+        use cap_fs_ext::OsMetadataExt as Os;
+        require(
+            Os::ctime(before) == Os::ctime(after)
+                && Os::ctime_nsec(before) == Os::ctime_nsec(after),
+        )?;
+    }
+    Ok(())
+}
+
+fn component(name: &str) -> bool {
+    (1..=255).contains(&name.len())
+        && !name.ends_with([' ', '.'])
+        && !name.contains(['/', '\\', ':'])
+        && !name.contains(char::is_control)
+}
+
+fn document(name: &str) -> bool {
+    component(name)
+        && name.rsplit_once('.').is_some_and(|(_, ext)| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "md" | "txt" | "csv" | "xlsx" | "docx" | "pdf"
+            )
+        })
+}

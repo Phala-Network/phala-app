@@ -61,7 +61,10 @@ async fn with_values<T: Send + 'static>(
     account: String,
     work: impl FnOnce(&SealedValues, &str) -> std::io::Result<T> + Send + 'static,
 ) -> Result<T, JsError> {
-    if [sign_in::PLACE, sign_in::WAITING].contains(&account.as_str()) {
+    // Folder permissions and keys never open through the general values API.
+    if account.starts_with("chat folders.")
+        || [sign_in::PLACE, sign_in::WAITING].contains(&account.as_str())
+    {
         return Err(not_kept());
     }
     let done = aside(move || {

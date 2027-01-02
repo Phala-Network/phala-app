@@ -462,9 +462,17 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Reads a chat as it is stored now, with what other devices changed. Returns how far, as `ChatStorage.readTo`. Rejects when not all of it could be read: a message that another device deleted may still show then. */
     async refresh(id: string): Promise<number> {
-      if (storage.sync) await storage.sync(id);
-      else await storage.records([id], () => Infinity);
-      const head = (await storage.heads()).find(({ chat }) => chat === id);
+      let head = (await storage.heads()).find(({ chat }) => chat === id);
+      if (storage.sync) {
+        await storage.sync(id);
+        // Another tab can advance the list without reading the messages. Cover that
+        // state too, but keep it fixed if the chat changes again during the read.
+        const current = (await storage.heads(true)).find(({ chat }) => chat === id);
+        if (current?.state !== head?.state) {
+          head = current;
+          await storage.sync(id);
+        }
+      } else await storage.records([id], () => Infinity);
       // Before the messages are taken over: whatever was deleted up to there is not among them.
       const readTo = await storage.readTo(id);
       if (head) await take([{ chat: id, head }]);

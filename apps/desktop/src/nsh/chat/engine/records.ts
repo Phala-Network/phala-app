@@ -623,13 +623,12 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
       }
       throw missing;
     }
-    showState(id);
-    if (!opened.length) return;
+    if (!opened.length) return showState(id);
     if (id !== shown() && !writing.size && !changed(conversation).length && !conversation.messages.some((message) => leaving.has(message.id))) {
       // Read when it is opened.
-      return update(id, (current) => ({ ...current, messages: [], compactions: undefined, body: "absent" }));
-    }
-    addMessages(id, opened);
+      update(id, (current) => ({ ...current, messages: [], compactions: undefined, body: "absent" }));
+    } else addMessages(id, opened);
+    showState(id);
   };
   const addMessages = (id: string, opened: readonly Awaited<ReturnType<typeof open>>[]) => {
     if (!opened.length) return;

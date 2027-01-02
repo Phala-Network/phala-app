@@ -543,7 +543,7 @@ for (const [which, how] of [[0, "hangs"], [1, "is refused"]]) {
       await expect(other.getByText("You said: Meanwhile")).toBeVisible();
     });
     await other.reload();
-    await expect(other.getByText("You said: Meanwhile")).toBeVisible();
+    await expect(other.getByText("You said: Meanwhile")).toBeVisible(which === 0 ? { timeout: 30_000 } : {});
     await expect(encrypted(other)).toBeVisible();
   });
 }

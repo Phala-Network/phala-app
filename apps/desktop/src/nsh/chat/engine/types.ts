@@ -324,7 +324,7 @@ export interface UserMessage extends MessageBase {
   /** The addresses in it that models may have opened, as the user decided when they sent it. */
   links?: readonly string[];
   /** It asks for a research: for a plan, or with these steps for the research itself. */
-  research?: { steps?: readonly string[] };
+  research?: { steps?: readonly string[]; /** This message answers the model's clarification before its plan. */ answered?: true };
 }
 
 /** `stopped` is the user's own choice; `interrupted` means that the service lost the run. */

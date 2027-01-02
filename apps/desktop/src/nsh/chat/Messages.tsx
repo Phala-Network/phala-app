@@ -28,7 +28,7 @@ import type { ReturnedEdit } from "./unsent";
 import { ComputerStep, ComputerUse, filesNote } from "./Computer";
 import { LinkedPage, readingOf, UnreadLinks } from "./LinkedPage";
 import { unreadLinks } from "./engine/links";
-import { costOf, isPlan, linksFor, openPlan, plannedFor, workIn } from "./engine/research";
+import { costOf, isPlan, linksFor, openPlan, plannedFor, startedPlan, workIn } from "./engine/research";
 import { PlanCard, ReadSources, type ResearchOffer, ResearchStep, SteerBar, WorkLine } from "./Research";
 import { WebSearch } from "./WebSearch";
 
@@ -403,8 +403,9 @@ export function Reply(props: {
   const workOpen = () => props.unfolded.has(props.message.id, WORK) !== (streaming() || !text());
   /** Where the model wrote more than the plan, that shows above the card. */
   const onlyPlan = () => Boolean(planned()) && text().split("\n").filter((line) => line.trim()).length === planned()!.length;
+  const started = () => Boolean(props.research?.chat && startedPlan(props.research.chat, props.message));
   /** Each part that shows, with its place among all. */
-  const shown = computed(() => onlyPlan() ? [] : shownParts(parts()).filter(({ index }) => index >= work() || workOpen()));
+  const shown = computed(() => onlyPlan() ? [] : shownParts(parts()).filter(({ index }) => index >= work() || workOpen()).filter(({ part }) => !started() || part.type !== "text"));
   const brokenStep = (index: number) => {
     const step = parts()[index];
     return step?.type === "step" && step.notes === undefined && (!streaming() || parts().slice(index + 1).some(({ type }) => type === "step"));

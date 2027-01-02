@@ -24,13 +24,15 @@ test("the work is one line that opens to the steps, and what went wrong on the w
   await app.waitFor(line);
   expect(app.texts().some((text) => /Thought|error|failed|Looking for/.test(text))).toBe(false);
   await app.press(line);
-  await app.press("label:Looking for the workbook");
-  await app.waitFor("text:ls uploads/*.xlsx");
+  // Among them it is marked, with its reason.
   await app.waitFor("text:Exit code: 2");
+  await app.press("label:Failed · Looking for the workbook");
+  await app.waitFor("text:ls uploads/*.xlsx");
+  expect(app.count("text:Exit code: 2")).toBe(2);
   expect(app.count("label:/^Thought/")).toBe(2);
   // The last step is where the work ended, so that one counts.
   await ask("Open the old workbook.", "as it is damaged");
-  await app.waitFor("label:Worked on the computer · 2 steps · failed");
+  await app.waitFor("label:Last step failed · 2 steps");
 }, 90_000);
 
 test("steps without words for them are still told without their commands", async () => {
@@ -41,6 +43,15 @@ test("steps without words for them are still told without their commands", async
   await app.press("label:/^“python report.py” ended with an error/");
   await app.waitFor("text:/Traceback/");
 }, 90_000);
+
+test("who stops the work reads that it was stopped", async () => {
+  const { app } = await start();
+  await app.type("id:composer", "Change March to 19.");
+  await app.press("role:button[Send]");
+  await app.waitFor("label:Changing March to 19", { timeout: 20_000 });
+  await app.press("label:Stop the reply");
+  await app.waitFor("label:Stopped · 2 steps");
+}, 60_000);
 
 test("the open file goes on to its new version, with a way back", async () => {
   const { app, ask } = await start();

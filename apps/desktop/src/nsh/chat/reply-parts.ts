@@ -1,5 +1,5 @@
 // What of a reply's parts has a place on the page.
-import type { MessagePart, ToolPart } from "./engine/types";
+import type { AssistantMessage, MessagePart, ToolPart } from "./engine/types";
 
 /** A part and its place in the reply. */
 export interface ShownPart { index: number; part: MessagePart }
@@ -28,17 +28,37 @@ export const isOthersStep = ({ name, error }: ToolPart) => !error && !name.start
 
 const isWork = (part: MessagePart | undefined): part is ToolPart => part?.type === "tool" && !isOthersStep(part);
 
-/** What has a row of its own in the reply. `work`: the steps in a folder, or on the computer, that follow one another, with the thoughts around them. */
+/** What has a row of its own in the reply. `work`: a thought, or the steps in a folder or on the computer that follow one another, with the thoughts around them. */
 export interface ReplyRow extends ShownPart { work?: readonly ShownPart[] }
 
 export function replyRows(shown: readonly ShownPart[]): ReplyRow[] {
   const rows: ReplyRow[] = [];
+  let work: ShownPart[] | undefined;
+  /** Where the steps of `work` are, once it has one. */
+  let place: "folder" | "computer" | undefined;
   for (const item of shown) {
-    const { part } = item, last = rows.at(-1);
-    const steps = last?.work?.findLast(({ part }) => part.type === "tool")?.part;
-    const goesOn = steps ? part.type === "reasoning" || (isWork(part) && isFolderStep(part) === isFolderStep(steps)) : isWork(part) && last?.part.type === "reasoning";
-    if (last && goesOn) rows[rows.length - 1] = { ...last, work: [...last.work ?? [last], item] };
-    else rows.push(isWork(part) ? { ...item, work: [item] } : item);
+    const { part } = item;
+    const at = !isWork(part) ? undefined : isFolderStep(part) ? "folder" : "computer";
+    if (!at && part.type !== "reasoning") { rows.push(item); work = undefined; continue; }
+    if (!work || (at && place && at !== place)) {
+      rows.push({ ...item, work: work = [] });
+      place = undefined;
+    }
+    work.push(item);
+    place ??= at;
   }
   return rows;
+}
+
+export const hasFailed = ({ error, output }: ToolPart) => Boolean(error || output?.killed || output?.exit);
+
+/** How the work of a reply ended where it did not end well, and the place of its last step. Nothing while it goes on: the model may still get over it. */
+export function workEnd({ parts, status, run }: Pick<AssistantMessage, "parts" | "status" | "run">): { index: number; how: "stopped" | "failed" | "unfinished" } | undefined {
+  const index = parts.findLastIndex(isWork), last = parts[index];
+  const stopped = status === "stopped" || run.state === "cancelling";
+  if (!isWork(last) || (status === "streaming" && !stopped)) return undefined;
+  const isOpen = last.state === "input-available";
+  // Who stops the words after it has the work.
+  if (stopped && (isOpen || !parts.slice(index + 1).some((part) => part.type === "text" && part.text.trim()))) return { index, how: "stopped" };
+  return hasFailed(last) ? { index, how: "failed" } : isOpen ? { index, how: "unfinished" } : undefined;
 }

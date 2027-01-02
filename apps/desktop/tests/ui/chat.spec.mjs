@@ -2766,6 +2766,24 @@ test("a question for the computer shows what is done in one line that opens to t
   await expect(allow).not.toBeChecked();
 });
 
+test("a step that was opened stays open and keeps the focus when the next one begins", async ({ page }) => {
+  await open(page);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  await message.fill("Make a sales report.");
+  await message.press("Enter");
+  await page.getByRole("button", { name: "Writing report.py", exact: true }).press("Enter");
+  const code = page.getByText("import csv", { exact: false });
+  await expect(code).toBeVisible();
+  const line = page.getByRole("button", { name: /^(Working on the computer|Changing report\.py)$/ });
+  await expect(line).toBeVisible();
+  await expect(line).toBeFocused();
+  await expect(line).toHaveAttribute("aria-expanded", "true");
+  await expect(code).toBeVisible();
+  // And closes as a whole.
+  await page.keyboard.press("Enter");
+  await expect(code).toHaveCount(0);
+});
+
 /** The place in the line under the message box, by all that it says. */
 const placeIn = (page) => page.getByRole("button", { name: /^Where this chat works: / });
 

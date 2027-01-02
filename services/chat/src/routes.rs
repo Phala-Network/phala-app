@@ -128,6 +128,7 @@ pub fn router(app: App) -> Router {
         .route("/v1/runs/{run}/events", get(follow_run))
         .route("/v1/runs/{run}/cancel", post(cancel_run))
         .route("/v1/runs/{run}/steer", post(steer_run))
+        .route("/v1/runs/{run}/folder", post(folder_step))
         .route("/v1/gateway-reports/{digest}", get(gateway_report))
         .fallback(async || Error::from(ErrorKind::NotFound))
         .layer(DefaultBodyLimit::max(SMALL_REQUEST_LIMIT))
@@ -491,6 +492,9 @@ async fn models(State(app): State<App>, caller: Caller) -> Result<Json<Value>> {
 
 async fn features(State(app): State<App>, _member: Member) -> Json<Value> {
     let mut features = json!({ "reasoning": {} });
+    if !app.folder.is_empty() {
+        features["folder"] = json!(app.folder);
+    }
     if app.documents {
         features["documents"] = json!({});
     }
@@ -1082,6 +1086,24 @@ async fn cancel_run(
 ) -> Result<Json<Run>> {
     let run = runs::cancel(&app, &member.owner, member.vault.id, id).await?;
     Ok(Json(run))
+}
+
+async fn folder_step(
+    State(app): State<App>,
+    member: Member,
+    Params(id): Params<Uuid>,
+    Body(ask): Body<crate::folder::Ask>,
+) -> Result<Json<Value>> {
+    let vault = member.vault.id;
+    let run = app.registry.get_as(&member.owner, (vault, id))?;
+    // Never dispatch on an expired lease, even before the next renewal tick.
+    let stored = store::find_run(&app.database.requests, vault, id)
+        .await?
+        .filter(|run| run.state == store::RunState::Running)
+        .ok_or(ErrorKind::NotFound)?;
+    let run = run.ok_or_else(|| runs::not_here(&app, stored))?;
+    let folder = run.folder.as_ref().ok_or(ErrorKind::NotFound)?;
+    Ok(Json(folder.exchange(&run, ask)?))
 }
 
 async fn steer_run(

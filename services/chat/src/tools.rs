@@ -20,7 +20,10 @@ pub enum Tool {
     Web(Web),
     /// It may use the user's computer. Older clients do not know the step that edits a
     /// file.
-    Computer { edits: bool },
+    Computer {
+        edits: bool,
+    },
+    Folder,
 }
 
 /// The tools of a run. A page from the web must not steer commands, and no query may
@@ -60,6 +63,10 @@ impl Web {
         })
     }
 
+    pub fn available(self) -> Option<Self> {
+        (self.searches > 0 || self.pages > 0).then_some(self)
+    }
+
     /// Whether more pages can be read.
     pub fn has_page(self) -> bool {
         self.pages > 0
@@ -93,6 +100,7 @@ impl Web {
 impl Tool {
     fn offer(self, links: &Links) -> Vec<Value> {
         match self {
+            Self::Folder => vec![], // Job adds the tools with the run's folder names.
             Self::Web(web) => web.offer(links),
             Self::Computer { edits } => workspace::tools(edits),
         }
@@ -102,6 +110,7 @@ impl Tool {
         match self {
             // What opened nothing takes no page away, but a step.
             Self::Web(Web { searches, pages }) => (searches > 0 || pages > 0) && taken < LOOKUPS,
+            Self::Folder => taken < LOOKUPS,
             Self::Computer { .. } => taken < workspace::STEPS,
         }
     }
@@ -114,12 +123,13 @@ impl Tool {
             }
             // Most runs never use it. It is taken at the first step.
             Self::Computer { .. } => 0,
+            Self::Folder => LOOKUPS * 4 * crate::folder::RESULT_BYTES,
         }
     }
 
     fn arguments_length(self) -> usize {
         match self {
-            Self::Web(_) => 4096,
+            Self::Web(_) | Self::Folder => 4096,
             Self::Computer { .. } => workspace::ARGUMENTS_LENGTH,
         }
     }
@@ -140,8 +150,15 @@ impl Tools {
             let mut all = parts.iter().filter_map(|part| part["type"].as_str());
             all.any(|kind| kinds.contains(&kind))
         };
-        let (web, computer) = (used(&["search", "page"]), used(&["tool"]));
+        let web = used(&["search", "page"]);
+        let computer = parts.iter().any(|part| {
+            part["type"] == "tool"
+                && !part["name"]
+                    .as_str()
+                    .is_some_and(|name| name.starts_with("folder_"))
+        });
         let mut left = self.all().filter(|tool| match tool {
+            Tool::Folder => !computer,
             Tool::Web(_) => !computer,
             Tool::Computer { .. } => !web,
         });
@@ -165,7 +182,7 @@ impl Tools {
     /// As the model is told of them.
     pub fn offer(self, links: &Links) -> Vec<Value> {
         let mut offer: Vec<Value> = self.all().flat_map(|tool| tool.offer(links)).collect();
-        if self.second.is_some() {
+        if matches!(self.second, Some(Tool::Computer { .. })) {
             let about = &mut offer[0]["function"]["description"];
             *about = [about.as_str().unwrap_or_default(), EITHER].concat().into();
         }
@@ -179,6 +196,9 @@ impl Tools {
 
     /// What a run with them holds more from its start, besides its request.
     pub fn memory(self) -> usize {
+        if self.all().any(|tool| tool == Tool::Folder) {
+            return self.all().map(Tool::memory).sum();
+        }
         self.most(Tool::memory)
     }
 

@@ -6,6 +6,7 @@ mod common;
 mod compaction;
 mod computer;
 mod deletion;
+mod folder;
 mod guests;
 mod limits;
 mod pages;

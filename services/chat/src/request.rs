@@ -72,6 +72,7 @@ struct RunStart<'a> {
     /// A plan that the user has seen: the run works through it and writes a report.
     research: Option<Plan>,
     computer: Option<ComputerIn>,
+    folder: Option<crate::folder::Start>,
     reasoning: Option<Reasoning>,
     #[serde(borrow)]
     parts: Option<&'a RawValue>,
@@ -209,6 +210,7 @@ pub struct Prepared {
     pub links: Vec<String>,
     pub research: Option<Plan>,
     pub computer: Option<ComputerIn>,
+    pub folder: Option<crate::folder::Start>,
     /// The reply so far of a temporary chat.
     pub parts: Vec<Value>,
     pub limit: Option<Limit>,
@@ -275,7 +277,20 @@ pub fn prepare(
         // Never for a temporary chat.
         _ => return Err(ErrorKind::InvalidRequest.into()),
     };
-    let tools = Tools::new(web, computer);
+    let local = if let Some(folder) = &start.folder {
+        if !folder.valid()
+            || compaction
+            || start.store.is_none()
+            || start.research.is_some()
+            || computer.is_some()
+        {
+            return Err(ErrorKind::InvalidRequest.into());
+        }
+        Some(Tool::Folder)
+    } else {
+        computer
+    };
+    let tools = Tools::new(web, local);
     check_list(start.messages, MESSAGES)?;
     let messages: Vec<Message<'_>> = serde_json::from_str(start.messages.get()).map_err(invalid)?;
     if messages.is_empty() {
@@ -327,6 +342,7 @@ pub fn prepare(
         links: start.links,
         research: start.research,
         computer: start.computer,
+        folder: start.folder,
         parts,
         limit: start.limit,
         store: start.store,

@@ -182,8 +182,7 @@ pub enum Killed {
 }
 
 /// Why a step on the computer failed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(test, derive(Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ToolError {
     /// The model's call was not understood.
@@ -396,6 +395,7 @@ pub enum Step {
     Gone,
 }
 
+#[derive(Clone)]
 pub struct ReplyLog {
     run: Uuid,
     started_at: i64,

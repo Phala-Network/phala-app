@@ -33,6 +33,7 @@ pub struct ActiveRun {
     pub stop: CancellationToken,
     room: Mutex<Rooms>,
     steers: Mutex<Steers>,
+    pub folder: Option<crate::folder::Folder>,
     followers: Arc<Semaphore>,
 }
 
@@ -51,6 +52,7 @@ impl ActiveRun {
             stop: CancellationToken::new(),
             room: Mutex::new(room),
             steers: Mutex::default(),
+            folder: None,
             followers: Arc::new(Semaphore::new(FOLLOWERS)),
         }
     }

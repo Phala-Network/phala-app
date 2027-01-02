@@ -80,6 +80,7 @@ pub async fn start(
         links,
         research,
         computer,
+        folder,
         parts,
         limit,
         store: input,
@@ -91,6 +92,7 @@ pub async fn start(
     let offered = |tool| match tool {
         Tool::Web(_) => app.search.is_some(),
         Tool::Computer { .. } => app.computers.is_some(),
+        Tool::Folder => app.folder.contains(&crate::FolderBatch::Read),
     };
     // Off means refused, whatever the client was told before.
     let may_research = app
@@ -181,6 +183,10 @@ pub async fn start(
         None => log.continue_parts(parts),
     }
     let tools = tools.and_then(|tools| tools.after(log.parts()));
+    if folder.is_some() && !tools.is_some_and(|tools| tools.all().any(|tool| tool == Tool::Folder))
+    {
+        return Err(ErrorKind::InvalidRequest.into());
+    }
     let mut links = match &research {
         Some(_) => research::links(links),
         None => Links::new(links),
@@ -211,7 +217,9 @@ pub async fn start(
     }
     writer.commit().await?;
 
-    let active = Arc::new(ActiveRun::new(owner, allowance, log, room));
+    let mut active = ActiveRun::new(owner, allowance, log, room);
+    active.folder = folder.map(crate::folder::Folder::new);
+    let active = Arc::new(active);
     if research.is_some() {
         active.steers().open();
     }

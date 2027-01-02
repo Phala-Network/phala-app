@@ -15,6 +15,8 @@ mod computer;
 mod crypto;
 mod database;
 mod error;
+mod folder;
+pub use folder::Batch as FolderBatch;
 mod gateway;
 mod guest;
 mod guests;
@@ -109,6 +111,7 @@ pub struct Config {
     pub limited_runs: bool,
     /// Offer documents beside chats.
     pub documents: bool,
+    pub folder: Vec<FolderBatch>,
     /// Without it no closed device is told of anything.
     pub push: Option<PushConfig>,
     /// Web origins that may call the service.
@@ -133,6 +136,7 @@ pub struct Timing {
     pub save_every: Duration,
     /// How long a run waits for a blank computer.
     pub computer_within: Duration,
+    pub folder_within: Duration,
     /// How long a device in front of its user has to ask for what is new, before all are told.
     pub notice_after: Duration,
     /// How long a run's events stay after its end.
@@ -148,6 +152,7 @@ impl Default for Timing {
             renew_every: Duration::from_secs(8),
             save_every: Duration::from_secs(5),
             computer_within: Duration::from_secs(10),
+            folder_within: Duration::from_secs(120),
             notice_after: Duration::from_secs(5),
             log_kept: Duration::from_secs(10 * 60),
             // dstack's machine gives all containers together 90 s.
@@ -198,6 +203,7 @@ struct State {
     computers: Option<computer::Computers>,
     limited_runs: bool,
     documents: bool,
+    folder: Vec<FolderBatch>,
     push: Option<push::Push>,
     /// Notices that wait or are on their way.
     notices: TaskTracker,
@@ -262,6 +268,7 @@ impl App {
             computers: None,
             limited_runs: false,
             documents: false,
+            folder: vec![],
             push: None,
             notices: TaskTracker::new(),
             allowances: allowances::Allowances::default(),
@@ -333,6 +340,7 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
         computers,
         limited_runs: config.limited_runs,
         documents: config.documents,
+        folder: config.folder,
         push,
         notices: TaskTracker::new(),
         allowances: allowances::Allowances::default(),

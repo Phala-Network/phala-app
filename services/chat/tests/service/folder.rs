@@ -1,0 +1,156 @@
+//! Real sealed requests, a scripted model and a desktop that can disappear mid-step.
+use crate::*;
+
+fn enable(config: &mut Config) {
+    config.folder = vec![chat_service::FolderBatch::Read];
+}
+
+fn start(chat: &ChatOnDevice) -> (Uuid, Uuid, Value) {
+    let script = json!([["folder_read", {"folder":0,"path":"note.txt"}],["say","Two."]]);
+    let (run, reply, mut body) = chat.first_run("worker", &script.to_string());
+    body["title"] = false.into();
+    body["search"] = true.into();
+    body["folder"] = json!({"names":["Notes"],"batches":["folder-read"],"token":"a".repeat(64)});
+    (run, reply, body)
+}
+
+async fn fetch(device: &Device, run: Uuid) -> Answer {
+    device
+        .post_json(
+            &format!("/v1/runs/{run}/folder"),
+            &json!({"token":"a".repeat(64)}),
+        )
+        .await
+}
+
+async fn pending(device: &Device) -> (ChatOnDevice, Uuid, Uuid, Value) {
+    let chat = ChatOnDevice::new(device);
+    let (run, reply, body) = start(&chat);
+    assert_eq!(device.put_run(run, &body).await.status, 201);
+    // Close the stream after the hint and recover solely through the endpoint.
+    let mut stream = device.follow(run, 0).await;
+    loop {
+        let event = stream.event().await.unwrap();
+        let kind = &event["event"]["type"];
+        if kind == "tool" || kind == "snapshot" {
+            break;
+        }
+    }
+    drop(stream);
+    let stored = chat.read(device, reply).await;
+    let step = fetch(device, run).await.json().await["pending"].take();
+    assert_eq!(step["name"], "folder_read");
+    assert_eq!(step["input"]["path"], "note.txt");
+    assert_eq!(step["step"], stored["parts"][0]["callId"]);
+    assert_eq!(stored["parts"][0]["state"], "input-available");
+    assert!(!stored.to_string().contains(&"a".repeat(64)));
+    (chat, run, reply, step["step"].clone())
+}
+
+#[sqlx::test(migrations = false)]
+async fn off_missing_storage_or_unknown_batch_never_calls_the_model(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let (run, _, mut body) = start(&ChatOnDevice::new(&device));
+    assert!(
+        device
+            .get("/v1/features")
+            .await
+            .json()
+            .await
+            .get("folder")
+            .is_none()
+    );
+    assert_eq!(
+        device.put_run(run, &body).await.kind().await,
+        "invalidRequest"
+    );
+    let enabled = Instance::start_with(&upstream, &pool, enable).await;
+    let there = device.at(enabled.address).await;
+    assert_eq!(
+        there.get("/v1/features").await.json().await["folder"],
+        json!(["folder-read"])
+    );
+    body["folder"]["batches"] = json!(["folder-create"]);
+    assert_eq!(
+        there.put_run(run, &body).await.kind().await,
+        "invalidRequest"
+    );
+    body["folder"]["batches"] = json!(["folder-read"]);
+    body.as_object_mut().unwrap().remove("store");
+    assert_eq!(
+        there.put_run(run, &body).await.kind().await,
+        "invalidRequest"
+    );
+    assert_eq!(replies(&upstream), 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_the_starting_device_can_answer_once(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let enabled = Instance::start_with(&upstream, &pool, enable).await;
+    let there = device.at(enabled.address).await;
+    let (chat, run, reply, step) = pending(&there).await;
+    let path = format!("/v1/runs/{run}/folder");
+    let wrong = json!({"token":"b".repeat(64)});
+    assert_eq!(there.post_json(&path, &wrong).await.status, 404);
+    assert_eq!(fetch(&device, run).await.status, 421);
+    assert_eq!(
+        fetch(&there, run).await.json().await["pending"]["step"],
+        step
+    );
+    let mut result =
+        json!({"token":"a".repeat(64),"result":{"step":Uuid::new_v4(),"text":"two apples"}});
+    assert_eq!(there.post_json(&path, &result).await.status, 404);
+    result["result"]["step"] = step;
+    assert_eq!(there.post_json(&path, &result).await.status, 200);
+    assert_eq!(there.post_json(&path, &result).await.status, 404);
+    assert_eq!(there.ended(run).await["state"], "done");
+    let answer = chat.read(&device, reply).await;
+    assert_eq!(answer["parts"][0]["output"]["text"], "two apples");
+    assert_eq!(answer["parts"][1]["text"], "Two.");
+    let calls = upstream.calls.lock().unwrap();
+    let next = &calls.replies[1];
+    assert!(next.to_string().contains("two apples"));
+    assert!(!next.to_string().contains(&"a".repeat(64)));
+    assert!(next["tools"].to_string().contains("web_search"));
+}
+
+#[sqlx::test(migrations = false)]
+async fn stop_silence_lost_lease_and_restart_end_dispatch(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let enabled = Instance::start_with(&upstream, &pool, enable).await;
+    let there = device.at(enabled.address).await;
+    let (_, run, _, _) = pending(&there).await;
+    assert_eq!(there.cancel(run).await.json().await["state"], "stopped");
+    assert_eq!(fetch(&there, run).await.status, 404);
+
+    let impatient = Instance::start_with(&upstream, &pool, |config| {
+        enable(config);
+        config.timing.folder_within = Duration::from_millis(300);
+    })
+    .await;
+    let quick = device.at(impatient.address).await;
+    let (run, _, body) = start(&ChatOnDevice::new(&quick));
+    assert_eq!(quick.put_run(run, &body).await.status, 201);
+    assert_eq!(quick.ended(run).await["error"], "timeout");
+    assert_eq!(fetch(&quick, run).await.status, 404);
+
+    let (_, run, _, _) = pending(&there).await;
+    sqlx::query("update runs set lease_until = now() - interval '1 second' where id = $1")
+        .bind(run)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(fetch(&there, run).await.status, 404);
+    assert_eq!(device.ended(run).await["state"], "interrupted");
+
+    let (chat, run, reply, _) = pending(&there).await;
+    drop(enabled);
+    assert_eq!(device.ended(run).await["state"], "interrupted");
+    assert_eq!(fetch(&device, run).await.status, 404);
+    assert_eq!(
+        chat.read(&device, reply).await["parts"][0]["state"],
+        "input-available"
+    );
+    assert_eq!(replies(&upstream), 4);
+}

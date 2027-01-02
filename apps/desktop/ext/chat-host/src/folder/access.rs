@@ -152,27 +152,29 @@ impl<'a> Store<'a> {
             }
             _ => {}
         }
-        let selected = |action: &Action,
-                        handles: &Handles,
-                        p: &Permissions|
-         -> io::Result<Vec<Grant>> {
-            match action {
-                Action::Allow { id, .. } => Ok(vec![handles
-                    .chosen
-                    .get(self.account)
-                    .filter(|g| g.id == *id)
-                    .ok_or_else(denied)?
-                    .clone()]),
-                Action::Add { id, .. } => Ok(vec![p
-                    .grants
-                    .iter()
-                    .find(|g| g.id == *id)
-                    .ok_or_else(denied)?
-                    .clone()]),
-                Action::Begin { chat, .. } => Ok(p.selected(chat).into_iter().cloned().collect()),
-                _ => Ok(vec![]),
-            }
-        };
+        let selected =
+            |action: &Action, handles: &Handles, p: &Permissions| -> io::Result<Vec<Grant>> {
+                match action {
+                    Action::Allow { id, .. } => Ok(vec![handles
+                        .chosen
+                        .get(self.account)
+                        .filter(|g| g.id == *id)
+                        .ok_or_else(denied)?
+                        .clone()]),
+                    Action::Add { id, .. } => Ok(vec![p
+                        .grants
+                        .iter()
+                        .find(|g| g.id == *id)
+                        .ok_or_else(denied)?
+                        .clone()]),
+                    Action::Begin { chat, folders, .. } => Ok(p
+                        .for_turn(chat, folders.as_deref())?
+                        .into_iter()
+                        .cloned()
+                        .collect()),
+                    _ => Ok(vec![]),
+                }
+            };
         let opened = if matches!(
             action,
             Action::Begin { .. } | Action::Allow { .. } | Action::Add { .. }
@@ -195,12 +197,14 @@ impl<'a> Store<'a> {
             {
                 return Err(denied());
             }
-            if matches!(action, Action::Begin { .. }) {
+            let begin = matches!(action, Action::Begin { .. });
+            let result = p.action(handles, self.account, action)?;
+            if begin {
                 for (root, g) in opened {
                     handles.open.insert(g.id, Arc::new(root));
                 }
             }
-            p.action(handles, self.account, action)
+            Ok(result)
         })
     }
 

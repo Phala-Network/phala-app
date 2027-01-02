@@ -128,14 +128,17 @@ export function createBeside({ service, storage, device, offered, confirmed, rea
   let timer: ReturnType<typeof setTimeout> | undefined;
   const soon = (wait: number) => { clearTimeout(timer); timer = setTimeout(() => void refresh(), wait); };
   cleanup(() => clearTimeout(timer));
-  // What was saved here is in the list at once.
+  // A recovered document may finish saving before the first list for this chat arrives.
   let writing: readonly Pen[] = [];
   effect(() => {
     const now = pending();
     untracked(() => {
-      const done = writing.filter((one) => !now.includes(one) && !one.deleted() && one.current().revision && one.current().chat === listed().chat).map((one) => one.current());
+      const id = here();
+      const done = writing.filter((one) => !now.includes(one) && !one.deleted() && one.current().revision && one.current().chat === id).map((one) => one.current());
       writing = now;
-      if (done.length) listed.update(({ chat: id, all }) => ({ chat: id, all: [...all.filter(({ value }) => !done.some((one) => one.value.id === value.id)), ...done] }));
+      if (!done.length) return;
+      const previous = listed().chat === id ? listed().all : [];
+      listed.set({ chat: id, all: [...previous.filter(({ value }) => !done.some((one) => one.value.id === value.id)), ...done] });
     });
   });
   const saved = computed(() => [...pending(), chosen()?.pen].map((one) => one?.current()).map((now) => now && `${now.value.id} ${now.revision}`).join());

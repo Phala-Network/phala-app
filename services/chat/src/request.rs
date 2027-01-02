@@ -310,7 +310,9 @@ pub fn prepare(
         return Err(ErrorKind::InvalidRequest.into());
     }
     let title_prompt = start.title.then(|| {
-        let asked = messages.iter().rev().find(|message| message.role == "user");
+        // The client appends the research instruction as a user message. The chat title
+        // belongs to the person's first question, so ignore later control messages.
+        let asked = messages.iter().find(|message| message.role == "user");
         title::prompt(asked.and_then(|message| message.content))
     });
     let mut parts = Vec::new();

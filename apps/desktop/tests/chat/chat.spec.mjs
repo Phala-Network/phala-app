@@ -490,14 +490,17 @@ for (const [key, before] of [["PageUp", "the focus on the text"], ["PageUp", "a 
     const transcript = page.getByTestId("transcript");
     const toEnd = () => transcript.evaluate((list) => list.scrollHeight - list.clientHeight - list.scrollTop);
     await latest.click();
+    await expect(latest).toBeHidden();
     // Far enough down that a page back is away from the end.
     await expect.poll(() => transcript.evaluate((list) => list.scrollTop)).toBeGreaterThan(500);
     if (before === "the focus on the text") await transcript.focus();
     if (before === "a click into the text") await page.mouse.click(700, 200);
+    const height = () => transcript.evaluate((list) => list.scrollHeight);
+    const beforeKey = await height();
     await page.keyboard.press(key);
+    // A late scroll used to resume following. Check again once more lines have arrived.
     await expect(latest).toBeVisible();
-    await page.waitForTimeout(500);
-    // A reply that is still followed stays at its end.
+    await expect.poll(height).toBeGreaterThan(beforeKey + 200);
     await expect.poll(toEnd).toBeGreaterThan(200);
     await context.close();
   });
@@ -541,10 +544,13 @@ for (const [which, how] of [[0, "hangs"], [1, "is refused"]]) {
     await alone(async () => {
       await send(other, "Meanwhile");
       await expect(other.getByText("You said: Meanwhile")).toBeVisible();
+      // The words can appear while the second reply is still streaming.
+      await expect(reply(other, "Encrypted")).toHaveCount(2);
     });
     await other.reload();
-    await expect(other.getByText("You said: Meanwhile")).toBeVisible(which === 0 ? { timeout: 30_000 } : {});
-    await expect(encrypted(other)).toBeVisible();
+    // Reconnecting can include another five-second wait for the first instance.
+    await encrypted(other).waitFor();
+    await expect(other.getByText("You said: Meanwhile")).toBeVisible();
   });
 }
 
@@ -2912,14 +2918,19 @@ test("a document beside the chat is there after a reload and in another tab, als
   await typeAtEnd(page, " two");
   await saved(page, "Only on this device");
   await page.reload();
-  const open = (at, list) => list.getByRole("button", { name: "Open You said: Dear Mr. Wang one two" }).click();
-  await open(page, await documentsOf(page));
-  await expect(paper(page)).toHaveText("You said: Dear Mr. Wang one two");
+  const open = async (at) => {
+    const list = await documentsOf(at);
+    // The recovered row must open even while the last words are being saved.
+    await list.getByRole("button", { name: "Open You said: Dear Mr. Wang one two" }).click();
+    await expect(list).toBeHidden();
+    await expect(paper(at)).toHaveText("You said: Dear Mr. Wang one two");
+  };
+  await open(page);
   await saved(page, "Saved");
   // The one without words of its own shows the newer text.
   const other = await context.newPage();
   await other.goto(page.url());
-  await open(other, await documentsOf(other));
+  await open(other);
   await typeAtEnd(other, " three");
   await other.getByRole("button", { name: "Done", exact: true }).click();
   await expect(paper(page)).toHaveText("You said: Dear Mr. Wang one two three", { timeout: 30_000 });

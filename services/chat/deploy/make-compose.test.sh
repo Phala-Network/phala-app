@@ -16,7 +16,7 @@ jq -n --arg commit "$(zeros 40)" --arg digest "$(zeros 64)" '{
   image: "ghcr.io/example/chat@sha256:\($digest)", commit: $commit, instances: ["https://one.example.test", "https://two.example.test"],
   origins: ["https://chat.example.test"], gateway: "https://gateway.example.test/v1", transcription_model: "speech", searches_per_day: 50,
   database: {settings: "database.json", authority: "ca.crt"}, list: {url: "https://list.example.test", root: "root.json"}}' >least.json
-jq '. + {links: false, documents: true, folder: ["folder-read"], guests: {code_sha256: "00", places: 30}, push: {contact: "mailto:chat@example.test"}, computer: {release: "computer.json"}}' least.json >all.json
+jq '. + {research_steps: 18, links: false, documents: true, folder: ["folder-read"], guests: {code_sha256: "00", places: 30}, push: {contact: "mailto:chat@example.test"}, computer: {release: "computer.json"}}' least.json >all.json
 # made <settings>: the compose, and the settings in it as the program reads them.
 made() {
     "$here/make-compose.sh" "$1.json" https://one.example.test >"$1.compose"
@@ -31,6 +31,8 @@ jq -e '.gateway_releases.list.root.signed.price == "$5" and .folder == [] and .d
 jq -e '.search | has("links") | not' least.settings >/dev/null || fail "changed search defaults"
 jq -e '.search.links == false' all.settings >/dev/null || fail "links is not passed through"
 jq -e '.folder == ["folder-read"] and .documents == true' all.settings >/dev/null || fail "folder or documents was not passed through"
+jq -e '.search | has("research_steps") | not' least.settings >/dev/null || fail "research steps are on without the optional setting"
+jq -e '.search.research_steps == 18' all.settings >/dev/null || fail "research steps are not passed through"
 
 # Without the two that are left out on purpose: of a throwaway machine, and for sharing (SPEC §9).
 fields=$(sed -n '/^struct Settings {/,/^}/s/^    \([a-z_]*\): .*/\1/p' "$program" | grep -vx -e test_machine -e share_page | sort)

@@ -1,0 +1,385 @@
+//! Only receipt IDs from this chat and this branch can enter a rewind.
+//! Keep each step in the queue until its result is durable.
+use super::*;
+use create::{checkpoint, hash};
+use edit::{partial, Open};
+use journal::{Entry, Rewind};
+
+fn covers(e: &Entry, chat: &str, runs: &[Value]) -> bool {
+    e.chat == chat
+        && !e.undone
+        && (e.protected() || e.result.as_ref().is_some_and(|r| r["error"].is_null()))
+        && runs.iter().any(|r| r == &e.run)
+}
+
+fn open<'a>(grant: &'a Grant, entry: &'a Entry) -> io::Result<Open<'a>> {
+    let id = entry.identity.clone().ok_or_else(denied)?;
+    Open::new(grant, &entry.path, id, entry.kind == journal::Kind::Changed)
+}
+
+impl Store<'_> {
+    /// What Rewind would find now, by the checks it makes before its first
+    /// write to each file. Changes nothing.
+    pub fn preview(&self, chat: &str, runs: &[Value]) -> io::Result<Value> {
+        let mut left: Vec<_> = self.with(false, |_, p| {
+            let entries = p.journal.entries.iter().rev();
+            Ok(entries.filter(|e| covers(e, chat, runs)).cloned().collect())
+        })?;
+        let mut files = vec![];
+        while let Some(id) = left.first().map(|e| e.identity.clone()) {
+            let (chain, others): (Vec<_>, _) = left.into_iter().partition(|e| e.identity == id);
+            left = others;
+            let queue = files::queue(id.ok_or_else(denied)?)?;
+            let _turn = queue.lock().map_err(|_| denied())?;
+            let kept = self
+                .unbroken(chat, &chain)
+                .and_then(|grant| open(&grant, &chain[0])?.bytes())
+                .map_or(true, |bytes| hash(&bytes) != chain[0].hash);
+            let steps: Vec<_> = chain.iter().map(|e| &e.step).collect();
+            let created = chain.iter().any(|e| e.kind == journal::Kind::Made);
+            files.push(json!({"path":chain[0].path,"steps":steps,"created":created,"kept":kept}));
+        }
+        Ok(Value::Array(files))
+    }
+
+    pub fn recovery(&self) -> io::Result<Value> {
+        let pending = self.with(false, |_, p| {
+            p.cleanup(self.values, &format!("chat folders.{}", self.account))?;
+            Ok(p.journal
+                .entries
+                .iter()
+                .filter(|e| e.result.is_none())
+                .map(|e| {
+                    (
+                        e.chat.clone(),
+                        e.run.clone(),
+                        e.step.clone(),
+                        e.path.clone(),
+                    )
+                })
+                .collect::<Vec<_>>())
+        })?;
+        let mut waiting = HashMap::<String, Vec<String>>::new();
+        for (chat, run, step, path) in pending {
+            if self.outcome(&chat, &run, &step).is_err() {
+                waiting.entry(chat).or_default().push(path);
+            }
+        }
+        self.with(false, |_, p| {
+            let mut review = HashMap::<&str, Vec<Value>>::new();
+            let mut backups = Vec::new();
+            for e in p.journal.entries.iter().filter(|e| e.protected()) {
+                let at = e.at.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis();
+                if e.uncertain {
+                    review.entry(&e.chat).or_default().push(
+                        json!({"path":e.path,"run":e.run,"step":e.step,"at":at})
+                    );
+                }
+                let folder = p.grants.iter().find(|g| g.id == e.grant)
+                    .map(|g| &g.path).or(e.folder.as_ref());
+                backups.push(json!({
+                    "chat": e.chat, "run": e.run, "step": e.step, "path": e.path,
+                    "grant": e.grant, "waiting": !e.uncertain, "at": at,
+                    "folder": folder.and_then(|p| p.to_str()).unwrap_or_default()
+                }));
+            }
+            Ok(json!({
+                "rewinds": p.journal.rewinds, "review": review, "waiting": waiting, "backups": backups
+            }))
+        })
+    }
+
+    pub fn rewind(
+        &self,
+        chat: &str,
+        id: &str,
+        phase: &str,
+        data: Option<Value>,
+    ) -> io::Result<Value> {
+        let queue = self.writer(&format!("rewind:{chat}"))?;
+        let _turn = queue.lock().map_err(|_| denied())?;
+        let reply = self.with(true, |_, p| {
+            let j = &mut p.journal;
+            if p.runs.values().any(|r| r.chat == chat) {
+                return Err(denied());
+            }
+            if phase == "prepare" {
+                if j.rewinds.contains_key(chat) {
+                    return Err(denied());
+                }
+                let data = data.ok_or_else(denied)?;
+                let runs = data["runs"].as_array().ok_or_else(denied)?;
+                let remaining = j
+                    .entries
+                    .iter()
+                    .filter(|e| covers(e, chat, runs))
+                    .map(|e| e.temporary.clone())
+                    .collect();
+                j.rewinds.insert(
+                    chat.into(),
+                    Rewind {
+                        id: id.into(),
+                        phase: "prepare".into(),
+                        data,
+                        remaining,
+                        started: false,
+                        writing: vec![],
+                        paused: vec![],
+                        pristine: true,
+                        skipped: vec![],
+                    },
+                );
+            }
+            let record = j
+                .rewinds
+                .get_mut(chat)
+                .filter(|r| r.id == id)
+                .ok_or_else(denied)?;
+            match (record.phase.as_str(), phase) {
+                ("prepare", "prepare") => {}
+                ("prepare" | "files" | "paused", "files") => {
+                    if record.started {
+                        record
+                            .writing
+                            .push(record.remaining.last().ok_or_else(denied)?.clone());
+                        record.started = false;
+                    }
+                    record.phase = "files".into();
+                    record.paused.clear();
+                }
+                ("paused", "endHere") => {
+                    journal::offer(&mut j.entries, |e| record.writing(&e.temporary));
+                    record.skipped.append(&mut record.paused);
+                    record.writing.clear();
+                    record.remaining.clear();
+                    record.phase = "chat".into();
+                }
+                ("chat", "draft") => record.phase = "draft".into(),
+                ("draft", "done") | ("prepare" | "files" | "paused", "cancel")
+                    if phase == "done" || record.pristine =>
+                {
+                    j.rewinds.remove(chat);
+                    return Ok(Value::Null);
+                }
+                _ => return Err(denied()),
+            }
+            Ok(json!(record))
+        })?;
+        checkpoint(phase);
+        if phase != "files" {
+            return Ok(reply);
+        }
+        // Leave inaccessible chains in the durable queue. Try each at most
+        // once on this pass so another folder can still make progress.
+        let mut deferred = std::collections::HashSet::new();
+        loop {
+            let record = self.with(false, |_, p| {
+                p.journal.rewinds.get(chat).cloned().ok_or_else(denied)
+            })?;
+            let Some(next) = record
+                .remaining
+                .iter()
+                .rev()
+                .find(|k| !deferred.contains(*k))
+            else {
+                let reply = self.with(true, |_, p| {
+                    let record = p.journal.rewinds.get_mut(chat).ok_or_else(denied)?;
+                    for e in &p.journal.entries {
+                        if record.remaining.contains(&e.temporary)
+                            && !record.paused.contains(&e.path)
+                        {
+                            record.paused.push(e.path.clone());
+                        }
+                    }
+                    record.phase = if record.paused.is_empty() {
+                        "chat"
+                    } else {
+                        "paused"
+                    }
+                    .into();
+                    Ok(json!(record))
+                })?;
+                checkpoint("chat");
+                return Ok(reply);
+            };
+            let chain = self.with(false, |_, p| {
+                let entries = &p.journal.entries;
+                let Some(entry) = entries.iter().find(|e| &e.temporary == next) else {
+                    return Ok(vec![]);
+                };
+                Ok(entries
+                    .iter()
+                    .rev()
+                    .filter(|e| {
+                        e.identity == entry.identity && record.remaining.contains(&e.temporary)
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>())
+            })?;
+            let queue;
+            let _turn;
+            let skipped = if let Some(entry) = chain.first() {
+                queue = files::queue(entry.identity.clone().ok_or_else(denied)?)?;
+                _turn = queue.lock().map_err(|_| denied())?;
+                match self.undo(chat, &record, &chain) {
+                    Ok(skipped) => skipped,
+                    Err(error) => {
+                        let grant = self.with(false, |_, p| {
+                            Ok(p.selected(chat)
+                                .into_iter()
+                                .find(|g| g.id == entry.grant)
+                                .cloned())
+                        })?;
+                        if let Some(grant) = grant {
+                            if error.kind() == io::ErrorKind::InvalidData
+                                || matches!(entry.replaced(&grant), Ok(true))
+                            {
+                                if entry.kind == journal::Kind::Changed {
+                                    self.with(true, |_, p| {
+                                        journal::offer(&mut p.journal.entries, |e| {
+                                            e.temporary == entry.temporary
+                                        });
+                                        Ok(())
+                                    })?;
+                                }
+                            } else {
+                                deferred.extend(chain.iter().map(|e| e.temporary.clone()));
+                                continue;
+                            }
+                        }
+                        true
+                    }
+                }
+            } else {
+                true
+            };
+            self.with(true, |_, p| {
+                let r = p.journal.rewinds.get_mut(chat).ok_or_else(denied)?;
+                r.remaining.retain(|k| k != next);
+                r.writing.retain(|k| k != next);
+                if skipped {
+                    for entry in &chain {
+                        r.remaining.retain(|key| key != &entry.temporary);
+                        if !r.skipped.contains(&entry.path) {
+                            r.skipped.push(entry.path.clone());
+                        }
+                    }
+                } else if let Some(entry) =
+                    p.journal.entries.iter_mut().find(|e| &e.temporary == next)
+                {
+                    entry.undone = true;
+                }
+                Ok(())
+            })?;
+            checkpoint("progress");
+        }
+    }
+
+    fn unbroken(&self, chat: &str, chain: &[Entry]) -> io::Result<Grant> {
+        let entry = &chain[0];
+        // Check every link before touching even the newest version. A save
+        // between two of our steps must not disappear during Rewind.
+        for e in chain.iter().filter(|e| e.kind == journal::Kind::Changed) {
+            if !self
+                .values
+                .contains(&format!("chat folders.{}", self.account), &e.keys()[0])?
+            {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+        }
+        for pair in chain.windows(2) {
+            let [newer, older] = pair else {
+                return Err(denied());
+            };
+            if newer.previous != older.hash
+                || newer.grant != older.grant
+                || newer.path != older.path
+            {
+                return Err(denied());
+            }
+        }
+        self.with(false, |_, p| {
+            if p.journal.reserved(&entry.identity, Some(&entry.temporary)) {
+                return Err(denied());
+            }
+            p.selected(chat)
+                .into_iter()
+                .find(|g| g.id == entry.grant)
+                .cloned()
+                .ok_or_else(denied)
+        })
+    }
+    fn undo(&self, chat: &str, record: &Rewind, chain: &[Entry]) -> io::Result<bool> {
+        let entry = &chain[0];
+        let grant = match self.unbroken(chat, chain) {
+            Ok(grant) => grant,
+            // A discontinuous history or another interrupted write already
+            // protects this file. Neither will be fixed by reconnecting.
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Ok(true),
+            Err(error) => return Err(error),
+        };
+        let started = record.writing(&entry.temporary);
+        let mut file = match open(&grant, entry) {
+            Ok(file) => file,
+            Err(e)
+                if started
+                    && entry.kind == journal::Kind::Made
+                    && e.kind() == io::ErrorKind::NotFound =>
+            {
+                grant.open()?;
+                return Ok(false);
+            }
+            Err(e) => return Err(e),
+        };
+        let actual = file.bytes()?;
+        if hash(&actual) != entry.hash {
+            if !started || entry.kind == journal::Kind::Made {
+                return Ok(true);
+            }
+            let before = self.snapshot(entry, false)?;
+            let after = self.snapshot(entry, true)?;
+            if actual == before.as_bytes() {
+                return Ok(false);
+            }
+            if !partial(&actual, after.as_bytes(), before.as_bytes()) {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+        }
+        self.with(true, |_, p| {
+            if !p.selected(chat).contains(&&grant) {
+                return Err(denied());
+            }
+            let r = p.journal.rewinds.get_mut(chat).ok_or_else(denied)?;
+            if !started {
+                r.writing.push(entry.temporary.clone());
+            }
+            r.pristine = false;
+            Ok(())
+        })?;
+        checkpoint("undo-intent");
+        if entry.kind == journal::Kind::Changed {
+            file.publish(&actual, self.snapshot(entry, false)?.as_bytes())?;
+        } else if entry.kind == journal::Kind::Made {
+            if file.bytes()? != actual {
+                return Err(denied());
+            }
+            drop(file);
+            // The default macOS backend runs a Finder script. Use the
+            // native API so Rewind needs no automation access.
+            #[cfg(target_os = "macos")]
+            let trash = {
+                use trash::macos::{DeleteMethod, TrashContextExtMacos};
+                let mut context = trash::TrashContext::new();
+                context.set_delete_method(DeleteMethod::NsFileManager);
+                context
+            };
+            #[cfg(not(target_os = "macos"))]
+            let trash = trash::TrashContext::new();
+            trash
+                .delete(grant.path.join(&entry.path))
+                .map_err(|_| denied())?;
+            checkpoint("trash");
+        }
+        Ok(false)
+    }
+}

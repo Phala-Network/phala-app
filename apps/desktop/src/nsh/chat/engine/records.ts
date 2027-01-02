@@ -711,6 +711,7 @@ export function createRecords({ storage, account, find, update, onUnsaved, onSet
 
     /** Whether the chat is stored at all. */
     isStored: (id: string) => heads.has(id),
+    storedChoice: (id: string, parent: string) => heads.get(id)?.chosen[parent],
 
     /** Whether something that was written in the chat is not stored yet. */
     unsaved: (id: string) => { const conversation = find(id); return Boolean(conversation && changed(conversation).length); },

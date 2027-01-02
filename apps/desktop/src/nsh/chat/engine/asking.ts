@@ -14,6 +14,7 @@ import { activePath, append, textOf, versionsOf } from "./tree";
 import { type AssistantMessage, type ChatSettings, type ChatTransport, type Conversation, type FilePart, type Memory, type Turn } from "./types";
 
 export interface AskingOptions {
+  blocked?: (chat: string) => boolean;
   transport: ChatTransport;
   /** Tokens a model reads, when the catalog says so. Without it a chat is not summarised. */
   contextLength?: (model: string) => number | undefined;
@@ -128,7 +129,7 @@ export function createAsking(options: AskingOptions) {
   };
 
   // A dispatched write might already be on disk even without a result.
-  const dispatchedWrite = (reply?: AssistantMessage) => reply?.parts.some((part) => part.type === "tool" && part.name === "folder_create");
+  const dispatchedWrite = (reply?: AssistantMessage) => reply?.parts.some((part) => part.type === "tool" && (part.name === "folder_create" || part.name === "folder_edit"));
 
   /** Has the earlier messages summarised when the chat gets long, so that the next question does not have to wait, or once a model refused it. */
   const makeRoom = (id: string, { id: replyId, model, error }: AssistantMessage) => {
@@ -186,7 +187,7 @@ export function createAsking(options: AskingOptions) {
 
   /** Whether a new run may start here. While one is still open, its stream is tried again instead. */
   const free = (id: string) => {
-    if (find(id)?.binnedUntil || find(id)?.behind) return false;
+    if (options.blocked?.(id) || find(id)?.binnedUntil || find(id)?.behind) return false;
     if (streaming(id)) {
       reconnect();
       return false;

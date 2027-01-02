@@ -23,7 +23,7 @@ export function activePath(conversation: Conversation): Message[] {
   let parent = "";
   for (;;) {
     const siblings = children.get(parent);
-    if (!siblings || seen.has(parent)) return path;
+    if (conversation.chosen[parent] === "" || !siblings || seen.has(parent)) return path;
     seen.add(parent);
     const next = siblings.find(({ id }) => id === conversation.chosen[parent]) ?? ordered(siblings).at(-1)!;
     path.push(next);

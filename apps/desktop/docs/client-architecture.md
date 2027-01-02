@@ -102,7 +102,7 @@ once per backend version.
     including drafts left by an earlier package on the device.
   - Without `computer`, settings and run preparation including uploads stay out.
     Old tool steps, files given by replies and removal of stored data still work.
-- Only the `desktop-folder-read` and `desktop-folder-create` test variants include `folder-read`. Staging
+- Only the `desktop-folder-read`, `desktop-folder-create` and `desktop-folder-edit` test variants include `folder-read`. Staging
   selects both the renderer and the matching Cargo feature of `chat-host`.
   The service must separately advertise `folder-read`. All clients can render
   the ordinary tool steps. The native picker, grants, open directories and
@@ -114,7 +114,7 @@ once per backend version.
   and their read positions. The app checks fresh bytes before reusing parsed
   text in a bounded memory cache. Reads keep digests and step results in
   the local sealed journal. The service waits two minutes per read.
-- Only `desktop-folder-create` also includes `folder-create`, which requires
+- `desktop-folder-create` and `desktop-folder-edit` also include `folder-create`, which requires
   both batches on the service and in the package. It creates up to eight
   documents per reply in existing directories, at most 64 KiB each. Plain
   XLSX integers and decimals with an optional minus and up to 15 significant
@@ -131,9 +131,50 @@ once per backend version.
   The staged file is flushed, read back and published exclusively. Sealed
   receipts record its grant, relative path, identity and SHA-256 digest.
   On opening the journal, discard a chat’s receipts after 30 days without
-  a creation attempt. Removing a folder drops the affected receipts. For
+  a creation or edit attempt. Pending edits and copies awaiting a decision survive
+  expiry and folder removal. Removing a folder drops other affected receipts. For
   an interrupted reply only its status can survive for another 31 minutes.
-  Permanent chat deletion drops that chat’s grants, receipts and settings.
+  Permanent chat deletion drops that chat’s access and settings. If an edit
+  or undo was interrupted or uncertain, keep its original under Trusted folders.
+  For repeated edits in that chat and folder, also offer the text before the
+  first edit to the same file. Date each copy by the edit time and keep it
+  until the person saves or discards it. A deleted chat cannot resume writing.
+- Only `desktop-folder-edit` includes `folder-edit`. Require all three batches.
+  `folder_edit` changes one unique passage in .md, .txt or .csv after a fresh
+  read in the same run. Use LF in the request. The desktop keeps UTF-8, BOM
+  and line endings and refuses unsupported encodings, mixed line endings
+  and possible formulas in new or altered CSV cells. Manual and successful
+  cards give the first changed line and up to three surrounding lines per side.
+  Each permission records read, create or change. Older grants start at read.
+  Extending access requires explicit consent, even in Auto. That permission
+  applies in every chat using the folder. The prompt must say so and explain
+  that Auto can make later changes without asking.
+  The native host flushes the former and intended versions as separate sealed
+  values before naming them in the journal. Both count toward a 64 MiB limit
+  per chat. Earlier apps cannot open the upgraded journal. Only entries marked
+  as creations can go to the trash.
+  Windows excludes competing writers. On Unix another program can still
+  save between comparison and verification. A disconnected drive leaves the
+  file reserved until recovery can read it again. Unexplained bytes leave
+  the original available to save separately or discard. Recovery and Rewind
+  stay available when editing is switched off. Rewind checks identity and chain
+  on the selected branch, restores edits newest first and sends unchanged
+  creations to system trash. It reports conflicts, keeps earlier messages
+  as another version and restores the question above the unsent draft.
+  The empty child ID ends a branch, even under the empty root ID.
+  The sealed journal resumes files, chat and draft in order after restart.
+  Retry a failed scan on folder refresh or when the app returns to the foreground.
+  If the folder opens and a file is missing or replaced, keep its former text
+  and name the omission. Unavailable files wait while other files go back.
+  A paused Rewind allows sending and offers Try again or End here. End here
+  names the remaining files and completes the chat and draft. If the last
+  message changed during a pause or its saved ID is unavailable, wait for an
+  explicit choice even after restart. The original list of runs stays fixed.
+  Newer messages remain in the previous branch when the person continues.
+  A drive that hangs during an OS call can delay all recovery results. The
+  ten-second timeout limits how long the caller waits for the whole operation.
+  It cannot interrupt a pending file read or write. Repeated attempts can
+  occupy all sixteen workers until those calls return.
   Opening a card checks the grant, identity and bytes.
   A repeated step reconciles the receipt and never repeats the write.
   Auto is initially selected. Manual waits for a decision on the complete

@@ -1,7 +1,7 @@
 // A local-only set of documents for previews and scripted runs. No system picker.
 import type { NativeFolders } from "../engine/folder-read";
 import type { FolderResult } from "../engine/types";
-import { utf8 } from "../service/bytes";
+import { fromUtf8, toHex, utf8 } from "../service/bytes";
 
 export function sampleFolders(files: Record<string, Uint8Array> = {
   "agenda.md": utf8("Thursday, 10 am — workshop"),
@@ -10,18 +10,20 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
   const picked = { id: "workshop", name: "Workshop", path: "/Samples/Workshop" };
   const attached = new Set<string>();
   let trusted = false;
+  let scope = "read";
   let lastManual = false;
   const modes = new Map<string, boolean>();
-  const created = new Map<string, { chat: string; path: string; result: FolderResult }>();
-  const runs = new Map<string, { chat: string; create: boolean; grants: string[]; token: string; versions: Record<string, string>; results: Record<string, FolderResult> }>();
+  const created = new Map<string, { chat: string; path: string; before?: string; result: FolderResult }>();
+  const runs = new Map<string, { chat: string; create: boolean; edit: boolean; grants: string[]; token: string; versions: Record<string, string>; results: Record<string, FolderResult> }>();
   return {
     choose: async () => JSON.stringify(picked),
     async control(_account, request) {
-      const { action, chats, chat, run, step, result, search, version, create, input, manual } = JSON.parse(request);
+      const { action, chats, chat, run, step, result, search, version, create, edit, input, manual } = JSON.parse(request);
       switch (action) {
         case "clear": modes.clear(); created.clear(); lastManual = false; runs.clear(); attached.clear(); trusted = false; break;
-        case "folders": return JSON.stringify(trusted ? [{ ...picked, available: true, chats: [...attached] }] : []);
-        case "allow":
+        case "folders": return JSON.stringify(trusted ? [{ ...picked, scope, available: true, chats: [...attached] }] : []);
+        case "upgrade": scope = JSON.parse(request).scope; break;
+        case "allow": scope = JSON.parse(request).scope ?? "read"; trusted = true; attached.add(chat); break;
         case "add": trusted = true; attached.add(chat); break;
         case "gone":
         case "remove": {
@@ -40,6 +42,22 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           if (!modes.has(chat) || manual !== undefined) modes.set(chat, lastManual);
           return JSON.stringify(modes.get(chat));
         case "outcome": return JSON.stringify(created.get(step)?.result ?? null);
+        case "recovery": return JSON.stringify({ rewinds: {}, review: {} });
+        case "preview": return "[]";
+        case "edit": {
+          const session = runs.get(run);
+          const bytes = files[input.path];
+          if (!session?.edit || !bytes) throw new Error("Closed");
+          const digest = toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes.slice())));
+          const text = fromUtf8(bytes);
+          if (session.versions[input.folder + "/" + input.path] !== digest || text.split(input.before).length !== 2) {
+            return JSON.stringify({ step, error: "refused", text: "Read again." });
+          }
+          files[input.path] = utf8(text.replace(input.before, () => input.after));
+          const result = { step, text: "Changed." };
+          created.set(step, { chat: session.chat, path: input.path, result, before: text });
+          return JSON.stringify(result);
+        }
         case "create": {
           const session = runs.get(run);
           if (!session?.create) throw new Error("Closed");
@@ -53,7 +71,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
         }
         case "begin":
           if (!attached.has(chat)) return "null";
-          if (!runs.has(run)) runs.set(run, { chat, create, grants: [picked.id], token: "d".repeat(64), results: {}, versions: {} });
+          if (!runs.has(run)) runs.set(run, { chat, create, edit, grants: [picked.id], token: "d".repeat(64), results: {}, versions: {} });
           return JSON.stringify({ token: runs.get(run)?.token, names: [picked.name] });
         case "list": return JSON.stringify({ paths: Object.keys(files).filter((path) => path.includes(search ?? "")), truncated: false });
         case "resume": return JSON.stringify(runs.get(run)?.chat === chat ? runs.get(run) : null);
@@ -69,7 +87,13 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
       return "null";
     },
     async read(_account, request) {
-      const { path, step } = JSON.parse(request);
+      const { path, step, context } = JSON.parse(request);
+      if (context) {
+        const before = step === "sample-edited" ? "Thursday, 10 am — workshop" : created.get(step)?.before;
+        if (before === undefined) throw new Error("Missing");
+        return utf8(before);
+      }
+      if (step === "sample-edited") return utf8("Thursday, 11 am — workshop");
       if (step === "sample-created") return utf8("Workshop starts Thursday at 10 am.");
       const bytes = files[created.get(step)?.path ?? path];
       if (!bytes) throw new Error("Missing");

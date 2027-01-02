@@ -1,5 +1,5 @@
 //! The permissions lock never spans I/O on a user's drive. A slow drive can
-//! keep an OS thread, but cannot hold up revocation or unrelated chats.
+//! hold a worker beyond the caller’s timeout, including during a recovery scan.
 use super::*;
 use std::{collections::HashSet, sync::mpsc, thread, time::Instant};
 use tokio::sync::Semaphore;
@@ -34,7 +34,7 @@ pub(super) fn display(grants: Vec<Grant>, probe: bool) -> Value {
     let mut listed = vec![];
     for grant in grants {
         let index = listed.len();
-        listed.push(json!({"id":grant.id,"name":grant.name,"path":grant.path,"chats":grant.chats,"available":false}));
+        listed.push(json!({"id":grant.id,"name":grant.name,"path":grant.path,"scope":grant.scope,"chats":grant.chats,"available":false}));
         if probe {
             let send = send.clone();
             let _ = spawn(&PROBES, move || {
@@ -90,8 +90,7 @@ impl<'a> Store<'a> {
             for chat in after.difference(&before) {
                 self.values.set(&place, &format!("attached.{chat}"), "")?;
             }
-            self.values
-                .set(&place, "permissions", &serde_json::to_string(&permissions)?)?;
+            permissions.save(self.values, &place)?;
             for chat in before.difference(&after) {
                 self.values.remove(&place, &format!("attached.{chat}"))?;
             }
@@ -103,7 +102,7 @@ impl<'a> Store<'a> {
     fn folders(&self, chat: Option<String>, reset: bool) -> io::Result<Value> {
         let mut handles = self.handles.lock().map_err(|_| denied())?;
         let place = format!("chat folders.{}", self.account);
-        let opened = self.values.open(&place)?;
+        let opened = self.values.open_selected(&place, Some("permissions"))?;
         let lost = matches!(
             opened,
             Opened::KeyMissing
@@ -129,6 +128,9 @@ impl<'a> Store<'a> {
             );
         }
         let p = Permissions::opened(self.values, &place, opened)?;
+        if chat.as_ref().is_some_and(|id| p.journal.working(id)) {
+            return Err(denied());
+        }
         handles.schedule(self.account, &p);
         drop(handles);
         Ok(display(p.grants, chat.is_none()))
@@ -146,6 +148,25 @@ impl<'a> Store<'a> {
             } => return self.create(&run, &step, input, until, approved),
             #[cfg(feature = "folder-create")]
             Action::Outcome { chat, run, step } => return self.outcome(&chat, &run, &step),
+            #[cfg(feature = "folder-edit")]
+            Action::Edit {
+                run,
+                step,
+                input,
+                until,
+                approved,
+            } => return self.edit(&run, &step, input, until, approved, || {}),
+            #[cfg(feature = "folder-edit")]
+            Action::Rewind {
+                chat,
+                id,
+                phase,
+                data,
+            } => return self.rewind(&chat, &id, &phase, data),
+            #[cfg(feature = "folder-edit")]
+            Action::Recovery => return self.recovery(),
+            #[cfg(feature = "folder-edit")]
+            Action::Preview { chat, runs } => return self.preview(&chat, &runs),
             Action::Folders { chat } => return self.folders(chat, false),
             Action::StartOver => return self.folders(None, true),
             Action::List {
@@ -199,6 +220,16 @@ impl<'a> Store<'a> {
         } else {
             vec![]
         };
+        // A decision on a waiting copy and another recovery attempt must not race.
+        #[cfg(feature = "folder-edit")]
+        let writer;
+        #[cfg(feature = "folder-edit")]
+        let _decision;
+        #[cfg(feature = "folder-edit")]
+        if let Action::DismissBackup { run, .. } = &action {
+            writer = self.writer(run)?;
+            _decision = writer.lock().map_err(|_| denied())?;
+        }
         let save = !matches!(action, Action::Resume { .. } | Action::Dismiss { .. });
         self.with(save, |handles, p| {
             if !selected(&action, handles, p)?

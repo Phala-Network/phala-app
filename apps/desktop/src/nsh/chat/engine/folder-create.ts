@@ -2,14 +2,20 @@
 // and renew the same step, and Rust checks the grant again before publication.
 import { signal } from "nsh";
 import { utf8 } from "../service/bytes";
-import type { FolderCleanup, NativeFolders } from "./folder-read";
+import type { Change, Editor } from "./folder-edit";
+import type { FolderCleanup, NativeFolders, Trusted } from "./folder-read";
 import { ChatError, type AssistantMessage, type FolderResult, type FolderStep, type ToolPart } from "./types";
 
 type Mode = "auto" | "manual";
-interface Document {
+export interface Document {
+  change?: Change;
   folder: number;
   path: string;
   content?: string;
+  before?: string;
+  after?: string;
+  beforeInvisible?: number[];
+  afterInvisible?: number[];
   rows?: string[][];
   /** Zero-based numeric column indices by row in the workbook. */
   numeric?: number[][];
@@ -19,6 +25,7 @@ interface Document {
   cellInvisible?: number[][][];
 }
 export interface Question extends Document {
+  upgrade?: "change" | "create";
   chat: string;
   run: string;
   step: string;
@@ -27,7 +34,7 @@ export interface Question extends Document {
   deny: () => void;
 }
 
-function invisibleOffsets(content: string) {
+export function invisibleOffsets(content: string) {
   return Array.from(content.matchAll(/(?![ \n])[\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu), (match) => match.index);
 }
 
@@ -66,7 +73,7 @@ function document({ folder, path, content, rows }: ToolPart["input"]): Document 
     && rows.every((row) => Array.isArray(row) && row.length && row.every((value) => typeof value === "string"))) return { folder, path, ...table(path, rows) };
 }
 
-export function createWriter(account: string, host: NativeFolders, enabled: () => boolean, cleanup?: FolderCleanup) {
+export function createWriter(account: string, host: NativeFolders, enabled: () => boolean, cleanup?: FolderCleanup, editor?: Editor) {
   const control = async <T>(action: string, args: object): Promise<T> => JSON.parse(await host.control(account, JSON.stringify({ action, ...args })));
   const modes = signal<ReadonlyMap<string, Mode>>(new Map());
   const questions = signal<readonly Question[]>([]);
@@ -91,14 +98,15 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
     until: number, fetch: () => Promise<{ pending?: FolderStep }>) => {
     const { step, input } = pending;
     if (utf8(JSON.stringify(input)).length > 65536) return { step, text: "File too large.", error: "tooLarge" } satisfies FolderResult;
-    const doc = document(input);
+    const edit = pending.name === "folder_edit";
+    const doc = edit ? editor?.proposal(input) : document(input);
     const grant = doc && grants[doc.folder];
     if (!doc || !grant) return { step, text: "Invalid folder request.", error: "invalid" } satisfies FolderResult;
     const prior = await outcome(chat, run, step);
     if (prior) return prior;
     const check = () => {
       signal.throwIfAborted();
-      if (!enabled() || Date.now() >= until) throw new ChatError("interrupted", "The folder step expired.");
+      if (!enabled() || (edit && !editor?.enabled()) || Date.now() >= until) throw new ChatError("interrupted", "The folder step expired.");
     };
     const renew = async () => {
       check();
@@ -113,11 +121,23 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
     };
     const selected = await setMode(chat);
     check();
-    const approved = selected === "manual";
+    const list = await control<Trusted[]>("folders", { chat });
+    check();
+    const current = Array.isArray(list) && list.find((g) => g.id === grant && g.chats.includes(chat));
+    if (!current) throw new ChatError("folderUnavailable", "Folder permission unavailable.");
+    const upgrade = current.scope === "change" || (!edit && current.scope === "create") ? undefined : edit ? "change" : "create";
+    const approved = selected === "manual" || Boolean(upgrade);
     if (approved) {
+      const shown: Document = { ...doc };
+      if (edit) {
+        shown.change = await host.read(account, JSON.stringify({ run, folder: doc.folder, path: doc.path, until }))
+          .then((bytes) => editor?.located(bytes, { before: doc.before ?? "", after: doc.after ?? "" })).catch(() => undefined);
+        check();
+        if (!shown.change) return { step, text: "Cannot locate this passage. Read again.", error: "refused" } satisfies FolderResult;
+      }
       let decide = (_answer: boolean) => {};
       const choice = new Promise<boolean>((resolve) => { decide = resolve; });
-      const question = { ...doc, chat, run, grant, step, allow: () => decide(true), deny: () => decide(false) };
+      const question: Question = { ...shown, upgrade, chat, run, grant, step, allow: () => decide(true), deny: () => decide(false) };
       questions.update((all) => [...all, question]);
       signal.addEventListener("abort", question.deny);
       try {
@@ -137,14 +157,20 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
       }
     }
     check();
-    return control<FolderResult>("create", { run, step, input, until, approved });
+    if (upgrade) {
+      await control("upgrade", { run, folder: doc.folder, id: grant, scope: upgrade, until });
+      check();
+    }
+    const result = await control<FolderResult>(edit ? "edit" : "create", { run, step, input, until, approved });
+    if (edit && result.error) await editor?.retry(true);
+    return result;
   };
 
   // An ended run no longer accepts POSTs. Restore its tool part from this
   // device's sealed journal, then use the ordinary revisioned message save.
   const recover = async (chat: string, reply: AssistantMessage) => {
     const last = reply.parts.at(-1);
-    if (last?.type !== "tool" || last.name !== "folder_create" || last.state !== "input-available") return;
+    if (last?.type !== "tool" || (last.name !== "folder_create" && !(editor && last.name === "folder_edit")) || last.state !== "input-available") return;
     const result = await outcome(chat, reply.run.id, last.callId);
     if (!result) return;
     const part: ToolPart = { ...last, output: { text: result.text }, state: result.error ? "output-error" : "output-available", error: result.error };
@@ -152,12 +178,16 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
   };
 
   const card = (chat: string, run: string, part: ToolPart) => {
-    if (part.name !== "folder_create" || part.state !== "output-available" || part.error) return;
-    const doc = document(part.input);
+    if (part.state !== "output-available" || part.error) return;
+    const doc = part.name === "folder_edit" ? editor?.proposal(part.input) : part.name === "folder_create" ? document(part.input) : undefined;
     if (!doc) return;
-    return { ...doc, step: part.callId, open: () => host.read(account, JSON.stringify({ chat, run, step: part.callId })) };
+    const context = part.name === "folder_edit" && editor ? async () => {
+      const bytes = await host.read(account, JSON.stringify({ chat, run, step: part.callId, context: true }));
+      return editor.located(bytes, { before: doc.before ?? "", after: doc.after ?? "" });
+    } : undefined;
+    return { ...doc, context, step: part.callId, open: () => host.read(account, JSON.stringify({ chat, run, step: part.callId })) };
   };
-  return { enabled, mode, setMode, questions, card, answer, recover };
+  return { editor, enabled, mode, setMode, questions, card, answer, outcome, recover };
 }
 
 export type Writer = ReturnType<typeof createWriter>;

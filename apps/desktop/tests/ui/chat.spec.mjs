@@ -662,7 +662,7 @@ test("after a file, the web search and a model, one can go on typing", async ({ 
   await page.getByRole("button", { name: "Turn on", exact: true }).click();
   await expect(message).toBeFocused();
   await page.getByRole("button", { name: /^Model: / }).click();
-  await page.getByRole("option", { name: /^Kimi/ }).click();
+  await page.getByRole("option", { name: "Kimi K3.1 Pro, TEE, Best answers", exact: true }).click();
   await expect(message).toBeFocused();
   await page.keyboard.type("Go on");
   await expect(message).toHaveValue("Go on");
@@ -1292,7 +1292,7 @@ test("a list of models that is opened while the page still loads fills, and stay
     window.setTimeout = (work, time, ...rest) => soon(work, time > 200 ? time + 1500 : time, ...rest);
   });
   const list = page.getByRole("listbox", { name: "Models" });
-  const option = page.getByRole("option", { name: /^Kimi K3\.1 Pro/ });
+  const option = page.getByRole("option", { name: "Kimi K3.1 Pro, TEE, Best answers", exact: true });
   const openEarly = async () => {
     await page.getByRole("button", { name: "Model: Loading models…", exact: true }).click();
     await expect(page.getByRole("status").filter({ hasText: "Loading models…" })).toBeVisible();
@@ -1888,16 +1888,17 @@ test("the details beside the models are all of the model that the pointer or the
   };
   await picker.click();
   await expect(models.first()).toBeVisible();
-  const names = (await models.evaluateAll((all) => all.map((one) => one.getAttribute("aria-label").split(",")[0]))).slice(1, 4);
+  const labels = (await models.evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")))).slice(1, 4);
+  const names = labels.map((label) => label.split(",")[0]);
   await page.keyboard.press("Escape");
-  const row = (name) => page.getByRole("option", { name: new RegExp(`^${name.replace(/[.]/g, "\\.")}(,|$)`) });
+  const row = (at) => page.getByRole("option", { name: labels[at], exact: true });
 
   // Right in any case: each is the first one looked at.
   const right = [];
-  for (const name of names) {
+  for (const [at, name] of names.entries()) {
     await page.mouse.move(0, 0);
     await picker.click();
-    await row(name).hover();
+    await row(at).hover();
     right.push(await facts(name));
     await page.keyboard.press("Escape");
     await expect(models).toHaveCount(0);
@@ -1907,7 +1908,7 @@ test("the details beside the models are all of the model that the pointer or the
   await page.mouse.move(0, 0);
   await picker.click();
   for (const [at, name] of names.entries()) {
-    await row(name).hover();
+    await row(at).hover();
     expect(await facts(name)).toBe(right[at]);
   }
   for (const at of [1, 0]) {
@@ -1930,7 +1931,7 @@ for (const isMobile of [true, false]) {
     await route(page);
     await open(page);
     const picker = page.getByRole("button", { name: /^Model: / });
-    const row = page.getByRole("option", { name: /^GLM 5\.3/ });
+    const row = page.getByRole("option", { name: "GLM 5.3, TEE, Text only", exact: true });
     await picker.tap();
     if (isMobile) {
       await row.locator('[data-testid^="about-"]').tap();
@@ -1943,9 +1944,9 @@ for (const isMobile of [true, false]) {
     await expect(picker).toHaveAccessibleName(/^Model: GLM 5\.3, TEE/);
     // A mouse at the same device gets the card, and its press chooses too.
     await picker.click();
-    await page.getByRole("option", { name: /^Kimi K3\.1 Pro/ }).hover();
+    await page.getByRole("option", { name: "Kimi K3.1 Pro, TEE, Best answers", exact: true }).hover();
     await expect(page.getByTestId("model-facts").getByText("MoonshotAI")).toBeVisible();
-    await page.getByRole("option", { name: /^Kimi K3\.1 Pro/ }).click();
+    await page.getByRole("option", { name: "Kimi K3.1 Pro, TEE, Best answers", exact: true }).click();
     await expect(picker).toHaveAccessibleName(/^Model: Kimi K3\.1 Pro, TEE/);
     await context.close();
   });
@@ -2894,7 +2895,7 @@ test("a queued message with an image is changed and saved, whatever the model of
   await message.fill("What is this?");
   await message.press("Enter");
   await page.getByRole("button", { name: /^Model: / }).click();
-  await page.getByRole("option", { name: /^GLM 5\.3, / }).click();
+  await page.getByRole("option", { name: "GLM 5.3, TEE, Text only", exact: true }).click();
   await page.getByRole("button", { name: "Options for What is this?" }).click();
   await page.getByRole("menuitem", { name: "Edit" }).click();
   await expect(page.getByText("This model reads text only.", { exact: false })).toHaveCount(0);

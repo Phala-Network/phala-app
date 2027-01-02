@@ -345,8 +345,9 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   };
   const read = async () => {
     let failure: unknown;
-    const windows = await records!.windows();
+    // A handoff can fail while this snapshot is in flight. Keep its request for another read.
     whole = true;
+    const windows = await records!.windows();
     for (const window of windows) await take(window, true).then((isClosed) => { if (!isClosed) watch(window); }, (error) => { failure = error; });
     if (failure) throw failure;
     filled = undefined;

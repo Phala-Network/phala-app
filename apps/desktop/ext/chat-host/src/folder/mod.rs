@@ -61,7 +61,9 @@ impl Run {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 enum Action {
-    Folders,
+    Folders {
+        chat: Option<String>,
+    },
     Allow {
         id: String,
         chat: String,
@@ -195,14 +197,14 @@ impl Permissions {
         action: Action,
     ) -> io::Result<Value> {
         match action {
-            Action::Folders => {
+            Action::Folders { chat } => {
                 return Ok(Value::Array(
                     self.grants
                         .iter()
                         .map(|g| {
                             json!({
                                 "id":g.id,"name":g.name,"path":g.path,"chats":g.chats,
-                                "available":handles.root(g).is_ok()
+                                "available":chat.is_none() && handles.root(g).is_ok()
                             })
                         })
                         .collect(),
@@ -387,7 +389,7 @@ impl ChatFolders {
             let action = serde_json::from_str(&request)?;
             let save = !matches!(
                 action,
-                Action::Folders
+                Action::Folders { .. }
                     | Action::Resume { .. }
                     | Action::List { .. }
                     | Action::Dismiss { .. }

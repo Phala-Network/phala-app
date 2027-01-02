@@ -209,14 +209,18 @@ fn a_renamed_folder_is_told_and_keeps_its_permission_when_picked_again() {
         saved
             .action(handles, "a", Action::Allow { id, chat })
             .unwrap();
-        saved.action(handles, "a", Action::Folders).unwrap()
+        saved
+            .action(handles, "a", Action::Folders { chat: None })
+            .unwrap()
     };
     assert_eq!(
         allow(&mut saved, &mut handles, &before, "one")[0]["available"],
         true
     );
     fs::rename(&before, &after).unwrap();
-    let listed = saved.action(&mut handles, "a", Action::Folders).unwrap();
+    let listed = saved
+        .action(&mut handles, "a", Action::Folders { chat: None })
+        .unwrap();
     assert_eq!(listed[0]["available"], false);
     let listed = allow(&mut saved, &mut handles, &after, "two");
     assert_eq!(listed.as_array().unwrap().len(), 1);

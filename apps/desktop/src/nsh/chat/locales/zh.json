@@ -1020,6 +1020,8 @@
   "folder.allowTitle": "允许访问 %{name} 吗？",
   "folder.allow": "允许",
   "folder.notice": "此聊天使用的文件会离开此设备。开启网络搜索后，文件中的文字可能会发送给搜索服务商。",
+  "error.folderKeyLost": "此文件夹的密钥已丢失。没有发送你的问题。",
+  "error.folderNoKeyStore": "此电脑无法打开此文件夹的密钥存储。没有发送你的问题。",
   "error.folderUnavailable": "无法访问文件夹。没有在缺少文件夹的情况下发送你的问题。",
   "error.invalidRequest": "服务无法接受这条消息。请重试或修改内容。",
   "error.busy": "另一条回复仍在生成。请等它结束后重试。",

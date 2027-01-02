@@ -1020,6 +1020,8 @@
   "folder.allowTitle": "Allow access to %{name}?",
   "folder.allow": "Allow",
   "folder.notice": "Files used in this chat leave this device. With web search on, words from files may go to the search provider.",
+  "error.folderKeyLost": "The key for this folder is missing. Your question was not sent.",
+  "error.folderNoKeyStore": "This computer cannot open the key store for this folder. Your question was not sent.",
   "error.folderUnavailable": "The folder is unavailable. Your question was not sent without it.",
   "error.invalidRequest": "The service could not accept this message. Try again, or change it.",
   "error.busy": "Another reply is still being written. Wait for it to end, then try again.",

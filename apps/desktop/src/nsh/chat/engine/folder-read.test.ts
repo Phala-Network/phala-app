@@ -312,3 +312,28 @@ test("Stop closes folder access before confirmation, even after offline restart"
   expect(sent).toEqual([]);
   expect(restarted.selected(chat).length).toBe(1);
 });
+
+test("a missing key blocks only attached chats and recovery always waits for the user", async () => {
+  const host = sampleFolders();
+  let blocked: string | undefined = "noKeyStore";
+  let resets = 0;
+  const folders = createFolders("a", { ...host, control: async (account, request) => {
+    const { action, chat } = JSON.parse(request);
+    if (action === "folders" && blocked) return JSON.stringify({ blocked, attached: chat === "bound" });
+    if (action === "startOver") { resets++; blocked = undefined; return "null"; }
+    return host.control(account, request);
+  } }, idleService({ folder: async () => ({}) }), () => true);
+  await folders.refresh();
+  expect(folders.blocked()).toBe("noKeyStore");
+  expect(await folders.prepare("plain", turn)).toBe(undefined);
+  await expect(folders.prepare("bound", turn)).rejects.toThrow("key store");
+  await folders.startOver();
+  blocked = "lostKey";
+  expect(await folders.prepare("plain", turn)).toBe(undefined);
+  await expect(folders.prepare("bound", turn)).rejects.toThrow("key is missing");
+  expect(resets).toBe(0);
+  await folders.startOver();
+  expect(resets).toBe(1);
+  expect(folders.blocked()).toBe(undefined);
+  expect(await folders.prepare("bound", turn)).toBe(undefined);
+});

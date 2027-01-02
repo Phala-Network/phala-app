@@ -225,6 +225,8 @@ export type ChatErrorKind =
   /** Only invited people may use the service for now, and this account has not used a code yet. */
   | "notInvited"
   | "folderUnavailable"
+  | "folderKeyLost"
+  | "folderNoKeyStore"
   | "invalidRequest"
   /** The service has too many runs of this chat or account, or writes this reply itself right now. */
   | "busy"

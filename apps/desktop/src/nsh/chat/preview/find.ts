@@ -2,7 +2,7 @@
 // time, so nothing about it is stored or sent.
 import type { TextViewBlock, TextViewCodeBlock } from "nsh/base";
 import { liveText } from "../engine/live-text";
-import { textOf } from "../engine/tree";
+import { textOf, textWithSources } from "../engine/tree";
 import type { Message, Passage } from "../engine/types";
 import { readMarkdown } from "../markdown-document";
 
@@ -97,7 +97,7 @@ function writtenTitle(kind: PreviewKind, source: string): string | undefined {
 }
 
 /** In one line, and without marks that turn the direction of the text around it. */
-const titleOf = (kind: PreviewKind, source: string) => writtenTitle(kind, source)?.replace(/\s+/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, "").trim() || undefined;
+export const titleOf = (kind: PreviewKind, source: string) => writtenTitle(kind, source)?.replace(/\s+/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, "").trim() || undefined;
 
 /** The marks that open a code block. Most replies have none, and need not be read. */
 const FENCE = /^[ \t>*+\-\d.)]*(?:```|~~~)/m;
@@ -128,6 +128,12 @@ function foundIn(message: Message): Found {
 }
 
 export const itemsOf = (message: Message) => foundIn(message).items;
+
+/** What of a reply is edited: the document that it wrote, if that is one, or else all of it. */
+export function editedOf(message: Message): string {
+  const own = itemsOf(message).filter(({ kind, whole }) => kind === "document" && !whole);
+  return own.length === 1 ? own[0]!.source : textWithSources(message);
+}
 
 /** What takes the place of a code block. */
 export const itemInPlaceOf = (message: Message, code: string) => foundIn(message).inPlace.get(code);
@@ -195,5 +201,5 @@ export const needsOthers = (source: string) => NAMES.test(source)
 const ENDINGS: Record<PreviewKind, string> = { page: "html", drawing: "svg", diagram: "mmd", document: "md", reading: "txt" };
 
 /** A name for the file, from its title without what a file system would not take. */
-export const fileName = ({ kind, title }: PreviewItem, fallback: string) =>
+export const fileName = ({ kind, title }: Pick<PreviewItem, "kind" | "title">, fallback: string) =>
   `${(title ?? fallback).replace(/[\\/:*?"<>|\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").replace(/^[. ]+|[. ]+$/g, "").slice(0, 80) || "preview"}.${ENDINGS[kind]}`;

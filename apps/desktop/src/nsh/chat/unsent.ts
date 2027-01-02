@@ -306,7 +306,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
    */
   const take = (window: string, ifFree?: true) => new Promise<boolean>((resolve, reject) => {
     const [used, until] = [records!, closed];
-    used.alone(lockOf(window), async () => {
+    used.take(window, async () => {
       const left = await Promise.race([used.left(window), aborted]);
       // This one may be closed by now, or another window itself.
       if (!left || lifetime.aborted || used !== records) return resolve(true);
@@ -360,7 +360,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     // Nobody would free a lock that is taken from now on. What is still written belongs to a closed window at once.
     if (lifetime.aborted) return;
     const until = closed = new Promise<void>((resolve) => { close = resolve; });
-    await new Promise<void>((resolve, reject) => { records!.alone(lockOf(own), () => { resolve(); return until; }).catch(reject); });
+    await records.hold(until);
     page = await records.holder?.(lockOf(own));
     tellOfThis();
     await timely(read()).catch(missed);

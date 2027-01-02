@@ -4,6 +4,7 @@ import { Button, Field, Sheet } from "../ui";
 import { ask, canAsk, choose, confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
 import { savedChat } from "./address";
+import { documentTitle } from "./beside";
 import { deleteDate, overdue } from "./engine/auto-delete";
 import type { Asked } from "./engine/engine";
 import { fileName, toJson, toMarkdown } from "./engine/history";
@@ -119,15 +120,21 @@ export async function deleteMessage(store: ChatStore, { id: messageId }: Message
   const { length: count } = leaving;
   const following = offered.deleteFollowing && count > 1;
   const only = messages.every(({ id, erased }) => erased || id === message.id);
-  const about = temporary ? t("erase.temporary") : sentences(again && t("erase.changed"), t("erase.about"), store.links.warning([chat]), computerKeeps(store, [conversation], leaving));
+  const stays = store.beside.entries().filter(({ record }) => leaving.some(({ id }) => id === record.value.from));
+  const about = temporary ? t("erase.temporary") : sentences(again && t("erase.changed"), t("erase.about"), store.links.warning([chat]), computerKeeps(store, [conversation], leaving), stays.length > 0 && countText("document.stay", stays.length, { title: documentTitle(stays[0]!.record.value) }));
   const answer = await choose({
-    title: t("erase.title"), description: sentences(about, only ? t("erase.chat") : count > 1 && t("erase.mention")), note: temporary ? undefined : wayBack("message"), cancel: t("common.cancel"),
+    title: t("erase.title"), description: sentences(about, only && !store.beside.entries().length ? t("erase.chat") : count > 1 && t("erase.mention")), note: temporary ? undefined : wayBack("message"), cancel: t("common.cancel"),
     answers: [
       { id: "one", label: following ? t("erase.one") : t("common.delete"), destructive: true },
       ...following ? [{ id: "following" as const, label: t("erase.following", { count }), destructive: true }] : [],
+      ...stays.slice(0, 1).map(({ record }) => ({ id: "open" as const, label: t("preview.open", { title: documentTitle(record.value) }) })),
     ],
   });
   if (!answer) return false;
+  if (answer === "open") {
+    store.beside.open(stays[0]!);
+    return false;
+  }
   try {
     await store.engine.erase(asked, answer === "following");
     store.links.forget(new Set([chat]));
@@ -238,11 +245,14 @@ export async function prepareExport(store: ChatStore): Promise<{ gaps: string[];
   const { chats, partial, unread, waiting, unknown, heard } = await store.engine.readWhole();
   const { projects, missing } = await store.engine.wholeProjects();
   if (!chats.length) return undefined;
+  const { chats: whole, unread: damaged, missed } = await store.beside.withDocuments(chats);
+  const incomplete = new Set([...partial, ...damaged]);
   const { settingsUnreadable } = store.history();
   const given = chats.flatMap(({ messages }) => messages.flatMap(filesGivenIn));
   const gaps = [
     !heard && t("export.unheard"),
-    partial.size && t("export.partial", { chats: named(chats.filter(({ id }) => partial.has(id)).map(({ title }) => title)) }),
+    incomplete.size && t("export.partial", { chats: named(chats.filter(({ id }) => incomplete.has(id)).map(({ title }) => title)) }),
+    missed && t("export.documents"),
     unread.length && t("export.chatsMissing", { chats: named(unread.map(({ title }) => title)) }),
     waiting && countText("export.waiting", waiting),
     unknown && countText("list.unreadable", unknown),
@@ -251,7 +261,7 @@ export async function prepareExport(store: ChatStore): Promise<{ gaps: string[];
     settingsUnreadable && t("export.settingsMissing"),
   ].filter((gap) => typeof gap === "string");
   const at = Date.now();
-  return { gaps, at, content: toJson(chats, projects, settingsUnreadable ? { instructions: "" } : store.settings(), at, partial) };
+  return { gaps, at, content: toJson(whole, projects, settingsUnreadable ? { instructions: "" } : store.settings(), at, incomplete) };
 }
 
 /** A backup that silently misses a chat is worse than none: what is not in it is named first. */

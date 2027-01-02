@@ -196,6 +196,8 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     store.unsent.writeDraft((draft) => ({ ...draft, attachments: draft.attachments.filter((item) => item.id !== id) }));
   };
   const wrongModel = () => store.unreadable(attachments(), props.editing?.asks.model);
+  /** The document that goes along. */
+  const document = () => props.editing ? undefined : store.along();
   let left = false;
   effect(() => {
     if (lifecycle() !== "active") left = true;
@@ -356,7 +358,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   /** Somebody dictates into the empty field. The bar then takes its row, so that the box does not move. What went wrong needs more room. */
   const listens = () => Boolean(dictation()) && !text() && dictation()!.state().step !== "failed";
   /** One row, as long as there is nothing but one line of words: the field between its buttons. Else the text has the whole width, and the buttons stand below it. They all stay the same ones when that changes, with the keyboard's place and an open menu. */
-  const slim = () => fits() && !attachments().length && !reading().length && !cramped() && !props.editing && (!dictation() || listens()) && !researches() && !problems().length && !wrongModel() && !waits();
+  const slim = () => fits() && !document() && !attachments().length && !reading().length && !cramped() && !props.editing && (!dictation() || listens()) && !researches() && !problems().length && !wrongModel() && !waits();
 
   /** Such a chat is only read. What was written for it is back once it is restored. */
   const binned = () => Boolean(store.selected().binnedUntil);
@@ -381,7 +383,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
             <IconButton ghost size="sm" label={t("composer.cancelEditing")} icon={icons.x} onPress={props.onEditEnd} />
           </View>
         </If>
-        <If when={!cramped() && attachments().length + reading().length}>
+        <If when={!cramped() && (attachments().length + reading().length || document())}>
           <Scroll horizontal fadingEdgeLength={FADE} keyboardShouldPersistTaps="handled" class="shrink-0 cursor-default" contentClass="flex-row gap-2 px-2 pt-2">
             <Each of={attachments()} key={({ id }) => id}>
               {(item) => (
@@ -391,6 +393,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
                 </View>
               )}
             </Each>
+            <If when={document()}>{(file) => <AttachmentChip attachment={file()} about={t(store.documentFits(file()) ? "document.goes" : "document.stays")} onRemove={() => { store.unsent.holdBack(store.selected().id); store.beside.takeOff(); refocus(); }} />}</If>
             <Each of={reading()} key={({ id }) => id}>{(item) => <View ref={(view: ViewRef) => showAdded(item().id, view)}><ReadingChip reading={item()} /></View>}</Each>
           </Scroll>
         </If>

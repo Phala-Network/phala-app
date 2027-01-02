@@ -1,6 +1,7 @@
 import { platform as device } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import { mainWindow } from "./main-window";
+import { mayQuit } from "./quit";
 import { SETTINGS_WINDOW } from "./settings-window";
 import { ServiceError } from "../shared/lib/error-message";
 let PapHost: typeof import("pap-host").PapHost;
@@ -81,10 +82,10 @@ export async function createBackend(): Promise<Backend> {
     setCliRegistration: (installed) => invoke("set_cli_registration", { installed }),
     takeSupervisionNotice: () => invoke("take_supervision_notice"),
     // The host exits once the background service has stopped.
-    stopAllAndQuit: () => invoke("stop_all_and_quit"),
+    stopAllAndQuit: async () => { if (await mayQuit()) await invoke("stop_all_and_quit"); },
     closeWindow,
     // The app's own Quit lets the host finish its full cleanup before it exits.
-    quit: () => invoke("quit_app"),
+    quit: async () => { if (await mayQuit()) await invoke("quit_app"); },
     relaunch: () => invoke("relaunch_app"),
     copyText: (text, secret = false) => invoke("copy_text", { text, secret }),
     selectProfileBackup: () => invoke("select_profile_backup"),

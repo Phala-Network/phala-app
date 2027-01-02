@@ -107,6 +107,8 @@ pub struct Config {
     /// Whether clients are told that a run may have a limit of its own. It is kept in any
     /// case, but an instance from before it would count such runs as messages.
     pub limited_runs: bool,
+    /// Offer documents beside chats.
+    pub documents: bool,
     /// Without it no closed device is told of anything.
     pub push: Option<PushConfig>,
     /// Web origins that may call the service.
@@ -195,6 +197,7 @@ struct State {
     search: Option<search::Search>,
     computers: Option<computer::Computers>,
     limited_runs: bool,
+    documents: bool,
     push: Option<push::Push>,
     /// Notices that wait or are on their way.
     notices: TaskTracker,
@@ -258,6 +261,7 @@ impl App {
             search: None,
             computers: None,
             limited_runs: false,
+            documents: false,
             push: None,
             notices: TaskTracker::new(),
             allowances: allowances::Allowances::default(),
@@ -328,6 +332,7 @@ pub async fn start(config: Config, database: PgConnectOptions) -> Result<Instanc
             .map(|search| search::Search::new(search, http)),
         computers,
         limited_runs: config.limited_runs,
+        documents: config.documents,
         push,
         notices: TaskTracker::new(),
         allowances: allowances::Allowances::default(),

@@ -5,14 +5,15 @@ import { offeredLinks } from "./links";
 import { cleanName } from "./names";
 import { askMemory, memoryText, ownWords, withAnswer } from "./memory";
 import type { Records } from "./records";
-import { beginRun } from "./reply";
+import { applyEvent, beginRun, weakest } from "./reply";
 import { isPlan, plannedFor, withoutReport } from "./research";
+import { cleanPassage, type Passage, rewriteInstructions, rewriteQuestion } from "./rewrite";
 import type { Start } from "./runs";
 import { allowsComputer, type Chats } from "./state";
 import { mergeItems } from "./stored";
 import { activePath, append, attachmentsOf, isWholeFile, textOf, versionsOf } from "./tree";
 import { type Bytes, utf8 } from "../service/bytes";
-import type { AssistantMessage, ChatSettings, ChatTransport, Conversation, Features, FilePart, Memory, Turn } from "./types";
+import { ChatError, type AssistantMessage, type ChatSettings, type ChatTransport, type Conversation, type Features, type FilePart, type Memory, type Turn } from "./types";
 
 export interface AskingOptions {
   transport: ChatTransport;
@@ -207,6 +208,41 @@ export function createAsking(options: AskingOptions) {
     if (on && next !== memories && !lifetime.signal.aborted && find(id)) setMemory({ memories: next });
   };
 
+  /**
+   * Has a model write one passage of a document anew, in a run that is not stored. Rejects when it
+   * could not, or only in part, so that nothing is changed then.
+   */
+  const rewrite = async (passage: Passage, wish: string, model: string, signal: AbortSignal): Promise<{ text: string; verified: boolean }> => {
+    const at = now();
+    const turn: Turn = {
+      id: uuidv7(at), model, instructions: rewriteInstructions,
+      messages: [{ role: "user", id: newId(), parentId: null, createdAt: at, parts: [{ type: "text", text: rewriteQuestion(passage, wish) }] }],
+    };
+    let reply = beginRun({ role: "assistant", id: newId(), parentId: null, createdAt: at, model, status: "streaming", parts: [], responses: [], run: { id: turn.id, cursor: 0, at, state: "open" } }, { id: turn.id, startedAt: at });
+    const stopped = AbortSignal.any([signal, lifetime.signal]);
+    const stop = () => void transport.cancel(turn.id).catch(() => {});
+    stopped.addEventListener("abort", stop, { once: true });
+    try {
+      stopped.throwIfAborted();
+      await answered(transport.start(turn, stopped));
+      let [finished, ended] = [false, false];
+      for await (const item of transport.follow(turn.id, 0, stopped)) {
+        if (item === "alive") continue;
+        reply = applyEvent(reply, item);
+        finished ||= item.event.type === "finish" && !item.event.truncated;
+        ended ||= item.event.type === "end" && item.event.state === "done";
+      }
+      stopped.throwIfAborted();
+      if (reply.error) throw new ChatError(reply.error.kind, reply.error.message);
+      const text = cleanPassage(textOf(reply), passage.text);
+      if (!finished || !ended || !text) throw new ChatError("interrupted", "The passage is not whole.");
+      const found = await Promise.all(reply.responses.flatMap(({ receipt }) => receipt ? answered(transport.check(receipt, model, stopped)).catch(() => ({ state: "unreachable" as const })) : []));
+      return { text, verified: weakest(reply.responses, found)?.state === "verified" };
+    } finally {
+      stopped.removeEventListener("abort", stop);
+    }
+  };
+
   /** Starts a run that writes a reply already in the conversation. */
   const run = (id: string, before: AssistantMessage, { resume, again }: { resume?: boolean; again?: Again } = {}) => {
     const research = again ? undefined : plannedFor(find(id)!, before);
@@ -293,5 +329,5 @@ export function createAsking(options: AskingOptions) {
     return open();
   };
 
-  return { wishes, filesFor, computerNow, awaitComputer, prepareComputer, setMemory, remember, makeRoom, goOn, answer, run, free };
+  return { wishes, filesFor, computerNow, awaitComputer, prepareComputer, setMemory, remember, rewrite, makeRoom, goOn, answer, run, free };
 }

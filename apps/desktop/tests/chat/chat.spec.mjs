@@ -2877,3 +2877,204 @@ test("an edit that is still on its way in one tab is not offered in another", as
   await expect(other.getByText("Checking delivery…")).toHaveCount(0);
   await expect(other.getByRole("textbox", { name: "Edit message" })).toHaveCount(0);
 });
+
+const paper = (page) => page.getByTestId("document");
+const saved = (page, text) => expect(page.getByTestId("saved")).toHaveText(text, { timeout: 20_000 });
+/** Opens a copy of the last reply, to write in. */
+async function editReply(page) {
+  await page.getByRole("button", { name: "More actions" }).last().click();
+  await page.getByRole("menuitem", { name: "Edit as document" }).click();
+  await expect(paper(page)).toBeVisible();
+}
+async function typeAtEnd(page, text) {
+  await paper(page).click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type(text);
+}
+async function documentsOf(page) {
+  await page.getByRole("button", { name: "Documents", exact: true }).click();
+  return page.getByRole("dialog", { name: "Documents" });
+}
+async function inDocument(list, title, item) {
+  await list.getByRole("button", { name: `Options for ${title}` }).click();
+  await list.page().getByRole("menuitem", { name: item }).click();
+}
+
+test("a document beside the chat is there after a reload and in another tab, also what was typed just before", async ({ page, context }) => {
+  await setUp(page, newUser());
+  await startChat(page, "Dear Mr. Wang");
+  await editReply(page);
+  await saved(page, "A copy of the reply. It is saved once you change it.");
+  await typeAtEnd(page, " one");
+  await saved(page, "Only on this device");
+  await saved(page, "Saved");
+  await typeAtEnd(page, " two");
+  await saved(page, "Only on this device");
+  await page.reload();
+  const open = (at, list) => list.getByRole("button", { name: "Open You said: Dear Mr. Wang one two" }).click();
+  await open(page, await documentsOf(page));
+  await expect(paper(page)).toHaveText("You said: Dear Mr. Wang one two");
+  await saved(page, "Saved");
+  // The one without words of its own shows the newer text.
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await open(other, await documentsOf(other));
+  await typeAtEnd(other, " three");
+  await other.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(paper(page)).toHaveText("You said: Dear Mr. Wang one two three", { timeout: 30_000 });
+  // Both write: each text stays.
+  const rest = await documentsOf(other);
+  await rest.getByRole("button", { name: /^Open You said/ }).click();
+  await Promise.all([typeAtEnd(page, " here"), typeAtEnd(other, " there")]);
+  for (const each of [page, other]) await each.getByRole("button", { name: "Done", exact: true }).click();
+  const list = await documentsOf(page);
+  await expect(list.getByRole("button", { name: /^Open / })).toHaveCount(2, { timeout: 30_000 });
+  await expect(list.getByRole("button", { name: /^Open .* \(copy\)$/ })).toHaveCount(1);
+  for (const end of ["here", "there"]) await expect(list.getByRole("button", { name: new RegExp(`^Open .* three ${end}( \\(copy\\))?$`) })).toHaveCount(1);
+});
+
+test("a document beside the chat is written on without a connection, and saved once it is back", async ({ page }) => {
+  await setUp(page, newUser());
+  await startChat(page, "Dear Mr. Wang");
+  await editReply(page);
+  const back = await cutOff(page);
+  await typeAtEnd(page, " offline");
+  await saved(page, "Only on this device");
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.reload();
+  let list = await documentsOf(page);
+  await expect(list.getByText("Only on this device")).toBeVisible();
+  back();
+  await page.context().setOffline(true);
+  await page.context().setOffline(false);
+  await expect(list.getByText("Saved", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await page.reload();
+  list = await documentsOf(page);
+  await expect(list.getByRole("button", { name: "Open You said: Dear Mr. Wang offline" })).toBeVisible();
+});
+
+test("a passage of a document beside the chat is written anew by the model as one step, and Stop leaves it as it was", async ({ page }) => {
+  await setUp(page, newUser());
+  await startChat(page, "Dear Mr. Wang");
+  await editReply(page);
+  await typeAtEnd(page, " one");
+  await useModel(page, "Slow");
+  const ask = async () => {
+    await paper(page).click();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.getByRole("button", { name: "Shorter" }).click();
+  };
+  await ask();
+  await expect(page.getByText("Writing…")).toBeVisible();
+  await page.keyboard.type("lost");
+  await page.getByRole("toolbar", { name: "Change the selected text" }).getByRole("button", { name: "Stop" }).click();
+  await expect(page.getByText("Writing…")).toHaveCount(0);
+  await expect(paper(page)).toHaveText("You said: Dear Mr. Wang one");
+  await useModel(page, "Echo");
+  await ask();
+  await expect(paper(page)).toHaveText("Better: You said: Dear Mr. Wang one");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(paper(page)).toHaveText("You said: Dear Mr. Wang one");
+});
+
+test("a deleted document beside the chat comes back, stays when its reply goes, and words for one deleted elsewhere are kept", async ({ page, browser }) => {
+  const user = newUser();
+  const code = await setUp(page, user);
+  const address = await startChat(page, "Dear Mr. Wang");
+  await editReply(page);
+  await typeAtEnd(page, " one");
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  const title = "You said: Dear Mr. Wang one";
+  let list = await documentsOf(page);
+  await expect(list.getByText("Saved", { exact: true })).toBeVisible();
+  await inDocument(list, title, "Delete");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(list.getByRole("button", { name: `Open ${title}` })).toBeVisible();
+  await inDocument(list, title, "Delete");
+  await list.getByRole("button", { name: `Restore ${title}` }).click();
+  await expect(list.getByRole("button", { name: `Open ${title}` })).toBeVisible();
+  await list.getByRole("button", { name: "Close" }).click();
+  // The dialog of the reply says that it stays, and leads to it.
+  const remove = async () => {
+    await page.getByRole("button", { name: "More actions" }).last().click();
+    await page.getByRole("menuitem", { name: "Delete…" }).click();
+    return page.getByRole("alertdialog");
+  };
+  await expect(page.getByRole("button", { name: "Documents", exact: true })).toBeVisible();
+  const question = await remove();
+  await expect(question).toContainText(`The document “${title}” stays.`);
+  await question.getByRole("button", { name: `Open ${title}` }).click();
+  await expect(paper(page)).toHaveText(title);
+  await (await remove()).getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByRole("button", { name: "More actions" })).toHaveCount(1);
+  // Another device deletes it while words wait here.
+  const other = await newDevice(browser);
+  await signIn(other, user);
+  await unlock(other, code);
+  await other.goto(address);
+  const back = await cutOff(page);
+  await typeAtEnd(page, " two");
+  await saved(page, "Only on this device");
+  list = await documentsOf(other);
+  await inDocument(list, title, "Delete");
+  await expect(list.getByRole("button", { name: `Restore ${title}` })).toBeVisible();
+  back();
+  await expect(page.getByText("Deleted elsewhere. Keep as a new document, or delete?")).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: "Keep", exact: true }).click();
+  await saved(page, "Saved");
+  await expect(list.getByRole("button", { name: `Open ${title} two (copy)` })).toBeVisible({ timeout: 30_000 });
+  // Deleted there once more, and here as well: nothing of it goes with the next question.
+  const again = await cutOff(page);
+  await typeAtEnd(page, " three");
+  await saved(page, "Only on this device");
+  await inDocument(list, `${title} two (copy)`, "Delete");
+  await expect(list.getByRole("button", { name: `Restore ${title} two (copy)` })).toBeVisible();
+  again();
+  await expect(page.getByText("Deleted elsewhere. Keep as a new document, or delete?")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("Goes with your question")).toHaveCount(0);
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(paper(page)).toHaveCount(0);
+  await expect(page.getByText("Goes with your question")).toHaveCount(0);
+  // A chat without a message still leads to its document, also on a phone.
+  await list.getByRole("button", { name: `Restore ${title}`, exact: true }).click();
+  await expect(page.getByRole("button", { name: "Documents", exact: true })).toBeVisible({ timeout: 30_000 });
+  await (await remove()).getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByRole("button", { name: "More actions" })).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("navigation", { name: "Chats" })).toHaveCount(0);
+  await page.getByRole("button", { name: /^Options for/ }).click();
+  await page.getByRole("menuitem", { name: "Documents" }).click();
+  await expect(page.getByRole("dialog", { name: "Documents" }).getByRole("button", { name: `Open ${title}`, exact: true })).toBeVisible();
+});
+
+test("words of a document beside the chat that are on the page alone keep it from closing unasked", async ({ page }) => {
+  await page.addInitScript(() => {
+    const { put } = IDBObjectStore.prototype;
+    IDBObjectStore.prototype.put = function (...value) {
+      if (window.isFull) throw new DOMException("Full", "QuotaExceededError");
+      return put.apply(this, value);
+    };
+  });
+  await setUp(page, newUser());
+  await startChat(page, "Dear Mr. Wang");
+  await editReply(page);
+  const asked = [];
+  page.on("dialog", (dialog) => { asked.push(dialog.type()); void dialog.accept(); });
+  const back = await cutOff(page);
+  // The app itself runs in a frame of the page.
+  for (const frame of page.frames()) await frame.evaluate(() => { window.isFull = true; });
+  await typeAtEnd(page, " one");
+  await page.waitForTimeout(1000);
+  await saved(page, "Not saved");
+  await page.reload();
+  expect(asked).toEqual(["beforeunload"]);
+  // What is safe asks nothing.
+  back();
+  await page.reload();
+  await expect(encrypted(page)).toBeVisible();
+  await editReply(page);
+  await typeAtEnd(page, " two");
+  await saved(page, "Only on this device");
+  await page.reload();
+  expect(asked).toHaveLength(1);
+});

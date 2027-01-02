@@ -61,6 +61,8 @@ const sameWords = (a: Draft, b: Draft) => a.text === b.text && a.research === b.
 const images = (item?: Draft) => item?.attachments.filter((part) => part.type === "image") ?? [];
 
 const ITEM = "item-";
+export const SESSION = "session-";
+const earlier = (key: string) => !key.startsWith(ITEM) && !key.startsWith(SESSION);
 const keyOf = (id: string) => ITEM + id;
 /** Held by a window while it lives. */
 export const lockOf = (window: string) => `window/${window}`;
@@ -82,9 +84,18 @@ async function messagesIn({ chat: place, revision, data }: ChatRecord): Promise<
   return text.trim() || attachments.length ? [...all, { id: await idOf(`${place} ${revision} ${data}`), place, chat, order: 0, state: "draft", text, attachments, research }] : all;
 }
 
+/** A window holds its own lock for life. A second window can take what it left only under that same lock. */
+export function draftWindow(storage: ChatStorage, window: string) {
+  const alone = storage.alone ?? inTurns();
+  const take = (other: string, work: () => Promise<void>, ifFree?: true) => alone(lockOf(other), work, ifFree);
+  const hold = (until: Promise<void>, ifFree?: true) => new Promise<boolean>((resolve, reject) => {
+    take(window, () => { resolve(true); return until; }, ifFree).then(() => resolve(false), reject);
+  });
+  return { alone, take, hold, holder: storage.holder };
+}
+
 /** `window`: the id of this one. */
 export function createRecords(storage: ChatStorage, window: string) {
-  const alone = storage.alone ?? inTurns();
   /** The messages of this window, and those that it goes on with, as they are on the device. */
   const known = new Map<string, { revision: number; item: Stored }>();
   /** What is being written just now. It may be on the device already. */
@@ -158,7 +169,7 @@ export function createRecords(storage: ChatStorage, window: string) {
       unfinished.clear();
       const heads = await storage.heads();
       for (const { chat, revision, data } of heads) {
-        if (chat.startsWith(ITEM)) continue;
+        if (!earlier(chat)) continue;
         let messages: readonly Unsent[];
         try { messages = await messagesIn({ chat, id: chat, revision, data }); } catch { continue; }
         try {
@@ -182,12 +193,12 @@ export function createRecords(storage: ChatStorage, window: string) {
   };
 
   return {
-    alone, holder: storage.holder, fill,
+    ...draftWindow(storage, window), fill,
     has: (id: string) => known.has(id),
     /** The other windows that something on this device belongs to. The last one that wrote comes first. */
     async windows() {
       const { heads, items } = await readAll();
-      return new Set([...items.map(({ item }) => item.window), ...heads.some(({ chat }) => !chat.startsWith(ITEM)) ? [OLD] : []].filter((other) => other !== window));
+      return new Set([...items.map(({ item }) => item.window), ...heads.some(({ chat }) => earlier(chat)) ? [OLD] : []].filter((other) => other !== window));
     },
     /** What a closed window left, the newest first. Whoever asks holds its lock, until none of it `isLeft`. `whole`: nothing is there that could be read later. */
     async left(other: string) {

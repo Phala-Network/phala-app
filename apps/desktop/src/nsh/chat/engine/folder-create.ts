@@ -15,6 +15,8 @@ interface Document {
   numeric?: number[][];
   /** UTF-16 offsets into content, for marking hidden characters. */
   invisible?: number[];
+  /** UTF-16 offsets in the final cell text, indexed by row and column. */
+  cellInvisible?: number[][][];
 }
 export interface Question extends Document {
   chat: string;
@@ -23,6 +25,10 @@ export interface Question extends Document {
   grant: string;
   allow: () => void;
   deny: () => void;
+}
+
+function invisibleOffsets(content: string) {
+  return Array.from(content.matchAll(/(?![ \n])[\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu), (match) => match.index);
 }
 
 // Keep the synchronous card and Manual display in step with the native
@@ -47,14 +53,14 @@ function table(path: string, rows: string[][]) {
       return cell.replace(/((?:^|[;|\t\r\n])(?:(?![\t\r\n])["\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}])*)([=+@＝＋－＠-])/gu, "$1'$2");
     });
   });
-  return csv ? { rows: cells } : { rows: cells, numeric };
+  const cellInvisible = cells.map((row) => row.map(invisibleOffsets));
+  return { rows: cells, cellInvisible, ...(csv ? {} : { numeric }) };
 }
 
 function document({ folder, path, content, rows }: ToolPart["input"]): Document | undefined {
   if (typeof folder !== "number" || !Number.isSafeInteger(folder) || folder < 0 || typeof path !== "string") return;
   if (/\.(md|txt)$/i.test(path) && typeof content === "string" && rows === undefined) {
-    const invisible = Array.from(content.matchAll(/(?![ \n])[\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu), (match) => match.index);
-    return { folder, path, content, invisible };
+    return { folder, path, content, invisible: invisibleOffsets(content) };
   }
   if (/\.(csv|xlsx)$/i.test(path) && content === undefined && Array.isArray(rows) && rows.length
     && rows.every((row) => Array.isArray(row) && row.length && row.every((value) => typeof value === "string"))) return { folder, path, ...table(path, rows) };

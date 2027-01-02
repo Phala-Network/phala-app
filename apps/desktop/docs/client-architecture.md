@@ -120,11 +120,14 @@ once per backend version.
   XLSX integers and decimals with an optional minus and up to 15 significant
   digits are numeric. Padded identifiers, explicit plus signs and other
   formatted values stay text. The writer never creates formulas. CSV guards
-  formula signs after alternate separators and line breaks too. Manual and
-  cards show the resulting cells, numeric column indexes per XLSX row and
-  UTF-16 offsets of invisible text characters. Hidden paths, app bundles,
-  automatic instructions, misleading or reserved names and Windows network
-  destinations are refused. Failed attempts count toward the 32-step limit.
+  formula signs after alternate separators, line breaks and opening quotes.
+  Manual and cards show the resulting cells and numeric XLSX columns.
+  Hidden character offsets use UTF-16 in text (`invisible`) and in each
+  displayed cell (`cellInvisible[row][column]`). Picked roots can contain
+  emoji joiners. Model-supplied names must remain visible. Hidden paths,
+  app bundles, automatic instructions, reserved names and Windows network
+  destinations are refused. Windows checks the long names of opened folders
+  before staging and publishing. Failed attempts count toward the 32-step limit.
   The staged file is flushed, read back and published exclusively. Sealed
   receipts record its grant, relative path, identity and SHA-256 digest.
   On opening the journal, discard a chat’s receipts after 30 days without

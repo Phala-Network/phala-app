@@ -104,6 +104,12 @@ impl SealedValues {
 
     /// Reads everything saved for an account, with a new key on its first use.
     pub fn open(&self, account: &str) -> io::Result<Opened> {
+        self.open_selected(account, None)
+    }
+
+    // A folder journal can refer to many large snapshots. Decrypt only the
+    // requested item, still checking key loss against the entire directory.
+    pub(crate) fn open_selected(&self, account: &str, key: Option<&str>) -> io::Result<Opened> {
         let mut state = self.lock();
         let dir = self.account_dir(account);
         let files = files(&dir)?;
@@ -115,14 +121,42 @@ impl SealedValues {
         };
         let mut items = Vec::new();
         let mut unreadable = 0;
+        let had_files = !files.is_empty();
+        let selected = key.map(|k| dir.join(file_name(k)));
         for path in files {
+            if selected.as_ref().is_some_and(|only| *only != path) {
+                continue;
+            }
             match unseal(&cipher, &dir, &path) {
                 Some(item) => items.push(item),
                 None => unreadable += 1,
             }
         }
+        if had_files && items.is_empty() && key.is_some() {
+            unreadable = unreadable.max(1);
+        }
         state.ciphers.insert(account.into(), cipher);
         Ok(Opened::Ready { items, unreadable })
+    }
+
+    #[cfg(feature = "folder-read")]
+    pub(crate) fn discard_unreferenced(
+        &self,
+        account: &str,
+        keys: impl Iterator<Item = String>,
+    ) -> io::Result<()> {
+        let state = self.lock();
+        let cipher = state.ciphers.get(account).ok_or_else(not_open)?;
+        let dir = self.account_dir(account);
+        let keep: std::collections::HashSet<_> = keys.map(|k| dir.join(file_name(&k))).collect();
+        for path in files(&dir)? {
+            if !keep.contains(&path)
+                && unseal(cipher, &dir, &path).is_some_and(|(k, _)| k.starts_with("copy."))
+            {
+                remove(&path)?;
+            }
+        }
+        Ok(())
     }
 
     /// Only presence is needed to prevent sending an attached question when

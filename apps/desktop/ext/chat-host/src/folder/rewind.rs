@@ -8,6 +8,7 @@ use journal::{Entry, Rewind};
 impl Store<'_> {
     pub fn recovery(&self) -> io::Result<Value> {
         let pending = self.with(false, |_, p| {
+            p.cleanup(self.values, &format!("chat folders.{}", self.account))?;
             Ok(p.journal
                 .entries
                 .iter()
@@ -166,8 +167,7 @@ impl Store<'_> {
             let [newer, older] = pair else {
                 return Err(denied());
             };
-            let [before, _] = newer.change.as_ref().ok_or_else(denied)?;
-            if hash(before.as_bytes()) != older.hash
+            if newer.previous != older.hash
                 || newer.grant != older.grant
                 || newer.path != older.path
             {
@@ -182,11 +182,16 @@ impl Store<'_> {
                 .ok_or_else(denied)
         })?;
         let id = entry.identity.clone().ok_or_else(denied)?;
-        let mut file = match Open::new(&grant, &entry.path, id, entry.change.is_some()) {
+        let mut file = match Open::new(
+            &grant,
+            &entry.path,
+            id,
+            entry.kind == journal::Kind::Changed,
+        ) {
             Ok(file) => file,
             Err(e)
                 if record.started
-                    && entry.change.is_none()
+                    && entry.kind == journal::Kind::Made
                     && e.kind() == io::ErrorKind::NotFound =>
             {
                 return Ok(())
@@ -195,7 +200,7 @@ impl Store<'_> {
         };
         let actual = file.bytes()?;
         if hash(&actual) != entry.hash {
-            let [before, after] = entry.change.as_ref().ok_or_else(denied)?;
+            let [before, after] = self.copies(entry)?;
             if !record.started {
                 return Err(denied());
             }
@@ -216,9 +221,9 @@ impl Store<'_> {
             Ok(())
         })?;
         checkpoint("undo-intent");
-        if let Some([before, _]) = &entry.change {
-            file.publish(&actual, before.as_bytes())?;
-        } else {
+        if entry.kind == journal::Kind::Changed {
+            file.publish(&actual, self.copies(entry)?[0].as_bytes())?;
+        } else if entry.kind == journal::Kind::Made {
             if file.bytes()? != actual {
                 return Err(denied());
             }

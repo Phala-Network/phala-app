@@ -49,6 +49,9 @@ struct Grant {
 #[derive(Default, Serialize, Deserialize)]
 struct Permissions {
     grants: Vec<Grant>,
+    // A batch 2 reader requires "runs". Refuse downgrade even when no
+    // snapshots remain, so it cannot strip the entry kind or grant scope.
+    #[serde(rename = "sessions", alias = "runs")]
     runs: HashMap<String, Run>,
     #[serde(default)]
     journal: journal::Journal,
@@ -229,7 +232,11 @@ impl Handles {
 
 impl Permissions {
     fn load(values: &SealedValues, place: &str) -> io::Result<Self> {
-        Self::opened(values, place, values.open(place)?)
+        Self::opened(
+            values,
+            place,
+            values.open_selected(place, Some("permissions"))?,
+        )
     }
 
     fn opened(values: &SealedValues, place: &str, opened: Opened) -> io::Result<Self> {
@@ -243,7 +250,27 @@ impl Permissions {
         items.retain(|(key, _)| !key.starts_with("attached."));
         let mut saved = match items.as_slice() {
             [] => Self::default(),
-            [(key, text)] if key == "permissions" => serde_json::from_str(text)?,
+            [(key, text)] if key == "permissions" => {
+                let mut data: Value = serde_json::from_str(text)?;
+                // Batch 2 creations always journaled a staging name. Never
+                // classify a legacy edit (bare UUID) as a creation.
+                if data.get("runs").is_some() {
+                    if let Some(entries) = data
+                        .pointer_mut("/journal/entries")
+                        .and_then(Value::as_array_mut)
+                    {
+                        for e in entries {
+                            if e.get("change").is_some()
+                                || !e["temporary"].as_str().is_some_and(|t| t.ends_with(".tmp"))
+                            {
+                                return Err(denied());
+                            }
+                            e["kind"] = json!("made");
+                        }
+                    }
+                }
+                serde_json::from_value(data)?
+            }
             _ => return Err(denied()),
         };
         let before = saved.runs.len();
@@ -251,9 +278,34 @@ impl Permissions {
         let expired = saved.runs.len() != before;
         let expired = saved.journal.prune(SystemTime::now()) || expired;
         if expired {
-            values.set(place, "permissions", &serde_json::to_string(&saved)?)?;
+            saved.save(values, place)?;
         }
         Ok(saved)
+    }
+
+    fn save(&self, values: &SealedValues, place: &str) -> io::Result<()> {
+        values.set(place, "permissions", &serde_json::to_string(self)?)?;
+        self.cleanup(values, place)
+    }
+
+    fn cleanup(&self, values: &SealedValues, place: &str) -> io::Result<()> {
+        let markers = self
+            .grants
+            .iter()
+            .flat_map(|g| &g.chats)
+            .map(|id| format!("attached.{id}"));
+        let copies = self
+            .journal
+            .entries
+            .iter()
+            .filter(|e| e.kind == journal::Kind::Changed)
+            .flat_map(|e| e.keys());
+        values.discard_unreferenced(
+            place,
+            std::iter::once("permissions".into())
+                .chain(markers)
+                .chain(copies),
+        )
     }
 
     fn selected(&self, chat: &str) -> Vec<&Grant> {

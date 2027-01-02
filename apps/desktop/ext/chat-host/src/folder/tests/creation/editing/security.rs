@@ -18,3 +18,86 @@ fn csv_checks_only_new_or_altered_cells() {
         }
     });
 }
+
+const PLACE: &str = "chat folders.a";
+fn saved(store: &Store) -> Value {
+    let Opened::Ready { items, .. } = store.values.open(PLACE).unwrap() else {
+        panic!()
+    };
+    let (_, text) = items.iter().find(|(key, _)| key == "permissions").unwrap();
+    serde_json::from_str(text).unwrap()
+}
+
+fn edited(store: &Store, root: &Path) -> PathBuf {
+    let file = root.join("mine.md");
+    fs::write(&file, "my own text").unwrap();
+    read(store, "r", "mine.md");
+    assert_eq!(
+        change(store, "r", "s", "mine.md", "my own", "edited")["text"],
+        "Changed."
+    );
+    finish(store, "r");
+    file
+}
+
+#[test]
+fn older_readers_must_refuse_and_missing_kind_never_trashes() {
+    with_store(|store, root| {
+        let file = edited(store, root);
+        let Opened::Ready { items, .. } = store.values.open(PLACE).unwrap() else {
+            panic!()
+        };
+        // Batch 2 accepts only permissions and attachment markers.
+        assert!(items
+            .iter()
+            .any(|(k, _)| k != "permissions" && !k.starts_with("attached.")));
+        let mut data = saved(store);
+        assert!(data.get("runs").is_none());
+        assert_eq!(
+            items
+                .iter()
+                .filter(|(key, _)| key.starts_with("copy."))
+                .count(),
+            2
+        );
+        let entry = data["journal"]["entries"][0].as_object_mut().unwrap();
+        assert!(!entry.contains_key("change"));
+        assert!(entry.remove("kind").is_some());
+        store
+            .values
+            .set(PLACE, "permissions", &data.to_string())
+            .unwrap();
+        assert!(store
+            .rewind("one", "w", "prepare", Some(json!({"runs":["r"]})))
+            .is_err());
+        assert_eq!(fs::read(file).unwrap(), b"edited text");
+    });
+}
+
+#[test]
+fn quota_is_shared_by_runs_and_releases_only_unreferenced_copies() {
+    with_store(|store, root| {
+        let file = edited(store, root);
+        let mut data = saved(store);
+        let receipt = &mut data["journal"]["entries"][0];
+        receipt["size"] = json!(64 * 1024 * 1024);
+        store
+            .values
+            .set(PLACE, "permissions", &data.to_string())
+            .unwrap();
+        begin(store, root, "one", "later");
+        read(store, "later", "mine.md");
+        let reply = change(store, "later", "next", "mine.md", "edited", "new");
+        assert!(reply["text"].as_str().unwrap().contains("64 MiB"));
+        assert_eq!(fs::read(file).unwrap(), b"edited text");
+        store
+            .control(Action::Gone {
+                chats: vec!["one".into()],
+            })
+            .unwrap();
+        let Opened::Ready { items, .. } = store.values.open(PLACE).unwrap() else {
+            panic!()
+        };
+        assert!(!items.iter().any(|(_, v)| v.contains("my own text")));
+    });
+}

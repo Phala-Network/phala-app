@@ -90,8 +90,7 @@ impl<'a> Store<'a> {
             for chat in after.difference(&before) {
                 self.values.set(&place, &format!("attached.{chat}"), "")?;
             }
-            self.values
-                .set(&place, "permissions", &serde_json::to_string(&permissions)?)?;
+            permissions.save(self.values, &place)?;
             for chat in before.difference(&after) {
                 self.values.remove(&place, &format!("attached.{chat}"))?;
             }
@@ -103,7 +102,7 @@ impl<'a> Store<'a> {
     fn folders(&self, chat: Option<String>, reset: bool) -> io::Result<Value> {
         let mut handles = self.handles.lock().map_err(|_| denied())?;
         let place = format!("chat folders.{}", self.account);
-        let opened = self.values.open(&place)?;
+        let opened = self.values.open_selected(&place, Some("permissions"))?;
         let lost = matches!(
             opened,
             Opened::KeyMissing

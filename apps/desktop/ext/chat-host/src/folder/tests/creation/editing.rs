@@ -354,6 +354,7 @@ fn crash_and_resume() {
             false,
             &[
                 "backup",
+                "copies",
                 "edit-intent",
                 "compare",
                 "prefix",
@@ -468,7 +469,7 @@ fn crash_and_resume() {
                     _ => OLD,
                 };
                 assert_eq!(fs::read_to_string(&file).unwrap(), expected, "{stage}");
-                if stage == "backup" {
+                if matches!(stage, "backup" | "copies") {
                     assert!(answer.is_null());
                 } else {
                     assert_eq!(answer["error"].is_null(), expected == NEW, "{stage}");

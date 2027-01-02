@@ -656,7 +656,9 @@ fn revocation_during_staging_reports_the_interruption_and_forgets_the_file() {
                 .unwrap();
             let bytes = b"a whole document";
             let mut entry = journal::Entry {
-                change: None,
+                kind: journal::Kind::Made,
+                size: 0,
+                previous: String::new(),
                 undone: false,
                 uncertain: false,
                 at: SystemTime::now(),

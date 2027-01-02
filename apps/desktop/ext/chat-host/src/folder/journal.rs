@@ -24,6 +24,13 @@ pub(super) struct Rewind {
     pub skipped: Vec<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Kind {
+    Made,
+    Changed,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Entry {
     pub(super) at: SystemTime,
@@ -35,13 +42,22 @@ pub(super) struct Entry {
     pub(super) hash: String,
     pub(super) temporary: String,
     pub(super) identity: Option<Identity>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) change: Option<[String; 2]>,
+    pub kind: Kind,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub previous: String,
     #[serde(default)]
     pub(super) undone: bool,
     #[serde(default)]
     pub(super) uncertain: bool,
     pub(super) result: Option<Value>,
+}
+
+impl Entry {
+    pub fn keys(&self) -> [String; 2] {
+        ["before", "after"].map(|part| format!("copy.{}.{part}", self.temporary))
+    }
 }
 
 // A revoked grant can no longer be used to verify an interrupted step.

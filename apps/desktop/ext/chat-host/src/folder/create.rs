@@ -243,7 +243,7 @@ impl Store<'_> {
         let Some((mut entry, grant)) = pending else {
             return Ok(reply.unwrap_or_default());
         };
-        if entry.change.is_some() {
+        if entry.kind == journal::Kind::Changed {
             #[cfg(feature = "folder-edit")]
             return self.reconcile(entry, grant);
             #[cfg(not(feature = "folder-edit"))]
@@ -329,7 +329,9 @@ impl Store<'_> {
             return Ok(refused(step, destination::REFUSAL));
         }
         let mut entry = Entry {
-            change: None,
+            kind: journal::Kind::Made,
+            size: 0,
+            previous: String::new(),
             undone: false,
             uncertain: false,
             at: SystemTime::now(),
@@ -370,7 +372,8 @@ impl Store<'_> {
             }
             if attempts
                 .filter(|e| {
-                    e.change.is_none() && e.result.as_ref().is_none_or(|r| r["error"].is_null())
+                    e.kind == journal::Kind::Made
+                        && e.result.as_ref().is_none_or(|r| r["error"].is_null())
                 })
                 .count()
                 >= MAX_FILES
@@ -425,7 +428,7 @@ impl Entry {
     fn verify_locked(&self, root: &Root) -> io::Result<Vec<u8>> {
         let (dir, name, meta) = root.file(&self.path)?;
         if self.identity.as_ref() != Some(&identity(&meta))
-            || (self.change.is_none() && meta.len() > BYTES as u64)
+            || (self.kind == journal::Kind::Made && meta.len() > BYTES as u64)
         {
             return Err(denied());
         }

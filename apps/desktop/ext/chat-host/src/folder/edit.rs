@@ -201,6 +201,25 @@ fn changed(step: &str) -> Value {
 }
 
 impl Store<'_> {
+    pub(super) fn copies(&self, entry: &Entry) -> io::Result<[String; 2]> {
+        if entry.kind != journal::Kind::Changed {
+            return Err(denied());
+        }
+        let [a, b] = entry.keys().map(|key| {
+            let Opened::Ready {
+                mut items,
+                unreadable: 0,
+            } = self
+                .values
+                .open_selected(&format!("chat folders.{}", self.account), Some(&key))?
+            else {
+                return Err(denied());
+            };
+            items.pop().map(|(_, body)| body).ok_or_else(denied)
+        });
+        Ok([a?, b?])
+    }
+
     pub fn edit(
         &self,
         run: &str,
@@ -294,7 +313,9 @@ impl Store<'_> {
             hash: hash(after.as_bytes()),
             temporary: Uuid::new_v4().to_string(),
             identity: Some(id),
-            change: Some([before, after]),
+            kind: journal::Kind::Changed,
+            previous: hash(before.as_bytes()),
+            size: (before.len() + after.len()) as u64,
             result: None,
             undone: false,
             uncertain: false,
@@ -318,6 +339,24 @@ impl Store<'_> {
             if p.journal.entries.iter().filter(|e| e.run == run).count() >= 32 {
                 return Ok(Some(refused(step, "Folder step limit reached.")));
             }
+            let used: u64 = p
+                .journal
+                .entries
+                .iter()
+                .filter(|e| e.chat == chat)
+                .map(|e| e.size)
+                .sum();
+            if used + entry.size > 64 * 1024 * 1024 {
+                return Ok(Some(refused(
+                    step,
+                    "This chat has reached its 64 MiB backup limit.",
+                )));
+            }
+            for (key, body) in entry.keys().into_iter().zip([&before, &after]) {
+                self.values
+                    .set(&format!("chat folders.{}", self.account), &key, body)?;
+            }
+            checkpoint("copies");
             p.journal.entries.push(entry.clone());
             Ok(None)
         })? {
@@ -325,7 +364,7 @@ impl Store<'_> {
         }
         checkpoint("edit-intent");
         before_compare();
-        let [from, to] = entry.change.as_ref().ok_or_else(denied)?;
+        let (from, to) = (before, after);
         // A foreign save before we started cannot be a partial write of ours,
         // even when its first bytes happen to be the requested replacement.
         let answer = if self.with(false, |_, p| check(p)).is_err()
@@ -352,7 +391,7 @@ impl Store<'_> {
             let queue = queue(id.clone())?;
             let _turn = queue.lock().map_err(|_| denied())?;
             let mut file = Open::new(grant, &entry.path, id, true)?;
-            let [from, to] = entry.change.as_ref().ok_or_else(denied)?;
+            let [from, to] = self.copies(&entry)?;
             let actual = file.bytes()?;
             if actual == to.as_bytes() {
                 file.file.sync_all()?;

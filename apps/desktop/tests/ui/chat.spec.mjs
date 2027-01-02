@@ -2784,6 +2784,29 @@ test("a step that was opened stays open and keeps the focus when the next one be
   await expect(code).toHaveCount(0);
 });
 
+for (const [locale, begins, ends] of [["en-US", "Working on the computer", "The last step on the computer failed."], ["zh-CN", "正在使用电脑", "电脑上的最后一步失败。"]]) {
+  test.describe(`in ${locale}`, () => {
+    test.use({ locale });
+    test("a screen reader hears once that the computer is used, and once what came of it", async ({ page }) => {
+      await page.goto("https://chat.test/");
+      const message = page.getByRole("textbox").last();
+      await expect(message).toBeVisible(START);
+      await page.waitForTimeout(1500);
+      await page.evaluate(() => {
+        window.heard = [];
+        new MutationObserver(([{ target }]) => window.heard.push(target.textContent)).observe(document.querySelector(".nsh-live"), { childList: true, characterData: true, subtree: true });
+      });
+      const times = (words) => page.evaluate((words) => window.heard.filter((text, index, all) => text.includes(words) && !all[index - 1]?.includes(words)).length, words);
+      await message.fill("Open the old workbook.");
+      await message.press("Enter");
+      await expect.poll(() => times(begins), { timeout: 15_000 }).toBe(1);
+      await expect.poll(() => times(ends), { timeout: 20_000 }).toBe(1);
+      await page.waitForTimeout(1500);
+      expect([await times(begins), await times(ends)]).toEqual([1, 1]);
+    });
+  });
+}
+
 /** The place in the line under the message box, by all that it says. */
 const placeIn = (page) => page.getByRole("button", { name: /^Where this chat works: / });
 

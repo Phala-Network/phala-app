@@ -79,3 +79,22 @@ test("turned on again after the app was opened, the held question has the comput
     expect(seen()).toEqual(["on", [true]]);
   }
 });
+
+test("the line says that the computer is there only when the next question has it", async () => {
+  const { store, seen } = await afterTwoWindows("field");
+  store.setChatComputer(true);
+  const ask = async (text: string) => { store.unsent.writeDraft((draft) => ({ ...draft, text })); store.sendDraft(); await settle(); await store.engine.saved(); };
+  await ask("With it");
+  expect(seen()).toEqual(["on", [true]]);
+  store.setChatComputer(false);
+  await ask("Without it");
+  expect(seen()).toEqual(["off", [true, false]]);
+  store.setChatComputer(true);
+  store.engine.setComputer(false);
+  await ask("Off for all chats");
+  expect(seen()).toEqual(["settings", [true, false, false]]);
+  store.engine.setComputer(true);
+  store.engine.create({ temporary: true });
+  await ask("In a temporary chat");
+  expect(seen()).toEqual(["temporary", [true, false, false, false]]);
+});

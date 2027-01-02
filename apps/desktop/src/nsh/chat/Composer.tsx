@@ -18,7 +18,7 @@ import { textSizeOf } from "./Projects";
 import { Queue } from "./Queue";
 import type { ChatStore } from "./store";
 import { Trouble } from "./Trouble";
-import { turnSearchOn } from "./WebSearch";
+import { WorkLine } from "./WorkLine";
 import { EDIT_LAST_KEYS, REGENERATE_KEYS } from "./shortcuts";
 import type { ComposerDraft, Reading } from "./unsent";
 
@@ -298,19 +298,8 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     else if (full) notify(t("dictation.full"), "neutral");
     else if (wanted) notify(t("composer.unsent"), "neutral");
   };
-  const canSearch = () => store.searches(store.model());
   const canResearch = () => store.researches(store.model()) && !store.selected().temporary;
   const researches = () => store.researching() && canResearch();
-  const searches = () => Boolean(store.selected().search) && canSearch();
-  const computerLabel = () => t(({
-    on: "computer.turnOff", off: "computer.title", temporary: "computer.temporary", otherModel: "computer.otherModel", settings: "computer.offInSettings", unavailable: "computer.unavailable",
-  } as const)[store.computerUse()]);
-  /** What a model may use besides what it knows, where the service has it. */
-  const helpers = () => [
-    ...(store.features().research ? [{ label: t(store.selected().temporary ? "research.temporary" : !canResearch() ? "research.otherModel" : researches() ? "research.turnOff" : "research.title"), icon: icons.listChecks, symbol: "checklist" as const, disabled: !canResearch(), onSelect: () => { store.setResearching(!researches()); refocusAfter(); } }] : []),
-    ...(store.features().search ? [{ label: t(!canSearch() ? "webSearch.otherModel" : searches() ? "webSearch.turnOff" : "webSearch.title"), icon: icons.globe, symbol: "globe" as const, disabled: !canSearch(), onSelect: () => void (searches() ? Promise.resolve(store.engine.setSearch(false)) : turnSearchOn(store)).then(refocusAfter) }] : []),
-    ...(store.features().workspace ? [{ label: computerLabel(), icon: icons.monitor, symbol: "desktopcomputer" as const, disabled: !["on", "off"].includes(store.computerUse()), onSelect: () => { store.setChatComputer(store.computerUse() === "off"); refocusAfter(); } }] : []),
-  ];
   const choosing = signal(false);
   /** A phone on its side with the keyboard up has room for one row: a line of the field, and sending. The rest is back when the keyboard goes, and stays while the list of models is open: that is part of it, and the keyboard is for its search. */
   const cramped = () => !choosing() && keyboardFrame().height > 0 && windowSize().height - keyboardFrame().height < ROOMY;
@@ -334,7 +323,9 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
           ...(store.takePhoto ? [{ label: t("composer.photo"), icon: icons.camera, symbol: "camera" as const, disabled: full(), onSelect: () => void addPhoto(store) }] : []),
           { label: t("composer.images"), icon: icons.image, symbol: "photo", disabled: full(), onSelect: () => void addAttachments(store, t("attach.images"), pickImages).then(refocusAfter) },
           { label: t("composer.files"), icon: icons.paperclip, symbol: "paperclip", disabled: full(), onSelect: () => void addAttachments(store, t("attach.files"), pickFiles).then(refocusAfter) },
-        ] }, ...(helpers().length ? [{ actions: helpers() }] : [])]}>
+        ] }, ...(store.features().research ? [{ actions: [
+          { label: t(store.selected().temporary ? "research.temporary" : !canResearch() ? "research.otherModel" : researches() ? "research.turnOff" : "research.title"), icon: icons.listChecks, symbol: "checklist" as const, disabled: !canResearch(), onSelect: () => { store.setResearching(!researches()); refocusAfter(); } },
+        ] }] : [])]}>
         <Icon source={icons.plus} />
       </ActionMenu>
     </If>
@@ -344,7 +335,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   /** How wide the box may be: less than the window where a file is open beside the chat. */
   const room = signal(0);
   /** One row in a chat, as long as there is nothing but words: the field between its buttons. They all stay the same ones when that changes, with the keyboard's place and an open menu. */
-  const slim = () => !isPhone && (room() || windowSize().width) >= 600 && !cramped() && !props.editing && !dictation() && !searches() && !researches() && !problems().length && !wrongModel() && !waits() && store.messages().length > 0;
+  const slim = () => !isPhone && (room() || windowSize().width) >= 600 && !cramped() && !props.editing && !dictation() && !researches() && !problems().length && !wrongModel() && !waits() && store.messages().length > 0;
 
   /** Such a chat is only read. What was written for it is back once it is restored. */
   const binned = () => Boolean(store.selected().binnedUntil);
@@ -353,7 +344,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   );
 
   return (
-    <View onLayout={({ bounds }) => room.set(bounds.size.width)} class="w-full max-w-(--width-column) gap-2 self-center px-3 pt-1" classList={{ "pb-5": !cramped() && !isPhone, "pb-3": !cramped() && isPhone }}>
+    <View onLayout={({ bounds }) => room.set(bounds.size.width)} class="w-full max-w-(--width-column) gap-2 self-center px-3 pt-1" classList={{ "pb-5": !cramped() && !isPhone && binned(), "pb-3": !cramped() && isPhone && binned(), "pb-2": !cramped() && !binned() }}>
       <If when={!cramped() || binned()}>
         {blocker()}
         <Queue store={store} />
@@ -419,7 +410,6 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
             <View class="min-w-0 cursor-default flex-row items-center gap-1" classList={{ "flex-1": !slim() && !cramped(), "self-end pb-0.5": slim() }} style={swapped()}>
               <If when={!cramped()}>
                 <If when={researches() && !props.editing}><TurnedOn icon={icons.listChecks} label={t("research.on")} off={t("research.turnOff")} onPress={() => { store.setResearching(false); refocus(); }} /></If>
-                <If when={searches() && !props.editing}><TurnedOn icon={icons.globe} label={t("webSearch.on")} off={t("webSearch.turnOff")} onPress={() => { store.engine.setSearch(false); refocus(); }} /></If>
                 <View class="min-w-0" classList={{ "flex-1": !slim(), "items-start": isPhone, "items-end": !isPhone }}>{picker()}</View>
                 <DictateButton dictations={store.dictations} onPress={dictate} />
               </If>
@@ -428,6 +418,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
           </If>
         </View>
       </View>
+      <If when={!cramped()}><WorkLine store={store} short={(room() || windowSize().width) < 560} onDone={refocusAfter} /></If>
       </If>
     </View>
   );

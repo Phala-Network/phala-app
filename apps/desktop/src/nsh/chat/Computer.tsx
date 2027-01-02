@@ -5,7 +5,7 @@ import { Button, Icon, icons, PressTarget, Switch, Unfold, WorkingMark } from ".
 import { confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
 import { formatBytes } from "./attachments";
-import type { AssistantMessage, GivenFile, ToolPart } from "./engine/types";
+import type { AssistantMessage, GivenFile, Message, ToolPart } from "./engine/types";
 import { countText, sentences, t, type TextKey } from "./i18n";
 import { savedAs } from "./preview/FileCards";
 import { saveItem } from "./preview/save";
@@ -113,6 +113,10 @@ export function filesNote(message: AssistantMessage): string | undefined {
   if (message.unsavedFiles) return t(({ tooLarge: "computer.unsaved.tooLarge", storageFull: "computer.unsaved.storageFull" } satisfies Record<string, TextKey> as Record<string, TextKey>)[message.unsavedFiles] ?? "computer.unsaved");
   return message.status === "done" && message.run.state === "open" && saves(message) ? t("computer.saving") : undefined;
 }
+
+/** Whether its run has the computer now, from the first step until the files are saved. */
+export const hasComputer = (message: Message | undefined) => message?.role === "assistant" && hasStep(message) && saves(message)
+  && (message.status === "streaming" || (message.status === "done" && message.run.state === "open"));
 
 const hasStep = ({ parts }: AssistantMessage) => parts.some((part) => part.type === "tool" && !isOthers(part));
 

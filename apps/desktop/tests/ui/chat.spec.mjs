@@ -46,8 +46,7 @@ test("a source number says its page and address to the pointer and the keyboard,
   page.on("request", (request) => { if (!/^(https:\/\/chat\.test\/|blob:|data:)/.test(request.url())) elsewhere.push(request.url()); });
   await open(page);
   const message = page.getByRole("textbox", { name: "Message", exact: true });
-  await page.getByRole("button", { name: "Add", exact: true }).click();
-  await page.getByText("Search the web", { exact: true }).click();
+  await page.getByRole("switch", { name: "Web search", exact: true }).click();
   await page.getByRole("button", { name: "Turn on", exact: true }).click();
   await message.fill("What is new?");
   await message.press("Enter");
@@ -658,8 +657,7 @@ test("after a file, the web search and a model, one can go on typing", async ({ 
   await page.getByRole("menuitem", { name: "Add files" }).click();
   await (await chooser).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Notes") });
   await expect(message).toBeFocused();
-  await add.click();
-  await page.getByRole("menuitem", { name: "Search the web" }).click();
+  await page.getByRole("switch", { name: "Web search", exact: true }).click();
   await page.getByRole("button", { name: "Turn on", exact: true }).click();
   await expect(message).toBeFocused();
   await page.getByRole("button", { name: /^Model: / }).click();
@@ -2105,7 +2103,7 @@ test("the menu of the message box stays open, with its place, when the box goes 
   for (const [width, lines] of [[825, 2], [1440, 1]]) {
     await page.setViewportSize({ width, height: 900 });
     await expect.poll(rows).toBe(lines);
-    await expect(page.getByRole("menuitem")).toHaveCount(4);
+    await expect(page.getByRole("menuitem")).toHaveCount(3);
     expect(await chosen()).toBe("Add files");
   }
   await page.keyboard.press("Escape");
@@ -2657,8 +2655,7 @@ test("a question for the computer shows each step, what is used and how to stop 
 
   // The second reply with a step does not say it again. This one is stopped beside the steps.
   await page.keyboard.press("Control+Shift+O");
-  await page.getByRole("button", { name: "Add", exact: true }).click();
-  await page.getByText("Search the web", { exact: true }).click();
+  await page.getByRole("switch", { name: "Web search", exact: true }).click();
   await page.getByRole("button", { name: "Turn on", exact: true }).click();
   await message.fill("Make a sales report.");
   await message.press("Enter");
@@ -2687,34 +2684,98 @@ test("a question for the computer shows each step, what is used and how to stop 
   await expect(allow).not.toBeChecked();
 });
 
-test("the computer is on in a new chat, and its entry in the menu turns it off for that chat alone", async ({ page }) => {
+/** The place in the line under the message box, by all that it says. */
+const placeIn = (page) => page.getByRole("button", { name: /^Where this chat works: / });
+
+test("the line under the message box says where the chat works, and what is chosen there holds for that chat alone", async ({ page }) => {
   test.setTimeout(60_000);
   await open(page);
   const message = page.getByRole("textbox", { name: "Message", exact: true });
-  const entry = async (name) => { await page.getByRole("button", { name: "Add", exact: true }).click(); return page.getByRole("menuitem", { name, exact: true }); };
-  await (await entry("Turn off computer")).click();
-  await expect(await entry("Use computer")).toBeVisible();
-  await page.keyboard.press("Escape");
+  const place = placeIn(page);
+  const ready = "Where this chat works: Cloud computer, /workspace, starts when needed";
+  const choose = async (name) => { await place.click(); await page.getByRole("menuitemradio", { name, exact: true }).click(); };
+  await expect(place).toHaveAccessibleName(ready);
+  // With the keyboard, and back to the message.
+  await place.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitemradio", { name: "Cloud computer" })).toBeChecked();
+  await page.keyboard.press("ArrowDown");
+  await page.getByRole("menuitemradio", { name: "No computer" }).press("Enter");
+  await expect(place).toHaveAccessibleName("Where this chat works: No computer");
+  await expect(message).toBeFocused();
   // What is written for the new chat keeps that, though the chat itself is not stored yet.
   await message.fill("Make a sales report.");
   await page.waitForTimeout(1000);
   await page.reload();
   await expect(message).toHaveValue("Make a sales report.", START);
-  await expect(await entry("Use computer")).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expect(place).toHaveAccessibleName("Where this chat works: No computer");
   await message.press("Enter");
   await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole("button", { name: "Changed report.py", exact: true })).toHaveCount(0);
+
+  // In use from the first step on, and a run that has begun keeps it.
   await page.keyboard.press("Control+Shift+O");
-  await expect(await entry("Turn off computer")).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expect(place).toHaveAccessibleName(ready);
+  await message.fill("Make a sales report.");
+  await message.press("Enter");
+  await expect(place).toHaveAccessibleName("Where this chat works: Cloud computer, /workspace, in use");
+  await choose("No computer");
+  await expect(place).toHaveAccessibleName("Where this chat works: No computer, in use until this reply ends");
+  await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
+  await expect(place).toHaveAccessibleName("Where this chat works: No computer", { timeout: 20_000 });
+  // Deep research always searches the web, and never has the computer.
+  const research = async (name) => { await page.getByRole("button", { name: "Add", exact: true }).click(); await page.getByRole("menuitem", { name }).click(); };
+  await research("Deep research");
+  await expect(page.getByRole("switch", { name: /^Web search/ })).toBeChecked();
+  await research("Turn deep research off");
+  await expect(page.getByRole("switch", { name: /^Web search/ })).not.toBeChecked();
+  await choose("Cloud computer");
+  await expect(place).toHaveAccessibleName(ready);
 
   await page.keyboard.press("Control+,");
   await page.getByRole("tab", { name: "Privacy and security", exact: true }).click();
   await page.getByRole("switch", { name: "Let Chat use the computer" }).click();
   await page.keyboard.press("Escape");
-  await expect(await entry("Computer is off in Settings")).toBeDisabled();
+  await expect(place).toHaveAccessibleName("Where this chat works: No computer, off in Settings");
+  await place.click();
+  await expect(page.getByRole("menuitemradio", { name: "Cloud computer" })).toBeDisabled();
 });
+
+for (const [width, locale] of [[360, "en"], [390, "en"], [360, "zh-CN"], [1280, "en"]]) {
+  test.describe(`at ${width} in ${locale}`, () => {
+    test.use({ locale, viewport: { width, height: 844 }, hasTouch: width < 600 });
+    test("the line under the message box stays one line in every state, and nothing of it is cut off", async ({ page }) => {
+      await page.goto("https://chat.test/");
+      const line = page.getByRole("group", { name: /^(Tools of this chat|此聊天的工具)$/ });
+      const place = line.getByRole("button");
+      const search = line.getByRole("switch");
+      await expect(place).toContainText(/needed|on demand|启动/, START);
+      const fits = async () => {
+        const [whole, left, right] = [await line.boundingBox(), await place.boundingBox(), await search.boundingBox()];
+        expect(whole.height).toBeLessThanOrEqual(44);
+        expect(left.y + left.height / 2).toBeCloseTo(right.y + right.height / 2, 0);
+        expect(left.x + left.width).toBeLessThanOrEqual(right.x);
+        expect(right.x + right.width).toBeLessThanOrEqual(width);
+// NSH writes the sign itself where a text is cut.
+        expect(await line.textContent()).not.toContain("…");
+      };
+      await fits();
+      await place.click();
+      await page.getByRole("menuitemradio").last().click();
+      await expect(place).toContainText(/No computer|不使用电脑/);
+      await fits();
+      await page.getByRole("button", { name: /^(Start a temporary chat|开始临时聊天)$/ }).click();
+      await expect(place).toContainText(/temporary|临时聊天/);
+      await fits();
+      await page.keyboard.press("Control+Shift+O");
+      await page.keyboard.press("Control+,");
+      await page.getByRole("switch", { name: /^(Let Chat use the computer|允许 Chat 使用电脑)$/ }).or(page.getByRole("tab", { name: /^(Privacy and security|隐私与安全)$/ })).or(page.getByRole("button", { name: /^(Privacy and security|隐私与安全)$/ })).first().click();
+      await page.getByRole("switch", { name: /^(Let Chat use the computer|允许 Chat 使用电脑)$/ }).click();
+      await expect(place).toContainText(/Settings|设置/);
+      await fits();
+    });
+  });
+}
 
 for (const [width, words] of [[1280], [390], [390, "Womit kann ich Ihnen heute bei Ihrer Arbeit weiterhelfen?"], [360, "Womit kann ich Ihnen heute bei Ihrer Arbeit weiterhelfen?"]]) {
   test(`the mark stands beside ${words ? "a long" : "the"} greeting at ${width}`, async ({ page }) => {

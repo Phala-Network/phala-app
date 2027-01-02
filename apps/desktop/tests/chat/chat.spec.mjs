@@ -986,8 +986,7 @@ test("a large picture is made smaller on the device, however it is turned, and a
 test("the model searches the web once it is allowed to, and the reply names its source", async ({ page }) => {
   await setUp(page, newUser());
   await useModel(page, "Curious");
-  await page.getByRole("button", { name: "Add", exact: true }).click();
-  await page.getByText("Search the web").click();
+  await page.getByRole("switch", { name: "Web search", exact: true }).click();
   await page.getByRole("button", { name: "Turn on" }).click();
   await send(page, "tides today");
   const found = page.getByRole("button", { name: "Searched for “tides today” · 1 source" });

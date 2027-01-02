@@ -107,6 +107,8 @@ interface ChatStoreOptions {
 export type ChatStore = ReturnType<typeof createChatStore>;
 
 /** The engine as signals, for one mounted page. */
+export type ComputerUse = "on" | "preparing" | "offline" | "off" | "temporary" | "otherModel" | "settings" | "unavailable" | "research";
+
 export function createChatStore(options: ChatStoreOptions) {
   const online = computed(options.online ?? (() => network().online));
   let publish = (_state: ChatState) => {};
@@ -445,13 +447,17 @@ export function createChatStore(options: ChatStoreOptions) {
     },
     push,
     unsent, dictations, aloud, features: () => features() ?? {}, searches, linksToAsk, researches,
-    /** What the open chat may do with the user's computer. `off`: the user turned it off there. The others say why it cannot be turned on. */
-    computerUse: (): "on" | "off" | "temporary" | "otherModel" | "settings" | "unavailable" => {
+    /** What the next message of the open chat may do with the user's computer: only with `on` it is offered. `off`: the user turned it off there. `preparing` and `offline` pass by themselves, and the rest say why it cannot be had. */
+    computerUse: (): ComputerUse => {
       if (selected().temporary) return "temporary";
-      if (!takesTools(model())) return "otherModel";
       if (state().settings.computer === false) return "settings";
       if (state().history.settingsUnreadable) return "unavailable";
-      return unsent.withoutComputer() ? "off" : "on";
+      if (selectedModel() && !takesTools(model())) return "otherModel";
+      if (unsent.withoutComputer()) return "off";
+      if (unsent.draft().research && researches(model())) return "research";
+      if (!online() || state().channel.state === "failed") return "offline";
+      if (models().length && !selectedModel()) return "unavailable";
+      return models().length && mayCompute() && state().computerReady ? "on" : "preparing";
     },
     setChatComputer: (on: boolean) => batch(() => { engine.setChatComputer(on); unsent.noteComputer(on); }),
     /** Whether the next message of the open chat asks for a research. */

@@ -340,16 +340,22 @@ async fn document_steps_are_scoped_to_this_question(pool: PgPool) {
             ("document_read", "recent typing"),
             ("document_write", "saved"),
         ] {
+            let mut writing = 0;
             loop {
                 let event = stream.event().await.unwrap();
                 let hint = &event["event"];
-                if hint["type"] == "tool"
-                    || hint["parts"]
-                        .as_array()
-                        .and_then(|parts| parts.last())
-                        .is_some_and(|part| {
-                            part["name"] == name && part["state"] == "input-available"
-                        })
+                if hint["type"] == "document_writing" {
+                    assert_eq!(*hint, json!({"type": "document_writing"}));
+                    writing += 1;
+                }
+                if hint["type"] == "tool" {
+                    assert_eq!(writing, usize::from(name != "document_read"));
+                    break;
+                }
+                if hint["parts"]
+                    .as_array()
+                    .and_then(|parts| parts.last())
+                    .is_some_and(|part| part["name"] == name && part["state"] == "input-available")
                 {
                     break;
                 }
@@ -565,7 +571,7 @@ async fn an_occupied_name_leaves_all_eight_files_available(pool: PgPool) {
         let mut result = json!({"step":pending["step"],"text":"Created."});
         if count == 0 {
             result["error"] = "refused".into();
-            result["text"] = "Name already in use. Choose another name.".into();
+            result["text"] = "Name already in use. The existing file was left unchanged.".into();
         }
         let body = json!({"token":"a".repeat(64),"result":result});
         assert_eq!(
@@ -583,7 +589,7 @@ async fn an_occupied_name_leaves_all_eight_files_available(pool: PgPool) {
     assert!(
         calls.replies[1]["messages"]
             .to_string()
-            .contains("Choose another name")
+            .contains("The existing file was left unchanged")
     );
     assert!(
         calls.replies[8]["tools"]

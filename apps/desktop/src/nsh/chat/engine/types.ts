@@ -347,6 +347,8 @@ interface RunProgress {
    * `cancelling`: the user stopped the reply here, and the service has not confirmed it yet. Never stored with the reply.
    */
   state: "open" | "cancelling" | "over";
+  /** The model is composing a document step. Nothing can be applied yet. */
+  writingDocument?: boolean;
 }
 
 /** The service writes it while its run goes on, and this device afterwards, to add the verification. */
@@ -619,6 +621,7 @@ export type ReplyEvent =
   | { type: "steer"; text: string }
   /** The text so far rests on these words of page `n`. */
   | { type: "passage"; n: number; start: number; text: string }
+  | { type: "document_writing" }
   /** The current call of the model ended with a step for the computer. `usage` is that call's. */
   | { type: "tool"; call_id: string; name: string; input: ToolPart["input"]; shortened?: boolean; usage?: Usage }
   /** More of what the command writes. */

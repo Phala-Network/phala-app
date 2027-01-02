@@ -1,6 +1,6 @@
 // What the service passes on unchanged: the context a model reads, in Chat
 // Completions form, and the gateway's model list.
-import { PLAN } from "./research";
+import { AFTER_ANSWER, PLAN } from "./research";
 import { attachmentsOf, textOf } from "./tree";
 import type { ChatModel, FilePart, Message, Turn } from "./types";
 
@@ -22,7 +22,7 @@ export const contextOf = ({ messages, summary, instructions, files = [], resume,
   // A research that goes on knows from its notes where it was.
   ...(resume && !research ? [{ role: "user" as const, content: RESUME }] : []),
   ...(wish ? [{ role: "user" as const, content: rewrite(wish) }] : []),
-  ...(plan ? [{ role: "user" as const, content: PLAN }] : []),
+  ...(plan ? [{ role: "user" as const, content: messages.findLast((message) => message.role === "user")?.research?.answered ? AFTER_ANSWER : PLAN }] : []),
 ];
 
 /** The question after what was summarised begins with the summary. If it was deleted, the summary stands alone. */

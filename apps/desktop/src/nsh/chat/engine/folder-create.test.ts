@@ -106,6 +106,7 @@ test("Manual carries over, shows every cell, renews, denies, and rechecks the sa
   expect(Object.keys(files)).toEqual([]);
   writing.questions()[0]?.deny();
   await denied;
+  expect(results[0]?.text).toBe("The user declined to create this file.");
   expect(results[0]?.error).toBe("refused");
   const next = proposal();
   change(next);

@@ -134,6 +134,13 @@ impl Folder {
         }
     }
 
+    pub fn writes_document(&self, name: &str) -> bool {
+        matches!(
+            (self.start.document, name),
+            (Some(_), DOCUMENT_CREATE) | (Some(true), EDIT | WRITE)
+        )
+    }
+
     fn can_create(&self, parts: &[Value]) -> bool {
         self.start.batches.contains(&Batch::Create)
             && parts
@@ -196,7 +203,7 @@ impl Folder {
             ),
         ];
         if self.can_create(parts) {
-            tools.push((CREATE, "Create a NEW document only in an existing directory. For .md or .txt supply content. For .csv or .xlsx supply rows of strings. Prefer XLSX for tables people will open in a spreadsheet. CSV adds an apostrophe before possible formula signs. Avoid hidden paths, app bundles and names other programs load as instructions. XLSX stores plain integers and decimals with optional minus and up to 15 significant digits as numbers. Leading zeros, longer numbers, dates, percentages, currency and cells starting with =, +, @ or tab stay text. No formulas. If occupied choose another name. Up to 8 new files, 64 KiB each including request limits."));
+            tools.push((CREATE, "Create a NEW document only in an existing directory. For .md or .txt supply content. For .csv or .xlsx supply rows of strings. Prefer XLSX for tables people will open in a spreadsheet. CSV adds an apostrophe before possible formula signs. Avoid hidden paths, app bundles and names other programs load as instructions. XLSX stores plain integers and decimals with optional minus and up to 15 significant digits as numbers. Leading zeros, longer numbers, dates, percentages, currency and cells starting with =, +, @ or tab stay text. No formulas. Existing files cannot be edited or replaced. If the name is taken or the user declines, stop and explain briefly without naming tools or suggesting an edit. Up to 8 new files, 64 KiB each including request limits."));
         }
         tools.into_iter().map(|(name, about)| {
             let mut properties = json!({

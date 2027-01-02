@@ -64,7 +64,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           if (prior) return JSON.stringify(prior.result);
           const grant = session.grants[input.folder]!;
           if (isGone(find(grant))) return JSON.stringify({ step, text: "Could not open this folder.", error: "refused" });
-          if (Object.hasOwn(files, input.path)) return JSON.stringify({ step, text: "Name already in use. Choose another name.", error: "refused" });
+          if (Object.hasOwn(files, input.path)) return JSON.stringify({ step, text: "Name already in use. The existing file was left unchanged.", error: "refused" });
           files[input.path] = utf8(input.content ?? input.rows.map((row: string[]) => row.join(",")).join("\n"));
           const saved = { step, text: "Created." };
           created.set(step, { chat: session.chat, grant, path: input.path, result: saved });

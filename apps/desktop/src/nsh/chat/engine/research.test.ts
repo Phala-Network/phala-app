@@ -2,7 +2,7 @@
 import { expect, test } from "nsh/test";
 import { type ChatEngine, createChatEngine } from "./engine";
 import { fakeService } from "./fake-service";
-import { costOf, doneIn, estimate, roundedEstimate, isNamed, needsResearchAnswer, openPlan, PLAN, startedPlan, stepsIn, withoutMarks, workIn } from "./research";
+import { AFTER_ANSWER, costOf, doneIn, estimate, roundedEstimate, isNamed, needsResearchAnswer, openPlan, PLAN, startedPlan, stepsIn, withoutMarks, workIn } from "./research";
 import { memoryStorage, memoryValues } from "./storage";
 import { activePath, textOf } from "./tree";
 import { type AssistantMessage, ChatError, type Turn, type Usage } from "./types";
@@ -63,14 +63,15 @@ test("the plan comes first and sends nothing, and the research works through the
 
 test("a material gap gets one clarification, then the answer asks for the plan", async () => {
   let first = true;
-  const { engine, turns, chat } = await planned({ answer: (turn) => {
+  const { engine, turns, chat, last } = await planned({ answer: (turn) => {
     if (turn.plan && first) { first = false; return { text: "Which country?" }; }
     return turn.plan ? { text: "1. One\n2. Two" } : { text: "Report" };
   } });
   expect(needsResearchAnswer(chat())).toBe(true);
   engine.send({ text: "Portugal" }, "m");
   await settle();
-  expect([turns.length, turns[1]!.plan, contextOf(turns[1]!).at(-1)]).toEqual([2, true, { role: "user", content: PLAN }]);
+  expect([turns.length, turns[1]!.plan, contextOf(turns[1]!).at(-1)]).toEqual([2, true, { role: "user", content: AFTER_ANSWER }]);
+  expect(openPlan(chat(), last(), textOf(last()))).toEqual(["One", "Two"]);
   expect(activePath(chat()).at(-2)).toMatchObject({ role: "user", research: { answered: true } });
   engine.dispose();
 });
@@ -193,5 +194,16 @@ test("a research that had no room left goes on from its finished steps once the 
   expect(JSON.stringify(contextOf(stored[2]!))).not.toContain("diabetes");
   expect((last().parts[0] as { notes?: string }).notes).toBe("Known");
   expect(chat().compactions?.length).toBe(1);
+  engine.dispose();
+});
+
+test("a second clarification leaves an editable plan based on the user's scope", async () => {
+  const { engine, turns, chat, last } = await planned({ answer: () => ({ text: "Which country?" }) });
+  engine.send({ text: "Portugal", research: true }, "m");
+  await settle();
+  expect(openPlan(chat(), last(), textOf(last()))).toEqual(["When is high tide? Portugal"]);
+  expect(needsResearchAnswer(chat())).toBe(false);
+  expect(turns.at(-1)?.research).toBe(undefined);
+  expect(turns.length).toBe(2);
   engine.dispose();
 });

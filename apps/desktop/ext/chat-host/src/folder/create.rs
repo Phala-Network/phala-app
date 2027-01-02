@@ -376,9 +376,10 @@ impl Store<'_> {
             Err(error) if error.kind() == io::ErrorKind::InvalidFilename => {
                 refused(step, destination::REFUSAL)
             }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                refused(step, "Name already in use. Choose another name.")
-            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => refused(
+                step,
+                "Name already in use. The existing file was left unchanged.",
+            ),
             Err(_) if entry.identity.is_some() => return self.settle(&entry.chat, run, step),
             Err(_) => refused(
                 step,

@@ -849,7 +849,7 @@ export function createChatEngine(options: EngineOptions) {
       const { id } = conversation;
       const message: UserMessage = {
         role: "user", id: draft.id ?? newId(), parentId: activePath(conversation).at(-1)?.id ?? null, createdAt: now(), parts, links: linksOf(draft.text),
-        research: draft.research && options.researches?.(model) ? {} : needsResearchAnswer(conversation) ? { answered: true } : undefined,
+        research: needsResearchAnswer(conversation) ? { answered: true } : draft.research && options.researches?.(model) ? {} : undefined,
       };
       change(id, (current) => append({ ...current, title: current.title || firstLine(message), ...draft.computer === false && !current.messages.length && { computer: false } }, message));
       answer(id, message.id, model, undefined, draft);

@@ -73,3 +73,9 @@ test("page and document lines use the same ending as other work, keeping failure
     }
   }
 });
+
+test("folder decisions explain why no file was created after a read", () => {
+  const refused = (text: string) => step("folder_create", { path: "agenda.md" }, "", { error: "refused", output: { text } })("failed");
+  expect(linesOf([kinds.folder("done"), refused("Denied. Do not retry.")])).toEqual(["You declined to create agenda.md · Read 1 file"]);
+  expect(linesOf([kinds.folder("done"), refused("Name already in use. Choose another name.")])).toEqual(["agenda.md already exists · Read 1 file"]);
+});

@@ -406,12 +406,19 @@ impl Job {
             if finished {
                 continue;
             }
+            let mut writing = false;
             if let Some(tools) = tools {
                 said.reasoning += chunk.reasoning.as_deref().unwrap_or_default();
                 said.text += chunk.text.as_deref().unwrap_or_default();
                 if let Some(call) = chunk.call {
                     wishes = true;
                     said.add(tools, &call);
+                    writing = !call.name.is_empty()
+                        && tools.named(&said.name) == Tool::Document
+                        && active
+                            .folder
+                            .as_ref()
+                            .is_some_and(|folder| folder.writes_document(&said.name));
                 }
             }
             if let Some(quiet) = &mut self.quiet {
@@ -440,6 +447,10 @@ impl Job {
             // With nothing left, it does not wait for what the model does next.
             if !fits || (left == 0 && chunk.finished.is_none()) {
                 return Err(self.cut_off());
+            }
+            // Only the completed call may publish a step the app can apply.
+            if writing {
+                self.push(Event::DocumentWriting);
             }
             if let Some(finish) = chunk.finished {
                 finished = true;

@@ -139,10 +139,12 @@ pub fn tools(edits: bool) -> Vec<Value> {
     let mut tools = vec![
         tool(
             "run_command",
-            "Runs bash on the user's private computer, for tasks that need files or programs; \
-             otherwise just answer. Debian without network: Python (pandas, matplotlib, openpyxl, \
-             python-docx, pypdf, reportlab), Node, git, pandoc, poppler-utils, jq. Only /workspace \
-             stays, also from earlier chats. This message's attachments are in \
+            "Runs bash on a private cloud computer only for tasks that need files or programs. \
+             You have no access to folders on the user's device this turn. Cloud files are separate. \
+             Never use them to check local access. Debian without network: Python (pandas, \
+             matplotlib, openpyxl, python-docx, pypdf, reportlab), Node, git, pandoc, \
+             poppler-utils, jq. Only /workspace stays, also from earlier chats. \
+             This message's attachments are in \
              /workspace/uploads. After writing a workbook with formulas, run \
              `python3 /usr/local/share/xlsx/recalc.py FILE.xlsx` if the script is installed \
              and check the errors it lists before calling give_file. \

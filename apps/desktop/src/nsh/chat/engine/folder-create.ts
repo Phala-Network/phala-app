@@ -124,7 +124,7 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
           const allowed = await Promise.race([choice, pulse]);
           clearTimeout(timer);
           check();
-          if (allowed === false) return { step, text: "Denied. Do not retry.", error: "refused" } satisfies FolderResult;
+          if (allowed === false) return { step, text: "The user declined to create this file.", error: "refused" } satisfies FolderResult;
           await renew();
           if (allowed) break;
         }

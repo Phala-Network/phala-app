@@ -1,0 +1,100 @@
+//! A read-only build also has to forget previously granted access and
+//! receipts. Only a build with the writer can use them to open a card.
+use super::*;
+
+#[derive(Default, Serialize, Deserialize)]
+pub(super) struct Journal {
+    pub(super) manual: bool,
+    pub(super) modes: HashMap<String, bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    late: Vec<Late>,
+    pub(super) entries: Vec<Entry>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Entry {
+    pub(super) at: SystemTime,
+    pub(super) chat: String,
+    pub(super) run: String,
+    pub(super) step: String,
+    pub(super) grant: String,
+    pub(super) path: String,
+    pub(super) hash: String,
+    pub(super) temporary: String,
+    pub(super) identity: Option<Identity>,
+    pub(super) result: Option<Value>,
+}
+
+// A revoked grant can no longer be used to verify an interrupted step.
+// Retain only its reply, without the path, grant, identity, hash or content.
+#[derive(Serialize, Deserialize)]
+struct Late {
+    chat: String,
+    run: String,
+    step: String,
+    until: SystemTime,
+    result: Value,
+}
+
+impl Journal {
+    pub fn next_delivery_expiry(&self) -> Option<SystemTime> {
+        self.late.iter().map(|reply| reply.until).min()
+    }
+
+    // Rewind retains the entire chain for thirty days after its last step.
+    pub fn prune(&mut self, now: SystemTime) -> bool {
+        let before = self.entries.len() + self.late.len();
+        self.late.retain(|reply| reply.until > now);
+        let active: std::collections::HashSet<_> = self
+            .entries
+            .iter()
+            .filter(|entry| {
+                now.duration_since(entry.at).unwrap_or_default() < Duration::from_secs(30 * 86400)
+            })
+            .map(|entry| entry.chat.clone())
+            .collect();
+        self.entries.retain(|e| active.contains(&e.chat));
+        self.entries.len() + self.late.len() != before
+    }
+
+    pub fn detach(&mut self, id: &str, chat: Option<&str>, runs: &HashMap<String, Run>) {
+        let mut last = HashMap::new();
+        self.entries.retain(|e| {
+            if e.grant != id || chat.is_some_and(|c| c != e.chat) {
+                return true;
+            }
+            if e.result.is_none() || runs.contains_key(&e.run) {
+                last.insert(
+                    e.run.clone(),
+                    Late {
+                        chat: e.chat.clone(),
+                        run: e.run.clone(),
+                        step: e.step.clone(),
+                        until: SystemTime::now() + Duration::from_secs(31 * 60),
+                        result: e.result.clone().unwrap_or_else(|| unverified(&e.step)),
+                    },
+                );
+            }
+            false
+        });
+        self.late.extend(last.into_values());
+    }
+
+    pub fn gone(&mut self, chats: &[String]) {
+        self.entries.retain(|e| !chats.contains(&e.chat));
+        self.modes.retain(|chat, _| !chats.contains(chat));
+        self.late.retain(|reply| !chats.contains(&reply.chat));
+    }
+
+    #[cfg(feature = "folder-create")]
+    pub fn late(&mut self, chat: &str, run: &str, step: &str) -> Option<&mut Value> {
+        self.late
+            .iter_mut()
+            .find(|r| r.chat == chat && r.run == run && r.step == step)
+            .map(|r| &mut r.result)
+    }
+}
+
+pub(super) fn unverified(step: &str) -> Value {
+    json!({"step":step,"error":"refused","text":"Could not verify the new file. Check the folder before trying again."})
+}

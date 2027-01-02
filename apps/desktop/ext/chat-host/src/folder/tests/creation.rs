@@ -626,3 +626,144 @@ fn refused_attempts_cannot_fill_the_journal() {
         );
     });
 }
+
+#[test]
+fn revocation_during_staging_reports_the_interruption_and_forgets_the_file() {
+    for chat in [Some("one".to_owned()), None] {
+        with_store(|store, root| {
+            let grant = store
+                .with(false, |_, p| Ok(p.selected("one")[0].clone()))
+                .unwrap();
+            let bytes = b"a whole document";
+            let mut entry = journal::Entry {
+                at: SystemTime::now(),
+                chat: "one".into(),
+                run: "r".into(),
+                step: "s".into(),
+                grant: grant.id.clone(),
+                path: "late.md".into(),
+                hash: hex::encode(Sha256::digest(bytes)),
+                temporary: ".staging.tmp".into(),
+                identity: None,
+                result: None,
+            };
+            store
+                .with(true, |_, p| {
+                    p.journal.entries.push(entry.clone());
+                    Ok(())
+                })
+                .unwrap();
+            let calls = std::cell::Cell::new(0);
+            let result = entry.write(store, &grant, bytes, || {
+                calls.set(calls.get() + 1);
+                if calls.get() == 2 {
+                    store.control(Action::Remove {
+                        id: grant.id.clone(),
+                        chat: chat.clone(),
+                    })?;
+                }
+                store.with(false, |_, p| {
+                    p.grant("r", 0, UNTIL)?;
+                    Ok(())
+                })
+            });
+            assert!(result.is_err());
+            assert_eq!(calls.get(), 2);
+            assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+            let mut saved = Permissions::load(store.values, "chat folders.a").unwrap();
+            assert!(saved.runs.is_empty());
+            assert!(saved.journal.entries.is_empty());
+            assert!(!serde_json::to_string(&saved).unwrap().contains("late.md"));
+            assert_eq!(
+                store.outcome("one", "r", "s").unwrap(),
+                journal::unverified("s")
+            );
+            assert!(store.outcome("two", "r", "s").unwrap().is_null());
+            assert!(saved
+                .journal
+                .prune(SystemTime::now() + Duration::from_secs(32 * 60)));
+            assert!(saved.journal.late("one", "r", "s").is_none());
+        });
+    }
+}
+
+#[test]
+fn removing_a_folder_or_chat_forgets_only_its_own_receipts_and_settings() {
+    with_store(|store, root| {
+        begin(store, root, "two", "r2");
+        let result = create(store, "r", "a", text("saved.md"));
+        create(store, "r2", "b", text("other.md"));
+        store
+            .control(Action::Mode {
+                chat: "two".into(),
+                manual: Some(true),
+            })
+            .unwrap();
+        let id = store
+            .with(false, |_, p| Ok(p.selected("one")[0].id.clone()))
+            .unwrap();
+        store
+            .control(Action::Remove {
+                id: id.clone(),
+                chat: Some("one".into()),
+            })
+            .unwrap();
+        assert_eq!(store.outcome("one", "r", "a").unwrap(), result);
+        assert!(store.card("one", "r", "a").is_err());
+        assert!(store.card("two", "r2", "b").is_ok());
+        store
+            .control(Action::Gone {
+                chats: vec!["two".into()],
+            })
+            .unwrap();
+        let saved = Permissions::load(store.values, "chat folders.a").unwrap();
+        assert!(saved.runs.is_empty());
+        assert!(saved.journal.entries.is_empty());
+        assert!(!saved.journal.modes.contains_key("two"));
+        assert!(saved.selected("two").is_empty());
+        assert!(saved.journal.manual);
+        assert!(store.outcome("two", "r2", "b").unwrap().is_null());
+        store
+            .control(Action::Gone {
+                chats: vec!["one".into()],
+            })
+            .unwrap();
+        assert!(store.outcome("one", "r", "a").unwrap().is_null());
+        assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+    });
+}
+
+#[test]
+fn reserved_and_misleading_names_are_refused_on_all_platforms() {
+    with_store(|store, root| {
+        fs::write(root.join("Budget.md"), "mine").unwrap();
+        for (i, path) in [
+            "con.txt",
+            "LPT1.csv.md",
+            "com¹.txt",
+            "Prn .md",
+            "Nul/report.txt",
+            "AUX.txt",
+            "Budget\u{200b}.md",
+            "report\u{202e}fdp.txt",
+            "a\u{00a0}.md",
+            "x\u{2066}x/report.md",
+            "a\u{fe0f}.txt",
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert_eq!(
+                create(store, "r", &i.to_string(), text(path))["text"],
+                destination::REFUSAL,
+                "{path}"
+            );
+        }
+        assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+        assert_eq!(fs::read(root.join("Budget.md")).unwrap(), b"mine");
+        assert_eq!(
+            create(store, "r", "normal", text("Completion 1.md"))["text"],
+            "Created."
+        );
+    });
+}

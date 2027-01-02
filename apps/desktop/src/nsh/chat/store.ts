@@ -1,5 +1,5 @@
 import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked } from "nsh";
-import type { NativeFolders } from "./engine/folder-read";
+import type { FolderCleanup, NativeFolders } from "./engine/folder-read";
 import { folderWriter } from "./package/folder-create";
 import { folderEngine } from "./package/folder-read";
 import { usesComputer } from "./package/computer";
@@ -136,10 +136,11 @@ export function createChatStore(options: ChatStoreOptions) {
     return news;
   } } : options.storage;
   const lifetime = new AbortController();
+  const folderCleanup: FolderCleanup = new Set();
   const writing = options.host?.folders && folderWriter?.(options.signedIn ?? options.account, options.host.folders,
-    () => untracked(() => Boolean(features()?.folder?.includes("folder-read") && features()?.folder?.includes("folder-create"))));
+    () => untracked(() => Boolean(features()?.folder?.includes("folder-read") && features()?.folder?.includes("folder-create"))), folderCleanup);
   const folders = options.host?.folders && folderEngine?.(options.signedIn ?? options.account, options.host.folders, options.transport,
-    (model) => untracked(() => Boolean(features()?.folder?.includes("folder-read") && (!model || takesTools(model)))), options.host.readPdf, () => connecting, lifetime.signal, writing);
+    (model) => untracked(() => Boolean(features()?.folder?.includes("folder-read") && (!model || takesTools(model)))), options.host.readPdf, () => connecting, lifetime.signal, writing, folderCleanup);
   const engine: ChatEngine = createChatEngine({
     folders,
     transport: {
@@ -173,7 +174,12 @@ export function createChatStore(options: ChatStoreOptions) {
     limit: () => untracked(() => { const most = features()?.limit; return most && { seconds: most.maxSeconds, bytes: most.maxBytes }; }),
     onStored: (messageId) => unsent.noteStored(messageId),
     // What was written for them and not sent waits as long as they can come back.
-    onGone: (chats) => void unsent.leave(chats),
+    onGone: (chats) => {
+      void unsent.leave(chats);
+      if (chats.length) for (const clean of folderCleanup) {
+        void clean(chats).catch(() => notify(t("error.folderUnavailable"), "neutral"));
+      }
+    },
     onBack: () => notify(t("delete.changed"), "neutral"),
     onErase: (messages) => unsent.erase(messages),
     // Where the service may tell of it, nothing here does.

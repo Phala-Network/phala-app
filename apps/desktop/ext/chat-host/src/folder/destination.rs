@@ -18,6 +18,20 @@ pub(super) fn invisible(c: char) -> bool {
         || CodePointMapData::<GeneralCategory>::new().get(c) == GeneralCategory::Format
 }
 
+// A device name is still reserved with one or more extensions. NFKC
+// folds superscript ports (COM¹ etc.) into this same test on every OS.
+fn device(name: &str) -> bool {
+    let stem = name
+        .split_once('.')
+        .map_or(name, |(stem, _)| stem)
+        .trim_end();
+    matches!(stem, "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || matches!(
+            stem.as_bytes(),
+            [b'C', b'O', b'M', b'1'..=b'9'] | [b'L', b'P', b'T', b'1'..=b'9']
+        )
+}
+
 fn allowed(part: &str) -> bool {
     if !component(part) || part.contains(invisible) {
         return false;
@@ -26,6 +40,7 @@ fn allowed(part: &str) -> bool {
         .normalize(part)
         .to_uppercase();
     component(&name)
+        && !device(&name)
         && !name.starts_with('.')
         && !name.ends_with(".APP")
         && !name.contains(['<', '>', '"', '|', '?', '*'])

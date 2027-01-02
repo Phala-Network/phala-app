@@ -6,6 +6,7 @@ mod create;
 #[cfg(feature = "folder-create")]
 mod destination;
 mod files;
+mod journal;
 use access::{bounded, Store};
 #[cfg(test)]
 mod tests;
@@ -46,12 +47,7 @@ struct Permissions {
     grants: Vec<Grant>,
     runs: HashMap<String, Run>,
     #[serde(default)]
-    #[cfg(feature = "folder-create")]
-    journal: create::Journal,
-    // Keep the journal intact if this device temporarily runs a read-only build.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg(not(feature = "folder-create"))]
-    journal: Option<Value>,
+    journal: journal::Journal,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -91,6 +87,9 @@ enum Action {
     Add {
         id: String,
         chat: String,
+    },
+    Gone {
+        chats: Vec<String>,
     },
     Remove {
         id: String,
@@ -225,7 +224,6 @@ impl Permissions {
         let before = saved.runs.len();
         saved.runs.retain(|_, r| r.until > SystemTime::now());
         let expired = saved.runs.len() != before;
-        #[cfg(feature = "folder-create")]
         let expired = saved.journal.prune(SystemTime::now()) || expired;
         if expired {
             values.set(place, "permissions", &serde_json::to_string(&saved)?)?;
@@ -303,6 +301,7 @@ impl Permissions {
                 // Never transfer another chat or an existing run to its replacement.
                 for old in &mut self.grants {
                     if old.path == grant.path && old.identity != grant.identity {
+                        self.journal.detach(&old.id, Some(&chat), &self.runs);
                         old.chats.retain(|c| c != &chat);
                         self.runs.retain(|_, r| !r.grants.contains(&old.id));
                     }
@@ -345,7 +344,15 @@ impl Permissions {
                     grant.chats.push(chat);
                 }
             }
+            Action::Gone { chats } => {
+                self.journal.gone(&chats);
+                self.runs.retain(|_, r| !chats.contains(&r.chat));
+                for grant in &mut self.grants {
+                    grant.chats.retain(|chat| !chats.contains(chat));
+                }
+            }
             Action::Remove { id, chat } => {
+                self.journal.detach(&id, chat.as_deref(), &self.runs);
                 self.runs.retain(|_, r| {
                     !r.grants.contains(&id) || chat.as_ref().is_some_and(|c| c != &r.chat)
                 });
@@ -446,7 +453,13 @@ impl Handles {
     fn schedule(&mut self, account: &str, permissions: &Permissions) {
         self.open
             .retain(|id, _| permissions.runs.values().any(|r| r.grants.contains(id)));
-        let Some(at) = permissions.runs.values().map(|r| r.until).min() else {
+        let Some(at) = permissions
+            .runs
+            .values()
+            .map(|r| r.until)
+            .chain(permissions.journal.next_delivery_expiry())
+            .min()
+        else {
             self.expiry.remove(account);
             return;
         };

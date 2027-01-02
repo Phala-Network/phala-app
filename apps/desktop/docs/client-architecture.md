@@ -119,11 +119,19 @@ once per backend version.
   documents per reply in existing directories, at most 64 KiB each. Plain
   XLSX integers and decimals with an optional minus and up to 15 significant
   digits are numeric. Padded identifiers, explicit plus signs and other
-  formatted values stay text. The writer never creates formulas.
+  formatted values stay text. The writer never creates formulas. CSV guards
+  formula signs after alternate separators and line breaks too. Manual and
+  cards show the resulting cells, numeric column indexes per XLSX row and
+  UTF-16 offsets of invisible text characters. Hidden paths, app bundles,
+  automatic instructions, misleading or reserved names and Windows network
+  destinations are refused. Failed attempts count toward the 32-step limit.
   The staged file is flushed, read back and published exclusively. Sealed
   receipts record its grant, relative path, identity and SHA-256 digest.
   On opening the journal, discard a chat’s receipts after 30 days without
-  a creation attempt. Opening a card checks the grant, identity and bytes.
+  a creation attempt. Removing a folder drops the affected receipts. For
+  an interrupted reply only its status can survive for another 31 minutes.
+  Permanent chat deletion drops that chat’s grants, receipts and settings.
+  Opening a card checks the grant, identity and bytes.
   A repeated step reconciles the receipt and never repeats the write.
   Auto is initially selected. Manual waits for a decision on the complete
   document and polls every 30 seconds until the run deadline. A finished

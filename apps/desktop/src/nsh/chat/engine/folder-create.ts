@@ -2,7 +2,7 @@
 // and renew the same step, and Rust checks the grant again before publication.
 import { signal } from "nsh";
 import { utf8 } from "../service/bytes";
-import type { NativeFolders } from "./folder-read";
+import type { FolderCleanup, NativeFolders } from "./folder-read";
 import { ChatError, type AssistantMessage, type FolderResult, type FolderStep, type ToolPart } from "./types";
 
 type Mode = "auto" | "manual";
@@ -11,6 +11,10 @@ interface Document {
   path: string;
   content?: string;
   rows?: string[][];
+  /** Zero-based numeric column indices by row in the workbook. */
+  numeric?: number[][];
+  /** UTF-16 offsets into content, for marking hidden characters. */
+  invisible?: number[];
 }
 export interface Question extends Document {
   chat: string;
@@ -21,17 +25,52 @@ export interface Question extends Document {
   deny: () => void;
 }
 
-function document({ folder, path, content, rows }: ToolPart["input"]): Document | undefined {
-  if (typeof folder !== "number" || !Number.isSafeInteger(folder) || folder < 0 || typeof path !== "string") return;
-  if (/\.(md|txt)$/i.test(path) && typeof content === "string" && rows === undefined) return { folder, path, content };
-  if (/\.(csv|xlsx)$/i.test(path) && content === undefined && Array.isArray(rows) && rows.length
-    && rows.every((row) => Array.isArray(row) && row.length && row.every((value) => typeof value === "string"))) return { folder, path, rows };
+// Keep the synchronous card and Manual display in step with the native
+// writer. The original proposal is still sent unchanged on Allow.
+function table(path: string, rows: string[][]) {
+  const csv = /\.csv$/i.test(path);
+  const numeric: number[][] = [];
+  const cells = rows.map((row) => {
+    const numbers: number[] = [];
+    numeric.push(numbers);
+    return row.map((cell, column) => {
+      if (/^[+-]?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(cell) && (csv || !cell.startsWith("+"))) {
+        const digits = cell.replace(/[-+.]/g, "").replace(/^0+/, "");
+        const value = Number(cell);
+        if (digits.length <= 15 && (!digits || Math.abs(value) >= 2 ** -1022)) {
+          if (csv) return cell;
+          numbers.push(column);
+          return String(value);
+        }
+      }
+      if (!csv) return cell;
+      return cell.replace(/((?:^|[;|\t\r\n])(?:(?![\t\r\n])[\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}])*)([=+@＝＋－＠-])/gu, "$1'$2");
+    });
+  });
+  return csv ? { rows: cells } : { rows: cells, numeric };
 }
 
-export function createWriter(account: string, host: NativeFolders, enabled: () => boolean) {
+function document({ folder, path, content, rows }: ToolPart["input"]): Document | undefined {
+  if (typeof folder !== "number" || !Number.isSafeInteger(folder) || folder < 0 || typeof path !== "string") return;
+  if (/\.(md|txt)$/i.test(path) && typeof content === "string" && rows === undefined) {
+    const invisible = Array.from(content.matchAll(/(?![ \n])[\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu), (match) => match.index);
+    return { folder, path, content, invisible };
+  }
+  if (/\.(csv|xlsx)$/i.test(path) && content === undefined && Array.isArray(rows) && rows.length
+    && rows.every((row) => Array.isArray(row) && row.length && row.every((value) => typeof value === "string"))) return { folder, path, ...table(path, rows) };
+}
+
+export function createWriter(account: string, host: NativeFolders, enabled: () => boolean, cleanup?: FolderCleanup) {
   const control = async <T>(action: string, args: object): Promise<T> => JSON.parse(await host.control(account, JSON.stringify({ action, ...args })));
   const modes = signal<ReadonlyMap<string, Mode>>(new Map());
   const questions = signal<readonly Question[]>([]);
+  cleanup?.add(async (chats) => {
+    modes.update((saved) => {
+      const next = new Map(saved);
+      for (const chat of chats) next.delete(chat);
+      return next;
+    });
+  });
   const mode = (chat: string) => modes().get(chat);
   const setMode = async (chat: string, value?: Mode) => {
     const manual = await control<boolean>("mode", { chat, manual: value === undefined ? undefined : value === "manual" });
@@ -45,9 +84,10 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
   const answer = async (chat: string, run: string, pending: FolderStep, grants: readonly string[], signal: AbortSignal,
     until: number, fetch: () => Promise<{ pending?: FolderStep }>) => {
     const { step, input } = pending;
+    if (utf8(JSON.stringify(input)).length > 65536) return { step, text: "File too large.", error: "tooLarge" } satisfies FolderResult;
     const doc = document(input);
     const grant = doc && grants[doc.folder];
-    if (!doc || !grant || utf8(JSON.stringify(input)).length > 65536) return { step, text: "Invalid folder request.", error: "invalid" } satisfies FolderResult;
+    if (!doc || !grant) return { step, text: "Invalid folder request.", error: "invalid" } satisfies FolderResult;
     const prior = await outcome(chat, run, step);
     if (prior) return prior;
     const check = () => {

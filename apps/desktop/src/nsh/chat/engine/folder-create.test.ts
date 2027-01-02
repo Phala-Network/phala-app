@@ -4,7 +4,7 @@ import { fromUtf8 } from "../service/bytes";
 import { createChatEngine } from "./engine";
 import { fakeService, idleService } from "./fake-service";
 import { createWriter } from "./folder-create";
-import { createFolders } from "./folder-read";
+import { createFolders, type FolderCleanup } from "./folder-read";
 import { decodeMessage } from "./stored";
 import { memoryValues } from "./storage";
 import { ChatError, type FolderResult, type FolderStep, type Turn } from "./types";
@@ -32,13 +32,14 @@ async function setup() {
     return { pending };
   } });
   const restart = () => {
-    const writing = createWriter("account", host, () => read && create);
-    const folders = createFolders("account", host, transport, () => read, undefined, undefined, undefined, writing);
-    return { folders, writing };
+    const cleanup: FolderCleanup = new Set();
+    const writing = createWriter("account", host, () => read && create, cleanup);
+    const folders = createFolders("account", host, transport, () => read, undefined, undefined, undefined, writing, cleanup);
+    return { folders, writing, cleanup };
   };
-  const { folders, writing } = restart();
+  const { folders, writing, cleanup } = restart();
   await folders.choose("chat", async () => true);
-  return { files, folders, writing, restart, results, transport, pending, polls: () => polls, change: (step: FolderStep) => { pending = step; },
+  return { files, folders, writing, cleanup, restart, results, transport, pending, polls: () => polls, change: (step: FolderStep) => { pending = step; },
     batches: (a: boolean, b: boolean) => { read = a; create = b; } };
 }
 
@@ -206,4 +207,58 @@ test("a context refusal after dispatch never reruns a write, even without its an
     expect(service.requests.map((r) => Boolean(r.turn.compaction))).toEqual([false, false, true]);
     engine.dispose();
   }
+});
+
+test("Manual and cards expose final table cells and hidden UTF-16 positions without changing the proposal", async () => {
+  const { folders, writing, change } = await setup();
+  await writing.setMode("chat", "manual");
+  await folders.prepare("chat", turn);
+  const rows = [["-5", "+3.2", "2.30", "001", "1234567890123456", "b;=1+2;c", "b\n=1+2\nc", "x|  ＋3;－5\r＠x", "\u200b=1+2", "=1+2"]];
+  const csv = [["-5", "+3.2", "2.30", "001", "1234567890123456", "b;'=1+2;c", "b\n'=1+2\nc", "x|  '＋3;'－5\r'＠x", "\u200b'=1+2", "'=1+2"]];
+  for (const path of ["t.csv", "t.xlsx", "t.md"]) {
+    const content = "📄\u200bA\tB\u202e\n";
+    const input = path === "t.md" ? { folder: 0, path, content } : { folder: 0, path, rows };
+    const original = JSON.stringify(input);
+    const request = { ...proposal(), input };
+    change(request);
+    const answer = folders.answer("chat", turn.id, new AbortController().signal);
+    await wait(() => writing.questions().length > 0);
+    const question = writing.questions()[0];
+    if (!question) throw new Error("Missing question");
+    if (path === "t.md") {
+      expect(question.content).toBe(content);
+      expect(question.invisible).toEqual([2, 4, 6]);
+    } else if (path === "t.csv") expect(question.rows).toEqual(csv);
+    else {
+      expect(question.numeric).toEqual([[0, 2]]);
+      expect(question.rows?.[0]?.[2]).toBe("2.3");
+      expect(question.rows?.[0]?.[9]).toBe("=1+2");
+    }
+    question.allow();
+    await answer;
+    const card = writing.card("chat", turn.id, { type: "tool", name: request.name, state: "output-available", input, callId: request.step });
+    expect(card?.rows).toEqual(question.rows);
+    expect(card?.invisible).toEqual(question.invisible);
+    expect(JSON.stringify(input)).toBe(original);
+  }
+});
+
+test("permanent deletion drops the pending question, chat mode, run and attachment", async () => {
+  const { folders, writing, cleanup, files, restart } = await setup();
+  await writing.setMode("chat", "manual");
+  await writing.setMode("other", "auto");
+  await folders.prepare("chat", turn);
+  const waiting = folders.answer("chat", turn.id, new AbortController().signal).catch(() => {});
+  await wait(() => writing.questions().length > 0);
+  const question = writing.questions()[0];
+  await Promise.all([...cleanup].map((clean) => clean(["chat"])));
+  question?.allow();
+  await waiting;
+  expect(writing.questions()).toEqual([]);
+  expect(writing.mode("chat")).toBe(undefined);
+  expect(writing.mode("other")).toBe("auto");
+  expect(folders.selected("chat")).toEqual([]);
+  expect(await restart().writing.setMode("chat")).toBe("auto");
+  expect(await folders.prepare("chat", turn)).toBe(undefined);
+  expect(Object.keys(files)).toEqual([]);
 });

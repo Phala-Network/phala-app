@@ -4,19 +4,13 @@ use super::*;
 use cap_fs_ext::{FollowSymlinks, OpenOptionsExt, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
 use files::{identity, regular};
+use journal::{unverified, Entry, Journal};
 use rust_xlsxwriter::Workbook;
 use std::io::{Read, Seek, Write};
 
 const BYTES: usize = 64 * 1024;
 const MAX_FILES: usize = 8;
 const MAX_ATTEMPTS: usize = 32;
-
-#[derive(Default, Serialize, Deserialize)]
-pub(super) struct Journal {
-    manual: bool,
-    modes: HashMap<String, bool>,
-    entries: Vec<Entry>,
-}
 
 impl Journal {
     pub fn mode(&mut self, chat: String, manual: Option<bool>) -> bool {
@@ -26,21 +20,6 @@ impl Journal {
             return value;
         }
         *self.modes.entry(chat).or_insert(self.manual)
-    }
-
-    // Rewind retains the entire chain for thirty days after its last step.
-    pub fn prune(&mut self, now: SystemTime) -> bool {
-        let before = self.entries.len();
-        let active: std::collections::HashSet<_> = self
-            .entries
-            .iter()
-            .filter(|entry| {
-                now.duration_since(entry.at).unwrap_or_default() < Duration::from_secs(30 * 86400)
-            })
-            .map(|entry| entry.chat.clone())
-            .collect();
-        self.entries.retain(|e| active.contains(&e.chat));
-        self.entries.len() != before
     }
 
     // If Allow and Deny race in two windows, the first journaled decision
@@ -55,20 +34,6 @@ impl Journal {
     fn find(&self, run: &str, step: &str) -> Option<&Entry> {
         self.entries.iter().find(|e| e.run == run && e.step == step)
     }
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-struct Entry {
-    at: SystemTime,
-    chat: String,
-    run: String,
-    step: String,
-    grant: String,
-    path: String,
-    hash: String,
-    temporary: String,
-    identity: Option<Identity>,
-    result: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -205,13 +170,22 @@ impl Store<'_> {
 
     fn note(&self, entry: &Entry) -> io::Result<()> {
         self.with(true, |_, p| {
-            let saved = p
+            if let Some(saved) = p
                 .journal
                 .entries
                 .iter_mut()
                 .find(|e| e.temporary == entry.temporary)
-                .ok_or_else(denied)?;
-            *saved = entry.clone();
+            {
+                *saved = entry.clone();
+            } else if let (Some(result), Some(late)) = (
+                &entry.result,
+                p.journal.late(&entry.chat, &entry.run, &entry.step),
+            ) {
+                // Removal raced with publication. The writer knows the outcome.
+                *late = result.clone();
+            } else {
+                return Err(denied());
+            }
             Ok(())
         })
     }
@@ -248,38 +222,36 @@ impl Store<'_> {
     }
 
     fn settle(&self, chat: &str, run: &str, step: &str) -> io::Result<Value> {
-        let Some((mut entry, grant)) = self.with(false, |_, p| {
+        let (pending, reply) = self.with(false, |_, p| {
             let Some(e) = p.journal.find(run, step).filter(|e| e.chat == chat) else {
-                return Ok(None);
+                return Ok((None, p.journal.late(chat, run, step).cloned()));
             };
-            Ok(Some((
-                e.clone(),
-                p.selected(chat)
-                    .into_iter()
-                    .find(|g| g.id == e.grant)
-                    .cloned(),
-            )))
-        })?
-        else {
-            return Ok(Value::Null);
+            if e.result.is_some() {
+                return Ok((None, e.result.clone()));
+            }
+            let grant = p
+                .selected(chat)
+                .into_iter()
+                .find(|g| g.id == e.grant)
+                .cloned();
+            Ok((Some((e.clone(), grant)), None))
+        })?;
+        let Some((mut entry, grant)) = pending else {
+            return Ok(reply.unwrap_or_default());
         };
-        if let Some(result) = entry.result {
-            return Ok(result);
-        }
-        let grant = grant.ok_or_else(denied)?;
-        let root = grant.open()?;
-        let (parent, _) = split(&entry.path);
-        let dir = root.directory(parent)?;
-        entry.clean(&dir);
-        let answer = match entry.verify(&root) {
+        let verified = grant.ok_or_else(denied).and_then(|grant| {
+            let root = grant.open().map_err(|_| denied())?;
+            let (parent, _) = split(&entry.path);
+            let dir = root.directory(parent).map_err(|_| denied())?;
+            entry.clean(&dir);
+            entry.verify(&root)
+        });
+        let answer = match verified {
             Ok(_) => success(step),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 refused(step, "Interrupted. No new file found.")
             }
-            Err(_) => refused(
-                step,
-                "Could not verify the new file. Check the folder before trying again.",
-            ),
+            Err(_) => unverified(step),
         };
         entry.result = Some(answer.clone());
         self.note(&entry)?;
@@ -439,7 +411,7 @@ impl Entry {
         Ok(bytes)
     }
 
-    fn write(
+    pub(super) fn write(
         &mut self,
         store: &Store,
         grant: &Grant,

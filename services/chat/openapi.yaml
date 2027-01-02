@@ -1212,8 +1212,12 @@ paths:
         .csv or .xlsx. XLSX stores plain integers and decimals with an optional
         minus and at most 15 significant digits as numbers. Leading zeros,
         longer numbers, dates, percentages, currency, and cells starting with
-        =, +, @ or tab stay text. No formulas. No replace. Eight new files per run, 64 KiB each and
-        64 KiB per create call including the JSON arguments.
+        =, +, @ or tab stay text. No formulas. Prefer XLSX for spreadsheet
+        readers. CSV quotes fields and prefixes potential formula signs with
+        an apostrophe. Hidden paths, app bundles, automatic instruction files
+        and reserved device names are refused. No replacement. At most eight
+        new files and 32 folder steps per run. Both the file and the complete
+        JSON arguments are limited to 64 KiB.
         The model can ask for `folder_list`, `folder_search` (name or text), or
         `folder_read`. Each request names a folder by its zero-based index in
         `folder.names`. Paths are relative. The app enforces all permissions.

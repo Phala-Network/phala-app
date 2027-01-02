@@ -9,6 +9,8 @@ import { fit } from "../documents/document";
 import type { ReadPdf } from "../documents/document";
 import { ChatError, type ChatTransport, type FolderStep, type FolderResult, type Turn } from "./types";
 
+export type FolderCleanup = Set<(chats: readonly string[]) => Promise<void>>;
+
 export interface NativeFolders {
   choose(account: string): Promise<string>;
   control(account: string, request: string): Promise<string>;
@@ -38,7 +40,7 @@ const limited = (text: string, more = false) => {
   return result.text + (more || result.extent ? "\n[Partial result]" : "");
 };
 
-export function createFolders(account: string, host: NativeFolders, transport: ChatTransport, enabled: (model?: string) => boolean, readPdf?: ReadPdf, connected?: () => Promise<void>, lifetime?: AbortSignal, writing?: Writer) {
+export function createFolders(account: string, host: NativeFolders, transport: ChatTransport, enabled: (model?: string) => boolean, readPdf?: ReadPdf, connected?: () => Promise<void>, lifetime?: AbortSignal, writing?: Writer, cleanup?: FolderCleanup) {
   const documents = documentCache(readPdf);
   const blocked = signal<Blocked | undefined>(undefined);
   const trusted = signal<readonly Trusted[]>([]);
@@ -67,6 +69,11 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     return reply.some((g) => chat && g.chats.includes(chat));
   };
   const refresh = async () => { await list(); };
+  cleanup?.add(async (chats) => {
+    for (const chat of chats) clear(undefined, undefined, chat);
+    await control("gone", { chats });
+    trusted.update((all) => all.map((folder) => ({ ...folder, chats: folder.chats.filter((chat) => !chats.includes(chat)) })));
+  });
   const startOver = async () => {
     if (blocked() !== "lostKey") return;
     await control("startOver");

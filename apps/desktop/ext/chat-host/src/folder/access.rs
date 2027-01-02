@@ -1,5 +1,5 @@
 //! The permissions lock never spans I/O on a user's drive. A slow drive can
-//! keep an OS thread, but cannot hold up revocation or unrelated chats.
+//! hold a worker beyond the caller’s timeout, including during a recovery scan.
 use super::*;
 use std::{collections::HashSet, sync::mpsc, thread, time::Instant};
 use tokio::sync::Semaphore;

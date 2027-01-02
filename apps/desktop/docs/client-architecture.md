@@ -135,7 +135,9 @@ once per backend version.
   expiry and folder removal. Removing a folder drops other affected receipts. For
   an interrupted reply only its status can survive for another 31 minutes.
   Permanent chat deletion drops that chat’s access and settings. If an edit
-  or undo was interrupted or uncertain, keep its original under Trusted folders
+  or undo was interrupted or uncertain, keep its original under Trusted folders.
+  For repeated edits in that chat and folder, also offer the text before the
+  first edit to the same file. Date each copy by the edit time and keep it
   until the person saves or discards it. A deleted chat cannot resume writing.
 - Only `desktop-folder-edit` includes `folder-edit`. Require all three batches.
   `folder_edit` changes one unique passage in .md, .txt or .csv after a fresh
@@ -165,9 +167,14 @@ once per backend version.
   If the folder opens and a file is missing or replaced, keep its former text
   and name the omission. Unavailable files wait while other files go back.
   A paused Rewind allows sending and offers Try again or End here. End here
-  names the remaining files and completes the chat and draft. Before the first
-  undo a new chat revision cancels Rewind. After an undo the original list of
-  runs stays fixed and newer messages remain in the previous branch.
+  names the remaining files and completes the chat and draft. If the last
+  message changed during a pause or its saved ID is unavailable, wait for an
+  explicit choice even after restart. The original list of runs stays fixed.
+  Newer messages remain in the previous branch when the person continues.
+  A drive that hangs during an OS call can delay all recovery results. The
+  ten-second timeout limits how long the caller waits for the whole operation.
+  It cannot interrupt a pending file read or write. Repeated attempts can
+  occupy all sixteen workers until those calls return.
   Opening a card checks the grant, identity and bytes.
   A repeated step reconciles the receipt and never repeats the write.
   Auto is initially selected. Manual waits for a decision on the complete

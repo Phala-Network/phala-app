@@ -1,8 +1,8 @@
 // Changes of texts in a folder, and "Rewind to here": what is asked, what the reply says, and what goes back.
 import { expect, open, test } from "nsh/test";
 
-const start = async () => {
-  const app = await open("../demo/Changes.tsx", { platform: "windows", width: 1280, height: 800 });
+const start = async (page = "Changes") => {
+  const app = await open(`../demo/${page}.tsx`, { platform: "windows", width: 1280, height: 800 });
   await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });
   await app.press("label:/^Where this chat works: /");
   await app.press("text:Add folder");
@@ -76,4 +76,32 @@ test("Rewind says first what goes back, then does it and returns the message uns
   await app.press("role:button[OK]");
   await app.press("role:button[Send]");
   await app.waitUntil(() => app.count("text:/^This is how it was before/") === 0);
+}, 90_000);
+
+test("a folder allowed for less is asked about once, and a former text is kept until it is saved or given up", async () => {
+  const app = await start("FormerText");
+  await ask(app);
+  // Auto asks too, as this is more than the folder was allowed for.
+  await asked(app, "Change this file? plan.md");
+  expect(app.count("text:/^Until now Chat could not change files in this folder\\./")).toBe(1);
+  await ready();
+  await app.press("role:button[Allow]");
+  await app.waitFor(DONE, { timeout: 30_000 });
+  await app.waitFor("label:/^Changed schedule\\.csv · Created invitation\\.md|Could not verify the change to plan\\.md/");
+  expect(app.count("label:Open plan.md")).toBe(0);
+  const FORMER = "text:/^A change to plan\\.md could not be verified\\./";
+  await app.waitFor(FORMER);
+  const save = "label:Save the former text of plan.md as a new file";
+  // Nothing was saved, so nothing is given up.
+  await app.press(save);
+  await ready();
+  expect(app.count(FORMER)).toBe(1);
+  await app.press("label:Discard the former text of plan.md");
+  await app.press("role:button[Cancel]");
+  expect(app.count(FORMER)).toBe(1);
+  await rewind(app);
+  await app.waitFor("text:/^Stay as they are/");
+  await app.press("role:button[Cancel]");
+  await app.press(save);
+  await app.waitUntil(() => app.count(FORMER) === 0);
 }, 90_000);

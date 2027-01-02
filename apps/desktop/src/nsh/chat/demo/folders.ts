@@ -6,7 +6,7 @@ import { fromUtf8, toHex, utf8 } from "../service/bytes";
 export function sampleFolders(files: Record<string, Uint8Array> = {
   "agenda.md": utf8("Thursday, 10 am — workshop"),
   "schedule.csv": utf8("room,seats\nStudio,12"),
-}, names = ["Workshop"], gone: () => readonly string[] = () => [], blocked?: "noKeyStore" | "lostKey"): NativeFolders {
+}, names = ["Workshop"], gone: () => readonly string[] = () => [], blocked?: "noKeyStore" | "lostKey", /** Changes to these cannot be verified. */ unsure: readonly string[] = []): NativeFolders {
   const all = names.map((name) => ({ id: name.toLowerCase(), name, path: `/Samples/${name}`, chats: new Set<string>(), trusted: false, scope: "read" }));
   const find = (id: string) => {
     const folder = all.find((one) => one.id === id);
@@ -18,7 +18,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
   let lastManual = false;
   const modes = new Map<string, boolean>();
   /** What was done, the last one last. `before`: the text that was changed. */
-  const created = new Map<string, { chat: string; grant: string; path: string; result: FolderResult; run?: string; before?: string; left?: string; undone?: boolean }>();
+  const created = new Map<string, { chat: string; grant: string; path: string; result: FolderResult; run?: string; before?: string; left?: string; undone?: boolean; decided?: boolean }>();
   const rewinds: Record<string, { id: string; phase: string; data: { runs: string[] }; pristine: boolean; skipped: string[] }> = {};
   const doneIn = (chat: string, of: readonly string[]) => [...created].filter(([, one]) => one.chat === chat && one.run && of.includes(one.run) && !one.undone && !one.result.error).reverse();
   const textOf = (path: string) => files[path] && fromUtf8(files[path]);
@@ -64,7 +64,12 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           if (!modes.has(chat) || manual !== undefined) modes.set(chat, lastManual);
           return JSON.stringify(modes.get(chat));
         case "outcome": return JSON.stringify(created.get(step)?.result ?? null);
-        case "recovery": return JSON.stringify({ rewinds });
+        case "recovery": {
+          const review: Record<string, { run?: string; step: string; path: string }[]> = {};
+          for (const [step, one] of created) if (one.before !== undefined && one.result.error && !one.decided) (review[one.chat] ??= []).push({ run: one.run, step, path: one.path });
+          return JSON.stringify({ rewinds, review, waiting: {} });
+        }
+        case "dismissBackup": created.get(step)!.decided = true; break;
         case "preview": {
           const found = new Map<string, { path: string; steps: string[]; created: boolean; kept: boolean }>();
           for (const [step, { path, before, left }] of doneIn(chat, JSON.parse(request).runs)) {
@@ -105,7 +110,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           if (!JSON.parse(request).approved && modes.get(session.chat)) throw new Error("Not allowed");
           const left = text.replace(input.before, () => input.after);
           files[input.path] = utf8(left);
-          const result = { step, text: "Changed." };
+          const result: FolderResult = unsure.includes(input.path) ? { step, error: "refused", text: "Could not verify this change. Backup kept. Check the file." } : { step, text: "Changed." };
           created.set(step, { chat: session.chat, grant: session.grants[input.folder]!, path: input.path, result, run, before: text, left });
           return JSON.stringify(result);
         }

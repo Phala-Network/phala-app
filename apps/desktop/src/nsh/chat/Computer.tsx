@@ -35,7 +35,7 @@ const SAID: Record<"create" | "edit", readonly (readonly [start: string, note?: 
   ],
   edit: [
     ["Denied", , "denied"], ["Folder access was removed", , "removed"], ["Could not verify", "edit.unverified", "unverified"], ["File or permission changed", "edit.stale"], ["File changed or has not been read", "edit.stale"],
-    ["Read again and quote", "edit.passage"], ["Cannot safely change", "edit.locked"], ["Interrupted. Original file intact", "edit.intact"], ["This name is hidden", "create.name"], ["Only .md", "edit.kind"],
+    ["Read again and quote", "edit.passage"], ["Cannot locate this passage", "edit.passage"], ["Ask for permission", "edit.stale"], ["This file is waiting for recovery", "edit.pending"], ["This chat has reached", "edit.full"], ["Cannot safely change", "edit.locked"], ["Interrupted. Original file intact", "edit.intact"], ["This name is hidden", "create.name"], ["Only .md", "edit.kind"],
     ["Cannot preserve", "edit.encoding"], ["Use UTF-8 text", "edit.encoding"], ["CSV could contain", "edit.formula"], ["Change exceeds", "create.tooLarge"], ["The changed document would", "create.tooLarge"], ["File too large", "create.tooLarge"], ["Folder step limit", "edit.limit"],
   ],
 };

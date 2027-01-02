@@ -32,10 +32,10 @@ export function createdFiles(store: ChatStore, message: Message): readonly FileI
   const chat = store.selected().id;
   // A reply that went on after it was cut short has the steps of several runs.
   const runs = [...new Set([message.run.id, ...message.responses.map(({ runId }) => runId)])];
-  const loads = (read: (run: string) => Promise<Uint8Array>) => async () => {
+  const loads = <T,>(read: (run: string) => Promise<T>) => async () => {
     for (const run of runs.slice(0, -1)) {
-      const bytes = await read(run).catch(() => undefined);
-      if (bytes) return bytes;
+      const found = await read(run).catch(() => undefined);
+      if (found) return found;
     }
     return read(runs.at(-1)!);
   };
@@ -48,7 +48,7 @@ export function createdFiles(store: ChatStore, message: Message): readonly FileI
     if (!card) continue;
     const key = `${card.folder}/${card.path}`;
     const isChange = card.after !== undefined;
-    const changes = [...files.get(key)?.changes ?? [], ...isChange ? [card] : []];
+    const changes = [...files.get(key)?.changes ?? [], ...isChange ? [{ ...card, context: loads(async (run) => writer.card(chat, run, part)?.context?.()) }] : []];
     // The last one stands last.
     files.delete(key);
     files.set(key, { changes, item: {

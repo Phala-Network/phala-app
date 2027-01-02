@@ -1154,6 +1154,8 @@
   "edit.formula": "A spreadsheet could run part of this table as a formula. Nothing was written.",
   "edit.kind": "Only .md, .txt and .csv files can be changed.",
   "edit.intact": "It was cut short. The file is as it was before.",
+  "edit.pending": "An earlier change to this file was cut short and is not settled yet. Nothing was written.",
+  "edit.full": "This chat holds as many copies of earlier texts as it can. Nothing was written. Go on in a new chat.",
   "edit.limit": "This reply cannot change more files.",
   "edit.upgradeCreate": "Until now Chat could only read this folder. Allow also lets it create files there from now on.",
   "edit.upgradeChange": "Until now Chat could not change files in this folder. Allow also lets it create files and change text files there from now on.",

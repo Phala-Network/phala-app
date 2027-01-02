@@ -10,24 +10,50 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
   const picked = { id: "workshop", name: "Workshop", path: "/Samples/Workshop" };
   const attached = new Set<string>();
   let trusted = false;
-  const runs = new Map<string, { chat: string; token: string; versions: Record<string, string>; results: Record<string, FolderResult> }>();
+  let lastManual = false;
+  const modes = new Map<string, boolean>();
+  const created = new Map<string, { chat: string; path: string; result: FolderResult }>();
+  const runs = new Map<string, { chat: string; create: boolean; grants: string[]; token: string; versions: Record<string, string>; results: Record<string, FolderResult> }>();
   return {
     choose: async () => JSON.stringify(picked),
     async control(_account, request) {
-      const { action, chat, run, step, result, search, version } = JSON.parse(request);
+      const { action, chats, chat, run, step, result, search, version, create, input, manual } = JSON.parse(request);
       switch (action) {
-        case "clear": runs.clear(); attached.clear(); trusted = false; break;
+        case "clear": modes.clear(); created.clear(); lastManual = false; runs.clear(); attached.clear(); trusted = false; break;
         case "folders": return JSON.stringify(trusted ? [{ ...picked, available: true, chats: [...attached] }] : []);
         case "allow":
         case "add": trusted = true; attached.add(chat); break;
-        case "remove":
-          if (chat) attached.delete(chat);
-          else { trusted = false; attached.clear(); }
-          runs.clear();
+        case "gone":
+        case "remove": {
+          const removed = new Set<string>(action === "gone" ? chats : chat ? [chat] : attached);
+          for (const id of removed) {
+            attached.delete(id);
+            if (action === "gone") modes.delete(id);
+          }
+          if (action === "remove" && !chat) trusted = false;
+          for (const [id, session] of runs) if (removed.has(session.chat)) runs.delete(id);
+          for (const [id, receipt] of created) if (removed.has(receipt.chat)) created.delete(id);
           break;
+        }
+        case "mode":
+          if (typeof manual === "boolean") lastManual = manual;
+          if (!modes.has(chat) || manual !== undefined) modes.set(chat, lastManual);
+          return JSON.stringify(modes.get(chat));
+        case "outcome": return JSON.stringify(created.get(step)?.result ?? null);
+        case "create": {
+          const session = runs.get(run);
+          if (!session?.create) throw new Error("Closed");
+          const prior = created.get(step);
+          if (prior) return JSON.stringify(prior.result);
+          if (Object.hasOwn(files, input.path)) return JSON.stringify({ step, text: "Name already in use. Choose another name.", error: "refused" });
+          files[input.path] = utf8(input.content ?? input.rows.map((row: string[]) => row.join(",")).join("\n"));
+          const saved = { step, text: "Created." };
+          created.set(step, { chat: session.chat, path: input.path, result: saved });
+          return JSON.stringify(saved);
+        }
         case "begin":
           if (!attached.has(chat)) return "null";
-          if (!runs.has(run)) runs.set(run, { chat, token: "d".repeat(64), results: {}, versions: {} });
+          if (!runs.has(run)) runs.set(run, { chat, create, grants: [picked.id], token: "d".repeat(64), results: {}, versions: {} });
           return JSON.stringify({ token: runs.get(run)?.token, names: [picked.name] });
         case "list": return JSON.stringify({ paths: Object.keys(files).filter((path) => path.includes(search ?? "")), truncated: false });
         case "resume": return JSON.stringify(runs.get(run)?.chat === chat ? runs.get(run) : null);
@@ -43,8 +69,9 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
       return "null";
     },
     async read(_account, request) {
-      const { path } = JSON.parse(request);
-      const bytes = files[path];
+      const { path, step } = JSON.parse(request);
+      if (step === "sample-created") return utf8("Workshop starts Thursday at 10 am.");
+      const bytes = files[created.get(step)?.path ?? path];
       if (!bytes) throw new Error("Missing");
       return bytes.slice();
     },

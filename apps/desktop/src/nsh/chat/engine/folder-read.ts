@@ -1,5 +1,6 @@
 // Only the native picker creates a permission. Neither events nor model arguments can
 // choose a root or an operation of the permissions API.
+import type { Writer } from "./folder-create";
 import { signal } from "nsh";
 import { choose as ask } from "../../ui/alert";
 import { t } from "../i18n";
@@ -7,6 +8,8 @@ import { ChangedDocument, documentCache, range, textSearch } from "./folder-text
 import { fit } from "../documents/document";
 import type { ReadPdf } from "../documents/document";
 import { ChatError, type ChatTransport, type FolderStep, type FolderResult, type Turn } from "./types";
+
+export type FolderCleanup = Set<(chats: readonly string[]) => Promise<void>>;
 
 export interface NativeFolders {
   choose(account: string): Promise<string>;
@@ -23,7 +26,7 @@ export interface Trusted extends Chosen {
 type Blocked = "noKeyStore" | "lostKey";
 interface List { paths: string[]; truncated: boolean }
 type LocalResult = FolderResult & { version?: [string, string] };
-interface Session { token: string; expires?: number; grants?: string[]; results: Record<string, FolderResult>; versions?: Record<string, string> }
+interface Session { create?: boolean; token: string; expires?: number; grants?: string[]; results: Record<string, FolderResult>; versions?: Record<string, string> }
 
 const permission = async ({ name, path }: Chosen) => await ask({
   title: t("folder.allowTitle", { name }), description: path, note: t("folder.notice"),
@@ -37,7 +40,7 @@ const limited = (text: string, more = false) => {
   return result.text + (more || result.extent ? "\n[Partial result]" : "");
 };
 
-export function createFolders(account: string, host: NativeFolders, transport: ChatTransport, enabled: (model?: string) => boolean, readPdf?: ReadPdf, connected?: () => Promise<void>, lifetime?: AbortSignal) {
+export function createFolders(account: string, host: NativeFolders, transport: ChatTransport, enabled: (model?: string) => boolean, readPdf?: ReadPdf, connected?: () => Promise<void>, lifetime?: AbortSignal, writing?: Writer, cleanup?: FolderCleanup) {
   const documents = documentCache(readPdf);
   const blocked = signal<Blocked | undefined>(undefined);
   const trusted = signal<readonly Trusted[]>([]);
@@ -66,6 +69,11 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     return reply.some((g) => chat && g.chats.includes(chat));
   };
   const refresh = async () => { await list(); };
+  cleanup?.add(async (chats) => {
+    for (const chat of chats) clear(undefined, undefined, chat);
+    await control("gone", { chats });
+    trusted.update((all) => all.map((folder) => ({ ...folder, chats: folder.chats.filter((chat) => !chats.includes(chat)) })));
+  });
   const startOver = async () => {
     if (blocked() !== "lostKey") return;
     await control("startOver");
@@ -108,9 +116,13 @@ export function createFolders(account: string, host: NativeFolders, transport: C
       if (temporary) throw unavailable();
       if (!enabled(turn.model)) await connected?.();
       if (!enabled(turn.model) || !transport.folder || turn.plan || turn.research) throw unavailable();
-      const start = await control<{ token: string; names: string[] } | null>("begin", { chat, run: turn.id });
+      const create = Boolean(writing?.enabled());
+      if (create && writing) await writing.setMode(chat);
+      const batches = create ? [batch, "folder-create"] : [batch];
+      if (turn.folder && turn.folder.batches.join() !== batches.join()) throw unavailable();
+      const start = await control<{ token: string; names: string[] } | null>("begin", { chat, run: turn.id, create });
       if (!start || (turn.folder && turn.folder.token !== start.token)) throw unavailable();
-      return { names: start.names, token: start.token, batches: [batch] };
+      return { names: start.names, token: start.token, batches };
     } catch {
       if (blocked() === "lostKey") throw new ChatError("folderKeyLost", "The folder key is missing.");
       if (blocked()) throw new ChatError("folderNoKeyStore", "The folder key store is unavailable.");
@@ -193,6 +205,15 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     const until = sent + pending.remaining_ms;
     if (signal.aborted || Date.now() >= until) return;
     const saved = session.results[pending.step];
+    if (pending.name === "folder_create") {
+      if (!writing?.enabled() || !session.create || !session.grants) return;
+      const result = saved ?? await writing.answer(chat, run, pending, session.grants, signal, until, () => exchange(run, session.token, signal));
+      signal.throwIfAborted();
+      const noted = await control<FolderResult>("remember", { run, step: pending.step, result });
+      signal.throwIfAborted();
+      if (enabled() && writing.enabled()) await exchange(run, session.token, signal, noted);
+      return;
+    }
     const { version, ...result }: LocalResult = saved ?? await perform(run, pending, until, signal, session.versions ?? {}).catch((error): FolderResult => ({
       step: pending.step, error: "refused",
       text: error instanceof ChangedDocument ? "File changed and can no longer be read. Discard earlier parts." : "Could not read this document or folder.",
@@ -205,7 +226,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
   };
 
   return {
-    blocked, startOver, trusted, selected, refresh, enabled, choose, add, remove: (chat: string, id: string) => change("remove", id, chat),
+    writing, blocked, startOver, trusted, selected, refresh, enabled, choose, add, remove: (chat: string, id: string) => change("remove", id, chat),
     forget: (id: string) => change("remove", id), prepare, answer,
     finish: (run: string) => { clear(run); return control("finish", { run }); },
   };

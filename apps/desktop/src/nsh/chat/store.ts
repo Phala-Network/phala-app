@@ -539,8 +539,8 @@ export function createChatStore(options: ChatStoreOptions) {
     foldersOn, foldersGo,
     /** Why this computer cannot open what it keeps of folders, where the open chat has used one. */
     foldersBlocked: () => unsent.folders().length || usedFolder() ? folders?.blocked() : undefined,
-    /** The last reply read a folder that is not added here: it was on another device, or is taken off. */
-    folderElsewhere: () => !unsent.folders().length && usedFolder(),
+    /** The last reply read a folder that is not added here: it was on another device, or is taken off. A question that waits for its folder says so itself. */
+    folderElsewhere: () => !unsent.folders().length && usedFolder() && unsent.hold() !== "folder",
     /** What such a message of the open chat may do with its folders. */
     folderUse({ model, research }: Asks): FolderUse {
       if (features() && !features()!.folder) return "unavailable";

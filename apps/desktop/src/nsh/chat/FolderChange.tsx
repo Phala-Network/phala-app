@@ -7,7 +7,7 @@ import { countText, t } from "./i18n";
 
 /** Of what stays the same at the sides of a change, so many characters show when it is long. */
 const SIDE = 200;
-/** Stands for what was left out and does not change. */
+/** Stands, after the text is marked, for what was left out and does not change. */
 const CUT = "⟨…⟩";
 const isLow = (text: string, at: number) => /[\udc00-\udfff]/.test(text[at] ?? "");
 
@@ -23,8 +23,8 @@ function parts(text: string, other: string) {
   return [text.slice(0, start), text.slice(start, text.length - end), text.slice(text.length - end)] as const;
 }
 
-const keepEnd = (text: string) => { const at = text.length - SIDE; return at > SIDE ? CUT + text.slice(isLow(text, at) ? at + 1 : at) : text; };
-const keepStart = (text: string) => text.length > 2 * SIDE ? text.slice(0, isLow(text, SIDE) ? SIDE + 1 : SIDE) + CUT : text;
+export const keepEnd = (text: string) => { const at = text.length - SIDE; return at > SIDE ? CUT + marked(text.slice(isLow(text, at) ? at + 1 : at)) : marked(text); };
+export const keepStart = (text: string) => text.length > 2 * SIDE ? marked(text.slice(0, isLow(text, SIDE) ? SIDE + 1 : SIDE)) + CUT : marked(text);
 
 /** Characters in it that show nothing. Tabs are marked too, but are nothing to wonder about. */
 export const hiddenCount = ({ removed, added }: Change) => [...removed, ...added].reduce((sum, line) => sum + hiddenIn(line).filter((at) => line[at] !== "\t").length, 0);
@@ -35,7 +35,7 @@ export function FolderChange(props: { of: Change; /** What goes and comes, witho
   const removed = () => props.of.removed.join("\n");
   const added = () => props.of.added.join("\n");
   const Around = (own: { lines: readonly string[] }) => (
-    <If when={own.lines.some(Boolean)}><Text class={`${WRITTEN} px-3 opacity-80`}>{own.lines.map((line) => marked(keepStart(line))).join("\n")}</Text></If>
+    <If when={own.lines.some(Boolean)}><Text class={`${WRITTEN} px-3 opacity-80`}>{own.lines.map(keepStart).join("\n")}</Text></If>
   );
   /** A change within a line is easily missed, so there it is marked too. */
   const isWithin = () => [removed(), added()].every((text) => text && !text.includes("\n"));
@@ -45,7 +45,7 @@ export function FolderChange(props: { of: Change; /** What goes and comes, witho
       <If when={own.lines}>
         <View role="group" accessibilityLabel={t(own.isNew ? "edit.in" : "edit.out")} class="gap-0.5 border-l-4 px-3 py-1.5" classList={{ "border-destructive bg-destructive/8": !own.isNew, "border-success bg-success/8": Boolean(own.isNew) }}>
           <Text class="text-xs font-medium text-foreground">{`${own.isNew ? "+" : "−"} ${t(own.isNew ? "edit.in" : "edit.out")}`}</Text>
-          <Text testID={own.isNew ? "added" : "removed"} class={WRITTEN}>{marked(keepEnd(shown()[0]))}<Text classList={{ "font-semibold underline": isWithin() }}>{marked(shown()[1])}</Text>{marked(keepStart(shown()[2]))}</Text>
+          <Text testID={own.isNew ? "added" : "removed"} class={WRITTEN}>{keepEnd(shown()[0])}<Text classList={{ "font-semibold underline": isWithin() }}>{marked(shown()[1])}</Text>{keepStart(shown()[2])}</Text>
         </View>
       </If>
     );

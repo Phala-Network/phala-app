@@ -50,7 +50,7 @@ export function FolderQuestion(props: { store: ChatStore; onDone: () => void }) 
 
 /** So long a new question takes no Allow, as browsers do: a second press may be meant for the one before it. */
 const SETTLES = 500;
-/** So much of what is written is in view at least, or all of it where it is less: of a change, what goes and the beginning of what comes. */
+/** So much of what is written is in view at least, or all of it or of its frame where that is less: of a change, what goes and the beginning of what comes. */
 const IN_VIEW = 96;
 /** How often that is looked at: what stands around the question may move it. */
 const LOOKS = 250;
@@ -65,8 +65,12 @@ function StepQuestion(props: { title: string; folder?: { name: string; path: str
   const look = async () => {
     const [box, part] = await Promise.all([frame?.measure(), props.part()?.measure()]);
     const high = part?.bounds.size.height ?? 0;
+    // Zoomed in with two fingers, a browser shows a part of the page, and only the page around the app knows which.
+    const page = globalThis.window?.parent?.visualViewport;
+    const top = page?.offsetTop ?? 0;
+    // Sums of fractions may miss by less than a pixel.
     const isSeen = Boolean(box && part && high)
-      && Math.min(windowSize().height, box!.pagePosition.y + box!.bounds.size.height, part!.pagePosition.y + high) - Math.max(0, box!.pagePosition.y, part!.pagePosition.y) >= Math.min(high, IN_VIEW);
+      && Math.min(top + (page?.height ?? windowSize().height), box!.pagePosition.y + box!.bounds.size.height, part!.pagePosition.y + high) - Math.max(top, box!.pagePosition.y, part!.pagePosition.y) > Math.min(high, IN_VIEW, box!.bounds.size.height) - 1;
     if (there) seen.set(isSeen);
     return isSeen;
   };

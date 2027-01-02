@@ -167,6 +167,19 @@ else {
     }
   }, 120_000);
 
+  test("in a very low window a change can still be brought into view and allowed", async () => {
+    const app = await trouble("notices", 390, 235);
+    await ask(app);
+    await asked(app, "Change this file? plan.md");
+    await ready();
+    expect(app.enabled(ALLOW)).toBe(false);
+    for (let i = 0; i < 20 && !app.enabled(ALLOW); i++) {
+      await app.scroll("id:added", 24);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    expect(app.enabled(ALLOW)).toBe(true);
+  }, 60_000);
+
   test("Rewind asks again before it does something that was not on its list", async () => {
     const app = await trouble("restored", 1280, 800);
     await ask(app);
@@ -188,7 +201,7 @@ else {
     await app.waitFor(DONE, { timeout: 30_000 });
     await rewind(app);
     await app.press("role:button[Rewind]");
-    await app.waitFor("text:/^The rewind waits for .+ which can leave some files changed\\. Both take the chat back, also behind newer messages\\.$/");
+    await app.waitFor("text:/^The rewind waits for .+ which can leave some files changed or only partly written\\. Both take the chat back, also behind newer messages\\.$/");
     await app.waitFor("text:/^“Workshop” was not found\\./");
     await app.type("id:composer", "Hello");
     expect(app.enabled("role:button[Send]")).toBe(false);

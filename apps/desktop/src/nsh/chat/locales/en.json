@@ -1202,7 +1202,7 @@
   "rewind.goesOn": "The rewind goes on once the connection is back. Nothing is sent until then.",
   "rewind.end": "End here",
   "rewind.endFailed": "It could not be ended. Try again.",
-  "rewind.paused": "The rewind waits for %{names}, which cannot be reached. Connect the drive and try again, or end it here, which can leave some files changed. Both take the chat back, also behind newer messages.",
+  "rewind.paused": "The rewind waits for %{names}, which cannot be reached. Connect the drive and try again, or end it here, which can leave some files changed or only partly written. Both take the chat back, also behind newer messages.",
   "rewind.takeOff": "Taking the folder off ends it.",
   "rewind.changed": "The chat was changed in the meantime. Nothing was rewound.",
   "rewind.done": "This is how it was before your message, which is in the box again.",

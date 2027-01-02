@@ -116,8 +116,11 @@ once per backend version.
   the local sealed journal. The service waits two minutes per read.
 - Only `desktop-folder-create` also includes `folder-create`, which requires
   both batches on the service and in the package. It creates up to eight
-  documents per reply in existing directories, at most 64 KiB each. The
-  staged file is flushed, read back and published exclusively. Sealed
+  documents per reply in existing directories, at most 64 KiB each. Plain
+  XLSX integers and decimals with an optional minus and up to 15 significant
+  digits are numeric. Padded identifiers, explicit plus signs and other
+  formatted values stay text. The writer never creates formulas.
+  The staged file is flushed, read back and published exclusively. Sealed
   receipts record its grant, relative path, identity and SHA-256 digest.
   On opening the journal, discard a chat’s receipts after 30 days without
   a creation attempt. Opening a card checks the grant, identity and bytes.

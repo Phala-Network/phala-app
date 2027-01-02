@@ -3,6 +3,8 @@
 mod access;
 #[cfg(feature = "folder-create")]
 mod create;
+#[cfg(feature = "folder-create")]
+mod destination;
 mod files;
 use access::{bounded, Store};
 #[cfg(test)]

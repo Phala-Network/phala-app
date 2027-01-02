@@ -3,7 +3,7 @@
 use super::*;
 use cap_fs_ext::{FollowSymlinks, OpenOptionsExt, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
-use files::{component, identity, regular};
+use files::{identity, regular};
 use rust_xlsxwriter::Workbook;
 use std::io::{Read, Seek, Write};
 
@@ -79,19 +79,56 @@ struct Input {
     rows: Option<Vec<Vec<String>>>,
 }
 
+// Only unambiguous decimal cells within Excel's 15-digit precision.
+// Keep identifiers, explicit plus signs and formatted values verbatim.
+fn spreadsheet_number(text: &str, allow_plus: bool) -> Option<f64> {
+    let unsigned = match text.as_bytes().first() {
+        Some(b'-') => &text[1..],
+        Some(b'+') if allow_plus => &text[1..],
+        _ => text,
+    };
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    if whole.is_empty() || (whole.len() > 1 && whole.starts_with('0')) || unsigned.ends_with('.') {
+        return None;
+    }
+    let digits = whole.bytes().chain(fraction.bytes());
+    if !digits.clone().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let significant = digits.skip_while(|&b| b == b'0').count();
+    if significant > 15 {
+        return None;
+    }
+    let value = text.parse::<f64>().ok()?;
+    // A decimal too small for Excel must not turn into a zero.
+    (value.is_normal() || significant == 0).then_some(value)
+}
+
+// Some importers split on a different delimiter even inside quoted cells.
+// Keep plain signed numbers intact, including an explicit plus in CSV.
+fn csv_cell(cell: &str) -> String {
+    if spreadsheet_number(cell, true).is_some() {
+        return cell.to_owned();
+    }
+    let mut text = String::with_capacity(cell.len());
+    let mut start = true;
+    for c in cell.chars() {
+        if matches!(c, ';' | '|' | '\t' | '\r' | '\n') {
+            start = true;
+        } else if start && c != ' ' && !destination::invisible(c) {
+            if matches!(c, '=' | '+' | '-' | '@' | '＝' | '＋' | '－' | '＠') {
+                text.push('\'');
+            }
+            start = false;
+        }
+        text.push(c);
+    }
+    text
+}
+
 impl Input {
     fn bytes(self) -> io::Result<Vec<u8>> {
-        let (parent, name) = split(&self.path);
-        if self.path.starts_with('/')
-            || self.path.len() > 2048
-            || self.path.split('/').count() > 32
-            || !component(name)
-            || name.starts_with('.')
-            || name.contains(['<', '>', '"', '|', '?', '*'])
-            || (!parent.is_empty() && !parent.split('/').all(component))
-        {
-            return Err(denied());
-        }
+        let (_, name) = split(&self.path);
         let ext = name
             .rsplit_once('.')
             .ok_or_else(denied)?
@@ -111,12 +148,7 @@ impl Input {
                                 text.push(',');
                             }
                             text.push('"');
-                            if cell.trim_start().starts_with(['=', '+', '-', '@'])
-                                && !cell.parse::<f64>().is_ok_and(f64::is_finite)
-                            {
-                                text.push('\'');
-                            }
-                            text.push_str(&cell.replace('"', "\"\""));
+                            text.push_str(&csv_cell(&cell).replace('"', "\"\""));
                             text.push('"');
                         }
                         text.push_str("\r\n");
@@ -127,9 +159,11 @@ impl Input {
                 let sheet = book.add_worksheet();
                 for (r, row) in rows.into_iter().enumerate() {
                     for (c, text) in row.into_iter().enumerate() {
-                        sheet
-                            .write_string(r as u32, c as u16, text)
-                            .map_err(|_| denied())?;
+                        match spreadsheet_number(&text, false) {
+                            Some(number) => sheet.write_number(r as u32, c as u16, number),
+                            None => sheet.write_string(r as u32, c as u16, text),
+                        }
+                        .map_err(|_| denied())?;
                     }
                 }
                 book.save_to_buffer().map_err(|_| denied())
@@ -283,6 +317,9 @@ impl Store<'_> {
         };
         let folder = input.folder;
         let path = input.path.clone();
+        if !destination::relative(&path) {
+            return Ok(refused(step, destination::REFUSAL));
+        }
         let Ok(bytes) = input.bytes() else {
             return Ok(refused(
                 step,
@@ -295,6 +332,11 @@ impl Store<'_> {
         let (grant, token) = self.with(false, |_, p| {
             Ok((p.grant(run, folder, until)?.clone(), p.runs[run].token()))
         })?;
+        if !destination::root(&grant.path)
+            || !std::fs::canonicalize(&grant.path).is_ok_and(|p| destination::root(&p))
+        {
+            return Ok(refused(step, destination::REFUSAL));
+        }
         let mut entry = Entry {
             at: SystemTime::now(),
             chat,

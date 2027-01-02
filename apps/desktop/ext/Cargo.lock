@@ -1004,6 +1004,8 @@ dependencies = [
  "chat-recorder",
  "chat-records",
  "hex",
+ "icu_normalizer",
+ "icu_properties",
  "keyring-core",
  "libc",
  "nsh-core",

@@ -1208,8 +1208,11 @@ paths:
         batch or prerequisite is missing, including on a service without folders.
         Never retry without the folder. Request `folder-read`, optionally followed by
         `folder-create`. The latter adds `folder_create` for an existing directory,
-        with `content` for .txt or .md, or `rows` (arrays of literal strings) for
-        .csv or .xlsx. No replace. Eight new files per run, 64 KiB each and
+        with `content` for .txt or .md, or `rows` (arrays of strings) for
+        .csv or .xlsx. XLSX stores plain integers and decimals with an optional
+        minus and at most 15 significant digits as numbers. Leading zeros,
+        longer numbers, dates, percentages, currency, and cells starting with
+        =, +, @ or tab stay text. No formulas. No replace. Eight new files per run, 64 KiB each and
         64 KiB per create call including the JSON arguments.
         The model can ask for `folder_list`, `folder_search` (name or text), or
         `folder_read`. Each request names a folder by its zero-based index in

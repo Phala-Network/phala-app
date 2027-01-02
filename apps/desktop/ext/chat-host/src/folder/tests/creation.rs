@@ -42,7 +42,10 @@ fn create(store: &Store, run: &str, step: &str, input: Value) -> Value {
 }
 fn with_store(work: impl FnOnce(&Store, &Path)) {
     let top = tempfile::tempdir().unwrap();
-    let documents = tempfile::tempdir().unwrap();
+    let documents = tempfile::Builder::new()
+        .prefix("documents")
+        .tempdir()
+        .unwrap();
     let store = Store {
         account: "a",
         values: &sealed(top.path()),
@@ -62,7 +65,7 @@ fn documents_tables_collisions_and_receipts() {
             assert_eq!(store.card("one", "r", path).unwrap(), b"a whole document");
             assert!(store.card("other", "r", path).is_err());
         }
-        let rows = json!([["=1+2", "-32", "a,\"b"]]);
+        let rows = json!([["=1+2", "-32", "a,\"b", "+12", "\t4"]]);
         for path in ["table.csv", "table.xlsx"] {
             let result = create(
                 store,
@@ -74,7 +77,7 @@ fn documents_tables_collisions_and_receipts() {
         }
         assert_eq!(
             fs::read_to_string(root.join("table.csv")).unwrap(),
-            "\u{feff}\"'=1+2\",\"-32\",\"a,\"\"b\"\r\n"
+            "\u{feff}\"'=1+2\",\"-32\",\"a,\"\"b\",\"+12\",\"\t4\"\r\n"
         );
         let mut book =
             zip::ZipArchive::new(fs::File::open(root.join("table.xlsx")).unwrap()).unwrap();
@@ -103,6 +106,82 @@ fn documents_tables_collisions_and_receipts() {
             "Created."
         );
         assert!(store.card("one", "r", "table.xlsx").is_ok());
+    });
+}
+
+#[test]
+fn xlsx_keeps_amounts_numeric_and_identifiers_and_formulas_literal() {
+    with_store(|store, root| {
+        let path = "amounts.xlsx";
+        let numbers = [
+            "0",
+            "-32",
+            "0.25",
+            "-0.0012",
+            "123456789012345",
+            "0.000123456789012345",
+        ];
+        let tiny = format!("0.{}1", "0".repeat(350));
+        let literal = [
+            "001",
+            "-01.50",
+            "1234567890123456",
+            "0.1234567890123456",
+            "2027-01-02",
+            "3/4",
+            "5%",
+            "$2",
+            "=1+1",
+            "+12",
+            "@SUM(A1)",
+            "\t5",
+            "-2+3",
+            "1e6",
+            "1.2.3",
+            " 12",
+            "12.",
+            ".5",
+            &tiny,
+        ];
+        let rows: Vec<_> = numbers
+            .iter()
+            .chain(&literal)
+            .map(|value| [value])
+            .collect();
+        let result = create(
+            store,
+            "r",
+            "sheet",
+            json!({"folder":0,"path":path,"rows":rows}),
+        );
+        assert_eq!(result["text"], "Created.");
+        let mut book = zip::ZipArchive::new(fs::File::open(root.join(path)).unwrap()).unwrap();
+        let sheet =
+            std::io::read_to_string(book.by_name("xl/worksheets/sheet1.xml").unwrap()).unwrap();
+        let strings =
+            std::io::read_to_string(book.by_name("xl/sharedStrings.xml").unwrap()).unwrap();
+        for (i, amount) in numbers.iter().enumerate() {
+            // The writer may serialize a small number in exponent notation.
+            let (_, cell) = sheet
+                .split_once(&format!(r#"<c r="A{}"><v>"#, i + 1))
+                .unwrap();
+            let (value, _) = cell.split_once("</v>").unwrap();
+            assert_eq!(
+                value.parse::<f64>().unwrap(),
+                amount.parse::<f64>().unwrap()
+            );
+        }
+        for (i, text) in literal.iter().enumerate() {
+            assert!(
+                sheet.contains(&format!(
+                    r#"<c r="A{}" t="s"><v>{i}</v></c>"#,
+                    numbers.len() + i + 1
+                )),
+                "{text}"
+            );
+            assert!(strings.contains(text), "{text}");
+        }
+        assert!(!sheet.contains("<f>"));
     });
 }
 
@@ -255,7 +334,7 @@ fn power_loss() {
         "replaced",
         "changed",
     ] {
-        let top = tempfile::tempdir().unwrap();
+        let top = tempfile::Builder::new().prefix("work").tempdir().unwrap();
         let docs = top.path().join("docs");
         fs::create_dir(&docs).unwrap();
         let key = hex::encode(Key::generate());
@@ -346,7 +425,10 @@ fn full_disk() {
     let Ok(dir) = std::env::var("CHAT_TEST_FULL_DISK") else {
         return;
     };
-    let docs = tempfile::tempdir_in(dir).unwrap();
+    let docs = tempfile::Builder::new()
+        .prefix("documents")
+        .tempdir_in(dir)
+        .unwrap();
     let top = tempfile::tempdir().unwrap();
     let store = Store {
         account: "a",
@@ -397,5 +479,93 @@ fn first_decision_wins_across_windows_and_receipts_expire_together() {
             .journal
             .prune(SystemTime::now() + Duration::from_secs(31 * 86400)));
         assert!(root.join("two.md").exists());
+    });
+}
+
+#[test]
+fn automatic_instructions_are_refused_in_any_path_component() {
+    with_store(|store, root| {
+        for dir in [
+            ".claude/commands",
+            ".obsidian",
+            "Tool.app/Contents",
+            "notes",
+        ] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        for (i, path) in [
+            ".claude/commands/go.md",
+            ".obsidian/x.md",
+            "Tool.app/Contents/x.txt",
+            ".hidden.md",
+            "notes/.hidden/x.md",
+            "．hidden/go.md",
+            "Tool.ＡＰＰ/doc.md",
+            "AGENTS.md",
+            "notes/Ｃlaude.md",
+            "GeMiNi.Md",
+            "ſKILL.md",
+            "CMakeLists.txt",
+            "requirements.TXT",
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert_eq!(
+                create(store, "r", &i.to_string(), text(path))["text"],
+                destination::REFUSAL,
+                "{path}"
+            );
+            assert!(!root.join(path).exists());
+        }
+        begin(store, &root.join("Tool.app/Contents"), "two", "r2");
+        assert_eq!(
+            create(store, "r2", "root", text("doc.md"))["text"],
+            destination::REFUSAL
+        );
+        assert_eq!(
+            create(store, "r", "ok", text("notes/Été.md"))["text"],
+            "Created."
+        );
+    });
+}
+
+#[test]
+fn csv_guards_formula_positions_without_changing_other_text() {
+    with_store(|store, root| {
+        let rows = json!([
+            [
+                "b;=1+2;c",
+                "b\n=1+2\nc",
+                "b\t=1+2\tc",
+                "＝1+2",
+                "\u{200b}=1+2"
+            ],
+            ["\t=1+2", "+49 170 1", "- point", "-5%", "x|  ＋3;－5\r＠x"],
+            [
+                "-5",
+                "+3.2",
+                "A+B",
+                "a; b | text",
+                "\tplain",
+                "a@b",
+                "a=b",
+                "+-5"
+            ]
+        ]);
+        assert_eq!(
+            create(
+                store,
+                "r",
+                "csv",
+                json!({"folder":0,"path":"t.csv","rows":rows})
+            )["text"],
+            "Created."
+        );
+        assert_eq!(fs::read_to_string(root.join("t.csv")).unwrap(), concat!(
+            "\u{feff}\"b;'=1+2;c\",\"b\n'=1+2\nc\",\"b\t'=1+2\tc\",\"'＝1+2\",\"\u{200b}'=1+2\"\r\n",
+            "\"\t'=1+2\",\"'+49 170 1\",\"'- point\",\"'-5%\",\"x|  '＋3;'－5\r'＠x\"\r\n",
+            "\"-5\",\"+3.2\",\"A+B\",\"a; b | text\",\"\tplain\",\"a@b\",\"a=b\",\"'+-5\"\r\n"
+        ));
     });
 }

@@ -55,6 +55,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
   const control = async <T>(action: string, args: object = {}): Promise<T> => JSON.parse(await host.control(account, JSON.stringify({ action, ...args })));
   const list = async (chat?: string) => {
     const reply = await control<Trusted[] | { blocked: Blocked; attached: boolean }>("folders", { chat });
+    lifetime?.throwIfAborted();
     if (!Array.isArray(reply)) {
       blocked.set(reply.blocked);
       clear();
@@ -90,7 +91,10 @@ export function createFolders(account: string, host: NativeFolders, transport: C
       await refresh();
       const known = trusted().find((g) => g.path === picked.path && g.available);
       if (known) return await add(chat, known.id);
-      if (await allow(picked) && enabled()) await change("allow", picked.id, chat);
+      if (await allow(picked) && enabled() && !lifetime?.aborted) {
+        for (const stale of trusted()) if (stale.path === picked.path) clear(undefined, stale.id);
+        await change("allow", picked.id, chat);
+      }
     } finally {
       await control("dismiss", { id: picked.id });
     }

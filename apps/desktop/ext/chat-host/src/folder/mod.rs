@@ -230,7 +230,24 @@ impl Permissions {
             }
             Action::Allow { id, chat } => {
                 let mut grant = handles.chosen.remove(account).ok_or_else(denied)?;
-                if grant.id != id || self.selected(&chat).len() >= 8 {
+                if grant.id != id {
+                    return Err(denied());
+                }
+                // A different directory at a known path needs a new permission.
+                // Never transfer another chat or an existing run to its replacement.
+                for old in &mut self.grants {
+                    if old.path == grant.path && old.identity != grant.identity {
+                        old.chats.retain(|c| c != &chat);
+                        self.runs.retain(|_, r| !r.grants.contains(&old.id));
+                    }
+                }
+                self.grants.retain(|old| {
+                    old.path != grant.path
+                        || old.identity == grant.identity
+                        || !old.chats.is_empty()
+                });
+                let selected = self.selected(&chat);
+                if selected.len() >= 8 && !selected.iter().any(|g| g.identity == grant.identity) {
                     return Err(denied());
                 }
                 if let Some(previous) = self
@@ -415,7 +432,8 @@ impl ChatFolders {
                 clear_account(&account)?;
                 return Ok("null".into());
             }
-            if matches!(action, Action::Folders { .. }) && values().ok().flatten().is_none() {
+            if matches!(action, Action::Folders { .. }) && values().map_err(|_| denied())?.is_none()
+            {
                 return Ok(json!({"blocked":"noKeyStore","attached":false}).to_string());
             }
             if matches!(action, Action::List { .. }) {

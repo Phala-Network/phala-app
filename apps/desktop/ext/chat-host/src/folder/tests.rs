@@ -421,7 +421,7 @@ fn a_lost_key_blocks_only_attached_chats_until_an_explicit_reset() {
     assert_eq!(store.control(list("bound")).unwrap(), json!([]));
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn a_non_unicode_parent_fails_without_poisoning_the_picker() {
     use std::os::unix::ffi::OsStrExt;
@@ -438,4 +438,55 @@ fn a_non_unicode_parent_fails_without_poisoning_the_picker() {
         .unwrap()
         .choose("a".into(), top.path().into())
         .is_ok());
+}
+
+#[test]
+fn changed_device_needs_a_new_pick_and_never_transfers_an_existing_run() {
+    let top = tempfile::tempdir().unwrap();
+    let docs = tempfile::tempdir().unwrap();
+    let values = sealed(top.path());
+    let handles = Mutex::new(Handles::default());
+    let store = Store {
+        account: "a",
+        values: &values,
+        handles: &handles,
+    };
+    let allow = || {
+        let picked = handles
+            .lock()
+            .unwrap()
+            .choose("a".into(), docs.path().into())
+            .unwrap();
+        let id = picked["id"].as_str().unwrap().to_owned();
+        store
+            .control(Action::Allow {
+                id: id.clone(),
+                chat: "one".into(),
+            })
+            .unwrap();
+        id
+    };
+    let begin = |run: &str| Action::Begin {
+        chat: "one".into(),
+        run: run.into(),
+    };
+    let first = allow();
+    store.control(begin("old")).unwrap();
+    let place = "chat folders.a";
+    let mut saved = serde_json::to_value(Permissions::load(&values, place).unwrap()).unwrap();
+    let device = &mut saved["grants"][0]["identity"]["device"];
+    *device = json!(device.as_u64().unwrap().wrapping_add(1));
+    values
+        .set(place, "permissions", &saved.to_string())
+        .unwrap();
+    assert!(store.control(begin("new")).is_err());
+    assert_eq!(
+        store.control(Action::Folders { chat: None }).unwrap()[0]["available"],
+        false
+    );
+    assert_ne!(allow(), first);
+    let saved = Permissions::load(&values, place).unwrap();
+    assert!(saved.runs.is_empty());
+    assert_eq!(saved.grants.len(), 1);
+    assert!(store.control(begin("new")).is_ok());
 }

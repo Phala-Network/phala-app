@@ -373,3 +373,19 @@ test("an in-flight parse cannot return or cache text after revocation or expiry"
     expect(sent).toEqual([]);
   }
 });
+
+test("choosing another folder at a known path asks again", async () => {
+  const host = sampleFolders();
+  let moved = false;
+  const folders = createFolders("a", { ...host, async control(account, request) {
+    const reply = await host.control(account, request);
+    if (!moved || JSON.parse(request).action !== "folders") return reply;
+    return JSON.stringify([{ name: "Workshop", path: "/Samples/Workshop", id: "old", available: false, chats: ["one"] }]);
+  } }, idleService({}), () => true);
+  await folders.choose("one", pick);
+  moved = true;
+  let asked = 0;
+  await folders.choose("two", async () => { asked++; return false; });
+  expect(asked).toBe(1);
+  expect(folders.selected("two")).toEqual([]);
+});

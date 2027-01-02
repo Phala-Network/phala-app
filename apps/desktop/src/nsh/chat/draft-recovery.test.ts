@@ -1,436 +1,230 @@
-// Several windows on one device write, send, close and are killed at random, while the device is slow and fails.
-// After each step no message may be in two windows. Whatever happened, each text that the person still wants is somewhere, and none that was sent is there again.
-import { effect, mount, signal, type Signal, untracked } from "nsh";
-import { expect, test } from "nsh/test";
-import type { Unsent } from "./engine/drafts";
-import { type ChatStorage, inTurns, memoryStorage, RevisionConflict } from "./engine/storage";
+import { signal } from "nsh";
+import { expect, open, test } from "nsh/test";
+import type { SimulationOptions } from "./draft-recovery";
+import { createRecords, takenOf, type Unsent } from "./engine/drafts";
+import { type ChatStorage, inTurns, memoryStorage } from "./engine/storage";
 import { decode, encode, encodeMessage } from "./engine/stored";
 import { append } from "./engine/tree";
-import type { AssistantMessage, Attachment, ChatState, Conversation, UserMessage } from "./engine/types";
-import { createEdits } from "./Messages";
+import type { ChatState, Conversation, UserMessage } from "./engine/types";
 import { createUnsent } from "./unsent";
 
-const wait = (time = 0) => new Promise<void>((resolve) => setTimeout(resolve, time));
-const wordsIn = (text: string) => text.split("\n\n").filter(Boolean);
-const question = (id: string, text: string, parentId: string | null): UserMessage => ({ role: "user", id, parentId, createdAt: 0, parts: [{ type: "text", text }] });
+test("a late replacement from a frozen window cannot erase a newer draft on recovery", async () => {
+  for (const first of ["frozen", "current"]) {
+    const disk = memoryStorage();
+    const frozen = createRecords(disk, "frozen");
+    const draft: Unsent = { id: "a", state: "draft", place: "chat", order: 1, text: "original", attachments: [] };
+    await frozen.save(draft.id, draft);
+    // Freezing releases the lock. Another window takes over and saves its own edit.
+    const current = createRecords(disk, "current");
+    await current.left("frozen");
+    await current.save(draft.id, { ...draft, text: "edit" });
+    // The late write lands, but removing the old revision fails.
+    expect(await frozen.save("b", { ...draft, id: "b", text: "replacement", replaces: [takenOf(draft)] })).toBe(false);
+    const next = createRecords(disk, "next");
+    for (const item of (await next.left(first)).messages) await next.save(item.id, item);
+    expect((await disk.heads()).map(({ data }) => decode<Unsent>(data).text).sort()).toEqual(["edit", "replacement"]);
+  }
+});
 
-const conversation = (id: string, messages: readonly UserMessage[]): Conversation => messages.reduce<Conversation>((all, message) => append(all, message), { id, title: "", createdAt: 0, updatedAt: 0, messages: [], chosen: {} });
-
-const answerTo = (chat: string, parentId: string | null): AssistantMessage => ({ role: "assistant", id: `reply-${chat}-${parentId}`, parentId, createdAt: 0, model: "m", status: "streaming", parts: [], responses: [], run: { id: `run-${chat}-${parentId}`, cursor: 0, at: 0, state: "open" } });
-
-/** Two windows or more, and a person who remembers what they wrote. Returns what went wrong. */
-export async function play(seed: number, { windows = 3, faults = true, steps = 40, freezes = false, hangs = false } = {}) {
-  let state = seed * 7919;
-  const below = (limit: number) => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return Math.floor(state / 2 ** 32 * limit);
-  };
+test("a replacement noted by an older version still removes what it took in", async () => {
   const disk = memoryStorage();
-  const alone = inTurns();
-  const holders = new Map<string, string>();
-  const service = { runs: [] as string[], chats: new Map<string, Map<string, string>>([["chat", new Map([["original", "original"]])]]), replying: new Map<string, string | null>() };
-  const log: string[] = [];
-  const twoOwners: string[] = [];
-  /** What was written on, or taken into another message, in a page that may have lost it to another window by then: both stay, so that none is lost. */
-  const inTwo = new Set<string>();
-  /** `refusing`: the device takes no note that a message is on its way, as if it had room for less only. */
-  const now = { failing: false, offline: false, refusing: false, hung: undefined as { promise: Promise<void>; end: () => void } | undefined };
-  const answerAgain = () => { now.hung?.end(); now.hung = undefined; };
-  /** What the device has of each message, and the picture of each text. */
-  const onDevice = new Map<string, Unsent>();
-  const pictures = new Map<string, string>();
-  /** Messages that went while the device still had old words of them, or had no note and nobody was told, or without their picture. */
-  const [unnoted, untold, bare]: string[][] = [[], [], []];
-  /** Whatever the person took away while it was on the device, and whose window was cut off before it could write that. */
-  const excused = new Set<string>();
-  type Window = Awaited<ReturnType<typeof openWindow>>;
-  const open: Window[] = [];
-  /** What the windows tell each other. */
-  const tabs: { name: string; life: { dead: boolean }; hear: (news: readonly string[]) => void }[] = [];
-  /** What the person still wants to have or to send. Anything else was replaced or removed by them. */
-  const live = new Set<string>();
-  /** What they asked to be sent. */
-  const wanted = new Set<string>();
-  /** Typed in the moment of a cut, or while nothing could be written: it may be lost. */
-  const unkept = new Set<string>();
-  const everTyped = new Map<string, string>();
+  const draft: Unsent = { id: "a", state: "draft", place: "chat", order: 1, text: "original", attachments: [] };
+  await createRecords(disk, "closed").save(draft.id, draft);
+  const data = encode({ ...draft, id: "b", text: "replacement", replaces: [takenOf(draft)], window: "closed" });
+  await disk.write({ chat: "item-b", id: "item-b", revision: 1, data });
+  const next = createRecords(disk, "next");
+  const { messages } = await next.left("closed");
+  expect(messages.map(({ text }) => text)).toEqual(["replacement"]);
+  await next.save("b", messages[0]);
+  expect((await disk.heads()).map(({ chat }) => chat)).toEqual(["item-b"]);
+});
 
-  if (below(2)) {
-    // As the version before left it.
-    const part = { type: "image", id: "old", name: "old", dataUrl: "" };
-    await disk.writeBlob("chat", "old", "picture-old");
-    await disk.write({ chat: "chat", id: "chat", revision: 3, data: encode({ text: "a", attachments: [part], sending: [{ id: "s", chat: "chat", text: "b", attachments: [] }], queue: [{ id: "q", model: "m", text: "c", attachments: [] }, { id: "r", model: "m", text: "d", attachments: [part] }] }) });
-    for (const word of ["a", "b", "c", "d"]) { live.add(word); everTyped.set(word, "before"); }
-    // Queued ones go by themselves at the end of a reply.
-    for (const word of ["b", "c", "d"]) wanted.add(word);
-  }
-  // A tab of the version before, which goes on writing its one record for the page of a new chat.
-  const old = { revision: 0, word: "", writes: below(3) === 0 };
-  const writeOld = async () => {
-    if (!old.writes) return;
-    const word = `o${everTyped.size}`;
-    everTyped.set(word, "old tab");
-    for (;;) {
-      old.revision += 1;
-      try {
-        await disk.write({ chat: "new", id: "new", revision: old.revision, data: encode({ text: word, attachments: [], sending: [], queue: [] }) });
-        break;
-      } catch (error) {
-        if (!(error instanceof RevisionConflict)) throw error;
-        old.revision = error.current.revision;
-      }
-    }
-    live.delete(old.word);
-    live.add(old.word = word);
-  };
-  /** All that a window shows, at all its places. */
-  const shownIn = ({ name, page, chats }: { name: string; page: ReturnType<typeof createUnsent>; chats: Signal<ChatState> }, synced = true) => {
-    // The chats that the service has, if the window is to hear of `all`, and the page of a new one.
-    const unseen = [...synced ? service.chats.keys() : []].filter((id) => !chats().conversations.some((one) => one.id === id));
-    const empty = `${name}-empty`;
-    chats.update((all) => ({ ...all, conversations: [...unseen.map((id) => conversation(id, [question(`${id}-first`, "first", null)])), ...all.conversations.filter(({ id }) => id !== empty), conversation(empty, [])] }));
-    const { selectedId, conversations } = chats();
-    const all = conversations.flatMap(({ id }) => {
-      chats.update((all) => ({ ...all, selectedId: id }));
-      const fresh = conversations.at(-1)!.id;
-      if (page.together(id, fresh) && id !== fresh) return [];
-      return ([["draft", [page.draft()]], ["queue", page.queue()], ["pending", page.pending()]] as const).flatMap(([kind, messages]) => messages.map(({ text, attachments }) => ({ kind, text, chat: id === fresh ? "" : id, attachments })));
-    });
-    chats.update((all) => ({ ...all, selectedId }));
-    return [...all, ...page.returned().map(({ text }) => ({ kind: "edit", text, chat: "", attachments: undefined }))];
-  };
-  const openWindow = async (name: string, typed?: string) => {
-    const over = { promise: Promise.resolve(), resolve: () => {} };
-    over.promise = new Promise((resolve) => { over.resolve = resolve; });
-    const life = { dead: false, closing: false, frozen: false, sure: !freezes, sending: new Set<string>() };
-    let thaw = Promise.resolve();
-    /** A step of the device: slow, sometimes refused, and never done once the window is dead. */
-    const step = <T extends unknown[], R>(work: (...given: T) => Promise<R>) => async (...given: T): Promise<R> => {
-      await wait(below(5));
-      await thaw;
-      await now.hung?.promise;
-      if (life.dead) return new Promise<R>(() => {});
-      if (now.failing && below(3)) throw new Error("The device fails");
-      return work(...given);
-    };
-    /** The first picture that it reads cannot be read then. */
-    let blinks = faults && below(2) === 0 && name !== "last";
-    const device: ChatStorage = {
-      ...disk, heads: step(disk.heads), record: step(disk.record),
-      write: step(async (record) => {
-        const item = decode<Unsent>(record.data);
-        if (now.refusing && item.state === "sending") throw new Error("No room");
-        await disk.write(record);
-        onDevice.set(record.chat, item);
-        if (freezes && item.replaces?.length) for (const word of wordsIn(item.text)) inTwo.add(word);
-      }),
-      remove: step(async (shown) => { await disk.remove(shown); onDevice.delete(shown.chat); }),
-      readBlob: step(async (chat, id) => { if (blinks) { blinks = false; throw new Error("Busy"); } return disk.readBlob(chat, id); }), writeBlob: step(disk.writeBlob), removeBlob: step(disk.removeBlob),
-      // A page that is closed or frozen gets no lock, and hears nothing of it.
-      alone: (key, work, how) => new Promise((resolve, reject) => {
-        let ran = how === true;
-        if (!life.dead) alone(key, () => { if (life.dead || life.frozen) return Promise.resolve(); ran = true; holders.set(key, name); const { promise } = over; return Promise.race([work(), promise]).finally(() => holders.delete(key)); }, how).then(() => { if (ran) resolve(); }, reject);
-      }),
-      holder: async (key) => holders.get(key),
-    };
-    const fresh = `new-${name}-${everTyped.size}-${log.length}`;
-    const known = [...service.chats].map(([id, messages]) => {
-      const chat = conversation(id, [...messages].map(([id, text], index, all) => question(id, text, all[index - 1]?.[0] ?? null)));
-      return service.replying.has(id) ? append(chat, answerTo(id, chat.messages.at(-1)?.id ?? null)) : chat;
-    });
-    const chats = signal<ChatState>({
-      selectedId: below(3) ? "chat" : fresh, conversations: [...known, conversation(fresh, [])],
-      channel: { state: "verified" }, history: { state: "ready", unreadable: 0 }, projects: [], reconnecting: [], settings: { instructions: "" },
-    });
-    const show = (chat: string, id: string, text: string) => chats.update((all) => ({ ...all, conversations: all.conversations.map((one) => one.id === chat && !one.messages.some((message) => message.id === id) ? append(one, question(id, text, one.messages.at(-1)?.id ?? null)) : one) }));
-    /** A reply is over, whole or stopped. */
-    const endReply = (chat: string, status: "done" | "stopped") => chats.update((all) => ({ ...all, conversations: all.conversations.map((one) => one.id !== chat ? one : { ...one, messages: one.messages.map((message) => message.role === "assistant" && message.run.state === "open" ? { ...message, status, run: { ...message.run, state: "over" as const } } : message) }) }));
-    let page: ReturnType<typeof createUnsent> | undefined;
-    /** What the fields for edits still hold, as the device has not taken it yet. */
-    const editing = new Set<string>();
-    /** The field in the place of a message, as on the page. */
-    const fields = createEdits((isSent, returned) => { if (returned && !isSent) page!.endEdit(returned); });
-    const edit = (text: string, again?: string) => {
-      editing.add(text);
-      void page!.edit("original", text, "m", again).then(() => editing.delete(text), () => {});
-    };
-    const send = ({ id, text, attachments }: { id?: string; text: string; attachments?: readonly Attachment[] }, _model: string, chat = chats().selectedId) => {
-      if (!id) throw new Error("No id");
-      // It takes none now and then, as when the connection ends in that moment.
-      if (below(10) === 0) return false;
-      const kept = onDevice.get(`item-${id}`);
-      if (kept?.state === "waiting" && kept.text !== text) unnoted.push(text);
-      if (kept?.state !== "sending" && untracked(page!.lasting)) untold.push(text);
-      for (const word of wordsIn(text)) if (pictures.has(word) && !attachments?.some((part) => part.type === "image" && part.id === pictures.get(word) && part.dataUrl)) bare.push(word);
-      if (chats().conversations.some((one) => one.messages.some((message) => message.id === id))) log.push(`TWICE ${id}`);
-      show(chat, id, text);
-      for (const word of wordsIn(text)) life.sending.add(word);
-      // Now and then the reply takes long, and the person queues, reloads and stops meanwhile.
-      if (below(3) === 0) {
-        service.replying.set(chat, id);
-        chats.update((all) => ({ ...all, conversations: all.conversations.map((one) => one.id === chat ? append(one, answerTo(chat, id)) : one) }));
-        void wait(20 + below(80)).then(() => {
-          service.replying.delete(chat);
-          const status = below(4) ? "done" : "stopped";
-          for (const other of open) if (!other.life.dead) other.endReply(chat, status);
-          if (!life.dead) endReply(chat, status);
-        });
-      }
-      // Some never reach the service, and nobody is told.
-      const isLost = below(now.refusing ? 2 : 8) === 0;
-      // The request leaves later, unless the window is dead by then. The receipt may not reach it any more.
-      void wait(below(5) ? below(6) : 30 + below(60)).then(async () => {
-        if (life.dead || life.frozen || isLost) return;
-        service.runs.push(...wordsIn(text));
-        service.chats.set(chat, (service.chats.get(chat) ?? new Map()).set(id, text));
-        await wait(below(6));
-        if (!life.dead) page?.noteStored(id);
-        // The others hear of it, each in its time.
-        if (below(2)) for (const other of open) void wait(below(20)).then(() => { if (!other.life.dead && other.life !== life) other.show(chat, id, text); });
-      });
-      return true;
-    };
-    const lifetime = new AbortController();
-    const messageOf = (chat: string, id: string) => {
-      const text = service.chats.get(chat)?.get(id);
-      return text === undefined ? undefined : { chat, id, revision: 1, data: encodeMessage(question(id, text, null)) };
-    };
-    const tab = { name, life, hear: (_news: readonly string[]) => {} };
-    tabs.push(tab);
-    const leave = mount(() => {
-      page = createUnsent({
-        device: Promise.resolve(device), loaded: Promise.resolve(), signal: lifetime.signal, state: chats, open: () => true, modelFor: () => "m", takes: () => true, onLeft: () => {}, onHeld: () => {},
-        tabs: { tell: (news) => { for (const other of tabs) if (other !== tab && !other.life.dead) void wait(below(3)).then(() => { if (!other.life.dead) other.hear(news); }); }, hear: (notice) => { tab.hear = notice; } },
-        storage: { ...memoryStorage(), records: async () => [], record: async (chat, id) => { await wait(below(4)); if (now.offline) throw new Error("No answer"); return messageOf(chat, id); }, gone: async (ids) => ids.filter((id) => !service.chats.has(id)) },
-        engine: { state: chats, send: (draft, model, chat) => send({ ...draft, attachments: draft.attachments ?? [] }, model, chat), edit: (_original, { id, text }, model, chat) => send({ id, text }, model, chat), stop: () => {}, reconnect: () => {} },
-      });
-      effect(() => { const back = page!.returned(); untracked(() => fields.bringBack(back)); });
-      return null;
-    });
-    if (typed) { everTyped.set(typed, name); live.add(typed); page!.writeDraft((draft) => ({ ...draft, text: typed })); }
-    if (below(2)) void wait(below(8)).then(writeOld);
-    await wait(below(typed ? 30 : 12));
-    /** What it has, written or not: only that can be lost with it. Anything it had dropped before is a fault. */
-    const held = () => {
-      const sent = chats().conversations.flatMap(({ id, messages }) => [...messages, ...page!.departing(id)].flatMap(({ parts }) => parts.flatMap((part) => part.type === "text" ? wordsIn(part.text) : [])));
-      return new Set([...sent, ...editing, ...shownIn({ name, page: page!, chats }).flatMap(({ text }) => wordsIn(text))]);
-    };
-    const kill = async (had = held(), isWritten = false) => {
-      life.dead = true;
-      over.resolve();
-      const kept = new Set((await disk.heads()).flatMap(({ data }) => wordsIn(decode<Unsent>(data).text)));
-      if (!isWritten) for (const word of kept) if (!live.has(word)) excused.add(word);
-      for (const word of live) if (everTyped.get(word) === name && !kept.has(word) && had.has(word)) unkept.add(word);
-      leave();
-      lifetime.abort();
-    };
-    const close = async () => {
-      if (life.dead) return;
-      const had = held();
-      life.closing = true;
-      lifetime.abort();
-      const isWritten = await Promise.race([page!.flush().then(() => untracked(page!.lasting)), wait(40)]);
-      await kill(had, Boolean(isWritten));
-    };
-    let melt = () => {};
-    /** The page waits for the back button: nothing of it goes on, and its locks are free. */
-    const freeze = () => {
-      life.frozen = true;
-      thaw = new Promise((resolve) => { melt = resolve; });
-      over.resolve();
-      over.promise = new Promise((resolve) => { over.resolve = resolve; });
-    };
-    const back = async () => {
-      life.frozen = false;
-      melt();
-      await Promise.race([page!.back(), wait(60)]);
-    };
-    return { name, life, edited: false, edit, fields, page: page!, chats, show, endReply, kill, close, freeze, back };
-  };
+/** A device that cannot read pictures for now. */
+const blind = (disk: ChatStorage) => {
+  const now = { fails: true };
+  return { now, device: { ...disk, readBlob: async (chat: string, id: string) => { if (now.fails) throw new Error("Busy"); return disk.readBlob(chat, id); } } };
+};
+const textsOn = async (disk: ChatStorage) => (await disk.heads()).map(({ data }) => decode<Unsent>(data).text).sort();
+const withPicture: Unsent = { id: "a", state: "draft", place: "chat", order: 1, text: "same", attachments: [{ type: "image", id: "p", name: "p", dataUrl: "picture" }] };
 
-  open.push(...await Promise.all(Array.from({ length: windows }, (_, index) => openWindow(`w${index}`))));
-  const check = (at: number) => {
-    const owners = new Map<string, string>();
-    // What is on its way belongs to the window that sent it, unless that one was frozen since.
-    if (!freezes) for (const { name, life } of open) if (life.sure && !life.dead) for (const word of life.sending) owners.set(word, name);
-    for (const one of open) if (one.life.sure && !one.life.dead) for (const word of new Set(shownIn(one, false).flatMap(({ text }) => wordsIn(text)))) {
-      if (owners.has(word) && owners.get(word) !== one.name && !inTwo.has(word)) twoOwners.push(`${word} ${owners.get(word)} ${one.name} at ${at}`);
-      owners.set(word, one.name);
-    }
-  };
-  for (let at = 0; at < steps; at++) {
-    const index = below(windows);
-    const window = open[index]!;
-    const { page } = window;
-    const word = `t${at}`;
-    if (window.life.frozen) await window.back();
-    const draft = page.draft();
-    const queued = page.queue()[below(page.queue().length)];
-    const write = () => { everTyped.set(word, window.name); live.add(word); };
-    const replaced = (text: string) => { for (const old of wordsIn(text)) live.delete(old); };
-    /** The edit that came back and shows, with the words in its field. */
-    const field = () => {
-      const at = page.returned().map(({ at }) => at).find((at) => window.fields.returned(at));
-      return at === undefined ? undefined : { at, id: window.fields.returned(at)!, text: window.fields.text(at)! };
-    };
-    const attachments: Attachment[] = below(2) ? [] : [{ type: "image", id: `p${word}`, name: word, dataUrl: `picture-${word}` }];
-    const action = below(hangs ? 34 : 32);
-    log.push(`${window.name}:${action}${now.failing ? "!" : ""}`);
-    if (action < 3) { replaced(draft.text); write(); if (attachments.length) pictures.set(word, `p${word}`); page.writeDraft((before) => ({ ...before, text: word, attachments })); }
-    else if (action === 3 && draft.text) { if (freezes) wordsIn(draft.text).forEach((old) => inTwo.add(old)); write(); page.writeDraft((before) => ({ ...before, text: `${before.text}\n\n${word}` })); }
-    else if (action === 4) { if (draft.text && page.enqueueDraft("m")) wordsIn(draft.text).forEach((one) => wanted.add(one)); }
-    else if (action < 7) { if (draft.text && page.sendDraft("m")) wordsIn(draft.text).forEach((one) => wanted.add(one)); }
-    else if (action === 7 && queued) { page.sendQueued(queued.id); wordsIn(queued.text).forEach((one) => wanted.add(one)); }
-    else if (action === 8 && queued) {
-      // One that is to go as soon as it can goes with its new words.
-      if (wordsIn(queued.text).every((one) => wanted.has(one))) wanted.add(word);
-      replaced(queued.text);
-      write(); page.changeQueued(queued.id, word);
-      // Often it goes before the change was written.
-      if (below(2)) { page.sendQueued(page.queue().find(({ text }) => text === word)?.id); wanted.add(word); }
-    }
-    // Opened to be edited, and saved as it was.
-    else if (action === 25 && queued) page.changeQueued(queued.id, queued.text);
-    else if (action === 26 && field()) { const { at, text } = field()!; replaced(text); window.fields.end(at); }
-    // The Ask window sends a question beside the draft in an existing or a new chat.
-    else if (action === 28 || action === 29) {
-      const chat = action === 28 ? window.chats().selectedId : `asked-${word}`;
-      if (action === 28 && (chat !== "chat" || page.writing(chat))) continue;
-      if (action === 29) window.chats.update((all) => ({ ...all, conversations: [conversation(chat, []), ...all.conversations] }));
-      if (page.sendTo(chat, word, "m")) { write(); wanted.add(word); }
-    }
-    // A second window edits the same message, and it does not arrive.
-    else if (action === 30 && window.chats().selectedId === "chat") {
-      now.offline = true;
-      write(); wanted.add(word);
-      window.edit(word);
-      await wait(below(20));
-      await window.close();
-      open[index] = await openWindow(`w${index}-${at}`);
-      now.offline = false;
-    }
-    else if (action === 31) { replaced(draft.text); page.writeDraft((before) => ({ ...before, text: "", attachments: [] })); }
-    else if (action > 31) {
-      if (now.hung) answerAgain();
-      else {
-        const held = { promise: Promise.resolve(), end: () => {} };
-        held.promise = new Promise((resolve) => { held.end = resolve; });
-        now.hung = held;
-        // Something is changed or written and sent, and waits for the device as long as it ever does.
-        const waiting = page.queue()[0];
-        if (waiting && below(3)) { replaced(waiting.text); write(); wanted.add(word); page.changeQueued(waiting.id, word); page.sendQueued(); }
-        else if (!draft.text) { write(); page.writeDraft((before) => ({ ...before, text: word })); if (page.sendDraft("m")) wanted.add(word); }
-        if (below(3)) await wait(2050);
-        if (below(2)) answerAgain();
-      }
-    }
-    else if (action === 27 && freezes) { window.freeze(); await wait(below(40)); if (below(2)) await window.back(); }
-    else if (action === 24) { now.offline = true; await window.kill(); open[index] = await openWindow(`w${index}-${at}`); now.offline = false; }
-    else if (action === 9 && queued) { if (below(2)) { replaced(queued.text); page.removeQueued(queued.id); } else page.moveQueued(queued.id, below(2) ? 1 : -1); }
-    else if (action === 10) { const missing = page.pending().find((message) => message.missing); if (freezes && missing) wordsIn(`${missing.text}\n\n${draft.text}`).forEach((old) => inTwo.add(old)); if (missing) await Promise.race([page.takeBack(missing.id), wait(20)]); }
-    else if (action === 11) { await (below(2) ? window.kill() : window.close()); open[index] = await openWindow(`w${index}-${at}`, below(2) ? word : undefined); }
-    else if (action === 12 && faults) now.failing = !now.failing;
-    // What is read from the service counts as received.
-    else if (action === 13) for (const [chat, messages] of service.chats) for (const [id, text] of messages) window.show(chat, id, text);
-    else if (action === 14 && draft.text && page.sendDraft("m")) { wordsIn(draft.text).forEach((one) => wanted.add(one)); await wait(below(10)); await window.kill(); open[index] = await openWindow(`w${index}-${at}`); }
-    else if (action === 15) now.offline = !now.offline;
-    else if (action === 20 && faults) {
-      now.refusing = !now.refusing;
-      // A first message that could not be noted, with more written behind it.
-      if (now.refusing && !draft.text && below(2)) for (const own of [`${word}-0`, `${word}-1`]) {
-        replaced(page.draft().text);
-        everTyped.set(own, window.name);
-        live.add(own);
-        wanted.add(own);
-        page.writeDraft((before) => ({ ...before, text: own }));
-        if (own.endsWith("0") ? page.sendDraft("m") : page.enqueueDraft("m")) await wait(below(30));
-      }
-    }
-    else if (action === 21) void writeOld();
-    else if (action === 22 || action === 23) {
-      const back = field();
-      const edits = (words: string, again?: string) => { wanted.add(words); live.add(words); everTyped.set(words, window.name); window.edit(words, again); };
-      if (window.chats().selectedId !== "chat") continue;
-      // One that came back is sent as it is or in other words, or another one beside it.
-      if (back && below(3)) { window.fields.end(back.at, true); if (below(3)) { replaced(back.text); edits(word, back.id); } else window.edit(back.text, back.id); }
-      else if (back || (!window.edited && !page.pending().some((message) => message.edits))) { window.edited = true; edits(word); }
-    }
-    else if (action > 15 && action < 20) {
-      // Two windows close, open or send in the same moment.
-      const other = open[below(windows)]!;
-      const mine = page.queue()[0];
-      const theirs = other.page.queue()[0];
-      if (mine) { page.sendQueued(); wordsIn(mine.text).forEach((old) => wanted.add(old)); }
-      if (theirs && other !== window && !other.life.frozen) { other.page.sendQueued(theirs.id); wordsIn(theirs.text).forEach((old) => wanted.add(old)); }
-    }
-    await wait(below(8) * below(3));
-    check(at);
+test("all words are kept when the picture of the draft they were added to cannot be read", async () => {
+  const disk = memoryStorage();
+  await createRecords(disk, "closed").save("a", withPicture);
+  const { now, device } = blind(disk);
+  const records = createRecords(device, "open");
+  const [left] = (await records.left("closed")).messages;
+  if (!left) throw new Error("Nothing was left");
+  // One took in the other, and then the same paragraph was typed once more.
+  const second: Unsent = { ...left, id: "b", text: "same\n\nmiddle", replaces: [takenOf(left)] };
+  const third: Unsent = { ...second, id: "c", text: "same\n\nmiddle\n\nsame", replaces: [takenOf(second), takenOf(left)] };
+  await expect(records.save("b", second)).rejects.toThrow("Busy");
+  await expect(records.save("c", third)).rejects.toThrow("Busy");
+  expect(await textsOn(disk)).toEqual(["same", "same\n\nmiddle", third.text]);
+  // The window is cut off here. The next one offers it once, with the picture.
+  now.fails = false;
+  const next = createRecords(disk, "next");
+  const { messages } = await next.left("open");
+  expect([messages.map(({ text }) => text), (await next.left("closed")).messages]).toEqual([[third.text], []]);
+  await next.save("c", messages[0]);
+  expect([await textsOn(disk), await disk.readBlob("item-c", "p")]).toEqual([[third.text], "picture"]);
+});
+
+test("a draft written anew under the id of a replaced one is not removed with the note of that one", async () => {
+  for (const noted of ["by a closed window", "here"]) {
+    const disk = memoryStorage();
+    const old: Unsent = { ...withPicture, attachments: [] };
+    const closed = createRecords(disk, "closed");
+    await closed.save("a", old);
+    const replacement: Unsent = { ...old, id: "b", text: "replacement", replaces: [takenOf(old)] };
+    await closed.save("b", replacement);
+    const records = noted === "here" ? closed : createRecords(disk, "open");
+    const mine = noted === "here" ? replacement : (await records.left("closed")).messages[0];
+    // Its revision begins with the time.
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    await createRecords(disk, "late").save("a", { ...old, text: "newer" });
+    await records.left("late");
+    expect(await records.save("b", mine)).toBe(true);
+    expect([noted, await textsOn(disk)]).toEqual([noted, ["newer", "replacement"]]);
   }
-  for (const window of open) if (window.life.frozen) await window.back();
-  // A write of the page that came back can just be refused. After that no message may be in two windows.
-  if (freezes) {
-    // Once each has its own lock again it has looked once more.
-    await wait(1000);
-    for (const { life } of open) life.sure = true;
-    check(steps);
-  }
-  answerAgain();
-  now.failing = false;
-  now.offline = false;
-  now.refusing = false;
-  old.writes = false;
-  // The draft of a window that closes is in one of the others, and need not wait for the next start.
-  // Only what an old tab wrote may wait for it, if the window that had just taken it closes in that moment.
-  let stranded: string[] = [];
-  const [leaving, ...others] = open;
-  if (leaving && others.length) {
-    await wait(30);
-    await Promise.all(open.map(({ page }) => page.flush()));
-    const drafts = wordsIn(shownIn(leaving).filter(({ kind, chat }) => kind === "draft" && (!chat || service.chats.has(chat))).map(({ text }) => text).join("\n\n"));
-    await leaving.close();
-    for (let tries = 0; tries < 20; tries++) {
-      await wait(20);
-      const there = others.flatMap((one) => shownIn(one)).flatMap(({ text }) => wordsIn(text));
-      stranded = drafts.filter((word) => live.has(word) && everTyped.get(word) !== "old tab" && !there.includes(word) && !service.runs.includes(word));
-      if (!stranded.length) break;
-    }
-  }
-  for (const window of open) await window.close();
-  // What went out arrives, and then everything is opened once more on a healthy device.
-  await wait(15);
-  const last = await openWindow("last");
-  const counts = (words: readonly string[]) => new Set(words.filter((word, index) => words.indexOf(word) !== index && !inTwo.has(word)));
-  const problemsIn = (shown: readonly string[]) => ({
-    lost: [...live].filter((word) => !unkept.has(word) && !shown.includes(word) && !service.runs.includes(word)),
-    unnoted, untold, bare, sentTwice: [...counts(service.runs)], unwanted: service.runs.filter((word) => !wanted.has(word)),
-    back: shown.filter((word) => service.runs.includes(word) && !inTwo.has(word)), shownTwice: [...counts(shown)], oneId: log.filter((entry) => entry.startsWith("TWICE")), stranded, twoOwners,
+});
+
+test("newer words that are recovered while the draft that took in the old ones is written are not removed with those", async () => {
+  const disk = memoryStorage();
+  const old: Unsent = { ...withPicture, attachments: [] };
+  const resumed = createRecords(disk, "resumed");
+  await resumed.save("a", old);
+  let [reached, go] = [() => {}, () => {}];
+  const writing = new Promise<void>((resolve) => { reached = resolve; });
+  const finished = new Promise<void>((resolve) => { go = resolve; });
+  const records = createRecords({ ...disk, write: async (record) => { if (record.id === "item-b") { reached(); await finished; } await disk.write(record); } }, "open");
+  await records.left("resumed");
+  const saved = records.save("b", { ...old, id: "b", text: "replacement", replaces: [takenOf(old)] });
+  await writing;
+  await resumed.save("a", { ...old, text: "newer" });
+  const [newer] = (await records.left("resumed")).messages;
+  go();
+  expect([await saved, newer?.text, await textsOn(disk)]).toEqual([true, "newer", ["newer", "replacement"]]);
+  // This window goes on with them.
+  await records.save("a", { ...old, text: "newer still" });
+  expect(await textsOn(disk)).toEqual(["newer still", "replacement"]);
+});
+
+/** A page whose lock can be lost, with a chat that is known and another one that is empty. */
+function pageOn(disk: ChatStorage, service = memoryStorage(), ready: Promise<unknown> = Promise.resolve()) {
+  const chat = (id: string, texts: readonly string[] = []): Conversation => texts.reduce((all, text) => append(all, { role: "user", id: `${id}-${text}`, parentId: null, createdAt: 0, parts: [{ type: "text", text }] }), { id, title: "", createdAt: 0, updatedAt: 0, messages: [], chosen: {} } as Conversation);
+  const state = signal<ChatState>({
+    conversations: [chat("known", ["before"]), chat("asked"), chat("fresh")], projects: [], selectedId: "fresh", reconnecting: [], channel: { state: "verified" }, history: { state: "ready", unreadable: 0 }, settings: { instructions: "" },
   });
-  const withoutPicture = (all: ReturnType<typeof shownIn>) => all.flatMap(({ kind, text, attachments }) => kind !== "edit" ? wordsIn(text).filter((word) => pictures.has(word) && live.has(word) && !attachments?.some((part) => part.type === "image" && part.id === pictures.get(word) && part.dataUrl)) : []);
-  /** What the person took away or wrote anew, and a window then closed in peace. */
-  const undead = (all: ReturnType<typeof shownIn>) => freezes ? [] : all.flatMap(({ text }) => wordsIn(text)).filter((word) => everTyped.has(word) && !live.has(word) && !excused.has(word) && !inTwo.has(word) && everTyped.get(word) !== "old tab" && !service.runs.includes(word));
-  const isRight = (all: ReturnType<typeof shownIn>) => !undead(all).length && !withoutPicture(all).length && Object.values(problemsIn(all.flatMap(({ text }) => wordsIn(text)))).every((found) => !found.length);
-  let all = shownIn(last);
-  // It asks for one message after the other.
-  for (let tries = 0; tries < 20 && (tries < 2 || !isRight(all)); tries++) {
-    await wait(100);
-    all = shownIn(last);
-  }
-  await last.close();
-  const shownAs = all.map(({ kind, text }) => `${kind} ${text.replaceAll("\n\n", "+")}`);
-  return isRight(all) ? undefined : { seed, noPicture: withoutPicture(all), undead: undead(all), ...problemsIn(all.flatMap(({ text }) => wordsIn(text))), shownAs, log: log.join(" ") };
+  const sent: string[] = [];
+  const lifetime = new AbortController();
+  const now = { page: "first" };
+  const unsent = createUnsent({
+    engine: {
+      state, edit: () => true, stop: () => {}, reconnect: () => {},
+      // The service has it at once, but no receipt comes.
+      send: ({ id = "", text }, _model, to = "") => {
+        sent.push(text);
+        const message: UserMessage = { role: "user", id, parentId: null, createdAt: 0, parts: [{ type: "text", text }] };
+        void service.write({ chat: to, id, revision: 1, data: encodeMessage(message) });
+        state.update((all) => ({ ...all, conversations: all.conversations.map((one) => one.id === to ? append(one, message) : one) }));
+        return true;
+      },
+    },
+    state, open: () => true, modelFor: () => "m", takes: () => true, onLeft: () => {}, onHeld: () => {}, storage: service, loaded: Promise.resolve(),
+    device: ready.then(() => ({ ...disk, alone: disk.alone ?? inTurns(), holder: async () => now.page })), signal: lifetime.signal,
+  });
+  const select = (selectedId: string) => state.update((all) => ({ ...all, selectedId }));
+  const without = (id: string) => state.update((all) => ({ ...all, conversations: all.conversations.filter((one) => one.id !== id) }));
+  const back = (id: string) => state.update((all) => ({ ...all, conversations: [...all.conversations, chat(id, ["before"])] }));
+  const loseLock = () => { now.page += " again"; return unsent.back(); };
+  return { ...unsent, sent, select, without, bringBack: back, loseLock, queued: () => unsent.queue().map(({ text }) => text), end: () => lifetime.abort() };
 }
 
-async function many(from: number, count: number, options: Parameters<typeof play>[1]) {
-  const found: NonNullable<Awaited<ReturnType<typeof play>>>[] = [];
-  for (let seed = from; seed < from + count; seed += 50) {
-    found.push(...(await Promise.all(Array.from({ length: Math.min(50, from + count - seed) }, (_, index) => play(seed + index, options)))).filter((one) => one !== undefined));
-  }
-  return found;
-}
-const counted = (found: Awaited<ReturnType<typeof many>>) => ({ failed: found.length, kinds: Object.fromEntries((["noPicture", "undead", "bare", "unnoted", "untold", "lost", "sentTwice", "unwanted", "back", "shownTwice", "oneId", "stranded", "twoOwners"] as const).map((kind) => [kind, found.filter((one) => one[kind].length).length])), first: found.sort((a, b) => a.log.length - b.log.length).slice(0, 4) });
+test("words kept without their picture are there once after the lock was lost", async () => {
+  const disk = { ...memoryStorage(), alone: inTurns() };
+  await createRecords(disk, "closed").save("a", { ...withPicture, place: "new", text: "old" });
+  const { now, device } = blind(disk);
+  let open = () => {};
+  const page = pageOn(device, undefined, new Promise<void>((resolve) => { open = resolve; }));
+  page.writeDraft((draft) => ({ ...draft, text: "typed" }));
+  open();
+  await page.flush();
+  expect([page.draft().text, await textsOn(disk)]).toEqual(["old\n\ntyped", ["old", "old\n\ntyped"]]);
+  await page.loseLock();
+  now.fails = false;
+  await page.flush();
+  await page.flush();
+  expect([page.draft().text, page.queued(), await textsOn(disk)]).toEqual(["old\n\ntyped", [], ["old\n\ntyped"]]);
+  page.end();
+});
 
-for (const [name, options] of [["one window", { windows: 1, faults: false }], ["one window on a device that fails", { windows: 1 }], ["two windows", { windows: 2 }], ["three windows on a healthy device", { faults: false }], ["three windows on a device that fails", {}], ["three windows that are frozen and come back", { faults: false, freezes: true }], ["a device that does not answer, and two windows", { windows: 2, hangs: true }]] as const) {
-  test(`random writing, sending and closing loses nothing and sends nothing twice: ${name}`, async () => {
-    expect(counted(await many(1, 250, options))).toEqual({ failed: 0, kinds: { noPicture: 0, undead: 0, bare: 0, unnoted: 0, untold: 0, lost: 0, sentTwice: 0, unwanted: 0, back: 0, shownTwice: 0, oneId: 0, stranded: 0, twoOwners: 0 }, first: [] });
-  }, 120_000);
+test("a first Ask question that was not noted when the lock was lost shows on the new chat page", async () => {
+  const disk = memoryStorage();
+  const page = pageOn(disk);
+  await page.flush();
+  // The tab was frozen, and its lock was freed. It finds out while the question waits to be noted.
+  const back = page.loseLock();
+  expect(page.sendTo("asked", "question", "m")).toBe(true);
+  await back;
+  expect([page.queued(), page.sent]).toEqual([["question"], []]);
+  await page.flush();
+  expect(await textsOn(disk)).toEqual(["question"]);
+  page.end();
+});
+
+test("a question for a chat that is missing for now does not show on the new chat page when the lock is lost", async () => {
+  const page = pageOn(memoryStorage());
+  await page.flush();
+  page.select("known");
+  const back = page.loseLock();
+  expect(page.sendTo("known", "question", "m")).toBe(true);
+  page.without("known");
+  page.select("fresh");
+  await back;
+  expect(page.queued()).toEqual([]);
+  page.bringBack("known");
+  page.select("known");
+  expect([page.queued(), page.sent]).toEqual([["question"], []]);
+  page.end();
+});
+
+test("a question that went out before the lock was lost is not sent again by hand, nor shown in another chat", async () => {
+  for (const isMissing of [false, true]) {
+    const disk = memoryStorage();
+    const page = pageOn({ ...disk, write: async () => { throw new Error("Full"); } });
+    await page.flush();
+    expect(page.sendTo("asked", "question", "m")).toBe(true);
+    for (let tries = 0; tries < 50 && !page.sent.length; tries++) await new Promise((resolve) => setTimeout(resolve));
+    expect(page.sent).toEqual(["question"]);
+    if (isMissing) page.without("asked");
+    await page.loseLock();
+    expect([isMissing, page.queued()]).toEqual([isMissing, []]);
+    if (isMissing) page.bringBack("asked");
+    page.select("asked");
+    page.sendQueued();
+    for (let tries = 0; tries < 20; tries++) await new Promise((resolve) => setTimeout(resolve));
+    expect([isMissing, page.sent, page.queued()]).toEqual([isMissing, ["question"], []]);
+    page.end();
+  }
+});
+
+async function simulate(options: SimulationOptions) {
+  const app = await open("./draft-recovery.ts", { clock: { time: 1_700_000_000_000 }, storage: { options: JSON.stringify(options) } });
+  await app.waitUntil(() => Boolean(app.storage().result), { timeout: 120_000 });
+  expect(JSON.parse(app.storage().result ?? "")).toEqual({ failed: 0, kinds: { noPicture: 0, undead: 0, bare: 0, unnoted: 0, untold: 0, lost: 0, sentTwice: 0, unwanted: 0, back: 0, shownTwice: 0, oneId: 0, stranded: 0, twoOwners: 0 }, first: [] });
+}
+
+test("a refused draft reaches the other window even if an older read finishes after the handoff fails", () =>
+  simulate({ windows: 2, steps: 0, retry: true }), 120_000);
+
+for (const [name, options] of [
+  ["one window", { windows: 1, faults: false }],
+  ["one window on a device that fails", { windows: 1 }],
+  ["two windows", { windows: 2 }],
+  ["three windows on a healthy device", { faults: false }],
+  ["three windows on a device that fails", {}],
+  ["three windows that are frozen and come back", { faults: false, freezes: true }],
+  ["a device that does not answer, and two windows", { windows: 2, hangs: true }],
+] as const) {
+  test(`random writing, sending and closing loses nothing and sends nothing twice: ${name}`, () => simulate(options), 120_000);
 }

@@ -1608,15 +1608,15 @@ test("a picture that could not be read while a window went on with it stays with
     if (way === "into the field") await page.takeBack(page.pending()[0]!.id);
     if (way === "other words") page.changeQueued(page.queue()[0]!.id, "see");
     await page.flush();
-    // Nothing that has it goes before the new record has it too.
-    const during = (await itemsOn(disk)).items.map(({ text }) => text);
+    // Nothing that has it goes before the new record has it too. The new words are kept meanwhile.
+    const during = (await itemsOn(disk)).items.map(({ text }) => text).sort();
     fails = false;
     await page.flush();
     await page.close();
     const last = await (await device()).start(Promise.resolve(disk));
     const shown = way === "other words" ? last.queue()[0]! : last.draft();
     const text = { "into the field": "look", "before what was typed": "look\n\ntyped", "other words": "see" }[way];
-    expect([way, during, shown.text, shown.attachments, (await itemsOn(disk)).items.length]).toEqual([way, ["look"], text, [picture], 1]);
+    expect([way, during, shown.text, shown.attachments, (await itemsOn(disk)).items.length]).toEqual([way, ["look", text].sort(), text, [picture], 1]);
   }
 });
 

@@ -1024,6 +1024,7 @@ dependencies = [
  "tracing",
  "trash",
  "uuid",
+ "winx",
  "zip",
 ]
 

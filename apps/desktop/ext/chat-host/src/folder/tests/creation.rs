@@ -508,6 +508,11 @@ fn automatic_instructions_are_refused_in_any_path_component() {
             "．hidden/go.md",
             "Tool.ＡＰＰ/doc.md",
             "AGENTS.md",
+            "AGENTS.override.md",
+            "notes/agents.ＯＶＥＲＲＩＤＥ.MD",
+            "CLAUDE.local.md",
+            "notes/Ｃlaude.Local.MD",
+            "copilot-instructions.md",
             "notes/Ｃlaude.md",
             "GeMiNi.Md",
             "ſKILL.md",
@@ -547,6 +552,14 @@ fn csv_guards_formula_positions_without_changing_other_text() {
                 "＝1+2",
                 "\u{200b}=1+2"
             ],
+            [
+                "\"=1+7",
+                "b;\"=1+2",
+                "b\n\"=1+4\nc",
+                "a| \" ＋8",
+                "b;'=1+8",
+                "a\"=b"
+            ],
             ["\t=1+2", "+49 170 1", "- point", "-5%", "x|  ＋3;－5\r＠x"],
             [
                 "-5",
@@ -570,6 +583,7 @@ fn csv_guards_formula_positions_without_changing_other_text() {
         );
         assert_eq!(fs::read_to_string(root.join("t.csv")).unwrap(), concat!(
             "\u{feff}\"b;'=1+2;c\",\"b\n'=1+2\nc\",\"b\t'=1+2\tc\",\"'＝1+2\",\"\u{200b}'=1+2\"\r\n",
+            "\"\"\"'=1+7\",\"b;\"\"'=1+2\",\"b\n\"\"'=1+4\nc\",\"a| \"\" '＋8\",\"b;'=1+8\",\"a\"\"=b\"\r\n",
             "\"\t'=1+2\",\"'+49 170 1\",\"'- point\",\"'-5%\",\"x|  '＋3;'－5\r'＠x\"\r\n",
             "\"-5\",\"+3.2\",\"A+B\",\"a; b | text\",\"\tplain\",\"a@b\",\"a=b\",\"'+-5\"\r\n"
         ));
@@ -774,4 +788,76 @@ fn reserved_and_misleading_names_are_refused_on_all_platforms() {
             "Created."
         );
     });
+}
+
+#[test]
+fn a_chosen_emoji_root_is_usable_but_new_names_still_have_to_be_visible() {
+    with_store(|store, root| {
+        let family = root.join("❤️ Family").join("👩‍👧 Recipes");
+        fs::create_dir_all(family.join("notes")).unwrap();
+        begin(store, &family, "family", "cook");
+        assert_eq!(
+            create(store, "cook", "1", text("notes/menu.md"))["text"],
+            "Created."
+        );
+        assert_eq!(
+            fs::read(family.join("notes/menu.md")).unwrap(),
+            b"a whole document"
+        );
+        assert_eq!(
+            create(store, "cook", "2", text("notes/me\u{200d}nu.md"))["text"],
+            destination::REFUSAL
+        );
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn a_short_alias_cannot_hide_an_instruction_directory_but_a_real_tilde_is_allowed() {
+    // Use the runner's system volume, where NTFS creates short names.
+    // Ask cmd for the alias actually assigned by Windows.
+    let documents = tempfile::Builder::new()
+        .prefix("documents")
+        .tempdir_in(std::env::var_os("LOCALAPPDATA").unwrap())
+        .unwrap();
+    let root = documents.path();
+    let top = tempfile::tempdir().unwrap();
+    let store = Store {
+        account: "a",
+        values: &sealed(top.path()),
+        handles: &Mutex::default(),
+    };
+    fs::create_dir_all(root.join(".claude/commands")).unwrap();
+    let short = Command::new("cmd.exe")
+        .current_dir(root)
+        .args(["/D", "/C", "for %I in (.claude) do @echo %~snxI"])
+        .output()
+        .unwrap();
+    assert!(short.status.success());
+    let alias = std::str::from_utf8(&short.stdout).unwrap().trim();
+    assert!(
+        !alias.starts_with('.'),
+        "expected an NTFS short name, got {alias}"
+    );
+    assert!(root.join(alias).join("commands").is_dir());
+    begin(&store, root, "one", "r");
+    let request = text(&format!("{alias}/commands/go.md"));
+    assert_eq!(
+        create(&store, "r", "s", request)["text"],
+        destination::REFUSAL
+    );
+    assert_eq!(
+        fs::read_dir(root.join(".claude/commands")).unwrap().count(),
+        0
+    );
+
+    fs::create_dir(root.join("NOTES~1")).unwrap();
+    assert_eq!(
+        create(&store, "r", "valid", text("NOTES~1/plan.md"))["text"],
+        "Created."
+    );
+    assert_eq!(
+        fs::read(root.join("NOTES~1/plan.md")).unwrap(),
+        b"a whole document"
+    );
 }

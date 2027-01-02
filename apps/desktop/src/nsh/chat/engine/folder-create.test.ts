@@ -213,8 +213,14 @@ test("Manual and cards expose final table cells and hidden UTF-16 positions with
   const { folders, writing, change } = await setup();
   await writing.setMode("chat", "manual");
   await folders.prepare("chat", turn);
-  const rows = [["-5", "+3.2", "2.30", "001", "1234567890123456", "b;=1+2;c", "b\n=1+2\nc", "x|  ＋3;－5\r＠x", "\u200b=1+2", "=1+2"]];
-  const csv = [["-5", "+3.2", "2.30", "001", "1234567890123456", "b;'=1+2;c", "b\n'=1+2\nc", "x|  '＋3;'－5\r'＠x", "\u200b'=1+2", "'=1+2"]];
+  const rows = [
+    ["-5", "+3.2", "2.30", "001", "1234567890123456", "b;=1+2;c", "b\n=1+2\nc", "x|  ＋3;－5\r＠x", "\u200b=1+2", "=1+2"],
+    ["b\n\"=1+4\nc", "a| \" ＋8", "b;'=1+8", "📄;=x\u200b\t\u202e"],
+  ];
+  const csv = [
+    ["-5", "+3.2", "2.30", "001", "1234567890123456", "b;'=1+2;c", "b\n'=1+2\nc", "x|  '＋3;'－5\r'＠x", "\u200b'=1+2", "'=1+2"],
+    ["b\n\"'=1+4\nc", "a| \" '＋8", "b;'=1+8", "📄;'=x\u200b\t\u202e"],
+  ];
   for (const path of ["t.csv", "t.xlsx", "t.md"]) {
     const content = "📄\u200bA\tB\u202e\n";
     const input = path === "t.md" ? { folder: 0, path, content } : { folder: 0, path, rows };
@@ -230,15 +236,20 @@ test("Manual and cards expose final table cells and hidden UTF-16 positions with
       expect(question.invisible).toEqual([2, 4, 6]);
     } else if (path === "t.csv") expect(question.rows).toEqual(csv);
     else {
-      expect(question.numeric).toEqual([[0, 2]]);
+      expect(question.numeric).toEqual([[0, 2], []]);
       expect(question.rows?.[0]?.[2]).toBe("2.3");
       expect(question.rows?.[0]?.[9]).toBe("=1+2");
+    }
+    if (path !== "t.md") {
+      expect(question.cellInvisible?.[0]?.[8]).toEqual([0]);
+      expect(question.cellInvisible?.[1]).toEqual([[], [], [], path === "t.csv" ? [6, 7, 8] : [5, 6, 7]]);
     }
     question.allow();
     await answer;
     const card = writing.card("chat", turn.id, { type: "tool", name: request.name, state: "output-available", input, callId: request.step });
     expect(card?.rows).toEqual(question.rows);
     expect(card?.invisible).toEqual(question.invisible);
+    expect(card?.cellInvisible).toEqual(question.cellInvisible);
     expect(JSON.stringify(input)).toBe(original);
   }
 });

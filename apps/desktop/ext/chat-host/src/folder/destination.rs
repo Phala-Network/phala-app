@@ -32,8 +32,30 @@ fn device(name: &str) -> bool {
         )
 }
 
+// Default instruction filenames. The hidden-directory rule also covers
+// .cursor/rules, .claude/rules and .github/instructions/*.instructions.md.
+const AUTOMATIC: &[&str] = &[
+    // Codex https://learn.chatgpt.com/docs/agent-configuration/agents-md
+    // Cursor also reads AGENTS.md https://cursor.com/docs/context/rules
+    "AGENTS.MD",
+    "AGENTS.OVERRIDE.MD",
+    // Claude Code https://code.claude.com/docs/en/memory
+    "CLAUDE.MD",
+    "CLAUDE.LOCAL.MD",
+    // https://code.claude.com/docs/en/skills
+    "SKILL.MD",
+    // Gemini CLI https://geminicli.com/docs/cli/gemini-md/
+    "GEMINI.MD",
+    // GitHub Copilot also reads AGENTS.md, CLAUDE.md and GEMINI.md.
+    // https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/add-custom-instructions/add-repository-instructions
+    "COPILOT-INSTRUCTIONS.MD",
+    // Build and dependency tools.
+    "CMAKELISTS.TXT",
+    "REQUIREMENTS.TXT",
+];
+
 fn allowed(part: &str) -> bool {
-    if !component(part) || part.contains(invisible) {
+    if !component(part) {
         return false;
     }
     let name = ComposingNormalizer::new_nfkc()
@@ -44,19 +66,17 @@ fn allowed(part: &str) -> bool {
         && !name.starts_with('.')
         && !name.ends_with(".APP")
         && !name.contains(['<', '>', '"', '|', '?', '*'])
-        && !matches!(
-            name.as_str(),
-            "AGENTS.MD"
-                | "CLAUDE.MD"
-                | "GEMINI.MD"
-                | "SKILL.MD"
-                | "CMAKELISTS.TXT"
-                | "REQUIREMENTS.TXT"
-        )
+        && !AUTOMATIC.contains(&name.as_str())
+}
+
+// The picker can grant a root containing emoji variation selectors or
+// joiners. Only model-supplied components need the stricter display rule.
+fn visible(part: &str) -> bool {
+    allowed(part) && !part.contains(invisible)
 }
 
 pub(super) fn relative(path: &str) -> bool {
-    path.len() <= 2048 && path.split('/').count() <= 32 && path.split('/').all(allowed)
+    path.len() <= 2048 && path.split('/').count() <= 32 && path.split('/').all(visible)
 }
 
 // On Windows canonicalize uses GetFinalPathNameByHandleW and exposes the
@@ -75,4 +95,22 @@ pub(super) fn root(path: &Path) -> bool {
         Component::Prefix(_) | Component::RootDir => true,
         _ => false,
     })
+}
+
+// GetFinalPathNameByHandleW with FILE_NAME_NORMALIZED expands every 8.3
+// alias. Check the directories we actually opened, including ancestors of
+// the destination. A literal tilde in a long name is harmless.
+#[cfg(windows)]
+pub(super) fn opened(picked: &cap_std::fs::Dir, parent: &cap_std::fs::Dir) -> std::io::Result<()> {
+    use std::io::ErrorKind::InvalidFilename;
+    let long =
+        |dir: &cap_std::fs::Dir| winx::file::get_file_path(&dir.try_clone()?.into_std_file());
+    let base = long(picked)?;
+    let path = long(parent)?;
+    let parts = path.strip_prefix(&base).map_err(|_| InvalidFilename)?;
+    if !local(&base) || !root(&base) || !parts.iter().all(|name| name.to_str().is_some_and(visible))
+    {
+        return Err(InvalidFilename.into());
+    }
+    Ok(())
 }

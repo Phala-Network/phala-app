@@ -472,6 +472,42 @@ function channel(): () => ErasedNews {
     return { tell: (news) => all.forEach((one) => { if (one !== own) one.notice(news); }), hear: (notice) => { own.notice = notice; } };
   };
 }
+test("each tab recovers its own text and picture on a single or simultaneous reload", async () => {
+  const disk = Promise.resolve(locked());
+  const tab = channel();
+  const session = (previous: string | null = null) => ({
+    previous: () => previous,
+    async open() {
+      const news = { ...tab(), remember(id: string) { const before = previous; previous = id; return before; } };
+      return (await device()).start(disk, undefined, undefined, undefined, news);
+    },
+  });
+  const red = session();
+  const a = await red.open();
+  const first = { text: "red", attachments: [picture] };
+  a.writeDraft((draft) => ({ ...draft, ...first }));
+  await a.flush();
+  // Duplicating a tab copies its session storage, but the original is still open.
+  const blue = session(red.previous());
+  const b = await blue.open();
+  expect(b.draft().text).toBe("");
+  const second = { text: "blue", attachments: [{ ...picture, id: "blue", dataUrl: "data:image/png;base64,BB" }] };
+  b.writeDraft((draft) => ({ ...draft, ...second }));
+  await b.flush();
+
+  const shown = (page: typeof a) => [page.draft().text, page.draft().attachments, page.waiting()];
+  const expected = [[first.text, first.attachments, []], [second.text, second.attachments, []]];
+  await a.close();
+  const again = await red.open();
+  expect([shown(again), shown(b)]).toEqual(expected);
+  await Promise.all([again.close(), b.close()]);
+  const [left, right] = await Promise.all([red.open(), blue.open()]);
+  expect([shown(left), shown(right)]).toEqual(expected);
+  await left.close();
+  const recovered = await session().open();
+  expect([shown(recovered), shown(right)]).toEqual(expected);
+});
+
 test("two questions survive a reload mid-answer with another chat open in the first tab", async () => {
   const disk = Promise.resolve(locked());
   const tab = channel();
@@ -678,7 +714,7 @@ test("closing before the device has opened writes what was typed, and leaves the
   expect(await Promise.race([closing.then(() => "saved"), settle().then(() => "stalled")])).toBe("saved");
   expect((await read()).drafts).toEqual(["typed"]);
   const next = await (await device()).start(Promise.resolve(disk), { ...memoryStorage(), record: unanswered });
-  expect([next.draft().text, next.waiting(), next.pending().map(({ text }) => text)]).toEqual(["typed", ["old"], ["earlier"]]);
+  expect([next.draft().text, next.waiting(), next.pending().map(({ text }) => text)]).toEqual(["old\n\ntyped", [], ["earlier"]]);
 });
 
 test("a missing chat check cannot delay a local flush", async () => {
@@ -875,12 +911,12 @@ test("two windows keep a draft each, and a closed window's goes to the one that 
   second.write("second");
   await second.close();
   await third.close();
-  // The newest is in the field. The other one waits for the user.
+  // Both stay drafts. Opening again must not add the older words twice.
   const last = await open();
-  expect([last.draft().text, last.queue().map(({ text, held }) => [text, held])]).toEqual(["third", [["second", true]]]);
+  expect([last.draft().text.split("\n\n").sort(), last.waiting()]).toEqual([["second", "third"], []]);
   await last.close();
   const again = await open();
-  expect([again.draft().text, again.waiting()]).toEqual(["third", ["second"]]);
+  expect([again.draft().text, again.waiting()]).toEqual([last.draft().text, []]);
 });
 
 test("a held message does not go by itself when the reply ends", async () => {
@@ -1291,7 +1327,7 @@ test("what was written behind a first message that could not be noted stays when
   again.state.update((all) => ({ ...all, selectedId: "fresh", conversations: all.conversations.map((chat) => ({ ...chat, id: "fresh" })) }));
   const next = await again.start(Promise.resolve(disk));
   await next.flush();
-  expect([next.draft().text, next.waiting().sort(), (await itemsOn(disk)).items.map(({ text }) => text).sort()]).toEqual(["One", ["Three", "Two"], ["One", "Three", "Two"]]);
+  expect([next.draft().text, next.waiting(), (await itemsOn(disk)).drafts]).toEqual(["Three\n\nOne", ["Two"], ["Three\n\nOne"]]);
 });
 
 test("a second message to a chat that never came to be is shown on the page of a new one", async () => {
@@ -1549,7 +1585,7 @@ test("while one window still writes down what it took over, no other window take
   expect([during, second.draft().text, third.draft().text, (await itemsOn(disk)).drafts]).toEqual([["after", ""], "after", "", ["after"]]);
 });
 
-test("a changed waiting message does not go while the device still has its old words, and the person is told", async () => {
+test("a changed waiting message stays until noted, with a warning only if the write fails", async () => {
   for (const trouble of ["fails", "hangs"] as const) {
     const { disk, now, opened } = troubled();
     const app = await device();
@@ -1564,7 +1600,8 @@ test("a changed waiting message does not go while the device still has its old w
     page.changeQueued(id, "new");
     page.sendQueued();
     await waitFor(trouble === "fails" ? 20 : 2100);
-    expect([trouble, app.sent, page.waiting(), told, page.lasting(), (await itemsOn(disk)).waiting]).toEqual([trouble, ["before (m)"], ["new"], 1, false, ["old"]]);
+    expect([app.sent, page.waiting(), (await itemsOn(disk)).waiting]).toEqual([["before (m)"], ["new"], ["old"]]);
+    expect([told, page.lasting()]).toEqual(trouble === "fails" ? [1, false] : [0, undefined]);
     if (trouble === "hangs") continue;
     now.trouble = undefined;
     page.sendQueued();
@@ -1573,7 +1610,7 @@ test("a changed waiting message does not go while the device still has its old w
   }
 }, 6000);
 
-test("a device that does not answer is told of, and a new message goes all the same", async () => {
+test("a new message can go while storage is slow without a false warning", async () => {
   const { now, opened } = troubled();
   const app = await device();
   let told = 0;
@@ -1584,7 +1621,30 @@ test("a device that does not answer is told of, and a new message goes all the s
   await settle();
   expect([app.sent, told]).toEqual([[], 0]);
   await waitFor(2100);
-  expect([app.sent, told]).toEqual([["hello (m)"], 1]);
+  expect([app.sent, told]).toEqual([["hello (m)"], 0]);
+}, 6000);
+
+test("a slow startup read and a slow draft write both finish without a storage warning", async () => {
+  const slow = gate();
+  let warnings = 0;
+  const warn = () => { warnings++; };
+  const { disk } = await saved({ text: "saved", sending: [] });
+  const reading = await (await device()).start(Promise.resolve({ ...disk, heads: async () => {
+    await slow.passed;
+    return disk.heads();
+  } }), undefined, undefined, warn);
+  const other = locked();
+  const writing = await (await device()).start(Promise.resolve({ ...other, write: async (record) => {
+    await slow.passed;
+    await other.write(record);
+  } }), undefined, undefined, warn);
+  writing.write("typed");
+  const savedBoth = Promise.all([reading.flush(), writing.flush()]);
+  await waitFor(2100);
+  expect([warnings, reading.lasting(), writing.lasting()]).toEqual([0, true, true]);
+  slow.open();
+  await savedBoth;
+  expect([warnings, reading.draft().text, (await itemsOn(other)).drafts]).toEqual([0, "saved", ["typed"]]);
 }, 6000);
 
 test("a picture that could not be read while a window went on with it stays with the words, wherever they go", async () => {
@@ -1683,7 +1743,7 @@ test("words that a closed window could not write in time are there for the next 
   await waitFor(100);
   await next.close();
   const last = await (await device()).start(Promise.resolve(disk));
-  expect([last.draft().text, ...last.waiting()].sort()).toEqual(["saved", "saved and more"]);
+  expect([last.draft().text.split("\n\n").sort(), last.waiting()]).toEqual([["saved", "saved and more"], []]);
 }, 6000);
 
 test("what was sent during a reply goes after it, and not an older draft that came from a closed window meanwhile", async () => {
@@ -1704,12 +1764,12 @@ test("what was sent during a reply goes after it, and not an older draft that ca
   const waiting = page.waiting();
   app.reply("stopped", "over");
   await settle();
-  expect([waiting, app.sent, page.waiting()]).toEqual([["never asked for", "now"], ["before (m)", "now (m)"], ["never asked for"]]);
+  expect([waiting, app.sent, page.waiting()]).toEqual([["now"], ["before (m)", "now (m)"], []]);
   // Nor when the one that was chosen is gone by then.
   app.end();
   page.sendQueued("gone");
   await settle();
-  expect([app.sent.length, page.waiting()]).toEqual([2, ["never asked for"]]);
+  expect([app.sent.length, page.waiting(), page.draft().text]).toEqual([2, [], "never asked for\n\nstill written"]);
 });
 
 test("a message whose write fails while another one takes it in stays until that one is written", async () => {
@@ -1801,7 +1861,7 @@ test("a page that lost its lock keeps its newer words when its message comes bac
   await first.flush();
   await first.close();
   const last = await (await device()).start(Promise.resolve(disk));
-  expect([last.draft().text, ...last.waiting()].sort()).toEqual(["newer", "old"]);
+  expect([last.draft().text.split("\n\n").sort(), last.waiting()]).toEqual([["newer", "old"], []]);
 });
 
 test("a page whose messages went to another window does not send one before it has looked", async () => {

@@ -68,6 +68,8 @@ type ByPlace<T> = Readonly<Record<string, T>>;
 
 /** Between the tabs of the app: the ids of messages that were deleted, as another one may have an edit of them, or the lock of the window that tells. */
 export interface ErasedNews {
+  /** Remembers this page for a reload and returns the previous page of the same tab, if any. */
+  remember?: (id: string) => string | null;
   tell: (messages: readonly string[]) => void;
   /** Calls back with what another tab tells, until the signal ends it. */
   hear: (notice: (messages: readonly string[]) => void, until: AbortSignal) => void;
@@ -183,17 +185,12 @@ export function createUnsent({ engine, state, open, modelFor, readyFor, takes, f
     lasting.set(false);
     later(pause = Math.min(pause * 2, 60_000));
   };
-  /** A device that does not answer is told like one that fails. */
-  const timely = async <T>(work: Promise<T>) => {
-    const slow = setTimeout(notKept, NOTED_WITHIN);
-    try { return await work; } finally { clearTimeout(slow); }
-  };
   const save = async (id: string) => {
     const next = untracked(() => toStore(id));
     dirty.delete(id);
     try {
       const used = records!;
-      if (!await timely(used.save(id, next)) && used === records) untracked(beginAnew);
+      if (!await used.save(id, next) && used === records) untracked(beginAnew);
     } catch (error) {
       // One that was taken into another meanwhile is that one's to remove.
       if (!next || find(id)) dirty.add(id);
@@ -217,7 +214,7 @@ export function createUnsent({ engine, state, open, modelFor, readyFor, takes, f
     clearTimeout(timer);
     timer = undefined;
     if (records) await inTurn(async () => {
-      if (!whole && !lifetime.aborted) await timely(read()).catch(missed);
+      if (!whole && !lifetime.aborted) await read().catch(missed);
       // One may be taken into another meanwhile. Then only that one's own write may remove it.
       for (const id of [...dirty]) if (dirty.has(id)) await save(id).catch(() => {});
       if (!whole || dirty.size) return;
@@ -311,10 +308,10 @@ export function createUnsent({ engine, state, open, modelFor, readyFor, takes, f
   let whole = false;
   /** Set once the chats can be asked. */
   let asks = false;
-  /** As this window opens, the places whose field has a draft from before. The newest goes there, before what was typed since. */
-  let filled: Set<string> | undefined = new Set();
+  // A fresh tab (null) recovers closed pages at startup. A reload only recovers its predecessor.
+  let previous: string | null | undefined;
   const missed = () => { whole = false; notKept(); };
-  /** Goes on with what a window left that is closed: a draft in the field if that is empty, and otherwise as a message that waits for the user. */
+  /** Drafts stay in the field, including when several closed windows wrote in the same chat. */
   const goOnWith = (item: Unsent) => {
     const { id, place: key, chat, replaces = [] } = item;
     touch(id);
@@ -326,10 +323,7 @@ export function createUnsent({ engine, state, open, modelFor, readyFor, takes, f
       if (asks) queueMicrotask(() => void look(one.id).catch(() => {}));
     }
     if (item.state !== "draft") return add(item);
-    const isFree = isEmpty(fieldAt(key));
-    if (!isFree && (!filled || filled.has(key))) return add({ ...item, state: "waiting", held: true, model: "" });
-    filled?.add(key);
-    if (!isFree) return intoField(item);
+    if (!isEmpty(fieldAt(key))) return intoField(item);
     // An emptied one takes along what it took in.
     drop((other) => other === draftAt(key));
     add(item);
@@ -363,6 +357,7 @@ export function createUnsent({ engine, state, open, modelFor, readyFor, takes, f
       // On startup this may be the only tab. Recover even a chat whose first question never arrived.
       const later = new Map<string, string>();
       const taken = left.messages.filter((item) => {
+        if (item.state === "draft" && tabs?.remember) return previous === window || (ifFree && previous === null);
         if (ifFree || !tabs || item.state !== "waiting" || !item.queued || needed(item.place, item.queued.after)) return true;
         later.set(item.place, item.queued.after);
         return false;
@@ -406,10 +401,19 @@ export function createUnsent({ engine, state, open, modelFor, readyFor, takes, f
     let failure: unknown;
     // A handoff can fail while this snapshot is in flight. Keep its request for another read.
     whole = true;
-    const windows = await records!.windows();
-    for (const window of windows) await take(window, true).then((isClosed) => { if (!isClosed) watch(window); }, (error) => { failure = error; });
+    const used = records!;
+    const windows = await used.windows();
+    // Two tabs may reload together. Claim our own drafts before looking for queues elsewhere.
+    const ordered = previous ? new Set([previous, ...windows]) : windows;
+    for (const window of ordered) await take(window, true).then(async (isClosed) => {
+      if (isClosed) return;
+      // A duplicate inherits session storage. If the original still owns its lock, leave its drafts
+      // alone even when it closes. Otherwise wait for a concurrent recovery to finish.
+      if (window === previous && (!used.holder || await used.holder(lockOf(window)))) previous = undefined;
+      watch(window);
+    }, (error) => { failure = error; });
     if (failure) throw failure;
-    filled = undefined;
+    if (previous === null) previous = undefined;
   };
   /** Who has the lock of this window while it lives: this page. */
   let page: string | undefined;
@@ -422,8 +426,9 @@ export function createUnsent({ engine, state, open, modelFor, readyFor, takes, f
     const until = closed = new Promise<void>((resolve) => { close = resolve; });
     await records.hold(until);
     page = await records.holder?.(lockOf(own));
+    previous = tabs?.remember?.(own);
     tellOfThis();
-    await timely(read()).catch(missed);
+    await read().catch(missed);
   };
   const noRecords = () => { records = undefined; return recordsIn(undefined); };
   let kept = Promise.resolve();
@@ -536,7 +541,11 @@ export function createUnsent({ engine, state, open, modelFor, readyFor, takes, f
       if (message && folders) await untracked(() => giveFolders(folders, message));
       // If nothing else could come back, it goes also when the device fails, or does not answer. What was being written before counts too.
       const must = () => message && records?.mustNote(message);
-      limit = setTimeout(() => { notKept(); if (must()) end(() => stay(id)); else start(); }, NOTED_WITHIN);
+      limit = setTimeout(() => {
+        // The send can stop waiting, but the write has not failed.
+        if (lasting()) lasting.set(undefined);
+        if (must()) end(() => stay(id)); else start();
+      }, NOTED_WITHIN);
       await kept;
       if (records && message) {
         const { attachments } = await records.fill(message);
@@ -692,6 +701,7 @@ export function createUnsent({ engine, state, open, modelFor, readyFor, takes, f
       const over = here && (isBare(message) ? message : fits && isBare(here) ? here : undefined);
       if (over) messages.update((all) => all.filter(({ id }) => id !== over.id));
       if (over === message) continue;
+      if (message.state === "draft" && !fits) { intoField({ ...message, place: NEW }); continue; }
       change(message.id, (one) => ({ ...one, place: NEW, ...!fits && { state: "waiting", held: true, model: one.model ?? "" } }));
     }
   });

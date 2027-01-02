@@ -212,7 +212,7 @@ export function createRecords(storage: ChatStorage, window: string) {
             const there = heads.find((head) => head.chat === keyOf(message.id));
             // A tab of that version was still open, and changed it there.
             const isOther = there && !sameWords(decode<Unsent>(there.data), message);
-            if (!there || isOther) await put({ ...message, window: OLD, ...isOther && { id: await idOf(message.id + data), state: "waiting", held: true } })
+            if (!there || isOther) await put({ ...message, window: OLD, ...isOther && { id: await idOf(message.id + data) }, ...isOther && message.state !== "draft" && { state: "waiting", held: true } })
               // It was made already.
               .catch((error) => { if (!(error instanceof RevisionConflict)) throw error; });
           }

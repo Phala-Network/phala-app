@@ -80,7 +80,8 @@ function valuesOf(name: string, prefix: string): SharedValues {
     ...valuesIn(values, prefix), together,
     setItem: (key, value) => together((now) => now.setItem(key, value)),
     alone: (chat, work, ifFree) => navigator.locks.request(`${name}/${prefix}${chat}`, { ifAvailable: Boolean(ifFree) }, async (lock) => { if (lock) await work(); }),
-    holder: async (chat) => (await navigator.locks.query()).held?.find((lock) => lock.name === `${name}/${prefix}${chat}`)?.clientId,
+    // Shared locks belong to pages recovering a closed window, never to the window itself.
+    holder: async (chat) => (await navigator.locks.query()).held?.find((lock) => lock.mode === "exclusive" && lock.name === `${name}/${prefix}${chat}`)?.clientId,
   };
 }
 
@@ -179,6 +180,13 @@ export const vaultDevice: VaultDevice = {
     const name = `${databaseOf(account)}/drafts/${vault}`;
     const channel = new BroadcastChannel(name);
     return {
+      remember(id) {
+        try {
+          const previous = sessionStorage.getItem(name);
+          sessionStorage.setItem(name, id);
+          return previous;
+        } catch { return null; }
+      },
       tell: (messages) => channel.postMessage(messages),
       hear: (notice, until) => {
         channel.onmessage = ({ data }: MessageEvent<readonly string[]>) => notice(data);

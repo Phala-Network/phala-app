@@ -55,9 +55,16 @@ impl Input {
             let start = text[..at].rfind(separators).map_or(0, |i| i + 1);
             let tail = &text[at + old.len()..];
             let end = at + tail.find(separators).unwrap_or(tail.len());
-            let mut prior = text[start..end + old.len()].split(separators);
-            for cell in changed[start..end + new.len()].split(separators) {
-                if prior.next() == Some(cell) {
+            // A different leading delimiter can turn literal text into a
+            // separate formula cell for importers using that delimiter.
+            fn cells(row: &str, separators: [char; 6]) -> impl Iterator<Item = (&str, &str)> {
+                std::iter::once("")
+                    .chain(row.matches(separators))
+                    .zip(row.split(separators))
+            }
+            let mut prior = cells(&text[start..end + old.len()], separators);
+            for (sep, cell) in cells(&changed[start..end + new.len()], separators) {
+                if prior.next() == Some((sep, cell)) {
                     continue;
                 }
                 let value =

@@ -12,7 +12,7 @@ fn csv_checks_only_new_or_altered_cells() {
         read(store, "r", path);
         for (before, after) in [("123", "456"), ("Ann", "X,=1+2"), ("Ann", "X;@bad")] {
             assert_eq!(
-                change(store, "r", before, path, before, after)["error"],
+                change(store, "r", after, path, before, after)["error"],
                 "refused"
             );
         }

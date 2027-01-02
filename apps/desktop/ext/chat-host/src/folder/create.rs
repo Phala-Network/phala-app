@@ -9,6 +9,7 @@ use std::io::{Read, Seek, Write};
 
 const BYTES: usize = 64 * 1024;
 const MAX_FILES: usize = 8;
+const MAX_ATTEMPTS: usize = 32;
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Journal {
@@ -332,9 +333,17 @@ impl Store<'_> {
         let (grant, token) = self.with(false, |_, p| {
             Ok((p.grant(run, folder, until)?.clone(), p.runs[run].token()))
         })?;
-        if !destination::root(&grant.path)
-            || !std::fs::canonicalize(&grant.path).is_ok_and(|p| destination::root(&p))
-        {
+        let Ok(resolved) = std::fs::canonicalize(&grant.path) else {
+            return Ok(refused(step, "Could not open this folder."));
+        };
+        #[cfg(windows)]
+        if !destination::local(&grant.path) || !destination::local(&resolved) {
+            return Ok(refused(
+                step,
+                "Cannot create files on a network drive. Choose a local folder.",
+            ));
+        }
+        if !destination::root(&grant.path) || !destination::root(&resolved) {
             return Ok(refused(step, destination::REFUSAL));
         }
         let mut entry = Entry {
@@ -367,10 +376,15 @@ impl Store<'_> {
             if let Some(saved) = p.runs[run].results.get(step) {
                 return Ok(Some(saved.clone()));
             }
-            if p.journal
-                .entries
-                .iter()
-                .filter(|e| e.run == run && e.result.as_ref().is_none_or(|r| r["error"].is_null()))
+            let attempts = p.journal.entries.iter().filter(|e| e.run == run);
+            if attempts.clone().count() >= MAX_ATTEMPTS {
+                return Ok(Some(refused(
+                    step,
+                    "Limit of 32 creation attempts reached.",
+                )));
+            }
+            if attempts
+                .filter(|e| e.result.as_ref().is_none_or(|r| r["error"].is_null()))
                 .count()
                 >= MAX_FILES
             {

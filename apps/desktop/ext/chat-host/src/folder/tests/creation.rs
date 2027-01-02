@@ -569,3 +569,60 @@ fn csv_guards_formula_positions_without_changing_other_text() {
         ));
     });
 }
+
+#[cfg(windows)]
+#[test]
+fn network_paths_are_refused_before_staging() {
+    for path in [r"\\server\share\dir", r"\\?\UNC\server\share\dir"] {
+        assert!(!destination::local(Path::new(path)));
+    }
+    for path in [r"C:\dir", r"\\?\C:\dir"] {
+        assert!(destination::local(Path::new(path)));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn loopback_share_leaves_no_temporary_file() {
+    // Use only the runner's existing administrative share. Never create a
+    // share or change permissions on the machine running the tests.
+    if std::env::var_os("GITHUB_ACTIONS").is_none() {
+        return;
+    }
+    with_store(|store, root| {
+        let local = root.to_str().unwrap();
+        let (drive, rest) = local.split_once(':').unwrap();
+        let share = PathBuf::from(format!(r"\\localhost\{drive}${rest}"));
+        assert_eq!(fs::read_dir(&share).unwrap().count(), 0);
+        begin(store, &share, "network", "net");
+        let result = create(store, "net", "s", text("notes.md"));
+        assert_eq!(result["error"], "refused");
+        assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+    });
+}
+
+#[test]
+fn refused_attempts_cannot_fill_the_journal() {
+    with_store(|store, root| {
+        fs::write(root.join("taken.md"), "mine").unwrap();
+        for i in 0..200 {
+            assert_eq!(
+                create(store, "r", &i.to_string(), text("taken.md"))["error"],
+                "refused"
+            );
+        }
+        let saved = Permissions::load(store.values, "chat folders.a").unwrap();
+        let entries = serde_json::to_value(saved.journal).unwrap();
+        assert_eq!(entries["entries"].as_array().unwrap().len(), 32);
+        assert_eq!(fs::read(root.join("taken.md")).unwrap(), b"mine");
+        assert_eq!(
+            create(store, "r", "last", text("free.md"))["error"],
+            "refused"
+        );
+        begin(store, root, "two", "r2");
+        assert_eq!(
+            create(store, "r2", "last", text("free.md"))["text"],
+            "Created."
+        );
+    });
+}

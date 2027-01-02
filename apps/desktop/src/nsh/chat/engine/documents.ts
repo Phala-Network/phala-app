@@ -253,7 +253,10 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
       current, status, deleted, full, save, note, stop,
       holds: (key: string) => disk?.chat === key || previous?.chat === key || SESSION + current().value.session === key,
       receive(next: DocumentRecord) {
-        if (!dirty() && next.value.id === current().value.id && next.revision > current().revision) {
+        if (!dirty() && !composing && next.value.id === current().value.id && next.revision > current().revision) {
+          // A key can still be in the editor. Let the usual conflict save keep both texts.
+          editor?.settle();
+          if (dirty()) return;
           visible = undefined;
           previousEdit = undefined;
           replace({ ...next, value: { ...next.value, session: id() } });

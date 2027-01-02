@@ -1242,3 +1242,17 @@ test("startup removes expired write journals only after their window is gone", a
   expect(kept.includes("write-" + recent)).toBe(true);
   expect(kept.includes("write-" + expired)).toBe(false);
 });
+
+test("a newer revision takes the keys waiting in the editor into account before replacing it", async () => {
+  const world = await model();
+  const page = world.open(device());
+  const original = await initial(world);
+  const pen = page.docs.open(original);
+  pen.connect({ settle: () => pen.change(original.value.text, "Letter first typed"), apply: () => false });
+  await page.remote.write({ ...original, value: { ...original.value, session: "other", text: "Elsewhere" } });
+  pen.receive(first(await world.live()));
+  expect(pen.current().value.text).toBe("Letter first typed");
+  await pen.save();
+  expect((await world.live()).map(({ value }) => value.text).sort()).toEqual(["Elsewhere", "Letter first typed"]);
+  page.close();
+});

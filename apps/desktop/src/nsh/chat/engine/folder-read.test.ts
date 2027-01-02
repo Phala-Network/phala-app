@@ -10,6 +10,7 @@ import { fromUtf8, utf8 } from "../service/bytes";
 import { createChatEngine } from "./engine";
 import { fakeService, idleService } from "./fake-service";
 import { createFolders } from "./folder-read";
+import { documentCache, textSearch } from "./folder-text";
 import { memoryValues } from "./storage";
 import { ChatError, type FolderResult, type FolderStep, type Turn } from "./types";
 
@@ -392,4 +393,28 @@ test("choosing another folder at a known path asks again", async () => {
   await folders.choose("two", async () => { asked++; return false; });
   expect(asked).toBe(1);
   expect(folders.selected("two")).toEqual([]);
+});
+
+test("Stop interrupts text search between hits in a file of short lines or one very long line", async () => {
+  const query = "a".repeat(255) + "b";
+  for (const middle of ["\n".repeat(100_000), "a".repeat(200_000)]) {
+    const stop = new AbortController();
+    const bytes = utf8("first " + query + "\n" + middle + "\nlast " + query);
+    const doc = await documentCache().get("r", "file", "file.txt", bytes, stop.signal);
+    const search = textSearch(query, 0);
+    setTimeout(() => stop.abort(new Error("Stopped")));
+    const work = search.add("file.txt", doc, () => stop.signal.throwIfAborted());
+    await expect(work).rejects.toThrow("Stopped");
+    expect(search.result(false)).toContain("first");
+    expect(search.result(false).includes("last")).toBe(false);
+  }
+});
+
+test("a match across slices of a long line keeps its Unicode column", async () => {
+  const signal = new AbortController().signal;
+  const bytes = utf8("🦆".repeat(16_380) + "Thursday");
+  const doc = await documentCache().get("r", "file", "file.txt", bytes, signal);
+  const search = textSearch("thursday", 0);
+  await search.add("file.txt", doc, () => signal.throwIfAborted());
+  expect(search.result(false)).toContain('file.txt {"start":1,"column":16381}');
 });

@@ -17,7 +17,11 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
   const isGone = ({ name }: { name: string }) => gone().includes(name);
   let lastManual = false;
   const modes = new Map<string, boolean>();
-  const created = new Map<string, { chat: string; grant: string; path: string; result: FolderResult }>();
+  /** What was done, the last one last. `before`: the text that was changed. */
+  const created = new Map<string, { chat: string; grant: string; path: string; result: FolderResult; run?: string; before?: string; left?: string; undone?: boolean }>();
+  const rewinds: Record<string, { id: string; phase: string; data: { runs: string[] }; pristine: boolean; skipped: string[] }> = {};
+  const doneIn = (chat: string, of: readonly string[]) => [...created].filter(([, one]) => one.chat === chat && one.run && of.includes(one.run) && !one.undone && !one.result.error).reverse();
+  const textOf = (path: string) => files[path] && fromUtf8(files[path]);
   const runs = new Map<string, { chat: string; create: boolean; edit: boolean; grants: string[]; token: string; versions: Record<string, string>; results: Record<string, FolderResult> }>();
   return {
     // Each time the next one, as if the user had picked it.
@@ -57,19 +61,49 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           if (!modes.has(chat) || manual !== undefined) modes.set(chat, lastManual);
           return JSON.stringify(modes.get(chat));
         case "outcome": return JSON.stringify(created.get(step)?.result ?? null);
-        case "recovery": return JSON.stringify({ rewinds: {}, review: {} });
+        case "recovery": return JSON.stringify({ rewinds });
+        case "preview": {
+          const found = new Map<string, { path: string; steps: string[]; created: boolean; kept: boolean }>();
+          for (const [step, { path, before, left }] of doneIn(chat, JSON.parse(request).runs)) {
+            const file = found.get(path) ?? { path, steps: [], created: false, kept: textOf(path) !== left };
+            found.set(path, { ...file, steps: [...file.steps, step], created: file.created || before === undefined });
+          }
+          return JSON.stringify([...found.values()]);
+        }
+        case "rewind": {
+          const { phase, data } = JSON.parse(request);
+          if (phase === "prepare") rewinds[chat] = { id, phase, data, pristine: true, skipped: [] };
+          const record = rewinds[chat];
+          if (record?.id !== id) throw new Error("Closed");
+          if (phase === "done" || phase === "cancel") delete rewinds[chat];
+          if (phase === "draft") record.phase = "draft";
+          if (phase === "files" && record.phase !== "chat") {
+            for (const [, one] of doneIn(chat, record.data.runs)) {
+              if (record.skipped.includes(one.path)) continue;
+              if (textOf(one.path) !== one.left) { record.skipped.push(one.path); continue; }
+              if (one.before === undefined) delete files[one.path]; else files[one.path] = utf8(one.before);
+              one.undone = true;
+            }
+            record.phase = "chat";
+          }
+          return JSON.stringify(rewinds[chat] ?? null);
+        }
         case "edit": {
           const session = runs.get(run);
+          if (!session?.edit) throw new Error("Closed");
+          const prior = created.get(step);
+          if (prior) return JSON.stringify(prior.result);
           const bytes = files[input.path];
-          if (!session?.edit || !bytes) throw new Error("Closed");
+          if (!bytes || isGone(find(session.grants[input.folder]!))) return JSON.stringify({ step, error: "refused", text: "Cannot safely change this file. Check the folder, links and write permissions." });
           const digest = toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes.slice())));
           const text = fromUtf8(bytes);
-          if (session.versions[input.folder + "/" + input.path] !== digest || text.split(input.before).length !== 2) {
-            return JSON.stringify({ step, error: "refused", text: "Read again." });
-          }
-          files[input.path] = utf8(text.replace(input.before, () => input.after));
+          if (session.versions[input.folder + "/" + input.path] !== digest) return JSON.stringify({ step, error: "refused", text: "File changed or has not been read. Read it again." });
+          if (text.split(input.before).length !== 2) return JSON.stringify({ step, error: "refused", text: "Read again and quote exactly one nonempty passage." });
+          if (!JSON.parse(request).approved && modes.get(session.chat)) throw new Error("Not allowed");
+          const left = text.replace(input.before, () => input.after);
+          files[input.path] = utf8(left);
           const result = { step, text: "Changed." };
-          created.set(step, { chat: session.chat, grant: session.grants[input.folder]!, path: input.path, result });
+          created.set(step, { chat: session.chat, grant: session.grants[input.folder]!, path: input.path, result, run, before: text, left });
           return JSON.stringify(result);
         }
         case "create": {
@@ -82,7 +116,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           if (Object.hasOwn(files, input.path)) return JSON.stringify({ step, text: "Name already in use. Choose another name.", error: "refused" });
           files[input.path] = utf8(input.content ?? input.rows.map((row: string[]) => row.join(",")).join("\n"));
           const saved = { step, text: "Created." };
-          created.set(step, { chat: session.chat, grant, path: input.path, result: saved });
+          created.set(step, { chat: session.chat, grant, path: input.path, result: saved, run, left: textOf(input.path) });
           return JSON.stringify(saved);
         }
         case "begin": {
@@ -106,10 +140,16 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
       return "null";
     },
     async read(_account, request) {
-      const { path, step } = JSON.parse(request);
+      const { path, step, backup } = JSON.parse(request);
+      const done = created.get(step);
+      if (backup) {
+        if (done?.before === undefined) throw new Error("Missing");
+        return utf8(done.before);
+      }
+      if (done && (done.undone || textOf(done.path) !== done.left)) throw new Error("Changed");
       if (step === "sample-edited") return utf8("Thursday, 11 am — workshop");
       if (step === "sample-created") return utf8("Workshop starts Thursday at 10 am.");
-      const bytes = files[created.get(step)?.path ?? path];
+      const bytes = files[done?.path ?? path];
       if (!bytes) throw new Error("Missing");
       return bytes.slice();
     },

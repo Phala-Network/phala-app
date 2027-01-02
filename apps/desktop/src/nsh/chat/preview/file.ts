@@ -1,5 +1,6 @@
 // A file of a chat as what can be shown of it. The file may be hostile: it is judged by
 // its bytes, everything has a limit, and nothing of it is run, loaded or sent.
+import type { JSX } from "nsh";
 import { extentOf } from "../AttachmentChip";
 import { originalOf } from "../attachments";
 import { languageOf } from "../code-language";
@@ -27,6 +28,8 @@ export interface FileItem {
   about?: string;
   /** Why it cannot be read, where that is known. */
   failed?: string;
+  /** What is shown over it. */
+  above?: () => JSX.Element;
   load: () => Promise<Uint8Array>;
   /** The chat has only the text that the model got, not the file. It says how much if that is not all. */
   extract?: string;

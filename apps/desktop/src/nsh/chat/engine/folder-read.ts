@@ -28,10 +28,11 @@ interface List { paths: string[]; truncated: boolean }
 type LocalResult = FolderResult & { version?: [string, string] };
 interface Session { edit?: boolean; create?: boolean; token: string; expires?: number; grants?: string[]; results: Record<string, FolderResult>; versions?: Record<string, string> }
 
-const permission = async ({ name, path }: Chosen, writes: boolean) => await ask({
-  title: t("folder.allowTitle", { name }), description: path, note: t(writes ? "folder.noticeWrite" : "folder.notice"),
+const permission = async ({ name, path }: Chosen, writing?: Writer) => await ask({
+  title: t("folder.allowTitle", { name }), description: path, note: t(!writing?.enabled() ? "folder.notice" : writing.editor?.enabled() ? "folder.noticeEdit" : "folder.noticeWrite"),
   answers: [{ id: "allow", label: t("folder.allow") }], cancel: t("common.cancel"),
 }) === "allow";
+const WRITES: readonly string[] = ["folder_create", "folder_edit"];
 const unavailable = () => new ChatError("folderUnavailable", "The folder is unavailable.");
 const batch = "folder-read";
 const REMOVED = "Folder access was removed. Do not retry.";
@@ -102,7 +103,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     if (!enabled()) throw unavailable();
     await change("add", id, chat);
   };
-  const choose = async (chat: string, allow: (picked: Chosen) => Promise<boolean> = (picked) => permission(picked, Boolean(writing?.enabled()))) => {
+  const choose = async (chat: string, allow: (picked: Chosen) => Promise<boolean> = (picked) => permission(picked, writing)) => {
     if (!enabled()) throw unavailable();
     const picked: Chosen | null = JSON.parse(await host.choose(account));
     if (!picked) return;
@@ -205,7 +206,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     const { pending } = await transport.folder(run, known.key, signal);
     if (!pending) return;
     // Its file may have been made just before.
-    const made = pending.name === "folder_create" && await writing?.outcome(chat, run, pending.step);
+    const made = WRITES.includes(pending.name) && await writing?.outcome(chat, run, pending.step);
     await transport.folder(run, known.key, signal, made || { step: pending.step, text: REMOVED, error: "refused" });
   };
 
@@ -275,7 +276,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     partsOf: ({ run, parts }: AssistantMessage): readonly MessagePart[] => {
       const last = parts.at(-1);
       if (!cut().includes(run.id) || last?.type !== "tool" || !last.name.startsWith("folder_") || last.state !== "input-available") return parts;
-      if (last.name === "folder_create") return [...parts.slice(0, -1), { ...last, checking: true }];
+      if (WRITES.includes(last.name)) return [...parts.slice(0, -1), { ...last, checking: true }];
       return [...parts.slice(0, -1), { ...last, state: "output-error", error: "refused", output: { text: REMOVED } }];
     },
     finish: (run: string) => { keys.delete(run); cut.update((all) => all.filter((one) => one !== run)); clear(run); return control("finish", { run }); },

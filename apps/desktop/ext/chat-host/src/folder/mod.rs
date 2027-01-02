@@ -146,6 +146,11 @@ enum Action {
     },
     #[cfg(feature = "folder-edit")]
     Recovery,
+    #[cfg(feature = "folder-edit")]
+    Preview {
+        chat: String,
+        runs: Vec<Value>,
+    },
     Resume {
         chat: String,
         run: String,
@@ -311,7 +316,10 @@ impl Permissions {
     ) -> io::Result<Value> {
         match action {
             #[cfg(feature = "folder-edit")]
-            Action::Edit { .. } | Action::Rewind { .. } | Action::Recovery => return Err(denied()),
+            Action::Edit { .. }
+            | Action::Rewind { .. }
+            | Action::Recovery
+            | Action::Preview { .. } => return Err(denied()),
             Action::Clear | Action::StartOver => return Err(denied()),
             Action::Folders { .. } | Action::List { .. } => return Err(denied()),
             Action::Dismiss { id } => {
@@ -575,7 +583,10 @@ impl ChatFolders {
             #[cfg(feature = "folder-edit")]
             if matches!(
                 action,
-                Action::Edit { .. } | Action::Rewind { .. } | Action::Recovery
+                Action::Edit { .. }
+                    | Action::Rewind { .. }
+                    | Action::Recovery
+                    | Action::Preview { .. }
             ) {
                 return bounded(move || Ok(Store::new(&account)?.control(action)?.to_string()));
             }
@@ -605,8 +616,18 @@ impl ChatFolders {
                     chat: String,
                     run: String,
                     step: String,
+                    #[cfg(feature = "folder-edit")]
+                    #[serde(default)]
+                    backup: bool,
                 }
-                if let Ok(Card { chat, run, step }) = serde_json::from_str(&request) {
+                if let Ok(card) = serde_json::from_str::<Card>(&request) {
+                    let Card {
+                        chat, run, step, ..
+                    } = card;
+                    #[cfg(feature = "folder-edit")]
+                    if card.backup {
+                        return Store::new(&account)?.backup(&chat, &run, &step);
+                    }
                     return bounded(move || Store::new(&account)?.card(&chat, &run, &step));
                 }
             }

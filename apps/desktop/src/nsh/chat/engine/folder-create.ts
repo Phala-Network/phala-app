@@ -2,7 +2,7 @@
 // and renew the same step, and Rust checks the grant again before publication.
 import { signal } from "nsh";
 import { utf8 } from "../service/bytes";
-import type { Editor } from "./folder-edit";
+import type { Change, Editor } from "./folder-edit";
 import type { FolderCleanup, NativeFolders } from "./folder-read";
 import { hiddenIn } from "./hidden";
 import { ChatError, type AssistantMessage, type FolderResult, type FolderStep, type ToolPart } from "./types";
@@ -14,8 +14,8 @@ export interface Document {
   content?: string;
   before?: string;
   after?: string;
-  beforeInvisible?: number[];
-  afterInvisible?: number[];
+  /** In Manual: the change in its place in the file. */
+  change?: Change;
   rows?: string[][];
   /** Zero-based numeric column indices by row in the workbook. */
   numeric?: number[][];
@@ -118,9 +118,16 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
     check();
     const approved = selected === "manual";
     if (approved) {
+      const shown: Document = { ...doc };
+      if (edit) {
+        shown.change = await host.read(account, JSON.stringify({ run, folder: doc.folder, path: doc.path, until })).then((bytes) => editor?.located(bytes, { before: doc.before ?? "", after: doc.after ?? "" })).catch(() => undefined);
+        check();
+        // Without permission the host only says why it cannot be done. Nobody is asked about that.
+        if (!shown.change) return control<FolderResult>("edit", { run, step, input, until, approved: false }).catch((): FolderResult => ({ step, text: "File or permission changed. Read again.", error: "refused" }));
+      }
       let decide = (_answer: boolean) => {};
       const choice = new Promise<boolean>((resolve) => { decide = resolve; });
-      const question = { ...doc, chat, run, grant, step, allow: () => decide(true), deny: () => decide(false) };
+      const question = { ...shown, chat, run, grant, step, allow: () => decide(true), deny: () => decide(false) };
       questions.update((all) => [...all, question]);
       signal.addEventListener("abort", question.deny);
       try {

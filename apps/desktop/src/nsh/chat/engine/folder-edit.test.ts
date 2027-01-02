@@ -6,7 +6,7 @@ import { createUnsent } from "../unsent";
 import { createChatEngine } from "./engine";
 import { fakeService, idleService } from "./fake-service";
 import { createWriter } from "./folder-create";
-import { createEditor } from "./folder-edit";
+import { changeOf, createEditor } from "./folder-edit";
 import { createFolders } from "./folder-read";
 import { memoryStorage, memoryValues, type ChatStorage } from "./storage";
 import { recordsOf } from "./stored";
@@ -54,12 +54,23 @@ test("only an enabled run can edit, Manual shows exact passages and Allow refuse
   if (!change) throw new Error("No Manual review");
   expect(change.before).toBe("one");
   expect(change.after).toBe("two\u200b");
-  expect(change.afterInvisible).toEqual([3]);
+  // In its place, as whole lines.
+  expect(change.change).toEqual({ line: 1, above: [], removed: ["one,two"], added: ["two\u200b,two"], below: ["3,4"] });
   files["day.csv"] = utf8("one,other");
   change.allow();
   await work;
   expect(answers.at(-1)?.error).toBe("refused");
   expect(fromUtf8(files["day.csv"])).toBe("one,other");
+  // Nobody is asked about a passage that is not there once, or a file that is gone.
+  files["day.csv"] = utf8("one,one");
+  await read();
+  for (const lost of [false, true]) {
+    if (lost) delete (files as Record<string, Uint8Array>)["day.csv"];
+    pending = edit();
+    await answer();
+    expect(answers.at(-1)?.error).toBe("refused");
+  }
+  files["day.csv"] = utf8("one,other");
   await read();
   await writing.setMode(chat, "auto");
   pending = edit();
@@ -75,7 +86,9 @@ const user = (id: string, parentId: string | null, createdAt: number): Message =
   id, parentId, createdAt, role: "user", parts: [{ type: "text", text: id }],
 });
 const reply = (id: string, parentId: string, createdAt: number): Message => ({
-  id, parentId, createdAt, role: "assistant", model: "m", status: "done", parts: [],
+  id, parentId, createdAt, role: "assistant", model: "m", status: "done",
+  // Of another computer.
+  parts: id === "a" ? [{ type: "tool", callId: "far", name: "folder_edit", input: { folder: 0, path: "elsewhere.md", before: "a", after: "b" }, state: "output-available", output: { text: "Changed." } }] : [],
   responses: [{ runId: "earlier-" + id, model: "m" }], run: { id, at: 0, cursor: 0, state: "over" },
 });
 const initial: Conversation = {
@@ -156,11 +169,19 @@ async function saved() {
     changeBefore: () => { before = () => { revision++; }; }, changeAfter: () => { after = () => { revision++; }; } };
 }
 
+test("a change is told by whole lines, with three around it", () => {
+  const lines = (...all: string[]) => all.join("\n");
+  expect(changeOf(lines("a", "b", "c", "d", "e", "f", "g", "h", "i"), lines("a", "b", "c", "d", "X", "Y", "f", "g", "h", "i")))
+    .toEqual({ line: 5, above: ["b", "c", "d"], removed: ["e"], added: ["X", "Y"], below: ["f", "g", "h"] });
+  expect(changeOf(lines("a", "a"), lines("a", "a", "a"))).toEqual({ line: 3, above: ["a", "a"], removed: [], added: ["a"], below: [] });
+  expect(changeOf("a\n", "a")).toEqual({ line: 2, above: ["a"], removed: [""], added: [], below: [] });
+});
+
 test("return to before the first question, preserve versions, and wait for an explicit send", async () => {
   const data = await saved();
   const { engine, box, controls, chat, close } = await data.open();
   box.writeDraft((draft) => ({ ...draft, text: "unsent" }));
-  expect(await controls.rewind("chat", "first")).toEqual(["changed.md"]);
+  expect(await controls.rewind("chat", "first")).toEqual(["changed.md", "elsewhere.md"]);
   expect(data.order).toEqual(["prepare", "files", "draft", "done"]);
   expect(data.branch()).toEqual(["a", "earlier-a", "b", "earlier-b"]);
   expect(activePath(chat())).toEqual([]);
@@ -198,6 +219,7 @@ test("restart at the chat or draft boundary resumes once and never sends", async
     await first.close();
     data.crash("");
     const resumed = await data.open();
+    expect(resumed.controls.outcomes().get("chat")).toEqual(["changed.md"]);
     expect(activePath(resumed.chat()).map((m) => m.id)).toEqual(["first", "a"]);
     expect(resumed.chat().messages.length).toBe(6);
     expect(resumed.box.draft().text).toBe("second\n\nlater");
@@ -205,4 +227,20 @@ test("restart at the chat or draft boundary resumes once and never sends", async
     expect(data.service.requests.length).toBe(0);
     await resumed.close();
   }
+});
+
+test("one that was held up goes on when it is asked to, and what this computer cannot put back is named", async () => {
+  const data = await saved();
+  const { box, controls, chat, close } = await data.open();
+  expect(await controls.look("chat", "first")).toEqual([{ path: "elsewhere.md", created: false, kept: true }]);
+  data.crash("draft");
+  await expect(controls.rewind("chat", "first")).rejects.toThrow("Power cut");
+  expect(controls.outcomes().get("chat")).toBe("stopped");
+  data.crash("");
+  await controls.again("chat");
+  expect(controls.outcomes().get("chat")).toEqual(["changed.md", "elsewhere.md"]);
+  expect(controls.pending().size).toBe(0);
+  expect(activePath(chat())).toEqual([]);
+  expect(box.draft().text).toBe("first");
+  await close();
 });

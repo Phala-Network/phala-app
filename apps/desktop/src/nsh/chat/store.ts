@@ -356,6 +356,8 @@ export function createChatStore(options: ChatStoreOptions) {
   const beside = createBeside({ service: engine.documents, storage, device, changed, chat: selected, offered, confirmed: () => Boolean(features()?.documents), reachable: () => open() && !lost() });
   options.host?.guardClose?.(beside.unsafe);
 
+  const folderEdits = () => Boolean(features()?.folder?.includes("folder-edit"));
+
   const unsent = createUnsent({
     engine, state, loaded, storage: options.storage, signal: lifetime.signal,
     open,
@@ -369,7 +371,12 @@ export function createChatStore(options: ChatStoreOptions) {
     onForget: (chats) => dictations.forget(chats),
   });
   const rewind = editing?.attach(engine, unsent, lifetime.signal);
-  if (rewind) void loaded.then(rewind.recover).catch(() => notify(t("error.folderUnavailable"), "neutral"));
+  if (rewind) {
+    // Whoever has no changes of files is told nothing of them.
+    void loaded.then(rewind.recover).catch(async () => { await connecting?.catch(() => {}); if (folderEdits()) notify(t("error.folderUnavailable"), "neutral"); });
+    // What the lost connection held up.
+    effect(() => { if (open()) untracked(() => { for (const chat of rewind.outcomes().keys()) void rewind.again(chat); }); });
+  }
   effect(() => {
     if (lifecycle() === "background") void unsent.flush();
     else void unsent.back();
@@ -439,6 +446,7 @@ export function createChatStore(options: ChatStoreOptions) {
     }
     return withDocument(chat, file, () => {
       const gone = queues ? unsent.enqueueDraft(modelOf(chat), id) && "queued" : waits ? unsent.sendWhenProven(id) && "proving" : unsent.sendDraft(modelOf(chat), id) && "sent";
+      if (gone) rewind?.forget(id);
       return gone || undefined;
     });
   };
@@ -539,7 +547,10 @@ export function createChatStore(options: ChatStoreOptions) {
     },
     push,
     beside, along, documentFits, unsent,
-    folders, rewind, dictations, aloud, features: () => features() ?? {}, searches, linksToAsk, researches,
+    folders, rewind, folderEdits,
+    /** Whether files and the open chat go back now, or that is not known yet. Nothing is sent then. */
+    rewinding: () => Boolean(editing?.blocked(selected().id)),
+    dictations, aloud, features: () => features() ?? {}, searches, linksToAsk, researches,
     asks,
     /** What such a message of the open chat may do with the user's computer: only with `on` it is offered. `off`: the user turned it off there. `preparing` and `offline` pass by themselves. `unavailable`: it cannot be had now, though it is chosen. The rest say why it cannot be chosen. */
     computerUse({ model, research }: Asks): ComputerUse {

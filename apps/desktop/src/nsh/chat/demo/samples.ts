@@ -315,7 +315,27 @@ Access\u200bcode for the door:\tat the front desk\u202e
     { name: "folder_create", input: { folder: 0, path: "lost.md", content: "Not there when it is looked for" } },
     { name: "folder_create", input: { folder: 0, path: "moved.md", content: "Moved before it is opened" } },
   ],
+}, {
+  prompt: "Move the workshop to Friday.", title: "Workshop on Friday", text: "The workshop is on Friday now.",
+  steps: [
+    { name: "folder_read", input: { folder: 0, path: "plan.md" } },
+    { name: "folder_edit", input: { folder: 0, path: "plan.md", before: "- Thursday, 10 am", after: "- Friday, 11 am\u200b\n- Doors open at half past ten" } },
+    { name: "folder_read", input: { folder: 0, path: "schedule.csv" } },
+    { name: "folder_edit", input: { folder: 0, path: "schedule.csv", before: "Studio,12", after: "Studio,21" } },
+    { name: "folder_create", input: { folder: 0, path: "invitation.md", content: "The workshop is on Friday, 11 am." } },
+  ],
 }];
+
+/** The file that the last of them changes. */
+export const SAMPLE_PLAN = `# Workshop
+
+<!-- Ask Kim before this changes -->
+- Thursday, 10 am, in the **studio**
+- 12 seats, all taken
+- [Register](https://example.com/register?from=plan)
+
+Coffee is at the front desk.
+`;
 
 const known: readonly Sample[] = Object.values(samples);
 

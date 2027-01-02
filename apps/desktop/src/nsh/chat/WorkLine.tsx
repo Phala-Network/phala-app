@@ -75,7 +75,7 @@ function Place(props: LineProps) {
     props.onDone();
   };
   /** Of what is checked. */
-  const about = () => on().length ? folderBar() ?? t(store.folderWriter() ? "folder.aboutWrite" : "folder.about") : bar() ?? (isCloud() ? t(NOTES[use() as keyof typeof NOTES]) : undefined);
+  const about = () => on().length ? folderBar() ?? t(store.folderEdits() ? "folder.aboutEdit" : store.folderWriter() ? "folder.aboutWrite" : "folder.about") : bar() ?? (isCloud() ? t(NOTES[use() as keyof typeof NOTES]) : undefined);
   const places = (): ActionSection[] => [{ title: t("place.title"), detail: about(), actions: [
     ...hasCloud() ? [{ label: t("place.cloud"), value: FOLDER, icon: icons.monitor, symbol: "desktopcomputer", checked: isCloud(), disabled: use() in BARS, onSelect: () => void choose(true) }] : [],
     ...folders()?.known() ?? [],

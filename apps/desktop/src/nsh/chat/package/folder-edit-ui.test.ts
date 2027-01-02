@@ -1,0 +1,79 @@
+// Changes of texts in a folder, and "Rewind to here": what is asked, what the reply says, and what goes back.
+import { expect, open, test } from "nsh/test";
+
+const start = async (query = "") => {
+  const app = await open("../demo/Changes.tsx", { platform: "windows", width: 1280, height: 800, url: query || undefined } as Parameters<typeof open>[1]);
+  await app.waitFor("label:/^Encrypted\\. About this conversation/", { timeout: 20_000 });
+  await app.press("label:/^Where this chat works: /");
+  await app.press("text:Add folder");
+  await app.waitFor("text:/^Chat can read files in it, create new ones and change text files, but not delete any\\./");
+  await app.press("role:button[Allow]");
+  await app.waitFor("label:/^Where this chat works: Workshop$/");
+  return app;
+};
+type App = Awaited<ReturnType<typeof start>>;
+const ask = async (app: App) => {
+  await app.type("id:composer", "Move the workshop to Friday.");
+  await app.press("role:button[Send]");
+};
+const DONE = "text:The workshop is on Friday now.";
+const asked = (app: App, title: string) => app.waitFor(`label:${title}`, { timeout: 20_000 });
+const ready = () => new Promise((resolve) => setTimeout(resolve, 700));
+const rewind = async (app: App) => {
+  await app.press("label:More actions >> nth=0").catch(() => app.press("label:More actions"));
+  await app.press("text:Rewind to here…");
+};
+
+test("Manual shows a change in its place, whole, by sign and word, and waits for its own press", async () => {
+  const app = await start();
+  await app.press("label:New files and changes: Auto. Auto creates files and changes text files without asking.");
+  await app.press("role:menuitemradio[Manual]");
+  await app.waitFor("label:/^New files and changes: Manual/");
+  await ask(app);
+  await asked(app, "Change this file? plan.md");
+  await app.keyboard.press("enter");
+  await app.press("role:button[Allow]").catch(() => {});
+  expect(app.count("label:Change this file? plan.md")).toBe(1);
+  expect(app.count("text:From line 4 · 1 line removed · 2 lines added · 1 hidden character, marked")).toBe(1);
+  expect(app.count("text:− Removed")).toBe(1);
+  expect(app.count("text:+ Added")).toBe(1);
+  // Markdown stays source, with the lines around it.
+  expect(app.count("text:/^# Workshop\\n\\n<!-- Ask Kim before this changes -->$/")).toBe(1);
+  expect(app.count("text:/^- 12 seats, all taken\\n- \\[Register\\]/")).toBe(1);
+  await ready();
+  await app.press("role:button[Allow]");
+  await asked(app, "Change this file? schedule.csv");
+  await ready();
+  await app.press("role:button[Deny]");
+  await asked(app, "Create this file? invitation.md");
+  await ready();
+  await app.press("role:button[Allow]");
+  await app.waitFor(DONE, { timeout: 30_000 });
+  await app.press("label:/^Created invitation\\.md · Changed plan\\.md · You did not allow the change to schedule\\.csv · Read 2 files/");
+  await app.press("label:Changed plan.md");
+  await app.waitFor("text:/^- Friday, 11 am⟨U\\+200B⟩\\n- Doors open at half past ten$/");
+  expect(app.count("label:Open schedule.csv")).toBe(0);
+  await app.press("label:Open plan.md");
+  await app.waitFor("label:Preview: plan.md");
+  await app.waitFor("text:What was changed");
+}, 90_000);
+
+test("Rewind says first what goes back, then does it and returns the message unsent above the draft", async () => {
+  const app = await start();
+  await ask(app);
+  await app.waitFor(DONE, { timeout: 30_000 });
+  await app.type("id:composer", "A later thought");
+  await rewind(app);
+  await app.waitFor("text:Go back to how they were");
+  for (const text of ["plan.md", "schedule.csv", "invitation.md"]) expect(app.count(`text:${text}`) > 0).toBe(true);
+  expect(app.count("text:New files go to the trash")).toBe(1);
+  expect(app.count("text:/^Stay as they are/")).toBe(0);
+  await app.press("role:button[Rewind]");
+  await app.waitFor("text:This is how it was before your message, which is in the box again.", { timeout: 10_000 });
+  expect(app.count(DONE)).toBe(0);
+  expect(app.value("id:composer")).toBe("Move the workshop to Friday.\n\nA later thought");
+  // It can be asked again, and finds the files as they were.
+  await app.press("role:button[OK]");
+  await app.press("role:button[Send]");
+  await app.waitUntil(() => app.count("text:/^This is how it was before/") === 0);
+}, 90_000);

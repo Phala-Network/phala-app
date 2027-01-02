@@ -58,6 +58,8 @@ export interface MessageActions {
   /** Starts a new chat with everything up to a reply. A temporary chat has no such copy. */
   branch?: (message: AssistantMessage) => void;
   remove: (message: Message) => void;
+  /** Takes files and chat back to before a message. Absent where that cannot be done. */
+  rewind?: (message: UserMessage) => void;
   /** Absent where nothing can be written. */
   quote?: (passage: string) => void;
   /** What was kept for later chats of the message with this id. */
@@ -144,7 +146,7 @@ function Versions(props: { message: Message; version: Version; actions: MessageA
 /** Actions that are rarely needed. */
 function More(props: { message: Message; actions: MessageActions; /** Begins to read it aloud, where that has no button of its own. */ onAloud?: () => void }) {
   const sections = (): ActionSection[] => {
-    const { message, actions: { branch, quote, remove, busy }, onAloud } = props;
+    const { message, actions: { branch, quote, remove, rewind, busy }, onAloud } = props;
     const text = textOf(message);
     const disabled = busy();
     const further = [
@@ -153,6 +155,7 @@ function More(props: { message: Message; actions: MessageActions; /** Begins to 
       ...platform.os === "android" && text && quote ? [{ label: t("message.quote"), icon: icons.textQuote, symbol: "text.quote", onSelect: () => quote(text) }] : [],
       ...message.role === "assistant" && text && message.status !== "streaming" && props.actions.write ? [{ label: t("document.write"), icon: icons.pencil, symbol: "square.and.pencil", onSelect: () => props.actions.write!(message) }] : [],
       ...message.role === "assistant" && text && branch ? [{ label: t("message.branch"), icon: icons.split, symbol: "arrow.triangle.branch", disabled, onSelect: () => branch(message) }] : [],
+      ...message.role === "user" && rewind ? [{ label: t("message.rewind"), icon: icons.history, symbol: "clock.arrow.circlepath", disabled, onSelect: () => rewind(message) }] : [],
     ];
     return [
       ...further.length ? [{ title: messageTime(message), actions: further }] : [],

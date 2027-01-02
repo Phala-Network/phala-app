@@ -18,6 +18,7 @@ import { textSizeOf } from "./Projects";
 import { folderReason } from "./package/folder-ui";
 import { Queue } from "./Queue";
 import { FolderQuestion } from "./package/folder-create-ui";
+import { rewindReason } from "./package/folder-edit-ui";
 import type { Asks, ChatStore } from "./store";
 import { Trouble } from "./Trouble";
 import { WorkLine } from "./WorkLine";
@@ -214,7 +215,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   const waits = () => !props.editing && Boolean(store.unsent.draft().goesTo);
   /** The message waits for the reply being written. */
   const queues = () => !props.editing && store.unsent.writing();
-  const canSend = () => written() && !waits() && (props.editing?.queued || (store.foldersGo() && (queues() || store.takesMessage())));
+  const canSend = () => written() && !waits() && !store.rewinding() && (props.editing?.queued || (store.foldersGo() && (queues() || store.takesMessage())));
 
   /** For what is said here: the open chat, or the message that is changed instead, which goes with this field. */
   const field: DictationField = props.editing ? Symbol("editing") : store.selected().id;
@@ -498,6 +499,8 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; 
     const selected = store.selected();
     if (props.onUnlock) return { tone: "warning", icon: icons.lock, text: t("composer.reading"), retry: t("vault.back"), act: props.onUnlock };
     if (selected.binnedUntil) return { tone: "warning", icon: icons.trash, text: t("bin.here", { date: binDate(selected) }), retry: t("bin.restore"), act: () => void restore(store, selected.id) };
+    const rewind = rewindReason(store);
+    if (rewind) return rewind;
     if (!store.online()) return { tone: "warning", icon: icons.wifiOff, text: t("composer.offline") };
     if (state === "failed") return failed(clock);
     if (state === "unreachable") return { tone: "warning", icon: icons.wifiOff, text: t("composer.unreachable"), retry: t("common.tryAgain") };

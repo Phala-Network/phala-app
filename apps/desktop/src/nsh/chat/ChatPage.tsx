@@ -28,6 +28,7 @@ import { offerAt, PlanCard } from "./Research";
 import { plannedFor } from "./engine/research";
 import { DocumentsSheet } from "./package/documents-ui";
 import { createdFiles } from "./package/folder-create-ui";
+import { RewindSheet } from "./package/folder-edit-ui";
 import type { WrittenItem } from "./preview/DocumentEditor";
 import { editedOf, type PreviewItem } from "./preview/find";
 import { isBeside, WithPreview } from "./preview/Preview";
@@ -189,6 +190,8 @@ export function ChatPage(props: {
     settings: props.active ? undefined : () => settings.set(true),
   }, () => props.active?.() !== false);
 
+  /** The message that the user may go back to. */
+  const rewinding = signal<UserMessage | undefined>(undefined);
   /** A picture or file that is shown as a whole. */
   const attachment = signal<Attachment | undefined>(undefined);
   const opened = signal<PreviewItem | FileItem | undefined>(undefined);
@@ -367,7 +370,7 @@ export function ChatPage(props: {
           }>
             <If when={!selected().body && !store.opening()} else={<Unread body={selected().body} onRetry={() => void store.engine.readAll([selected().id])} />}>
             <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} sought={sought()} onSought={() => sought.set(undefined)} wentAlone={store.unsent.wentAlone} edits={edits} onEditLast={(edit) => { editLast = edit; }} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
-              busy: store.streaming,
+              busy: () => store.streaming() || store.rewinding(),
               openAttachment: openSent,
               ready: store.ready,
               edit: (message) => { endEditing(); editing.set(message); },
@@ -407,6 +410,7 @@ export function ChatPage(props: {
                 focusMessage();
               },
               remove: (message) => void deleteMessage(store, message).then((deleted) => { if (deleted) { endEditing(); backToMessage(); } }),
+              rewind: store.folderEdits() && !selected().temporary && !selected().binnedUntil ? (message) => { endEditing(); rewinding.set(message); } : undefined,
               openBilling: offersBilling(payerOf(props.account)) ? () => void props.accounts.openBilling() : undefined,
               signIn: () => signingIn.set(true),
             }} />
@@ -465,6 +469,7 @@ export function ChatPage(props: {
           </SheetFrame>
         )}
       </If>
+      <If when={rewinding()}>{(message) => <RewindSheet store={store} message={message()} onClose={(begun) => { rewinding.set(undefined); if (begun) backToMessage(); }} />}</If>
       <If when={attachment()}>{(shown) => <AttachmentSheet attachment={shown()} onClose={() => attachment.set(undefined)} />}</If>
       <If when={shortcuts()}><ShortcutsSheet onClose={() => shortcuts.set(false)} /></If>
       <SettingsPartSheet part={savingCode() ? "code" : undefined} store={store} accounts={props.accounts} account={props.account} vault={props.vault} onChosen={openChosen} onLater={codeOffer?.later} onClose={() => savingCode.set(false)} />

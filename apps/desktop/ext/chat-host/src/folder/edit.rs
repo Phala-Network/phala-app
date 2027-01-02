@@ -338,6 +338,22 @@ impl Store<'_> {
         Ok(answer)
     }
 
+    /// The text from before a change that could not be verified. It comes
+    /// from the sealed journal and opens no file.
+    pub fn backup(&self, chat: &str, run: &str, step: &str) -> io::Result<Vec<u8>> {
+        self.with(false, |_, p| {
+            let entry = p.journal.find(run, step).filter(|e| e.chat == chat);
+            match entry {
+                Some(Entry {
+                    uncertain: true,
+                    change: Some([before, _]),
+                    ..
+                }) => Ok(before.clone().into_bytes()),
+                _ => Err(denied()),
+            }
+        })
+    }
+
     pub fn reconcile(&self, mut entry: Entry, grant: Option<Grant>) -> io::Result<Value> {
         let recover = || -> io::Result<Value> {
             let grant = grant.as_ref().ok_or_else(denied)?;

@@ -4,6 +4,7 @@ import { Button, Icon, icons } from "../ui";
 import type { Document } from "./engine/folder-create";
 import { hiddenIn, marked } from "./engine/hidden";
 import { countText, t } from "./i18n";
+import { changeSize, FolderChange, hiddenCount } from "./package/folder-edit-ui";
 import type { ChatStore } from "./store";
 
 const columnsOf = (rows: readonly (readonly string[])[]) => rows.reduce((most, row) => Math.max(most, row.length), 0);
@@ -23,17 +24,19 @@ export function FolderQuestion(props: { store: ChatStore; onDone: () => void }) 
         const whole = signal(false);
         /** Tabs are marked too, but are nothing to wonder about. */
         const hidden = () => {
-          const { path, content = "", rows = [], invisible = [], cellInvisible = [] } = question();
+          const { path, change, content = "", rows = [], invisible = [], cellInvisible = [] } = question();
           const tabs = (text: string, places: readonly number[]) => places.filter((at) => text[at] !== "\t").length;
-          return tabs(path, hiddenIn(path)) + tabs(content, invisible) + rows.reduce((sum, row, y) => sum + row.reduce((some, cell, x) => some + tabs(cell, cellInvisible[y]?.[x] ?? []), 0), 0);
+          return tabs(path, hiddenIn(path)) + (change ? hiddenCount(change) : 0) + tabs(content, invisible) + rows.reduce((sum, row, y) => sum + row.reduce((some, cell, x) => some + tabs(cell, cellInvisible[y]?.[x] ?? []), 0), 0);
         };
         return (
-          <StepQuestion title={t("create.title")} folder={store.folders?.trusted().find(({ id }) => id === question().grant)} path={question().path} whole={whole()}
-            about={[sizeOf(question()), hidden() && countText("create.hidden", hidden())].filter(Boolean).join(" · ")}
+          <StepQuestion title={t(question().change ? "edit.title" : "create.title")} folder={store.folders?.trusted().find(({ id }) => id === question().grant)} path={question().path} whole={whole()}
+            about={[...question().change ? [t("edit.line", { line: question().change!.line }), changeSize(question().change!)] : [sizeOf(question())], hidden() && countText("create.hidden", hidden())].filter(Boolean).join(" · ")}
             onAllow={() => { question().allow(); props.onDone(); }} onDeny={() => { question().deny(); props.onDone(); }}>
-            <If when={question().rows} else={<Plain text={marked(question().content ?? "", question().invisible)} onWhole={whole.set} />}>
-              <Cells of={question()} onWhole={whole.set} />
-            </If>
+            <If when={question().change} else={
+              <If when={question().rows} else={<Plain text={marked(question().content ?? "", question().invisible)} onWhole={whole.set} />}>
+                <Cells of={question()} onWhole={whole.set} />
+              </If>
+            }>{(change) => <Changed of={change()} onWhole={whole.set} />}</If>
           </StepQuestion>
         );
       }}
@@ -86,13 +89,18 @@ function Place(props: { icon: typeof icons.folder; text: string; strong?: boolea
   );
 }
 
-const WRITTEN = "min-w-0 select-text font-mono text-xs leading-5 text-foreground";
-const BOX = "overflow-hidden rounded-(--radius-group) border border-border bg-background";
+export const WRITTEN = "min-w-0 select-text font-mono text-xs leading-5 text-foreground";
+export const BOX = "overflow-hidden rounded-(--radius-group) border border-border bg-background";
 
 /** A text as it will be written, Markdown too: shown as it looks, it would hide comments and where links lead. */
 function Plain(props: { text: string; onWhole: (is: boolean) => void }) {
   untracked(() => props.onWhole(true));
   return <View class={`${BOX} px-3 py-2`}><Text testID="written" class={WRITTEN}>{props.text}</Text></View>;
+}
+
+function Changed(props: { of: NonNullable<Document["change"]>; onWhole: (is: boolean) => void }) {
+  untracked(() => props.onWhole(true));
+  return <FolderChange of={props.of} />;
 }
 
 /** The least width of a column. With more of them than have room each cell has a line of its own, so that none waits at the side. */

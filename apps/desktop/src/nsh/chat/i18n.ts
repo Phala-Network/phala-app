@@ -19,7 +19,7 @@ const written = (values: Values) => Object.fromEntries(Object.entries(values).ma
 export const t = (key: TextKey, values?: Values): string =>
   translate(key, values && written(values));
 
-type CountKey = TextKey extends infer Key ? Key extends `${infer Name}.other` ? Name : never : never;
+export type CountKey = TextKey extends infer Key ? Key extends `${infer Name}.other` ? Name : never : never;
 
 /** A text whose words change with the count in it: "1 chat", "2,048 chats". */
 export const countText = (key: CountKey, count: number, values?: Values): string => countedText(translate, key, count, values && written(values));

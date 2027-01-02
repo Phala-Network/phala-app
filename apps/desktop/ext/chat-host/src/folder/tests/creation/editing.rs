@@ -274,7 +274,29 @@ fn preflight_skips_broken_chains_foreign_changes_and_replaced_files() {
             change(store, "r", "next", "chain.md", "changed", "edited")["text"],
             "Changed."
         );
+        fs::write(root.join("plan.md"), "one").unwrap();
+        read(store, "r", "plan.md");
+        change(store, "r", "plan", "plan.md", "one", "two");
+        create(store, "r", "mine", text("mine.md"));
         finish(store, "r");
+        let found = store.preview("one", &[json!("r")]).unwrap();
+        let of = |i: usize| {
+            (
+                found[i]["path"].as_str().unwrap(),
+                &found[i]["created"],
+                &found[i]["kept"],
+            )
+        };
+        assert_eq!(of(0), ("mine.md", &json!(true), &json!(false)));
+        assert_eq!(of(1), ("plan.md", &json!(false), &json!(false)));
+        assert_eq!(of(2), ("chain.md", &json!(true), &json!(true)));
+        assert_eq!(found[2]["steps"], json!(["next", "chain.md"]));
+        assert_eq!(of(3), ("replacement.md", &json!(true), &json!(true)));
+        assert_eq!(of(4), ("foreign.md", &json!(true), &json!(true)));
+        assert_eq!(found.as_array().unwrap().len(), 5);
+        assert_eq!(store.preview("two", &[json!("r")]).unwrap(), json!([]));
+        assert_eq!(fs::read(root.join("plan.md")).unwrap(), b"two");
+        assert!(store.backup("one", "r", "plan").is_err());
         phase(store, "prepare");
         assert!(store
             .control(Action::Begin {
@@ -290,6 +312,8 @@ fn preflight_skips_broken_chains_foreign_changes_and_replaced_files() {
             record["skipped"],
             json!(["chain.md", "replacement.md", "foreign.md"])
         );
+        assert_eq!(fs::read(root.join("plan.md")).unwrap(), b"one");
+        assert!(!root.join("mine.md").exists());
         assert_eq!(
             fs::read(root.join("chain.md")).unwrap(),
             b"someone edited it"
@@ -475,6 +499,8 @@ fn crash_and_resume() {
                     if stage == "foreign" {
                         assert_eq!(recovered["review"]["one"], json!(["a.md"]));
                         assert!(answer["text"].as_str().unwrap().contains("Backup kept"));
+                        assert_eq!(store.backup("one", "r", "change").unwrap(), OLD.as_bytes());
+                        assert!(store.backup("two", "r", "change").is_err());
                     }
                     assert_eq!(change(&store, "r", "change", "a.md", OLD, NEW), answer);
                     assert_eq!(fs::read_to_string(&file).unwrap(), expected);

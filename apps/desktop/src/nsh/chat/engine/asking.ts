@@ -7,7 +7,7 @@ import type { Records } from "./records";
 import { beginRun } from "./reply";
 import { isPlan, plannedFor, withoutReport } from "./research";
 import { createRewrite } from "../package/documents";
-import type { Start } from "./runs";
+import type { Chosen, Start } from "./runs";
 import type { Chats } from "./state";
 import { mergeItems } from "./stored";
 import { activePath, append, textOf, versionsOf } from "./tree";
@@ -25,6 +25,8 @@ export interface AskingOptions {
   thinking?: (model: string, conversation: Conversation) => string | undefined;
   /** For a run that nobody waits for, so that it ends though this device is gone. Nothing where the service keeps to none. */
   limit?: () => Turn["limit"];
+  /** The folders that the chat may read now, by id. */
+  foldersIn?: (chat: string) => readonly string[] | undefined;
   /** What a model is called, while the catalog has it. */
   nameOf?: (model: string) => string | undefined;
   chats: Chats;
@@ -44,6 +46,8 @@ export function createAsking(options: AskingOptions) {
   const { lifetime, state, publish, find, change, updateReply, replyOf, open, streaming } = options.chats;
   /** How replies were asked for that are written in place of another. */
   const wishes = new Map<string, Again>();
+  /** What each reply was asked for with. */
+  const given = new Map<string, Chosen>();
   /** Replies that a model refused as too long, by the compaction that makes room for them. */
   const waiting = new Map<string, string>();
   /** Texts of the projects' files, by file. */
@@ -105,7 +109,9 @@ export function createAsking(options: AskingOptions) {
   };
 
   /** Starts a run that writes a reply already in the conversation. */
-  const run = (id: string, before: AssistantMessage, { resume, again }: { resume?: boolean; again?: Again } = {}) => {
+  const run = (id: string, before: AssistantMessage, { resume, again, chosen }: { resume?: boolean; again?: Again; chosen?: Chosen } = {}) => {
+    const asked: Chosen = { folders: chosen?.folders ?? options.foldersIn?.(id), withComputer: chosen?.withComputer ?? find(id)?.computer };
+    given.set(before.id, asked);
     const research = again ? undefined : plannedFor(find(id)!, before);
     if (research && resume) before = withoutReport(before);
     const begun = beginRun(before, { id: uuidv7(now()), startedAt: now() });
@@ -116,7 +122,7 @@ export function createAsking(options: AskingOptions) {
     const { messages, compaction } = shortened(conversation, resume && !research ? path : again?.messages ?? path.slice(0, -1));
     const plan = (!again && !research && isPlan(conversation, before)) || undefined;
     const alone = Boolean(plan || research);
-    void follow(id, before.id, { before, turn: {
+    void follow(id, before.id, { before, ...asked, turn: {
       id: begun.run.id, model: before.model, resume, instructions: instructionsFor(conversation, alone),
       messages, summary: compaction && textOf(compaction), wish: again?.wish,
       search: (!alone && conversation.search && options.searches?.(before.model)) || undefined,
@@ -159,13 +165,14 @@ export function createAsking(options: AskingOptions) {
     const reply = replyOf(id, waiting.get(compaction.id) ?? "");
     waiting.delete(compaction.id);
     if (!reply || !isUsable(compaction) || reply.error?.kind !== "contextTooLong" || activePath(find(id)!).at(-1)?.id !== reply.id || !free(id)) return;
+    const chosen = given.get(reply.id);
     // A research has its finished steps, and repeats none of them.
-    if (plannedFor(find(id)!, reply)) run(id, reply, { resume: true });
-    else run(id, { ...reply, parts: [], responses: [] }, { again: wishes.get(reply.id) });
+    if (plannedFor(find(id)!, reply)) run(id, reply, { resume: true, chosen });
+    else run(id, { ...reply, parts: [], responses: [] }, { again: wishes.get(reply.id), chosen });
   };
 
   /** Asks for a reply to the message shown last. */
-  const answer = (id: string, parentId: string, model: string, again?: Again) => {
+  const answer = (id: string, parentId: string, model: string, again?: Again, chosen?: Chosen) => {
     const reply: AssistantMessage = {
       role: "assistant", id: newId(), parentId, createdAt: now(), model, status: "streaming", parts: [], responses: [],
       run: { id: uuidv7(now()), cursor: 0, at: now(), state: "open" },
@@ -177,7 +184,7 @@ export function createAsking(options: AskingOptions) {
     if (name && find(id)!.names?.[model] !== name) change(id, (conversation) => ({ ...conversation, names: { ...conversation.names, [model]: name } }));
     change(id, (conversation) => ({ ...append(conversation, reply), updatedAt: now(), archived: undefined }));
     if (again) wishes.set(reply.id, again);
-    run(id, reply, { again });
+    run(id, reply, { again, chosen });
   };
 
   /** Whether a new run may start here. While one is still open, its stream is tried again instead. */

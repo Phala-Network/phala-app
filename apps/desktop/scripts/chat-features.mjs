@@ -9,7 +9,7 @@ export async function selectFeatures(directory, target, features = targets[targe
   const folder = "src/nsh/chat/package";
   const read = features.includes("folder-read");
   if (read && (!features.includes("chat") || !target.startsWith("desktop-"))) throw new Error("Folder access needs desktop Chat");
-  await copyFile(path.join(root, folder, read ? "with-folder-read.ts" : "folder-read.ts"), path.join(directory, folder, "folder-read.ts"));
+  for (const file of ["folder-read.ts", "folder-ui.ts"]) await copyFile(path.join(root, folder, read ? `with-${file}` : file), path.join(directory, folder, file));
   for (const name of ["documents", "computer"]) {
     for (const file of [`${name}.ts`, `${name}-ui.ts`]) {
       const source = features.includes(name) ? file : `without-${file}`;

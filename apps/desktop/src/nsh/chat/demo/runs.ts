@@ -10,7 +10,7 @@ import { attachmentsOf, textOf } from "../engine/tree";
 import { type AssistantMessage, type ChannelCheckId, ChatError, type ChatModel, type ChatTransport, type MessagePart, type ReplyEvent, type RunEvent, type Source, type Turn, type Usage } from "../engine/types";
 import type { DemoState } from "./mock";
 import { demoFiles } from "./files";
-import { computerSample, pageSample, planSample, researchSample, sampleFor, searchSample } from "./samples";
+import { computerSample, folderSample, pageSample, planSample, researchSample, sampleFor, searchSample } from "./samples";
 import { t } from "../i18n";
 
 interface SampleServiceOptions {
@@ -22,6 +22,8 @@ interface SampleServiceOptions {
   chats: ChatStorage;
   /** False: the service has no computers. */
   computer?: boolean;
+  /** Whether the service takes folders. */
+  folder?: boolean;
 }
 
 /** A recorded reply and when it began. What the user wrote is not part of it. */
@@ -39,6 +41,7 @@ interface SampleRun {
   links?: readonly string[];
   research?: readonly string[];
   computer?: boolean;
+  folder?: boolean;
   reasoning: string;
   text: string;
   truncated: boolean;
@@ -122,7 +125,10 @@ export function sampleService(options: SampleServiceOptions): ChatTransport {
 
     keepPush: async () => {},
     forgetPush: async () => {},
-    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100, links: true }, research: { stepsPerDay: 18, maxSteps: 6 }, ...(options.computer !== false && { workspace: { maxFileBytes: 10 * 1024 * 1024, maxFiles: 10 } }), transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {}, documents: {}, limit: { maxSeconds: 60, maxBytes: 16 * 1024 } }),
+    features: async () => ({ search: { provider: t("demo.provider"), perDay: 100, links: true }, research: { stepsPerDay: 18, maxSteps: 6 }, ...(options.computer !== false && { workspace: { maxFileBytes: 10 * 1024 * 1024, maxFiles: 10 } }), transcription: { model: "sample-speech", maxBytes: 10 * 1024 * 1024, maxSeconds: 600 }, shares: { page: "https://share.example.com", maxBytes: 20 * 1024 * 1024, maxDays: 30 }, reasoning: {}, documents: {}, ...(options.folder && { folder: ["folder-read"] }), limit: { maxSeconds: 60, maxBytes: 16 * 1024 } }),
+
+    // The steps of a sample are settled when it starts.
+    folder: options.folder ? async () => ({}) : undefined,
 
     async transcribe({ data }, signal) {
       if (state() === "offline") throw new ChatError("network", "You are offline.");
@@ -209,7 +215,7 @@ function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
   }
   const asked = turn.messages.findLast(({ role }) => role === "user")!;
   const computer = usesComputer(turn);
-  const sample = turn.plan ? planSample : turn.research ? { ...planSample, text: researchSample.text, reasoning: "" } : computer ? computerSample : turn.links && !turn.resume ? pageSample : turn.search && !turn.resume ? searchSample : sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));
+  const sample = turn.plan ? planSample : turn.research ? { ...planSample, text: researchSample.text, reasoning: "" } : computer ? computerSample : turn.folder ? folderSample : turn.links && !turn.resume ? pageSample : turn.search && !turn.resume ? searchSample : sampleFor(textOf(asked), attachmentsOf(asked).map(({ name }) => name));
   const truncated = state === "cutOff" && !turn.resume;
   return {
     id: turn.id, model: turn.model,
@@ -219,8 +225,9 @@ function record(turn: Turn, state: DemoState, startedAt: number): SampleRun {
     title: turn.title ? sample.title : undefined,
     research: turn.research,
     links: turn.resume || turn.research ? undefined : turn.links,
-    search: turn.search && !turn.links && !turn.resume && !computer ? searchSample.search : undefined,
+    search: turn.search && !turn.links && !turn.resume && !computer && !turn.folder ? searchSample.search : undefined,
     computer,
+    folder: Boolean(turn.folder),
     reasoning: turn.resume ? "" : thoughts(sample.reasoning ?? "", turn.thinking),
     text: sample.text.slice(turn.resume ? textOf(turn.messages.at(-1)!).length : 0, truncated ? Math.min(420, sample.text.length - 40) : undefined),
   };
@@ -236,7 +243,7 @@ function thoughts(usual: string, level: string | undefined) {
 const placeOf = (text: string) => ({ start: pageSample.read.text.indexOf(text), text });
 
 /** Everything a run ever says and when: the same on each visit. */
-function timeline({ id, startedAt, pace, title, search, links = [], research = [], computer, reasoning, text, truncated, verified, usage }: SampleRun): RunEvent[] {
+function timeline({ id, startedAt, pace, title, search, links = [], research = [], computer, folder, reasoning, text, truncated, verified, usage }: SampleRun): RunEvent[] {
   const events: RunEvent[] = [];
   let at = startedAt + pace * 10;
   const add = (event: ReplyEvent, steps: number) => {
@@ -250,7 +257,7 @@ function timeline({ id, startedAt, pace, title, search, links = [], research = [
     add({ type: "sources", sources: search.sources }, 55);
     at += 20 * pace;
   }
-  for (const { name, input, printed = [], output, error } of computer ? computerSample.steps : []) {
+  for (const { name, input, printed = [], output, error } of computer ? computerSample.steps : folder ? folderSample.steps : []) {
     add({ type: "tool", call_id: String(events.length), name, input, usage: { inputTokens: 300, outputTokens: 40 } }, 10);
     add({ type: "receipt", receipt: { valid: verified } }, 5);
     for (const text of printed) add({ type: "tool_output", text }, 15);

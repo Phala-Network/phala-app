@@ -31,6 +31,8 @@ export interface ResearchOffer {
   ready: boolean;
   /** Whether the model can do it at all. */
   able: boolean;
+  /** Why it cannot be done in this chat now. */
+  blocked?: string;
   start: (steps: readonly string[]) => void;
 }
 
@@ -73,9 +75,9 @@ export function PlanCard(props: { id: string; steps: readonly string[]; offer: R
       <View class="gap-1">
         <Text class="text-xs leading-4 text-muted-foreground">{t("research.leaves", { provider: props.offer.provider })}</Text>
         <Text class="text-xs leading-4 text-muted-foreground">{sentences(t("research.time"), cost())}</Text>
-        <If when={!props.offer.able}><Text role="status" class="text-xs leading-4 text-foreground">{t("research.otherModel")}</Text></If>
+        <If when={props.offer.able ? props.offer.blocked : t("research.otherModel")}>{(why) => <Text role="status" class="text-xs leading-4 text-foreground">{why()}</Text>}</If>
       </View>
-      <View class="items-start"><Button variant="primary" label={t("research.start")} disabled={!props.offer.ready || !props.offer.able || !written().length} onPress={start} /></View>
+      <View class="items-start"><Button variant="primary" label={t("research.start")} disabled={!props.offer.ready || !props.offer.able || Boolean(props.offer.blocked) || !written().length} onPress={start} /></View>
     </View>
   );
 }

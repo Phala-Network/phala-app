@@ -4,6 +4,7 @@ import { ActionMenu, type ActionSection, Hint, Icon, icons, LIT_QUIET, PressTarg
 import { notify } from "../ui/Notifications";
 import { hasComputer } from "./Computer";
 import { t } from "./i18n";
+import { folderPlaces } from "./package/folder-ui";
 import type { Asks, ChatStore } from "./store";
 import { turnSearchOn } from "./WebSearch";
 
@@ -30,41 +31,61 @@ export function WorkLine(props: LineProps & { /** The model. */ children?: JSX.E
   return (
     // It is as high before the service has said what it offers.
     <View role="group" accessibilityLabel={t("place.line")} class="min-h-7 pointer-coarse:min-h-(--touch) w-full cursor-default flex-row items-center gap-1 px-1">
-      <If when={store.features().workspace}><Place {...props} /></If>
+      <If when={store.features().workspace || store.features().folder || store.foldersOn().length}><Place {...props} /></If>
       <If when={store.features().search}><Search {...props} /></If>
       <View class="min-w-0 flex-1 items-end">{props.children}</View>
     </View>
   );
 }
 
+/** The cloud computer or folders of this device: a reply works in one of the two, so choosing one takes the other off. */
 function Place(props: LineProps) {
   const { store } = props;
+  const hasCloud = () => Boolean(store.features().workspace);
+  const on = store.foldersOn;
+  const folders = () => folderPlaces(store, () => props.asks, props.onDone);
   const use = () => store.computerUse(props.asks);
-  const bar = () => { const is = use(); return is in BARS ? t(BARS[is as keyof typeof BARS]) : undefined; };
-  const isCloud = () => !bar() && use() !== "off";
+  const folderBar = () => folders()?.bar();
+  /** Why neither can be chosen, or not the computer. */
+  const bar = () => { const is = use(); return is in BARS ? (folders()?.use() ?? "") in BARS ? folderBar()! : t(BARS[is as keyof typeof BARS]) : hasCloud() ? undefined : folderBar(); };
+  const isCloud = () => hasCloud() && !on().length && !bar() && use() !== "off";
   /** Something that happens with it, or is wrong. A run that has begun keeps it, whatever is chosen meanwhile. */
   const state = () => {
-    const is = use();
+    if (on().length) {
+      const is = folders()?.use();
+      return is === "on" ? undefined : t(is === "offline" ? "place.offline" : is === "gone" ? "folder.gone" : "place.unavailable");
+    }
+    const is = hasCloud() ? use() : folders()?.use();
     if (is === "offline") return t("place.offline");
     if (hasComputer(store.messages().at(-1))) return t(isCloud() ? "place.inUse" : "place.ending");
     return is === "preparing" || is === "unavailable" ? t(`place.${is}`) : undefined;
   };
-  const beside = () => props.short && !isCloud() ? undefined : state() ?? (isCloud() && !props.short ? FOLDER : undefined);
-  const name = () => t(isCloud() ? "place.cloud" : "place.none");
+  const beside = () => props.short && !isCloud() && !on().length ? undefined : state() ?? (isCloud() && !props.short ? FOLDER : undefined);
+  /** Folders are on a computer too, so beside them it is not called that. */
+  const none = () => folders() ? "folder.none" : "place.none";
+  const name = () => on().map((folder) => folder.name).join(", ") || t(isCloud() ? "place.cloud" : none());
   /** With a state beside it a narrow line has room for one word. */
-  const seen = () => props.short && isCloud() && state() ? t("place.cloudShort") : name();
-  const choose = (cloud: boolean) => { store.setChatComputer(cloud); props.onDone(); };
-  // A folder of this device will be one more place here.
-  const places = (): ActionSection[] => [{ title: t("place.title"), detail: bar() ?? t(NOTES[use() as keyof typeof NOTES]), actions: [
-    { label: t("place.cloud"), value: FOLDER, icon: icons.monitor, symbol: "desktopcomputer", checked: isCloud(), disabled: Boolean(bar()), onSelect: () => choose(true) },
-    { label: t("place.none"), icon: icons.x, symbol: "xmark", checked: !isCloud(), disabled: Boolean(bar()), onSelect: () => choose(false) },
-  ] }];
+  const seen = () => on().length > 1 ? `${on()[0]!.name} +${on().length - 1}` : props.short && isCloud() && state() ? t("place.cloudShort") : name();
+  const choose = async (cloud: boolean) => {
+    const chat = store.selected().id;
+    await folders()?.clear();
+    if (hasCloud() && store.selected().id === chat) store.setChatComputer(cloud);
+    props.onDone();
+  };
+  /** Of what is checked. */
+  const about = () => on().length ? folderBar() ?? t("folder.about") : bar() ?? (isCloud() ? t(NOTES[use() as keyof typeof NOTES]) : undefined);
+  const places = (): ActionSection[] => [{ title: t("place.title"), detail: about(), actions: [
+    ...hasCloud() ? [{ label: t("place.cloud"), value: FOLDER, icon: icons.monitor, symbol: "desktopcomputer", checked: isCloud(), disabled: use() in BARS, onSelect: () => void choose(true) }] : [],
+    ...folders()?.known() ?? [],
+    { label: t(none()), icon: icons.x, symbol: "xmark", checked: !isCloud() && !on().length, disabled: !on().length && Boolean(bar()), onSelect: () => void choose(false) },
+  ] }, ...folders() ? [folders()!.more()] : []];
+  const quiet = () => !isCloud() && !on().length;
   return (
-    <ActionMenu offset={6} sections={places()} class={`${PART} shrink-0 aria-expanded:bg-foreground/8`}
-      label={[`${t("place.title")}: ${name()}`, isCloud() && FOLDER, state() ?? bar() ?? (use() === "on" && t("place.on"))].filter(Boolean).join(", ")}>
-      <Icon source={icons.monitor} size={14} muted />
-      <Text class={`text-xs ${isCloud() ? "text-foreground" : "text-muted-foreground"}`}>{seen()}</Text>
-      <If when={beside()}>{(words) => <Text class="text-xs text-muted-foreground">{words()}</Text>}</If>
+    <ActionMenu offset={6} sections={places()} class={`${PART} min-w-0 aria-expanded:bg-foreground/8 ${on().length ? "" : "shrink-0"}`}
+      label={[`${t("place.title")}: ${name()}`, isCloud() && FOLDER, state() ?? (on().length ? undefined : bar()) ?? (isCloud() && use() === "on" && t("place.on"))].filter(Boolean).join(", ")}>
+      <Icon source={on().length || !hasCloud() ? icons.folder : icons.monitor} size={14} muted />
+      <Text class={`max-w-48 truncate text-xs ${quiet() ? "text-muted-foreground" : "text-foreground"}`}>{seen()}</Text>
+      <If when={beside()}>{(words) => <Text class="shrink-0 text-xs text-muted-foreground">{words()}</Text>}</If>
       <Icon source={icons.chevronDown} size={12} muted />
     </ActionMenu>
   );

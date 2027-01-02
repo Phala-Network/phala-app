@@ -36,11 +36,11 @@ export interface RunsOptions {
   /** The documents a reply of this chat reads. */
   filesFor: (conversation: Conversation | undefined) => Promise<FilePart[]> | undefined;
   /** Waits a little where it is not known yet whether there is a computer. */
-  awaitComputer: (id: string, model: string, signal: AbortSignal) => Promise<void> | undefined;
+  awaitComputer: (id: string, model: string, signal: AbortSignal, chosen?: boolean) => Promise<void> | undefined;
   /** Brings what the question has for the user's computer, unless that cannot be used. */
-  prepareComputer: (id: string, before: AssistantMessage, run: string, signals: readonly AbortSignal[]) => Promise<Turn["computer"]>;
+  prepareComputer: (id: string, before: AssistantMessage, run: string, signals: readonly AbortSignal[], chosen?: boolean) => Promise<Turn["computer"]>;
   /** Whether it may still be used. */
-  computerNow: (id: string, model: string) => unknown;
+  computerNow: (id: string, model: string, chosen?: boolean) => unknown;
   /** Called when a request found no connection. */
   onLost: () => void;
   /** Called when the reply to a question is whole. */
@@ -73,7 +73,14 @@ const PASSING: ReadonlySet<ChatErrorKind> = new Set(["clock", "network", "interr
 type End = Extract<ReplyEvent, { type: "end" }>;
 
 /** A run to start, and its reply as it was before. */
-export interface Start {
+/** What stood under a question when it was sent. */
+export interface Chosen {
+  /** The folders that the question may read, by id. */
+  folders?: readonly string[];
+  /** Whether the computer was chosen as it was asked for. Without it the chat says so. */
+  withComputer?: boolean;
+}
+export interface Start extends Chosen {
   turn: Turn;
   before: AssistantMessage;
 }
@@ -255,7 +262,7 @@ export function createRuns(options: RunsOptions) {
       try {
         if (gone) return await finish({ type: "end", state: "interrupted" });
         if (start && unconfirmed) {
-          const { before } = unconfirmed;
+          const { before, withComputer } = unconfirmed;
           if (conflict) {
             const stored = await answered(recall(id, replyId));
             if (signal.aborted) return;
@@ -265,7 +272,7 @@ export function createRuns(options: RunsOptions) {
           start = false;
           if (options.folders && !unconfirmed.turn.compaction) {
             // Keep the request on the turn through an uncertain start. No retry can drop it.
-            unconfirmed.turn.folder = await options.folders.prepare(id, unconfirmed.turn, find(id)?.temporary);
+            unconfirmed.turn.folder = await options.folders.prepare(id, unconfirmed.turn, find(id)?.temporary, unconfirmed.folders);
             if (signal.aborted && unconfirmed.turn.folder) {
               await options.folders.finish(progress.id);
               return;
@@ -277,11 +284,11 @@ export function createRuns(options: RunsOptions) {
           // Neither has a reply that goes on after it used the web: the service would not let it, and its files need not leave.
           const usedWeb = before.parts.some(({ type }) => type === "search" || type === "page");
           const mayCompute = !turn.folder && !turn.compaction && !turn.plan && !turn.research && !usedWeb;
-          const computerKnown = mayCompute && awaitComputer(id, turn.model, attempt.signal);
+          const computerKnown = mayCompute && awaitComputer(id, turn.model, attempt.signal, withComputer);
           if (computerKnown) await computerKnown;
           if (signal.aborted) return;
-          if (mayCompute && computerNow(id, turn.model)) allowed = whileTrue(() => Boolean(computerNow(id, turn.model)));
-          const computer = allowed && await prepareComputer(id, before, turn.id, [attempt.signal, allowed.signal]);
+          if (mayCompute && computerNow(id, turn.model, withComputer)) allowed = whileTrue(() => Boolean(computerNow(id, turn.model, withComputer)));
+          const computer = allowed && await prepareComputer(id, before, turn.id, [attempt.signal, allowed.signal], withComputer);
           if (signal.aborted) return;
           const { startedAt } = await answered(find(id)?.temporary ? transport.start(turn, attempt.signal) : turn.compaction ? records.compact(id, before, turn.messages, async (store) => {
             attempt.signal.throwIfAborted();

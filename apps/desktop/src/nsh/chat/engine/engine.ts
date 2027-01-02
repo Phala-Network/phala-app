@@ -61,10 +61,17 @@ export interface Draft {
   research?: true;
   /** `false`: the computer was turned off for the new chat that this begins. */
   computer?: false;
+  /** The folders that it may read, by id. Without it those that its chat has now. */
+  folders?: readonly string[];
+  /** Whether the computer was chosen for this question as it was sent. Without it the chat says so. */
+  withComputer?: boolean;
 }
 
 /** Where the device notes the runs that the user stopped and the service has not confirmed. */
 export const STOPS = "chat.stop.";
+
+/** Where it notes the chats that have a folder on this device, by id. */
+export const FOLDERS = "chat.folders.";
 
 /** The service writes every 100 ms while a run is followed, and an older one at least every 15 seconds: this is three times in a row that nothing came. */
 const SILENCE = 45_000;
@@ -133,6 +140,7 @@ export function createChatEngine(options: EngineOptions) {
   const { followers, cancelling, follow, close, noteEnd, reconnect, cancel, stopping, stop, discard } = runs;
   const asking = createAsking({
     transport, chats, records, now, newId, answered, follow, reconnect,
+    foldersIn: (chat) => options.folders?.selected(chat).map(({ id }) => id),
     contextLength: options.contextLength, searches: options.searches, readsLinks: options.readsLinks, thinking: options.thinking, limit: options.limit, nameOf: options.nameOf,
   });
   const { wishes, setMemory, answer, run, free } = asking;
@@ -843,7 +851,7 @@ export function createChatEngine(options: EngineOptions) {
         research: draft.research && options.researches?.(model) ? {} : undefined,
       };
       change(id, (current) => append({ ...current, title: current.title || firstLine(message), ...draft.computer === false && !current.messages.length && { computer: false } }, message));
-      answer(id, message.id, model);
+      answer(id, message.id, model, undefined, draft);
       return true;
     },
 
@@ -890,7 +898,7 @@ export function createChatEngine(options: EngineOptions) {
     },
 
     /** Sends another version of a message, in the selected chat unless another is named. Its attachments stay. Returns whether it was accepted. */
-    edit(messageId: string, { id: newVersion = newId(), text }: Pick<Draft, "id" | "text">, model: string, id = state().selectedId): boolean {
+    edit(messageId: string, { id: newVersion = newId(), text, ...chosen }: Pick<Draft, "id" | "text" | "folders" | "withComputer">, model: string, id = state().selectedId): boolean {
       const original = messageOf(id, messageId);
       if (original?.role !== "user") return false;
       const parts = draftParts({ text, attachments: attachmentsOf(original) });
@@ -899,7 +907,7 @@ export function createChatEngine(options: EngineOptions) {
         // The steps are those of the old text. With another one it is a message like any other.
         research: original.research?.steps ? undefined : original.research };
       change(id, (current) => append(current, message));
-      answer(id, message.id, model);
+      answer(id, message.id, model, undefined, chosen);
       return true;
     },
 

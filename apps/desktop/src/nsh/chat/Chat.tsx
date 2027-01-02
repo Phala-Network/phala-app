@@ -6,7 +6,7 @@ import { followAddress } from "./address";
 import { type Account, type AccountService, createAccountStore, type AccountStore, type KeyLeft } from "./account-store";
 import { SignInPage } from "./Account";
 import { ChatPage } from "./ChatPage";
-import { STOPS } from "./engine/engine";
+import { FOLDERS, STOPS } from "./engine/engine";
 import { t } from "./i18n";
 import { ChoosePayerSheet } from "./Payers";
 import { CODE_OFFERED } from "./RecoveryCode";
@@ -23,7 +23,7 @@ const MODEL = "chat.model";
 /** What the device notes about chats outside the account's own storage: ids alone. */
 async function forgetNotes() {
   forgetSelected();
-  for (const key of await Storage.keys()) if (key === CODE_OFFERED || key.startsWith(STOPS)) await Storage.removeItem(key);
+  for (const key of await Storage.keys()) if (key === CODE_OFFERED || key.startsWith(STOPS) || key.startsWith(FOLDERS)) await Storage.removeItem(key);
 }
 
 /** What one platform brings, and where the service is. */

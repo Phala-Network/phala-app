@@ -40,7 +40,7 @@ export function Menu(props: {
 
 const ITEM = "group min-h-(--height-item) pointer-coarse:min-h-(--touch) flex-row items-center gap-2.5 rounded-(--radius-item) px-3 py-1.5 hover:bg-popover-accent focus:bg-popover-accent active:bg-accent-active disabled:opacity-50 data-destructive:hover:bg-destructive/10 data-destructive:focus:bg-destructive/10 data-destructive:active:bg-destructive/20";
 
-/** `checked` makes it one choice of a group, with a check at its end. */
+/** `checked` makes it one choice of a group, with a check at its end, or with `several` one that is on or off by itself. */
 export function MenuItem(props: {
   label: string;
   /** A short fact at its end. */
@@ -48,6 +48,7 @@ export function MenuItem(props: {
   icon?: IconSource;
   mark?: JSX.Element;
   checked?: boolean;
+  several?: boolean;
   destructive?: boolean;
   disabled?: boolean;
   onSelect: () => void;
@@ -56,7 +57,7 @@ export function MenuItem(props: {
     <BaseItem
       class={ITEM}
       accessibilityLabel={[props.label, props.value].filter(Boolean).join(", ")}
-      role={props.checked === undefined ? undefined : "menuitemradio"}
+      role={props.checked === undefined ? undefined : props.several ? "menuitemcheckbox" : "menuitemradio"}
       checked={props.checked}
       destructive={props.destructive}
       disabled={props.disabled}

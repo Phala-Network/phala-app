@@ -68,6 +68,7 @@ function Chat(props: {
   show?: () => void;
   host: ChatHost;
   computer?: boolean;
+  folder?: boolean;
 }) {
   const stored = sampleStorage(props.account, props.state, Storage, Date.now());
   /** Fails while the state says so, else does what it should. */
@@ -75,7 +76,7 @@ function Chat(props: {
   const storage = { ...stored, write: kept(stored.write), writeBlob: kept(stored.writeBlob) };
   const saveFile = props.host.saveFile ?? downloadFile;
   const transport = sampleService({
-    state: () => props.state, storage: Storage, chats: storage, computer: props.computer,
+    state: () => props.state, storage: Storage, chats: storage, computer: props.computer, folder: props.folder,
     models: () => MODELS.filter(({ id }) => props.state !== "modelGone" || id !== GONE),
   });
   const asked = askedChat();
@@ -143,7 +144,7 @@ function Chat(props: {
 /** What this device remembers of the demo. */
 export const readChoices = async () => ({ model: await Storage.getItem(MODEL) ?? "" });
 
-export function ChatDemo(props: { model: string; /** Whether somebody is signed in when it opens. */ signedIn?: boolean; appearance: AppearanceSetting; active?: () => boolean; show?: () => void; host: ChatHost; /** False: the service has no computers. */ computer?: boolean }) {
+export function ChatDemo(props: { model: string; /** Whether somebody is signed in when it opens. */ signedIn?: boolean; appearance: AppearanceSetting; active?: () => boolean; show?: () => void; host: ChatHost; /** False: the service has no computers. */ computer?: boolean; /** The service takes folders. */ folder?: boolean }) {
   const accounts = createAccountStore(mockAccounts(() => notify(t("demo.billing"), "passing"), props.signedIn), {
     async forget(account) {
       const drafts = await props.host.openDevice?.(account);
@@ -167,7 +168,7 @@ export function ChatDemo(props: { model: string; /** Whether somebody is signed 
             }}
             onRestart={() => { state.set("normal"); round.set(round() + 1); }}
             model={model()} onModel={(id) => { model.set(id); void Storage.setItem(MODEL, id).catch(() => {}); }}
-            appearance={props.appearance} active={props.active} show={props.show} host={props.host} computer={props.computer} />
+            appearance={props.appearance} active={props.active} show={props.show} host={props.host} computer={props.computer} folder={props.folder} />
         )}
       </Each>
     </If>

@@ -4,6 +4,7 @@
 import { batch, computed, effect, signal, untracked } from "nsh";
 import { createRecords, joinDrafts, lockOf, type Taken, takenOf, type Unsent, withoutTaken } from "./engine/drafts";
 import { type ChatEngine, draftParts } from "./engine/engine";
+import type { FolderChoice } from "./folder-choice";
 import { KeyLost } from "./engine/sealed";
 import type { ChatStorage } from "./engine/storage";
 import { decodeMessage } from "./engine/stored";
@@ -45,8 +46,8 @@ export interface Waiting extends Unsent {
 /** An edit that did not arrive. `at`: the message in whose place it waits. */
 export interface ReturnedEdit { id: string; at: string; text: string }
 
-/** Why the queue of a chat does not go on by itself. `closed`: the app was closed meanwhile. `unverified`: the proof failed. `images`: the model reads none. */
-type Hold = "stopped" | "failed" | "closed" | "unverified" | "images" | "picture";
+/** Why the queue of a chat does not go on by itself. `closed`: the app was closed meanwhile. `unverified`: the proof failed. `images`: the model reads none. `folder`: it cannot have the folders it was sent with. */
+type Hold = "stopped" | "failed" | "closed" | "unverified" | "images" | "picture" | "folder";
 
 const NO_DRAFT: ComposerDraft = { text: "", attachments: [], reading: [] };
 /** What of a draft becomes the message. */
@@ -79,6 +80,8 @@ interface UnsentOptions {
   modelFor: (chat: string) => string | undefined;
   /** Whether that model can read these. */
   takes: (chat: string, attachments: readonly Attachment[]) => boolean;
+  /** Without it no message reads folders. */
+  folders?: FolderChoice;
   /** The user left the new chat whose message waited for the proof. It is still in the queue there. */
   onLeft: () => void;
   /** The proof failed, and a draft that was to go once its files are read stays. */
@@ -98,7 +101,7 @@ interface UnsentOptions {
   onForget?: (chats?: readonly string[]) => void;
 }
 
-export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onHeld, onUnkept, storage, device, loaded, tabs, signal: lifetime, onForget }: UnsentOptions) {
+export function createUnsent({ engine, state, open, modelFor, takes, folders, onLeft, onHeld, onUnkept, storage, device, loaded, tabs, signal: lifetime, onForget }: UnsentOptions) {
   const written = signal(false);
   /** In their order. The draft of a place is one of them. */
   const messages = signal<readonly Waiting[]>([]);
@@ -112,16 +115,33 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   const alone = new Set<string>();
 
   const conversationOf = (id: string) => state().conversations.find((conversation) => conversation.id === id);
+  /** Nobody has sent it, or it waits for the user to do so again. */
+  const isUnsent = ({ state: is, held }: Unsent) => is === "draft" || (is === "waiting" && Boolean(held));
   // Chats not written in share one draft, as only one of them is kept.
   const place = (chat = state().selectedId) => {
     const conversation = conversationOf(chat);
     return conversation?.messages.length || conversation?.body || conversation?.temporary ? chat : NEW;
   };
-  /** Whether the computer is off in a chat: for the menu, and for what is sent. A new chat is not stored yet, so all that is written on its page says it too, whichever window that is from. */
+  /** The new chats without the computer whose draft said so and was sent. */
+  const turnedOff = signal<ReadonlySet<string>>(new Set());
+  /** Whether the computer is off in a chat: for the menu, and for what is sent next. A new chat is not stored yet, so what is written on its page and not sent says it too, whichever window that is from. */
   const isWithoutComputer = (chat = state().selectedId) => conversationOf(chat)?.computer === false
-    || (place(chat) === NEW && messages().some((message) => message.place === NEW && message.computer === false && (message.state !== "sending" || message.chat === chat)));
+    || (place(chat) === NEW && (messages().some((message) => message.place === NEW && message.computer === false && isUnsent(message)) || turnedOff().has(chat)));
   /** The same as a message notes it, which outlasts the page. */
   const computerIn = (chat?: string) => ({ computer: isWithoutComputer(chat) ? false as const : undefined });
+  /** The folders chosen in a place, by id. They are written into a message as it is sent. */
+  const foldersAt = (key: string) => !folders ? [] : key === NEW ? folders.still(draftAt(NEW)?.folders ?? []) : folders.attached(key);
+  const someOf = (ids: readonly string[]) => ({ folders: ids.length ? ids : undefined });
+  /** Whether a message can still have what it was sent with. Unset while that is not known. */
+  const given = ({ folders: wanted, model }: Waiting, chat: string) => !folders ? !wanted?.length : wanted?.length ? folders.given(wanted, foldersAt(place(chat)), model || modelFor(chat)) : folders.known(chat, []);
+  /** The same for a message that is sent now. It keeps that, whatever is chosen meanwhile. The user may have turned the computer off for all chats, which is not known before the settings are. */
+  const computerAsSent = (chat: string) => {
+    const { settings, history } = state();
+    if (place(chat) === NEW && isWithoutComputer(chat)) turnedOff.update((all) => new Set(all).add(chat));
+    return { computer: !isWithoutComputer(chat) && settings.computer !== false && (history.settingsHeard || undefined) };
+  };
+  /** What a message was sent with, for the engine. */
+  const asSent = (message: Unsent) => ({ withComputer: message.computer !== false, ...folders && { folders: message.folders ?? [] } });
   const inChat = (chat: string | undefined, id: string) => chat === undefined ? undefined : conversationOf(chat)?.messages.find((message) => message.id === id);
   /** The messages that wait in a place. */
   const queueAt = (key: string) => messages().filter((message) => message.state === "waiting" && message.place === key);
@@ -251,7 +271,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
 
   const fieldAt = (key: string) => drafts()[key] ?? NO_DRAFT;
   const isEmpty = ({ text, attachments }: Pick<ComposerDraft, "text" | "attachments">) => !text.trim() && !attachments.length;
-  const changeDraft = (key: string, update: (draft: ComposerDraft) => ComposerDraft, taken: readonly Taken[] = [], noted = computerIn(key === NEW ? undefined : key)) => batch(() => {
+  const changeDraft = (key: string, update: (draft: ComposerDraft) => ComposerDraft, taken: readonly Taken[] = [], noted: Pick<Unsent, "computer" | "folders"> = { ...computerIn(key === NEW ? undefined : key), ...someOf(foldersAt(key)) }) => batch(() => {
     const before = fieldAt(key);
     const { reading, goesTo, ...next } = update(before);
     const draft = draftAt(key);
@@ -266,7 +286,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   });
   /** Puts a message before what is in the field. */
   const intoField = (message: Unsent) => {
-    const noted = message.computer === false ? { computer: message.computer } : undefined;
+    const chosen = foldersAt(message.place);
+    const noted = { ...computerIn(message.place === NEW ? undefined : message.place), ...message.computer === false && { computer: message.computer }, ...someOf(chosen.length ? chosen : message.folders ?? []) };
     messages.update((all) => all.filter(({ id }) => id !== message.id));
     dirty.delete(message.id);
     changeDraft(message.place, (draft) => ({ ...draft, ...joinDrafts(message, draft), goesTo: undefined }), [takenOf(message), ...message.replaces ?? []], noted);
@@ -417,7 +438,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     // The engine takes none for these, nor while a reply is written.
     if (!chat || !conversation || !open() || editing() === message.id || conversation.body || conversation.behind || conversation.binnedUntil || isOpen(lastReply(chat))) return undefined;
     if ((message.place === NEW && place(chat) !== NEW) || inChat(chat, message.id)) return undefined;
-    return message.model || modelFor(chat);
+    return given(message, chat) ? message.model || modelFor(chat) : undefined;
   };
   const isGoing = (key: string) => messages().some((message) => message.place === key && leaving().has(message.id));
   /** It does not go now. `waits`: it does as soon as it can. */
@@ -431,6 +452,13 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     if (!waits) disallow([{ id }]);
     if (!sending?.mine) return;
     change(id, ({ mine: _, ...message }) => message.edits ? { ...message, offered: true, back: true } : { ...message, state: "waiting" });
+  };
+  /** Looks again at what the message may read, and gives a chat that begins with it what was chosen for that. Rejects when the message cannot have its own. */
+  const giveFolders = async (folders: FolderChoice, { place: from, chat, edits, folders: wanted = [] }: Waiting) => {
+    if (wanted.length) await folders.refresh();
+    if (from !== NEW || !chat || edits) return;
+    await folders.attach(chat, foldersAt(NEW));
+    if (!wanted.every((id) => folders.attached(chat).includes(id))) throw new Error("A folder could not be added.");
   };
   /** Notes on this device that the message is on its way, and only then lets it `go`: so one that has gone does not come back. */
   const leave = async (id: string, go: () => void) => {
@@ -447,6 +475,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     try {
       for (const one of [id, ...find(id)?.replaces?.map((taken) => taken.id) ?? []]) await look(one);
       const message = untracked(() => find(id));
+      if (message && folders) await untracked(() => giveFolders(folders, message));
       // If nothing else could come back, it goes also when the device fails, or does not answer. What was being written before counts too.
       const must = () => message && records?.mustNote(message);
       limit = setTimeout(() => { notKept(); if (must()) end(() => stay(id)); else start(); }, NOTED_WITHIN);
@@ -473,12 +502,15 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     if (message.attachments.some(lacksData)) return stay(id);
     sentHere.add(id);
     // Without a connection it waits for that.
-    if (!chat || !model || !engine.send({ id, ...contentOf(message), ...computerIn(chat) }, model, chat)) return stay(id, Boolean(chat && !model));
+    const chosen = foldersAt(key);
+    if (!chat || !model || !engine.send({ id, ...contentOf(message), ...computerIn(chat), ...asSent(message) }, model, chat)) return stay(id, Boolean(chat && !model));
     const rest = queueAt(key);
     disallow([message]);
     if (conversationOf(chat)?.temporary) messages.update((all) => all.filter((other) => other.id !== id));
     if (rest.length) running.add(chat);
     if (key === chat) return;
+    // It may have been changed while the message was noted.
+    void folders?.attach(chat, chosen);
     // What else was written on the page of the new chat goes on in it.
     for (const other of rest) if (queued || due().get(other.id) === chat) change(other.id, (one) => ({ ...one, place: chat, chat }));
     const draft = draftAt(key);
@@ -487,7 +519,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   };
   const order = (before?: number, after?: number) => after === undefined ? Math.max(Date.now(), (before ?? 0) + 1) : before === undefined ? after - 1 : (before + after) / 2;
   const depart = (message: Waiting, chat: string, queued: boolean) => {
-    add({ ...message, ...computerIn(chat), chat, state: "sending", mine: true });
+    add({ ...message, chat, state: "sending", mine: true });
     // If the page closes before it goes, it is written all the same.
     touch(message.id);
     if (conversationOf(chat)!.temporary) send(message.id, queued); else void leave(message.id, () => send(message.id, queued));
@@ -500,9 +532,13 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
   };
   /** The draft as a message, which takes its record along. */
   const fromDraft = (key: string, chat: string, model: string, at = order(queueAt(key).at(-1)?.order)): Waiting =>
-    ({ id: crypto.randomUUID(), ...draftAt(key), ...contentOf(fieldAt(key)), state: "waiting", place: key, chat, order: at, model });
-  const enqueue = (message: Waiting) => { add(message); touch(message.id); emptyField(message.place); };
-  const emptyField = (key: string) => fields.update(({ [key]: _, ...others }) => others);
+    ({ id: crypto.randomUUID(), ...draftAt(key), ...contentOf(fieldAt(key)), state: "waiting", place: key, chat, order: at, model, ...computerAsSent(chat), ...someOf(foldersAt(key)) });
+  const enqueue = (message: Waiting) => { add(message); touch(message.id); emptyField(message); };
+  /** The draft went with the message. What is chosen for a chat not begun stays. */
+  const emptyField = ({ place: key, chat, folders }: Waiting) => {
+    fields.update(({ [key]: _, ...others }) => others);
+    if (key === NEW && folders) add({ id: crypto.randomUUID(), state: "draft", place: NEW, chat, order: Date.now(), text: "", attachments: [], folders, ...computerIn(chat) });
+  };
   effect(() => {
     if (lifetime.aborted) return;
     for (const key of new Set(messages().filter((message) => message.state === "waiting").map((message) => message.place))) {
@@ -529,7 +565,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       const conversation = conversationOf(chat);
       // Leaving a new chat ends it.
       const left = key === NEW && (!conversation || place(chat) !== NEW);
-      if (left || conversation?.binnedUntil || !readable(chat, next)) {
+      if (left || conversation?.binnedUntil || !readable(chat, next) || given(next, chat) === false) {
         untracked(() => { disallow(queue); if (left) onLeft(); });
         continue;
       }
@@ -545,6 +581,13 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       fields.update((all) => Object.fromEntries(Object.entries(all).map(([key, { reading }]) => [key, { reading }])));
       onHeld();
     });
+  });
+
+  // Sent before the settings were read: now it is known whether the computer was off for all chats.
+  effect(() => {
+    const { settings, history } = state();
+    if (!history.settingsHeard) return;
+    for (const message of messages()) if (message.state === "waiting" && !message.held && message.computer === undefined) untracked(() => change(message.id, (one) => ({ ...one, computer: settings.computer !== false })));
   });
 
   // What has arrived, and what is gone.
@@ -578,6 +621,12 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       if (message.place !== chat || message.mine) continue;
       if (message.state === "sending") { change(message.id, (one) => ({ ...one, place: NEW })); continue; }
       const fits = message.state === "draft" && isEmpty(fieldAt(NEW));
+      // Of two drafts one that only ever had folders gives way. It has no record, so nothing that was written goes with it.
+      const here = draftAt(NEW);
+      const isBare = (one: Waiting) => one.state === "draft" && isEmpty(one) && !one.replaces?.length && !records?.has(one.id) && !unsure.has(one.id);
+      const over = here && (isBare(message) ? message : fits && isBare(here) ? here : undefined);
+      if (over) messages.update((all) => all.filter(({ id }) => id !== over.id));
+      if (over === message) continue;
       change(message.id, (one) => ({ ...one, place: NEW, ...!fits && { state: "waiting", held: true, model: one.model ?? "" } }));
     }
   });
@@ -735,12 +784,25 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
         return isSame ? next : { ...next, goesTo: undefined };
       });
     },
+    /** The folders chosen for the next message of a chat, by id. */
+    folders: (chat?: string) => foldersAt(place(chat)),
+    /** Keeps them with the draft of a chat not begun. Returns false for a chat that has its own. */
+    chooseFolders(ids: readonly string[], chat?: string) {
+      if (place(chat) !== NEW) return false;
+      const draft = draftAt(NEW);
+      if (draft) change(draft.id, (one) => ({ ...one, folders: ids }));
+      else add({ id: crypto.randomUUID(), state: "draft", place: NEW, chat: state().selectedId, order: Date.now(), text: "", attachments: [], folders: ids, ...computerIn() });
+      return true;
+    },
+    /** Whether a queued message of the open chat cannot go with what it was sent with. */
+    lacksFolder: (message: Waiting) => given(message, state().selectedId) === false,
     /** Whether the computer is off in the open chat. */
     withoutComputer: () => isWithoutComputer(),
-    /** Notes with what is written for the open chat whether the computer is off there. */
+    /** Notes with what is written for the open chat and not sent whether the computer is off there. */
     noteComputer: (on: boolean) => batch(() => {
-      const [key, open] = [place(), state().selectedId];
-      for (const { id } of messages().filter((message) => (message.place === key || message.chat === open) && (message.computer === false) === on)) change(id, (message) => ({ ...message, computer: on ? undefined : false }));
+      const key = place();
+      turnedOff.update((all) => new Set([...all].filter((chat) => chat !== state().selectedId)));
+      for (const { id } of messages().filter((message) => message.place === key && isUnsent(message) && (message.computer === false) === on)) change(id, (message) => ({ ...message, computer: on ? undefined : false }));
     }),
     /** Sends the draft once its files are read: `whole` names the chat then. */
     sendWhenRead: (chat: string) => changeDraft(place(chat), (draft) => ({ ...draft, goesTo: chat })),
@@ -766,14 +828,14 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     },
     /** Sends the draft and empties the field. */
     sendDraft: (model: string, chat = state().selectedId) => batch(() => {
-      const key = place(chat);
-      if (!sendNow(fromDraft(key, chat, model), chat)) return false;
-      emptyField(key);
+      const message = fromDraft(place(chat), chat, model);
+      if (!sendNow(message, chat)) return false;
+      emptyField(message);
       return true;
     }),
     /** The Ask window writes in its own chat, even before the first message arrives. */
     sendTo: (chat: string, text: string, model: string) =>
-      batch(() => sendNow({ id: crypto.randomUUID(), state: "waiting", place: chat, chat, order: order(), model, text, attachments: [] }, chat)),
+      batch(() => sendNow({ id: crypto.randomUUID(), state: "waiting", place: chat, chat, order: order(), model, text, attachments: [], ...computerAsSent(chat) }, chat)),
     /** What is being sent to a chat and is not in it yet: shown there at once. */
     departing: (chat: string): readonly UserMessage[] => messages().flatMap(({ id, text, attachments, mine, edits, chat: to, order }) => mine && !edits && to === chat && !inChat(chat, id)
       ? [{ role: "user", id, parentId: null, createdAt: order, parts: draftParts({ text, attachments }) }] : []),
@@ -791,12 +853,13 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       const id = crypto.randomUUID();
       messages.update((all) => all.filter((message) => !old.includes(message)));
       for (const message of old) dirty.delete(message.id);
-      add({ id, state: "sending", mine: true, place: before?.place ?? chat, chat, order: order(), text, attachments: attachmentsOf(original), edits, ...computerIn(chat), replaces: old.flatMap((message) => [takenOf(message), ...message.replaces ?? []]) });
+      add({ id, state: "sending", mine: true, place: before?.place ?? chat, chat, order: order(), text, attachments: attachmentsOf(original), edits, ...computerAsSent(chat), ...someOf(foldersAt(chat)), replaces: old.flatMap((message) => [takenOf(message), ...message.replaces ?? []]) });
       touch(id);
       await new Promise<void>((resolve) => {
         void leave(id, () => {
           sentHere.add(id);
-          if (find(id)?.mine && !engine.edit(messageId, { id, text }, model, chat)) stay(id);
+          const message = find(id);
+          if (message?.mine && !(given(message, chat) && engine.edit(messageId, { id, text, ...asSent(message) }, model, chat))) stay(id);
           resolve();
         }).then(resolve);
       });
@@ -836,6 +899,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       if (failed()) return "unverified";
       if (next.attachments.some(lacksData)) return "picture";
       if (!readable(state().selectedId, next)) return "images";
+      if (given(next, state().selectedId) === false) return "folder";
       // The reply they waited for was deleted.
       if (!reply) return "closed";
       return reply.status === "stopped" ? "stopped" : reply.status === "done" && !reply.truncated ? "closed" : "failed";
@@ -866,10 +930,14 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
     waited: () => performance.now() - asked,
     changeQueued: (id: string, text: string) => batch(() => {
       const message = queue().find((one) => one.id === id);
-      if (!message || message.text === text) return;
-      if (!unsure.has(id)) return change(id, (one) => ({ ...one, text }));
+      if (!message) return;
+      // It is as if it was sent now, with what stands below it.
+      const now = { ...message.held ? { computer: message.computer } : computerAsSent(state().selectedId), // A research reads none, whatever is chosen for the next question.
+        ...!message.research && folders?.known(state().selectedId, message.folders ?? []) ? someOf(foldersAt(message.place)) : { folders: message.folders } };
+      if (message.text === text && message.computer === now.computer && (message.folders ?? []).join() === (now.folders ?? []).join()) return;
+      if (!unsure.has(id)) return change(id, (one) => ({ ...one, text, ...now }));
       const chat = due().get(id);
-      const next = anew(message, { text });
+      const next = anew(message, { text, ...now });
       if (chat) allow(next, chat);
     }),
     removeQueued: (id: string) => drop((message) => message.id === id),
@@ -888,6 +956,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, onLeft, onH
       if (id && first && first.id !== id) change(id, (message) => ({ ...message, order: first.order - 1 }));
       const [next] = queue();
       if (next) alone.delete(next.id);
+      // The user sends it only now.
+      if (next?.held) change(next.id, ({ held: _, ...message }) => ({ ...message, ...computerAsSent(state().selectedId) }));
       if (!isOpen(lastReply(chat))) return next && allow(next, state().selectedId);
       if (next) hurried.set(chat, next.id);
       engine.stop();

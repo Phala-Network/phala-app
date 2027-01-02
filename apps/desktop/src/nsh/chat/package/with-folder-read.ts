@@ -1,3 +1,4 @@
+import { createFolderChoice } from "../folder-choice";
 import { createFolders, type NativeFolders } from "../engine/folder-read";
 import type { ChatTransport } from "../engine/types";
 import { fromUtf8, readAll } from "../service/bytes";
@@ -5,6 +6,7 @@ import type { Ask } from "../service/service";
 import type { SealedReply } from "../service/channel";
 
 export const folderEngine = createFolders;
+export const folderChoice = createFolderChoice;
 
 export function nativeFolders(host: object): NativeFolders | undefined {
   const native = "ChatFolders" in host ? host.ChatFolders : undefined;

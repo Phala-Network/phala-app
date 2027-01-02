@@ -75,6 +75,7 @@ export function ActionMenu(props: {
   sections: Sections;
   placement?: "top" | "bottom";
   align?: "start" | "end";
+  offset?: number;
   /** A `Hint`, where the children are only an icon. */
   tooltip?: JSX.Element;
   class?: string;
@@ -96,7 +97,7 @@ export function ActionMenu(props: {
     );
   }
   return (
-    <Menu placement={props.placement} align={props.align} trigger={
+    <Menu placement={props.placement} align={props.align} offset={props.offset} trigger={
       <View role="button" focusable accessibilityLabel={props.label} tooltip={props.tooltip} class={props.class}>{props.children}</View>
     }>
       <Items sections={props.sections} />

@@ -13,14 +13,18 @@ const areComing = (store: ChatStore) => !store.models().length && (store.channel
 /** The list, the details beside it and the margins. */
 const WIDE = 720;
 /** The least height the list is of use in: the search, a few models and how long they think. */
-const LEAST = 300;
+const LEAST = 260;
+/** Between the list and its button, and between the list and the edge of the window. */
+const GAP = 6;
+const EDGE = 8;
 
-export function ModelPicker(props: { store: ChatStore; /** Whether the list is open. */ open: Signal<boolean>; /** The message box with the line that this is in. The list opens beside them, so that the text stays in view. */ box?: ViewRef; /** Hands out what opens the list, for a button elsewhere. */ onReady?: (open: () => void) => void; /** One was chosen, and the list goes. */ onChosen?: () => void }) {
+export function ModelPicker(props: { store: ChatStore; /** Whether the list is open. */ open: Signal<boolean>; /** Hands out what opens the list, for a button elsewhere. */ onReady?: (open: () => void) => void; /** One was chosen, and the list goes. */ onChosen?: () => void }) {
   const { store, open } = props;
-  /** The height beside the message box. */
+  let trigger: ViewRef | undefined;
+  /** The height beside the button. */
   const room = signal<number | undefined>(undefined);
-  /** Stays as it opened: a search makes the list short enough for the other side. */
-  const side = signal<Placement>("top");
+  /** Stays as it opened, however short a search makes the list. */
+  const side = signal<Placement>("bottom");
   const inSheet = signal(isPhone);
   const row = computed(() => rowOf(listModels(store.models()), store.model()));
   const uncensored = () => store.selectedModel()?.uncensored ? t("models.uncensored") : undefined;
@@ -31,19 +35,23 @@ export function ModelPicker(props: { store: ChatStore; /** Whether the list is o
     return level && t(level.name === "thinking.off" ? "thinking.none" : level.name === "thinking.on" ? "thinking.title" : level.name);
   };
   const narrow = () => windowSize().width < 480;
-  /** Beside the box, on the side with more room. A sheet where neither has enough, and in a narrow window, as in the phone app: the keyboard would cover a list below the box of a new chat. */
+  /** Below its button if there is room, else above it. A sheet where neither has enough, and in a narrow window, as in the phone app: the keyboard would cover a list below the box of a new chat. */
   const show = async (next: boolean) => {
     if (!next || !(store.models().length || areComing(store))) { open.set(false); return; }
-    const at = isPhone || narrow() ? undefined : await props.box?.measure();
-    const above = at?.pagePosition.y ?? 0;
-    const below = at ? windowSize().height - above - at.bounds.size.height : 0;
-    inSheet.set(Math.max(above, below) < LEAST);
-    side.set("top");
+    const at = isPhone || narrow() ? undefined : await trigger?.measure();
+    const above = at ? at.pagePosition.y - GAP - EDGE : 0;
+    const below = at ? windowSize().height - at.pagePosition.y - at.bounds.size.height - GAP - EDGE : 0;
+    const least = LEAST * fontScale();
+    const isBelow = below >= least || below >= above;
+    inSheet.set(Math.max(above, below) < least);
+    side.set(isBelow ? "bottom" : "top");
+    // Before it opens: a list that is higher than that would go to the other side.
+    room.set(isBelow ? below : above);
     open.set(true);
   };
   props.onReady?.(() => void show(true));
   const button = (onPress?: () => void) => (
-    <View role="button" focusable accessibilityLabel={[t("models.label", { name: label() }), store.selectedModel() && TEE, thinking() && t("thinking.label", { level: thinking()! })].filter(Boolean).join(", ")} onPress={onPress}
+    <View ref={(view: ViewRef) => { trigger = view; }} role="button" focusable accessibilityLabel={[t("models.label", { name: label() }), store.selectedModel() && TEE, thinking() && t("thinking.label", { level: thinking()! })].filter(Boolean).join(", ")} onPress={onPress}
       class="min-h-7 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 rounded-(--radius-control) px-1.5 hover:bg-foreground/8 active:bg-foreground/15 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-foreground/8">
       {/* In a narrow window, what else is chosen stands below the name. */}
       <View class="min-w-0 shrink" classList={{ "flex-row items-center gap-1.5": !narrow() }}>
@@ -66,7 +74,7 @@ export function ModelPicker(props: { store: ChatStore; /** Whether the list is o
     <Popover
       open={open() && !inSheet()}
       onOpenChange={({ open: next }) => void show(next)}
-      anchor={props.box} placement={side()} align="end" offset={6} margin={8}
+      placement={side()} align="end" offset={GAP} margin={EDGE}
       onPosition={({ placement, available }) => { side.set(placement); room.set(available.height); }}
       popupStyle={{ maxHeight: room() }}
       {...popup(`max-w-full overflow-hidden rounded-(--radius-popup) ${FLOATING}`)}
@@ -181,7 +189,7 @@ export function ModelList(props: {
       if (shown) announce([choiceOf(shown).fullName, ...factsOf(choiceOf(shown)).map(({ term, value }) => `${term}: ${value}`)].join(". "));
     }, about() ? 0 : 400);
   };
-  /** The search, the list and what is below it then scroll as one. Beside the message box there is always enough for a few models between them, at the usual text size. */
+  /** The search, the list and what is below it then scroll as one. Beside its button there is always enough for a few models between them, at the usual text size. */
   const low = () => props.room ? props.room < LEAST * fontScale() : isLow();
   /** Under the head of a sheet. The same elements stay when a keyboard comes, or the search would lose the focus. */
   const most = () => low() ? undefined : props.room ?? windowSize().height * 0.88 - 72;
@@ -228,8 +236,11 @@ export function ModelList(props: {
           const note = () => choice() && remarksOn(choice()!).note;
           /** Below the name, where it would break the name of the chosen model in two. */
           const below = () => stacked() || (note() === "models.uncensored" && windowSize().width < 480);
+          let line: ViewRef | undefined;
+          // Where all of it scrolls as one, the list brings no row into view by itself.
+          effect(() => { if (low() && highlighted() === entry.id) void line?.measure().then(() => line?.reveal({ vertical: "nearest", animated: false })); });
           return (
-            <View class="min-w-0 flex-1 gap-1">
+            <View ref={(view: ViewRef) => { line = view; }} class="-my-1 min-w-0 flex-1 gap-1 py-1">
               <View class="w-full min-w-0 flex-row items-center gap-2">
                 <View class="min-w-0 flex-1">
                   <View classList={{ "flex-row items-center gap-2": !stacked(), "items-start gap-1": stacked() }}>

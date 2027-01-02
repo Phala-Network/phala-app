@@ -170,7 +170,6 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   cleanup(() => problems.set([]));
   let input: InputRef | undefined;
   let chooseModel: (() => void) | undefined;
-  const box = signal<ViewRef | undefined>(undefined);
 
   const text = () => props.editing ? props.editing.text : store.unsent.draft().text;
   const setText = (value: string) => {
@@ -325,7 +324,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     </If>
   </>;
 
-  const picker = () => <ModelPicker store={store} open={choosing} box={box()} onReady={(open) => { chooseModel = open; }} onChosen={refocusAfter} />;
+  const picker = () => <ModelPicker store={store} open={choosing} onReady={(open) => { chooseModel = open; }} onChosen={refocusAfter} />;
   const attach = () => (
     <If when={!props.editing}>
       <ActionMenu placement="top" label={t("composer.attach")} tooltip={<Hint label={t("composer.attach")} />} class={`size-(--height-composer) pointer-coarse:size-(--touch) items-center justify-center rounded-(--radius-icon) ${LIT_QUIET} focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-foreground/8`}
@@ -373,8 +372,6 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
         <Queue store={store} />
       </If>
       <If when={!binned()}>
-      {/* The list of models stands above or below both, so that it covers neither the text nor its button. */}
-      <View ref={(view: ViewRef) => box.set(view)} class="gap-2">
       {/* Its empty places belong to the field. */}
       <View onPress={() => input?.focus()} focusable={false} accessible={false} class={`cursor-text gap-1 rounded-(--radius-composer) ${WRITING}`} classList={{ "p-1": cramped(), "p-[7px]": !cramped(), "border-dashed border-input": Boolean(store.selected().temporary) }}>
         <If when={!cramped() && props.editing}>
@@ -452,7 +449,6 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
         {/* The same picker stays, with its open list, whatever else of the chat changes. */}
         <If when={props.editing?.queued} else={picker()}><ModelName store={store} id={props.editing!.asks.model} /></If>
       </WorkLine></If>
-      </View>
       </If>
     </View>
   );

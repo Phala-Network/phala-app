@@ -60,7 +60,7 @@ function Place(props: LineProps) {
     { label: t("place.none"), icon: icons.x, symbol: "xmark", checked: !isCloud(), disabled: Boolean(bar()), onSelect: () => choose(false) },
   ] }];
   return (
-    <ActionMenu placement="top" sections={places()} class={`${PART} shrink-0 aria-expanded:bg-foreground/8`}
+    <ActionMenu offset={6} sections={places()} class={`${PART} shrink-0 aria-expanded:bg-foreground/8`}
       label={[`${t("place.title")}: ${name()}`, isCloud() && FOLDER, state() ?? bar() ?? (use() === "on" && t("place.on"))].filter(Boolean).join(", ")}>
       <Icon source={icons.monitor} size={14} muted />
       <Text class={`text-xs ${isCloud() ? "text-foreground" : "text-muted-foreground"}`}>{seen()}</Text>

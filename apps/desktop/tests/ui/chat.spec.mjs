@@ -1186,42 +1186,82 @@ test("on a phone what is wider than the page scrolls by itself, and nothing lies
   expect(await page.getByText("Measure the load of the").evaluate((node) => getComputedStyle(node).textDecorationLine)).toBe("none");
 });
 
-for (const { width, height } of [{ width: 1280, height: 800 }, { width: 1280, height: 420 }]) {
-  test(`the models leave what is being written in view, or take a sheet, at ${width} by ${height} px`, async ({ page }) => {
+for (const { width, height } of [{ width: 1280, height: 844 }, { width: 1280, height: 700 }, { width: 900, height: 600 }]) {
+  test(`the list of models and the menu of the place open at their buttons, at ${width} by ${height} px`, async ({ page }) => {
+    test.setTimeout(60_000);
     await page.setViewportSize({ width, height });
+    page.setDefaultTimeout(10_000);
     await open(page);
-    const field = page.getByRole("textbox", { name: "Message", exact: true });
-    await field.fill("one\ntwo\nthree");
     const button = page.getByRole("button", { name: /^Model: / });
-    // The line under the box comes after it for the keyboard, with the model at its end.
-    await page.getByRole("switch", { name: "Web search" }).focus();
-    await page.keyboard.press("Tab");
-    await expect(button).toBeFocused();
-    await page.keyboard.press("Enter");
+    const search = page.getByRole("textbox", { name: "Search models" }).or(page.getByRole("combobox", { name: "Search models" }));
     const list = page.getByRole("listbox", { name: "Models" });
-    await expect(list).toBeVisible();
-    const sheet = height < 800;
-    await expect(page.getByRole("dialog", { name: "Models" }).filter({ has: page.getByRole("button", { name: "Close" }) })).toHaveCount(sheet ? 1 : 0);
-    await expect.poll(async () => {
-      const [text, models] = await Promise.all([field.boundingBox(), list.boundingBox()]);
-      return models.height >= 100 && (sheet || models.y + models.height <= text.y) && models.y >= 0 && models.y + models.height <= height && models.x >= 0 && models.x + models.width <= width;
-    }).toBe(true);
-    if (sheet) return;
-    const before = await list.boundingBox();
-    await page.getByRole("option", { name: /^Kimi K3\.1 Pro, TEE, Best/ }).hover();
-    await expect(page.getByText("It costs more and takes longer.")).toBeVisible();
-    expect(await list.boundingBox()).toEqual(before);
+    /** The box that floats, with its shadow, around what is found. */
+    const around = (inner) => inner.evaluate((node) => {
+      while (getComputedStyle(node).boxShadow === "none") node = node.parentElement;
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return { x, y, width, height };
+    });
+    /** Whether it is below its button, 6 px away, with the right edges in line. */
+    const isBelow = async () => {
+      const [from, at] = await Promise.all([button.boundingBox(), around(list)]);
+      expect(at.x + at.width).toBeCloseTo(from.x + from.width, 0);
+      expect(at.y).toBeGreaterThanOrEqual(0);
+      expect(at.y + at.height).toBeLessThanOrEqual(height);
+      const below = at.y > from.y;
+      expect(below ? at.y - from.y - from.height : from.y - at.y - at.height).toBeCloseTo(6, 0);
+      return below;
+    };
+    const look = async (expected) => {
+      // The line under the box comes after it for the keyboard, with the model at its end.
+      await page.getByRole("switch", { name: /^Web search/ }).focus();
+      await page.keyboard.press("Tab");
+      await expect(button).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(search).toBeFocused();
+      const below = await isBelow();
+      if (expected !== undefined) expect(below).toBe(expected);
+      const rows = page.getByRole("option");
+      for (let step = 1; step < await rows.count(); step++) await page.keyboard.press("ArrowDown");
+      await expect(rows.last()).toBeInViewport({ ratio: 0.95 });
+      // A search makes it short, and it stays where it is.
+      await search.fill("kimi");
+      await expect(rows).toHaveCount(1);
+      expect(await isBelow()).toBe(below);
+      await search.fill("");
+      await expect.poll(() => rows.count()).toBeGreaterThan(3);
+      expect(await isBelow()).toBe(below);
+      if (width >= 1280) {
+        const before = await around(list);
+        await page.getByRole("option", { name: /^Kimi K3\.1 Pro, TEE, Best/ }).hover();
+        await expect(page.getByText("It costs more and takes longer.")).toBeVisible();
+        expect(await around(list)).toEqual(before);
+      }
+      await page.keyboard.press("Escape");
+      await expect(list).toHaveCount(0);
+      const place = placeIn(page);
+      await place.click();
+      const from = await place.boundingBox();
+      const at = await around(page.getByRole("menuitemradio").first());
+      expect(at.x).toBeCloseTo(from.x, 0);
+      expect(at.y > from.y ? at.y - from.y - from.height : from.y - at.y - at.height).toBeCloseTo(6, 0);
+      if (expected !== undefined) expect(at.y > from.y).toBe(expected);
+      await page.keyboard.press("Escape");
+    };
+    await look(height === 844 ? true : undefined);
+    const message = page.getByRole("textbox", { name: "Message", exact: true });
+    await message.fill("Hello");
+    await message.press("Enter");
+    await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
+    await look(false);
   });
 }
 
-test("with little height a sheet has the whole screen, and its buttons stay in view", async ({ page }) => {
-  await page.setViewportSize({ width: 640, height: 400 });
+for (const height of [300, 260]) test(`with little height a sheet has the whole screen, and its buttons stay in view, at ${height} px`, async ({ page }) => {
+  await page.setViewportSize({ width: 640, height });
   await open(page);
-  // With some lines in the box there is too little room beside it.
-  await page.getByRole("textbox", { name: "Message", exact: true }).fill("one\ntwo\nthree\nfour");
   await page.getByRole("button", { name: /^Model: / }).click();
   const models = page.getByRole("dialog", { name: "Models" });
-  await expect.poll(() => models.boundingBox()).toEqual({ x: 0, y: 0, width: 640, height: 400 });
+  await expect.poll(() => models.boundingBox()).toEqual({ x: 0, y: 0, width: 640, height });
   // The keys bring each row into view, though the search scrolls with the list.
   const rows = models.getByRole("option");
   for (let step = 1; step < await rows.count(); step++) await page.keyboard.press("ArrowDown");

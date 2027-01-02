@@ -369,3 +369,29 @@ test("opening a document keeps the enabled cloud computer available on the same 
   const sent = turns.at(-1);
   expect([sent?.document?.open, sent?.computer?.files.length]).toEqual([true, 1]);
 });
+
+test("an unseen edit saved as a conflict copy opens separately from the other device’s version", async () => {
+  const { store: { beside, engine } } = await opened();
+  beside.begin("r", LETTER);
+  const pen = beside.shown();
+  if (!pen) throw new Error("No letter");
+  pen.change(LETTER, "First");
+  await pen.save();
+  beside.close();
+  engine.create();
+  const writer = beside.writing.pen(pen.current());
+  if (!writer) throw new Error("No writer");
+  const before = writer.current();
+  await beside.service.write({ ...before, value: { ...before.value, session: "other", text: "Elsewhere" } });
+  writer.apply("First", "First edited", 12, crypto.randomUUID());
+  beside.writing.show(writer, pen);
+  await writer.save();
+  engine.select("c");
+  await beside.refresh();
+  const other = beside.entries().find(({ record }) => record.value.id === before.value.id);
+  if (!other) throw new Error("Missing original");
+  beside.open(other);
+  expect(beside.shown()?.current().value.text).toBe("Elsewhere");
+  beside.open({ record: writer.current() });
+  expect(beside.shown()?.previousEdit()).toBe("First");
+});

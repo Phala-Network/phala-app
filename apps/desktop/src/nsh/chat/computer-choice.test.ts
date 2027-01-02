@@ -17,8 +17,8 @@ async function afterTwoWindows(off: "field" | "held") {
   const turns: Turn[] = [];
   const transport = {
     ...fakeService({ chats: storage, answer: (turn) => { turns.push(turn); return {}; } }).transport,
-    listModels: async () => chatModels({ data: [{ id: "m", supported_features: ["tools"] }] }),
-    features: async () => ({ workspace: { maxFileBytes: 1000, maxFiles: 2 } }),
+    listModels: async () => chatModels({ data: [{ id: "m", supported_features: ["tools"], context_length: 200_000 }, { id: "plain" }] }),
+    features: async () => ({ workspace: { maxFileBytes: 1000, maxFiles: 2 }, search: { provider: "P", perDay: 1 }, research: { stepsPerDay: 18, maxSteps: 6 } }),
   };
   const open = async () => {
     const lifetime = new AbortController();
@@ -52,7 +52,7 @@ async function afterTwoWindows(off: "field" | "held") {
   await settle();
   expect([store.ready(), store.unsent.draft().text, store.unsent.queue().map(({ text, held }) => [text, held])]).toEqual([true, "In the field", [["Held", true]]]);
   /** What the menu says, and whether each question so far had the computer. */
-  const seen = () => [store.computerUse(), turns.map(({ computer }) => Boolean(computer))];
+  const seen = () => [store.computerUse(store.asks()), turns.map(({ computer }) => Boolean(computer))];
   return { store, seen };
 }
 
@@ -97,4 +97,27 @@ test("the line says that the computer is there only when the next question has i
   store.engine.create({ temporary: true });
   await ask("In a temporary chat");
   expect(seen()).toEqual(["temporary", [true, false, false, false]]);
+});
+
+test("a queued question keeps its model, and what is said of it while it is edited is what its request does", async () => {
+  const { store } = await afterTwoWindows("field");
+  store.setChatComputer(true);
+  store.unsent.enqueueDraft("m");
+  store.chooseModel("plain");
+  const item = store.unsent.queue().find(({ text }) => text === "In the field")!;
+  expect([store.computerUse(store.asks()), item.model, store.computerUse({ model: item.model!, research: false }), store.searches(item.model!)]).toEqual(["otherModel", "m", "on", true]);
+});
+
+test("a draft that asks for a research says nothing of an ordinary message that is edited", async () => {
+  const { store, seen } = await afterTwoWindows("field");
+  store.setChatComputer(true);
+  store.sendDraft();
+  await settle();
+  await store.engine.saved();
+  store.setResearching(true);
+  expect([store.asks(), store.computerUse(store.asks()), store.computerUse({ ...store.asks(), research: false })]).toEqual([{ model: "m", research: true }, "research", "on"]);
+  const [question] = store.messages();
+  await store.unsent.edit(question!.id, "Edited", "m");
+  await settle();
+  expect(seen()[1]).toEqual([true, true]);
 });

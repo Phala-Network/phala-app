@@ -1,4 +1,4 @@
-import { announce, cleanup, createMotion, effect, keyboardFrame, keymap, lifecycle, platform, Scroll, signal, Storage, Text, untracked, View, type ViewRef, windowSize, type InputRef } from "nsh";
+import { announce, cleanup, createMotion, effect, fontScale, keyboardFrame, keymap, lifecycle, platform, Scroll, signal, Storage, Text, untracked, View, type ViewRef, windowSize, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
 import { ActionMenu, Button, Hint, Icon, IconButton, icons, isCovered, isPhone, isTiny, LIT_QUIET, PressTarget, SWAP, TONE_TEXT, toneColor, type IconSource, WRITING } from "../ui";
@@ -11,12 +11,12 @@ import type { Attachment, Conversation } from "./engine/types";
 import { t } from "./i18n";
 import { askAboutLinks, asksAboutLinks } from "./LinkedPage";
 import { MessageInput } from "./MessageInput";
-import { ModelPicker } from "./ModelPicker";
+import { ModelName, ModelPicker } from "./ModelPicker";
 import { notify } from "../ui/Notifications";
 import { binDate, restore } from "./dialogs";
 import { textSizeOf } from "./Projects";
 import { Queue } from "./Queue";
-import type { ChatStore } from "./store";
+import type { Asks, ChatStore } from "./store";
 import { Trouble } from "./Trouble";
 import { WorkLine } from "./WorkLine";
 import { EDIT_LAST_KEYS, REGENERATE_KEYS } from "./shortcuts";
@@ -27,6 +27,8 @@ const LONG_PASTE = 4000;
 const UNKEPT = "chat.draftsUnkept";
 /** The height that the field needs beside files and notes: header, one row of files, field, buttons. */
 const ROOMY = 280;
+/** The field is higher than this with more than one line: one is 40, with the space around it. */
+const TWO_LINES = 50;
 
 /** Files on their way into the composer: dropped on the page, or pasted. */
 interface Incoming {
@@ -144,7 +146,9 @@ export interface Editing {
   attachments: readonly Attachment[];
   /** Says what is being changed. */
   note: string;
-  /** It only waits here: saving sends nothing. */
+  /** What it will ask, which the line under the box speaks of. */
+  asks: Asks;
+  /** It only waits here: saving sends nothing, and it keeps its model. */
   queued?: boolean;
   save: (text: string) => void;
 }
@@ -334,8 +338,14 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   const swapped = () => dictated ? createMotion({ enter: SWAP }).style : undefined;
   /** How wide the box may be: less than the window where a file is open beside the chat. */
   const room = signal(0);
-  /** One row in a chat, as long as there is nothing but words: the field between its buttons. They all stay the same ones when that changes, with the keyboard's place and an open menu. */
-  const slim = () => !isPhone && (room() || windowSize().width) >= 600 && !cramped() && !props.editing && !dictation() && !researches() && !problems().length && !wrongModel() && !waits() && store.messages().length > 0;
+  const narrow = () => (room() || windowSize().width) < 560;
+  /** In a narrow box a second line of text takes the whole width. It stays so until the field is empty, as with the width the lines change too. */
+  const spread = signal(false);
+  effect(() => { if (!text()) spread.set(false); });
+  /** Somebody dictates into the empty field. The bar then takes its row, so that the box does not move. What went wrong needs more room. */
+  const listens = () => Boolean(dictation()) && !text() && dictation()!.state().step !== "failed";
+  /** One row, as long as there is nothing but words: the field between its buttons. They all stay the same ones when that changes, with the keyboard's place and an open menu. */
+  const slim = () => !(narrow() && spread()) && !cramped() && !props.editing && (!dictation() || listens()) && !researches() && !problems().length && !wrongModel() && !waits();
 
   /** Such a chat is only read. What was written for it is back once it is restored. */
   const binned = () => Boolean(store.selected().binnedUntil);
@@ -350,8 +360,10 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
         <Queue store={store} />
       </If>
       <If when={!binned()}>
+      {/* The list of models stands above or below both, so that it covers neither the text nor its button. */}
+      <View ref={(view: ViewRef) => box.set(view)} class="gap-2">
       {/* Its empty places belong to the field. */}
-      <View ref={(view: ViewRef) => box.set(view)} onPress={() => input?.focus()} focusable={false} accessible={false} class={`cursor-text gap-1 rounded-(--radius-composer) ${WRITING}`} classList={{ "p-1": cramped(), "p-(--pad-composer)": !cramped() && !slim(), "p-[7px]": slim(), "border-dashed border-input": Boolean(store.selected().temporary) }}>
+      <View onPress={() => input?.focus()} focusable={false} accessible={false} class={`cursor-text gap-1 rounded-(--radius-composer) ${WRITING}`} classList={{ "p-1": cramped(), "p-(--pad-composer)": !cramped() && !slim(), "p-[7px]": slim(), "border-dashed border-input": Boolean(store.selected().temporary) }}>
         <If when={!cramped() && props.editing}>
           <View class="flex-row items-center gap-2 pl-3">
             <Text class="min-w-0 flex-1 text-xs text-muted-foreground">{props.editing!.note}</Text>
@@ -373,7 +385,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
         </If>
         <View class="flex-row items-center gap-1" classList={{ "flex-wrap": !cramped() || Boolean(dictation()) }}>
           {/* A line of its own, or the place that its buttons leave. */}
-          <View class="min-w-0" classList={{ "flex-1": slim() || cramped(), "w-full": !slim() && !cramped(), "pl-10 pointer-coarse:pl-[calc(var(--touch)+4px)]": slim() }}>
+          <View onLayout={({ bounds }) => { if (slim() && text() && bounds.size.height > TWO_LINES * fontScale()) spread.set(true); }} class="min-w-0" classList={{ "flex-1": slim() || cramped(), "w-full": !slim() && !cramped(), "pl-10 pointer-coarse:pl-[calc(var(--touch)+4px)]": slim(), "opacity-0": slim() && listens() }}>
             <MessageInput
               ref={input}
               autoFocus={platform.desktop || Boolean(props.editing)}
@@ -404,13 +416,13 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
               <Button size="xs" label={t("common.cancel")} onPress={holdBack} />
             </View>
           </If>
-          <If when={!dictation()} else={<View class="w-full"><DictationBar dictation={dictation()!} sends={!props.editing} /></View>}>
+          <If when={!dictation()} else={<View classList={{ "w-full": !slim(), "absolute inset-0 justify-center": slim() }}><DictationBar dictation={dictation()!} sends={!props.editing} /></View>}>
             {/* Before the field to the eye, but after it for the keyboard, in one row as in two. */}
             <If when={!cramped()}><View class="cursor-default" classList={{ "absolute bottom-0.5 left-0": slim() }} style={swapped()}>{attach()}</View></If>
-            <View class="min-w-0 cursor-default flex-row items-center gap-1" classList={{ "flex-1": !slim() && !cramped(), "self-end pb-0.5": slim() }} style={swapped()}>
+            <View class="min-w-0 cursor-default flex-row items-center gap-1" classList={{ "flex-1 justify-end": !slim() && !cramped(), "self-end pb-0.5": slim() }} style={swapped()}>
               <If when={!cramped()}>
                 <If when={researches() && !props.editing}><TurnedOn icon={icons.listChecks} label={t("research.on")} off={t("research.turnOff")} onPress={() => { store.setResearching(false); refocus(); }} /></If>
-                <View class="min-w-0" classList={{ "flex-1": !slim(), "items-start": isPhone, "items-end": !isPhone }}>{picker()}</View>
+                <If when={!slim()}><View class="flex-1" /></If>
                 <DictateButton dictations={store.dictations} onPress={dictate} />
               </If>
               {sending()}
@@ -418,7 +430,11 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
           </If>
         </View>
       </View>
-      <If when={!cramped()}><WorkLine store={store} short={(room() || windowSize().width) < 560} onDone={refocusAfter} /></If>
+      <If when={!cramped()}><WorkLine store={store} asks={props.editing?.asks ?? store.asks()} short={narrow()} onDone={refocusAfter}>
+        {/* The same picker stays, with its open list, whatever else of the chat changes. */}
+        <If when={props.editing?.queued} else={picker()}><ModelName store={store} id={props.editing!.asks.model} /></If>
+      </WorkLine></If>
+      </View>
       </If>
     </View>
   );

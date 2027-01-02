@@ -107,6 +107,9 @@ interface ChatStoreOptions {
 export type ChatStore = ReturnType<typeof createChatStore>;
 
 /** The engine as signals, for one mounted page. */
+/** What decides which tools a message may use, beside its chat. */
+export interface Asks { model: string; /** It asks for the plan of a research. */ research: boolean }
+
 export type ComputerUse = "on" | "preparing" | "offline" | "off" | "temporary" | "otherModel" | "settings" | "unavailable" | "research";
 
 export function createChatStore(options: ChatStoreOptions) {
@@ -447,17 +450,21 @@ export function createChatStore(options: ChatStoreOptions) {
     },
     push,
     unsent, dictations, aloud, features: () => features() ?? {}, searches, linksToAsk, researches,
-    /** What the next message of the open chat may do with the user's computer: only with `on` it is offered. `off`: the user turned it off there. `preparing` and `offline` pass by themselves, and the rest say why it cannot be had. */
-    computerUse: (): ComputerUse => {
+    /** What the next message of the open chat asks, unless another one is being written. */
+    asks: (): Asks => ({ model: model(), research: Boolean(unsent.draft().research) }),
+    /** What such a message of the open chat may do with the user's computer: only with `on` it is offered. `off`: the user turned it off there. `preparing` and `offline` pass by themselves. `unavailable`: it cannot be had now, though it is chosen. The rest say why it cannot be chosen. */
+    computerUse({ model, research }: Asks): ComputerUse {
+      const listed = models().some(({ id }) => id === model);
+      const { history, settings, channel, computerFailed, computerReady } = state();
       if (selected().temporary) return "temporary";
-      if (state().settings.computer === false) return "settings";
-      if (state().history.settingsUnreadable) return "unavailable";
-      if (selectedModel() && !takesTools(model())) return "otherModel";
+      if (settings.computer === false) return "settings";
+      if (listed && !takesTools(model)) return "otherModel";
       if (unsent.withoutComputer()) return "off";
-      if (unsent.draft().research && researches(model())) return "research";
-      if (!online() || state().channel.state === "failed") return "offline";
-      if (models().length && !selectedModel()) return "unavailable";
-      return models().length && mayCompute() && state().computerReady ? "on" : "preparing";
+      if (research && researches(model)) return "research";
+      if (!online() || channel.state === "failed") return "offline";
+      if (history.settingsUnreadable || history.state === "failed" || (models().length && !listed)) return "unavailable";
+      if (mayCompute() && computerReady) return listed ? "on" : "preparing";
+      return computerFailed ? "unavailable" : "preparing";
     },
     setChatComputer: (on: boolean) => batch(() => { engine.setChatComputer(on); unsent.noteComputer(on); }),
     /** Whether the next message of the open chat asks for a research. */

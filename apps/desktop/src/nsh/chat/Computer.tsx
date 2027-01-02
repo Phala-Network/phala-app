@@ -114,8 +114,9 @@ export function filesNote(message: AssistantMessage): string | undefined {
   return message.status === "done" && message.run.state === "open" && saves(message) ? t("computer.saving") : undefined;
 }
 
-/** Whether its run has the computer now, from the first step until the files are saved. */
+/** Whether its run has the computer now, from the first step until the files are saved. Where a reply goes on in another run, its earlier steps say nothing, so there only one under way counts. */
 export const hasComputer = (message: Message | undefined) => message?.role === "assistant" && hasStep(message) && saves(message)
+  && (message.responses.every(({ runId }) => runId === message.run.id) || message.parts.at(-1)?.type === "tool")
   && (message.status === "streaming" || (message.status === "done" && message.run.state === "open"));
 
 const hasStep = ({ parts }: AssistantMessage) => parts.some((part) => part.type === "tool" && !isOthers(part));

@@ -107,11 +107,11 @@ export function ChatPage(props: {
   const endEditing = () => { changed.set(undefined); editing.set(undefined); wishing.set(undefined); store.unsent.editing.set(undefined); };
   const change = (): Editing | undefined => {
     const message = editing();
-    if (message) return { ...textFor(message.id, textOf(message)), attachments: attachmentsOf(message), note: t("composer.editing"), save: (text) => void store.unsent.edit(message.id, text, store.model()) };
+    if (message) return { ...textFor(message.id, textOf(message)), attachments: attachmentsOf(message), note: t("composer.editing"), asks: { model: store.model(), research: Boolean(message.research && !message.research.steps) }, save: (text) => void store.unsent.edit(message.id, text, store.model()) };
     const reply = wishing();
-    if (reply) return { ...textFor(reply.id, ""), attachments: [], note: t("again.note"), save: (wish) => store.engine.retry(reply.id, store.model(), wish) };
+    if (reply) return { ...textFor(reply.id, ""), attachments: [], note: t("again.note"), asks: { model: store.model(), research: false }, save: (wish) => store.engine.retry(reply.id, store.model(), wish) };
     const item = queued();
-    return item && { ...textFor(item.id, item.text), attachments: item.attachments, note: t("queue.editing"), queued: true, save: (text) => store.unsent.changeQueued(item.id, text) };
+    return item && { ...textFor(item.id, item.text), attachments: item.attachments, note: t("queue.editing"), queued: true, asks: { model: item.model || store.model(), research: Boolean(item.research) }, save: (text) => store.unsent.changeQueued(item.id, text) };
   };
 
   // Once the start is over, which ends with the models.

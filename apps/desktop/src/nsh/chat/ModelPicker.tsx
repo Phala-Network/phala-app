@@ -15,7 +15,7 @@ const WIDE = 720;
 /** The least height the list is of use in: the search, a few models and how long they think. */
 const LEAST = 300;
 
-export function ModelPicker(props: { store: ChatStore; /** Whether the list is open. */ open: Signal<boolean>; /** The message box around it. The list opens beside it, so that the text stays in view. */ box?: ViewRef; /** Hands out what opens the list, for a button elsewhere. */ onReady?: (open: () => void) => void; /** One was chosen, and the list goes. */ onChosen?: () => void }) {
+export function ModelPicker(props: { store: ChatStore; /** Whether the list is open. */ open: Signal<boolean>; /** The message box with the line that this is in. The list opens beside them, so that the text stays in view. */ box?: ViewRef; /** Hands out what opens the list, for a button elsewhere. */ onReady?: (open: () => void) => void; /** One was chosen, and the list goes. */ onChosen?: () => void }) {
   const { store, open } = props;
   /** The height beside the message box. */
   const room = signal<number | undefined>(undefined);
@@ -44,17 +44,17 @@ export function ModelPicker(props: { store: ChatStore; /** Whether the list is o
   props.onReady?.(() => void show(true));
   const button = (onPress?: () => void) => (
     <View role="button" focusable accessibilityLabel={[t("models.label", { name: label() }), store.selectedModel() && TEE, thinking() && t("thinking.label", { level: thinking()! })].filter(Boolean).join(", ")} onPress={onPress}
-      class="min-h-(--height-composer) pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 rounded-(--radius-control) px-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted">
-      {/* In a narrow composer, what else is chosen stands below the name. */}
+      class="min-h-7 pointer-coarse:min-h-(--touch) max-w-full flex-row items-center gap-1.5 rounded-(--radius-control) px-1.5 hover:bg-foreground/8 active:bg-foreground/15 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-foreground/8">
+      {/* In a narrow window, what else is chosen stands below the name. */}
       <View class="min-w-0 shrink" classList={{ "flex-row items-center gap-1.5": !narrow() }}>
-        <Text class={`min-w-0 shrink text-foreground ${narrow() ? "text-xs leading-4" : "text-sm"}`} style={{ numberOfLines: 1 }}>{store.selectedModel() ? plainName(store.selectedModel()!) : label()}</Text>
+        <Text class="min-w-0 shrink text-xs leading-4 text-foreground" style={{ numberOfLines: 1 }}>{store.selectedModel() ? plainName(store.selectedModel()!) : label()}</Text>
         {/* Apart from the name, so that a long name is cut before this is. */}
         <If when={[uncensored(), thinking()].filter(Boolean).join(" · ")}>
-          {(more) => <Text class={`text-muted-foreground ${narrow() ? "min-w-0 text-xs leading-4" : "shrink-0 text-sm"}`} style={{ numberOfLines: 1 }}>{narrow() ? more() : `· ${more()}`}</Text>}
+          {(more) => <Text class={`text-xs leading-4 text-muted-foreground ${narrow() ? "min-w-0" : "shrink-0"}`} style={{ numberOfLines: 1 }}>{narrow() ? more() : `· ${more()}`}</Text>}
         </If>
       </View>
-      <If when={store.selectedModel() && windowSize().width >= 380}><TeeMark /></If>
-      <Icon source={icons.chevronDown} size={14} muted />
+      <If when={store.selectedModel()}><TeeMark /></If>
+      <Icon source={icons.chevronDown} size={12} muted />
     </View>
   );
   const list = (beside: boolean) => <ModelList store={store} beside={beside} room={inSheet() ? undefined : room()} variant={<If when={row()?.uncensored}>
@@ -77,6 +77,11 @@ export function ModelPicker(props: { store: ChatStore; /** Whether the list is o
     </Popover>
     {sheet}
   </>;
+}
+
+/** The model of a message that waits. It keeps the one it was written for. */
+export function ModelName(props: { store: ChatStore; id: string }) {
+  return <Text class="min-w-0 shrink px-1.5 text-xs leading-4 text-muted-foreground" style={{ numberOfLines: 1 }}>{modelName(props.store.models(), props.id, props.store.selected().names)}</Text>;
 }
 
 /** Turns uncensored variants on. Each is a model of its own: only which one is chosen changes. */

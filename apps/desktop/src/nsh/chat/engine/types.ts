@@ -486,6 +486,8 @@ export interface ChatState {
   computer?: SavedComputer;
   /** It has its place at the service, so runs can use it. */
   computerReady?: boolean;
+  /** That place could not be made. The next question tries again. */
+  computerFailed?: boolean;
   /** One was deleted here, and the service has not confirmed it. */
   computerWaits?: RemovalWaits;
   selectedId: string;

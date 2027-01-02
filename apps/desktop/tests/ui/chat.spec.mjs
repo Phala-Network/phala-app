@@ -1192,7 +1192,8 @@ for (const { width, height } of [{ width: 1280, height: 800 }, { width: 1280, he
     const field = page.getByRole("textbox", { name: "Message", exact: true });
     await field.fill("one\ntwo\nthree");
     const button = page.getByRole("button", { name: /^Model: / });
-    await page.getByRole("button", { name: "Add", exact: true }).focus();
+    // The line under the box comes after it for the keyboard, with the model at its end.
+    await page.getByRole("switch", { name: "Web search" }).focus();
     await page.keyboard.press("Tab");
     await expect(button).toBeFocused();
     await page.keyboard.press("Enter");
@@ -1215,6 +1216,8 @@ for (const { width, height } of [{ width: 1280, height: 800 }, { width: 1280, he
 test("with little height a sheet has the whole screen, and its buttons stay in view", async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 400 });
   await open(page);
+  // With some lines in the box there is too little room beside it.
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("one\ntwo\nthree\nfour");
   await page.getByRole("button", { name: /^Model: / }).click();
   const models = page.getByRole("dialog", { name: "Models" });
   await expect.poll(() => models.boundingBox()).toEqual({ x: 0, y: 0, width: 640, height: 400 });
@@ -2084,7 +2087,7 @@ for (const colorScheme of ["light", "dark"]) {
   });
 }
 
-test("the menu of the message box stays open, with its place, when the box goes from one row to two", async ({ page }) => {
+test("the menu of the message box stays open, with its place, when the width changes", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page);
   await page.getByRole("button", { name: "Why the orders query is slow", exact: true }).first().click({ force: true });
@@ -2100,7 +2103,7 @@ test("the menu of the message box stays open, with its place, when the box goes 
   await page.keyboard.press("ArrowDown");
   const chosen = () => page.evaluate(() => document.activeElement.textContent);
   await expect.poll(chosen).toBe("Add files");
-  for (const [width, lines] of [[825, 2], [1440, 1]]) {
+  for (const [width, lines] of [[825, 1], [1440, 1]]) {
     await page.setViewportSize({ width, height: 900 });
     await expect.poll(rows).toBe(lines);
     await expect(page.getByRole("menuitem")).toHaveCount(3);
@@ -2693,7 +2696,7 @@ test("the line under the message box says where the chat works, and what is chos
   const message = page.getByRole("textbox", { name: "Message", exact: true });
   const place = placeIn(page);
   const ready = "Where this chat works: Cloud computer, /workspace, starts when needed";
-  const choose = async (name) => { await place.click(); await page.getByRole("menuitemradio", { name, exact: true }).click(); };
+  const choose = async (name) => { await place.click(); await page.getByRole("menuitemradio", { name }).click(); };
   await expect(place).toHaveAccessibleName(ready);
   // With the keyboard, and back to the message.
   await place.focus();
@@ -2720,15 +2723,20 @@ test("the line under the message box says where the chat works, and what is chos
   await message.press("Enter");
   await expect(place).toHaveAccessibleName("Where this chat works: Cloud computer, /workspace, in use");
   await choose("No computer");
-  await expect(place).toHaveAccessibleName("Where this chat works: No computer, in use until this reply ends");
+  await expect(place).toHaveAccessibleName("Where this chat works: No computer, after this reply");
   await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
   await expect(place).toHaveAccessibleName("Where this chat works: No computer", { timeout: 20_000 });
-  // Deep research always searches the web, and never has the computer.
+  // The next message of a deep research only asks for its plan, which searches nothing yet.
+  const search = page.getByRole("switch", { name: /^Web search/ });
+  await search.click();
+  await page.getByRole("button", { name: "Turn on", exact: true }).click();
+  await expect(search).toBeChecked();
   const research = async (name) => { await page.getByRole("button", { name: "Add", exact: true }).click(); await page.getByRole("menuitem", { name }).click(); };
   await research("Deep research");
-  await expect(page.getByRole("switch", { name: /^Web search/ })).toBeChecked();
+  await expect(search).not.toBeChecked();
+  await expect(search).toHaveAccessibleName(/writes a plan/);
   await research("Turn deep research off");
-  await expect(page.getByRole("switch", { name: /^Web search/ })).not.toBeChecked();
+  await expect(search).toBeChecked();
   await choose("Cloud computer");
   await expect(place).toHaveAccessibleName(ready);
 
@@ -2736,7 +2744,7 @@ test("the line under the message box says where the chat works, and what is chos
   await page.getByRole("tab", { name: "Privacy and security", exact: true }).click();
   await page.getByRole("switch", { name: "Let Chat use the computer" }).click();
   await page.keyboard.press("Escape");
-  await expect(place).toHaveAccessibleName("Where this chat works: No computer, off in Settings");
+  await expect(place).toHaveAccessibleName("Where this chat works: No computer, Computer is off in Settings");
   await place.click();
   await expect(page.getByRole("menuitemradio", { name: "Cloud computer" })).toBeDisabled();
 });
@@ -2744,38 +2752,66 @@ test("the line under the message box says where the chat works, and what is chos
 for (const [width, locale] of [[360, "en"], [390, "en"], [360, "zh-CN"], [1280, "en"]]) {
   test.describe(`at ${width} in ${locale}`, () => {
     test.use({ locale, viewport: { width, height: 844 }, hasTouch: width < 600 });
-    test("the line under the message box stays one line in every state, and nothing of it is cut off", async ({ page }) => {
+    test("the box and the line under it are one row each, and only the name of the model is ever cut", async ({ page }) => {
       await page.goto("https://chat.test/");
       const line = page.getByRole("group", { name: /^(Tools of this chat|此聊天的工具)$/ });
-      const place = line.getByRole("button");
+      const place = line.getByRole("button").first();
+      const model = line.getByRole("button").last();
       const search = line.getByRole("switch");
-      await expect(place).toContainText(/needed|on demand|启动/, START);
+      await expect(place).toHaveAccessibleName(/needed|启动/, START);
+      const field = page.getByRole("textbox").last();
+      const box = async (one) => { const { x, y, width, height } = await one.boundingBox(); return { left: x, right: x + width, top: y, bottom: y + height, middle: y + height / 2, width, height }; };
       const fits = async () => {
-        const [whole, left, right] = [await line.boundingBox(), await place.boundingBox(), await search.boundingBox()];
+        const [whole, left, middle, right] = await Promise.all([line, place, search, model].map(box));
         expect(whole.height).toBeLessThanOrEqual(44);
-        expect(left.y + left.height / 2).toBeCloseTo(right.y + right.height / 2, 0);
-        expect(left.x + left.width).toBeLessThanOrEqual(right.x);
-        expect(right.x + right.width).toBeLessThanOrEqual(width);
-// NSH writes the sign itself where a text is cut.
-        expect(await line.textContent()).not.toContain("…");
+        for (const one of [middle, right]) expect(one.middle).toBeCloseTo(left.middle, 0);
+        expect(left.right).toBeLessThanOrEqual(middle.left);
+        expect(middle.right).toBeLessThanOrEqual(right.left);
+        expect(right.right).toBeLessThanOrEqual(whole.right);
+        expect(right.width).toBeGreaterThan(width < 600 ? 90 : 150);
+        if (width < 600) for (const one of [left, middle, right]) expect(Math.min(one.width, one.height)).toBeGreaterThanOrEqual(44);
+        expect(await place.textContent()).not.toContain("…");
       };
+      expect(await place.textContent()).toBe({ en: "Cloud computer", "zh-CN": "云端电脑" }[locale] + (width < 600 ? "" : "/workspace"));
       await fits();
+      // One row: the field stands between its buttons, until there is a second line of text.
+      const add = page.getByRole("button", { name: /^(Add|添加)$/ });
+      const rows = async () => (await box(add)).top > (await box(field)).bottom - 4 ? 2 : 1;
+      expect(await rows()).toBe(1);
+      await field.fill("A question that is long enough to go on in a second line, whatever the width of the page is, as it says the same thing in many more words than it would ever need to, and then some.");
+      await expect.poll(rows).toBe(width < 600 ? 2 : 1);
+      await field.fill("");
+      await expect.poll(rows).toBe(1);
       await place.click();
       await page.getByRole("menuitemradio").last().click();
-      await expect(place).toContainText(/No computer|不使用电脑/);
+      await expect(place).toHaveText(/^(No computer|不使用电脑)$/);
       await fits();
       await page.getByRole("button", { name: /^(Start a temporary chat|开始临时聊天)$/ }).click();
-      await expect(place).toContainText(/temporary|临时聊天/);
-      await fits();
-      await page.keyboard.press("Control+Shift+O");
-      await page.keyboard.press("Control+,");
-      await page.getByRole("switch", { name: /^(Let Chat use the computer|允许 Chat 使用电脑)$/ }).or(page.getByRole("tab", { name: /^(Privacy and security|隐私与安全)$/ })).or(page.getByRole("button", { name: /^(Privacy and security|隐私与安全)$/ })).first().click();
-      await page.getByRole("switch", { name: /^(Let Chat use the computer|允许 Chat 使用电脑)$/ }).click();
-      await expect(place).toContainText(/Settings|设置/);
+      await expect(place).toHaveAccessibleName(/temporary|临时聊天/);
       await fits();
     });
   });
 }
+
+test("the line under the message box speaks of the message that is being changed there", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  const place = placeIn(page);
+  const ask = async (text) => { await message.fill(text); await message.press("Enter"); };
+  // A reply is written again with a wish, while the draft asks for a research: that is an ordinary question.
+  await ask("Hello");
+  await expect(page.getByRole("button", { name: "Copy reply" })).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Deep research" }).click();
+  await expect(place).toHaveAccessibleName(/^Where this chat works: No computer/);
+  await page.getByRole("button", { name: "Regenerate" }).last().click();
+  await page.getByRole("menuitem", { name: "Say what to change…" }).click();
+  await expect(place).toHaveAccessibleName(/^Where this chat works: Cloud computer/);
+  await page.keyboard.press("Escape");
+  await expect(place).toHaveAccessibleName(/^Where this chat works: No computer/);
+});
 
 for (const [width, words] of [[1280], [390], [390, "Womit kann ich Ihnen heute bei Ihrer Arbeit weiterhelfen?"], [360, "Womit kann ich Ihnen heute bei Ihrer Arbeit weiterhelfen?"]]) {
   test(`the mark stands beside ${words ? "a long" : "the"} greeting at ${width}`, async ({ page }) => {
@@ -2797,7 +2833,7 @@ for (const [width, words] of [[1280], [390], [390, "Womit kann ich Ihnen heute b
     expect((text.top + text.bottom) / 2).toBeCloseTo((mark.top + mark.bottom) / 2, 0);
     expect(text.right).toBeLessThanOrEqual(width - 20);
     // Both together are in the middle of what they stand over, and a long one goes on in another line.
-    const box = await page.getByRole("textbox", { name: "Message", exact: true }).boundingBox();
+    const box = await page.getByRole("group", { name: "Tools of this chat" }).boundingBox();
     if (words) expect(text.bottom - text.top).toBeGreaterThan(70);
     else expect(Math.abs((mark.left + text.right) / 2 - box.x - box.width / 2)).toBeLessThan(2);
   });

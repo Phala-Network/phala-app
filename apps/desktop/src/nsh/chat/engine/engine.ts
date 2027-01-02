@@ -155,7 +155,7 @@ export function createChatEngine(options: EngineOptions) {
     }, () => {});
   };
   const computerNow = () => ({ computer: records.computer(), computerReady: Boolean(records.computerPlace()) });
-  const makeComputer = () => records.makeComputer().then(() => publish({ ...state(), ...computerNow() }), () => {});
+  const makeComputer = () => records.makeComputer().then(() => publish({ ...state(), ...computerNow(), computerFailed: false }), () => publish({ ...state(), computerFailed: true }));
 
   const load = async () => {
     doubtSettings();

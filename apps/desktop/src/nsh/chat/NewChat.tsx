@@ -6,7 +6,7 @@ import type { ChatStore } from "./store";
 
 /** The bar above, and about how high the greeting and an empty box with the line below it are. */
 const BAR = 56;
-const HEIGHT = 196;
+const HEIGHT = 174;
 
 export function NewChat(props: { store: ChatStore; composer?: () => JSX.Element }) {
   const temporary = () => Boolean(props.store.selected().temporary);

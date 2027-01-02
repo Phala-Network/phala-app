@@ -114,6 +114,13 @@ once per backend version.
   and their read positions. The app checks fresh bytes before reusing parsed
   text in a bounded memory cache. Only digests and the ordinary step results
   join the local sealed journal. The service waits two minutes per step.
+  Stop revokes access locally before confirmation. Revocation or expiry
+  discards cached text. Sign-out and account changes forget all permissions.
+  A missing key requires explicit recovery. A sealed marker for each attached
+  chat prevents silently dropping a folder even if the key is missing.
+  No directory stays open after its last run. Reads queue per file and
+  recheck permission on return. A stalled drive can occupy a bounded worker
+  after the caller times out, but cannot hold the permissions lock.
   See `services/chat/openapi.yaml`.
 - `src/nsh/shell.tsx` composes the desktop window. `session.ts` owns the shared
   state, browser session and navigation. The browser uses same-origin RPC

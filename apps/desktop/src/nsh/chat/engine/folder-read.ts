@@ -3,7 +3,7 @@
 import { signal } from "nsh";
 import { choose as ask } from "../../ui/alert";
 import { t } from "../i18n";
-import { documentCache, range, textSearch } from "./folder-text";
+import { ChangedDocument, documentCache, range, textSearch } from "./folder-text";
 import { fit } from "../documents/document";
 import type { ReadPdf } from "../documents/document";
 import { ChatError, type ChatTransport, type FolderStep, type FolderResult, type Turn } from "./types";
@@ -133,7 +133,8 @@ export function createFolders(account: string, host: NativeFolders, transport: C
       const bytes = await host.read(account, JSON.stringify({ run, folder, path, until }));
       budget -= bytes.length;
       check();
-      return documents.get(run, folder + "/" + path, path, bytes, signal);
+      const key = folder + "/" + path;
+      return documents.get(run, key, path, bytes, signal, versions[key]);
     };
     check();
     if (name === "folder_read") {
@@ -192,8 +193,9 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     const until = sent + pending.remaining_ms;
     if (signal.aborted || Date.now() >= until) return;
     const saved = session.results[pending.step];
-    const { version, ...result }: LocalResult = saved ?? await perform(run, pending, until, signal, session.versions ?? {}).catch((): FolderResult => ({
-      step: pending.step, text: "Could not read this document or folder.", error: "refused",
+    const { version, ...result }: LocalResult = saved ?? await perform(run, pending, until, signal, session.versions ?? {}).catch((error): FolderResult => ({
+      step: pending.step, error: "refused",
+      text: error instanceof ChangedDocument ? "File changed and can no longer be read. Discard earlier parts." : "Could not read this document or folder.",
     }));
     signal.throwIfAborted();
     if (Date.now() >= until || !enabled()) return;

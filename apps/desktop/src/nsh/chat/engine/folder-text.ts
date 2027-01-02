@@ -31,6 +31,9 @@ async function extract(path: string, bytes: Uint8Array, signal: AbortSignal, rea
   return [text.replace(/\r\n?/g, "\n").replace(/\n$/, "")];
 }
 
+/** A changed file that can no longer be extracted invalidates earlier parts too. */
+export class ChangedDocument extends Error {}
+
 /** A fresh native read checks access and content before any reuse. */
 export function documentCache(readPdf?: ReadPdf) {
   const entries = new Map<string, Document>();
@@ -41,14 +44,17 @@ export function documentCache(readPdf?: ReadPdf) {
   const clear = (run?: string) => {
     for (const [key, doc] of entries) if (!run || key.startsWith(run + "/")) drop(key, doc);
   };
-  const get = async (run: string, key: string, path: string, bytes: Uint8Array, signal: AbortSignal) => {
+  const get = async (run: string, key: string, path: string, bytes: Uint8Array, signal: AbortSignal, previousDigest?: string) => {
     const id = run + "/" + key;
     const content = bytes.buffer instanceof ArrayBuffer ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length) : bytes.slice();
     const digest = toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", content)));
     signal.throwIfAborted();
     const old = entries.get(id);
     if (old?.digest === digest) return old;
-    const pieces = await extract(path, bytes, signal, readPdf);
+    const pieces = await extract(path, bytes, signal, readPdf).catch((error) => {
+      if (previousDigest && previousDigest !== digest) throw new ChangedDocument();
+      throw error;
+    });
     signal.throwIfAborted();
     const unit = /\.pdf$/i.test(path) ? "page" : /\.xlsx$/i.test(path) ? "sheet" : undefined;
     const doc: Document = { unit, sections: [], lines: 0, size: 0, digest };

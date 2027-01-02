@@ -230,6 +230,10 @@ test("continuations cover a Unicode line once, detect changes across restart and
   for (const args of [{ start: 0 }, { start: 3 }, { length: -1 }, { column: 0.5 }, { page: 1 }, { sheet: null }]) {
     expect((await read(args)).error).toBe("invalid");
   }
+  files["long.txt"] = Uint8Array.of(0);
+  const unreadable = await read({ start: 2 });
+  expect(unreadable.error).toBe("refused");
+  expect(unreadable.text).toContain("File changed");
 });
 
 test("one-based PDF and Excel ranges agree with text search and cache only unchanged bytes", async () => {

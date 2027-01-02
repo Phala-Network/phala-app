@@ -129,6 +129,12 @@ impl<'a> Store<'a> {
             );
         }
         let p = Permissions::opened(self.values, &place, opened)?;
+        if chat
+            .as_ref()
+            .is_some_and(|id| p.journal.rewinds.contains_key(id))
+        {
+            return Err(denied());
+        }
         handles.schedule(self.account, &p);
         drop(handles);
         Ok(display(p.grants, chat.is_none()))
@@ -153,7 +159,7 @@ impl<'a> Store<'a> {
                 input,
                 until,
                 approved,
-            } => return self.edit(&run, &step, input, until, approved),
+            } => return self.edit(&run, &step, input, until, approved, || {}),
             #[cfg(feature = "folder-edit")]
             Action::Rewind {
                 chat,

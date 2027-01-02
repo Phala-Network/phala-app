@@ -101,7 +101,7 @@ async function saved() {
   const original = host.control;
   host.control = async (account, request) => {
     const { action, phase, data } = JSON.parse(request);
-    if (action === "recovery") return receipt ? JSON.stringify({ chat: JSON.parse(receipt) }) : "{}";
+    if (action === "recovery") return JSON.stringify({ rewinds: receipt ? { chat: JSON.parse(receipt) } : {}, review: {} });
     if (action !== "rewind") return original(account, request);
     order.push(phase);
     if (phase === "prepare") {

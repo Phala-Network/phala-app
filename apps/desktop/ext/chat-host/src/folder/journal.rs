@@ -39,6 +39,8 @@ pub(super) struct Entry {
     pub(super) change: Option<[String; 2]>,
     #[serde(default)]
     pub(super) undone: bool,
+    #[serde(default)]
+    pub(super) uncertain: bool,
     pub(super) result: Option<Value>,
 }
 

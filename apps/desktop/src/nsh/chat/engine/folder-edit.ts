@@ -37,6 +37,7 @@ const unavailable = () => new ChatError("folderUnavailable", "Rewind is unavaila
 export function createEditor(account: string, host: NativeFolders, enabled: () => boolean) {
   const pending = signal<ReadonlySet<string>>(new Set());
   const skipped = signal<ReadonlyMap<string, readonly string[]>>(new Map());
+  const review = signal<ReadonlyMap<string, readonly string[]>>(new Map());
   let starting = true;
   const blocked = (chat: string) => starting || pending().has(chat);
   const attach = (engine: Engine, box: Composer, lifetime: AbortSignal) => {
@@ -93,9 +94,10 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       return record.skipped;
     };
     const recover = async () => {
-      const work = await control<Record<string, Pending>>("recovery");
+      const { rewinds: work, review: alerts } = await control<{ rewinds: Record<string, Pending>; review: Record<string, string[]> }>("recovery")
+        .finally(() => { starting = false; });
+      review.set(new Map(Object.entries(alerts)));
       pending.set(new Set(Object.keys(work)));
-      starting = false;
       const results = await Promise.allSettled(Object.entries(work).map(([chat, record]) => resume(chat, record)));
       if (results.some((result) => result.status === "rejected")) throw unavailable();
     };
@@ -126,7 +128,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       }
       return resume(chat, record);
     };
-    return { rewind, recover, pending, skipped, enabled };
+    return { rewind, recover, pending, skipped, review, enabled };
   };
   return { attach, enabled, proposal, blocked };
 }

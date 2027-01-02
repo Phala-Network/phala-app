@@ -658,6 +658,7 @@ fn revocation_during_staging_reports_the_interruption_and_forgets_the_file() {
             let mut entry = journal::Entry {
                 change: None,
                 undone: false,
+                uncertain: false,
                 at: SystemTime::now(),
                 chat: "one".into(),
                 run: "r".into(),

@@ -159,6 +159,10 @@ impl<'a> Open<'a> {
         if self.bytes()? != from {
             return Err(denied());
         }
+        self.write_verified(to)
+    }
+
+    fn write_verified(&mut self, to: &[u8]) -> io::Result<()> {
         checkpoint("compare");
         self.file.rewind()?;
         let (a, b) = to.split_at(to.len() / 2);
@@ -197,6 +201,7 @@ impl Store<'_> {
         input: Value,
         until: u64,
         approved: bool,
+        before_compare: impl FnOnce(),
     ) -> io::Result<Value> {
         let lock = self.writer(run)?;
         let _writer = lock.lock().map_err(|_| denied())?;
@@ -285,6 +290,7 @@ impl Store<'_> {
             change: Some([before, after]),
             result: None,
             undone: false,
+            uncertain: false,
         };
         let check = |p: &mut Permissions| {
             if p.grant(run, input.folder, until)? != &grant
@@ -311,16 +317,21 @@ impl Store<'_> {
             return Ok(result);
         }
         checkpoint("edit-intent");
+        before_compare();
         let [from, to] = entry.change.as_ref().ok_or_else(denied)?;
-        let ok = self
-            .with(false, |_, p| check(p))
-            .and_then(|_| file.publish(from.as_bytes(), to.as_bytes()));
-        if ok.is_err() {
+        // A foreign save before we started cannot be a partial write of ours,
+        // even when its first bytes happen to be the requested replacement.
+        let answer = if self.with(false, |_, p| check(p)).is_err()
+            || !file.bytes().is_ok_and(|bytes| bytes == from.as_bytes())
+        {
+            refused(step, "File or permission changed. Read again.")
+        } else if file.write_verified(to.as_bytes()).is_err() {
             drop(file);
             drop(_turn);
             return self.settle(&chat, run, step);
-        }
-        let answer = changed(step);
+        } else {
+            changed(step)
+        };
         entry.result = Some(answer.clone());
         self.note(&entry)?;
         checkpoint("edit-result");
@@ -358,6 +369,7 @@ impl Store<'_> {
             ))
         };
         let result = recover().unwrap_or_else(|_| {
+            entry.uncertain = true;
             refused(
                 &entry.step,
                 "Could not verify this change. Backup kept. Check the file.",

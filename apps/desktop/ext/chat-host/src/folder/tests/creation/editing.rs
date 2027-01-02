@@ -217,14 +217,45 @@ fn two_chats_two_windows_and_an_editor() {
         read(store, "r", path);
         let input = json!({"folder":0,"path":path,"before":"r","after":"new"});
         assert!(store
-            .edit("r", "manual", input.clone(), UNTIL, false)
+            .edit("r", "manual", input.clone(), UNTIL, false, || {})
             .is_err());
         fs::write(&file, "r from someone else").unwrap();
         assert_eq!(
-            store.edit("r", "manual", input, UNTIL, true).unwrap()["error"],
+            store
+                .edit("r", "manual", input, UNTIL, true, || {})
+                .unwrap()["error"],
             "refused"
         );
         assert_eq!(fs::read(&file).unwrap(), b"r from someone else");
+    });
+}
+
+#[test]
+fn competing_save_after_the_backup_is_not_a_partial_write() {
+    with_store(|store, root| {
+        let path = root.join("notes.txt");
+        fs::write(&path, "original").unwrap();
+        read(store, "r", "notes.txt");
+        let input = json!({"folder":0,"path":"notes.txt","before":"original","after":"new text"});
+        let result = store
+            .edit("r", "race", input, UNTIL, true, || {
+                let other = fs::write(&path, "newginal");
+                #[cfg(windows)]
+                assert!(other.is_err());
+                #[cfg(unix)]
+                other.unwrap();
+            })
+            .unwrap();
+        #[cfg(windows)]
+        {
+            assert!(result["error"].is_null());
+            assert_eq!(fs::read(path).unwrap(), b"new text");
+        }
+        #[cfg(unix)]
+        {
+            assert_eq!(result["error"], "refused");
+            assert_eq!(fs::read(path).unwrap(), b"newginal");
+        }
     });
 }
 
@@ -413,7 +444,7 @@ fn crash_and_resume() {
             }
             let recovered = store.recovery().unwrap();
             if rewind {
-                let mut record = recovered["one"].clone();
+                let mut record = recovered["rewinds"]["one"].clone();
                 if stage != "done" {
                     assert_eq!(record["data"]["revision"], 12);
                     assert_eq!(record["data"]["draft"]["text"], "Another question");
@@ -428,7 +459,7 @@ fn crash_and_resume() {
                 }
                 assert!(!docs.join("new.txt").exists(), "{stage}");
                 assert_eq!(fs::read(&file).unwrap(), OLD.as_bytes(), "{stage}");
-                assert_eq!(store.recovery().unwrap(), json!({}));
+                assert_eq!(store.recovery().unwrap()["rewinds"], json!({}));
             } else {
                 let answer = store.outcome("one", "r", "change").unwrap();
                 let expected = match stage {
@@ -442,6 +473,7 @@ fn crash_and_resume() {
                 } else {
                     assert_eq!(answer["error"].is_null(), expected == NEW, "{stage}");
                     if stage == "foreign" {
+                        assert_eq!(recovered["review"]["one"], json!(["a.md"]));
                         assert!(answer["text"].as_str().unwrap().contains("Backup kept"));
                     }
                     assert_eq!(change(&store, "r", "change", "a.md", OLD, NEW), answer);

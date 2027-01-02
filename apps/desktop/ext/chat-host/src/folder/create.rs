@@ -331,6 +331,7 @@ impl Store<'_> {
         let mut entry = Entry {
             change: None,
             undone: false,
+            uncertain: false,
             at: SystemTime::now(),
             chat,
             run: run.into(),

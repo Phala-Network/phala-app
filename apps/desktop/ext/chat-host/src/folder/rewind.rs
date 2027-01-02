@@ -18,7 +18,13 @@ impl Store<'_> {
         for (chat, run, step) in pending {
             self.outcome(&chat, &run, &step)?;
         }
-        self.with(false, |_, p| Ok(json!(p.journal.rewinds)))
+        self.with(false, |_, p| {
+            let mut review = HashMap::<&str, Vec<&str>>::new();
+            for entry in p.journal.entries.iter().filter(|e| e.uncertain) {
+                review.entry(&entry.chat).or_default().push(&entry.path);
+            }
+            Ok(json!({"rewinds":p.journal.rewinds,"review":review}))
+        })
     }
 
     pub fn rewind(

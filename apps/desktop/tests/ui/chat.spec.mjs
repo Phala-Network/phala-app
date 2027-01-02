@@ -3266,25 +3266,36 @@ for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]]) {
   });
 }
 
-test("a document with formulas is written in as Markdown, with Undo", async ({ page }) => {
+test("a document keeps its formulas through typing, Undo and download", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page);
   await page.getByRole("button", { name: "The quadratic formula" }).first().press("Enter");
   await page.getByRole("button", { name: "More actions" }).last().click();
   await page.getByRole("menuitem", { name: "Edit as document" }).click();
-  const field = page.getByRole("textbox", { name: "Text of the document" }), undo = page.getByRole("button", { name: "Undo", exact: true });
-  const before = await field.inputValue();
+  const editor = page.getByTestId("document"), undo = page.getByRole("button", { name: "Undo", exact: true });
+  await expect(editor.getByLabel(/^a, x, squared/)).toBeVisible();
+  await expect(editor.getByRole("img", { name: /start fraction, minus, b, plus minus, square root of/ })).toBeVisible();
   await expect(undo).toBeDisabled();
-  await field.press("ControlOrMeta+End");
-  await field.pressSequentially(" More");
-  await expect(field).toHaveValue(`${before} More`);
-  await expectAccessible(page, "a document as Markdown");
+  await editor.getByText("The quadratic formula solves").click();
+  await page.keyboard.press("Home");
+  await page.keyboard.type("More ");
+  await expect(editor).toContainText("More The quadratic formula");
+  await expectAccessible(page, "a document with formulas");
   await undo.click();
-  await expect(field).toHaveValue(before);
+  await expect(editor).not.toContainText("More ");
   // What does not fit is refused whole.
-  await field.fill("x".repeat(100_001));
+  await page.context().grantPermissions(["clipboard-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText("x".repeat(100_001)));
+  await editor.getByText("The quadratic formula solves").click();
+  await page.keyboard.press("ControlOrMeta+v");
   await expect(page.getByText(/This was not added/).first()).toBeVisible();
-  await expect(field).toHaveValue(before);
+  await page.getByRole("button", { name: "Save the file" }).click();
+  const word = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: "Save as Word (.docx)" }).click();
+  const xml = unzip(await readFile(await (await word).path()))["word/document.xml"];
+  expect(xml).toContain("ax^2 + bx + c = 0");
+  expect(xml).toContain("x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}");
+  expect(xml).not.toContain("xxxx");
 });
 
 test("the last words in a long document are kept when it is closed at once", async ({ page }) => {

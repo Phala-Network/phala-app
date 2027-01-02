@@ -5,12 +5,13 @@ import { characterCount, createRichEditor, defineExtension, RichEditorPlugin, ty
 import { MAX_DOCUMENT } from "../engine/documents";
 import { MAX_STORED } from "../engine/stored";
 import { isHeavy, readReply } from "../markdown-document";
+import { equations, isEquation, readEquations, writeEquations } from "./WritingMath";
 
 /** The blocks that know where they came from. */
-const BLOCKS = ["paragraph", "heading", "blockquote", "bulletList", "orderedList", "taskList", "codeBlock", "horizontalRule", "table"];
+const BLOCKS = ["paragraph", "heading", "blockquote", "bulletList", "orderedList", "taskList", "codeBlock", "horizontalRule", "table", "blockMath"];
 const extensions = [
   // Pictures are left out: the editor would load them, which tells their server who reads. Nor does it write other marks than were typed.
-  StarterKit.configure({ image: false, trailingNode: false, typography: false, link: { openOnClick: false } }), TableKit,
+  StarterKit.configure({ image: false, trailingNode: false, typography: false, link: { openOnClick: false } }), TableKit, ...equations,
   defineExtension({ name: "origin", addGlobalAttributes: () => [{ types: BLOCKS, attributes: { block: { default: null, rendered: false } } }] }),
 ];
 
@@ -28,10 +29,10 @@ const written = () => {
     code || found === "\\\\" ? found : inside !== undefined && !/^[ x]?$/i.test(inside) ? `[${inside}]` : `&#91;${found.slice(2)}`);
   return hasFormula(readReply(text).blocks) ? text.replace(/(`+)[^]*?[^`]\1(?!`)|\$/g, (found) => found === "$" ? "\\$" : found) : text;
 };
-const markdownOf = (content: readonly RichNodeJSON[]): string => {
-  scratch().setContent({ type: "doc", content: [...content] });
+const markdownOf = (content: readonly RichNodeJSON[]): string => writeEquations(content, (nodes) => {
+  scratch().setContent({ type: "doc", content: nodes });
   return written();
-};
+});
 
 interface Piece {
   /** With all its letters. */
@@ -67,14 +68,23 @@ function piecesIn(text: string): { lead: string; pieces: Piece[] } {
   return { lead: text.slice(0, spans[0]?.from), pieces: spans.map(({ from, to }, index) => ({ source: text.slice(from, to), gap: text.slice(to, spans[index + 1]?.from) })) };
 }
 
-/** What is read, without the room between the items of a list: it depends on what follows, and the editor writes it in its own way. */
-const form = (blocks: readonly TextViewBlock[]) => JSON.stringify(blocks).replace(/"loose":(?:true|false),/g, "");
+/** Compare all fields except list spacing, which depends on what follows.
+ * On the web, NSH and readReply can return the same fields in different orders. */
+const form = (blocks: readonly TextViewBlock[]) => JSON.stringify(blocks, (key, value: unknown) => {
+  if (key === "loose") return undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
+});
 
-/** What the editor makes of a text. Nothing when what it would write is not the same document: one with a formula, a picture, HTML or a footnote. */
+/** What the editor makes of a text. Nothing when what it would write is not the same document: one with a picture, HTML or a footnote. */
 function held(text: string): readonly RichNodeJSON[] | undefined {
   const { blocks, footnotes } = readReply(text);
   const read = form(blocks);
-  if (footnotes?.length || hasFormula(blocks)) return undefined;
+  if (footnotes?.length) return undefined;
+  if (read.includes('"type":"math"')) {
+    const nodes = readEquations(text, blocks, nodesOf);
+    return nodes && form(readReply(markdownOf(nodes)).blocks) === read ? nodes : undefined;
+  }
   const nodes = nodesOf(text);
   return form(readReply(written()).blocks) === read ? nodes : undefined;
 }
@@ -92,9 +102,9 @@ export interface Writing {
 }
 
 /** How long a node is, as ProseMirror counts. */
-const sizeOf = (node: RichNodeJSON): number => node.type === "text" ? node.text!.length : ["hardBreak", "horizontalRule"].includes(node.type) ? 1
+const sizeOf = (node: RichNodeJSON): number => node.type === "text" ? node.text!.length : isEquation(node) || ["hardBreak", "horizontalRule"].includes(node.type) ? 1
   : 2 + (node.content ?? []).reduce((sum, child) => sum + sizeOf(child), 0);
-const isInline = ({ type }: RichNodeJSON) => type === "text" || type === "hardBreak";
+const isInline = ({ type }: RichNodeJSON) => type === "text" || type === "hardBreak" || type === "inlineMath";
 
 /** The paragraphs, headings, cells and code of a document, with their places. */
 function runsOf(nodes: readonly RichNodeJSON[] = [], at = 0, runs: { from: number; text: string }[] = []): typeof runs {
@@ -128,7 +138,7 @@ export function positionMap(before: string, after: string) {
 
 // One code unit per editor position, including the two edges of a block.
 export const positions = (nodes: readonly RichNodeJSON[]): string => nodes.map((node) =>
-  node.text ?? (sizeOf(node) === 1 ? "\n" : "\u0002" + positions(node.content ?? []) + "\u0003")).join("");
+  isEquation(node) ? "\ufffc" : node.text ?? (sizeOf(node) === 1 ? "\n" : "\u0002" + positions(node.content ?? []) + "\u0003")).join("");
 
 /** Translate text positions to and from the Markdown, skipping block edges and markup. */
 export function sourcePositions(session: RichEditorSession, markdown: string) {
@@ -147,6 +157,13 @@ export function sourcePositions(session: RichEditorSession, markdown: string) {
           spans.push({ rich: rich + i, plain: at, length });
           plain = at + length;
           i += length;
+        }
+      } else if (isEquation(node) && typeof node.attrs?.source === "string") {
+        const start = markdown.indexOf(node.attrs.source, plain);
+        if (start >= 0) {
+          spans.push({ rich, plain: start, length: 0 });
+          plain = start + node.attrs.source.length;
+          spans.push({ rich: rich + 1, plain, length: 0 });
         }
       } else if (node.content) walk(node.content, rich + 1);
       rich += sizeOf(node);
@@ -261,7 +278,7 @@ export function openWriting(markdown: string, onFull?: () => void): Writing | un
       const runs = runsOf(nodes).filter((run) => run.from + run.text.length > from && run.from < to);
       let one = inside;
       while (one.length === 1 && one[0]!.content && !one[0]!.content.some(isInline)) one = one[0]!.content;
-      const text = markdownOf(runs.length === 1 && one[0]?.type !== "codeBlock" ? [{ type: "paragraph", content: one[0]?.content ?? one }] : inside);
+      const text = markdownOf(runs.length === 1 && one.length === 1 && one[0]?.type !== "codeBlock" ? [{ type: "paragraph", content: one[0]?.content ?? one }] : inside);
       const end = nodes.reduce((sum, node) => sum + sizeOf(node), 0);
       return text.trim() ? { text, before: session.textBetween(0, from, "\n"), after: session.textBetween(to, end, "\n"), from, to } : undefined;
     },
@@ -296,6 +313,10 @@ export function rangeOf(session: RichEditorSession): { from: number; to: number 
   const { anchor = 0, head = 0, type } = session.selection as { type?: string; anchor?: number; head?: number };
   // Everything, as Ctrl+A selects it.
   if (type === "all") return { from: 0, to: session.characters("nodeSize") };
+  if (type === "node") {
+    const node = session.nodeAt(anchor);
+    if (node && isEquation(node)) return { from: anchor, to: anchor + 1 };
+  }
   return type === "text" ? { from: Math.min(anchor, head), to: Math.max(anchor, head) } : { from: 0, to: 0 };
 }
 

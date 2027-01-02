@@ -1526,7 +1526,7 @@
   "document.unsavedFull": "此聊天已有 %{count} 个文档。删除另一个后，这个才会保存。",
   "document.tooLarge": "这条回复太长，无法编辑。",
   "document.tooLong": "一个文档最多 %{count} 个字符。这部分没有添加。",
-  "document.onlyPlain": "编辑器无法显示此文档的某些部分，例如公式或图片。你可以在这里修改它的 Markdown。",
+  "document.onlyPlain": "编辑器无法显示此文档的某些部分，例如图片或脚注。你可以在这里修改它的 Markdown。",
   "document.menu": "修改选中的文字",
   "document.own": "让 Phala 修改…",
   "document.updated": "已修改文档",

@@ -101,6 +101,9 @@ once per backend version.
   Steps keep their original indexes when the model switches between the computer,
   folders, linked pages and documents. A single document action opens the saved
   draft directly. Only the last change to each draft appears.
+  - The editor keeps inline and display equations as NSH atoms with their original
+    Markdown and uses the reply renderer. A document that cannot round-trip still
+    opens as Markdown. Word exports keep the TeX text of each formula.
   - Without `documents`, the editor, draft writer and rewrite requests stay out.
     Every Chat app still understands, syncs, imports and backs up those records,
     including drafts left by an earlier package on the device.

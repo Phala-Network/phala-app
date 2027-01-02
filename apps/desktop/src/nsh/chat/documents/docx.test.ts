@@ -29,3 +29,11 @@ test("headings and code that begin an item of a list have its number", async () 
   expect(document).toContain(`${number}<w:shd `);
   expect(new TextDecoder().decode(await zip.read("word/numbering.xml"))).toContain('<w:startOverride w:val="3"/>');
 });
+
+test("a document with formulas keeps its Word table and the TeX text", async () => {
+  const markdown = "Area of $S_1$:\n\n| Length | Width |\n|---|---|\n| 3 | 2 |\n\n$$\nS = a \\times b\n$$";
+  const zip = openZip(toDocx(TextView.parse(markdown)), 1e7);
+  const xml = new TextDecoder().decode(await zip.read("word/document.xml"));
+  expect(xml).toContain("<w:tbl>");
+  expect(await text(markdown)).toBe("Area of S_1:\nLength\tWidth\n3\t2\n\nS = a \\times b");
+});

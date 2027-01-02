@@ -1526,7 +1526,7 @@
   "document.unsavedFull": "This chat already has %{count} documents. This one is saved once you delete another.",
   "document.tooLarge": "This reply is too long to be edited.",
   "document.tooLong": "A document takes up to %{count} letters. This was not added.",
-  "document.onlyPlain": "The editor cannot show some parts of this document, such as formulas or pictures. You can change its Markdown here.",
+  "document.onlyPlain": "The editor cannot show some parts of this document, such as pictures or footnotes. You can change its Markdown here.",
   "document.menu": "Change the selected text",
   "document.own": "Edit with Phala…",
   "document.updated": "Document updated",

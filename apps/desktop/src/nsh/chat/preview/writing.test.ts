@@ -88,12 +88,79 @@ test("nothing of one document comes into another, whatever letters somebody type
   }
 });
 
+test("a letter with a table and formulas stays formatted when the text around them changes", () => {
+  const letter = "# Area\n\n| Side | Length |\n|---|---|\n| A | 3 |\n\nUse $x_1$ here.\n\n$$\nS = a \\times b\n$$";
+  const writing = openWriting(letter);
+  if (!writing) throw new Error("Expected a formatted letter");
+  typeAfter(writing, "Use", " only");
+  typeAfter(writing, "here", " now");
+  const typed = letter.replace("Use $x_1$ here", "Use only $x_1$ here now");
+  expect(writing.read()).toBe(typed);
+  const revised = typed.replace("Use only", "Take").replace("x_1", "y_{12}");
+  expect(writing.revise(revised)).toBe(true);
+  expect(writing.read()).toBe(revised);
+  writing.session.run(undo());
+  expect(writing.read()).toBe(typed);
+  const reopened = openWriting(writing.read());
+  expect(reopened?.read()).toBe(typed);
+  reopened?.dispose();
+  writing.dispose();
+});
+
+test("a formula in a passage goes to the model with its exact source and comes back as one undoable edit", () => {
+  const text = "Use \\( x_1 \\) twice, then $x_1$.";
+  const writing = openWriting(text);
+  if (!writing) throw new Error("Expected a formatted paragraph");
+  const { session } = writing;
+  expect(session.getText()).toBe(text);
+  session.run(setTextSelection(5, 12));
+  const passage = writing.passage();
+  if (!passage) throw new Error("Expected a selection");
+  expect(passage.text).toBe("\\( x_1 \\) twice");
+  expect(writing.replace("$z^2$ once", passage)).toBe(true);
+  expect(writing.read()).toBe("Use $z^2$ once, then $x_1$.");
+  session.run(undo());
+  expect(writing.read()).toBe(text);
+  writing.dispose();
+});
+
+test("a display formula is part of a selected passage even if it is its last block", () => {
+  const text = "The total is\n\n$$x+y$$";
+  const writing = openWriting(text);
+  if (!writing) throw new Error("Expected a formatted equation");
+  writing.session.run(selectAll());
+  expect(writing.passage()?.text).toBe(text);
+  writing.dispose();
+});
+
+test("a model changing two lines leaves formulas just outside the selection intact", () => {
+  const writing = openWriting("$x$First\n\nLast$y$");
+  if (!writing) throw new Error("Expected two paragraphs");
+  writing.session.run(setTextSelection(2, 13));
+  const passage = writing.passage();
+  if (!passage) throw new Error("Expected a passage");
+  expect(passage.text).toBe("First\n\nLast");
+  expect(writing.replace("Next", passage)).toBe(true);
+  expect(writing.read()).toBe("$x$Next$y$");
+  writing.dispose();
+});
+
+test("currency and code stay literal next to a formula, including in a table", () => {
+  for (const text of ["Pay $5 for $x$ today.", "Use `$x$` or $x$ today.", "| Cost |\n|---|\n| $x$ today |", "See today.\n\\[a \\times b\\]\nDone.", "See today.\n$$x^2$$\nDone."]) {
+    const writing = openWriting(text);
+    if (!writing) throw new Error(text);
+    typeAfter(writing, "today", " only");
+    expect(readReply(writing.read()).blocks).toEqual(readReply(text.replace("today", "today only")).blocks);
+    writing.dispose();
+  }
+});
+
 test("what the editor cannot hold as it is opens as its source", () => {
-  for (const text of ["Let $x_1$ be given", "$$\nx = 1\n$$", "A fact[^1].\n\n[^1]: Its note.", "See [the page][p].\n\n[p]: https://x.test", "x<sub>2</sub>", "<details><summary>More</summary>x</details>", "| a |\n|---|\n| b<br>c |",
+  for (const text of ["$x$ and ![a](https://x.test/a.png)", "A fact[^1].\n\n[^1]: Its note.", "See [the page][p].\n\n[p]: https://x.test", "x<sub>2</sub>", "<details><summary>More</summary>x</details>", "| a |\n|---|\n| b<br>c |",
     "![a](https://x.test/a.png)", "Words ![a](https://x.test/a.png) go on", "[![a](https://x.test/a.png)](https://x.test)", "- item ![a][1]\n\n[1]: https://x.test/a.png", '<img src="https://x.test/a.png">', "| a |\n|---|\n| ![a](https://x.test/a.png) |", "x".repeat(300_001)]) expect([text.slice(0, 80), openWriting(text)]).toEqual([text.slice(0, 80), undefined]);
   // Nor does it come in with what a model wrote.
   const writing = openWriting("Hello")!;
-  expect([writing.replace("![b](https://x.test/b.png)", { from: 1, to: 1 }), writing.replace("$x$", { from: 1, to: 1 }), writing.read()]).toEqual([false, false, "Hello"]);
+  expect([writing.replace("![b](https://x.test/b.png)", { from: 1, to: 1 }), writing.replace("$x$ ![b](https://x.test/b.png)", { from: 1, to: 1 }), writing.read()]).toEqual([false, false, "Hello"]);
   writing.dispose();
 });
 

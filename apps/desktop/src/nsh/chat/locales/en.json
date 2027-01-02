@@ -757,6 +757,7 @@
   "links.doneUntitled": "Read a page at %{site}",
   "links.whole": "All the text we received: %{count} characters.",
   "links.beginning": "Only the beginning: %{count} characters.",
+  "links.shortened": "Page shortened.",
   "links.stored": "A stored copy, which may be out of date.",
   "links.unfinished": "The page at %{site} was not read to the end.",
   "links.notLinked": "The model asked for a page that it was not offered. Nothing was opened.",

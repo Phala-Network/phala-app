@@ -757,6 +757,7 @@
   "links.doneUntitled": "已读取 %{site} 的网页",
   "links.whole": "我们收到的全部文字，共 %{count} 个字符。",
   "links.beginning": "仅开头部分，共 %{count} 个字符。",
+  "links.shortened": "网页内容已缩短。",
   "links.stored": "这是已存的副本，可能不是最新内容。",
   "links.unfinished": "%{site} 的网页没有读取完成。",
   "links.notLinked": "模型请求了一个没有提供给它的网页，没有打开任何内容。",

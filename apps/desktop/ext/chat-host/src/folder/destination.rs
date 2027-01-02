@@ -71,12 +71,24 @@ fn allowed(part: &str) -> bool {
 
 // The picker can grant a root containing emoji variation selectors or
 // joiners. Only model-supplied components need the stricter display rule.
-fn visible(part: &str) -> bool {
-    allowed(part) && !part.contains(invisible)
+fn visible(part: &str, moving: bool) -> bool {
+    allowed(part)
+        && !part.contains(|c| invisible(c) && !(moving && matches!(c, '\u{a0}' | '\u{202f}')))
 }
 
 pub(super) fn relative(path: &str) -> bool {
-    path.len() <= 2048 && path.split('/').count() <= 32 && path.split('/').all(visible)
+    checked(path, false)
+}
+
+#[cfg(feature = "folder-move")]
+pub(super) fn movable(path: &str) -> bool {
+    checked(path, true)
+}
+
+fn checked(path: &str, moving: bool) -> bool {
+    path.len() <= 2048
+        && path.split('/').count() <= 32
+        && path.split('/').all(|part| visible(part, moving))
 }
 
 // On Windows canonicalize uses GetFinalPathNameByHandleW and exposes the
@@ -101,14 +113,22 @@ pub(super) fn root(path: &Path) -> bool {
 // alias. Check the directories we actually opened, including ancestors of
 // the destination. A literal tilde in a long name is harmless.
 #[cfg(windows)]
-pub(super) fn opened(picked: &cap_std::fs::Dir, parent: &cap_std::fs::Dir) -> std::io::Result<()> {
+pub(super) fn opened(
+    picked: &cap_std::fs::Dir,
+    parent: &cap_std::fs::Dir,
+    moving: bool,
+) -> std::io::Result<()> {
     use std::io::ErrorKind::InvalidFilename;
     let long =
         |dir: &cap_std::fs::Dir| winx::file::get_file_path(&dir.try_clone()?.into_std_file());
     let base = long(picked)?;
     let path = long(parent)?;
     let parts = path.strip_prefix(&base).map_err(|_| InvalidFilename)?;
-    if !local(&base) || !root(&base) || !parts.iter().all(|name| name.to_str().is_some_and(visible))
+    if !local(&base)
+        || !root(&base)
+        || !parts
+            .iter()
+            .all(|name| name.to_str().is_some_and(|s| visible(s, moving)))
     {
         return Err(InvalidFilename.into());
     }

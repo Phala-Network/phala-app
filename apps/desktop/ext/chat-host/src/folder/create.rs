@@ -139,7 +139,7 @@ impl Input {
     }
 }
 
-fn split(path: &str) -> (&str, &str) {
+pub(super) fn split(path: &str) -> (&str, &str) {
     path.rsplit_once('/').unwrap_or(("", path))
 }
 pub(super) fn hash(bytes: &[u8]) -> String {
@@ -200,6 +200,7 @@ impl Store<'_> {
                 .find(run, step)
                 .filter(|e| {
                     e.chat == chat
+                        && !e.moved()
                         && !e.undone
                         && e.result.as_ref().is_some_and(|r| r["error"].is_null())
                 })
@@ -251,6 +252,10 @@ impl Store<'_> {
             return self.reconcile(entry, grant);
             #[cfg(not(feature = "folder-edit"))]
             return Err(denied());
+        }
+        #[cfg(feature = "folder-move")]
+        if entry.moved() {
+            return self.settle_moves(&entry, grant);
         }
         let verified = grant.ok_or_else(denied).and_then(|grant| {
             let root = grant.open().map_err(|_| denied())?;
@@ -339,6 +344,8 @@ impl Store<'_> {
         }
         let mut entry = Entry {
             kind: journal::Kind::Made,
+            #[cfg(feature = "folder-move")]
+            stamp: None,
             size: 0,
             previous: String::new(),
             undone: false,
@@ -463,7 +470,7 @@ impl Entry {
         let (parent, name) = split(&self.path);
         let dir = root.directory(parent)?;
         #[cfg(windows)]
-        destination::opened(&root.dir, &dir)?;
+        destination::opened(&root.dir, &dir, false)?;
         let directory = identity(&dir.dir_metadata()?);
         let mut options = OpenOptions::new();
         options
@@ -511,7 +518,7 @@ impl Entry {
                 return Err(denied());
             }
             #[cfg(windows)]
-            destination::opened(&root.dir, &dir)?;
+            destination::opened(&root.dir, &dir, false)?;
             check()?;
             #[cfg(unix)]
             rustix::fs::renameat_with(
@@ -544,6 +551,15 @@ impl Entry {
 pub(super) fn checkpoint(_stage: &str) {
     #[cfg(test)]
     if std::env::var("CHAT_TEST_KILL").as_deref() == Ok(_stage) {
-        std::process::abort();
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static VISIT: AtomicUsize = AtomicUsize::new(1);
+        if VISIT.fetch_add(1, Ordering::Relaxed)
+            == std::env::var("CHAT_TEST_VISIT")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(1)
+        {
+            std::process::abort();
+        }
     }
 }

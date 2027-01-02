@@ -83,6 +83,10 @@ test("the document readers handle folder data and text search returns matching l
   }
   expect((await ask(step("", "folder_search", { by: "text", query: "thuRsDAY" }))).text).toBe('agenda.md {"start":1} | Thursday\nword.docx {"start":1} | Thursday\ndates.pdf {"page":1,"start":1} | Thursday');
   expect((await ask(step("", "folder_search", { by: "name", query: "costs" }))).text).toBe("costs.xlsx");
+  const control = host.control;
+  host.control = (account, request) => JSON.parse(request).action === "list"
+    ? Promise.resolve(JSON.stringify({ paths: ["agenda.md"], truncated: true, omitted: 2 })) : control(account, request);
+  expect((await ask(step("", "folder_list"))).text).toBe("[Names omitted: 2]\nagenda.md\n[Partial result]");
   const big = (await ask(step("big.txt"))).text;
   expect(utf8(JSON.stringify(big)).length <= 32768).toBe(true);
   expect(big).toContain("Partial");

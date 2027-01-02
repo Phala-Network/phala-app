@@ -1,9 +1,7 @@
 // Folders as a place where the open chat works: what the menu under the message box offers of them, and what is said when they cannot be used. Only in apps that can use folders.
 import { type Action, type ActionSection, icons } from "../ui";
-import { choose } from "../ui/alert";
 import { notify } from "../ui/Notifications";
 import type { Reason } from "./Composer";
-import type { Chosen } from "./engine/folder-read";
 import { sentences, t } from "./i18n";
 import type { Asks, ChatStore } from "./store";
 
@@ -20,12 +18,6 @@ async function takeOff(store: ChatStore, ids: readonly string[]) {
   for (const id of ids) await store.folders!.remove(chat, id);
 }
 
-/** What a folder is allowed for: also what it stays allowed for, whatever the service offers later. */
-const NOTICE = { read: "folder.notice", create: "folder.noticeWrite", change: "folder.noticeEdit" } as const;
-const allow = async ({ name, path, scope }: Chosen) => await choose({
-  title: t("folder.allowTitle", { name }), description: path, note: t(NOTICE[scope]), answers: [{ id: "allow", label: t("folder.allow") }], cancel: t("common.cancel"),
-}) === "allow";
-
 async function add(store: ChatStore, id: string) {
   const chat = store.selected().id;
   if (!store.unsent.chooseFolders([...store.unsent.folders(chat), id], chat)) await store.folders!.add(chat, id);
@@ -34,7 +26,7 @@ async function add(store: ChatStore, id: string) {
 /** The system's picker adds to a chat. For one not begun the draft keeps it instead, as that chat ends when it is left. */
 async function pick(store: ChatStore) {
   const chat = store.selected().id;
-  await store.folders!.choose(chat, allow);
+  await store.folders!.choose(chat);
   const picked = store.folders!.selected(chat).map(({ id }) => id);
   if (!picked.length || !store.unsent.chooseFolders([...new Set([...store.unsent.folders(chat), ...picked])], chat)) return;
   for (const id of picked) await store.folders!.remove(chat, id);

@@ -10,6 +10,9 @@ export async function selectFeatures(directory, target, features = targets[targe
   const read = features.includes("folder-read");
   const create = features.includes("folder-create");
   const edit = features.includes("folder-edit");
+  const move = features.includes("folder-move");
+  if (move && !edit) throw new Error("Moving files needs folder-edit");
+  await copyFile(path.join(root, folder, move ? "with-folder-move.ts" : "folder-move.ts"), path.join(directory, folder, "folder-move.ts"));
   if (edit && !create) throw new Error("Text changes need folder-create");
   for (const file of ["folder-edit.ts", "folder-edit-ui.ts"]) await copyFile(path.join(root, folder, edit ? `with-${file}` : file), path.join(directory, folder, file));
   if (create && !read) throw new Error("New files need folder-read");

@@ -17,10 +17,10 @@ fn only_bounded_documents_under_the_open_directory() {
         .unwrap()
         .set_len(11 * 1024 * 1024)
         .unwrap();
-    assert_eq!(root.list("", None).unwrap().paths, ["notes/"]);
-    assert_eq!(root.list("", Some("REPORT")).unwrap().paths.len(), 6);
+    assert_eq!(root.list("", None, false).unwrap().paths, ["notes/"]);
+    assert_eq!(root.list("", Some("REPORT"), false).unwrap().paths.len(), 6);
     assert_eq!(
-        root.list("", Some("port.md")).unwrap().paths,
+        root.list("", Some("port.md"), false).unwrap().paths,
         ["notes/report.md"]
     );
     for bad in [
@@ -37,7 +37,7 @@ fn only_bounded_documents_under_the_open_directory() {
     ] {
         assert!(root.read(bad, || {}).is_err(), "{bad}");
     }
-    assert!(root.list("..", None).is_err());
+    assert!(root.list("..", None, false).is_err());
 }
 
 #[cfg(unix)]
@@ -59,7 +59,7 @@ fn no_links_devices_sockets_or_pipes() {
         .status()
         .unwrap()
         .success());
-    assert!(root.list("", Some("")).unwrap().paths.is_empty());
+    assert!(root.list("", Some(""), false).unwrap().paths.is_empty());
     for bad in [
         "up/secret.txt",
         "link.txt",
@@ -128,6 +128,7 @@ fn approval_is_local_to_this_chat_and_the_result_survives_restart_until_revocati
     let id = picked["id"].as_str().unwrap().to_owned();
     let begin = |chat: &str| Action::Begin {
         create: false,
+        moving: false,
         edit: false,
         folders: None,
         chat: chat.into(),
@@ -267,6 +268,7 @@ fn expiry_rewrites_the_sealed_journal_and_sign_out_forgets_the_account() {
                 "a",
                 Action::Begin {
                     create: false,
+                    moving: false,
                     edit: false,
                     folders: None,
                     run: run.into(),
@@ -341,6 +343,7 @@ fn a_stuck_read_holds_neither_permissions_nor_other_files_and_is_rechecked() {
         store
             .control(Action::Begin {
                 create: false,
+                moving: false,
                 edit: false,
                 folders: None,
                 chat: chat.into(),
@@ -491,6 +494,7 @@ fn changed_device_needs_a_new_pick_and_never_transfers_an_existing_run() {
     };
     let begin = |run: &str| Action::Begin {
         create: false,
+        moving: false,
         edit: false,
         folders: None,
         chat: "one".into(),
@@ -534,7 +538,7 @@ fn junctions_hard_links_and_alternate_streams_are_not_documents() {
         .unwrap()
         .success());
     let root = Root::open(&child).unwrap();
-    assert_eq!(root.list("", Some("")).unwrap().paths, ["plain.txt"]);
+    assert_eq!(root.list("", Some(""), false).unwrap().paths, ["plain.txt"]);
     assert_eq!(root.read("plain.txt", || {}).unwrap(), b"plain");
     for path in [
         "junction/secret.txt",

@@ -642,7 +642,9 @@ fn rewind_does_only_what_was_approved_and_names_the_rest() {
         };
         assert!(prepare(Value::Null).is_err());
         // Put back was agreed to, which is not the trash.
-        prepare(json!({"plan":"back","mine":"back"})).unwrap();
+        let mut agreement = approved(store);
+        agreement["mine"][0]["action"] = json!("back");
+        prepare(agreement).unwrap();
         assert_eq!(phase(store, "files")["skipped"], json!(["mine.md"]));
         assert_eq!(fs::read(mine).unwrap(), made);
         assert_eq!(fs::read(file).unwrap(), b"one");

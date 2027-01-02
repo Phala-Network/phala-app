@@ -18,7 +18,7 @@ export interface Change {
   below: readonly string[];
 }
 /** A file that a rewind would touch. `kept`: it stays as it is. */
-export interface Rewound { path: string; created: boolean; kept: boolean; /** Its folder, and the steps to undo. Without them it cannot be put back here. */ grant?: string; steps?: readonly string[] }
+export interface Rewound { path: string; restore?: string; waiting?: boolean; moves?: readonly [string, string][]; created: boolean; kept: boolean; /** Its folder, and the steps to undo. Without them it cannot be put back here. */ grant?: string; steps?: readonly string[] }
 /** A file that was left out: with its folder where two of them have one of this path. */
 export type Left = string | { path: string; grant: string };
 /** How a rewind ended: what stayed as it was, that it is not finished, or that it never began. */
@@ -27,12 +27,24 @@ export type Outcome = readonly Left[] | "stopped" | "changed";
 type Decision = "files" | "endHere";
 type Undoing = "trash" | "back";
 
-const approvalOf = (files: readonly Rewound[]): Record<string, Undoing> =>
-  Object.fromEntries(files.flatMap(({ steps = [], created, kept }) => kept ? [] : steps.map((step) => [step, created ? "trash" : "back"])));
+export type Approval = Record<string, { grant: string; path: string; action: Undoing }[]>;
+const approvalOf = (files: readonly Rewound[]): Approval => {
+  const approved = new Map<string, Approval[string]>();
+  for (const { steps = [], grant, path, created, kept } of files) {
+    if (kept || !grant) continue;
+    for (const step of steps) {
+      const entries = approved.get(step) ?? [];
+      entries.push({ grant, path, action: created ? "trash" : "back" });
+      approved.set(step, entries);
+    }
+  }
+  return Object.fromEntries(approved);
+};
 /** Whether a rewind would now do something that the user did not read. */
 export const addsTo = (seen: readonly Rewound[], now: readonly Rewound[]) => {
   const known = approvalOf(seen);
-  return Object.entries(approvalOf(now)).some(([step, what]) => known[step] !== what);
+  return Object.entries(approvalOf(now)).some(([step, files]) => files.some(({ grant, path, action }) =>
+    !known[step]?.some((file) => file.grant === grant && file.path === path && file.action === action)));
 };
 
 interface Point {
@@ -43,8 +55,8 @@ interface Point {
   message: Draft;
   draft: Draft;
   runs: string[];
-  /** What the user agreed to, by step. Nothing else is undone. */
-  approved: Readonly<Record<string, Undoing>>;
+  /** What the person agreed to, by step and file. */
+  approved: Approval;
   /** Paths that files in several folders have. */
   twice?: string[];
   /** Files of this chat that this computer cannot put back. */
@@ -90,7 +102,7 @@ function located(bytes: Uint8Array, { before, after }: { before: string; after: 
 }
 
 /** Whether a step wrote to a file, or may have. */
-const mayHaveWritten = ({ name, state, error, output }: ToolPart) => (name === "folder_create" || name === "folder_edit")
+const mayHaveWritten = ({ name, state, error, output }: ToolPart) => (name === "folder_create" || name === "folder_edit" || name === "folder_move")
   && (state === "input-available" || !error || Boolean(output?.text?.startsWith("Could not verify")));
 
 const draftOf = ({ text, attachments, research }: ComposerDraft): Draft => ({ text, attachments, research });
@@ -132,10 +144,17 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       if (paths) next.set(chat, paths); else next.delete(chat);
       return next;
     });
+    type Receipt = Rewound & { grant: string; steps: string[] };
+    type Untouched = { untouched: true; path: string; steps: string[] };
+    const preview = async (chat: string, runs: string[]) => {
+      const receipts = await control<(Receipt | Untouched)[]>("preview", { chat, runs });
+      const files = receipts.filter((item): item is Receipt => !("untouched" in item));
+      return { files, receipts };
+    };
     /** Tells files of one path apart, by what is still to be undone. */
     const placed = async (chat: string, { runs, twice = [] }: Point, paths: readonly string[]): Promise<Left[]> => {
       if (!paths.some((path) => twice.includes(path))) return [...paths];
-      const files = await control<(Rewound & { grant: string })[]>("preview", { chat, runs });
+      const { files } = await preview(chat, runs);
       return paths.flatMap((path): Left[] => {
         const those = twice.includes(path) ? files.filter((file) => file.path === path) : [];
         return those.length ? those.map(({ grant }) => ({ path, grant })) : [path];
@@ -283,14 +302,24 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
     };
     const inspect = async (chat: string, messageId: string) => {
       const { later, runs } = from(chat, messageId);
-      const files = await control<(Rewound & { grant: string; steps: string[] })[]>("preview", { chat, runs });
+      const { files, receipts } = await preview(chat, runs);
       const known = new Set(files.flatMap(({ steps }) => steps));
+      const pairs = new Set(receipts.flatMap((item) => "untouched" in item
+        ? item.steps.map((step) => JSON.stringify([step, item.path]))
+        : (item.moves ?? []).map((pair) => JSON.stringify(pair))));
       const steps = later.flatMap(({ parts }) => parts).filter((part) => part.type === "tool");
       const placeOf = ({ input }: ToolPart) => `${input.folder} ${input.path}`;
       const listed = new Set(steps.filter(({ callId }) => known.has(callId)).map(placeOf));
       // Of another computer, of a folder that was taken off, or not certain.
-      const left = [...new Set(steps.flatMap((part) =>
-        mayHaveWritten(part) && typeof part.input.path === "string" && !listed.has(placeOf(part)) ? part.input.path : []))];
+      const left = [...new Set(steps.flatMap((part) => {
+        if (!mayHaveWritten(part)) return [];
+        if (part.name === "folder_move" && Array.isArray(part.input.moves)) {
+          return part.input.moves.map((pair) => pair?.to).filter((path): path is string =>
+            typeof path === "string" && !pairs.has(JSON.stringify([part.callId, path])));
+        }
+        const path = part.input.path;
+        return typeof path === "string" && !listed.has(placeOf(part)) ? [path] : [];
+      }))];
       return { files, left };
     };
     /** What a rewind to this message would do now. */

@@ -178,8 +178,9 @@ What the service does, stores and sees, and which claims hold, is in its
   themselves: it lets three devices do what people do while everything goes wrong that can.
 - **Queue** (`unsent.ts`). A message written during a reply goes once that reply is whole,
   or once it was stopped before the message was written. On reload it keeps the id of the
-  reply, the chosen model, project and computer setting. A change of project or computer
-  holds the message. A second device can finish the reply but has no copy of the queue.
+  reply, the chosen model, attachments and computer choice. It uses the chat's project when
+  it leaves. Turning the computer off for all chats takes effect immediately. A second device
+  can finish the reply but has no copy of the queue.
   One sent while the connection is being proven goes
   by itself after the proof. That permission belongs to the one message, is never
   stored, and ends with a failed proof, a stopped reply or a reload.

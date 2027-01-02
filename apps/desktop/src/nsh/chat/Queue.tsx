@@ -12,7 +12,7 @@ export function Queue(props: { store: ChatStore }) {
   const { unsent } = props.store;
   const about = () => {
     const hold = unsent.hold();
-    if (hold) return hold === "changed" || hold === "images" || hold === "picture" ? t(`queue.${hold}`) : countText(`queue.${hold}`, unsent.queue().length);
+    if (hold) return hold === "images" || hold === "picture" ? t(`queue.${hold}`) : countText(`queue.${hold}`, unsent.queue().length);
     return unsent.writing() ? t("queue.next") : t(props.store.proving() ? "queue.proving" : "queue.due");
   };
   const shown = signal(false);
@@ -43,7 +43,7 @@ export function Queue(props: { store: ChatStore }) {
         <View role="group" accessibilityLabel={t("queue.title")} class="rounded-(--radius-composer) bg-muted py-1.5">
           <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1 py-1 pl-4 pr-2">
             <Text role="status" class="min-w-0 flex-1 basis-40 text-xs leading-4" classList={{ "text-warning": Boolean(unsent.hold()), "text-muted-foreground": !unsent.hold() }}>{about()}</Text>
-            <If when={unsent.hold() && unsent.hold() !== "changed"}><Button size="xs" label={t("queue.go")} disabled={!props.store.ready()} onPress={() => unsent.sendQueued()} /></If>
+            <If when={unsent.hold()}><Button size="xs" label={t("queue.go")} disabled={!props.store.ready()} onPress={() => unsent.sendQueued()} /></If>
           </View>
           <Scroll class="max-h-36 shrink">
             <Each of={unsent.queue()} key={({ id }) => id}>
@@ -65,7 +65,7 @@ function Row(props: { store: ChatStore; item: Waiting; index: number; count: num
   };
   const actions = (): readonly ActionSection[] => [
     { actions: [
-      { label: unsent.writing() ? t("queue.stopAndSend") : t("queue.sendNow"), icon: icons.arrowUp, symbol: "arrow.up", disabled: !props.store.ready() || unsent.changed(props.item), onSelect: () => unsent.sendQueued(props.item.id) },
+      { label: unsent.writing() ? t("queue.stopAndSend") : t("queue.sendNow"), icon: icons.arrowUp, symbol: "arrow.up", disabled: !props.store.ready(), onSelect: () => unsent.sendQueued(props.item.id) },
       { label: t("common.edit"), icon: icons.pencil, symbol: "pencil", onSelect: () => unsent.editing.set(props.item.id) },
       { label: t("queue.up"), icon: icons.chevronUp, symbol: "chevron.up", disabled: props.index === 0, onSelect: () => move(-1) },
       { label: t("queue.down"), icon: icons.chevronDown, symbol: "chevron.down", disabled: props.index === props.count - 1, onSelect: () => move(1) },

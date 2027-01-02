@@ -1,5 +1,36 @@
 import { expect, open, test } from "nsh/test";
 import type { SimulationOptions } from "./draft-recovery";
+import { createRecords, takenOf, type Unsent } from "./engine/drafts";
+import { memoryStorage } from "./engine/storage";
+import { decode, encode } from "./engine/stored";
+
+test("a late replacement from a frozen window cannot erase a newer draft on recovery", async () => {
+  for (const first of ["frozen", "current"]) {
+    const disk = memoryStorage();
+    const frozen = createRecords(disk, "frozen");
+    const draft: Unsent = { id: "a", state: "draft", place: "chat", order: 1, text: "original", attachments: [] };
+    await frozen.save(draft.id, draft);
+    // Freezing releases the lock. Another window takes over and saves its own edit.
+    const current = createRecords(disk, "current");
+    await current.left("frozen");
+    await current.save(draft.id, { ...draft, text: "edit" });
+    // The late write lands, but removing the old revision fails.
+    expect(await frozen.save("b", { ...draft, id: "b", text: "replacement", replaces: [takenOf(draft)] })).toBe(false);
+    const next = createRecords(disk, "next");
+    for (const item of (await next.left(first)).messages) await next.save(item.id, item);
+    expect((await disk.heads()).map(({ data }) => decode<Unsent>(data).text).sort()).toEqual(["edit", "replacement"]);
+  }
+});
+
+test("a replacement noted by an older version still removes what it took in", async () => {
+  const disk = memoryStorage();
+  const draft: Unsent = { id: "a", state: "draft", place: "chat", order: 1, text: "original", attachments: [] };
+  await createRecords(disk, "closed").save(draft.id, draft);
+  const data = encode({ ...draft, id: "b", text: "replacement", replaces: [takenOf(draft)], window: "closed" });
+  await disk.write({ chat: "item-b", id: "item-b", revision: 1, data });
+  expect((await createRecords(disk, "next").left("closed")).messages.map(({ text }) => text)).toEqual(["replacement"]);
+  expect((await disk.heads()).map(({ chat }) => chat)).toEqual(["item-b"]);
+});
 
 async function simulate(options: SimulationOptions) {
   const app = await open("./draft-recovery.ts", { clock: { time: 1_700_000_000_000 }, storage: { options: JSON.stringify(options) } });

@@ -33,7 +33,14 @@ interface Stored extends Unsent {
   window: string;
 }
 /** Enough of a message to ask whether it had arrived, and to take its words out again if so. */
-export interface Taken { id: string; chat?: string; text: string; files: readonly string[] }
+export interface Taken {
+  id: string;
+  chat?: string;
+  text: string;
+  files: readonly string[];
+  /** The one that was taken in. A later one has other words, and stays. Unset in what older versions wrote. */
+  revision?: number;
+}
 
 export const takenOf = ({ id, chat, text, attachments }: Unsent): Taken => ({ id, chat, text, files: attachments.map((part) => part.id) });
 
@@ -113,6 +120,9 @@ export function createRecords(storage: ChatStorage, window: string) {
         return typeof item.text === "string" && Array.isArray(item.attachments) ? [{ revision, item: { ...item, window: item.window ?? OLD } }] : [];
       } catch { return []; }
     });
+    // A window that was frozen can write late that it took one in, which another window has gone on with since.
+    const revisions = new Map(items.map(({ item, revision }) => [item.id, revision]));
+    for (const { item } of items) item.replaces = item.replaces?.filter(({ id, revision }) => revision === undefined || (revisions.get(id) ?? revision) === revision);
     const replaced = new Set(items.flatMap(({ item }) => item.replaces?.map(({ id }) => id) ?? []));
     return { heads, items: items.sort((a, b) => b.item.order - a.item.order), replaced };
   };
@@ -135,8 +145,9 @@ export function createRecords(storage: ChatStorage, window: string) {
     // One that is written again after its removal does not count from 1 again, or a page that knows the one before could follow it.
     const revision = before ? before.revision + 1 : Date.now();
     const bare = item.attachments.map((part): Attachment => part.type === "image" ? { ...part, dataUrl: "" } : part);
+    const replaces = item.replaces?.map((one) => ({ revision: known.get(one.id)?.revision, ...one }));
     writing = item;
-    await storage.write({ chat: key, id: key, revision, data: encode({ ...item, attachments: bare }), follows: Boolean(before) }).finally(() => { writing = undefined; });
+    await storage.write({ chat: key, id: key, revision, data: encode({ ...item, attachments: bare, replaces }), follows: Boolean(before) }).finally(() => { writing = undefined; });
     known.set(item.id, { revision, item });
   };
   /** Does a write or removal that holds only for the revision this window knows. Returns false when another window has the message now, or removed it. */

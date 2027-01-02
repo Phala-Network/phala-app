@@ -75,6 +75,8 @@ test("only an enabled run can edit, Manual shows exact passages and Allow refuse
   files["day.csv"] = utf8("one,other");
   change.allow();
   await work;
+  // What is said of the folder is true at once.
+  expect(folders.selected(chat)[0]?.scope).toBe("change");
   expect(answers.at(-1)?.error).toBe("refused");
   expect(fromUtf8(files["day.csv"])).toBe("one,other");
   // Nobody is asked about a passage that is not there once, or a file that is gone.
@@ -219,7 +221,7 @@ test("return to before the first question, preserve versions, and wait for an ex
   const data = await saved();
   const { engine, box, controls, chat, close } = await data.open();
   box.writeDraft((draft) => ({ ...draft, text: "unsent" }));
-  expect(await controls.rewind("chat", "first")).toEqual(["changed.md", "elsewhere.md"]);
+  expect(await controls.rewind("chat", "first", [])).toEqual(["changed.md", "elsewhere.md"]);
   expect(data.order).toEqual(["prepare", "files", "draft", "done"]);
   expect(data.branch()).toEqual(["a", "earlier-a", "b", "earlier-b"]);
   expect(activePath(chat())).toEqual([]);
@@ -238,7 +240,7 @@ test("a revision change before the files cancels Rewind", async () => {
   const data = await saved();
   const { box, controls, chat, close } = await data.open();
   data.changeBefore();
-  await expect(controls.rewind("chat", "second")).rejects.toThrow("changed");
+  await expect(controls.rewind("chat", "second", [])).rejects.toThrow("changed");
   expect(data.order).toEqual(["prepare", "cancel"]);
   expect(activePath(chat()).length).toBe(4);
   expect(box.draft().text).toBe("");
@@ -252,7 +254,7 @@ test("restart at the chat or draft boundary resumes once and never sends", async
     first.box.writeDraft((draft) => ({ ...draft, text: "later" }));
     data.changeAfter();
     data.crash(at);
-    await expect(first.controls.rewind("chat", "second")).rejects.toThrow("Power cut");
+    await expect(first.controls.rewind("chat", "second", [])).rejects.toThrow("Power cut");
     expect(first.engine.send({ text: "blocked" }, "m")).toBe(false);
     await first.close();
     data.crash("");
@@ -272,7 +274,7 @@ test("one that was held up goes on when it is asked to, and what this computer c
   const { box, controls, chat, close } = await data.open();
   expect(await controls.look("chat", "first")).toEqual([{ path: "elsewhere.md", created: false, kept: true }]);
   data.crash("draft");
-  await expect(controls.rewind("chat", "first")).rejects.toThrow("Power cut");
+  await expect(controls.rewind("chat", "first", [])).rejects.toThrow("Power cut");
   expect(controls.outcomes().get("chat")).toBe("stopped");
   data.crash("");
   await controls.again("chat");
@@ -305,7 +307,7 @@ test("a paused drive releases sending and End here names the files left out", as
   const data = await saved();
   data.offline();
   const { controls, editor, box, close } = await data.open();
-  await controls.rewind("chat", "second");
+  await controls.rewind("chat", "second", []);
   expect(controls.paused().get("chat")).toEqual(["drive.md"]);
   expect(editor.blocked("chat")).toBe(false);
   await controls.endHere("chat");
@@ -319,7 +321,7 @@ test("a paused first file cannot rewind a newer revision", async () => {
   const data = await saved();
   data.offline();
   const { controls, editor, chat, box, close } = await data.open();
-  await controls.rewind("chat", "second");
+  await controls.rewind("chat", "second", []);
   data.changeAfterPause();
   await controls.again("chat");
   expect(controls.outcomes().get("chat")).toBe("changed");
@@ -335,7 +337,7 @@ test("an unreadable first recovery is retried on folder refresh and foreground",
     const data = await saved();
     const first = await data.open();
     data.crash("files");
-    await expect(first.controls.rewind("chat", "second")).rejects.toThrow("Power cut");
+    await expect(first.controls.rewind("chat", "second", [])).rejects.toThrow("Power cut");
     await first.close();
     data.crash("");
     data.lock(true);
@@ -354,7 +356,7 @@ test("a new question during a pause leaves the decision to the person, also on r
     const data = await saved();
     data.offline(end);
     const first = await data.open();
-    await first.controls.rewind("chat", "second");
+    await first.controls.rewind("chat", "second", []);
     expect(first.engine.send({ text: "another question" }, "m", "chat")).toBe(true);
     for (let i = 0; i < 200 && first.chat().messages.some((m) => m.role === "assistant" && m.status === "streaming"); i++) await tick();
     await first.engine.saved();
@@ -386,7 +388,7 @@ test("a paused Rewind resumes on its own in an unchanged conversation", async ()
   const data = await saved();
   data.offline(false);
   const { controls, folders, box, close } = await data.open();
-  await controls.rewind("chat", "second");
+  await controls.rewind("chat", "second", []);
   data.online();
   await folders.refresh();
   expect(controls.paused().size).toBe(0);

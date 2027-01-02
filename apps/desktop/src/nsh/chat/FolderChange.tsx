@@ -1,5 +1,5 @@
 // What a model changes in a text file: what goes and what comes, told apart by sign and word. Models wrote it, so it is shown as it is and as text alone.
-import { Text, View } from "nsh";
+import { Text, View, type ViewRef } from "nsh";
 import { BOX, WRITTEN } from "./FolderQuestion";
 import type { Change } from "./engine/folder-edit";
 import { hiddenIn, marked } from "./engine/hidden";
@@ -31,7 +31,7 @@ export const hiddenCount = ({ removed, added }: Change) => [...removed, ...added
 
 export const changeSize = ({ removed, added }: Change) => [removed.length && countText("edit.removed", removed.length), added.length && countText("edit.added", added.length)].filter(Boolean).join(" · ");
 
-export function FolderChange(props: { of: Change }) {
+export function FolderChange(props: { of: Change; /** What goes and comes, without the lines around it. */ part?: (view: ViewRef) => void }) {
   const removed = () => props.of.removed.join("\n");
   const added = () => props.of.added.join("\n");
   const Around = (own: { lines: readonly string[] }) => (
@@ -53,8 +53,10 @@ export function FolderChange(props: { of: Change }) {
   return (
     <View class={`${BOX} gap-1.5 py-2`}>
       <Around lines={props.of.above} />
-      <Side lines={props.of.removed.length} text={removed()} other={added()} />
-      <Side isNew lines={props.of.added.length} text={added()} other={removed()} />
+      <View ref={props.part} class="gap-1.5">
+        <Side lines={props.of.removed.length} text={removed()} other={added()} />
+        <Side isNew lines={props.of.added.length} text={added()} other={removed()} />
+      </View>
       <Around lines={props.of.below} />
     </View>
   );

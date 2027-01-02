@@ -135,12 +135,16 @@ export function FolderWork(props: { steps: readonly ToolPart[]; active: boolean;
     };
     /** One without a result may have been done too. */
     const isUnverified = (part: ToolPart) => part.state === "input-available" || saidOf(part) === "unverified";
-    const isNot = (part: ToolPart) => !isMade(part) && !isUnverified(part);
+    const placeOf = ({ input }: ToolPart) => `${input.folder} ${words(input.path)}`;
+    const reached = new Set(props.steps.filter((part) => writes(part) && (isMade(part) || isUnverified(part))).map(placeOf));
+    /** One that failed at a file which another step wrote is a step that failed, and no other file. */
+    const failed = props.steps.filter((part) => writes(part) && !isMade(part) && !isUnverified(part));
+    const isNot = (part: ToolPart) => failed.includes(part) && !reached.has(placeOf(part));
     const others = props.steps.filter((part) => !writes(part));
     const done = others.filter(({ state }) => state === "output-available");
     const read = new Set(done.filter(({ name }) => name === "folder_read").map(({ input }) => `${input.folder} ${words(input.path)}`)).size;
     const searched = done.filter(({ name }) => name === "folder_search").length;
-    const missed = others.length - done.length;
+    const missed = others.length - done.length + failed.filter((part) => reached.has(placeOf(part))).length;
     return [
       say("create", isMade, "folder.created"), say("edit", isMade, "folder.changed"),
       say("create", isUnverified, "folder.unverified"), say("edit", isUnverified, "folder.unsure"),

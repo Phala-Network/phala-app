@@ -17,6 +17,15 @@ fn open<'a>(grant: &'a Grant, entry: &'a Entry) -> io::Result<Open<'a>> {
     Open::new(grant, &entry.path, id, entry.kind == journal::Kind::Changed)
 }
 
+/// The person agreed to this step, and to what becomes of its file.
+fn agreed(e: &Entry, approved: &Value) -> bool {
+    match approved[&e.step].as_str() {
+        Some("trash") => true,
+        Some("back") => e.kind == journal::Kind::Changed,
+        _ => false,
+    }
+}
+
 impl Store<'_> {
     /// What Rewind would find now, by the checks it makes before its first
     /// write to each file. Changes nothing.
@@ -37,7 +46,7 @@ impl Store<'_> {
                 .map_or(true, |bytes| hash(&bytes) != chain[0].hash);
             let steps: Vec<_> = chain.iter().map(|e| &e.step).collect();
             let created = chain.iter().any(|e| e.kind == journal::Kind::Made);
-            files.push(json!({"path":chain[0].path,"steps":steps,"created":created,"kept":kept}));
+            files.push(json!({"grant":chain[0].grant,"path":chain[0].path,"steps":steps,"created":created,"kept":kept}));
         }
         Ok(Value::Array(files))
     }
@@ -70,16 +79,18 @@ impl Store<'_> {
             let mut backups = Vec::new();
             for e in p.journal.entries.iter().filter(|e| e.protected()) {
                 let at = e.at.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis();
+                let place = format!("chat folders.{}", self.account);
+                let gone = !self.values.contains(&place, &e.keys()[0])?;
                 if e.uncertain {
                     review.entry(&e.chat).or_default().push(
-                        json!({"path":e.path,"run":e.run,"step":e.step,"at":at})
+                        json!({"path":e.path,"run":e.run,"step":e.step,"at":at,"gone":gone})
                     );
                 }
                 let folder = p.grants.iter().find(|g| g.id == e.grant)
                     .map(|g| &g.path).or(e.folder.as_ref());
                 backups.push(json!({
                     "chat": e.chat, "run": e.run, "step": e.step, "path": e.path,
-                    "grant": e.grant, "waiting": !e.uncertain, "at": at,
+                    "grant": e.grant, "waiting": !e.uncertain, "at": at, "gone": gone,
                     "folder": folder.and_then(|p| p.to_str()).unwrap_or_default()
                 }));
             }
@@ -109,12 +120,17 @@ impl Store<'_> {
                 }
                 let data = data.ok_or_else(denied)?;
                 let runs = data["runs"].as_array().ok_or_else(denied)?;
-                let remaining = j
-                    .entries
-                    .iter()
-                    .filter(|e| covers(e, chat, runs))
-                    .map(|e| e.temporary.clone())
-                    .collect();
+                let approved = data["approved"].as_object().map(|_| &data["approved"]);
+                let approved = approved.ok_or_else(denied)?;
+                // What was not on the list stays as it is, and is named.
+                let (mut remaining, mut skipped) = (vec![], vec![]);
+                for e in j.entries.iter().filter(|e| covers(e, chat, runs)) {
+                    if agreed(e, approved) {
+                        remaining.push(e.temporary.clone());
+                    } else if !skipped.contains(&e.path) {
+                        skipped.push(e.path.clone());
+                    }
+                }
                 j.rewinds.insert(
                     chat.into(),
                     Rewind {
@@ -126,7 +142,7 @@ impl Store<'_> {
                         writing: vec![],
                         paused: vec![],
                         pristine: true,
-                        skipped: vec![],
+                        skipped,
                     },
                 );
             }

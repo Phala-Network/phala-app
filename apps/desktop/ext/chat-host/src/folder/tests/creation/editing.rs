@@ -32,6 +32,19 @@ fn finish(store: &Store, run: &str) {
     store.control(Action::Finish { run: run.into() }).unwrap();
 }
 
+/// As if the sheet had listed every step.
+fn approved(store: &Store) -> Value {
+    store
+        .with(false, |_, p| {
+            let steps = p.journal.entries.iter().map(|e| {
+                let made = e.kind == journal::Kind::Made;
+                (e.step.clone(), json!(if made { "trash" } else { "back" }))
+            });
+            Ok(Value::Object(steps.collect()))
+        })
+        .unwrap()
+}
+
 fn phase(store: &Store, phase: &str) -> Value {
     store
         .rewind(
@@ -40,7 +53,7 @@ fn phase(store: &Store, phase: &str) -> Value {
             phase,
             Some(json!({
                 "revision":12,"message":{"id":"first","text":"Please change this"},"parent":null,
-                "draft":{"text":"Another question"},"runs":["r"]
+                "draft":{"text":"Another question"},"runs":["r"],"approved":approved(store)
             })),
         )
         .unwrap()

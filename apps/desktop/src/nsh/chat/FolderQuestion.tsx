@@ -1,6 +1,6 @@
 // What the user is asked before a step writes in a folder. Models wrote all of it, so it is shown as it is, to its end, and as text alone.
-import { announce, cleanup, effect, Scroll, signal, Text, untracked, View, windowSize, type JSX } from "nsh";
-import { Button, Icon, icons } from "../ui";
+import { announce, cleanup, effect, Scroll, signal, Text, untracked, View, windowSize, type JSX, type ViewRef } from "nsh";
+import { Icon, icons, ReleaseButton } from "../ui";
 import type { Document } from "./engine/folder-create";
 import { hiddenIn, marked } from "./engine/hidden";
 import { countText, t } from "./i18n";
@@ -22,6 +22,8 @@ export function FolderQuestion(props: { store: ChatStore; onDone: () => void }) 
     <Each of={asked() ? [asked()!] : []} key={({ step }) => step}>
       {(question) => {
         const whole = signal(false);
+        /** What is to be written, as it stands on the screen. */
+        let part: ViewRef | undefined;
         /** Tabs are marked too, but are nothing to wonder about. */
         const hidden = () => {
           const { path, change, content = "", rows = [], invisible = [], cellInvisible = [] } = question();
@@ -29,14 +31,16 @@ export function FolderQuestion(props: { store: ChatStore; onDone: () => void }) 
           return tabs(path, hiddenIn(path)) + (change ? hiddenCount(change) : 0) + tabs(content, invisible) + rows.reduce((sum, row, y) => sum + row.reduce((some, cell, x) => some + tabs(cell, cellInvisible[y]?.[x] ?? []), 0), 0);
         };
         return (
-          <StepQuestion title={t(question().change ? "edit.title" : "create.title")} folder={store.folders?.trusted().find(({ id }) => id === question().grant)} path={question().path} whole={whole()} upgrade={question().upgrade && t(question().upgrade === "change" ? "edit.upgradeChange" : "edit.upgradeCreate")}
+          <StepQuestion title={t(question().change ? "edit.title" : "create.title")} folder={store.folders?.trusted().find(({ id }) => id === question().grant)} path={question().path} whole={whole()} part={() => part} upgrade={question().upgrade && t(question().upgrade === "change" ? "edit.upgradeChange" : "edit.upgradeCreate")}
             about={[...question().change ? [t("edit.line", { line: question().change!.line }), changeSize(question().change!), !question().after && t("edit.removes")] : [sizeOf(question())], hidden() && countText("create.hidden", hidden())].filter(Boolean).join(" · ")}
             onAllow={() => { question().allow(); props.onDone(); }} onDeny={() => { question().deny(); props.onDone(); }}>
             <If when={question().change} else={
-              <If when={question().rows} else={<Plain text={marked(question().content ?? "", question().invisible)} onWhole={whole.set} />}>
-                <Cells of={question()} onWhole={whole.set} />
-              </If>
-            }>{(change) => <Changed of={change()} onWhole={whole.set} />}</If>
+              <View ref={(view) => { part = view; }}>
+                <If when={question().rows} else={<Plain text={marked(question().content ?? "")} onWhole={whole.set} />}>
+                  <Cells of={question()} onWhole={whole.set} />
+                </If>
+              </View>
+            }>{(change) => <Changed of={change()} part={(view) => { part = view; }} onWhole={whole.set} />}</If>
           </StepQuestion>
         );
       }}
@@ -46,25 +50,37 @@ export function FolderQuestion(props: { store: ChatStore; onDone: () => void }) 
 
 /** So long a new question takes no Allow, as browsers do: a second press may be meant for the one before it. */
 const SETTLES = 500;
+/** So much of what is written is in view at least, or all of it where it is less. */
+const IN_VIEW = 64;
+/** How often that is looked at: what stands around the question may move it. */
+const LOOKS = 250;
 
 /** One step that waits for the user: where it writes, and as children what. Nothing of it takes the focus. Where the folder is not known, it cannot be allowed. */
-function StepQuestion(props: { title: string; folder?: { name: string; path: string }; path: string; about: string; /** What Allow permits from now on, besides this step. */ upgrade?: string; /** Whether all of it is there to be read now. */ whole: boolean; onAllow: () => void; onDeny: () => void; children: JSX.Element }) {
+function StepQuestion(props: { title: string; folder?: { name: string; path: string }; path: string; about: string; /** What Allow permits from now on, besides this step. */ upgrade?: string; /** Whether all of it is there to be read now. */ whole: boolean; /** Where that stands. */ part: () => ViewRef | undefined; onAllow: () => void; onDeny: () => void; children: JSX.Element }) {
   const settled = signal(false);
   const timer = setTimeout(() => settled.set(true), SETTLES);
-  cleanup(() => clearTimeout(timer));
+  const seen = signal(false);
+  let frame: ViewRef | undefined;
+  let there = true;
+  const look = async () => {
+    const [box, part] = await Promise.all([frame?.measure(), props.part()?.measure()]);
+    const high = part?.bounds.size.height ?? 0;
+    const isSeen = Boolean(box && part && high)
+      && Math.min(windowSize().height, box!.pagePosition.y + box!.bounds.size.height, part!.pagePosition.y + high) - Math.max(0, box!.pagePosition.y, part!.pagePosition.y) >= Math.min(high, IN_VIEW);
+    if (there) seen.set(isSeen);
+    return isSeen;
+  };
+  const looks = setInterval(() => void look(), LOOKS);
+  cleanup(() => { there = false; clearTimeout(timer); clearInterval(looks); });
   const path = () => marked(props.path);
-  /** A key held on a button goes on being pressed. The answer waits for its release, else the message box, which has the focus next, would send what is in it. */
-  let held = false;
-  let answer: (() => void) | undefined;
-  const give = (one: () => void) => { if (held) answer = one; else one(); };
-  const release = () => { held = false; answer?.(); answer = undefined; };
-  const presses = (key: string) => key === "Enter" || key === " ";
+  // It may have been moved out of view since the last look.
+  const allow = async () => { if (await look() && there) props.onAllow(); };
   untracked(() => announce(`${props.title} ${path()}`));
   return (
-    <View role="group" accessibilityLabel={`${props.title} ${path()}`} testID="folder-question" onKeyDown={({ key }) => { if (presses(key)) held = true; }} onKeyUp={({ key }) => { if (presses(key)) release(); }} onFocusOut={release}
-      class="cursor-default gap-2 rounded-(--radius-composer) bg-muted py-3">
+    <View role="group" accessibilityLabel={`${props.title} ${path()}`} testID="folder-question"
+      class="shrink-0 cursor-default gap-2 rounded-(--radius-composer) bg-muted py-3">
       <Text role="header" accessibilityLevel={2} class="px-4 text-sm font-medium text-foreground">{props.title}</Text>
-      <Scroll focusable role="group" accessibilityLabel={path()} class="shrink focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" contentClass="gap-3 px-4" style={{ maxHeight: Math.round(windowSize().height * 0.4) }}>
+      <Scroll ref={(view: ViewRef) => { frame = view; }} onScroll={() => void look()} focusable role="group" accessibilityLabel={path()} class="shrink focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" contentClass="gap-3 px-4" style={{ maxHeight: Math.round(windowSize().height * 0.4) }}>
         <View class="gap-1">
           <If when={props.folder}>{(folder) => <Place icon={icons.folder} text={`${marked(folder().name)} · ${marked(folder().path)}`} />}</If>
           <Place icon={icons.fileText} text={path()} strong />
@@ -73,9 +89,10 @@ function StepQuestion(props: { title: string; folder?: { name: string; path: str
         <If when={props.upgrade}>{(more) => <Text class="text-sm text-foreground">{more()}</Text>}</If>
         {props.children}
       </Scroll>
-      <View class="flex-row justify-end gap-2 px-4">
-        <Button label={t("create.deny")} onPress={() => give(props.onDeny)} />
-        <Button variant="primary" label={t("folder.allow")} disabled={!settled() || !props.whole || !props.folder} onPress={() => give(props.onAllow)} />
+      <View class="flex-row items-center justify-end gap-2 px-4">
+        <If when={settled() && props.whole && !seen()}><Text class="min-w-0 flex-1 text-xs text-muted-foreground">{t("edit.see")}</Text></If>
+        <ReleaseButton label={t("create.deny")} onPress={props.onDeny} />
+        <ReleaseButton variant="primary" label={t("folder.allow")} disabled={!settled() || !props.whole || !props.folder || !seen()} onPress={() => void allow()} />
       </View>
     </View>
   );
@@ -99,9 +116,9 @@ function Plain(props: { text: string; onWhole: (is: boolean) => void }) {
   return <View class={`${BOX} px-3 py-2`}><Text testID="written" class={WRITTEN}>{props.text}</Text></View>;
 }
 
-function Changed(props: { of: NonNullable<Document["change"]>; onWhole: (is: boolean) => void }) {
+function Changed(props: { of: NonNullable<Document["change"]>; part: (view: ViewRef) => void; onWhole: (is: boolean) => void }) {
   untracked(() => props.onWhole(true));
-  return <FolderChange of={props.of} />;
+  return <FolderChange of={props.of} part={props.part} />;
 }
 
 /** The least width of a column. With more of them than have room each cell has a line of its own, so that none waits at the side. */
@@ -111,7 +128,7 @@ const AT_ONCE = 400;
 
 /** A table as it will be written, to its last cell. */
 function Cells(props: { of: Document; onWhole: (is: boolean) => void }) {
-  const { rows = [], numeric, cellInvisible } = untracked(() => props.of);
+  const { rows = [], numeric } = untracked(() => props.of);
   const columns = columnsOf(rows);
   const room = signal(0);
   const beside = () => columns * COLUMN <= room();
@@ -125,7 +142,7 @@ function Cells(props: { of: Document; onWhole: (is: boolean) => void }) {
   };
   const isNumber = (row: number, column: number) => Boolean(numeric?.[row]?.includes(column));
   const Cell = (own: { row: number; column: number }) => (
-    <Text class={`${WRITTEN} ${isNumber(own.row, own.column) ? "text-right" : ""}`}>{marked(rows[own.row]![own.column] ?? "", cellInvisible?.[own.row]?.[own.column]).replaceAll("\n", "↵\n")}</Text>
+    <Text class={`${WRITTEN} ${isNumber(own.row, own.column) ? "text-right" : ""}`}>{marked(rows[own.row]![own.column] ?? "").replaceAll("\n", "↵\n")}</Text>
   );
   return (
     <View class={BOX} onLayout={({ bounds }) => room.set(bounds.size.width)}>

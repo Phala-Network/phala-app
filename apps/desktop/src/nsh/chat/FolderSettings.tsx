@@ -18,7 +18,7 @@ export function FolderSetting(props: { store: ChatStore }) {
   const edits = () => props.store.folderEdits();
   const about = () => {
     const why = blocked();
-    if (why) return sentences(t(`folder.${why}`), why === "lostKey" && edits() && t("edit.copiesLost"));
+    if (why) return sentences(t(`folder.${why}`), why === "lostKey" && props.store.rewind && t("edit.copiesLost"));
     if (!trusted().length) return t("folder.noneTrusted");
     // Windows keeps other apps out meanwhile.
     // Each was allowed for something of its own, which stands at it.

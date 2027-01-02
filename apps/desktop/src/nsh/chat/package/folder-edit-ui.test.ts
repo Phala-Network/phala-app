@@ -130,4 +130,79 @@ else {
     await app.waitFor("label:/^Create this file\\? /", { timeout: 20_000 });
     expect(app.count("text:Until now Chat could only read this folder. Allow also lets it create files there from now on, in every chat with this folder. Auto then does not ask.")).toBe(1);
   }, 60_000);
+
+  const trouble = async (kind: string, width: number, height: number) => {
+    const app = await open("../demo/Troubles.tsx", { platform: "windows", width, height, storage: { trouble: kind } });
+    await app.waitFor("label:/^Where this chat works: /", { timeout: 20_000 });
+    await app.press("label:/^Where this chat works: /");
+    await app.press("text:Add folder");
+    await app.press("role:button[Allow]");
+    await app.waitFor("label:/^Where this chat works: Workshop$/");
+    return app;
+  };
+  const ALLOW = "role:button[Allow]";
+
+  test("a change is allowed only while it is in the window, also below four notices on a small one", async () => {
+    const app = await trouble("notices", 390, 600);
+    await ask(app);
+    // What is asked for more stands above the change and leaves it out of view.
+    await asked(app, "Change this file? plan.md");
+    await ready();
+    expect(app.enabled(ALLOW)).toBe(false);
+    expect(app.count("text:Scroll to the text to allow it.")).toBe(1);
+    await app.scroll("id:added", 200);
+    await app.waitUntil(() => app.enabled(ALLOW));
+    await app.press(ALLOW);
+    await app.waitFor(DONE, { timeout: 30_000 });
+    await app.waitFor("label:/^Discard the former text of plan\\.md/ >> nth=3");
+    await app.press("label:/^New files and changes: Auto/");
+    await app.press("role:menuitemradio[Manual]");
+    await ask(app);
+    await asked(app, "Change this file? plan.md");
+    await app.waitUntil(() => app.enabled(ALLOW));
+    for (const what of ["id:removed", "id:added", "role:button[Deny]", ALLOW, "id:composer"]) {
+      const { x, y, width, height } = app.layout(what)!;
+      expect([what, x >= 0, y >= 0, x + width <= 390, y + height <= 600]).toEqual([what, true, true, true, true]);
+    }
+  }, 120_000);
+
+  test("Rewind asks again before it does something that was not on its list", async () => {
+    const app = await trouble("restored", 1280, 800);
+    await ask(app);
+    await app.waitFor(DONE, { timeout: 30_000 });
+    await rewind(app);
+    await app.waitFor("text:/^Stay as they are/");
+    expect(app.count("text:New files go to the trash")).toBe(0);
+    await app.press("role:button[Rewind]");
+    await app.waitFor("text:Something has changed since. Look at the list again.");
+    expect(app.count("text:New files go to the trash")).toBe(1);
+    expect(app.count(DONE)).toBe(1);
+    await app.press("role:button[Rewind]");
+    await app.waitFor("text:This is how it was before your message, which is in the box again.", { timeout: 10_000 });
+  }, 90_000);
+
+  test("with a rewind that waits for its folder, the next message is told at once that its folder is away", async () => {
+    const app = await trouble("away", 1280, 800);
+    await ask(app);
+    await app.waitFor(DONE, { timeout: 30_000 });
+    await rewind(app);
+    await app.press("role:button[Rewind]");
+    await app.waitFor("text:/^The rewind waits for .+ which can leave some files changed\\. Both take the chat back, also behind newer messages\\.$/");
+    await app.waitFor("text:/^“Workshop” was not found\\./");
+    await app.type("id:composer", "Hello");
+    expect(app.enabled("role:button[Send]")).toBe(false);
+    await app.press("role:button[End here]");
+    await app.waitFor("text:/^This is how it was before your message, .+ stayed as they are: /", { timeout: 10_000 });
+  }, 90_000);
+
+  test("an End here that fails is said", async () => {
+    const app = await trouble("stuck", 1280, 800);
+    await ask(app);
+    await app.waitFor(DONE, { timeout: 30_000 });
+    await rewind(app);
+    await app.press("role:button[Rewind]");
+    await app.press("role:button[End here]");
+    await app.waitFor("text:It could not be ended. Try again.");
+    expect(app.count("role:button[End here]")).toBe(1);
+  }, 90_000);
 }

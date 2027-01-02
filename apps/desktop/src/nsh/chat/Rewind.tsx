@@ -1,11 +1,11 @@
 // "Rewind to here": files and chat go back to before a message of the user's own. What it would do is said before, and what it did afterwards.
-import { signal, Text, View } from "nsh";
+import { cleanup, signal, Text, View } from "nsh";
 import { formatList, formatMoment } from "../../shared/lib/intl";
-import { Button, Icon, icons, Sheet, toneColor, WorkingMark } from "../ui";
+import { Icon, icons, ReleaseButton, Sheet, toneColor, WorkingMark } from "../ui";
 import { confirmed } from "../ui/alert";
 import { notify } from "../ui/Notifications";
 import type { Reason } from "./Composer";
-import type { Rewound } from "./engine/folder-edit";
+import { addsTo, type Left, type Rewound } from "./engine/folder-edit";
 import { marked } from "./engine/hidden";
 import type { UserMessage } from "./engine/types";
 import { countText, sentences, t } from "./i18n";
@@ -19,6 +19,16 @@ const LISTS = [
   ["rewind.stays", ({ kept }: Rewound) => kept, icons.fileText],
 ] as const;
 
+/** A path, with its folder where another file has the same one. */
+function placeOf(store: ChatStore, file: string | { path: string; grant?: string }, all: readonly { path: string; grant?: string }[] = []): string {
+  if (typeof file === "string") return marked(file);
+  const trusted = store.folders?.trusted() ?? [];
+  const folder = trusted.find(({ id }) => id === file.grant);
+  const isOne = !all.some(({ path, grant }) => path === file.path && grant !== file.grant);
+  if (!folder || (all.length > 0 && isOne)) return marked(file.path);
+  return `${marked(file.path)} (${marked(trusted.some(({ id, name }) => id !== folder.id && name === folder.name) ? folder.path : folder.name)})`;
+}
+
 /** The one question before it. */
 export function RewindSheet(props: { store: ChatStore; message: UserMessage; onClose: (begun: boolean) => void }) {
   const { store, message } = props;
@@ -26,27 +36,55 @@ export function RewindSheet(props: { store: ChatStore; message: UserMessage; onC
   const files = signal<readonly Rewound[] | undefined>(undefined);
   const draft = () => store.unsent.draft(chat);
   const problem = signal<string | undefined>(undefined);
-  const look = () => {
+  /** Something came to it between the question and the answer. */
+  const added = signal(false);
+  const looking = signal(false);
+  let there = true;
+  cleanup(() => { there = false; });
+  let revision: number | undefined;
+  /** What it would do now. Nothing if that cannot be said. */
+  const look = async () => {
     problem.set(undefined);
-    // Another device may have gone on with the chat.
-    void store.engine.refresh(chat).then(() => store.rewind!.look(chat, message.id)).then(files.set, () => problem.set(t("rewind.unread")));
+    looking.set(true);
+    try {
+      // Another device may have gone on with the chat.
+      await store.engine.refresh(chat);
+      const now = await store.rewind!.look(chat, message.id);
+      const before = revision;
+      revision = store.selected().state;
+      return { now, isOther: before !== undefined && before !== revision };
+    } catch {
+      problem.set(t("rewind.unread"));
+    } finally {
+      looking.set(false);
+    }
   };
-  look();
+  const show = async () => { const found = await look(); if (found) files.set(found.now); };
+  void show();
   /** Something would be sent, or added to the message, while it runs. */
   const waits = () => store.streaming() || store.unsent.queue().length > 0 || draft().reading.length > 0 || Boolean(draft().goesTo);
   const why = () => store.rewind!.paused().has(chat) ? t("rewind.earlier") : waits() ? t("rewind.waits") : !store.ready() ? t("rewind.offline") : store.unsent.lasting() === false ? t("rewind.unkept") : problem();
-  const start = () => {
+  const start = async () => {
+    const seen = files();
+    const found = await look();
+    if (!found || !seen || !there) return;
+    if (found.isOther || addsTo(seen, found.now)) {
+      files.set(found.now);
+      added.set(true);
+      return;
+    }
     // How it goes on stands at the message box.
     props.onClose(true);
-    void store.rewind!.rewind(chat, message.id).catch(() => { if (!store.rewind!.outcomes().has(chat)) notify(t("rewind.failed"), "danger"); });
+    void store.rewind!.rewind(chat, message.id, seen).catch(() => { if (!store.rewind!.outcomes().has(chat)) notify(t("rewind.failed"), "danger"); });
   };
   const inList = (list: typeof LISTS[number]) => files()?.filter(list[1]) ?? [];
   return (
     <Sheet open tall title={t("rewind.title")} problem={why()} onClose={() => props.onClose(false)} footer={<>
-      <Button size="md" label={t("common.cancel")} onPress={() => props.onClose(false)} />
-      <If when={problem()} else={<Button size="md" variant="primary" label={t("rewind.confirm")} disabled={!files() || Boolean(why())} onPress={start} />}><Button size="md" label={t("common.tryAgain")} onPress={look} /></If>
+      <ReleaseButton size="md" label={t("common.cancel")} onPress={() => props.onClose(false)} />
+      <If when={problem()} else={<ReleaseButton size="md" variant="primary" label={t("rewind.confirm")} disabled={!files() || looking() || Boolean(why())} onPress={() => void start()} />}><ReleaseButton size="md" label={t("common.tryAgain")} onPress={() => void show()} /></If>
     </>}>
       <View class="gap-4">
+        <If when={added()}><Text role="alert" class="text-sm font-medium text-foreground">{t("rewind.added")}</Text></If>
         <Text class="text-sm text-foreground">{sentences(t("rewind.about"), Boolean(draft().text.trim() || draft().attachments.length) && t("rewind.draft"))}</Text>
         <If when={files()} else={<If when={!problem()}><View class="flex-row items-center gap-2"><WorkingMark working /><Text role="status" class="text-sm text-muted-foreground">{t("rewind.looking")}</Text></View></If>}>
           <If when={files()!.length} else={<Text class="text-sm text-muted-foreground">{t("rewind.noFiles")}</Text>}>
@@ -58,7 +96,7 @@ export function RewindSheet(props: { store: ChatStore; message: UserMessage; onC
                     {(file) => (
                       <View class="flex-row items-start gap-2">
                         <View class="h-5 justify-center"><Icon source={list()[2]} size={14} muted /></View>
-                        <Text class="min-w-0 flex-1 select-text text-sm leading-5 text-foreground">{marked(file().path)}</Text>
+                        <Text class="min-w-0 flex-1 select-text text-sm leading-5 text-foreground">{placeOf(store, file(), files())}</Text>
                       </View>
                     )}
                   </Each>
@@ -72,9 +110,9 @@ export function RewindSheet(props: { store: ChatStore; message: UserMessage; onC
   );
 }
 
-const named = (paths: readonly string[]) => formatList([...new Set(paths)].map((path) => marked(path)));
+const named = (store: ChatStore, files: readonly Left[]) => formatList([...new Set(files.map((file) => placeOf(store, file)))]);
 
-interface Former { chat: string; run: string; step: string; path: string; /** Just before the change. */ at: number }
+interface Former { chat: string; run: string; step: string; path: string; /** Just before the change. */ at: number; /** The copy is lost. */ gone?: boolean }
 /** A file can have several, which their times tell apart. */
 const which = ({ path, at }: Pick<Former, "path" | "at">) => ({ name: marked(path), time: formatMoment(at) });
 
@@ -91,20 +129,22 @@ function FormerText(props: { store: ChatStore; of: Former; onDone?: () => void }
       if (await store.saveFile!(savedName(path.split("/").at(-1)!.replace(/(\.[^.]+)$/, ` (${t("edit.before")})$1`)), bytes)) await store.rewind!.dismiss(chat, run, step);
     } catch {
       notify(t("edit.copyFailed"), "danger");
+      // It may be lost for good, which is said then.
+      await lookAgain(store);
     }
     saving.set(false);
     props.onDone?.();
   };
   const discard = async () => {
     const { chat, run, step } = props.of;
-    if (!await confirmed({ title: t("edit.discardTitle"), description: t("edit.discardAbout", which(props.of)), confirm: t("edit.discard"), cancel: t("common.cancel") })) return;
+    if (!await confirmed({ title: t("edit.discardTitle"), description: t(props.of.gone ? "edit.discardGone" : "edit.discardAbout", which(props.of)), confirm: t("edit.discard"), cancel: t("common.cancel") })) return;
     await store.rewind!.dismiss(chat, run, step).catch(() => notify(t("edit.copyFailed"), "danger"));
     props.onDone?.();
   };
   return (
     <View class="ml-auto flex-row items-center gap-2">
-      <Button size="xs" variant="ghost" label={t("edit.discard")} accessibilityLabel={t("edit.discardNamed", which(props.of))} disabled={saving()} onPress={() => void discard()} />
-      <If when={store.saveFile}><Button size="xs" label={t("edit.saveFormer")} accessibilityLabel={t("edit.saveNamed", which(props.of))} disabled={saving()} onPress={() => void save()} /></If>
+      <ReleaseButton size="xs" variant="ghost" label={t("edit.discard")} accessibilityLabel={t("edit.discardNamed", which(props.of))} disabled={saving()} onPress={() => void discard()} />
+      <If when={store.saveFile && !props.of.gone}><ReleaseButton size="xs" label={t("edit.saveFormer")} accessibilityLabel={t("edit.saveNamed", which(props.of))} disabled={saving()} onPress={() => void save()} /></If>
     </View>
   );
 }
@@ -117,7 +157,7 @@ export function FormerTexts(props: { store: ChatStore; onDone: () => void }) {
       {(file) => (
         <View role="alert" class="min-h-11 flex-row flex-wrap items-center gap-2 rounded-(--radius-group) bg-warning/10 px-4 py-2">
           <Icon source={icons.triangleAlert} color={toneColor("warning")} />
-          <Text class="min-w-0 flex-1 basis-48 text-sm text-foreground">{t("edit.former", which(file()))}</Text>
+          <Text class="min-w-0 flex-1 basis-48 text-sm text-foreground">{t(file().gone ? "edit.formerGone" : "edit.former", which(file()))}</Text>
           <FormerText store={props.store} of={{ chat: chat(), ...file() }} onDone={props.onDone} />
         </View>
       )}
@@ -132,8 +172,8 @@ export function FormerRows(props: { store: ChatStore; of: readonly Backup[]; /**
   return (
     <Each of={props.of} key={({ run, step }) => `${run} ${step}`}>
       {(file, index) => (
-        <SettingRow title={marked(file().path)} description={[props.strays && marked(file().folder), formatMoment(file().at), t(file().waiting ? "edit.waitingRow" : "edit.formerRow")].filter(Boolean).join(" · ")} last={props.last && index() === props.of.length - 1}>
-          <If when={file().waiting} else={<FormerText store={props.store} of={file()} />}><Button size="xs" label={t("common.tryAgain")} onPress={() => void lookAgain(props.store)} /></If>
+        <SettingRow title={marked(file().path)} description={[props.strays && marked(file().folder), formatMoment(file().at), t(file().waiting ? "edit.waitingRow" : file().gone ? "edit.formerGoneRow" : "edit.formerRow")].filter(Boolean).join(" · ")} last={props.last && index() === props.of.length - 1}>
+          <If when={file().waiting} else={<FormerText store={props.store} of={file()} />}><ReleaseButton size="xs" label={t("common.tryAgain")} onPress={() => void lookAgain(props.store)} /></If>
         </SettingRow>
       )}
     </Each>
@@ -143,7 +183,7 @@ export function FormerRows(props: { store: ChatStore; of: readonly Backup[]; /**
 /** Said before all of them go for good. */
 export const formerLost = (store: ChatStore) => {
   const files = store.rewind?.backups() ?? [];
-  return files.length > 0 && t("edit.formerLost", { names: named(files.map(({ path }) => path)) });
+  return files.length > 0 && t("edit.formerLost", { names: named(store, files.map(({ path }) => path)) });
 };
 
 const lookAgain = (store: ChatStore) => store.folders!.writing!.editor!.retry(true)?.catch(() => {});
@@ -157,11 +197,11 @@ export function rewindReason(store: ChatStore): Reason | undefined {
   const neutral = { tone: "neutral", icon: icons.history } as const;
   const read = { retry: t("common.ok"), act: () => rewind.forget(id) };
   const paused = rewind.paused().get(id);
-  if (paused?.length) return { ...neutral, tone: "warning", text: t("rewind.paused", { names: named(paused) }), retry: t("common.tryAgain"), act: () => void rewind.again(id), other: { label: t("rewind.end"), act: () => void rewind.endHere(id).catch(() => notify(t("rewind.endFailed"), "danger")) } };
+  if (paused?.length) return { ...neutral, tone: "warning", text: t("rewind.paused", { names: named(store, paused) }), retry: t("common.tryAgain"), act: () => void rewind.again(id), other: { label: t("rewind.end"), act: () => void rewind.endHere(id).catch(() => notify(t("rewind.endFailed"), "danger")) } };
   if (outcome === "stopped") return { ...neutral, tone: "warning", text: store.ready() ? sentences(t("rewind.stopped"), t("rewind.takeOff")) : t("rewind.goesOn"), ...store.ready() && { retry: t("common.tryAgain"), act: () => void rewind.again(id) } };
   const waiting = rewind.waiting().get(id);
-  if (waiting?.length) return { ...neutral, text: t("edit.waiting", { names: named(waiting) }), retry: t("common.tryAgain"), act: () => void lookAgain(store) };
+  if (waiting?.length) return { ...neutral, text: t("edit.waiting", { names: named(store, waiting) }), retry: t("common.tryAgain"), act: () => void lookAgain(store) };
   if (rewind.pending().has(id)) return { ...neutral, text: sentences(t("rewind.running"), t("rewind.takeOff")) };
   if (outcome === "changed") return { ...neutral, text: t("rewind.changed"), ...read };
-  return outcome && { ...neutral, text: sentences(t("rewind.done"), outcome.length > 0 && countText("rewind.stayed", outcome.length, { names: named(outcome) })), ...read };
+  return outcome && { ...neutral, text: sentences(t("rewind.done"), outcome.length > 0 && countText("rewind.stayed", outcome.length, { names: named(store, outcome) })), ...read };
 }

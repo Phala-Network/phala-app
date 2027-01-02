@@ -2,7 +2,6 @@ import { signal } from "nsh";
 import type { ComposerDraft, createUnsent } from "../unsent";
 import { joinDrafts } from "./drafts";
 import type { ChatEngine, Draft } from "./engine";
-import { hiddenIn } from "./hidden";
 import type { NativeFolders } from "./folder-read";
 import { activePath, attachmentsOf, textOf } from "./tree";
 import { ChatError, type Message, type ToolPart } from "./types";
@@ -19,11 +18,22 @@ export interface Change {
   below: readonly string[];
 }
 /** A file that a rewind would touch. `kept`: it stays as it is. */
-export interface Rewound { path: string; created: boolean; kept: boolean }
+export interface Rewound { path: string; created: boolean; kept: boolean; /** Its folder, and the steps to undo. Without them it cannot be put back here. */ grant?: string; steps?: readonly string[] }
+/** A file that was left out: with its folder where two of them have one of this path. */
+export type Left = string | { path: string; grant: string };
 /** How a rewind ended: what stayed as it was, that it is not finished, or that it never began. */
-export type Outcome = readonly string[] | "stopped" | "changed";
+export type Outcome = readonly Left[] | "stopped" | "changed";
 
 type Decision = "files" | "endHere";
+type Undoing = "trash" | "back";
+
+const approvalOf = (files: readonly Rewound[]): Record<string, Undoing> =>
+  Object.fromEntries(files.flatMap(({ steps = [], created, kept }) => kept ? [] : steps.map((step) => [step, created ? "trash" : "back"])));
+/** Whether a rewind would now do something that the user did not read. */
+export const addsTo = (seen: readonly Rewound[], now: readonly Rewound[]) => {
+  const known = approvalOf(seen);
+  return Object.entries(approvalOf(now)).some(([step, what]) => known[step] !== what);
+};
 
 interface Point {
   /** Includes messages on other branches. Older receipts have no last ID. */
@@ -33,6 +43,10 @@ interface Point {
   message: Draft;
   draft: Draft;
   runs: string[];
+  /** What the user agreed to, by step. Nothing else is undone. */
+  approved: Readonly<Record<string, Undoing>>;
+  /** Paths that files in several folders have. */
+  twice?: string[];
   /** Files of this chat that this computer cannot put back. */
   left?: string[];
 }
@@ -48,7 +62,7 @@ interface Pending {
 function proposal({ folder, path, before, after }: Record<string, unknown>) {
   if (typeof folder !== "number" || !Number.isSafeInteger(folder) || folder < 0 || typeof path !== "string" ||
     !/\.(md|txt|csv)$/i.test(path) || typeof before !== "string" || !before || typeof after !== "string") return;
-  return { folder, path, before, after, beforeInvisible: hiddenIn(before), afterInvisible: hiddenIn(after) };
+  return { folder, path, before, after };
 }
 
 /** As many lines show on each side as in a unified diff. */
@@ -86,11 +100,11 @@ const unavailable = () => new ChatError("folderUnavailable", "Rewind is unavaila
 export function createEditor(account: string, host: NativeFolders, enabled: () => boolean) {
   const pending = signal<ReadonlySet<string>>(new Set());
   /** Time of the change in milliseconds since the Unix epoch. */
-  type Backup = { path: string; run: string; step: string; at: number };
+  type Backup = { path: string; run: string; step: string; at: number; /** The copy is not there any more. */ gone?: boolean };
   const backups = signal<readonly (Backup & {chat: string; grant: string; folder: string; waiting: boolean})[]>([]);
   const review = signal<ReadonlyMap<string, readonly Backup[]>>(new Map());
   const waiting = signal<ReadonlyMap<string, readonly string[]>>(new Map());
-  const paused = signal<ReadonlyMap<string, readonly string[]>>(new Map());
+  const paused = signal<ReadonlyMap<string, readonly Left[]>>(new Map());
   const outcomes = signal<ReadonlyMap<string, Outcome>>(new Map());
   const starting = signal(true);
   const blocked = (chat: string) => starting() || pending().has(chat);
@@ -113,11 +127,20 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       next.delete(chat);
       return next;
     });
-    const pause = (chat: string, paths?: readonly string[]) => paused.update((all) => {
+    const pause = (chat: string, paths?: readonly Left[]) => paused.update((all) => {
       const next = new Map(all);
       if (paths) next.set(chat, paths); else next.delete(chat);
       return next;
     });
+    /** Tells files of one path apart, by what is still to be undone. */
+    const placed = async (chat: string, { runs, twice = [] }: Point, paths: readonly string[]): Promise<Left[]> => {
+      if (!paths.some((path) => twice.includes(path))) return [...paths];
+      const files = await control<(Rewound & { grant: string })[]>("preview", { chat, runs });
+      return paths.flatMap((path): Left[] => {
+        const those = twice.includes(path) ? files.filter((file) => file.path === path) : [];
+        return those.length ? those.map(({ grant }) => ({ path, grant })) : [path];
+      });
+    };
     const resume = async (chat: string, record: Pending, decision?: Decision) => {
       const { id, data } = record;
       const advance = (phase: string) => control<Pending>("rewind", { chat, id, phase });
@@ -146,7 +169,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
         record = await advance(resuming && decision ? decision : "files");
       }
       if (record.phase === "paused") {
-        pause(chat, record.paused);
+        pause(chat, await placed(chat, data, record.paused));
         release(chat);
         note(chat, "stopped");
         return;
@@ -174,7 +197,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       }, chat);
       await box.flush();
       if (!box.lasting()) throw unavailable();
-      const stayed = [...new Set([...record.skipped, ...data.left ?? []])];
+      const stayed = await placed(chat, data, [...new Set([...record.skipped, ...data.left ?? []])]);
       await advance("done");
       note(chat, stayed);
       release(chat);
@@ -260,12 +283,14 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
     };
     const inspect = async (chat: string, messageId: string) => {
       const { later, runs } = from(chat, messageId);
-      const files = await control<(Rewound & { steps: string[] })[]>("preview", { chat, runs });
+      const files = await control<(Rewound & { grant: string; steps: string[] })[]>("preview", { chat, runs });
       const known = new Set(files.flatMap(({ steps }) => steps));
-      const listed = new Set(files.map(({ path }) => path));
+      const steps = later.flatMap(({ parts }) => parts).filter((part) => part.type === "tool");
+      const placeOf = ({ input }: ToolPart) => `${input.folder} ${input.path}`;
+      const listed = new Set(steps.filter(({ callId }) => known.has(callId)).map(placeOf));
       // Of another computer, of a folder that was taken off, or not certain.
-      const left = [...new Set(later.flatMap(({ parts }) => parts).flatMap((part) =>
-        part.type === "tool" && mayHaveWritten(part) && !known.has(part.callId) && typeof part.input.path === "string" && !listed.has(part.input.path) ? part.input.path : []))];
+      const left = [...new Set(steps.flatMap((part) =>
+        mayHaveWritten(part) && typeof part.input.path === "string" && !listed.has(placeOf(part)) ? part.input.path : []))];
       return { files, left };
     };
     /** What a rewind to this message would do now. */
@@ -273,7 +298,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       const { files, left } = await inspect(chat, messageId);
       return [...files, ...left.map((path) => ({ path, created: false, kept: true }))];
     };
-    const rewind = async (chat: string, messageId: string) => {
+    const rewind = async (chat: string, messageId: string, agreed: readonly Rewound[]) => {
       const current = find(chat);
       if (blocked(chat) || paused().has(chat) || !current || current.temporary || current.binnedUntil || current.body || current.behind ||
         current.state === undefined || box.waiting(chat) || current.messages.some((m) => m.role === "assistant" && m.status === "streaming")) throw unavailable();
@@ -285,10 +310,12 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
         await box.flush();
         const draft = box.draft(chat);
         if (!box.lasting() || draft.reading.length || draft.goesTo) throw unavailable();
+        const { files, left } = await inspect(chat, messageId);
         const data: Point = {
           lastMessage: current.messages.at(-1)?.id, revision: current.state, parent: message.parentId, draft: draftOf(draft),
           message: { id: message.id, text: textOf(message), attachments: attachmentsOf(message) },
-          runs, left: (await inspect(chat, messageId)).left,
+          runs, left, approved: approvalOf(agreed),
+          twice: files.flatMap(({ path, grant }) => files.some((other) => other.path === path && other.grant !== grant) ? path : []),
         };
         record = await control<Pending>("rewind", { chat, id: crypto.randomUUID(), phase: "prepare", data });
       } catch (error) {
@@ -300,7 +327,10 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
     return {
       look, rewind, recover, paused, pending, outcomes, waiting, review, backups, dismiss, enabled,
       again: (chat: string) => retryChat(chat, "files"),
-      endHere: (chat: string) => retryChat(chat, "endHere"),
+      endHere: async (chat: string) => {
+        await retryChat(chat, "endHere");
+        if (paused().has(chat)) throw unavailable();
+      },
       forget: (chat: string) => note(chat),
     };
   };

@@ -91,7 +91,7 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
   const outcome = (chat: string, run: string, step: string) => control<FolderResult | null>("outcome", { chat, run, step });
 
   const answer = async (chat: string, run: string, pending: FolderStep, grants: readonly string[], signal: AbortSignal,
-    until: number, fetch: () => Promise<{ pending?: FolderStep }>) => {
+    until: number, fetch: () => Promise<{ pending?: FolderStep }>, reread: () => Promise<unknown>) => {
     const { step, input } = pending;
     if (utf8(JSON.stringify(input)).length > 65536) return { step, text: "File too large.", error: "tooLarge" } satisfies FolderResult;
     const edit = pending.name === "folder_edit";
@@ -155,6 +155,8 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
     check();
     if (upgrade) {
       await control("upgrade", { run, folder: doc.folder, id: grant, scope: upgrade, until });
+      // What is said of the folder is to be true at once.
+      await reread().catch(() => {});
       check();
     }
     const result = await control<FolderResult>(edit ? "edit" : "create", { run, step, input, until, approved });

@@ -255,7 +255,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     if (edit && (!writing?.editor?.enabled() || !session.edit)) return true;
     if (pending.name === "folder_create" || edit) {
       if (!writing?.enabled() || !session.create || !session.grants) return true;
-      const result = saved ?? await writing.answer(chat, run, pending, session.grants, signal, until, () => exchange(run, session.token, signal));
+      const result = saved ?? await writing.answer(chat, run, pending, session.grants, signal, until, () => exchange(run, session.token, signal), () => list());
       signal.throwIfAborted();
       const noted = await control<FolderResult>("remember", { run, step: pending.step, result });
       signal.throwIfAborted();
@@ -275,7 +275,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
   };
 
   return {
-    writing, blocked, startOver, trusted, selected, full: (ids: readonly string[]) => ids.length >= MAX_FOLDERS, refresh, enabled, choose, add, remove: (chat: string, id: string) => change("remove", id, chat),
+    writing, blocked, startOver, trusted, selected, full: (ids: readonly string[]) => ids.length >= MAX_FOLDERS, refresh, reread: () => list(), enabled, choose, add, remove: (chat: string, id: string) => change("remove", id, chat),
     forget: (id: string) => change("remove", id), prepare, answer,
     /** The steps of a reply as they stand here: one whose folder was taken off is over, also before the service was told. A new file may have been made just before, so that is being checked until the journal was asked. */
     partsOf: ({ run, parts }: AssistantMessage): readonly MessagePart[] => {

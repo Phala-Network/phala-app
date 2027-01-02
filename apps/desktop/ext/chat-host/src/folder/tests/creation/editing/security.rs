@@ -408,6 +408,7 @@ fn broken_snapshot_cannot_trap_an_edit_or_rewind() {
                 .unwrap();
             store.values.remove(PLACE, &key).unwrap();
             assert_eq!(store.recovery().unwrap()["waiting"], json!({}));
+            assert_eq!(store.recovery().unwrap()["backups"][0]["gone"], false);
             if rewind {
                 assert_eq!(phase(store, "files")["skipped"], json!(["mine.md"]));
             }
@@ -423,6 +424,11 @@ fn broken_snapshot_cannot_trap_an_edit_or_rewind() {
                     b"ediown text"
                 }
             );
+            let key = store
+                .with(false, |_, p| Ok(p.journal.entries[0].keys()[0].clone()))
+                .unwrap();
+            store.values.remove(PLACE, &key).unwrap();
+            assert_eq!(store.recovery().unwrap()["backups"][0]["gone"], true);
         })
     }
 }
@@ -445,7 +451,7 @@ fn waiting_edit_holds_only_its_own_file_during_rewind() {
                 "one",
                 "rewind",
                 "prepare",
-                Some(json!({"runs":["r","next"]})),
+                Some(json!({"runs":["r","next"],"approved":approved(store)})),
             )
             .unwrap();
         assert_eq!(phase(store, "files")["skipped"], json!(["mine.md"]));
@@ -610,4 +616,35 @@ fn oldest_and_last_originals_have_independent_dates_and_decisions() {
             assert_eq!(fs::read(&file).unwrap(), b"someone else");
         });
     }
+}
+
+#[test]
+fn rewind_does_only_what_was_approved_and_names_the_rest() {
+    with_store(|store, root| {
+        let file = root.join("plan.md");
+        fs::write(&file, "one").unwrap();
+        read(store, "r", "plan.md");
+        change(store, "r", "plan", "plan.md", "one", "two");
+        create(store, "r", "mine", text("mine.md"));
+        finish(store, "r");
+        let mine = root.join("mine.md");
+        let made = fs::read(&mine).unwrap();
+        // The person read that this one stays. Then its bytes came back.
+        fs::write(&mine, "changed since").unwrap();
+        let listed = store.preview("one", &[json!("r")]).unwrap();
+        assert_eq!(listed[0]["path"], "mine.md");
+        assert_eq!(listed[0]["kept"], true);
+        assert!(listed[1]["grant"].is_string());
+        fs::write(&mine, &made).unwrap();
+        let prepare = |approved: Value| {
+            let data = json!({"runs":["r"],"approved":approved});
+            store.rewind("one", "rewind", "prepare", Some(data))
+        };
+        assert!(prepare(Value::Null).is_err());
+        // Put back was agreed to, which is not the trash.
+        prepare(json!({"plan":"back","mine":"back"})).unwrap();
+        assert_eq!(phase(store, "files")["skipped"], json!(["mine.md"]));
+        assert_eq!(fs::read(mine).unwrap(), made);
+        assert_eq!(fs::read(file).unwrap(), b"one");
+    });
 }

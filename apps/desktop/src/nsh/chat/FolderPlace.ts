@@ -77,7 +77,7 @@ export function folderPlaces(store: ChatStore, asks: () => Asks, onDone: () => v
 export function folderReason(store: ChatStore, chooseModel: () => void): Reason | undefined {
   const warning = { tone: "warning", icon: icons.triangleAlert } as const;
   const blocked = store.foldersBlocked();
-  if (blocked) return { ...warning, text: sentences(t(`folder.${blocked}`), blocked === "lostKey" && store.folderEdits() && t("edit.copiesLost")), ...blocked === "lostKey" && { retry: t("folder.startOver"), act: () => void startFoldersOver(store) } };
+  if (blocked) return { ...warning, text: sentences(t(`folder.${blocked}`), blocked === "lostKey" && store.rewind && t("edit.copiesLost")), ...blocked === "lostKey" && { retry: t("folder.startOver"), act: () => void startFoldersOver(store) } };
   const again = store.readFolders();
   if (again) return { ...warning, text: t("folder.unread"), retry: t("common.tryAgain"), act: again };
   const ids = store.unsent.folders();

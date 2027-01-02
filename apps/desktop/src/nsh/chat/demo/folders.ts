@@ -19,7 +19,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
   const modes = new Map<string, boolean>();
   /** What was done, the last one last. `before`: the text that was changed. */
   const created = new Map<string, { chat: string; grant: string; path: string; /** Also once it is not opened any more. */ file: string; at: number; result: FolderResult; run?: string; before?: string; left?: string; undone?: boolean; decided?: boolean }>();
-  const rewinds: Record<string, { id: string; phase: string; data: { runs: string[] }; pristine: boolean; skipped: string[] }> = {};
+  const rewinds: Record<string, { id: string; phase: string; data: { runs: string[]; approved: Record<string, string> }; pristine: boolean; skipped: string[]; paused: string[] }> = {};
   const doneIn = (chat: string, of: readonly string[]) => [...created].filter(([, one]) => one.chat === chat && one.run && of.includes(one.run) && !one.undone && !one.result.error).reverse();
   const textOf = (path: string) => files[path] && fromUtf8(files[path]);
   const runs = new Map<string, { chat: string; create: boolean; edit: boolean; grants: string[]; token: string; versions: Record<string, string>; results: Record<string, FolderResult> }>();
@@ -75,28 +75,33 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
         }
         case "dismissBackup": created.get(step)!.decided = true; break;
         case "preview": {
-          const found = new Map<string, { path: string; steps: string[]; created: boolean; kept: boolean }>();
-          for (const [step, { path, before, left }] of doneIn(chat, JSON.parse(request).runs)) {
-            const file = found.get(path) ?? { path, steps: [], created: false, kept: textOf(path) !== left };
+          const found = new Map<string, { grant: string; path: string; steps: string[]; created: boolean; kept: boolean }>();
+          for (const [step, { grant, path, before, left }] of doneIn(chat, JSON.parse(request).runs)) {
+            const file = found.get(path) ?? { grant, path, steps: [], created: false, kept: textOf(path) !== left };
             found.set(path, { ...file, steps: [...file.steps, step], created: file.created || before === undefined });
           }
           return JSON.stringify([...found.values()]);
         }
         case "rewind": {
           const { phase, data } = JSON.parse(request);
-          if (phase === "prepare") rewinds[chat] = { id, phase, data, pristine: true, skipped: [] };
+          if (phase === "prepare") rewinds[chat] = { id, phase, data, pristine: true, skipped: [], paused: [] };
           const record = rewinds[chat];
           if (record?.id !== id) throw new Error("Closed");
           if (phase === "done" || phase === "cancel") delete rewinds[chat];
           if (phase === "draft") record.phase = "draft";
+          if (phase === "endHere") { record.skipped.push(...record.paused.splice(0)); record.phase = "chat"; }
           if (phase === "files" && record.phase !== "chat") {
-            for (const [, one] of doneIn(chat, record.data.runs)) {
+            record.paused = [];
+            for (const [step, one] of doneIn(chat, record.data.runs)) {
               if (record.skipped.includes(one.path)) continue;
+              // Only what was agreed to.
+              if (!record.data.approved[step]) { record.skipped.push(one.path); continue; }
+              if (isGone(find(one.grant))) { record.paused.push(one.path); continue; }
               if (textOf(one.path) !== one.left) { record.skipped.push(one.path); continue; }
               if (one.before === undefined) delete files[one.path]; else files[one.path] = utf8(one.before);
               one.undone = true;
             }
-            record.phase = "chat";
+            record.phase = record.paused.length ? "paused" : "chat";
           }
           return JSON.stringify(rewinds[chat] ?? null);
         }

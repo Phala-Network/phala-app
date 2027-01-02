@@ -377,6 +377,8 @@ export function createChatStore(options: ChatStoreOptions) {
     void loaded.then(rewind.recover).catch(unavailable);
     // What the lost connection held up.
     effect(() => { if (open()) untracked(() => void editing?.retry(true)?.catch(() => {})); });
+    // A folder that is away is known at once, so that the next message is told of it as ever.
+    effect(() => { if (rewind.paused().size) untracked(() => void folders?.reread().catch(() => {})); });
     let away = false;
     effect(() => {
       const active = lifecycle() === "active";

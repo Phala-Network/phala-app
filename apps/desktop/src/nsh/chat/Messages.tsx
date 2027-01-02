@@ -68,8 +68,8 @@ export interface MessageActions {
   write?: (message: AssistantMessage) => void;
   /** Opens a file that the model gave beside the chat. */
   openGiven: (message: Message, file: GivenFile) => void;
-  /** Which of the files with its name in the chat it is. */
-  fileVersion: (file: GivenFile) => Version;
+  /** Which version of a file in the chat it is. */
+  fileVersion: (message: Message, file: GivenFile) => Version;
   /** Whether the computer has been used before. */
   knowsComputer: () => boolean;
   /** Saves a file that the model gave. */
@@ -474,7 +474,7 @@ export function Reply(props: {
       <If when={settled() && unread().length}><UnreadLinks links={unread()} /></If>
       <If when={settled() && work() && text()}><ReadSources message={props.message} /></If>
       <If when={(streaming() || settled()) && !planned() ? props.actions : undefined}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
-      <FileCards message={props.message} versionOf={props.actions?.fileVersion} onOpen={props.actions && ((file) => props.actions!.openGiven(props.message, file))} onSave={props.saveFile && props.actions?.saveGiven} />
+      <FileCards message={props.message} versionOf={props.actions && ((file) => props.actions!.fileVersion(props.message, file))} onOpen={props.actions && ((file) => props.actions!.openGiven(props.message, file))} onSave={props.saveFile && props.actions?.saveGiven} />
       {/* As high as the lines that may take its place, with the mark where theirs is. The line of steps has its own. */}
       <If when={streaming() && !stopping() && thinking() && !shown().at(-1)?.work}><View class="min-h-7 pointer-coarse:min-h-(--touch) justify-center"><WorkingMark working /></View></If>
       <If when={streaming() && !stopping() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>

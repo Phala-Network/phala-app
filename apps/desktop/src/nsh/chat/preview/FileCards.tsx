@@ -10,13 +10,13 @@ import { shortName } from "./name";
 /** In narrow letters, for the width of a card. */
 const ROOM = 26;
 
-export const filesOf = (message: Message): GivenFile[] =>
+const filesOf = (message: Message): GivenFile[] =>
   message.role === "assistant" ? message.parts.flatMap((part) => part.type === "tool" && part.output?.file ? part.output.file : []) : [];
 
 /** As it is saved: a name can hold characters that make it read as another type of file. */
 export const savedAs = ({ name }: GivenFile) => uploadNames([name])[0]!;
 
-/** Which of the files with one name in a chat it is, counted from 1. */
+/** Which version of a file it is, counted from 1. */
 interface Version { index: number; count: number }
 
 export function FileCards(props: { message: Message; versionOf?: (file: GivenFile) => Version; /** Absent where the files are not at hand. */ onOpen?: (file: GivenFile) => void; onSave?: (file: GivenFile) => Promise<void> }) {

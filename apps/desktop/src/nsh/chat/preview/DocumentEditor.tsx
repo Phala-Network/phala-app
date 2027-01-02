@@ -96,7 +96,7 @@ export function DocumentEditor(given: WrittenItem & { onClose: () => void }) {
         const { text } = untracked(pen.current).value;
         const previous = pen.previousEdit();
         let writing = openWriting(previous ?? text, tooLong);
-        if (previous && !writing?.revise(text)) {
+        if (previous && writing?.revise(text) !== true) {
           writing?.dispose();
           writing = openWriting(text, tooLong);
         }
@@ -201,7 +201,13 @@ function Editor(props: EditorProps & { writing: Writing }): JSX.Element {
   const settle = () => { if (timer) take(); };
   session.on("blur", settle);
   // The native session can be a key ahead of its next update notification.
-  cleanup(props.pen.connect({ settle: take, apply: (text) => writing.revise(text) && take() }));
+  cleanup(props.pen.connect({
+    settle: take,
+    apply(text) {
+      const revised = writing.revise(text);
+      return revised === true ? take() : revised;
+    },
+  }));
 
   const selected = signal(false);
   session.on("selectionUpdate", () => { const { from, to } = rangeOf(session); selected.set(to > from); });

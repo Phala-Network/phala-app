@@ -3,6 +3,7 @@
 // the revision on screen may take its words away. Run a failing seed with FIRST.
 import { expect, test } from "nsh/test";
 import { createDocuments, type Pen } from "./engine/documents";
+import { openWriting } from "./preview/writing";
 import { createWrites, replaceOnce } from "./engine/document-writes";
 import type { FolderResult, FolderStep, Turn } from "./engine/types";
 import { createChatEngine } from "./engine/engine";
@@ -1179,5 +1180,21 @@ test("the app refuses a different step or operation than the one announced", asy
     expect(pen.current().value.text).toBe("Letter first");
     expect(results.some(({ error }) => !error)).toBe(false);
     await owner.writes.finish(turn.id);
+  }
+});
+
+test("a rich draft falls back to the exact Markdown and keeps Undo for unsupported content", async () => {
+  for (const extra of ["$$x^2$$", "![a](https://example.com/a.png)", "Word[^1]\n\n[^1]: note", "<b>x</b>"]) {
+    const { owner, pen, pending, world } = await writingRun();
+    const before = pen.current().value.text;
+    const next = before + "  \r\n\r\n" + extra + "\r\n";
+    const writing = openWriting(before);
+    check(writing, "No rich editor");
+    pen.connect({ settle: () => {}, apply: (text) => writing.revise(text) });
+    Object.assign(pending, { name: "document_write", input: { text: next } });
+    await owner.answer();
+    expect(first(await world.live()).value.text).toBe(next);
+    expect(pen.previousEdit()).toBe(before);
+    writing.dispose();
   }
 });

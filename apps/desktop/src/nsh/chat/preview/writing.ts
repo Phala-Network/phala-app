@@ -87,7 +87,7 @@ export interface Writing {
   passage(): { text: string; before: string; after: string; from: number; to: number } | undefined;
   /** Puts Markdown in this place, as one step to undo. False when the editor cannot hold it. */
   replace(markdown: string, place: { from: number; to: number }): boolean;
-  revise(markdown: string): boolean;
+  revise(markdown: string): boolean | "plain";
   dispose(): void;
 }
 
@@ -193,7 +193,7 @@ export function openWriting(markdown: string, onFull?: () => void): Writing | un
     revise(markdown) {
       if (session.composing || !session.isEditable) return false;
       const next = openWriting(markdown);
-      if (!next) return false;
+      if (!next) return "plain";
       const offset = pieces.length;
       const content = (next.session.doc.content ?? []).map((node) => {
         const block = node.attrs?.block;

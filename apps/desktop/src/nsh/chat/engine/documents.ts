@@ -197,7 +197,7 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
       }
     });
     const later = () => void save();
-    let editor: { settle: () => void; apply: (text: string) => boolean } | undefined;
+    let editor: { settle: () => void; apply: (text: string) => boolean | "plain" } | undefined;
     let applying: string | undefined;
     // On small screens the document is closed while the question is sent.
     let previousEdit: string | undefined;
@@ -212,10 +212,16 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
         if (current().value.text !== before || deleted() || lifetime.aborted) return false;
         applying = step;
         try {
-          if (editor) return editor.apply(text);
-          if (!pen.change(before, text, letters)) return false;
+          if (editor) {
+            const edited = editor.apply(text);
+            if (edited !== "plain") return edited;
+          }
+          // A plain editor can mount as soon as change publishes the Markdown.
+          const earlier = previousEdit;
           previousEdit ??= before || undefined;
-          return true;
+          if (pen.change(before, text, letters)) return true;
+          previousEdit = earlier;
+          return false;
         }
         finally { applying = undefined; }
       },

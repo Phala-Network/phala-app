@@ -1,5 +1,6 @@
 // A document as a Word file (ECMA-376). It holds words and their form alone: no scripts,
 // nothing that is loaded, and nothing of who wrote it or when. A picture becomes its link.
+import { latexToOmml } from "@quirekit/math-omml";
 import type { TextViewBlock, TextViewDocument, TextViewInline, TextViewTable } from "nsh/base";
 import type { Bytes } from "../service/bytes";
 import { writeZip } from "./zip-write";
@@ -7,7 +8,8 @@ import { writeZip } from "./zip-write";
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 /** A letter that XML does not take would make Word refuse the file. */
-const escape = (text: string) => text.replace(/[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, "").replace(/[&<>"]/g, (mark) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[mark]!);
+const clean = (text: string) => text.replace(/[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, "");
+const escape = (text: string) => clean(text).replace(/[&<>"]/g, (mark) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[mark]!);
 
 interface Look { bold?: boolean; italic?: boolean; strike?: boolean; underline?: boolean; code?: boolean; link?: boolean; raised?: "superscript" | "subscript" }
 
@@ -29,6 +31,10 @@ export function toDocx({ blocks, footnotes = [] }: TextViewDocument): Bytes {
 
   const run = (text: string, look: Look) => text.split("\n").map((line, index) =>
     `<w:r>${lookXml(look)}${index ? "<w:br/>" : ""}${line.split("\t").map((piece) => piece && `<w:t xml:space="preserve">${escape(piece)}</w:t>`).join("<w:tab/>")}</w:r>`).join("");
+  const equation = (tex: string, display: boolean, look: Look = {}) => {
+    const result = latexToOmml(clean(tex), { display });
+    return result.ok && !result.losses.length ? result.xml : run(tex, { ...look, code: true });
+  };
   const linked = (url: string, content: string) => {
     if (!/^(?:https?|mailto):/i.test(url)) return content;
     if (!links.has(url)) links.set(url, `link${links.size + 1}`);
@@ -38,7 +44,7 @@ export function toDocx({ blocks, footnotes = [] }: TextViewDocument): Bytes {
     switch (part.type) {
       case "text": case "keyboard": return run(part.text, look);
       case "code": return run(part.code, { ...look, code: true });
-      case "math": return run(part.tex, { ...look, code: true });
+      case "math": return equation(part.tex, false, look);
       case "break": return "<w:r><w:br/></w:r>";
       case "link": return look.link ? inline(part.content, look) : linked(part.url, inline(part.content, { ...look, link: true }));
       case "image": return look.link ? run(part.alt || part.src, look) : linked(part.src, run(part.alt || part.src, { ...look, link: true }));
@@ -87,7 +93,7 @@ export function toDocx({ blocks, footnotes = [] }: TextViewDocument): Bytes {
         const shade = '<w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"/>', own = form();
         return paragraph(run(part.code, { code: true }), own.startsWith("<w:numPr>") ? own + shade : shade + own);
       }
-      case "math": return paragraph(run(part.tex, { code: true }), form());
+      case "math": return paragraph(equation(part.tex, true), form());
       case "rule": return paragraph("", '<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="AAAAAA"/></w:pBdr>');
       case "table": return table(part);
       case "blockquote": return all(part.children, indent + 1, item);

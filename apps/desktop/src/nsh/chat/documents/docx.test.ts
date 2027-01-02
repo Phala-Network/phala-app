@@ -29,3 +29,13 @@ test("headings and code that begin an item of a list have its number", async () 
   expect(document).toContain(`${number}<w:shd `);
   expect(new TextDecoder().decode(await zip.read("word/numbering.xml"))).toContain('<w:startOverride w:val="3"/>');
 });
+
+test("Word has editable equations inline and on their own, with the source for unsupported TeX", async () => {
+  const zip = openZip(toDocx(TextView.parse("Use $x_1$ and $\\unknown{a}$ here.\n\n$$\nS = a \\times b\n$$")), 1e7);
+  const xml = new TextDecoder().decode(await zip.read("word/document.xml"));
+  expect(xml).toContain("<m:sSub>");
+  expect(xml).toContain("<m:oMathPara");
+  expect(xml).toContain("×");
+  expect(xml).toContain("\\unknown{a}");
+  expect(xml).not.toContain("\\times");
+});

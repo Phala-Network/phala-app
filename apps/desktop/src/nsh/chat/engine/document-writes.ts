@@ -38,6 +38,18 @@ export function createWrites(device: Promise<ChatStorage | undefined>, transport
     owners.clear();
   }, { once: true });
 
+  // The service accepts a UUIDv7 for 24 hours. Even a last-minute start
+  // has at most 30 minutes to run, plus a minute for the title.
+  void device.then(async (disk) => {
+    if (!disk?.alone) return;
+    const before = Date.now() - 25 * 60 * 60_000;
+    for (const { chat, id, revision } of await disk.heads()) {
+      const made = /^write-([0-9a-f]{8})-([0-9a-f]{4})-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.exec(chat);
+      if (!made || id !== chat || parseInt(made[1] + made[2], 16) >= before || lifetime.aborted) continue;
+      await draftWindow(disk, chat).take(chat, () => disk.remove({ chat, revision }), true);
+    }
+  }).catch(() => {}); // A failed read or a changed revision waits for another startup.
+
   const claim = async (disk: ChatStorage, run: string, pen?: Pen) => {
     if (owners.has(run)) return true;
     let release = () => {};

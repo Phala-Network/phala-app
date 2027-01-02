@@ -7,6 +7,7 @@ import { openWriting } from "./preview/writing";
 import { createWrites, replaceOnce } from "./engine/document-writes";
 import type { FolderResult, FolderStep, Turn } from "./engine/types";
 import { createChatEngine } from "./engine/engine";
+import { uuidv7 } from "./engine/ids";
 import { idleService } from "./engine/fake-service";
 import { type DeletedDocument, type DocumentRecord, documentRecords } from "./engine/records";
 import { sealedStorage } from "./engine/sealed";
@@ -1220,4 +1221,24 @@ test("a draft first saved and then deleted after Send cannot be reopened by the 
   await owner.answer();
   expect(first(results).error).toBe("unavailable");
   expect(page.docs.pending().length).toBe(0);
+});
+
+test("startup removes expired write journals only after their window is gone", async () => {
+  const { client, disk, owner, turn } = await writingRun();
+  const expired = uuidv7(Date.now() - 26 * 60 * 60_000);
+  const recent = uuidv7(Date.now() - 5 * 60_000);
+  for (const id of [expired, recent]) {
+    await owner.writes.prepare(chat, { ...turn, id, document: undefined });
+  }
+  const left = async () => (await disk.connect().storage.heads()).map(({ chat }) => chat);
+  client();
+  await tick();
+  expect((await left()).includes("write-" + expired)).toBe(true);
+  owner.life.abort();
+  await tick();
+  client();
+  await tick();
+  const kept = await left();
+  expect(kept.includes("write-" + recent)).toBe(true);
+  expect(kept.includes("write-" + expired)).toBe(false);
 });

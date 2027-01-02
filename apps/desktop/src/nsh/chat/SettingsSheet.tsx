@@ -272,7 +272,7 @@ export function ChatSettings(props: ChatSettingsProps) {
               <Button label={t("common.export")} icon={icons.download} disabled={empty()} onPress={() => void exportAll(store)} />
             </SettingRow>
           </If>
-          <If when={store.unsent.lasting() === false}>
+          <If when={store.unsent.lasting() === false && !store.unsent.late()}>
             <SettingRow title={t("drafts.title")} description={store.unsent.startOver() ? t("drafts.keyLost") : t("drafts.unkept")}>
               <If when={store.unsent.startOver()}><Button label={t("drafts.again")} onPress={() => void keepDraftsAgain(store)} /></If>
             </SettingRow>

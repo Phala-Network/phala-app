@@ -80,7 +80,8 @@ function valuesOf(name: string, prefix: string): SharedValues {
     ...valuesIn(values, prefix), together,
     setItem: (key, value) => together((now) => now.setItem(key, value)),
     alone: (chat, work, ifFree) => navigator.locks.request(`${name}/${prefix}${chat}`, { ifAvailable: Boolean(ifFree) }, async (lock) => { if (lock) await work(); }),
-    holder: async (chat) => (await navigator.locks.query()).held?.find((lock) => lock.name === `${name}/${prefix}${chat}`)?.clientId,
+    // Shared locks belong to pages recovering a closed window, never to the window itself.
+    holder: async (chat) => (await navigator.locks.query()).held?.find((lock) => lock.mode === "exclusive" && lock.name === `${name}/${prefix}${chat}`)?.clientId,
   };
 }
 
@@ -179,6 +180,14 @@ export const vaultDevice: VaultDevice = {
     const name = `${databaseOf(account)}/drafts/${vault}`;
     const channel = new BroadcastChannel(name);
     return {
+      remember(id, keep) {
+        try {
+          // A single id, as written by earlier versions, is a list of one.
+          const previous = sessionStorage.getItem(name)?.split(" ") ?? [];
+          if (!keep || previous[0] === id) sessionStorage.setItem(name, [id, ...keep ?? previous].join(" "));
+          return previous;
+        } catch { return []; }
+      },
       tell: (messages) => channel.postMessage(messages),
       hear: (notice, until) => {
         channel.onmessage = ({ data }: MessageEvent<readonly string[]>) => notice(data);

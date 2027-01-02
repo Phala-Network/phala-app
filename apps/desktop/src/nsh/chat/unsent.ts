@@ -133,7 +133,7 @@ export function createUnsent({ engine, state, open, modelFor, takes, folders, on
   const foldersAt = (key: string) => !folders ? [] : key === NEW ? folders.still(draftAt(NEW)?.folders ?? []) : folders.attached(key);
   const someOf = (ids: readonly string[]) => ({ folders: ids.length ? ids : undefined });
   /** Whether a message can still have what it was sent with. Unset while that is not known. */
-  const given = ({ folders: wanted, model }: Waiting, chat: string) => !wanted?.length || (folders ? folders.given(wanted, foldersAt(place(chat)), model || modelFor(chat)) : false);
+  const given = ({ folders: wanted, model }: Waiting, chat: string) => !folders ? !wanted?.length : wanted?.length ? folders.given(wanted, foldersAt(place(chat)), model || modelFor(chat)) : folders.known(chat, []);
   /** The same for a message that is sent now. It keeps that, whatever is chosen meanwhile. The user may have turned the computer off for all chats, which is not known before the settings are. */
   const computerAsSent = (chat: string) => {
     const { settings, history } = state();
@@ -932,7 +932,8 @@ export function createUnsent({ engine, state, open, modelFor, takes, folders, on
       const message = queue().find((one) => one.id === id);
       if (!message) return;
       // It is as if it was sent now, with what stands below it.
-      const now = { ...message.held ? { computer: message.computer } : computerAsSent(state().selectedId), ...folders?.known() ? someOf(foldersAt(message.place)) : { folders: message.folders } };
+      const now = { ...message.held ? { computer: message.computer } : computerAsSent(state().selectedId), // A research reads none, whatever is chosen for the next question.
+        ...!message.research && folders?.known(state().selectedId, message.folders ?? []) ? someOf(foldersAt(message.place)) : { folders: message.folders } };
       if (message.text === text && message.computer === now.computer && (message.folders ?? []).join() === (now.folders ?? []).join()) return;
       if (!unsure.has(id)) return change(id, (one) => ({ ...one, text, ...now }));
       const chat = due().get(id);

@@ -106,7 +106,8 @@ export function createFolders(account: string, host: NativeFolders, transport: C
   const prepare = async (chat: string, turn: Turn, temporary = false, wanted?: readonly string[]): Promise<Turn["folder"]> => {
     try {
       const attached = selected(chat).length > 0;
-      const has = await list(chat) || attached;
+      // Whoever says that there are none knows it.
+      const has = await list(chat).catch((error) => { if (wanted && !wanted.length) return false; throw error; }) || attached;
       // While the permissions cannot be read nobody knows what the chat had.
       if (!wanted?.length && !turn.folder && (wanted && !blocked() || !has)) return undefined;
       if (blocked()) throw unavailable();

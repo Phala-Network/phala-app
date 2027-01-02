@@ -70,6 +70,9 @@ export interface Draft {
 /** Where the device notes the runs that the user stopped and the service has not confirmed. */
 export const STOPS = "chat.stop.";
 
+/** Where it notes the chats that have a folder on this device, by id. */
+export const FOLDERS = "chat.folders.";
+
 /** The service writes every 100 ms while a run is followed, and an older one at least every 15 seconds: this is three times in a row that nothing came. */
 const SILENCE = 45_000;
 /** How often the rest of a chat is asked for by itself, after 1, 2, 4 … 60 seconds. Then the user may. */

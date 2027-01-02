@@ -13,7 +13,13 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
 /** A computer whose permissions, chats and drafts outlast each window. Two folders are trusted already. */
 async function computer({ answers = true } = {}) {
   const gone: string[] = [];
-  const host = sampleFolders(undefined, ["Workshop", "Reports"], () => gone);
+  const sample = sampleFolders(undefined, ["Workshop", "Reports"], () => gone);
+  /** How often the permissions cannot be read from now on. */
+  const fails = { times: 0 };
+  const host: typeof sample = { ...sample, control: async (account, request) => {
+    if (JSON.parse(request).action === "folders" && fails.times-- > 0) throw new Error("Busy");
+    return sample.control(account, request);
+  } };
   const native = async (action: string, args: object) => void await host.control("account", JSON.stringify({ action, ...args }));
   for (const id of ["workshop", "reports"]) await native("allow", { id, chat: "elsewhere" });
   const [disk, chats, device] = [{ ...memoryStorage(), alone: inTurns() }, memoryStorage(), memoryValues()];
@@ -41,7 +47,7 @@ async function computer({ answers = true } = {}) {
   };
   /** What each question went with. */
   const went = () => turns.map(({ folder, computer }) => folder?.names.join("+") ?? (computer ? "on" : "none"));
-  return { open, went, gone, native, service };
+  return { open, went, gone, native, service, fails };
 }
 
 if (!folderEngine) test("an app without folders keeps no choice of them", async () => {
@@ -102,6 +108,53 @@ else {
     await settle();
     await settle();
     expect(went()).toEqual(["Workshop", "Workshop"]);
+  });
+
+  test("while the permissions cannot be read, a chat that had a folder sends nothing, and others do", async () => {
+    const { open, went, fails } = await computer();
+    const before = await open();
+    await before.send("Plain");
+    const plain = before.store.selected().id;
+    before.store.engine.create();
+    before.choose("workshop");
+    await before.send("First");
+    const selected = before.store.selected().id;
+    await before.store.engine.saved();
+    fails.times = Infinity;
+    const { store, send, line } = await open({ selected });
+    expect([await send("Second"), store.unsent.draft().text, typeof store.readFolders()]).toEqual([undefined, "Second", "function"]);
+    // Another answer is refused too.
+    store.engine.retry(store.messages().at(-1)!.id, "m");
+    await settle();
+    const last = store.messages().at(-1)!;
+    expect([last.role === "assistant" && last.error?.kind, went()]).toEqual(["folderUnavailable", ["on", "Workshop"]]);
+    store.engine.select(plain);
+    await settle();
+    expect([store.readFolders(), await send("More")]).toEqual([undefined, "sent"]);
+    store.engine.select(selected);
+    fails.times = 0;
+    store.readFolders()!();
+    await settle();
+    expect([line(), store.sendDraft()]).toEqual(["Workshop", "sent"]);
+    await settle();
+    expect(went()).toEqual(["on", "Workshop", "on", "Workshop"]);
+  });
+
+  test("a queued research that is changed takes no folder chosen for the next question", async () => {
+    const { open, service } = await computer({ answers: false });
+    const { store, send, line } = await open();
+    await send("First");
+    store.setResearching(true);
+    expect(await send("Look into it")).toBe("queued");
+    await store.folders!.add(store.selected().id, "workshop");
+    expect(line()).toBe("Workshop");
+    store.unsent.changeQueued(store.unsent.queue()[0]!.id, "Look into it well");
+    service.requests[0]!.push({ type: "text", text: "Yes." }, { type: "finish", truncated: false });
+    service.requests[0]!.end();
+    await service.requests[0]!.stored;
+    await settle();
+    await settle();
+    expect(service.requests.slice(1).map(({ turn }) => [turn.plan, turn.folder])).toEqual([[true, undefined]]);
   });
 
   test("a queued question goes with what it was sent with, and waits when that was taken off in another window", async () => {

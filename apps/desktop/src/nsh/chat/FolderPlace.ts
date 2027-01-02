@@ -70,6 +70,8 @@ export function folderReason(store: ChatStore, chooseModel: () => void): Reason 
   const warning = { tone: "warning", icon: icons.triangleAlert } as const;
   const blocked = store.foldersBlocked();
   if (blocked) return { ...warning, text: t(`folder.${blocked}`), ...blocked === "lostKey" && { retry: t("folder.startOver"), act: () => void startFoldersOver(store) } };
+  const again = store.readFolders();
+  if (again) return { ...warning, text: t("folder.unread"), retry: t("common.tryAgain"), act: again };
   const ids = store.unsent.folders();
   if (!ids.length) return undefined;
   const use = store.folderUse(store.asks());

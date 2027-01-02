@@ -1045,6 +1045,7 @@
   "folder.lostKey": "The key of your trusted folders is gone. Remove the folder permissions, then add the folders again. No file is touched.",
   "folder.startOver": "Remove folder permissions",
   "folder.startOverFailed": "This did not work. Try again.",
+  "folder.unread": "The folders of this chat could not be read.",
   "folder.unavailable": "Folders cannot be used now",
   "folder.unavailableAbout": "Folders cannot be used now. Take them off to go on without them.",
   "folder.trusted": "Trusted folders",

@@ -144,9 +144,14 @@ export function createChatStore(options: ChatStoreOptions) {
   const readsFolders = (model?: string) => Boolean(features()?.folder?.includes("folder-read") && (!model || takesTools(model)));
   /** The features were asked for, whatever came of it. */
   const heard = signal(false);
-  const choice = folders && folderChoice?.(folders, (model) => features() || heard() ? readsFolders(model) : undefined);
+  const choice = folders && folderChoice?.(folders, options.signedIn ?? options.account, options.device, (model) => features() || heard() ? readsFolders(model) : undefined);
   const engine: ChatEngine = createChatEngine({
-    folders,
+    // What is asked again while nobody can say which folders the chat has is refused, and may be tried once they are read.
+    folders: folders && choice && { ...folders, prepare: async (chat, turn, temporary, wanted) => {
+      if (untracked(() => choice.known(chat, wanted ?? []))) return folders.prepare(chat, turn, temporary, wanted);
+      await choice.refresh().catch(() => {});
+      throw new ChatError("folderUnavailable", "The folders of this chat were not read.");
+    } },
     transport: {
       ...options.transport,
       start: startThinking(options.transport.start, (model, level) => thinking.canHave(model, level), () => notify(t("thinking.unset"), "passing")),
@@ -267,7 +272,7 @@ export function createChatStore(options: ChatStoreOptions) {
   const foldersGo = (chat = selected()) => {
     if (!choice) return true;
     const ids = unsent.folders(chat.id);
-    return choice.known() && (!ids.length || (!(unsent.draft(chat.id).research && researches(modelOf(chat))) && choice.given(ids, ids, modelIn(chat)?.id) !== false));
+    return choice.known(chat.id, ids) && (!ids.length || (!(unsent.draft(chat.id).research && researches(modelOf(chat))) && choice.given(ids, ids, modelIn(chat)?.id) !== false));
   };
   const usedFolder = () => {
     const last = messages().at(-1);
@@ -537,6 +542,8 @@ export function createChatStore(options: ChatStoreOptions) {
       return computerFailed ? "unavailable" : "preparing";
     },
     foldersOn, foldersGo,
+    /** Reads the folders of the open chat again, where that failed and nothing can be sent before. */
+    readFolders: () => choice?.known(selected().id, unsent.folders()) === false ? () => void choice.refresh().catch(() => {}) : undefined,
     /** Why this computer cannot open what it keeps of folders, where the open chat has used one. */
     foldersBlocked: () => unsent.folders().length || usedFolder() ? folders?.blocked() : undefined,
     /** The last reply read a folder that is not added here: it was on another device, or is taken off. A question that waits for its folder says so itself. */

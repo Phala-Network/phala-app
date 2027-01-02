@@ -3113,6 +3113,9 @@ for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]]) {
     await page.getByRole("textbox", { name: "Message", exact: true }).fill("Write a letter that asks my landlord to repair the water heater");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByRole("button", { name: "Regenerate" })).toBeVisible({ timeout: 20_000 });
+    const message = page.getByRole("textbox", { name: "Message", exact: true });
+    const draft = "Is it polite?\nKeep the dates as they are.";
+    await message.fill(draft);
     await page.getByRole("button", { name: "More actions" }).last().click();
     await page.getByRole("menuitem", { name: "Edit as document" }).click();
     const panel = page.getByRole(phone ? "dialog" : "region", { name: "Document: Letter to the landlord" });
@@ -3137,7 +3140,7 @@ for (const [width, height, phone] of [[1440, 900, false], [390, 844, true]]) {
       "Day", "I am at home", "Wednesday", "from 2 pm", "Thursday", "from 4 pm", "Thank you,", "Alex Chen"]);
     if (phone) await panel.getByRole("button", { name: "Done", exact: true }).click();
     await expect(page.getByText("Goes with your question")).toBeVisible();
-    await page.getByRole("textbox", { name: "Message", exact: true }).fill("Is it polite?");
+    await expect(message).toHaveValue(draft);
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByRole("button", { name: "Open Letter to the landlord.md" })).toHaveCount(1);
     await expect(page.getByText("Goes with your question")).toHaveCount(phone ? 0 : 1);

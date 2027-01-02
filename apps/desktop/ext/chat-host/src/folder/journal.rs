@@ -29,11 +29,17 @@ pub(super) struct Rewind {
     pub skipped: Vec<String>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Kind {
     Made,
     Changed,
+    #[cfg(feature = "folder-move")]
+    Moved {
+        from: String,
+        dirs: Vec<(String, Identity)>,
+        armed: bool,
+    },
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -50,6 +56,9 @@ pub(super) struct Entry {
     pub(super) temporary: String,
     pub(super) identity: Option<Identity>,
     pub kind: Kind,
+    #[cfg(feature = "folder-move")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<(u64, SystemTime)>,
     #[serde(default)]
     pub size: u64,
     #[serde(default)]
@@ -62,6 +71,22 @@ pub(super) struct Entry {
 }
 
 impl Entry {
+    #[cfg(feature = "folder-create")]
+    pub fn moved(&self) -> bool {
+        #[cfg(feature = "folder-move")]
+        return matches!(self.kind, Kind::Moved { .. });
+        #[cfg(not(feature = "folder-move"))]
+        false
+    }
+
+    #[cfg(feature = "folder-edit")]
+    pub fn origin(&self) -> &str {
+        #[cfg(feature = "folder-move")]
+        if let Kind::Moved { from, .. } = &self.kind {
+            return from;
+        }
+        &self.path
+    }
     pub fn protected(&self) -> bool {
         self.kind == Kind::Changed && (self.result.is_none() || self.uncertain)
     }

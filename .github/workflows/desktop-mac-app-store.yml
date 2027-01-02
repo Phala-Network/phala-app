@@ -92,6 +92,7 @@ jobs:
           cargo test --locked --manifest-path ext/chat-host/Cargo.toml --features folder-read --lib folder
           cargo test --locked --manifest-path ext/chat-host/Cargo.toml --features folder-create --lib folder -- --test-threads=2
           cargo test --locked --manifest-path ext/chat-host/Cargo.toml --features folder-edit --lib folder -- --test-threads=2
+          cargo test --locked --manifest-path ext/chat-host/Cargo.toml --features folder-move --lib moving -- --test-threads=2
           cargo test --locked --package private-ai-proxy-core --lib -- --ignored launchd_round_trip
       - name: Stage App Store sidecars
         working-directory: apps/desktop

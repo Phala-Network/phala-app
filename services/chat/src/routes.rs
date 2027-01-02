@@ -496,8 +496,13 @@ async fn features(State(app): State<App>, _member: Member) -> Json<Value> {
         features["folder"] = json!(
             app.folder
                 .iter()
-                .filter(|batch| **batch != crate::FolderBatch::Edit
-                    || app.folder.contains(&crate::FolderBatch::Create))
+                .filter(|batch| match batch {
+                    crate::FolderBatch::Move =>
+                        app.folder.contains(&crate::FolderBatch::Edit)
+                            && app.folder.contains(&crate::FolderBatch::Create),
+                    crate::FolderBatch::Edit => app.folder.contains(&crate::FolderBatch::Create),
+                    _ => true,
+                })
                 .collect::<Vec<_>>()
         );
     }

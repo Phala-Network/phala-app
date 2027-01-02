@@ -19,7 +19,7 @@ export interface Change {
   below: readonly string[];
 }
 /** A file that a rewind would touch. `kept`: it stays as it is. */
-export interface Rewound { path: string; created: boolean; kept: boolean }
+export interface Rewound { restore?: string; path: string; created: boolean; kept: boolean }
 /** How a rewind ended: what stayed as it was, that it is not finished, or that it never began. */
 export type Outcome = readonly string[] | "stopped" | "changed";
 
@@ -76,7 +76,7 @@ function located(bytes: Uint8Array, { before, after }: { before: string; after: 
 }
 
 /** Whether a step wrote to a file, or may have. */
-const mayHaveWritten = ({ name, state, error, output }: ToolPart) => (name === "folder_create" || name === "folder_edit")
+const mayHaveWritten = ({ name, state, error, output }: ToolPart) => (name === "folder_create" || name === "folder_edit" || name === "folder_move")
   && (state === "input-available" || !error || Boolean(output?.text?.startsWith("Could not verify")));
 
 const draftOf = ({ text, attachments, research }: ComposerDraft): Draft => ({ text, attachments, research });
@@ -260,12 +260,24 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
     };
     const inspect = async (chat: string, messageId: string) => {
       const { later, runs } = from(chat, messageId);
-      const files = await control<(Rewound & { steps: string[] })[]>("preview", { chat, runs });
+      type Receipt = Rewound & { steps: string[]; moves?: [string, string][] };
+      const receipts = await control<(Receipt | { untouched: true; path: string; steps: string[] })[]>("preview", { chat, runs });
+      const files = receipts.filter((item): item is Receipt => !("untouched" in item));
       const known = new Set(files.flatMap(({ steps }) => steps));
+      const pairs = new Set(receipts.flatMap((item) => "untouched" in item
+        ? item.steps.map((step) => JSON.stringify([step, item.path]))
+        : (item.moves ?? []).map((pair) => JSON.stringify(pair))));
       const listed = new Set(files.map(({ path }) => path));
       // Of another computer, of a folder that was taken off, or not certain.
-      const left = [...new Set(later.flatMap(({ parts }) => parts).flatMap((part) =>
-        part.type === "tool" && mayHaveWritten(part) && !known.has(part.callId) && typeof part.input.path === "string" && !listed.has(part.input.path) ? part.input.path : []))];
+      const left = [...new Set(later.flatMap(({ parts }) => parts).flatMap((part) => {
+        if (part.type !== "tool" || !mayHaveWritten(part)) return [];
+        if (part.name === "folder_move" && Array.isArray(part.input.moves)) {
+          return part.input.moves.map((pair) => pair?.to).filter((path): path is string =>
+            typeof path === "string" && !pairs.has(JSON.stringify([part.callId, path])));
+        }
+        const path = part.input.path;
+        return !known.has(part.callId) && typeof path === "string" && !listed.has(path) ? [path] : [];
+      }))];
       return { files, left };
     };
     /** What a rewind to this message would do now. */

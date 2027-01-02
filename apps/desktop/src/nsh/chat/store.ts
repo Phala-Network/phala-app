@@ -1,5 +1,6 @@
 import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked } from "nsh";
 import type { FolderCleanup, NativeFolders } from "./engine/folder-read";
+import { folderMover } from "./package/folder-move";
 import { folderEditor } from "./package/folder-edit";
 import { folderWriter } from "./package/folder-create";
 import { folderEngine } from "./package/folder-read";
@@ -140,8 +141,9 @@ export function createChatStore(options: ChatStoreOptions) {
   const folderCleanup: FolderCleanup = new Set();
   const editing = options.host?.folders && folderEditor?.(options.signedIn ?? options.account, options.host.folders,
     () => untracked(() => Boolean(features()?.folder?.includes("folder-edit"))));
+  const moving = editing && folderMover?.(() => untracked(() => Boolean(features()?.folder?.includes("folder-move"))));
   const writing = options.host?.folders && folderWriter?.(options.signedIn ?? options.account, options.host.folders,
-    () => untracked(() => Boolean(features()?.folder?.includes("folder-read") && features()?.folder?.includes("folder-create"))), folderCleanup, editing);
+    () => untracked(() => Boolean(features()?.folder?.includes("folder-read") && features()?.folder?.includes("folder-create"))), folderCleanup, editing, moving);
   const folders = options.host?.folders && folderEngine?.(options.signedIn ?? options.account, options.host.folders, options.transport,
     (model) => untracked(() => Boolean(features()?.folder?.includes("folder-read") && (!model || takesTools(model)))), options.host.readPdf, () => connecting, lifetime.signal, writing, folderCleanup);
   const engine: ChatEngine = createChatEngine({
@@ -211,7 +213,15 @@ export function createChatStore(options: ChatStoreOptions) {
     // A message may wait for it.
     const answer = await options.transport.features(AbortSignal.timeout(10_000)).catch(() => undefined);
     if (!answer || lifetime.signal.aborted) return;
-    features.set({ ...answer, folder: folders && answer.folder?.includes("folder-read") ? answer.folder.filter((batch) => batch === "folder-read" || writing && (batch === "folder-create" || editing && answer.folder?.includes("folder-create") && batch === "folder-edit")) : undefined, documents: editsDocuments ? answer.documents : undefined, workspace: usesComputer ? answer.workspace : undefined });
+    const folder = folders && answer.folder?.includes("folder-read") ? ["folder-read"] : undefined;
+    if (folder && writing && answer.folder?.includes("folder-create")) {
+      folder.push("folder-create");
+      if (editing && answer.folder.includes("folder-edit")) {
+        folder.push("folder-edit");
+        if (moving && answer.folder.includes("folder-move")) folder.push("folder-move");
+      }
+    }
+    features.set({ ...answer, folder, documents: editsDocuments ? answer.documents : undefined, workspace: usesComputer ? answer.workspace : undefined });
     if (folders) await folders.refresh().catch(() => notify(t("error.folderUnavailable"), "neutral"));
     // Known in time for the question before a chat goes.
     if (answer.shares) void links.refresh().catch(() => {});

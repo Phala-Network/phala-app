@@ -20,6 +20,7 @@ use crate::tools::Wish;
 pub const RESULT_BYTES: usize = 32 * 1024;
 const READ: &str = "folder_read";
 const LIST: &str = "folder_list";
+const MOVE: &str = "folder_move";
 const EDIT: &str = "folder_edit";
 const CREATE: &str = "folder_create";
 pub const INPUT_BYTES: usize = 64 * 1024;
@@ -33,6 +34,8 @@ pub enum Batch {
     Create,
     #[serde(rename = "folder-edit")]
     Edit,
+    #[serde(rename = "folder-move")]
+    Move,
 }
 
 #[derive(Deserialize)]
@@ -50,6 +53,7 @@ impl Start {
             [Batch::Read]
                 | [Batch::Read, Batch::Create]
                 | [Batch::Read, Batch::Create, Batch::Edit]
+                | [Batch::Read, Batch::Create, Batch::Edit, Batch::Move]
         ) && self.token.0.len() == 64
             && self
                 .token
@@ -114,10 +118,37 @@ impl Folder {
                 < 8
     }
 
+    fn moves_left(&self, parts: &[Value]) -> usize {
+        if !self.start.batches.contains(&Batch::Move) {
+            return 0;
+        }
+        let used = parts
+            .iter()
+            // The device journals partial plans with the same uncertainty
+            // prefix used by the desktop when recovering a tool result.
+            .filter(|part| {
+                part["name"] == MOVE
+                    && (part["state"] == "output-available"
+                        || part["output"]["text"]
+                            .as_str()
+                            .is_some_and(|s| s.starts_with("Could not verify")))
+            })
+            .filter_map(|part| part["input"]["moves"].as_array())
+            .map(Vec::len)
+            .sum();
+        32usize.saturating_sub(used)
+    }
+
     pub fn tools(&self, parts: &[Value]) -> Vec<Value> {
         let names = json!(self.start.names);
+        let moves = self.moves_left(parts);
+        let list = if moves > 0 {
+            "List files and subfolders. Only documents can be read."
+        } else {
+            "List documents and subfolders."
+        };
         let mut tools = vec![
-            (LIST, "List documents and subfolders."),
+            (LIST, list),
             (
                 SEARCH,
                 "Find documents by name or matching lines by literal text. Use returned locations with folder_read.",
@@ -133,12 +164,21 @@ impl Folder {
         if self.start.batches.contains(&Batch::Edit) {
             tools.push((EDIT, "Change an existing UTF-8 .md, .txt or .csv document in place. First folder_read that path in this run. Supply an exact, unique nonempty before passage and its replacement after, using LF for line breaks. Read again after changes. No formulas."));
         }
+        if moves > 0 {
+            tools.push((MOVE, "Move and rename visible files within one folder. Give one complete plan of from/to relative paths. Keep file extensions unchanged apart from case. Missing subfolders are created. No directories, hidden or instruction names, overwrites or deletion. At most 32 files per reply. Check the result before reporting success."));
+        }
         tools.into_iter().map(|(name, about)| {
             let mut properties = json!({
                 "folder": {"type":"integer", "description":format!("Zero-based index in {names}")},
                 "path": {"type":"string", "description":"Relative path using /, empty for root"}
             });
             let mut required = vec!["folder", "path"];
+            if name == MOVE {
+                properties = json!({"folder":properties["folder"],"moves":{"type":"array","minItems":1,"maxItems":moves,
+                    "items":{"type":"object","properties":{"from":{"type":"string"},"to":{"type":"string"}},
+                    "required":["from","to"],"additionalProperties":false}}});
+                required = vec!["folder","moves"];
+            }
             if name == CREATE {
                 properties["content"] = json!({"type":"string"});
                 properties["rows"] = json!({"type":"array","items":{"type":"array","items":{"type":"string"}}});
@@ -190,7 +230,7 @@ impl Folder {
             };
         };
         let now = Instant::now();
-        if matches!(pending.name.as_str(), CREATE | EDIT)
+        if matches!(pending.name.as_str(), CREATE | EDIT | MOVE)
             && ask.result.is_none()
             && now < pending.until
         {
@@ -243,7 +283,9 @@ impl Job {
         let step = Uuid::new_v4();
         let name = wish.name.clone();
         let create = name == CREATE && folder.can_create(active.log.borrow().parts());
-        let write = create || name == EDIT && folder.start.batches.contains(&Batch::Edit);
+        let moves = folder.moves_left(active.log.borrow().parts());
+        let moving = name == MOVE && moves > 0;
+        let write = moving || create || name == EDIT && folder.start.batches.contains(&Batch::Edit);
         let limit = if write { INPUT_BYTES } else { 4096 };
         let input = serde_json::from_str::<Value>(&wish.arguments)
             .ok()
@@ -253,7 +295,15 @@ impl Job {
             && input["folder"]
                 .as_u64()
                 .is_some_and(|i| i < folder.start.names.len() as u64)
-            && input["path"].is_string();
+            && if moving {
+                input["moves"].as_array().is_some_and(|m| {
+                    (1..=moves).contains(&m.len())
+                        && m.iter()
+                            .all(|pair| pair["from"].is_string() && pair["to"].is_string())
+                })
+            } else {
+                input["path"].is_string()
+            };
         let event = Event::Tool {
             call_id: step.to_string(),
             name: if valid {
@@ -348,4 +398,28 @@ impl Job {
         let told = json!({"error":answer.error,"text":answer.text});
         Ok(wish.answered(&name, &input, told.to_string()))
     }
+}
+
+#[test]
+fn only_started_move_plans_use_the_file_limit() {
+    let folder = Folder::new(Start {
+        batches: vec![Batch::Read, Batch::Create, Batch::Edit, Batch::Move],
+        names: vec!["Inbox".into()],
+        token: SecretText("a".repeat(64)),
+    });
+    let plan = |state: &str, text: &str| {
+        json!({
+            "name":MOVE, "state":state, "output":{"text":text},
+            "input":{"moves":[{"from":"a","to":"c"},{"from":"b","to":"d"}]}
+        })
+    };
+    assert_eq!(
+        folder.moves_left(&[
+            plan("output-error", "Cannot move pair 2."),
+            plan("output-error", "Denied. Do not retry."),
+            plan("output-error", "Could not verify the complete plan."),
+            plan("output-available", "Moved."),
+        ]),
+        28
+    );
 }

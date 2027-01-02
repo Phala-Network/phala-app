@@ -2,12 +2,14 @@
 // and renew the same step, and Rust checks the grant again before publication.
 import { signal } from "nsh";
 import { utf8 } from "../service/bytes";
+import type { Move, Mover } from "./folder-move";
 import type { Change, Editor } from "./folder-edit";
 import type { FolderCleanup, NativeFolders, Trusted } from "./folder-read";
 import { ChatError, type AssistantMessage, type FolderResult, type FolderStep, type ToolPart } from "./types";
 
 type Mode = "auto" | "manual";
 export interface Document {
+  moves?: readonly Move[];
   change?: Change;
   folder: number;
   path: string;
@@ -25,7 +27,7 @@ export interface Document {
   cellInvisible?: number[][][];
 }
 export interface Question extends Document {
-  upgrade?: "change" | "create";
+  upgrade?: "move" | "change" | "create";
   chat: string;
   run: string;
   step: string;
@@ -73,7 +75,7 @@ function document({ folder, path, content, rows }: ToolPart["input"]): Document 
     && rows.every((row) => Array.isArray(row) && row.length && row.every((value) => typeof value === "string"))) return { folder, path, ...table(path, rows) };
 }
 
-export function createWriter(account: string, host: NativeFolders, enabled: () => boolean, cleanup?: FolderCleanup, editor?: Editor) {
+export function createWriter(account: string, host: NativeFolders, enabled: () => boolean, cleanup?: FolderCleanup, editor?: Editor, mover?: Mover) {
   const control = async <T>(action: string, args: object): Promise<T> => JSON.parse(await host.control(account, JSON.stringify({ action, ...args })));
   const modes = signal<ReadonlyMap<string, Mode>>(new Map());
   const questions = signal<readonly Question[]>([]);
@@ -99,14 +101,15 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
     const { step, input } = pending;
     if (utf8(JSON.stringify(input)).length > 65536) return { step, text: "File too large.", error: "tooLarge" } satisfies FolderResult;
     const edit = pending.name === "folder_edit";
-    const doc = edit ? editor?.proposal(input) : document(input);
+    const move = pending.name === "folder_move";
+    const doc = move ? mover?.proposal(input) : edit ? editor?.proposal(input) : document(input);
     const grant = doc && grants[doc.folder];
     if (!doc || !grant) return { step, text: "Invalid folder request.", error: "invalid" } satisfies FolderResult;
     const prior = await outcome(chat, run, step);
     if (prior) return prior;
     const check = () => {
       signal.throwIfAborted();
-      if (!enabled() || (edit && !editor?.enabled()) || Date.now() >= until) throw new ChatError("interrupted", "The folder step expired.");
+      if (!enabled() || ((edit || move) && !editor?.enabled()) || (move && !mover?.enabled()) || Date.now() >= until) throw new ChatError("interrupted", "The folder step expired.");
     };
     const renew = async () => {
       check();
@@ -125,7 +128,16 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
     check();
     const current = Array.isArray(list) && list.find((g) => g.id === grant && g.chats.includes(chat));
     if (!current) throw new ChatError("folderUnavailable", "Folder permission unavailable.");
-    const upgrade = current.scope === "change" || (!edit && current.scope === "create") ? undefined : edit ? "change" : "create";
+    let expected: string | undefined;
+    if (move) {
+      const plan = await control<FolderResult | { expected: string }>("move", { run, step, input, until });
+      if (!("expected" in plan)) return plan;
+      expected = plan.expected;
+      check();
+    }
+    const scopes = ["read", "create", "change", "move"];
+    const required = move ? "move" : edit ? "change" : "create";
+    const upgrade = scopes.indexOf(current.scope) < scopes.indexOf(required) ? required : undefined;
     const approved = selected === "manual" || Boolean(upgrade);
     if (approved) {
       const shown: Document = { ...doc };
@@ -161,8 +173,8 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
       await control("upgrade", { run, folder: doc.folder, id: grant, scope: upgrade, until });
       check();
     }
-    const result = await control<FolderResult>(edit ? "edit" : "create", { run, step, input, until, approved });
-    if (edit && result.error) await editor?.retry(true);
+    const result = await control<FolderResult>(move ? "move" : edit ? "edit" : "create", { run, step, input, until, approved, expected });
+    if ((edit || move) && result.error) await editor?.retry(true);
     return result;
   };
 
@@ -170,7 +182,7 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
   // device's sealed journal, then use the ordinary revisioned message save.
   const recover = async (chat: string, reply: AssistantMessage) => {
     const last = reply.parts.at(-1);
-    if (last?.type !== "tool" || (last.name !== "folder_create" && !(editor && last.name === "folder_edit")) || last.state !== "input-available") return;
+    if (last?.type !== "tool" || (last.name !== "folder_create" && !(mover && last.name === "folder_move") && !(editor && last.name === "folder_edit")) || last.state !== "input-available") return;
     const result = await outcome(chat, reply.run.id, last.callId);
     if (!result) return;
     const part: ToolPart = { ...last, output: { text: result.text }, state: result.error ? "output-error" : "output-available", error: result.error };
@@ -187,7 +199,7 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
     } : undefined;
     return { ...doc, context, step: part.callId, open: () => host.read(account, JSON.stringify({ chat, run, step: part.callId })) };
   };
-  return { editor, enabled, mode, setMode, questions, card, answer, outcome, recover };
+  return { editor, mover, enabled, mode, setMode, questions, card, answer, outcome, recover };
 }
 
 export type Writer = ReturnType<typeof createWriter>;

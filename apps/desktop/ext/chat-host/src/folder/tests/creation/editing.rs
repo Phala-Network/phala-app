@@ -307,6 +307,7 @@ fn preflight_skips_broken_chains_foreign_changes_and_replaced_files() {
                 run: "blocked".into(),
                 folders: None,
                 create: true,
+                moving: false,
                 edit: true
             })
             .is_err());
@@ -554,4 +555,6 @@ fn ntfs_aliases_cannot_hide_an_instruction_file_or_its_parent() {
     }
 }
 
+#[cfg(feature = "folder-move")]
+mod moving;
 mod security;

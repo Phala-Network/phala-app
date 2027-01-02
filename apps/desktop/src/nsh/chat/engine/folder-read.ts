@@ -17,19 +17,19 @@ export interface NativeFolders {
   read(account: string, request: string): Promise<Uint8Array>;
 }
 
-interface Chosen { scope: "read" | "create" | "change"; id: string; name: string; path: string }
+interface Chosen { scope: "read" | "create" | "change" | "move"; id: string; name: string; path: string }
 export interface Trusted extends Chosen {
   chats: string[];
   /** False once it was moved, renamed or deleted. */
   available: boolean;
 }
 type Blocked = "noKeyStore" | "lostKey";
-interface List { paths: string[]; truncated: boolean }
+interface List { paths: string[]; truncated: boolean; omitted?: number }
 type LocalResult = FolderResult & { version?: [string, string] };
-interface Session { edit?: boolean; create?: boolean; token: string; expires?: number; grants?: string[]; results: Record<string, FolderResult>; versions?: Record<string, string> }
+interface Session { moving?: boolean; edit?: boolean; create?: boolean; token: string; expires?: number; grants?: string[]; results: Record<string, FolderResult>; versions?: Record<string, string> }
 
-const permission = async ({ name, path }: Chosen) => await ask({
-  title: t("folder.allowTitle", { name }), description: path, note: t("folder.notice"),
+const permission = async ({ name, path, scope }: Chosen) => await ask({
+  title: t("folder.allowTitle", { name }), description: path, note: t(scope === "move" ? "folder.noticeMove" : "folder.notice"),
   answers: [{ id: "allow", label: t("folder.allow") }], cancel: t("common.cancel"),
 }) === "allow";
 const unavailable = () => new ChatError("folderUnavailable", "The folder is unavailable.");
@@ -103,7 +103,8 @@ export function createFolders(account: string, host: NativeFolders, transport: C
       await refresh();
       const known = trusted().find((g) => g.path === picked.path && g.available);
       if (known) return await add(chat, known.id);
-      const scope = allow === permission || !writing?.enabled() ? "read" : writing.editor?.enabled() ? "change" : "create";
+      const scope = writing?.enabled() && writing.editor?.enabled() && writing.mover?.enabled() ? "move"
+        : allow === permission || !writing?.enabled() ? "read" : writing.editor?.enabled() ? "change" : "create";
       if (await allow({ ...picked, scope }) && enabled() && !lifetime?.aborted) {
         for (const stale of trusted()) if (stale.path === picked.path) clear(undefined, stale.id);
         await change("allow", picked.id, chat, scope);
@@ -126,8 +127,10 @@ export function createFolders(account: string, host: NativeFolders, transport: C
       const batches = create ? [batch, "folder-create"] : [batch];
       const edit = Boolean(create && writing?.editor?.enabled());
       if (edit) batches.push("folder-edit");
+      const moving = Boolean(edit && writing?.mover?.enabled());
+      if (moving) batches.push("folder-move");
       if (turn.folder && turn.folder.batches.join() !== batches.join()) throw unavailable();
-      const start = await control<{ token: string; names: string[] } | null>("begin", { chat, run: turn.id, create, edit });
+      const start = await control<{ token: string; names: string[] } | null>("begin", { chat, run: turn.id, create, edit, moving });
       if (!start || (turn.folder && turn.folder.token !== start.token)) throw unavailable();
       return { names: start.names, token: start.token, batches };
     } catch {
@@ -169,7 +172,10 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     const search = name === "folder_search";
     if (search && (typeof query !== "string" || !query.trim() || query.length > 256 || (by !== "name" && by !== "text"))) return invalid;
     const listed = await control<List>("list", { run, folder, path, until, search: search ? by === "name" ? query : "" : undefined });
-    if (!search || by !== "text" || typeof query !== "string") return { step, text: limited(listed.paths.join("\n"), listed.truncated) };
+    if (!search || by !== "text" || typeof query !== "string") {
+      const note = listed.omitted ? `[Names omitted: ${listed.omitted}]\n` : "";
+      return { step, text: limited(note + listed.paths.join("\n"), listed.truncated) };
+    }
     if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) return invalid;
     const matches = textSearch(query, offset);
     let partial = listed.truncated;
@@ -213,14 +219,16 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     if (signal.aborted || Date.now() >= until) return;
     const saved = session.results[pending.step];
     const edit = pending.name === "folder_edit";
-    if (edit && (!writing?.editor?.enabled() || !session.edit)) return;
-    if (pending.name === "folder_create" || edit) {
+    const move = pending.name === "folder_move";
+    if (move && (!session.moving || !writing?.mover?.enabled())) return;
+    if ((edit || move) && (!writing?.editor?.enabled() || !session.edit)) return;
+    if (pending.name === "folder_create" || edit || move) {
       if (!writing?.enabled() || !session.create || !session.grants) return;
       const result = saved ?? await writing.answer(chat, run, pending, session.grants, signal, until, () => exchange(run, session.token, signal));
       signal.throwIfAborted();
       const noted = await control<FolderResult>("remember", { run, step: pending.step, result });
       signal.throwIfAborted();
-      if (enabled() && writing.enabled() && (!edit || writing.editor?.enabled())) await exchange(run, session.token, signal, noted);
+      if (enabled() && writing.enabled() && (!(edit || move) || writing.editor?.enabled()) && (!move || writing.mover?.enabled())) await exchange(run, session.token, signal, noted);
       return;
     }
     const { version, ...result }: LocalResult = saved ?? await perform(run, pending, until, signal, session.versions ?? {}).catch((error): FolderResult => ({

@@ -102,7 +102,7 @@ once per backend version.
     including drafts left by an earlier package on the device.
   - Without `computer`, settings and run preparation including uploads stay out.
     Old tool steps, files given by replies and removal of stored data still work.
-- Only the `desktop-folder-read`, `desktop-folder-create` and `desktop-folder-edit` test variants include `folder-read`. Staging
+- Only the `desktop-folder-read`, `desktop-folder-create`, `desktop-folder-edit` and `desktop-folder-move` test variants include `folder-read`. Staging
   selects both the renderer and the matching Cargo feature of `chat-host`.
   The service must separately advertise `folder-read`. All clients can render
   the ordinary tool steps. The native picker, grants, open directories and
@@ -114,7 +114,7 @@ once per backend version.
   and their read positions. The app checks fresh bytes before reusing parsed
   text in a bounded memory cache. Reads keep digests and step results in
   the local sealed journal. The service waits two minutes per read.
-- `desktop-folder-create` and `desktop-folder-edit` also include `folder-create`, which requires
+- `desktop-folder-create`, `desktop-folder-edit` and `desktop-folder-move` also include `folder-create`, which requires
   both batches on the service and in the package. It creates up to eight
   documents per reply in existing directories, at most 64 KiB each. Plain
   XLSX integers and decimals with an optional minus and up to 15 significant
@@ -139,13 +139,13 @@ once per backend version.
   For repeated edits in that chat and folder, also offer the text before the
   first edit to the same file. Date each copy by the edit time and keep it
   until the person saves or discards it. A deleted chat cannot resume writing.
-- Only `desktop-folder-edit` includes `folder-edit`. Require all three batches.
+- `desktop-folder-edit` and `desktop-folder-move` include `folder-edit`. Require all three batches.
   `folder_edit` changes one unique passage in .md, .txt or .csv after a fresh
   read in the same run. Use LF in the request. The desktop keeps UTF-8, BOM
   and line endings and refuses unsupported encodings, mixed line endings
   and possible formulas in new or altered CSV cells. Manual and successful
   cards give the first changed line and up to three surrounding lines per side.
-  Each permission records read, create or change. Older grants start at read.
+  Each permission records read, create, change or move. Older grants start at read.
   Extending access requires explicit consent, even in Auto. That permission
   applies in every chat using the folder. The prompt must say so and explain
   that Auto can make later changes without asking.
@@ -188,6 +188,21 @@ once per backend version.
   recheck permission on return. A stalled drive can occupy a bounded worker
   after the caller times out, but cannot hold the permissions lock.
   See `services/chat/openapi.yaml`.
+- Only `desktop-folder-move` adds `folder-move`, after all three earlier batches.
+  Ask once for the broader permission with `folder.noticeMove`, even in Auto.
+  This covers every chat that uses the folder. Use the same notice for
+  `question.upgrade === "move"` on a narrower grant.
+  Manual presents all `question.moves` pairs as plain paths, from and to,
+  for one decision. Report the result in words. See `#sample-sort`.
+  The native host records file identities, sizes and modification
+  times before review and checks again before renaming. An exclusive rename
+  cannot replace a name. A locked file can prevent it. Unix applications with
+  the file open keep their handle and may later save to the old name.
+  A crash leaves the verified subset available for Rewind. `restore` gives
+  the former name. Only empty subfolders with matching records are removed.
+  A pure move checks metadata without opening the file contents. A change
+  that preserves size and modification time can escape this check. Rewind
+  also verifies the bytes for a chain containing a document write.
 - `src/nsh/shell.tsx` composes the desktop window. `session.ts` owns the shared
   state, browser session and navigation. The browser uses same-origin RPC
   and server-sent events. The desktop app calls the Rust module through

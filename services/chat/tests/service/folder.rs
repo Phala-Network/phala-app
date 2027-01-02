@@ -562,3 +562,67 @@ async fn an_occupied_name_leaves_all_eight_files_available(pool: PgPool) {
             .contains("folder_create")
     );
 }
+
+#[sqlx::test(migrations = false)]
+async fn moving_needs_every_batch_and_delivers_the_whole_plan(pool: PgPool) {
+    use chat_service::FolderBatch::{Edit, Move};
+    let (upstream, _home, device) = setup(&pool).await;
+    let partial = Instance::start_with(&upstream, &pool, |config| {
+        writing(config);
+        config.folder.push(Move);
+    })
+    .await;
+    let full = Instance::start_with(&upstream, &pool, |config| {
+        writing(config);
+        config.folder.extend([Edit, Move]);
+    })
+    .await;
+    let there = device.at(full.address).await;
+    let missing = device.at(partial.address).await;
+    assert_eq!(
+        missing.get("/v1/features").await.json().await["folder"],
+        json!(["folder-read", "folder-create"])
+    );
+    let proposal = json!({"folder":0,"moves":[{"from":"a.jpg","to":"Trip/A.jpg"},{"from":"b.txt","to":"Trip/b.txt"}]});
+    let chat = ChatOnDevice::new(&there);
+    let (run, _, mut body) = chat.first_run(
+        "worker",
+        &json!([["folder_move", proposal], ["say", "Sorted."]]).to_string(),
+    );
+    body["title"] = false.into();
+    body["folder"] = json!({"names":["Photos"],"batches":["folder-read","folder-create","folder-move"],"token":"a".repeat(64)});
+    assert_eq!(
+        there.put_run(run, &body).await.kind().await,
+        "invalidRequest"
+    );
+    body["folder"]["batches"] =
+        json!(["folder-read", "folder-create", "folder-edit", "folder-move"]);
+    assert_eq!(
+        missing.put_run(run, &body).await.kind().await,
+        "invalidRequest"
+    );
+    assert_eq!(
+        there.get("/v1/features").await.json().await["folder"],
+        body["folder"]["batches"]
+    );
+    assert_eq!(there.put_run(run, &body).await.status, 201);
+    let mut stream = there.follow(run, 0).await;
+    let step = loop {
+        let _ = stream.event().await.unwrap();
+        let pending = fetch(&there, run).await.json().await["pending"].take();
+        if !pending.is_null() {
+            break pending;
+        }
+    };
+    assert_eq!(step["name"], "folder_move");
+    assert_eq!(step["input"], proposal);
+    let result = json!({"token":"a".repeat(64),"result":{"step":step["step"],"text":"Moved."}});
+    assert_eq!(
+        there
+            .post_json(&format!("/v1/runs/{run}/folder"), &result)
+            .await
+            .status,
+        200
+    );
+    assert_eq!(there.ended(run).await["state"], "done");
+}

@@ -5,6 +5,7 @@
   "desktop-folder-read": { "entry": ".nsh/desktop-read/App.tsx", "features": ["chat", "folder-read", "proxy", "quick window"], "without": "/demo/" },
   "desktop-folder-create": { "entry": ".nsh/desktop-create/App.tsx", "features": ["chat", "folder-read", "folder-create", "proxy", "quick window"], "without": "/demo/" },
   "desktop-folder-edit": { "entry": ".nsh/desktop-edit/App.tsx", "features": ["chat", "folder-read", "folder-create", "folder-edit", "proxy", "quick window"], "without": "/demo/" },
+  "desktop-folder-move": { "entry": ".nsh/desktop-move/App.tsx", "features": ["chat", "folder-read", "folder-create", "folder-edit", "folder-move", "proxy", "quick window"], "without": "/demo/" },
   "web": { "entry": ".nsh/chat/App.tsx", "features": ["chat", "documents", "computer"] },
   "phone": { "entry": ".nsh/phone/App.tsx", "features": ["chat", "documents", "computer"] },
   "phone-service": { "entry": ".nsh/phone-service/App.tsx", "features": ["chat", "documents", "computer"], "without": "/demo/" },

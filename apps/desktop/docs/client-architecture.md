@@ -119,6 +119,8 @@ once per backend version.
   documents per reply in existing directories, at most 64 KiB each. The
   staged file is flushed, read back and published exclusively. Sealed
   receipts record its grant, relative path, identity and SHA-256 digest.
+  On opening the journal, discard a chat’s receipts after 30 days without
+  a creation attempt. Opening a card checks the grant, identity and bytes.
   A repeated step reconciles the receipt and never repeats the write.
   Auto is initially selected. Manual waits for a decision on the complete
   document and polls every 30 seconds until the run deadline. A finished

@@ -76,9 +76,13 @@ fn documents_tables_collisions_and_receipts() {
             fs::read_to_string(root.join("table.csv")).unwrap(),
             "\u{feff}\"'=1+2\",\"-32\",\"a,\"\"b\"\r\n"
         );
-        assert!(fs::read(root.join("table.xlsx"))
-            .unwrap()
-            .starts_with(b"PK"));
+        let mut book =
+            zip::ZipArchive::new(fs::File::open(root.join("table.xlsx")).unwrap()).unwrap();
+        let mut xml = |name: &str| std::io::read_to_string(book.by_name(name).unwrap()).unwrap();
+        assert!(xml("xl/sharedStrings.xml").contains("<t>=1+2</t>"));
+        let sheet = xml("xl/worksheets/sheet1.xml");
+        assert!(sheet.contains("r=\"A1\" t=\"s\""));
+        assert!(!sheet.contains("<f>"));
         fs::write(root.join("hello.txt"), "original").unwrap();
         assert!(store.card("one", "r", "hello.txt").is_err());
         assert_eq!(
@@ -238,14 +242,18 @@ fn power_loss() {
     }
     for stage in [
         "intent",
+        "allocated",
         "opened",
         "partial",
         "written",
         "flushed",
+        "readback",
         "published",
         "directory",
         "verified",
         "result",
+        "replaced",
+        "changed",
     ] {
         let top = tempfile::tempdir().unwrap();
         let docs = top.path().join("docs");
@@ -254,13 +262,29 @@ fn power_loss() {
         let status = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "folder::tests::creation::power_loss"])
             .env("CHAT_TEST_MOCK_KEY", &key)
-            .env("CHAT_TEST_KILL", stage)
+            .env(
+                "CHAT_TEST_KILL",
+                if matches!(stage, "replaced" | "changed") {
+                    "verified"
+                } else {
+                    stage
+                },
+            )
             .env("CHAT_TEST_DOCUMENTS", top.path())
             .status()
             .unwrap();
         assert!(!status.success() && status.code() != Some(101), "{stage}");
         let published = matches!(stage, "published" | "directory" | "verified" | "result");
-        assert_eq!(docs.join("a.md").exists(), published, "{stage}");
+        let target = docs.join("a.md");
+        let changed = matches!(stage, "replaced" | "changed");
+        assert_eq!(target.exists(), published || changed, "{stage}");
+        if stage == "replaced" {
+            fs::rename(&target, top.path().join("ours.md")).unwrap();
+            fs::write(&target, "a whole document").unwrap();
+        }
+        if stage == "changed" {
+            fs::write(&target, "other content").unwrap();
+        }
         let values = open(top.path(), &key);
         let store = Store {
             account: "a",
@@ -269,7 +293,28 @@ fn power_loss() {
         };
         let answer = store.outcome("one", "r", "s").unwrap();
         assert_eq!(answer["text"] == "Created.", published, "{stage} {answer}");
-        assert_eq!(fs::read_dir(&docs).unwrap().count(), usize::from(published));
+        if changed {
+            assert_eq!(answer["error"], "refused");
+            assert_eq!(create(&store, "r", "s", text("a.md")), answer);
+            assert_eq!(
+                fs::read_to_string(&target).unwrap(),
+                if stage == "changed" {
+                    "other content"
+                } else {
+                    "a whole document"
+                }
+            );
+            continue;
+        }
+        // Before we know the staging identity the best we can do is leave
+        // the zero-byte temporary alone. It might now be somebody else's.
+        if stage == "allocated" {
+            let entry = fs::read_dir(&docs).unwrap().next().unwrap().unwrap();
+            assert_eq!(entry.metadata().unwrap().len(), 0);
+            assert!(entry.file_name().to_string_lossy().ends_with(".tmp"));
+        } else {
+            assert_eq!(fs::read_dir(&docs).unwrap().count(), usize::from(published));
+        }
         if published {
             assert_eq!(fs::read(docs.join("a.md")).unwrap(), b"a whole document");
             fs::remove_file(docs.join("a.md")).unwrap();
@@ -317,4 +362,40 @@ fn full_disk() {
     );
     assert_eq!(result["error"], "refused");
     assert_eq!(fs::read_dir(docs.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn first_decision_wins_across_windows_and_receipts_expire_together() {
+    with_store(|store, root| {
+        let deny = |step: &str| {
+            store
+                .control(Action::Remember {
+                    run: "r".into(),
+                    step: step.into(),
+                    result: json!({"step":step,"text":"Denied.","error":"refused"}),
+                    version: None,
+                })
+                .unwrap()
+        };
+        let denied = deny("one");
+        assert_eq!(
+            store
+                .create("r", "one", text("one.md"), UNTIL, true)
+                .unwrap(),
+            denied
+        );
+        assert!(!root.join("one.md").exists());
+        let created = create(store, "r", "two", text("two.md"));
+        assert_eq!(deny("two"), created);
+        assert_eq!(created["text"], "Created.");
+        store.control(Action::Finish { run: "r".into() }).unwrap();
+        let mut saved = Permissions::load(store.values, "chat folders.a").unwrap();
+        assert!(!saved
+            .journal
+            .prune(SystemTime::now() + Duration::from_secs(29 * 86400)));
+        assert!(saved
+            .journal
+            .prune(SystemTime::now() + Duration::from_secs(31 * 86400)));
+        assert!(root.join("two.md").exists());
+    });
 }

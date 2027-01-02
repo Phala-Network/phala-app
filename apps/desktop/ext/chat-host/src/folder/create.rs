@@ -27,6 +27,30 @@ impl Journal {
         *self.modes.entry(chat).or_insert(self.manual)
     }
 
+    // Rewind retains the entire chain for thirty days after its last step.
+    pub fn prune(&mut self, now: SystemTime) -> bool {
+        let before = self.entries.len();
+        let active: std::collections::HashSet<_> = self
+            .entries
+            .iter()
+            .filter(|entry| {
+                now.duration_since(entry.at).unwrap_or_default() < Duration::from_secs(30 * 86400)
+            })
+            .map(|entry| entry.chat.clone())
+            .collect();
+        self.entries.retain(|e| active.contains(&e.chat));
+        self.entries.len() != before
+    }
+
+    // If Allow and Deny race in two windows, the first journaled decision
+    // wins. Never post a denial while another window is publishing the file.
+    pub fn decision(&self, run: &str, step: &str, proposed: Value) -> io::Result<Value> {
+        match self.find(run, step) {
+            Some(entry) => entry.result.clone().ok_or_else(denied),
+            None => Ok(proposed),
+        }
+    }
+
     fn find(&self, run: &str, step: &str) -> Option<&Entry> {
         self.entries.iter().find(|e| e.run == run && e.step == step)
     }
@@ -34,6 +58,7 @@ impl Journal {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Entry {
+    at: SystemTime,
     chat: String,
     run: String,
     step: String,
@@ -236,10 +261,17 @@ impl Store<'_> {
     ) -> io::Result<Value> {
         let queue = self.writer(run)?;
         let _turn = queue.lock().map_err(|_| denied())?;
-        let (chat, exists) = self.with(false, |_, p| {
+        let (chat, exists, saved) = self.with(false, |_, p| {
             let s = p.runs.get(run).filter(|s| s.create).ok_or_else(denied)?;
-            Ok((s.chat.clone(), p.journal.find(run, step).is_some()))
+            Ok((
+                s.chat.clone(),
+                p.journal.find(run, step).is_some(),
+                s.results.get(step).cloned(),
+            ))
         })?;
+        if let Some(result) = saved {
+            return Ok(result);
+        }
         if exists {
             return self.settle(&chat, run, step);
         }
@@ -264,6 +296,7 @@ impl Store<'_> {
             Ok((p.grant(run, folder, until)?.clone(), p.runs[run].token()))
         })?;
         let mut entry = Entry {
+            at: SystemTime::now(),
             chat,
             run: run.into(),
             step: step.into(),
@@ -276,7 +309,9 @@ impl Store<'_> {
         };
         let grant_chat = entry.chat.clone();
         let check = |p: &mut Permissions| {
-            if p.grant(run, folder, until)? != &grant
+            let current = p.grant(run, folder, until)?;
+            if current.id != grant.id
+                || current.path != grant.path
                 || p.runs[run].token() != token
                 || !p.runs[run].create
                 || (!approved && p.journal.mode(grant_chat.clone(), None))
@@ -285,25 +320,25 @@ impl Store<'_> {
             }
             Ok(())
         };
-        let allowed = self.with(true, |_, p| {
+        let declined = self.with(true, |_, p| {
             check(p)?;
-            if p.runs[run].results.contains_key(step)
-                || p.journal
-                    .entries
-                    .iter()
-                    .filter(|e| {
-                        e.run == run && e.result.as_ref().is_none_or(|r| r["error"].is_null())
-                    })
-                    .count()
-                    >= MAX_FILES
+            if let Some(saved) = p.runs[run].results.get(step) {
+                return Ok(Some(saved.clone()));
+            }
+            if p.journal
+                .entries
+                .iter()
+                .filter(|e| e.run == run && e.result.as_ref().is_none_or(|r| r["error"].is_null()))
+                .count()
+                >= MAX_FILES
             {
-                return Ok(false);
+                return Ok(Some(refused(step, "Limit of eight new files reached.")));
             }
             p.journal.entries.push(entry.clone());
-            Ok(true)
+            Ok(None)
         })?;
-        if !allowed {
-            return Ok(refused(step, "Limit of eight new files reached."));
+        if let Some(result) = declined {
+            return Ok(result);
         }
         checkpoint("intent");
         let result = entry.write(self, &grant, &bytes, || self.with(false, |_, p| check(p)));
@@ -371,6 +406,7 @@ impl Entry {
         options.share_mode(1);
         check()?;
         let mut file = dir.open_with(&self.temporary, &options)?;
+        checkpoint("allocated");
         self.identity = Some(identity(&file.metadata()?));
         let result = (|| {
             store.note(self)?;
@@ -390,6 +426,7 @@ impl Entry {
             if actual != bytes {
                 return Err(denied());
             }
+            checkpoint("readback");
             drop(file);
             root.check(&grant.path)?;
             let meta = dir.symlink_metadata(&self.temporary)?;

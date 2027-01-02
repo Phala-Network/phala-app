@@ -418,3 +418,72 @@ async fn manual_review_renews_only_a_live_creation_and_reconnect_gets_the_same_s
         assert_eq!(fetch(&there, run).await.status, 404);
     }
 }
+
+#[sqlx::test(migrations = false)]
+async fn an_occupied_name_leaves_all_eight_files_available(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let both = Instance::start_with(&upstream, &pool, |config| {
+        enable(config);
+        config.folder.push(chat_service::FolderBatch::Create);
+    })
+    .await;
+    let there = device.at(both.address).await;
+    let chat = ChatOnDevice::new(&there);
+    let mut script: Vec<_> = (0..10)
+        .map(|n| json!(["folder_create",{"folder":0,"path":format!("{n}.txt"),"content":"x"}]))
+        .collect();
+    script.push(json!(["say", "Done."]));
+    let (run, reply, mut body) = chat.first_run("worker", &json!(script).to_string());
+    body["title"] = false.into();
+    body["folder"] =
+        json!({"names":["Notes"],"batches":["folder-read","folder-create"],"token":"a".repeat(64)});
+    assert_eq!(there.put_run(run, &body).await.status, 201);
+    let mut stream = there.follow(run, 0).await;
+    let mut count = 0;
+    while let Some(event) = stream.event().await {
+        let event = &event["event"];
+        if event["type"] == "end" {
+            break;
+        }
+        if event["type"] != "tool" && event["type"] != "snapshot" {
+            continue;
+        }
+        let pending = fetch(&there, run).await.json().await["pending"].take();
+        if pending.is_null() {
+            continue;
+        }
+        assert_eq!(pending["input"]["path"], format!("{count}.txt"));
+        let mut result = json!({"step":pending["step"],"text":"Created."});
+        if count == 0 {
+            result["error"] = "refused".into();
+            result["text"] = "Name already in use. Choose another name.".into();
+        }
+        let body = json!({"token":"a".repeat(64),"result":result});
+        assert_eq!(
+            there
+                .post_json(&format!("/v1/runs/{run}/folder"), &body)
+                .await
+                .status,
+            200
+        );
+        count += 1;
+    }
+    assert_eq!(count, 9);
+    assert_eq!(text_of(&chat.read(&there, reply).await), "Done.");
+    let calls = upstream.calls.lock().unwrap();
+    assert!(
+        calls.replies[1]["messages"]
+            .to_string()
+            .contains("Choose another name")
+    );
+    assert!(
+        calls.replies[8]["tools"]
+            .to_string()
+            .contains("folder_create")
+    );
+    assert!(
+        !calls.replies[9]["tools"]
+            .to_string()
+            .contains("folder_create")
+    );
+}

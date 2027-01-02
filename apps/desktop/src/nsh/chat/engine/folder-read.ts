@@ -110,6 +110,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
       if (!enabled(turn.model)) await connected?.();
       if (!enabled(turn.model) || !transport.folder || turn.plan || turn.research) throw unavailable();
       const create = Boolean(writing?.enabled());
+      if (create && writing) await writing.setMode(chat);
       const batches = create ? [batch, "folder-create"] : [batch];
       if (turn.folder && turn.folder.batches.join() !== batches.join()) throw unavailable();
       const start = await control<{ token: string; names: string[] } | null>("begin", { chat, run: turn.id, create });

@@ -100,7 +100,16 @@ impl Folder {
         }
     }
 
-    pub fn tools(&self) -> Vec<Value> {
+    fn can_create(&self, parts: &[Value]) -> bool {
+        self.start.batches.contains(&Batch::Create)
+            && parts
+                .iter()
+                .filter(|part| part["name"] == CREATE && part["state"] == "output-available")
+                .count()
+                < 8
+    }
+
+    pub fn tools(&self, parts: &[Value]) -> Vec<Value> {
         let names = json!(self.start.names);
         let mut tools = vec![
             (LIST, "List documents and subfolders."),
@@ -113,7 +122,7 @@ impl Folder {
                 "Read a document (.md .txt .csv .docx .xlsx .pdf). Locations are one-based. Follow the next range for more. If changed, read earlier parts again.",
             ),
         ];
-        if self.start.batches.contains(&Batch::Create) {
+        if self.can_create(parts) {
             tools.push((CREATE, "Create a NEW document only in an existing directory. For .md or .txt supply content. For .csv or .xlsx supply rows of literal strings. No formulas. If occupied choose another name. Up to 8 new files, 64 KiB each including request limits."));
         }
         tools.into_iter().map(|(name, about)| {
@@ -217,16 +226,7 @@ impl Job {
         let folder = active.folder.as_ref().ok_or(failed)?;
         let step = Uuid::new_v4();
         let name = wish.name.clone();
-        let create = name == CREATE
-            && folder.start.batches.contains(&Batch::Create)
-            && active
-                .log
-                .borrow()
-                .parts()
-                .iter()
-                .filter(|part| part["name"] == CREATE && part["state"] == "output-available")
-                .count()
-                < 8;
+        let create = name == CREATE && folder.can_create(active.log.borrow().parts());
         let limit = if create { INPUT_BYTES } else { 4096 };
         let input = serde_json::from_str::<Value>(&wish.arguments)
             .ok()

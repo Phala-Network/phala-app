@@ -52,6 +52,7 @@ libc = { version = "0.2", optional = true }
 rustix = { version = "1", features = ["fs"], optional = true }
 
 [dev-dependencies]
+zip = { version = "9", default-features = false, features = ["deflate"] }
 account-login = { path = "../../account-login", features = ["test-support"] }
 axum = "0.8"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }

@@ -65,9 +65,9 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
       until = sent + next.remaining_ms;
       check();
     };
-    const manual = await setMode(chat);
+    const selected = await setMode(chat);
     check();
-    const approved = manual === "manual";
+    const approved = selected === "manual";
     if (approved) {
       let decide = (_answer: boolean) => {};
       const choice = new Promise<boolean>((resolve) => { decide = resolve; });

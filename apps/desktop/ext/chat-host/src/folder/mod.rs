@@ -222,7 +222,10 @@ impl Permissions {
         };
         let before = saved.runs.len();
         saved.runs.retain(|_, r| r.until > SystemTime::now());
-        if saved.runs.len() != before {
+        let expired = saved.runs.len() != before;
+        #[cfg(feature = "folder-create")]
+        let expired = saved.journal.prune(SystemTime::now()) || expired;
+        if expired {
             values.set(place, "permissions", &serde_json::to_string(&saved)?)?;
         }
         Ok(saved)
@@ -402,6 +405,8 @@ impl Permissions {
                 result,
                 version,
             } => {
+                #[cfg(feature = "folder-create")]
+                let result = self.journal.decision(&run, &step, result)?;
                 let run = self.runs.get_mut(&run).ok_or_else(denied)?;
                 if let Some(saved) = run.results.get(&step) {
                     return Ok(saved.clone());

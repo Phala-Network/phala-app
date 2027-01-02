@@ -50,7 +50,7 @@ else {
     await app.press("role:button[Allow]");
     await place(app, "Workshop, Reports$");
     await openPlace(app);
-    await app.press("role:menuitemradio[Workshop]");
+    await app.press("role:menuitemcheckbox[Workshop]");
     await place(app, "Reports$");
     await openPlace(app);
     await app.press(`role:menuitemradio[/^${none}/]`);
@@ -62,7 +62,7 @@ else {
     await openPlace(app);
     await app.waitFor("text:Add folder");
     expect(app.count("text:/^It starts when a task|^Chat can only read/")).toBe(0);
-    await app.press("role:menuitemradio[Workshop]");
+    await app.press("role:menuitemcheckbox[Workshop]");
     await place(app, "Workshop$");
   }, 60_000);
 

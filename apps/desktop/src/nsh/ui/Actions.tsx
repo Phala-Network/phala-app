@@ -21,6 +21,8 @@ export interface Action {
   symbol?: string;
   /** Makes it one choice of its section. */
   checked?: boolean;
+  /** It is on or off by itself, whatever else is checked. */
+  several?: boolean;
   destructive?: boolean;
   disabled?: boolean;
   onSelect: () => void;
@@ -39,7 +41,7 @@ type Sections = readonly ActionSection[];
 const wordsOf = ({ label, value }: Action) => value ? `${label} · ${value}` : label;
 
 const systemItems = (sections: Sections): MenuButtonItem[] => sections.map(({ title, detail, actions }, section) => ({
-  id: "", label: [title, detail].filter(Boolean).join(" · "), inline: true, singleSelection: actions.some(({ checked }) => checked !== undefined),
+  id: "", label: [title, detail].filter(Boolean).join(" · "), inline: true, singleSelection: actions.some(({ checked }) => checked !== undefined) && !actions.some(({ several }) => several),
   items: actions.map((action, index) => ({ id: `${section} ${index}`, label: wordsOf(action), icon: action.symbol, checked: action.checked, destructive: action.destructive, disabled: action.disabled })),
 }));
 
@@ -62,7 +64,7 @@ function Items(props: { sections: Sections }) {
         <If when={index()}><MenuSeparator /></If>
         <If when={section().title}>{(title) => <MenuText title={title()} detail={section().detail} />}</If>
         <Each of={section().actions} key={({ label }) => label}>
-          {(action) => <MenuItem label={action().label} value={action().value} icon={action().icon} checked={action().checked} destructive={action().destructive} disabled={action().disabled} onSelect={() => action().onSelect()} />}
+          {(action) => <MenuItem label={action().label} value={action().value} icon={action().icon} checked={action().checked} several={action().several} destructive={action().destructive} disabled={action().disabled} onSelect={() => action().onSelect()} />}
         </Each>
       </>}
     </Each>

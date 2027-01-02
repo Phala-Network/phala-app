@@ -123,8 +123,12 @@ once per backend version.
   after the caller times out, but cannot hold the permissions lock.
   See `services/chat/openapi.yaml`.
   A reply works either in the cloud computer or in folders, so choosing one in
-  the line under the message box takes the other off. The list of trusted
-  folders in the settings is staged like the engine, by `package/folder-ui.ts`.
+  the line under the message box takes the other off. The folders in that line
+  and the list of trusted folders in the settings are staged like the engine,
+  by `package/folder-ui.ts`. A saved chat keeps its folders with the
+  permissions, a chat not begun with its draft. Send writes their ids into the
+  message, and its run gets exactly these. If one cannot be given any more, the
+  message waits in the queue and says so.
   Where the last reply read a folder that this device does not have, a line
   above the message box says that the question goes without it.
 - `src/nsh/shell.tsx` composes the desktop window. `session.ts` owns the shared

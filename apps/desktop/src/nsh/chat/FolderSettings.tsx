@@ -3,7 +3,7 @@ import { Button, icons, Muted, Section } from "../ui";
 import { notify } from "../ui/Notifications";
 import { createRows } from "../ui/rows";
 import { t } from "./i18n";
-import { startFoldersOver } from "./folders-over";
+import { startFoldersOver } from "./FolderPlace";
 import { SettingRow } from "./SettingRow";
 import type { ChatStore } from "./store";
 

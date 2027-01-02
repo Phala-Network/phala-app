@@ -142,7 +142,7 @@ export function ChatPage(props: {
   /** The research whose card is open once more, and the model it would be for. */
   const cardAgain = signal<{ start: UserMessage; model: string } | undefined>(undefined);
   const offerFor = (planId: string, model: string) => offerAt({ conversation: selected(), planId, models: store.models(), model }, {
-    provider: store.features().search?.provider ?? "", ready: !store.streaming() && store.ready(), able: store.researches(model), blocked: store.foldersOn().length ? t("folder.research") : undefined,
+    provider: store.features().search?.provider ?? "", ready: !store.streaming() && store.ready(), able: store.researches(model), blocked: store.unsent.folders().length ? t("folder.research") : undefined,
     start: (steps) => { cardAgain.set(undefined); store.engine.startResearch(planId, steps, t("research.startText"), model); backToMessage(); },
   });
   /** Asks for another version. A research costs so much that the user sees its card and the price first. */

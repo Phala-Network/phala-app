@@ -675,6 +675,7 @@
   "queue.unverified.other": "Not verified, so these messages were not sent.",
   "queue.images": "This model reads text only. Choose another model or remove the message with the image.",
   "queue.picture": "An image of this message cannot be read on this device, so it was not sent. Try again, or remove the message.",
+  "queue.folder": "The folder for this message cannot be used here now. Add it again, or edit the message to send it with what is chosen below.",
   "queue.stopped.one": "You stopped the reply, so this message waits.",
   "queue.stopped.other": "You stopped the reply, so these messages wait.",
   "queue.failed.one": "The reply did not finish, so this message waits.",

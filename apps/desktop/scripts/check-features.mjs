@@ -14,7 +14,7 @@ const nsh = process.env.NSH_BIN || "nsh";
 const SHARED = [/^src\/nsh\/(ui\/|theme\.json$|(count-text|device-choice|download|language)\.ts$)/, /^src\/nsh\/assets\/service-/, /^src\/shared\/(contracts(\.generated)?|lib\/intl)\.ts$/, /^node_modules\/@lobehub\/icons-static-svg\//, /^src\/phone\//];
 const featureOf = (module) => SHARED.some((shared) => shared.test(module)) ? undefined
   : /^src\/nsh\/chat\/(beside|DocumentsSheet|engine\/(documents|rewrite)|preview\/(DocumentEditor|writing)|documents\/docx)\.tsx?$/.test(module) ? "documents"
-  : /^src\/nsh\/chat\/(FolderSettings|engine\/folder-(read|text)|package\/with-folder-(read|ui))\.tsx?$/.test(module) ? "folder-read"
+  : /^src\/nsh\/chat\/(Folder(Place|Settings)|folder-choice|engine\/folder-(read|text)|package\/with-folder-(read|ui))\.tsx?$/.test(module) ? "folder-read"
   : /^src\/nsh\/chat\/(ComputerSettings|engine\/computer|service\/run-file)\.tsx?$/.test(module) ? "computer"
   : /^src\/nsh\/chat\/(Ask|ask-)/.test(module) ? "quick window"
   : /^(src\/nsh\/chat|node_modules\/(katex|pdfjs-dist|@mermaid-js))\//.test(module) ? "chat" : "proxy";
@@ -103,7 +103,7 @@ try {
   }
   // The screens of a folder beside the computer, with sample folders: this copy has no native module.
   await selectFeatures(web, "desktop-folder-read", ["chat", "documents", "computer", "folder-read"]);
-  execFileSync(nsh, ["test", "src/nsh/chat/package/folder-ui.test.ts"], { cwd: web, stdio: "inherit" });
+  execFileSync(nsh, ["test", "src/nsh/chat/package/folder-ui.test.ts", "src/nsh/chat/package/folder-choice.test.ts"], { cwd: web, stdio: "inherit" });
 } finally {
   await selectFeatures(web, "web");
 }

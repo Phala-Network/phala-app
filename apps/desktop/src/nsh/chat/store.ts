@@ -1,6 +1,6 @@
 import { batch, cleanup, computed, effect, lifecycle, network, signal, untracked } from "nsh";
 import type { NativeFolders, Trusted } from "./engine/folder-read";
-import { folderEngine } from "./package/folder-read";
+import { folderChoice, folderEngine } from "./package/folder-read";
 import { usesComputer } from "./package/computer";
 import { editsDocuments } from "./package/documents";
 import { createBeside, documentDraft } from "./package/documents-ui";
@@ -140,7 +140,11 @@ export function createChatStore(options: ChatStoreOptions) {
   } } : options.storage;
   const lifetime = new AbortController();
   const folders = options.host?.folders && folderEngine?.(options.signedIn ?? options.account, options.host.folders, options.transport,
-    (model) => untracked(() => Boolean(features()?.folder?.includes("folder-read") && (!model || takesTools(model)))), options.host.readPdf, () => connecting, lifetime.signal);
+    (model) => untracked(() => readsFolders(model)), options.host.readPdf, () => connecting, lifetime.signal);
+  const readsFolders = (model?: string) => Boolean(features()?.folder?.includes("folder-read") && (!model || takesTools(model)));
+  /** The features were asked for, whatever came of it. */
+  const heard = signal(false);
+  const choice = folders && folderChoice?.(folders, (model) => features() || heard() ? readsFolders(model) : undefined);
   const engine: ChatEngine = createChatEngine({
     folders,
     transport: {
@@ -202,9 +206,10 @@ export function createChatStore(options: ChatStoreOptions) {
   const askFeatures = async () => {
     // A message may wait for it.
     const answer = await options.transport.features(AbortSignal.timeout(10_000)).catch(() => undefined);
-    if (!answer || lifetime.signal.aborted) return;
+    if (lifetime.signal.aborted) return;
+    if (!answer) return void heard.set(true);
     features.set({ ...answer, folder: folders && answer.folder?.includes("folder-read") ? ["folder-read"] : undefined, documents: editsDocuments ? answer.documents : undefined, workspace: usesComputer ? answer.workspace : undefined });
-    if (folders) await folders.refresh().catch(() => notify(t("error.folderUnavailable"), "neutral"));
+    if (choice) await choice.refresh().catch(() => notify(t("error.folderUnavailable"), "neutral"));
     // Known in time for the question before a chat goes.
     if (answer.shares) void links.refresh().catch(() => {});
   };
@@ -257,25 +262,19 @@ export function createChatStore(options: ChatStoreOptions) {
   const messages = computed(() => activePath(selected()));
 
   /** The folders of the open chat. */
-  const foldersOn = (): readonly Trusted[] => !selected().temporary && folders?.selected(selected().id) || [];
+  const foldersOn = (): readonly Trusted[] => unsent.folders().flatMap((id) => folders?.trusted().find((folder) => folder.id === id) ?? []);
+  /** Whether what is sent in a chat now can have the folders that stand there. */
+  const foldersGo = (chat = selected()) => {
+    if (!choice) return true;
+    const ids = unsent.folders(chat.id);
+    return choice.known() && (!ids.length || (!(unsent.draft(chat.id).research && researches(modelOf(chat))) && choice.given(ids, ids, modelIn(chat)?.id) !== false));
+  };
   const usedFolder = () => {
     const last = messages().at(-1);
     return last?.role === "assistant" && (last.parts.some(isFolderStep) || last.error?.kind === "folderKeyLost" || last.error?.kind === "folderNoKeyStore");
   };
-  // A new chat that is left ends, but what is written there comes back in the next one, and so do its folders.
-  let blank: string | undefined;
-  if (folders) effect(() => {
-    const { id, messages, body, temporary } = selected();
-    if (messages.length || body || temporary) return;
-    untracked(() => {
-      const before = blank;
-      blank = id;
-      if (!before || before === id || conversationOf(before)) return;
-      for (const folder of folders.selected(before)) void folders.add(id, folder.id).then(() => folders.remove(before, folder.id)).catch(() => {});
-    });
-  });
   // They may have been moved while the user was elsewhere.
-  if (folders) effect(() => { if (lifecycle() === "active" && features()?.folder) untracked(() => void folders.refresh().catch(() => {})); });
+  if (choice) effect(() => { if (lifecycle() === "active") untracked(() => void choice.refresh().catch(() => {})); });
 
   const projects = computed(() => [...state().projects].sort((a, b) => a.createdAt - b.createdAt));
   const project = computed(() => projects().find(({ id }) => id === selected().project));
@@ -348,7 +347,7 @@ export function createChatStore(options: ChatStoreOptions) {
     onLeft: () => notify(t("queue.left"), "neutral"),
     onHeld: () => notify(t("composer.unsent"), "neutral"),
     onUnkept: () => notify(t("drafts.unkept"), "danger"),
-    device,
+    device, folders: choice,
     tabs: options.host?.tabs,
     onForget: (chats) => dictations.forget(chats),
   });
@@ -403,9 +402,11 @@ export function createChatStore(options: ChatStoreOptions) {
 
   const { along, documentFits, hold, withDocument } = documentDraft(beside, unsent, selected, modelIn, projects);
   /** `file`: the document that goes along, which is taken at the press of Send and sent as a file of its own. */
+  /** With which folders a draft was sent that waits for its files. */
+  const waitsWith = new Map<string, string>();
   const sendDraft = (id = selected().id, file = id === selected().id ? along() : null): "sent" | "queued" | "proving" | "waits" | undefined => {
     const chat = conversationOf(id);
-    if (!chat || chat.binnedUntil || unreadableIn(chat, unsent.draft(id).attachments)) return undefined;
+    if (!chat || chat.binnedUntil || unreadableIn(chat, unsent.draft(id).attachments) || !foldersGo(chat)) return undefined;
     const queues = unsent.writing(id);
     const canGo = readyIn(chat);
     if (!queues && !canGo && !proving() && !readingIn(chat)) return undefined;
@@ -413,6 +414,7 @@ export function createChatStore(options: ChatStoreOptions) {
     const waits = !queues && (!canGo || unsent.going(id));
     if (unsent.draft(id).reading.length) {
       unsent.sendWhenRead(id);
+      waitsWith.set(id, unsent.folders(id).join());
       hold(chat, file);
       return "waits";
     }
@@ -425,13 +427,16 @@ export function createChatStore(options: ChatStoreOptions) {
     for (const chat of unsent.whole()) untracked(() => {
       unsent.holdBack(chat);
       const file = beside.taken()[chat] ?? null;
-      if ((file && !documentFits(file, conversationOf(chat))) || !sendDraft(chat, file)) notify(t("composer.unsent"), "neutral");
+      if ((file && !documentFits(file, conversationOf(chat))) || waitsWith.get(chat) !== unsent.folders(chat).join() || !sendDraft(chat, file)) notify(t("composer.unsent"), "neutral");
     });
   });
 
   /** Does it to all chats, once the service told which those are. `unasked`: it could not, so nothing was done. The others are those of the engine. */
   const toAll = async (task: () => Promise<AllDone>): Promise<AllDone | "unasked"> =>
     await engine.sync() ? task() : "unasked";
+
+  /** What the next message of the open chat asks, unless another one is being written. */
+  const asks = (): Asks => ({ model: model(), research: Boolean(unsent.draft().research) && researches(model()) && !selected().temporary });
 
   return {
     saveFile: options.host?.saveFile ?? downloadFile,
@@ -516,8 +521,7 @@ export function createChatStore(options: ChatStoreOptions) {
     push,
     beside, along, documentFits, unsent,
     folders, dictations, aloud, features: () => features() ?? {}, searches, linksToAsk, researches,
-    /** What the next message of the open chat asks, unless another one is being written. */
-    asks: (): Asks => ({ model: model(), research: Boolean(unsent.draft().research) && researches(model()) && !selected().temporary }),
+    asks,
     /** What such a message of the open chat may do with the user's computer: only with `on` it is offered. `off`: the user turned it off there. `preparing` and `offline` pass by themselves. `unavailable`: it cannot be had now, though it is chosen. The rest say why it cannot be chosen. */
     computerUse({ model, research }: Asks): ComputerUse {
       const listed = models().some(({ id }) => id === model);
@@ -532,11 +536,11 @@ export function createChatStore(options: ChatStoreOptions) {
       if (mayCompute() && computerReady) return listed ? "on" : "preparing";
       return computerFailed ? "unavailable" : "preparing";
     },
-    foldersOn,
+    foldersOn, foldersGo,
     /** Why this computer cannot open what it keeps of folders, where the open chat has used one. */
-    foldersBlocked: () => foldersOn().length || usedFolder() ? folders?.blocked() : undefined,
+    foldersBlocked: () => unsent.folders().length || usedFolder() ? folders?.blocked() : undefined,
     /** The last reply read a folder that is not added here: it was on another device, or is taken off. */
-    folderElsewhere: () => !foldersOn().length && usedFolder(),
+    folderElsewhere: () => !unsent.folders().length && usedFolder(),
     /** What such a message of the open chat may do with its folders. */
     folderUse({ model, research }: Asks): FolderUse {
       if (features() && !features()!.folder) return "unavailable";
@@ -544,8 +548,11 @@ export function createChatStore(options: ChatStoreOptions) {
       if (blocked) return blocked;
       if (selected().temporary) return "temporary";
       if (models().some(({ id }) => id === model) && !takesTools(model)) return "otherModel";
-      if (research) return "research";
+      // Something else may be written in the field meanwhile.
+      if (research || asks().research) return "research";
       if (!online() || state().channel.state === "failed") return "offline";
+      // Its permissions could not be read.
+      if (unsent.folders().length > foldersOn().length) return "unavailable";
       return foldersOn().some(({ available }) => !available) ? "gone" : "on";
     },
     setChatComputer: (on: boolean) => batch(() => { engine.setChatComputer(on); unsent.noteComputer(on); }),

@@ -76,6 +76,8 @@ type End = Extract<ReplyEvent, { type: "end" }>;
 export interface Start {
   turn: Turn;
   before: AssistantMessage;
+  /** The folders that the question may read, by id. */
+  folders?: readonly string[];
 }
 
 export function createRuns(options: RunsOptions) {
@@ -265,7 +267,7 @@ export function createRuns(options: RunsOptions) {
           start = false;
           if (options.folders && !unconfirmed.turn.compaction) {
             // Keep the request on the turn through an uncertain start. No retry can drop it.
-            unconfirmed.turn.folder = await options.folders.prepare(id, unconfirmed.turn, find(id)?.temporary);
+            unconfirmed.turn.folder = await options.folders.prepare(id, unconfirmed.turn, find(id)?.temporary, unconfirmed.folders);
             if (signal.aborted && unconfirmed.turn.folder) {
               await options.folders.finish(progress.id);
               return;

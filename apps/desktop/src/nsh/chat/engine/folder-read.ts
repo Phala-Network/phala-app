@@ -102,15 +102,18 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     }
   };
 
-  const prepare = async (chat: string, turn: Turn, temporary = false): Promise<Turn["folder"]> => {
+  /** `wanted`: what stood under the question when it was sent. Its run gets exactly these, or does not begin. */
+  const prepare = async (chat: string, turn: Turn, temporary = false, wanted?: readonly string[]): Promise<Turn["folder"]> => {
     try {
       const attached = selected(chat).length > 0;
-      if (!await list(chat) && !attached && !turn.folder) return undefined;
+      const has = await list(chat) || attached;
+      // While the permissions cannot be read nobody knows what the chat had.
+      if (!wanted?.length && !turn.folder && (wanted && !blocked() || !has)) return undefined;
       if (blocked()) throw unavailable();
       if (temporary) throw unavailable();
       if (!enabled(turn.model)) await connected?.();
       if (!enabled(turn.model) || !transport.folder || turn.plan || turn.research) throw unavailable();
-      const start = await control<{ token: string; names: string[] } | null>("begin", { chat, run: turn.id });
+      const start = await control<{ token: string; names: string[] } | null>("begin", { chat, run: turn.id, folders: wanted });
       if (!start || (turn.folder && turn.folder.token !== start.token)) throw unavailable();
       return { names: start.names, token: start.token, batches: [batch] };
     } catch {
@@ -207,7 +210,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
   };
 
   return {
-    blocked, startOver, trusted, selected, full: (chat: string) => selected(chat).length >= MAX_FOLDERS, refresh, enabled, choose, add, remove: (chat: string, id: string) => change("remove", id, chat),
+    blocked, startOver, trusted, selected, full: (ids: readonly string[]) => ids.length >= MAX_FOLDERS, refresh, enabled, choose, add, remove: (chat: string, id: string) => change("remove", id, chat),
     forget: (id: string) => change("remove", id), prepare, answer,
     finish: (run: string) => { clear(run); return control("finish", { run }); },
   };

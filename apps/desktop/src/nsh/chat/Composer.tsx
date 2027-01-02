@@ -15,7 +15,7 @@ import { ModelName, ModelPicker } from "./ModelPicker";
 import { notify } from "../ui/Notifications";
 import { binDate, restore } from "./dialogs";
 import { textSizeOf } from "./Projects";
-import { startFoldersOver } from "./folders-over";
+import { folderReason } from "./package/folder-ui";
 import { Queue } from "./Queue";
 import type { Asks, ChatStore } from "./store";
 import { Trouble } from "./Trouble";
@@ -213,7 +213,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   const waits = () => !props.editing && Boolean(store.unsent.draft().goesTo);
   /** The message waits for the reply being written. */
   const queues = () => !props.editing && store.unsent.writing();
-  const canSend = () => written() && !waits() && (props.editing?.queued || queues() || store.takesMessage());
+  const canSend = () => written() && !waits() && (props.editing?.queued || (store.foldersGo() && (queues() || store.takesMessage())));
 
   /** For what is said here: the open chat, or the message that is changed instead, which goes with this field. */
   const field: DictationField = props.editing ? Symbol("editing") : store.selected().id;
@@ -308,8 +308,8 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
     else if (full) notify(t("dictation.full"), "neutral");
     else if (wanted) notify(t("composer.unsent"), "neutral");
   };
-  const canResearch = () => store.researches(store.model()) && !store.selected().temporary && !store.foldersOn().length;
-  const researches = () => store.researching() && canResearch();
+  const researches = () => store.asks().research;
+  const canResearch = () => store.researches(store.model()) && !store.selected().temporary && (researches() || !store.unsent.folders().length);
   const choosing = signal(false);
   /** A phone on its side with the keyboard up has room for one row: a line of the field, and sending. The rest is back when the keyboard goes, and stays while the list of models is open: that is part of it, and the keyboard is for its search. */
   const cramped = () => !choosing() && keyboardFrame().height > 0 && windowSize().height - keyboardFrame().height < ROOMY;
@@ -334,7 +334,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
           { label: t("composer.images"), icon: icons.image, symbol: "photo", disabled: full(), onSelect: () => void addAttachments(store, t("attach.images"), pickImages).then(refocusAfter) },
           { label: t("composer.files"), icon: icons.paperclip, symbol: "paperclip", disabled: full(), onSelect: () => void addAttachments(store, t("attach.files"), pickFiles).then(refocusAfter) },
         ] }, ...(store.features().research ? [{ actions: [
-          { label: t(store.selected().temporary ? "research.temporary" : store.foldersOn().length ? "folder.research" : !canResearch() ? "research.otherModel" : researches() ? "research.turnOff" : "research.title"), icon: icons.listChecks, symbol: "checklist" as const, disabled: !canResearch(), onSelect: () => { store.setResearching(!researches()); refocusAfter(); } },
+          { label: t(store.selected().temporary ? "research.temporary" : !researches() && store.unsent.folders().length ? "folder.research" : !canResearch() ? "research.otherModel" : researches() ? "research.turnOff" : "research.title"), icon: icons.listChecks, symbol: "checklist" as const, disabled: !canResearch(), onSelect: () => { store.setResearching(!researches()); refocusAfter(); } },
         ] }] : [])]}>
         <Icon source={icons.plus} />
       </ActionMenu>
@@ -481,7 +481,7 @@ interface CodeOffer {
   later: () => void;
 }
 
-interface Reason { tone: Tone; icon: IconSource; text: string; retry?: string; act?: () => void; /** Puts it off. */ later?: () => void; /** What the bar above the chat says of it. */ mark?: string }
+export interface Reason { tone: Tone; icon: IconSource; text: string; retry?: string; act?: () => void; /** Puts it off. */ later?: () => void; /** What the bar above the chat says of it. */ mark?: string }
 
 /** Why nothing can be sent now, or soon, when the reason is not in the composer itself, and what is wrong with the saved chats. */
 function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; onSignIn: () => void; onUnlock?: () => void; usedUp?: UsedUp; unread?: boolean; codeOffer?: CodeOffer; onChooseModel: () => void; onDone: () => void; /** Beside the button that sends, where there is room for a sign alone. A press shows the rest: it puts the keyboard away. */ brief?: () => void }) {
@@ -504,16 +504,8 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; 
     if (state === "verified" && store.models().length && !store.selectedModel()) {
       return { tone: "warning", icon: icons.triangleAlert, text: t("composer.modelGone"), retry: t("composer.chooseModel"), act: props.onChooseModel };
     }
-    const blocked = store.foldersBlocked();
-    if (state === "verified" && blocked) return { tone: "warning", icon: icons.triangleAlert, text: t(`folder.${blocked}`), ...blocked === "lostKey" && { retry: t("folder.startOver"), act: () => void startFoldersOver(store) } };
-    const folders = store.foldersOn();
-    if (state === "verified" && folders.length) {
-      const use = store.folderUse(store.asks());
-      if (use === "otherModel") return { tone: "warning", icon: icons.triangleAlert, text: t("folder.otherModel"), retry: t("composer.chooseModel"), act: props.onChooseModel };
-      if (use === "unavailable") return { tone: "warning", icon: icons.triangleAlert, text: t("folder.unavailableAbout"), retry: t("folder.takeOff"), act: () => { for (const { id } of folders) void store.folders!.remove(selected.id, id).catch(() => {}); } };
-      const gone = folders.find(({ available }) => !available);
-      if (gone) return { tone: "warning", icon: icons.triangleAlert, text: t("folder.goneAbout", { name: gone.name }), retry: t("folder.takeOff"), act: () => void store.folders!.remove(selected.id, gone.id).catch(() => {}) };
-    }
+    const folders = state === "verified" && folderReason(store, props.onChooseModel);
+    if (folders) return folders;
     if (state === "verified" && tooLong(store, props.attachments, selected)) {
       return { tone: "warning", icon: icons.triangleAlert, text: t("composer.filesTooLong") };
     }

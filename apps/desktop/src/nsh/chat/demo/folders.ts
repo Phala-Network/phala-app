@@ -23,7 +23,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
       return JSON.stringify({ id, name, path });
     },
     async control(_account, request) {
-      const { action, id, chat, run, step, result, search, version } = JSON.parse(request);
+      const { action, id, chat, run, step, result, search, version, folders } = JSON.parse(request);
       switch (action) {
         case "clear": runs.clear(); for (const one of all) { one.trusted = false; one.chats.clear(); } break;
         case "startOver": blocked = undefined; break;
@@ -39,11 +39,13 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
           else { find(id).trusted = false; find(id).chats.clear(); }
           runs.clear();
           break;
-        case "begin":
-          if (!attached(chat).length) return "null";
-          if (attached(chat).some(isGone)) throw new Error("Gone");
+        case "begin": {
+          if (!attached(chat).length && !folders) return "null";
+          const given = (folders as string[] | undefined)?.map((id) => attached(chat).find((one) => one.id === id)) ?? attached(chat);
+          if (!given.length || given.some((one) => !one || isGone(one))) throw new Error("Gone");
           if (!runs.has(run)) runs.set(run, { chat, token: "d".repeat(64), results: {}, versions: {} });
-          return JSON.stringify({ token: runs.get(run)?.token, names: attached(chat).map(({ name }) => name) });
+          return JSON.stringify({ token: runs.get(run)?.token, names: given.map((one) => one!.name) });
+        }
         case "list": return JSON.stringify({ paths: Object.keys(files).filter((path) => path.includes(search ?? "")), truncated: false });
         case "resume": return JSON.stringify(runs.get(run)?.chat === chat ? runs.get(run) : null);
         case "remember": {

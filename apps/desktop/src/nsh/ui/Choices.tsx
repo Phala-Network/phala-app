@@ -1,6 +1,6 @@
 import { Scroll, signal, Text, View, type JSX, type ViewRef } from "nsh";
 import type { AlertDialogAction } from "nsh/base";
-import { Button } from "./Button";
+import { ReleaseButton } from "./ReleaseButton";
 import { Dialog } from "./Dialog";
 import { PANEL } from "./motion";
 
@@ -43,14 +43,14 @@ export function Choices(): JSX.Element {
               <If when={asked().actions.length < 2} else={
                 <View class="gap-2">
                   <Each of={asked().actions} key={({ id }) => id}>
-                    {(action) => <Button wide size="md" variant={action().role === "destructive" ? "danger" : "outline"} label={action().label} onPress={() => asked().answer(action().id)} />}
+                    {(action) => <ReleaseButton wide size="md" variant={action().role === "destructive" ? "danger" : "outline"} label={action().label} onPress={() => asked().answer(action().id)} />}
                   </Each>
-                  <Button wide size="md" ref={focus} label={asked().cancel} onPress={() => asked().answer()} />
+                  <ReleaseButton wide size="md" ref={focus} label={asked().cancel} onPress={() => asked().answer()} />
                 </View>
               }>
                 <View class="flex-row flex-wrap justify-end gap-2">
-                  <Button size="md" ref={(node) => { if (!only() || only()?.role === "destructive") focus(node); }} label={asked().cancel} onPress={() => asked().answer()} />
-                  <If when={only()}>{(action) => <Button size="md" ref={(node) => { if (action().role !== "destructive") focus(node); }} variant={action().role === "destructive" ? "danger" : "primary"} label={action().label} onPress={() => asked().answer(action().id)} />}</If>
+                  <ReleaseButton size="md" ref={(node) => { if (!only() || only()?.role === "destructive") focus(node); }} label={asked().cancel} onPress={() => asked().answer()} />
+                  <If when={only()}>{(action) => <ReleaseButton size="md" ref={(node) => { if (action().role !== "destructive") focus(node); }} variant={action().role === "destructive" ? "danger" : "primary"} label={action().label} onPress={() => asked().answer(action().id)} />}</If>
                 </View>
               </If>
             </Scroll>

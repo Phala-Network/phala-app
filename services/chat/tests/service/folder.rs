@@ -309,6 +309,81 @@ fn writing(config: &mut Config) {
     config.timing.folder_within = Duration::from_millis(600);
 }
 
+#[sqlx::test(migrations = false)]
+async fn edits_need_all_three_batches_and_renew_on_review(pool: PgPool) {
+    use chat_service::FolderBatch::Edit;
+    let (upstream, _home, device) = setup(&pool).await;
+    let both = Instance::start_with(&upstream, &pool, writing).await;
+    let incomplete = Instance::start_with(&upstream, &pool, |config| {
+        enable(config);
+        config.folder.push(Edit);
+    })
+    .await;
+    let missing = device.at(incomplete.address).await;
+    assert_eq!(
+        missing.get("/v1/features").await.json().await["folder"],
+        json!(["folder-read"])
+    );
+    let full = Instance::start_with(&upstream, &pool, |config| {
+        writing(config);
+        config.folder.push(Edit);
+        config.timing.folder_within = Duration::from_millis(1000);
+    })
+    .await;
+    let there = device.at(full.address).await;
+    let proposal = json!({"folder":0,"path":"a.md","before":"old","after":"x".repeat(5000)});
+    let chat = ChatOnDevice::new(&there);
+    let (run, _, mut body) = chat.first_run(
+        "worker",
+        &json!([["folder_edit", proposal], ["say", "Changed."]]).to_string(),
+    );
+    body["title"] = false.into();
+    body["folder"] =
+        json!({"names":["Notes"],"batches":["folder-read","folder-edit"],"token":"a".repeat(64)});
+    assert_eq!(
+        there.put_run(run, &body).await.kind().await,
+        "invalidRequest"
+    );
+    body["folder"]["batches"] = json!(["folder-read", "folder-create", "folder-edit"]);
+    for remote in [&missing, &device.at(both.address).await] {
+        assert_eq!(
+            remote.put_run(run, &body).await.kind().await,
+            "invalidRequest"
+        );
+    }
+    assert_eq!(
+        there.get("/v1/features").await.json().await["folder"],
+        body["folder"]["batches"]
+    );
+    assert_eq!(there.put_run(run, &body).await.status, 201);
+    let mut stream = there.follow(run, 0).await;
+    let step = loop {
+        let _ = stream.event().await.unwrap();
+        let pending = fetch(&there, run).await.json().await["pending"].take();
+        if !pending.is_null() {
+            break pending;
+        }
+    };
+    assert_eq!(step["input"], proposal);
+    assert_eq!(step["name"], "folder_edit");
+    for _ in 0..3 {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(
+            fetch(&there, run).await.json().await["pending"]["step"],
+            step["step"]
+        );
+    }
+    let result = json!({"token":"a".repeat(64),"result":{"step":step["step"],"text":"Changed."}});
+    assert_eq!(
+        there
+            .post_json(&format!("/v1/runs/{run}/folder"), &result)
+            .await
+            .status,
+        200
+    );
+    assert_eq!(there.ended(run).await["state"], "done");
+}
+
 fn creation(chat: &ChatOnDevice) -> (Uuid, Uuid, Value) {
     let script = json!([["folder_create",{"folder":0,"path":"report.md","content":"x".repeat(5100)}],["say","Saved."]]);
     let (run, reply, mut body) = chat.first_run("worker", &script.to_string());

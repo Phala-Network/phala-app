@@ -14,6 +14,7 @@ import { attachmentsOf, filesGivenIn, withFollowing } from "./engine/tree";
 import { ChatError, type Conversation, type Message } from "./engine/types";
 import { countText, sentences, t } from "./i18n";
 import { modelName } from "./models";
+import { changedFiles } from "./reply-parts";
 import { savedName } from "./save-file";
 import type { ChatStore } from "./store";
 import { wayBack } from "./way-back";
@@ -98,10 +99,18 @@ export const computerKeeps = (store: ChatStore, chats: readonly Conversation[], 
     || chat.messages.some(({ parts }) => parts.some(({ type }) => type === "tool")) && (messages ?? chat.messages).some((message) => attachmentsOf(message).length))
   && t("computer.keeps");
 
+/** Said before chats are deleted for good, or the account leaves this device, where the app keeps copies of files that it changed. */
+export const copiesGo = (store: ChatStore, chats: readonly Conversation[]) =>
+  Boolean(store.rewind) && chats.some(({ body, messages }) => body ? store.folderEdits() : messages.some(changedFiles)) && t("edit.copiesGo");
+
+/** Said before chats are deleted for good: their copies go, but not a former text that was not decided on. */
+const deletesCopies = (store: ChatStore, chats: readonly Conversation[]) =>
+  sentences(copiesGo(store, chats), store.rewind?.backups().some(({ chat }) => chats.some(({ id }) => id === chat)) && t("edit.formerStay"));
+
 export async function deleteForGood(store: ChatStore, chat: Conversation, onLeave: () => void) {
   const { id, title } = chat;
   const asked = await store.engine.asked([id]);
-  if (!await confirmed({ title: t("delete.oneTitle"), description: sentences(t("delete.one", { title }), computerKeeps(store, [chat])), note: wayBack("chat"), confirm: t("bin.deleteNow"), cancel: t("common.cancel") })) return;
+  if (!await confirmed({ title: t("delete.oneTitle"), description: sentences(t("delete.one", { title }), computerKeeps(store, [chat]), deletesCopies(store, [chat])), note: wayBack("chat"), confirm: t("bin.deleteNow"), cancel: t("common.cancel") })) return;
   onLeave();
   store.engine.remove(id, asked);
 }
@@ -183,7 +192,7 @@ async function askedOf(store: ChatStore, which: "all" | "bin", question: (store:
 export async function emptyBin(store: ChatStore) {
   const asked = await askedOf(store, "bin", emptyBin);
   if (!asked) return;
-  if (!await confirmed({ title: t("bin.emptyTitle"), description: sentences(t("bin.emptyAbout"), computerKeeps(store, store.bin())), note: wayBack("chats"), confirm: t("bin.empty"), cancel: t("common.cancel") })) return;
+  if (!await confirmed({ title: t("bin.emptyTitle"), description: sentences(t("bin.emptyAbout"), computerKeeps(store, store.bin()), deletesCopies(store, store.bin())), note: wayBack("chats"), confirm: t("bin.empty"), cancel: t("common.cancel") })) return;
   await toAll(store, "emptyBin", asked, emptyBin);
 }
 
@@ -193,7 +202,7 @@ export async function binAll(store: ChatStore) {
   if (!asked) return;
   const ends = await store.links.ending() ?? store.links.maybe();
   const answer = await choose({
-    title: t("delete.allTitle"), description: sentences(t("delete.all", { date: dayOf(Date.now() + BIN) }), ends, computerKeeps(store, [...store.conversations(), ...store.bin()])), note: wayBack("chats"), cancel: t("common.cancel"),
+    title: t("delete.allTitle"), description: sentences(t("delete.all", { date: dayOf(Date.now() + BIN) }), ends, computerKeeps(store, [...store.conversations(), ...store.bin()]), deletesCopies(store, [...store.conversations(), ...store.bin()])), note: wayBack("chats"), cancel: t("common.cancel"),
     answers: [
       ...offered.binAll ? [{ id: "bin" as const, label: t("bin.move") }] : [],
       ...offered.deleteAll ? [{ id: "now" as const, label: t("delete.allNow"), destructive: true }] : [],

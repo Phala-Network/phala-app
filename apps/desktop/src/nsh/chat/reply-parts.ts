@@ -1,5 +1,5 @@
 // What of a reply's parts has a place on the page.
-import type { MessagePart, ToolPart } from "./engine/types";
+import type { Message, MessagePart, ToolPart } from "./engine/types";
 
 /** A part and its place in the reply. */
 export interface ShownPart { index: number; part: MessagePart }
@@ -22,6 +22,9 @@ export function shownParts(parts: readonly MessagePart[]): ShownPart[] {
 
 /** A step in a folder of the user's computer. Every device shows it, also those without access to folders. */
 export const isFolderStep = (part: MessagePart | undefined): part is ToolPart => part?.type === "tool" && part.name.startsWith("folder_");
+
+/** Whether a reply changed a file there, or may have. */
+export const changedFiles = ({ parts }: Message) => parts.some((part) => isFolderStep(part) && part.name === "folder_edit" && (!part.error || Boolean(part.output?.text?.startsWith("Could not verify"))));
 
 /** What has a row of its own in the reply. `work`: the steps in a folder that follow one another, with the thoughts between them. */
 export interface ReplyRow extends ShownPart { work?: readonly ShownPart[] }

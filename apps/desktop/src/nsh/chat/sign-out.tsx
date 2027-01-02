@@ -42,7 +42,7 @@ export interface Leaving {
  * `unsent`: whether messages or drafts would be lost, as far as that is known.
  * `onSaveCode` shows the recovery code, where the chats are open and have none yet.
  */
-export async function askSignOut({ accounts, vault, unsent, links, onSaveCode }: { accounts: AccountStore; vault?: VaultStore; unsent?: boolean; links?: SharedLinks; onSaveCode?: () => void }): Promise<Leaving | undefined> {
+export async function askSignOut({ accounts, vault, unsent, copies, links, onSaveCode }: { accounts: AccountStore; vault?: VaultStore; unsent?: boolean; /** What is said of copies of changed files. */ copies?: string | false; links?: SharedLinks; onSaveCode?: () => void }): Promise<Leaving | undefined> {
   // No chats of this account exist yet, or none that this device could keep.
   const isNew = vault?.state().state === "new";
   const others = await accounts.otherAccounts();
@@ -54,6 +54,7 @@ export async function askSignOut({ accounts, vault, unsent, links, onSaveCode }:
   const lines: readonly Line[] = isNew ? [] : [
     ...unsent === false ? [] : [{ icon: icons.pencil, text: t(unsent ? "signOut.unsent" : "signOut.maybeUnsent") }],
     ...vault?.onlyHere() ? [{ icon: icons.monitor, text: t("signOut.onlyHere") }] : [],
+    ...copies ? [{ icon: icons.folder, text: copies }] : [],
     ...deletions ? [{ icon: icons.trash, text: countText("signOut.deletions", deletions) }] : [],
     ...unsure ? [{ icon: icons.link, text: t("signOut.maybeLinks") }] : [],
     ...accounts.clearsAllCopies ? [{ icon: icons.users, text: t("signOut.others") }] : [],

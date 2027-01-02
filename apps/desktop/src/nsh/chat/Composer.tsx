@@ -1,7 +1,7 @@
 import { announce, cleanup, createMotion, effect, keyboardFrame, keymap, lifecycle, platform, Scroll, signal, Storage, Text, untracked, View, type ViewRef, windowSize, type InputRef } from "nsh";
 import { Haptics } from "nsh/mobile";
 import type { Tone } from "../../shared/contracts";
-import { ActionMenu, Button, Hint, Icon, IconButton, icons, isCovered, isLow, isPhone, isTiny, LIT_QUIET, PressTarget, sizeOf, SWAP, TONE_TEXT, toneColor, type IconSource, WRITING } from "../ui";
+import { ActionMenu, Button, Hint, Icon, IconButton, icons, isCovered, isLow, isPhone, isTiny, LIT_QUIET, PressTarget, ReleaseButton, sizeOf, SWAP, TONE_TEXT, toneColor, type IconSource, WRITING } from "../ui";
 import { AttachmentChip, ReadingChip } from "./AttachmentChip";
 import { MAX_ATTACHMENTS, pickFiles, pickImages, readSource, roomFor, type Source, sourceOf, sourceOfUri, takeOne } from "./attachments";
 import { type Dictated, type DictationField, withSpoken } from "./dictation";
@@ -18,6 +18,7 @@ import { textSizeOf } from "./Projects";
 import { folderReason } from "./package/folder-ui";
 import { Queue } from "./Queue";
 import { FolderQuestion } from "./package/folder-create-ui";
+import { FormerTexts, rewindReason } from "./package/folder-edit-ui";
 import type { Asks, ChatStore } from "./store";
 import { Trouble } from "./Trouble";
 import { WorkLine } from "./WorkLine";
@@ -214,7 +215,7 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   const waits = () => !props.editing && Boolean(store.unsent.draft().goesTo);
   /** The message waits for the reply being written. */
   const queues = () => !props.editing && store.unsent.writing();
-  const canSend = () => written() && !waits() && (props.editing?.queued || (store.foldersGo() && (queues() || store.takesMessage())));
+  const canSend = () => written() && !waits() && !store.rewinding() && (props.editing?.queued || (store.foldersGo() && (queues() || store.takesMessage())));
 
   /** For what is said here: the open chat, or the message that is changed instead, which goes with this field. */
   const field: DictationField = props.editing ? Symbol("editing") : store.selected().id;
@@ -366,6 +367,9 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
 
   /** Such a chat is only read. What was written for it is back once it is restored. */
   const binned = () => Boolean(store.selected().binnedUntil);
+  /** How high the notices are, without a limit. */
+  const noticed = signal(0);
+  const asked = () => store.folderWriter()?.questions().some(({ chat }) => chat === store.selected().id);
   const blocker = (brief?: () => void) => (
     <Blocker store={store} attachments={attachments()} onSignIn={props.onSignIn} onUnlock={props.onUnlock} usedUp={props.usedUp} unread={props.unread} codeOffer={props.codeOffer} onChooseModel={() => chooseModel?.()} onDone={() => { /* The list of models has the focus then. */ if (store.selectedModel() || !store.models().length) refocus(); }} brief={brief} />
   );
@@ -373,8 +377,14 @@ export function Composer(props: { store: ChatStore; /** The sign-in has expired.
   return (
     <View onLayout={({ bounds }) => room.set(bounds.size.width)} class="w-full max-w-(--width-column) gap-2 self-center px-3 pt-1" classList={{ "pb-5": !cramped() && !isPhone && binned(), "pb-3": !cramped() && isPhone && binned(), "pb-2": !cramped() && !binned() }}>
       <If when={!cramped() || binned()}>
-        {blocker()}
-        <Queue store={store} />
+        {/* They scroll by themselves, so that a question keeps its room below them. */}
+        <Scroll class="shrink" classList={{ "-mb-2": !noticed() }} style={{ maxHeight: Math.round(windowSize().height * (asked() ? 0.15 : 0.5)) }}>
+          <View class="gap-2" onLayout={({ bounds }) => noticed.set(bounds.size.height)}>
+            {blocker()}
+            <Queue store={store} />
+            <FormerTexts store={store} onDone={refocus} />
+          </View>
+        </Scroll>
         <FolderQuestion store={store} onDone={refocus} />
       </If>
       <If when={!binned()}>
@@ -483,7 +493,7 @@ interface CodeOffer {
   later: () => void;
 }
 
-export interface Reason { tone: Tone; icon: IconSource; text: string; retry?: string; act?: () => void; /** Puts it off. */ later?: () => void; /** What the bar above the chat says of it. */ mark?: string }
+export interface Reason { tone: Tone; icon: IconSource; text: string; retry?: string; act?: () => void; /** Puts it off. */ later?: () => void; /** Another way out. */ other?: { label: string; act: () => void }; /** What the bar above the chat says of it. */ mark?: string }
 
 /** Why nothing can be sent now, or soon, when the reason is not in the composer itself, and what is wrong with the saved chats. */
 function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; onSignIn: () => void; onUnlock?: () => void; usedUp?: UsedUp; unread?: boolean; codeOffer?: CodeOffer; onChooseModel: () => void; onDone: () => void; /** Beside the button that sends, where there is room for a sign alone. A press shows the rest: it puts the keyboard away. */ brief?: () => void }) {
@@ -493,11 +503,15 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; 
   void Storage.getItem(UNKEPT).then((value) => told.set(Boolean(value)), () => {});
   const tell = () => { told.set(true); void Storage.setItem(UNKEPT, "1").catch(() => {}); };
   const failed = (clock?: boolean): Reason => ({ tone: "danger", icon: icons.shieldX, text: t(clock ? "composer.clock" : "composer.failed"), retry: t("composer.checkAgain"), mark: t("lock.failed") });
+  /** A rewind that waits for its folder keeps nothing from being sent. What else does, as ever for a folder that is away, stands below it. */
+  const isPaused = () => Boolean(store.rewind?.paused().has(store.selected().id));
   const reason = (): Reason | undefined => {
     const { state, clock } = store.channel();
     const selected = store.selected();
     if (props.onUnlock) return { tone: "warning", icon: icons.lock, text: t("composer.reading"), retry: t("vault.back"), act: props.onUnlock };
     if (selected.binnedUntil) return { tone: "warning", icon: icons.trash, text: t("bin.here", { date: binDate(selected) }), retry: t("bin.restore"), act: () => void restore(store, selected.id) };
+    const rewind = rewindReason(store);
+    if (rewind && !isPaused()) return rewind;
     if (!store.online()) return { tone: "warning", icon: icons.wifiOff, text: t("composer.offline") };
     if (state === "failed") return failed(clock);
     if (state === "unreachable") return { tone: "warning", icon: icons.wifiOff, text: t("composer.unreachable"), retry: t("common.tryAgain") };
@@ -519,7 +533,7 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; 
   /** Without the bar above, a failed check is named before what else is wrong. */
   const unnamed = () => isTiny() && store.channel().state === "failed" && !reason()?.mark;
   const offer = (): Reason | undefined => props.codeOffer && { tone: "neutral", icon: icons.info, text: t("vault.codeLine"), retry: t("vault.showCode"), act: props.codeOffer.show, later: props.codeOffer.later };
-  const reasons = () => [...unnamed() ? [failed(store.channel().clock)] : [], reason(), offer()].filter((shown) => shown !== undefined);
+  const reasons = () => [...unnamed() ? [failed(store.channel().clock)] : [], isPaused() ? rewindReason(store) : undefined, reason(), offer()].filter((shown) => shown !== undefined);
   if (props.brief) {
     // A failed check is never left out, whatever else is wrong. Its words stand here when the bar above is gone.
     const first = () => store.channel().state === "failed" ? failed(store.channel().clock) : [...props.unread ? [unread()] : [], ...reasons()].find(({ tone }) => tone !== "neutral");
@@ -546,9 +560,10 @@ function Blocker(props: { store: ChatStore; attachments: readonly Attachment[]; 
             <Icon source={current().icon} color={toneColor(current().tone)} />
             <Text class="min-w-0 flex-1 basis-48 text-sm text-foreground">{current().text}</Text>
             <If when={current().retry}>{(label) => (
-              <View class="flex-row items-center gap-2" classList={{ "ml-auto": Boolean(current().later) }}>
-                <If when={current().later}>{(later) => <Button size="xs" variant="ghost" label={t("vault.later")} onPress={() => { later()(); props.onDone(); }} />}</If>
-                <Button size="xs" label={label()} icon={current().act ? undefined : icons.rotateCw} onPress={() => { if (current().act) current().act!(); else void store.connect(); props.onDone(); }} />
+              <View class="flex-row items-center gap-2" classList={{ "ml-auto": Boolean(current().later ?? current().other) }}>
+                <If when={current().later}>{(later) => <ReleaseButton size="xs" variant="ghost" label={t("vault.later")} onPress={() => { later()(); props.onDone(); }} />}</If>
+                <If when={current().other}>{(other) => <ReleaseButton size="xs" variant="ghost" label={other().label} onPress={() => { other().act(); props.onDone(); }} />}</If>
+                <ReleaseButton size="xs" label={label()} icon={current().act ? undefined : icons.rotateCw} onPress={() => { if (current().act) current().act!(); else void store.connect(); props.onDone(); }} />
               </View>
             )}</If>
           </View>

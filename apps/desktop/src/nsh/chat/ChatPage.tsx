@@ -11,13 +11,13 @@ import { balanceBeside } from "./payer-choice";
 import { Composer, type Editing, type MessageField, receive } from "./Composer";
 import { ConversationList } from "./ConversationList";
 import { canShare, ConversationMenu } from "./ConversationMenu";
-import { deleteMessage, renameConversation, RenameSheet } from "./dialogs";
+import { copiesGo, deleteMessage, renameConversation, RenameSheet } from "./dialogs";
 import { ChannelLock } from "./Encryption";
 import { attachmentsOf, textOf } from "./engine/tree";
 import type { AssistantMessage, Attachment, Conversation, Project, UserMessage } from "./engine/types";
 import type { Sought } from "./find";
 import { AttachmentSheet } from "./AttachmentSheet";
-import { t } from "./i18n";
+import { sentences, t } from "./i18n";
 import { ModelList } from "./ModelPicker";
 import { copyReply, createEdits } from "./Messages";
 import { NewChat } from "./NewChat";
@@ -28,6 +28,7 @@ import { offerAt, PlanCard } from "./Research";
 import { plannedFor } from "./engine/research";
 import { DocumentsSheet } from "./package/documents-ui";
 import { createdFiles } from "./package/folder-create-ui";
+import { formerLost, RewindSheet } from "./package/folder-edit-ui";
 import type { WrittenItem } from "./preview/DocumentEditor";
 import { editedOf, type PreviewItem } from "./preview/find";
 import { isBeside, WithPreview } from "./preview/Preview";
@@ -189,6 +190,8 @@ export function ChatPage(props: {
     settings: props.active ? undefined : () => settings.set(true),
   }, () => props.active?.() !== false);
 
+  /** The message that the user may go back to. */
+  const rewinding = signal<UserMessage | undefined>(undefined);
   /** A picture or file that is shown as a whole. */
   const attachment = signal<Attachment | undefined>(undefined);
   const opened = signal<PreviewItem | FileItem | undefined>(undefined);
@@ -249,7 +252,7 @@ export function ChatPage(props: {
   const openChosen = () => { forgetPlace(); endEditing(); navigation.openChat(); };
   const closePart = () => { part.set(undefined); if (place.list) settings.set(true); };
   const leaving = signal<Leaving | undefined>(undefined);
-  const askLeaving = async (onSaveCode: () => void) => askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any() || store.engine.waits() || await beside.waits(), links: store.links, onSaveCode });
+  const askLeaving = async (onSaveCode: () => void) => askSignOut({ accounts: props.accounts, vault: props.vault, unsent: edits.any() || Boolean(changed()?.text.trim()) || store.unsent.any() || store.engine.waits() || await beside.waits(), copies: sentences(copiesGo(store, [...store.conversations(), ...store.bin()]), formerLost(store)) || undefined, links: store.links, onSaveCode });
   const signOut = () => void askLeaving(() => savingCode.set(true)).then(leaving.set);
   const askAgain = () => {
     props.show?.();
@@ -367,7 +370,7 @@ export function ChatPage(props: {
           }>
             <If when={!selected().body && !store.opening()} else={<Unread body={selected().body} onRetry={() => void store.engine.readAll([selected().id])} />}>
             <Transcript conversation={selected()} messages={store.messages()} reconnecting={store.reconnecting()} models={store.models()} sample={props.sample} saveFile={store.saveFile} aloud={store.aloud} shown={shown} places={places} sought={sought()} onSought={() => sought.set(undefined)} wentAlone={store.unsent.wentAlone} edits={edits} onEditLast={(edit) => { editLast = edit; }} onFind={(open) => { find = open; }} onFindEnd={backToMessage} actions={{
-              busy: store.streaming,
+              busy: () => store.streaming() || store.rewinding(),
               openAttachment: openSent,
               ready: store.ready,
               edit: (message) => { endEditing(); editing.set(message); },
@@ -407,6 +410,7 @@ export function ChatPage(props: {
                 focusMessage();
               },
               remove: (message) => void deleteMessage(store, message).then((deleted) => { if (deleted) { endEditing(); backToMessage(); } }),
+              rewind: store.canRewind() && !selected().temporary && !selected().binnedUntil ? (message) => { endEditing(); rewinding.set(message); } : undefined,
               openBilling: offersBilling(payerOf(props.account)) ? () => void props.accounts.openBilling() : undefined,
               signIn: () => signingIn.set(true),
             }} />
@@ -465,6 +469,7 @@ export function ChatPage(props: {
           </SheetFrame>
         )}
       </If>
+      <If when={rewinding()}>{(message) => <RewindSheet store={store} message={message()} onClose={(begun) => { rewinding.set(undefined); if (begun) backToMessage(); }} />}</If>
       <If when={attachment()}>{(shown) => <AttachmentSheet attachment={shown()} onClose={() => attachment.set(undefined)} />}</If>
       <If when={shortcuts()}><ShortcutsSheet onClose={() => shortcuts.set(false)} /></If>
       <SettingsPartSheet part={savingCode() ? "code" : undefined} store={store} accounts={props.accounts} account={props.account} vault={props.vault} onChosen={openChosen} onLater={codeOffer?.later} onClose={() => savingCode.set(false)} />

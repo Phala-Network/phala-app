@@ -156,6 +156,13 @@ function sampleChats(now: number): Conversation[] {
         { type: "tool", name: "folder_create", callId: "sample-created", input: { folder: 0, path: "summary.md", content: "Workshop starts Thursday at 10 am." }, state: "output-available", output: { text: "Created." } },
       ],
     }], { model: GLM }),
+    conversation("change-text", noon - 22 * DAY, [{
+      title: "New workshop time", prompt: "Change Thursday’s workshop to 11 am in agenda.md.", text: "I changed the start time to 11 am.",
+      folderSteps: [
+        { type: "tool", name: "folder_read", callId: "sample-before", input: { folder: 0, path: "agenda.md" }, state: "output-available", output: { text: "Thursday, 10 am — workshop" } },
+        { type: "tool", name: "folder_edit", callId: "sample-edited", input: { folder: 0, path: "agenda.md", before: "Thursday, 10 am", after: "Thursday, 11 am" }, state: "output-available", output: { text: "Changed." } },
+      ],
+    }], { model: GLM }),
   ];
 }
 

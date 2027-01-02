@@ -16,10 +16,11 @@ const featureOf = (module) => SHARED.some((shared) => shared.test(module)) ? und
   : /^src\/nsh\/chat\/(beside|DocumentsSheet|engine\/(documents|rewrite)|preview\/(DocumentEditor|writing)|documents\/docx)\.tsx?$/.test(module) ? "documents"
   : /^src\/nsh\/chat\/(Folder(Place|Settings)|folder-choice|engine\/folder-(read|text)|package\/with-folder-(read|ui))\.tsx?$/.test(module) ? "folder-read"
   : /^src\/nsh\/chat\/(FolderQuestion|FolderMode|created-files|engine\/folder-create|package\/with-folder-create(-ui)?)\.tsx?$/.test(module) ? "folder-create"
+  : /^src\/nsh\/chat\/(FolderChange|Rewind|engine\/folder-edit|package\/with-folder-edit(-ui)?)\.tsx?$/.test(module) ? "folder-edit"
   : /^src\/nsh\/chat\/(ComputerSettings|engine\/computer|service\/run-file)\.tsx?$/.test(module) ? "computer"
   : /^src\/nsh\/chat\/(Ask|ask-)/.test(module) ? "quick window"
   : /^(src\/nsh\/chat|node_modules\/(katex|pdfjs-dist|@mermaid-js))\//.test(module) ? "chat" : "proxy";
-const STAGED = /^\.nsh\/(chat|phone|phone-service|share|desktop|desktop-read|desktop-create)\//;
+const STAGED = /^\.nsh\/(chat|phone|phone-service|share|desktop|desktop-read|desktop-create|desktop-edit)\//;
 const PROXY_WORDS = /\bproxy\b|local api|coding agent|background service|codex/i;
 
 await mkdir(path.join(root, ".nsh"), { recursive: true });
@@ -28,6 +29,7 @@ await writeFile(service, JSON.stringify({ addresses: ["https://chat.example.com"
 execFileSync(process.execPath, ["tests/chat/native/stage-desktop.mjs", service], { cwd: root, stdio: "inherit" });
 execFileSync(process.execPath, ["tests/chat/native/stage-desktop.mjs", service, "--folder-read"], { cwd: root, stdio: "inherit" });
 execFileSync(process.execPath, ["tests/chat/native/stage-desktop.mjs", service, "--folder-create"], { cwd: root, stdio: "inherit" });
+execFileSync(process.execPath, ["tests/chat/native/stage-desktop.mjs", service, "--folder-edit"], { cwd: root, stdio: "inherit" });
 execFileSync(process.execPath, ["scripts/stage-phone.mjs", "--service", service], { cwd: root, stdio: "ignore" });
 // After it, as both stage the web app, which is checked here without a service.
 execFileSync(process.execPath, ["scripts/stage-phone.mjs"], { cwd: root, stdio: "ignore" });
@@ -49,7 +51,7 @@ async function check(target, { entry, features, without }) {
     const directory = entry.startsWith(".nsh/") ? path.dirname(entry) : ".";
     const manifest = JSON.parse(await readFile(path.join(root, directory, "nsh.json"), "utf8"));
     const enabled = manifest.dependencies?.["chat-host"]?.features ?? [];
-    for (const batch of ["folder-read", "folder-create"]) {
+    for (const batch of ["folder-read", "folder-create", "folder-edit"]) {
       if (enabled.includes(batch) !== features.includes(batch)) failures.push(`${target}: ${batch} differs between Rust and the renderer`);
     }
   }
@@ -89,11 +91,12 @@ for (const [target, settings] of Object.entries(targets)) await check(target, se
 
 // Cargo's resolved dependencies, including any default features. cap-std itself
 // can also be used indirectly by NSH, so inspect the host's direct edges.
-for (const batch of [undefined, "folder-read", "folder-create"]) {
+for (const batch of [undefined, "folder-read", "folder-create", "folder-edit"]) {
   const read = Boolean(batch);
   const tree = execFileSync("cargo", ["tree", "--locked", "--manifest-path", "ext/chat-host/Cargo.toml", "--edges", "normal", "--prefix", "none", "--depth", "1", ...(batch ? ["--features", batch] : [])], { cwd: root, encoding: "utf8" });
   const crates = tree.split("\n").map((line) => line.split(" ")[0]);
-  if (crates.includes("rust_xlsxwriter") !== (batch === "folder-create")) failures.push(`chat-host: unexpected XLSX writer for ${batch}`);
+  if (crates.includes("trash") !== (batch === "folder-edit")) failures.push(`chat-host: unexpected trash selection for ${batch}`);
+  if (crates.includes("rust_xlsxwriter") !== (batch === "folder-create" || batch === "folder-edit")) failures.push(`chat-host: unexpected XLSX writer for ${batch}`);
   for (const name of ["rfd", "cap-std", "cap-fs-ext"]) {
     if (crates.includes(name) !== read) failures.push(`chat-host: unexpected ${name} selection for folder-read=${read}`);
   }
@@ -112,6 +115,8 @@ try {
   execFileSync(nsh, ["test", "src/nsh/chat/package/folder-ui.test.ts", "src/nsh/chat/package/folder-choice.test.ts"], { cwd: web, stdio: "inherit" });
   await selectFeatures(web, "desktop-folder-create", ["chat", "documents", "computer", "folder-read", "folder-create"]);
   execFileSync(nsh, ["test", "src/nsh/chat/package/folder-create-ui.test.ts"], { cwd: web, stdio: "inherit" });
+  await selectFeatures(web, "desktop-folder-edit", ["chat", "documents", "computer", "folder-read", "folder-create", "folder-edit"]);
+  execFileSync(nsh, ["test", "src/nsh/chat/package/folder-edit-ui.test.ts"], { cwd: web, stdio: "inherit" });
 } finally {
   await selectFeatures(web, "web");
 }

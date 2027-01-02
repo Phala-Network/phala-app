@@ -1207,7 +1207,9 @@ paths:
         and links remain as requested. Refuse with `invalidRequest` if any requested
         batch or prerequisite is missing, including on a service without folders.
         Never retry without the folder. Request `folder-read`, optionally followed by
-        `folder-create`. The latter adds `folder_create` for an existing directory,
+        `folder-create` and then optionally `folder-edit`. Editing adds
+        `folder_edit` with `before` and `after` text for an existing .md, .txt or .csv
+        read during that run. Creation adds `folder_create` for an existing directory,
         with `content` for .txt or .md, or `rows` (arrays of strings) for
         .csv or .xlsx. XLSX stores plain integers and decimals with an optional
         minus and at most 15 significant digits as numbers. Leading zeros,

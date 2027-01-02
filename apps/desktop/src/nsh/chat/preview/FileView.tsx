@@ -56,6 +56,7 @@ export function FileBody(props: FileBodyProps) {
   const none = (why: Why) => <Nothing why={why} item={item} saveFile={props.saveFile} />;
   return (
     <View class="min-h-0 flex-1">
+      <If when={item.above}>{(above) => <Scroll focusable role="group" accessibilityLabel={t("edit.changes")} class="max-h-[50%] shrink-0 border-b border-border" contentClass="px-4 py-3">{above()()}</Scroll>}</If>
       <If when={!content()}><Loading text={t("preview.loading")} /></If>
       <If when={content() === "failed"}>
         <View class="flex-1 items-center justify-center gap-3 px-6">

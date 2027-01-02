@@ -17,7 +17,7 @@ export interface NativeFolders {
   read(account: string, request: string): Promise<Uint8Array>;
 }
 
-interface Chosen { id: string; name: string; path: string }
+export interface Chosen { scope: "read" | "create" | "change"; id: string; name: string; path: string }
 export interface Trusted extends Chosen {
   chats: string[];
   /** False once it was moved, renamed or deleted. */
@@ -26,12 +26,13 @@ export interface Trusted extends Chosen {
 type Blocked = "noKeyStore" | "lostKey";
 interface List { paths: string[]; truncated: boolean }
 type LocalResult = FolderResult & { version?: [string, string] };
-interface Session { create?: boolean; token: string; expires?: number; grants?: string[]; results: Record<string, FolderResult>; versions?: Record<string, string> }
+interface Session { edit?: boolean; create?: boolean; token: string; expires?: number; grants?: string[]; results: Record<string, FolderResult>; versions?: Record<string, string> }
 
 const permission = async ({ name, path }: Chosen, writes: boolean) => await ask({
   title: t("folder.allowTitle", { name }), description: path, note: t(writes ? "folder.noticeWrite" : "folder.notice"),
   answers: [{ id: "allow", label: t("folder.allow") }], cancel: t("common.cancel"),
 }) === "allow";
+const WRITES: readonly string[] = ["folder_create", "folder_edit"];
 const unavailable = () => new ChatError("folderUnavailable", "The folder is unavailable.");
 const batch = "folder-read";
 const REMOVED = "Folder access was removed. Do not retry.";
@@ -75,10 +76,14 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     if (!chat) trusted.set(reply);
     return reply.some((g) => chat && g.chats.includes(chat));
   };
-  const refresh = async () => { await list(); };
+  const refresh = async () => {
+    await list();
+    if (!blocked()) await writing?.editor?.retry();
+  };
   cleanup?.add(async (chats) => {
     for (const chat of chats) clear(undefined, undefined, chat);
     await control("gone", { chats });
+    await writing?.editor?.retry(true);
     trusted.update((all) => all.map((folder) => ({ ...folder, chats: folder.chats.filter((chat) => !chats.includes(chat)) })));
   });
   const startOver = async () => {
@@ -89,13 +94,13 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     await refresh();
   };
   const selected = (chat: string) => trusted().filter((g) => g.chats.includes(chat));
-  const change = async (action: string, id: string, chat?: string) => {
+  const change = async (action: string, id: string, chat?: string, scope?: Chosen["scope"]) => {
     if (action === "remove") {
       const before = [...active.keys()];
       clear(undefined, id, chat);
       cut.update((all) => [...all, ...before.filter((run) => !active.has(run))]);
     }
-    await control(action, { id, chat });
+    await control(action, { id, chat, scope });
     await refresh();
   };
   const add = async (chat: string, id: string) => {
@@ -110,9 +115,10 @@ export function createFolders(account: string, host: NativeFolders, transport: C
       await refresh();
       const known = trusted().find((g) => g.path === picked.path && g.available);
       if (known) return await add(chat, known.id);
-      if (await allow(picked) && enabled() && !lifetime?.aborted) {
+      const scope = allow === permission || !writing?.enabled() ? "read" : writing.editor?.enabled() ? "change" : "create";
+      if (await allow({ ...picked, scope }) && enabled() && !lifetime?.aborted) {
         for (const stale of trusted()) if (stale.path === picked.path) clear(undefined, stale.id);
-        await change("allow", picked.id, chat);
+        await change("allow", picked.id, chat, scope);
       }
     } finally {
       await control("dismiss", { id: picked.id });
@@ -134,8 +140,10 @@ export function createFolders(account: string, host: NativeFolders, transport: C
       const create = Boolean(writing?.enabled());
       if (create && writing) await writing.setMode(chat);
       const batches = create ? [batch, "folder-create"] : [batch];
+      const edit = Boolean(create && writing?.editor?.enabled());
+      if (edit) batches.push("folder-edit");
       if (turn.folder && turn.folder.batches.join() !== batches.join()) throw unavailable();
-      const start = await control<{ token: string; names: string[] } | null>("begin", { chat, run: turn.id, folders: wanted, create });
+      const start = await control<{ token: string; names: string[] } | null>("begin", { chat, run: turn.id, folders: wanted, create, edit });
       if (!start || (turn.folder && turn.folder.token !== start.token)) throw unavailable();
       keys.set(turn.id, { chat, key: start.token });
       return { names: start.names, token: start.token, batches };
@@ -203,7 +211,7 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     const { pending } = await transport.folder(run, known.key, signal);
     if (!pending) return;
     // Its file may have been made just before.
-    const made = pending.name === "folder_create" && await writing?.outcome(chat, run, pending.step);
+    const made = WRITES.includes(pending.name) && await writing?.outcome(chat, run, pending.step);
     await transport.folder(run, known.key, signal, made || { step: pending.step, text: REMOVED, error: "refused" });
   };
 
@@ -243,13 +251,15 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     const until = Math.min(sent + pending.remaining_ms, session.expires ?? Infinity);
     if (signal.aborted || Date.now() >= until) return true;
     const saved = session.results[pending.step];
-    if (pending.name === "folder_create") {
+    const edit = pending.name === "folder_edit";
+    if (edit && (!writing?.editor?.enabled() || !session.edit)) return true;
+    if (pending.name === "folder_create" || edit) {
       if (!writing?.enabled() || !session.create || !session.grants) return true;
-      const result = saved ?? await writing.answer(chat, run, pending, session.grants, signal, until, () => exchange(run, session.token, signal));
+      const result = saved ?? await writing.answer(chat, run, pending, session.grants, signal, until, () => exchange(run, session.token, signal), () => list());
       signal.throwIfAborted();
       const noted = await control<FolderResult>("remember", { run, step: pending.step, result });
       signal.throwIfAborted();
-      if (enabled() && writing.enabled()) await exchange(run, session.token, signal, noted);
+      if (enabled() && writing.enabled() && (!edit || writing.editor?.enabled())) await exchange(run, session.token, signal, noted);
       return true;
     }
     const { version, ...result }: LocalResult = saved ?? await perform(run, pending, until, signal, session.versions ?? {}).catch((error): FolderResult => ({
@@ -265,13 +275,13 @@ export function createFolders(account: string, host: NativeFolders, transport: C
   };
 
   return {
-    writing, blocked, startOver, trusted, selected, full: (ids: readonly string[]) => ids.length >= MAX_FOLDERS, refresh, enabled, choose, add, remove: (chat: string, id: string) => change("remove", id, chat),
+    writing, blocked, startOver, trusted, selected, full: (ids: readonly string[]) => ids.length >= MAX_FOLDERS, refresh, reread: () => list(), enabled, choose, add, remove: (chat: string, id: string) => change("remove", id, chat),
     forget: (id: string) => change("remove", id), prepare, answer,
     /** The steps of a reply as they stand here: one whose folder was taken off is over, also before the service was told. A new file may have been made just before, so that is being checked until the journal was asked. */
     partsOf: ({ run, parts }: AssistantMessage): readonly MessagePart[] => {
       const last = parts.at(-1);
       if (!cut().includes(run.id) || last?.type !== "tool" || !last.name.startsWith("folder_") || last.state !== "input-available") return parts;
-      if (last.name === "folder_create") return [...parts.slice(0, -1), { ...last, checking: true }];
+      if (WRITES.includes(last.name)) return [...parts.slice(0, -1), { ...last, checking: true }];
       return [...parts.slice(0, -1), { ...last, state: "output-error", error: "refused", output: { text: REMOVED } }];
     },
     finish: (run: string) => { keys.delete(run); cut.update((all) => all.filter((one) => one !== run)); clear(run); return control("finish", { run }); },

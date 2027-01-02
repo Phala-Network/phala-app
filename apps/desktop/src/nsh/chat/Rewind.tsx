@@ -93,7 +93,7 @@ export function FormerTexts(props: { store: ChatStore; onDone: () => void }) {
   };
   const discard = async (run: string, step: string, path: string) => {
     const id = chat();
-    if (!await confirmed({ title: t("edit.discardTitle"), description: t("edit.discardAbout", { name: marked(path) }), confirm: t("common.delete"), cancel: t("common.cancel") })) return;
+    if (!await confirmed({ title: t("edit.discardTitle"), description: t("edit.discardAbout", { name: marked(path) }), confirm: t("edit.discard"), cancel: t("common.cancel") })) return;
     await store.rewind!.dismiss(id, run, step).catch(() => notify(t("edit.copyFailed"), "danger"));
     props.onDone();
   };

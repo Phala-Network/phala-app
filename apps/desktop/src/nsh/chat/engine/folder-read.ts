@@ -58,11 +58,12 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     }
   };
 
-  const prepare = async (chat: string, turn: Turn): Promise<Turn["folder"]> => {
+  const prepare = async (chat: string, turn: Turn, temporary = false): Promise<Turn["folder"]> => {
     try {
       const attached = selected(chat).length > 0;
       await refresh();
       if (!selected(chat).length && !attached && !turn.folder) return undefined;
+      if (temporary) throw unavailable();
       if (!enabled(turn.model)) await connected?.();
       if (!enabled(turn.model) || !transport.folder || turn.plan || turn.research) throw unavailable();
       const start = await control<{ token: string; names: string[] } | null>("begin", { chat, run: turn.id });

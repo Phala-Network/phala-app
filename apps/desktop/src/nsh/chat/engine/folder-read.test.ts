@@ -36,6 +36,7 @@ test("allow once, attach per chat, revoke locally and refuse a missing batch", a
   expect(folders.selected("b")[0]?.name).toBe("Workshop");
   await folders.remove("b", "workshop");
   expect(await folders.prepare("b", turn)).toBe(undefined);
+  await expect(folders.prepare("a", turn, true)).rejects.toThrow("unavailable");
   const folder = await folders.prepare("a", turn);
   expect(folder?.names).toEqual(["Workshop"]);
   expect(JSON.stringify(folder).includes("/Samples")).toBe(false);

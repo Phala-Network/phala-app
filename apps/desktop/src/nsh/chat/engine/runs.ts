@@ -263,9 +263,9 @@ export function createRuns(options: RunsOptions) {
             if (stored && stored.run.id !== before.run.id) return settle(run, () => stored);
           }
           start = false;
-          if (options.folders && !unconfirmed.turn.compaction && !find(id)?.temporary) {
+          if (options.folders && !unconfirmed.turn.compaction) {
             // Keep the request on the turn through an uncertain start. No retry can drop it.
-            unconfirmed.turn.folder = await options.folders.prepare(id, unconfirmed.turn);
+            unconfirmed.turn.folder = await options.folders.prepare(id, unconfirmed.turn, find(id)?.temporary);
           }
           const files = unconfirmed.turn.compaction ? undefined : filesFor(find(id));
           const turn = { ...unconfirmed.turn, files: files && await answered(files) };

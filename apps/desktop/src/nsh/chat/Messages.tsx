@@ -15,6 +15,7 @@ import { asDocument, readMarkdown } from "./markdown-document";
 import { type CodeFolds, FoundText, Markdown } from "./Markdown";
 import { MessageInput } from "./MessageInput";
 import { MessageTime, messageTime } from "./MessageTime";
+import type { FileItem } from "./preview/file";
 import { itemInPlaceOf, type PreviewItem } from "./preview/find";
 import { FileCards } from "./preview/FileCards";
 import { PreviewCard, PreviewCards } from "./preview/Preview";
@@ -63,7 +64,9 @@ export interface MessageActions {
   remembered: (id: string) => readonly string[];
   openMemory: () => void;
   /** Opens something the reply made beside the chat. */
-  preview: (item: PreviewItem) => void;
+  preview: (item: PreviewItem | FileItem) => void;
+  /** The files that it made in a folder, where this device may have them. */
+  created: (message: Message) => readonly FileItem[];
   /** Opens a copy of a reply beside the chat, to write in. Absent where that cannot be done. */
   write?: (message: AssistantMessage) => void;
   /** Opens a file that the model gave beside the chat. */
@@ -395,6 +398,8 @@ export function Reply(props: {
   const more = (actions: MessageActions) => <More message={props.message} actions={actions} onAloud={isPhone && canRead() && !reading() ? read : undefined} />;
   /** Then it is beside what can be done about the error. */
   const moreAtError = () => Boolean(props.message.error) && props.message.error?.kind !== "verification" && !waiting();
+  /** Its last step in a folder got no answer, as the user or this computer was away. */
+  const unanswered = () => { const last = props.message.parts.at(-1); return isFolderStep(last) && last.state === "input-available"; };
   /** As they are stored. What one shows may be less: `shown`. */
   const parts = () => props.message.parts;
   const planned = () => props.research?.offer && openPlan(props.research.chat, props.message, text());
@@ -465,7 +470,8 @@ export function Reply(props: {
       <If when={settled() && unread().length}><UnreadLinks links={unread()} /></If>
       <If when={settled() && work() && text()}><ReadSources message={props.message} /></If>
       <If when={(streaming() || settled()) && !planned() ? props.actions : undefined}>{(actions) => <PreviewCards message={props.message} onOpen={actions().preview} />}</If>
-      <FileCards message={props.message} onOpen={props.actions && ((file) => props.actions!.openGiven(props.message, file))} onSave={props.saveFile && props.actions?.saveGiven} />
+      <FileCards message={props.message} onOpen={props.actions && ((file) => props.actions!.openGiven(props.message, file))} onSave={props.saveFile && props.actions?.saveGiven}
+        created={props.actions?.created(props.message)} onCreated={props.actions?.preview} />
       {/* As high as the lines that may take its place, with the mark where theirs is. */}
       <If when={streaming() && !stopping() && thinking()}><View class="min-h-7 pointer-coarse:min-h-(--touch) justify-center"><WorkingMark working /></View></If>
       <If when={streaming() && !stopping() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
@@ -491,7 +497,7 @@ export function Reply(props: {
           <View role="alert" class="flex-row items-start gap-2 rounded-(--radius-group) bg-destructive/10 px-4 py-3">
             <View class="pt-0.5"><Icon source={error().kind === "verification" ? icons.shieldX : icons.triangleAlert} color={toneColor("danger")} /></View>
             <View class="min-w-0 flex-1 gap-2">
-              <Text class="text-sm text-foreground">{errorText(error().kind)}</Text>
+              <Text class="text-sm text-foreground">{error().kind === "timeout" && unanswered() ? t("folderStep.expired") : errorText(error().kind)}</Text>
               <If when={error().kind === "verification" ? undefined : props.actions}>
                 {(actions) => (
                   <View class="flex-row gap-2">

@@ -3,10 +3,11 @@
 import { signal } from "nsh";
 import { utf8 } from "../service/bytes";
 import type { FolderCleanup, NativeFolders } from "./folder-read";
+import { hiddenIn } from "./hidden";
 import { ChatError, type AssistantMessage, type FolderResult, type FolderStep, type ToolPart } from "./types";
 
 type Mode = "auto" | "manual";
-interface Document {
+export interface Document {
   folder: number;
   path: string;
   content?: string;
@@ -25,10 +26,6 @@ export interface Question extends Document {
   grant: string;
   allow: () => void;
   deny: () => void;
-}
-
-function invisibleOffsets(content: string) {
-  return Array.from(content.matchAll(/(?![ \n])[\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu), (match) => match.index);
 }
 
 // Keep the synchronous card and Manual display in step with the native
@@ -53,14 +50,14 @@ function table(path: string, rows: string[][]) {
       return cell.replace(/((?:^|[;|\t\r\n])(?:(?![\t\r\n])["\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}])*)([=+@＝＋－＠-])/gu, "$1'$2");
     });
   });
-  const cellInvisible = cells.map((row) => row.map(invisibleOffsets));
+  const cellInvisible = cells.map((row) => row.map(hiddenIn));
   return { rows: cells, cellInvisible, ...(csv ? {} : { numeric }) };
 }
 
 function document({ folder, path, content, rows }: ToolPart["input"]): Document | undefined {
   if (typeof folder !== "number" || !Number.isSafeInteger(folder) || folder < 0 || typeof path !== "string") return;
   if (/\.(md|txt)$/i.test(path) && typeof content === "string" && rows === undefined) {
-    return { folder, path, content, invisible: invisibleOffsets(content) };
+    return { folder, path, content, invisible: hiddenIn(content) };
   }
   if (/\.(csv|xlsx)$/i.test(path) && content === undefined && Array.isArray(rows) && rows.length
     && rows.every((row) => Array.isArray(row) && row.length && row.every((value) => typeof value === "string"))) return { folder, path, ...table(path, rows) };

@@ -41,7 +41,7 @@ const iconOf = (item: Opened) => item.kind === "file" || item.kind === "written"
 const titleOf = (item: Opened) => item.kind === "written" ? shortTitle(nameOfWritten(item)) : item.kind === "file" ? shortName(item.name, windowSize().width < NARROW ? 26 : 48) : nameOf(item);
 /** In full, whatever there is room for. */
 const regionOf = (item: Opened) => item.kind === "written" ? t("document.region", { title: nameOfWritten(item) }) : item.kind === "file" ? t("preview.region", { title: item.name }) : headingOf(item);
-const aboutOf = (item: Opened) => item.kind === "file" ? formatBytes(item.size) : undefined;
+const aboutOf = (item: Opened) => item.kind === "file" ? item.about ?? (item.size === undefined ? undefined : formatBytes(item.size)) : undefined;
 
 /** Opens what a reply made. */
 export function PreviewCard(props: { item: PreviewItem; onOpen: (item: PreviewItem) => void }) {

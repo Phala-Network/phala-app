@@ -551,6 +551,10 @@ export function createChatStore(options: ChatStoreOptions) {
       return computerFailed ? "unavailable" : "preparing";
     },
     foldersOn, foldersGo,
+    /** What makes new files in folders, where the service offers it. */
+    folderWriter: () => features()?.folder?.includes("folder-create") ? writing : undefined,
+    /** The same for what was made already, which needs no service. */
+    createdWith: () => !features() || features()!.folder?.includes("folder-create") ? writing : undefined,
     /** Reads the folders of the open chat again, where that failed and nothing can be sent before. */
     readFolders: () => choice?.known(selected().id, unsent.folders()) === false ? () => void choice.refresh().catch(() => {}) : undefined,
     /** Why this computer cannot open what it keeps of folders, where the open chat has used one. */

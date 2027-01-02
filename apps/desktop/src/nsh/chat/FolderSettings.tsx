@@ -26,7 +26,7 @@ export function FolderSetting(props: { store: ChatStore }) {
     <If when={folders() && (props.store.features().folder || trusted().length || blocked())}>
       <Section title={t("folder.trusted")}>
         <View class="flex-row flex-wrap items-center gap-2 py-2">
-          <View class="min-w-0 flex-1 basis-48"><Muted text={t(blocked() ? `folder.${blocked()!}` : trusted().length ? "folder.trustedAbout" : "folder.noneTrusted")} /></View>
+          <View class="min-w-0 flex-1 basis-48"><Muted text={t(blocked() ? `folder.${blocked()!}` : trusted().length ? props.store.folderWriter() ? "folder.trustedAboutWrite" : "folder.trustedAbout" : "folder.noneTrusted")} /></View>
           <If when={blocked() === "lostKey"}><Button label={t("folder.startOver")} icon={icons.trash} onPress={() => void startFoldersOver(props.store)} /></If>
         </View>
         <Each of={blocked() ? [] : trusted()} key={({ id }) => id}>

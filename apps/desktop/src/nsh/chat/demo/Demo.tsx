@@ -68,7 +68,7 @@ function Chat(props: {
   show?: () => void;
   host: ChatHost;
   computer?: boolean;
-  folder?: boolean;
+  folder?: readonly string[];
 }) {
   const stored = sampleStorage(props.account, props.state, Storage, Date.now());
   /** Fails while the state says so, else does what it should. */
@@ -144,7 +144,7 @@ function Chat(props: {
 /** What this device remembers of the demo. */
 export const readChoices = async () => ({ model: await Storage.getItem(MODEL) ?? "" });
 
-export function ChatDemo(props: { model: string; /** Whether somebody is signed in when it opens. */ signedIn?: boolean; appearance: AppearanceSetting; active?: () => boolean; show?: () => void; host: ChatHost; /** False: the service has no computers. */ computer?: boolean; /** The service takes folders. */ folder?: boolean }) {
+export function ChatDemo(props: { model: string; /** Whether somebody is signed in when it opens. */ signedIn?: boolean; appearance: AppearanceSetting; active?: () => boolean; show?: () => void; host: ChatHost; /** False: the service has no computers. */ computer?: boolean; /** What the service does with folders. */ folder?: readonly string[] }) {
   const accounts = createAccountStore(mockAccounts(() => notify(t("demo.billing"), "passing"), props.signedIn), {
     async forget(account) {
       const drafts = await props.host.openDevice?.(account);

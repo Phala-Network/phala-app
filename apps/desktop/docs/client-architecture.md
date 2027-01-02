@@ -139,6 +139,11 @@ once per backend version.
   Auto is initially selected. Manual waits for a decision on the complete
   document and polls every 30 seconds until the run deadline. A finished
   write can be reconciled into the existing tool part even after Stop.
+  `package/folder-create-ui.ts` selects its screens: Auto or Manual in the line
+  under the message box, the question above the box, and the cards below the
+  reply. `StepQuestion` in `FolderQuestion.tsx` is the frame of a question, and
+  takes what is written as its children. Allow works once all of it is drawn
+  and half a second has passed. Every client can show the steps themselves.
   Stop revokes access locally before confirmation. Revocation or expiry
   discards cached text. Sign-out and account changes forget all permissions.
   A missing key requires explicit recovery. A sealed marker for each attached

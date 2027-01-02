@@ -110,6 +110,8 @@ try {
   // The screens of a folder beside the computer, with sample folders: this copy has no native module.
   await selectFeatures(web, "desktop-folder-read", ["chat", "documents", "computer", "folder-read"]);
   execFileSync(nsh, ["test", "src/nsh/chat/package/folder-ui.test.ts", "src/nsh/chat/package/folder-choice.test.ts"], { cwd: web, stdio: "inherit" });
+  await selectFeatures(web, "desktop-folder-create", ["chat", "documents", "computer", "folder-read", "folder-create"]);
+  execFileSync(nsh, ["test", "src/nsh/chat/package/folder-create-ui.test.ts"], { cwd: web, stdio: "inherit" });
 } finally {
   await selectFeatures(web, "web");
 }

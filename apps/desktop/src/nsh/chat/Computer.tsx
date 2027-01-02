@@ -1,6 +1,7 @@
 // The user's computer: what a reply shows of each step there, whether models may use it, and its files.
 import { effect, type JSX, signal, Storage, Text, untracked, View } from "nsh";
 import { Button, Icon, icons, LIT_QUIET, PressTarget, Unfold, WorkingMark } from "../ui";
+import { marked } from "./engine/hidden";
 import type { AssistantMessage, GivenFile, Message, ToolPart } from "./engine/types";
 import { countText, sentences, t, type TextKey } from "./i18n";
 import { savedAs } from "./preview/FileCards";
@@ -23,6 +24,15 @@ const nameOf = (part: ToolPart) => words(part.input.path).split("/").filter(Bool
 
 const folderStep = (part: ToolPart): boolean => isFolderStep(part);
 
+const isCreation = ({ name }: ToolPart) => name === "folder_create";
+const isMade = ({ state, error }: ToolPart) => state === "output-available" && !error;
+/** What a step that made no file says of it. The words for the model are fixed English. */
+const SAID = [
+  ["Denied", "denied"], ["Could not verify", "unverified"], ["Name already in use", "taken"], ["Limit of", "limit"], ["File too large", "tooLarge"],
+  ["Cannot create files on a network drive", "network"], ["This name is hidden", "name"], ["Could not open this folder", "folder"], ["Could not create the file", "failed"],
+] as const;
+const saidOf = ({ error, output }: ToolPart) => error ? SAID.find(([start]) => output?.text?.startsWith(start))?.[1] : undefined;
+
 /** Of a tool of another app, in a chat that was taken over. */
 const isOthers = ({ name, error }: ToolPart) => !error && !["run_command", "write_file", "edit_file", "give_file"].includes(name);
 
@@ -31,6 +41,10 @@ function labelOf(part: ToolPart, active: boolean): string {
   const { name, state, error, output } = part;
   const stage = state !== "input-available" ? error ? "failed" : "done" : active ? "running" : "unfinished";
   if (folderStep(part)) {
+    if (isCreation(part)) {
+      const said = saidOf(part);
+      return t(`folderStep.create.${said === "denied" || said === "unverified" ? said : stage === "done" && !isMade(part) ? "failed" : stage}`, { path: marked(words(part.input.path)) });
+    }
     const action = known(["list", "search", "read"], name.slice("folder_".length));
     return action ? t(`folderStep.${action}.${stage}`, { path: words(part.input.path) || t("folderStep.root"), query: words(part.input.query) }) : t("folderStep.step");
   }
@@ -46,7 +60,12 @@ function labelOf(part: ToolPart, active: boolean): string {
 }
 
 /** Why a step failed, or what else to know of how it ended. */
-function noteOf({ error, output, shortened }: ToolPart): string {
+function noteOf(part: ToolPart): string {
+  const { error, output, shortened } = part;
+  if (isCreation(part)) {
+    const said = saidOf(part);
+    return said && said !== "denied" ? t(`create.${said}`) : "";
+  }
   const limit = known(LIMITS, output?.killed);
   return sentences(
     error === "tooLarge" ? t("computer.tooLarge") : error === "storageFull" ? t("computer.storageFull") : error === "limit" ? t("computer.limit") : undefined,
@@ -62,7 +81,7 @@ export function ComputerStep(props: { part: ToolPart; active: boolean; open: boo
   const label = () => labelOf(props.part, props.active);
   const input = () => folderStep(props.part) ? "" : (isOthers(props.part) ? Object.keys(props.part.input).length ? JSON.stringify(props.part.input, null, 2) : "" : words(props.part.input.command) || words(props.part.input.content) || (Object.keys(props.part.input).length && !nameOf(props.part) ? JSON.stringify(props.part.input, null, 2) : "")).trimEnd();
   /** Why a folder step failed is told to the model in fixed words. */
-  const written = () => folderStep(props.part) && props.part.error ? "" : props.part.output?.text?.replace(/\n$/, "") ?? "";
+  const written = () => folderStep(props.part) && (props.part.error || isCreation(props.part)) ? "" : props.part.output?.text?.replace(/\n$/, "") ?? "";
   const note = () => noteOf(props.part);
   const edit = () => props.part.name === "edit_file" && words(props.part.input.old_string) ? { before: words(props.part.input.old_string), after: words(props.part.input.new_string) } : undefined;
   const opens = () => Boolean(input() || edit() || written() || note());
@@ -95,11 +114,19 @@ export function FolderWork(props: { steps: readonly ToolPart[]; active: boolean;
   const label = () => {
     const now = running();
     if (now) return labelOf(now, true);
-    const done = props.steps.filter(({ state }) => state === "output-available");
+    /** Whether a file was made is said of each, and never in a number of steps. */
+    const creations = props.steps.filter(isCreation);
+    const say = (those: readonly ToolPart[], several: "folder.created" | "folder.unverified" | "folder.notCreated") => those.length === 1 ? labelOf(those[0]!, false) : those.length && countText(several, those.length);
+    const isUnverified = (part: ToolPart) => saidOf(part) === "unverified";
+    const others = props.steps.filter((part) => !isCreation(part));
+    const done = others.filter(({ state }) => state === "output-available");
     const read = new Set(done.filter(({ name }) => name === "folder_read").map(({ input }) => `${input.folder} ${words(input.path)}`)).size;
     const searched = done.filter(({ name }) => name === "folder_search").length;
-    const missed = props.steps.length - done.length;
-    return [read ? countText("folder.read", read) : !searched && done.length && t("folder.looked"), searched && countText("folder.searched", searched), missed && countText("folder.missed", missed)].filter(Boolean).join(" · ");
+    const missed = others.length - done.length;
+    return [
+      say(creations.filter(isMade), "folder.created"), say(creations.filter(isUnverified), "folder.unverified"), say(creations.filter((part) => !isMade(part) && !isUnverified(part)), "folder.notCreated"),
+      read ? countText("folder.read", read) : !searched && done.length && t("folder.looked"), searched && countText("folder.searched", searched), missed && countText("folder.missed", missed),
+    ].filter(Boolean).join(" · ");
   };
   return (
     <View class="gap-2">

@@ -81,7 +81,7 @@ fn csv_cell(cell: &str) -> String {
     for c in cell.chars() {
         if matches!(c, ';' | '|' | '\t' | '\r' | '\n') {
             start = true;
-        } else if start && c != ' ' && !destination::invisible(c) {
+        } else if start && !matches!(c, ' ' | '"') && !destination::invisible(c) {
             if matches!(c, '=' | '+' | '-' | '@' | '＝' | '＋' | '－' | '＠') {
                 text.push('\'');
             }

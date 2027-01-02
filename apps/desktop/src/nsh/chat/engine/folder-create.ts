@@ -44,7 +44,7 @@ function table(path: string, rows: string[][]) {
         }
       }
       if (!csv) return cell;
-      return cell.replace(/((?:^|[;|\t\r\n])(?:(?![\t\r\n])[\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}])*)([=+@＝＋－＠-])/gu, "$1'$2");
+      return cell.replace(/((?:^|[;|\t\r\n])(?:(?![\t\r\n])["\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}])*)([=+@＝＋－＠-])/gu, "$1'$2");
     });
   });
   return csv ? { rows: cells } : { rows: cells, numeric };

@@ -546,6 +546,14 @@ fn csv_guards_formula_positions_without_changing_other_text() {
                 "＝1+2",
                 "\u{200b}=1+2"
             ],
+            [
+                "\"=1+7",
+                "b;\"=1+2",
+                "b\n\"=1+4\nc",
+                "a| \" ＋8",
+                "b;'=1+8",
+                "a\"=b"
+            ],
             ["\t=1+2", "+49 170 1", "- point", "-5%", "x|  ＋3;－5\r＠x"],
             [
                 "-5",
@@ -569,6 +577,7 @@ fn csv_guards_formula_positions_without_changing_other_text() {
         );
         assert_eq!(fs::read_to_string(root.join("t.csv")).unwrap(), concat!(
             "\u{feff}\"b;'=1+2;c\",\"b\n'=1+2\nc\",\"b\t'=1+2\tc\",\"'＝1+2\",\"\u{200b}'=1+2\"\r\n",
+            "\"\"\"'=1+7\",\"b;\"\"'=1+2\",\"b\n\"\"'=1+4\nc\",\"a| \"\" '＋8\",\"b;'=1+8\",\"a\"\"=b\"\r\n",
             "\"\t'=1+2\",\"'+49 170 1\",\"'- point\",\"'-5%\",\"x|  '＋3;'－5\r'＠x\"\r\n",
             "\"-5\",\"+3.2\",\"A+B\",\"a; b | text\",\"\tplain\",\"a@b\",\"a=b\",\"'+-5\"\r\n"
         ));

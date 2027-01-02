@@ -213,8 +213,8 @@ test("Manual and cards expose final table cells and hidden UTF-16 positions with
   const { folders, writing, change } = await setup();
   await writing.setMode("chat", "manual");
   await folders.prepare("chat", turn);
-  const rows = [["-5", "+3.2", "2.30", "001", "1234567890123456", "b;=1+2;c", "b\n=1+2\nc", "x|  ＋3;－5\r＠x", "\u200b=1+2", "=1+2"]];
-  const csv = [["-5", "+3.2", "2.30", "001", "1234567890123456", "b;'=1+2;c", "b\n'=1+2\nc", "x|  '＋3;'－5\r'＠x", "\u200b'=1+2", "'=1+2"]];
+  const rows = [["-5", "+3.2", "2.30", "001", "1234567890123456", "b;=1+2;c", "b\n=1+2\nc", "x|  ＋3;－5\r＠x", "\u200b=1+2", "=1+2", "b\n\"=1+4\nc", "a| \" ＋8", "b;'=1+8"]];
+  const csv = [["-5", "+3.2", "2.30", "001", "1234567890123456", "b;'=1+2;c", "b\n'=1+2\nc", "x|  '＋3;'－5\r'＠x", "\u200b'=1+2", "'=1+2", "b\n\"'=1+4\nc", "a| \" '＋8", "b;'=1+8"]];
   for (const path of ["t.csv", "t.xlsx", "t.md"]) {
     const content = "📄\u200bA\tB\u202e\n";
     const input = path === "t.md" ? { folder: 0, path, content } : { folder: 0, path, rows };

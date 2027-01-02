@@ -3,14 +3,15 @@
 # What is published are the very archives that were compared, and for the database rehearsed, here, and only of a
 # commit that somebody approved: the environment `chat-image` lets nothing through but such
 # tags, needs a reviewer, and names the commit in APPROVED_COMMIT (services/chat/deploy/README.md).
-# A tag that is published already is never given another image. A pull request that touches the
-# build runs everything but the publishing.
+# A tag that is published already is never given another image. Check image changes
+# when a stack reaches an integration branch, without publishing.
 name: Chat image
 
 on:
   push:
     tags: ['chat-service-v*']
   pull_request:
+    branches: [main, feat/chat-next, feat/chat-pilot]
     paths:
       - '.github/workflows/chat-image.yml'
       - 'services/chat/Cargo.lock'

@@ -13,6 +13,7 @@
 #     "gateway": "https://<the TEE-only hostname>/v1",
 #     "transcription_model": "<model>",
 #     "searches_per_day": 50,
+#     "research_steps": 18,                                               (optional, absent = off)
 #     "documents": true,                                                   (only after clients understand document records)
 #     "database": {"settings": "<database.json>", "authority": "<ca.crt>"},
 #     "push": {"contact": "mailto:<an address of ours>"},                       (only for notices: PUSH_KEY)
@@ -42,7 +43,7 @@ computer=/dev/null
 
 jq -e --arg instance "$instance" '
   def https: test("^https://[a-z0-9.-]+$");
-  (keys - ["commit", "computer", "database", "documents", "gateway", "guests", "image", "instances", "list", "origins", "push", "searches_per_day", "transcription_model"] == [])
+  (keys - ["commit", "computer", "database", "documents", "gateway", "guests", "image", "instances", "list", "origins", "push", "research_steps", "searches_per_day", "transcription_model"] == [])
   and (.image | test("^[a-z0-9./-]+@sha256:[0-9a-f]{64}$"))
   and (.commit | test("^[0-9a-f]{40}$"))
   and (.instances | length > 1 and all(https) and index($instance) != null)
@@ -73,7 +74,7 @@ jq --arg instance "$instance" --rawfile root "$root" --rawfile authority "$autho
     # Every instance there has ever been knows them.
     limited_runs: true,
     documents: (.documents // false),
-    search: {per_day: .searches_per_day},
+    search: ({per_day: .searches_per_day} + (if has("research_steps") then {research_steps} else {} end)),
     origins,
     database: ($database[0] + {authority: $authority}),
     gateway_releases: {list: {url: .list.url, root: "ROOT", state: "/release-list"}}

@@ -70,6 +70,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
     },
     async read(_account, request) {
       const { path, step } = JSON.parse(request);
+      if (step === "sample-edited") return utf8("Thursday, 11 am — workshop");
       if (step === "sample-created") return utf8("Workshop starts Thursday at 10 am.");
       const bytes = files[created.get(step)?.path ?? path];
       if (!bytes) throw new Error("Missing");

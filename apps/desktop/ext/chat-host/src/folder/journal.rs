@@ -8,7 +8,19 @@ pub(super) struct Journal {
     pub(super) modes: HashMap<String, bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     late: Vec<Late>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub(super) rewinds: HashMap<String, Rewind>,
     pub(super) entries: Vec<Entry>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Rewind {
+    pub id: String,
+    pub phase: String,
+    pub data: Value,
+    pub remaining: Vec<String>,
+    pub started: bool,
+    pub skipped: Vec<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -22,6 +34,10 @@ pub(super) struct Entry {
     pub(super) hash: String,
     pub(super) temporary: String,
     pub(super) identity: Option<Identity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) change: Option<[String; 2]>,
+    #[serde(default)]
+    pub(super) undone: bool,
     pub(super) result: Option<Value>,
 }
 
@@ -53,7 +69,8 @@ impl Journal {
             })
             .map(|entry| entry.chat.clone())
             .collect();
-        self.entries.retain(|e| active.contains(&e.chat));
+        self.entries
+            .retain(|e| active.contains(&e.chat) || self.rewinds.contains_key(&e.chat));
         self.entries.len() + self.late.len() != before
     }
 
@@ -82,6 +99,7 @@ impl Journal {
 
     pub fn gone(&mut self, chats: &[String]) {
         self.entries.retain(|e| !chats.contains(&e.chat));
+        self.rewinds.retain(|chat, _| !chats.contains(chat));
         self.modes.retain(|chat, _| !chats.contains(chat));
         self.late.retain(|reply| !chats.contains(&reply.chat));
     }
@@ -96,5 +114,5 @@ impl Journal {
 }
 
 pub(super) fn unverified(step: &str) -> Value {
-    json!({"step":step,"error":"refused","text":"Could not verify the new file. Check the folder before trying again."})
+    json!({"step":step,"error":"refused","text":"Could not verify the file. Check the folder before trying again."})
 }

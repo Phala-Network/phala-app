@@ -5,8 +5,12 @@ mod access;
 mod create;
 #[cfg(feature = "folder-create")]
 mod destination;
+#[cfg(feature = "folder-edit")]
+mod edit;
 mod files;
 mod journal;
+#[cfg(feature = "folder-edit")]
+mod rewind;
 use access::{bounded, Store};
 #[cfg(test)]
 mod tests;
@@ -55,6 +59,8 @@ struct Run {
     chat: String,
     #[serde(default)]
     create: bool,
+    #[serde(default)]
+    edit: bool,
     grants: Vec<String>,
     key: [u8; 32],
     until: SystemTime,
@@ -101,6 +107,8 @@ enum Action {
         folders: Option<Vec<String>>,
         #[serde(default)]
         create: bool,
+        #[serde(default)]
+        edit: bool,
     },
     #[cfg(feature = "folder-create")]
     Mode {
@@ -121,6 +129,23 @@ enum Action {
         run: String,
         step: String,
     },
+    #[cfg(feature = "folder-edit")]
+    Edit {
+        run: String,
+        step: String,
+        input: Value,
+        until: u64,
+        approved: bool,
+    },
+    #[cfg(feature = "folder-edit")]
+    Rewind {
+        chat: String,
+        id: String,
+        phase: String,
+        data: Option<Value>,
+    },
+    #[cfg(feature = "folder-edit")]
+    Recovery,
     Resume {
         chat: String,
         run: String,
@@ -285,6 +310,8 @@ impl Permissions {
         action: Action,
     ) -> io::Result<Value> {
         match action {
+            #[cfg(feature = "folder-edit")]
+            Action::Edit { .. } | Action::Rewind { .. } | Action::Recovery => return Err(denied()),
             Action::Clear | Action::StartOver => return Err(denied()),
             Action::Folders { .. } | Action::List { .. } => return Err(denied()),
             Action::Dismiss { id } => {
@@ -376,8 +403,12 @@ impl Permissions {
                 run,
                 folders,
                 create,
+                edit,
             } => {
-                if create && !cfg!(feature = "folder-create") {
+                if create && !cfg!(feature = "folder-create")
+                    || edit && (!create || !cfg!(feature = "folder-edit"))
+                    || self.journal.rewinds.contains_key(&chat)
+                {
                     return Err(denied());
                 }
                 let selected = self.for_turn(&chat, folders.as_deref())?;
@@ -389,13 +420,18 @@ impl Permissions {
                 let entry = self.runs.entry(run).or_insert_with(|| Run {
                     chat: chat.clone(),
                     create,
+                    edit,
                     grants: grants.clone(),
                     key: Key::generate().into(),
                     until: SystemTime::now() + Duration::from_secs(31 * 60),
                     results: HashMap::new(),
                     versions: HashMap::new(),
                 });
-                if entry.chat != chat || entry.grants != grants || entry.create != create {
+                if entry.chat != chat
+                    || entry.grants != grants
+                    || entry.create != create
+                    || entry.edit != edit
+                {
                     return Err(denied());
                 }
                 return Ok(json!({"names":names,"token":entry.token()}));
@@ -405,7 +441,7 @@ impl Permissions {
                     return Ok(Value::Null);
                 };
                 return Ok(
-                    json!({"token":run.token(),"create":run.create,"grants":run.grants,"results":run.results,"versions":run.versions, "expires":run.until.duration_since(SystemTime::UNIX_EPOCH).map_err(|_| denied())?.as_millis()}),
+                    json!({"token":run.token(),"create":run.create,"edit":run.edit,"grants":run.grants,"results":run.results,"versions":run.versions, "expires":run.until.duration_since(SystemTime::UNIX_EPOCH).map_err(|_| denied())?.as_millis()}),
                 );
             }
             Action::Remember {
@@ -534,6 +570,13 @@ impl ChatFolders {
             }
             #[cfg(feature = "folder-create")]
             if matches!(action, Action::Create { .. } | Action::Outcome { .. }) {
+                return bounded(move || Ok(Store::new(&account)?.control(action)?.to_string()));
+            }
+            #[cfg(feature = "folder-edit")]
+            if matches!(
+                action,
+                Action::Edit { .. } | Action::Rewind { .. } | Action::Recovery
+            ) {
                 return bounded(move || Ok(Store::new(&account)?.control(action)?.to_string()));
             }
             if matches!(action, Action::List { .. }) {

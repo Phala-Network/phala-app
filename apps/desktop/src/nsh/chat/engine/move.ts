@@ -98,7 +98,7 @@ function prepared(item: Item, ids: readonly string[], project?: string) {
     if (!place) throw new ChatError("invalidRequest", "Missing message.");
     return place;
   };
-  const chosen = Object.fromEntries(Object.entries(item.chosen).map(([parent, child]) => [parent && mapped(parent), mapped(child)]));
+  const chosen = Object.fromEntries(Object.entries(item.chosen).map(([parent, child]) => [parent && mapped(parent), child && mapped(child)]));
   const messages = item.messages.map((message) => {
     const id = mapped(message.id);
     const parts = message.parts.map((part) => {

@@ -146,6 +146,23 @@ impl<'a> Store<'a> {
             } => return self.create(&run, &step, input, until, approved),
             #[cfg(feature = "folder-create")]
             Action::Outcome { chat, run, step } => return self.outcome(&chat, &run, &step),
+            #[cfg(feature = "folder-edit")]
+            Action::Edit {
+                run,
+                step,
+                input,
+                until,
+                approved,
+            } => return self.edit(&run, &step, input, until, approved),
+            #[cfg(feature = "folder-edit")]
+            Action::Rewind {
+                chat,
+                id,
+                phase,
+                data,
+            } => return self.rewind(&chat, &id, &phase, data),
+            #[cfg(feature = "folder-edit")]
+            Action::Recovery => return self.recovery(),
             Action::Folders { chat } => return self.folders(chat, false),
             Action::StartOver => return self.folders(None, true),
             Action::List {

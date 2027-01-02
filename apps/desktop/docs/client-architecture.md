@@ -102,7 +102,7 @@ once per backend version.
     including drafts left by an earlier package on the device.
   - Without `computer`, settings and run preparation including uploads stay out.
     Old tool steps, files given by replies and removal of stored data still work.
-- Only the `desktop-folder-read` and `desktop-folder-create` test variants include `folder-read`. Staging
+- Only the `desktop-folder-read`, `desktop-folder-create` and `desktop-folder-edit` test variants include `folder-read`. Staging
   selects both the renderer and the matching Cargo feature of `chat-host`.
   The service must separately advertise `folder-read`. All clients can render
   the ordinary tool steps. The native picker, grants, open directories and
@@ -114,7 +114,7 @@ once per backend version.
   and their read positions. The app checks fresh bytes before reusing parsed
   text in a bounded memory cache. Reads keep digests and step results in
   the local sealed journal. The service waits two minutes per read.
-- Only `desktop-folder-create` also includes `folder-create`, which requires
+- `desktop-folder-create` and `desktop-folder-edit` also include `folder-create`, which requires
   both batches on the service and in the package. It creates up to eight
   documents per reply in existing directories, at most 64 KiB each. Plain
   XLSX integers and decimals with an optional minus and up to 15 significant
@@ -128,9 +128,23 @@ once per backend version.
   The staged file is flushed, read back and published exclusively. Sealed
   receipts record its grant, relative path, identity and SHA-256 digest.
   On opening the journal, discard a chat’s receipts after 30 days without
-  a creation attempt. Removing a folder drops the affected receipts. For
+  a creation or edit attempt. Removing a folder drops the affected receipts. For
   an interrupted reply only its status can survive for another 31 minutes.
   Permanent chat deletion drops that chat’s grants, receipts and settings.
+- Only `desktop-folder-edit` includes `folder-edit`. Require all three batches.
+  `folder_edit` changes one unique passage in .md, .txt or .csv after a fresh
+  read in the same run. Use LF in the request. The desktop keeps UTF-8, BOM
+  and line endings and refuses unsupported encodings, mixed line endings
+  and possible CSV formulas. Manual presents before and after.
+  The native host seals the backup and intent before changing an open file.
+  Windows excludes competing writers. On Unix another program can still
+  save between comparison and verification. A failed verification leaves
+  the backup in the journal. Rewind checks each file’s identity and chain
+  on the selected branch, restores edits newest first and sends unchanged
+  creations to system trash. It reports conflicts, keeps earlier messages
+  as another version and restores the question above the unsent draft.
+  The empty child ID ends a branch, even under the empty root ID.
+  The sealed journal resumes files, chat and draft in order after restart.
   Opening a card checks the grant, identity and bytes.
   A repeated step reconciles the receipt and never repeats the write.
   Auto is initially selected. Manual waits for a decision on the complete

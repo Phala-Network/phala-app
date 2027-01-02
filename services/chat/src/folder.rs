@@ -20,6 +20,7 @@ use crate::tools::Wish;
 pub const RESULT_BYTES: usize = 32 * 1024;
 const READ: &str = "folder_read";
 const LIST: &str = "folder_list";
+const EDIT: &str = "folder_edit";
 const CREATE: &str = "folder_create";
 pub const INPUT_BYTES: usize = 64 * 1024;
 const SEARCH: &str = "folder_search";
@@ -30,6 +31,8 @@ pub enum Batch {
     Read,
     #[serde(rename = "folder-create")]
     Create,
+    #[serde(rename = "folder-edit")]
+    Edit,
 }
 
 #[derive(Deserialize)]
@@ -44,7 +47,9 @@ impl Start {
     pub fn valid(&self) -> bool {
         matches!(
             self.batches.as_slice(),
-            [Batch::Read] | [Batch::Read, Batch::Create]
+            [Batch::Read]
+                | [Batch::Read, Batch::Create]
+                | [Batch::Read, Batch::Create, Batch::Edit]
         ) && self.token.0.len() == 64
             && self
                 .token
@@ -125,6 +130,9 @@ impl Folder {
         if self.can_create(parts) {
             tools.push((CREATE, "Create a NEW document only in an existing directory. For .md or .txt supply content. For .csv or .xlsx supply rows of strings. Prefer XLSX for tables people will open in a spreadsheet. CSV adds an apostrophe before possible formula signs. Avoid hidden paths, app bundles and names other programs load as instructions. XLSX stores plain integers and decimals with optional minus and up to 15 significant digits as numbers. Leading zeros, longer numbers, dates, percentages, currency and cells starting with =, +, @ or tab stay text. No formulas. If occupied choose another name. Up to 8 new files, 64 KiB each including request limits."));
         }
+        if self.start.batches.contains(&Batch::Edit) {
+            tools.push((EDIT, "Change an existing UTF-8 .md, .txt or .csv document in place. First folder_read that path in this run. Supply an exact, unique nonempty before passage and its replacement after, using LF for line breaks. Read again after changes. No formulas."));
+        }
         tools.into_iter().map(|(name, about)| {
             let mut properties = json!({
                 "folder": {"type":"integer", "description":format!("Zero-based index in {names}")},
@@ -134,6 +142,11 @@ impl Folder {
             if name == CREATE {
                 properties["content"] = json!({"type":"string"});
                 properties["rows"] = json!({"type":"array","items":{"type":"array","items":{"type":"string"}}});
+            }
+            if name == EDIT {
+                properties["before"] = json!({"type":"string","minLength":1});
+                properties["after"] = json!({"type":"string"});
+                required.extend(["before", "after"]);
             }
             if name == READ {
                 for (key, description) in [
@@ -177,7 +190,10 @@ impl Folder {
             };
         };
         let now = Instant::now();
-        if pending.name == CREATE && ask.result.is_none() && now < pending.until {
+        if matches!(pending.name.as_str(), CREATE | EDIT)
+            && ask.result.is_none()
+            && now < pending.until
+        {
             // While a person reviews a change the same device keeps fetching it.
             // Silence still expires it, and a poll cannot revive or extend a run.
             pending.until = pending.deadline.min(now + pending.silence);
@@ -227,12 +243,13 @@ impl Job {
         let step = Uuid::new_v4();
         let name = wish.name.clone();
         let create = name == CREATE && folder.can_create(active.log.borrow().parts());
-        let limit = if create { INPUT_BYTES } else { 4096 };
+        let write = create || name == EDIT && folder.start.batches.contains(&Batch::Edit);
+        let limit = if write { INPUT_BYTES } else { 4096 };
         let input = serde_json::from_str::<Value>(&wish.arguments)
             .ok()
             .filter(|v| v.is_object() && v.to_string().len() <= limit)
             .unwrap_or(json!({}));
-        let valid = (create || [LIST, READ, SEARCH].contains(&name.as_str()))
+        let valid = (write || [LIST, READ, SEARCH].contains(&name.as_str()))
             && input["folder"]
                 .as_u64()
                 .is_some_and(|i| i < folder.start.names.len() as u64)

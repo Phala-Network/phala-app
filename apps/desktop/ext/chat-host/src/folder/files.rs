@@ -12,7 +12,7 @@ use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptionsExt, OpenOption
 use cap_std::fs::{Dir, Metadata, OpenOptions};
 use serde::{Deserialize, Serialize};
 
-const MAX_BYTES: u64 = 10 * 1024 * 1024;
+pub(super) const MAX_BYTES: u64 = 10 * 1024 * 1024;
 const ENTRIES: usize = 2000;
 const FOUND: usize = 128;
 const DEPTH: usize = 32;
@@ -43,7 +43,7 @@ pub(super) fn identity(meta: &Metadata) -> Identity {
 // A file can be reached from several overlapping grants. Hold only its
 // own queue while reading, even if the filesystem stops responding.
 type Queues = HashMap<Identity, Weak<Mutex<()>>>;
-fn queue(id: Identity) -> io::Result<Arc<Mutex<()>>> {
+pub(super) fn queue(id: Identity) -> io::Result<Arc<Mutex<()>>> {
     static QUEUES: LazyLock<Mutex<Queues>> = LazyLock::new(Mutex::default);
     let mut queues = QUEUES.lock().map_err(|_| refused())?;
     queues.retain(|_, queue| queue.strong_count() > 0);

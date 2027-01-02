@@ -9,6 +9,7 @@ publish = false
 [features]
 folder-read = ["dep:cap-std", "dep:cap-fs-ext", "dep:rfd", "dep:libc", "uuid/v4"]
 folder-create = ["folder-read", "dep:rust_xlsxwriter", "dep:rustix", "dep:icu_normalizer", "dep:icu_properties"]
+folder-edit = ["folder-create", "dep:trash"]
 # Dictation. An app without it asks for no microphone.
 microphone = ["dep:apple-speech", "dep:chat-recorder", "dep:nsh-platform-android"]
 # Reading aloud. On iPhone it goes on while the screen is off.
@@ -19,6 +20,7 @@ test-root = ["chat-channel/test-root", "dep:base64", "test-folder"]
 test-folder = ["uuid/v4"]
 
 [dependencies]
+trash = { version = "5.4", optional = true }
 icu_normalizer = { version = "2", optional = true, default-features = false, features = ["compiled_data"] }
 icu_properties = { version = "2", optional = true }
 rust_xlsxwriter = { version = "0.109", optional = true }

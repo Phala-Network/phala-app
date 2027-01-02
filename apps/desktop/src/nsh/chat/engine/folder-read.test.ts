@@ -48,6 +48,24 @@ test("allow once, attach per chat, revoke locally and refuse a missing batch", a
   await expect(folders.prepare("a", { ...turn, folder })).rejects.toThrow("unavailable");
 });
 
+test("forgetting a folder blocks the next turn and reads from the old session", async () => {
+  const results: FolderResult[] = [];
+  const folders = createFolders("account", sampleFolders(), idleService({ folder: async (_run, _token, _signal, result) => {
+    if (result) results.push(result);
+    return { pending: step("agenda.md") };
+  } }), () => true);
+  const signal = new AbortController().signal;
+  await folders.choose("chat", pick);
+  await folders.prepare("chat", turn);
+  await folders.answer("chat", turn.id, signal);
+  expect(results[0]?.text).toContain("Thursday");
+  await folders.forget("workshop");
+  expect(await folders.prepare("chat", { ...turn, id: "next" })).toBe(undefined);
+  await folders.answer("chat", turn.id, signal);
+  expect(results[1]?.error).toBe("refused");
+  expect(results[1]?.text).not.toContain("Thursday");
+});
+
 test("the document readers handle folder data and text search returns matching lines", async () => {
   const host = sampleFolders({
     "agenda.md": utf8("Thursday"),

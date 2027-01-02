@@ -90,7 +90,7 @@ fn documents_tables_collisions_and_receipts() {
         assert!(store.card("one", "r", "hello.txt").is_err());
         assert_eq!(
             create(store, "r", "again", text("hello.txt"))["text"],
-            "Name already in use. Choose another name."
+            "Name already in use. The existing file was left unchanged."
         );
         assert_eq!(fs::read(root.join("hello.txt")).unwrap(), b"original");
         for i in 0..5 {

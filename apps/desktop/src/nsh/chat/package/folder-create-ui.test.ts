@@ -80,9 +80,9 @@ else {
     await app.press("role:button[Allow]");
     await ended(app, "That was everything for the workshop.");
     // One was made, one not allowed, and one has the name of another file (7).
-    await app.press("label:/^Last step failed · Created notes\\/workshop-summary\\.md · 2 files not created/");
-    await app.waitFor("label:You did not allow budget.xlsx");
-    await app.press("label:Could not create agenda.md");
+    await app.press("label:/^Created notes\\/workshop-summary\\.md · 2 files not created/");
+    await app.waitFor("label:You declined to create budget.xlsx");
+    await app.press("label:agenda.md already exists");
     await app.waitFor("text:There is already a file with this name.");
     expect(app.count("label:/^Open /")).toBe(1);
     await app.press("label:Open workshop-summary.md");
@@ -148,7 +148,7 @@ else {
     await app.press("role:button[Deny]");
     await asked(app, "budget.xlsx");
     await app.press("label:Stop the reply");
-    await app.waitFor("label:/^Stopped · Creating budget\\.xlsx did not finish · You did not allow notes\\/workshop-summary\\.md/", { timeout: 10_000 });
+    await app.waitFor("label:/^Stopped · Creating budget\\.xlsx did not finish · You declined to create notes\\/workshop-summary\\.md/", { timeout: 10_000 });
 
     await ask(app, "Save the stock list.");
     await asked(app, "stock⟨U+202E⟩.xlsx");

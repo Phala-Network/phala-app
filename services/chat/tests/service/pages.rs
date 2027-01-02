@@ -31,6 +31,32 @@ fn pages(reply: &Value) -> Vec<Value> {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_model_can_correct_its_page_request_in_the_same_reply(pool: PgPool) {
+    let (upstream, _home, device) = setup(&pool).await;
+    let steps = json!([
+        ["read_page", { "url": "https://other.example" }],
+        ["read_page", { "page": 0 }],
+        ["read_page", { "page": 1 }],
+        ["say", "At noon."],
+    ]);
+    let link = "https://example.com/tides";
+    let (_, reply) = read(&device, &[link], false, steps).await;
+    let calls = upstream.calls.lock().unwrap();
+    assert_eq!(calls.pages.len(), 1);
+    assert_eq!(calls.pages[0]["urls"], json!([link]));
+    assert!(pages(&reply)[2]["read"].is_object());
+    let feedback = |n: usize| {
+        let messages = calls.replies[n]["messages"].as_array().unwrap();
+        messages.last().unwrap()["content"].as_str().unwrap()
+    };
+    assert_ne!(feedback(1), feedback(2));
+    for message in [feedback(1), feedback(2)] {
+        assert!(message.contains(r#"{"page":1}"#));
+        assert!(!message.contains("Say so"));
+    }
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_model_reads_a_link_and_names_the_words_it_rests_on(pool: PgPool) {
     let (upstream, _home, device) = setup(&pool).await;
     let said = "At noon【1†L2】【1†L2-L3】, they say 【so】.";
@@ -133,6 +159,7 @@ async fn a_page_that_cannot_be_read_says_why(pool: PgPool) {
         ("SOURCE_NOT_AVAILABLE", "refused"),
         ("CRAWL_MODERATED_DOMAIN", "refused"),
         ("CRAWL_NOT_FOUND", "notFound"),
+        ("CRAWL_HTTP_404", "notFound"),
         ("CRAWL_EMPTY_CONTENT", "empty"),
         ("blank", "empty"),
         ("CRAWL_HTML_TOO_LARGE", "tooLarge"),

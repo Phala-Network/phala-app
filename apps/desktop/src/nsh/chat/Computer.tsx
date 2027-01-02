@@ -29,7 +29,7 @@ const isCreation = ({ name }: ToolPart) => name === "folder_create";
 const isMade = ({ state, error }: ToolPart) => state === "output-available" && !error;
 /** What a step that made no file says of it. The words for the model are fixed English. */
 const SAID = [
-  ["Denied", "denied"], ["Folder access was removed", "removed"], ["Could not verify", "unverified"], ["Name already in use", "taken"], ["Limit of", "limit"], ["File too large", "tooLarge"],
+  ["The user declined", "denied"], ["Denied", "denied"], ["Folder access was removed", "removed"], ["Could not verify", "unverified"], ["Name already in use", "taken"], ["Limit of", "limit"], ["File too large", "tooLarge"],
   ["Cannot create files on a network drive", "network"], ["This name is hidden", "name"], ["Could not open this folder", "folder"], ["Could not create the file", "failed"],
 ] as const;
 const saidOf = ({ error, output }: ToolPart) => error ? SAID.find(([start]) => output?.text?.startsWith(start))?.[1] : undefined;
@@ -51,7 +51,7 @@ function labelOf(part: WorkPart, stage: Stage, plain: boolean): string {
     if (isCreation(part)) {
       if (part.checking) return t("folderStep.create.checking", { path: marked(words(part.input.path)) });
       const said = saidOf(part);
-      return t(`folderStep.create.${said === "denied" || said === "removed" || said === "unverified" ? said : stage === "done" && !isMade(part) ? "failed" : stage}`, { path: marked(words(part.input.path)) });
+      return t(`folderStep.create.${said === "denied" || said === "taken" || said === "removed" || said === "unverified" ? said : stage === "done" && !isMade(part) ? "failed" : stage}`, { path: marked(words(part.input.path)) });
     }
     const action = known(["list", "search", "read"], name.slice("folder_".length));
     return action ? t(`folderStep.${action}.${stage}`, { path: words(part.input.path) || t("folderStep.root"), query: words(part.input.query) }) : t("folderStep.step");
@@ -104,6 +104,7 @@ export function workLabel(steps: readonly WorkPart[], { thinks, active, end }: {
   // Nothing more could be done after it.
   if (end === "failed" && !folderStep(last) && known(ENDS, last.error)) return labelOf(last, stage, true);
   const found = folderStep(last) && folderSummary(steps.filter((part) => part.type === "tool"));
+  if (found && end === "failed" && isCreation(last) && known(["denied", "taken"], saidOf(last))) return found;
   return [how || !folderStep(last) && t("computer.work.done"), found || countText("computer.steps", steps.length)].filter(Boolean).join(" · ");
 }
 

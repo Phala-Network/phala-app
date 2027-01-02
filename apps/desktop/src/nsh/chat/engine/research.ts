@@ -9,8 +9,10 @@ export const STEP_LENGTH = 500;
 /** A model that reads less has no room for the pages of a step. */
 export const LEAST_CONTEXT = 64_000;
 
-/** Asked for behind the question, in place of an answer. */
-export const PLAN = `The user wants a thorough report on this from a research on the web. Do not search yet. First decide whether a material detail is missing. If one is missing, ask one message with at most three short questions that could change the research, in the user's language. Use plain questions without numbering. Do not suggest answers, choices or prompts to press, and do not write a plan in that message. If the user has just answered your questions in this conversation, write the plan now. When no material detail is missing, write the plan of the research: two to ${MOST_STEPS} steps, each one question or topic to find out, in an order in which later steps can build on earlier ones. Write each in one sentence on a line of its own, numbered like "1. ", in the language of the user, and nothing else.`;
+/** The planning turn never searches. Only the first one can ask for clarification. */
+const STEPS = `Give two to ${MOST_STEPS} steps, each one question or topic to find out, in an order in which later steps can build on earlier ones. Write each in one sentence on a line of its own, numbered like "1. ", in the language of the user, and nothing else.`;
+export const PLAN = `The user wants a thorough report based on web research. Do not search yet. If a material detail is missing, ask one message with at most three short questions that could change the research, in the user's language. Use plain questions without numbering. Do not suggest answers, choices or prompts to press, and do not write a plan in that message. Otherwise write the research plan. ${STEPS}`;
+export const AFTER_ANSWER = `The user has answered your questions. Do not search yet or ask the user anything else. Write the research plan now using the details given. ${STEPS}`;
 
 /** The steps that a model wrote: its numbered lines, without what stands below one. A single one counts only alone, as an answer may have one too. */
 export function stepsIn(text: string): string[] | undefined {
@@ -55,14 +57,24 @@ export const startedPlan = (conversation: Conversation, reply: AssistantMessage)
 /** Whether the next user message answers a clarification before the plan. */
 export const needsResearchAnswer = (conversation: Conversation): boolean => {
   const reply = activePath(conversation).at(-1);
-  const asked = reply?.role === "assistant" ? conversation.messages.find(({ id }) => id === reply.parentId) : undefined;
-  return reply?.role === "assistant" && asked?.role === "user" && !asked.research?.answered
-    && isPlan(conversation, reply) && !stepsIn(textOf(reply)) && /[?？]/.test(textOf(reply));
+  if (reply?.role !== "assistant" || reply.status !== "done" || !isPlan(conversation, reply)) return false;
+  const text = textOf(reply);
+  return !afterAnswer(conversation, reply) && !stepsIn(text) && /[?？]/.test(text);
 };
+
+/** After clarification only the editable plan is shown, even if the model asks again. */
+export const afterAnswer = (conversation: Conversation, reply: AssistantMessage) => question(conversation, reply)?.research?.answered;
 
 /** The steps of a plan that can still be started, which is so until something follows it. */
 export function openPlan(conversation: Conversation, reply: AssistantMessage, text: string): string[] | undefined {
-  return reply.status === "done" && activePath(conversation).at(-1)?.id === reply.id && isPlan(conversation, reply) ? stepsIn(text) : undefined;
+  if (reply.status !== "done" || !isPlan(conversation, reply)) return;
+  const path = activePath(conversation);
+  if (path.at(-1)?.id !== reply.id) return;
+  const steps = stepsIn(text);
+  if (steps || !afterAnswer(conversation, reply)) return steps;
+  // A second question is no plan. Keep the user's own scope as one editable step.
+  const scope = path.slice(-4).filter((message) => message.role === "user" && !message.erased && message.research).map(textOf).join(" ").trim();
+  return scope ? [scope.slice(0, STEP_LENGTH)] : undefined;
 }
 
 const WORK: ReadonlySet<MessagePart["type"]> = new Set(["step", "search", "page", "steer", "outcome"]);

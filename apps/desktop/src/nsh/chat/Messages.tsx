@@ -29,7 +29,7 @@ import type { ReturnedEdit } from "./unsent";
 import { ComputerNote, ComputerStep, reasonOf, stepLabel, type End, filesNote, hasDetails, Line, StepDetails, stepsIcon, workLabel } from "./Computer";
 import { pageDescription, PageDetails, pageSent, readingOf, UnreadLinks } from "./LinkedPage";
 import { unreadLinks } from "./engine/links";
-import { costOf, isPlan, isResearchStart, linksFor, openPlan, plannedFor, startedPlan, workIn } from "./engine/research";
+import { afterAnswer, costOf, isPlan, isResearchStart, linksFor, needsResearchAnswer, openPlan, plannedFor, startedPlan, workIn } from "./engine/research";
 import { PlanCard, ReadSources, type ResearchOffer, ResearchStep, SteerBar, WorkLine } from "./Research";
 import { WebSearch } from "./WebSearch";
 
@@ -417,8 +417,12 @@ export function Reply(props: {
   const work = computed(() => workIn(parts()));
   /** Open while it goes on, and folded behind its line once the report is there, unless the user says otherwise. */
   const workOpen = () => props.unfolded.has(props.message.id, WORK) !== (streaming() || !text());
-  /** Where the model wrote more than the plan, that shows above the card. */
-  const onlyPlan = () => Boolean(planned()) && text().split("\n").filter((line) => line.trim()).length === planned()!.length;
+  /** After clarification keep a second round of questions out of the chat, even while streaming. */
+  const onlyPlan = () => {
+    const steps = planned();
+    if (props.research?.offer && afterAnswer(props.research.chat, props.message)) return streaming() || Boolean(steps);
+    return steps && text().split("\n").filter((line) => line.trim()).length === steps.length;
+  };
   const started = () => Boolean(props.research?.chat && startedPlan(props.research.chat, props.message));
   /** Each part that shows, with its place among all. */
   const resolved = computed(() => shownParts(parts(), { documentFor: props.actions?.documentFor, reply: props.message.id, requested: requested() }));
@@ -451,7 +455,7 @@ export function Reply(props: {
   /** The model has yet to write its first words, or reads what a search or a step gave. */
   const thinking = () => {
     const last = resolved().at(-1)?.part;
-    return !last || (last.type === "search" && Boolean(last.sources ?? last.error)) || (last.type === "page" && Boolean(last.read ?? last.error)) || last.type === "step" || last.type === "steer" || (last.type === "tool" && last.state !== "input-available");
+    return onlyPlan() || !last || (last.type === "search" && Boolean(last.sources ?? last.error)) || (last.type === "page" && Boolean(last.read ?? last.error)) || last.type === "step" || last.type === "steer" || (last.type === "tool" && last.state !== "input-available");
   };
   /** Whether the last words are still coming to the page. What stands below them waits, as it would be pushed down. */
   const flows = signal(false);
@@ -485,7 +489,7 @@ export function Reply(props: {
         </If>}
       </Each>
       <If when={planned()}>{(steps) => <PlanCard id={props.message.id} steps={steps()} offer={props.research!.offer!()} />}</If>
-      <If when={settled() && props.last && !planned() && props.research && isPlan(props.research.chat, props.message) && props.message.status === "done"}><Note text={t("research.noPlan")} /></If>
+      <If when={settled() && props.last && !planned() && props.research && isPlan(props.research.chat, props.message) && props.message.status === "done" && !needsResearchAnswer(props.research.chat)}><Note text={t("research.noPlan")} /></If>
       <If when={streaming() && !stopping() && work() === parts().length && work() ? props.research?.steer : undefined}>{(steer) => <SteerBar steer={steer()} />}</If>
       <If when={settled() && unread().length}><UnreadLinks links={unread()} /></If>
       <If when={settled() && work() && text()}><ReadSources message={props.message} /></If>

@@ -178,7 +178,8 @@ impl Links {
                     "properties": {
                         "page": {
                             "type": "integer",
-                            "description": "The number of the page in the list.",
+                            "minimum": 1,
+                            "description": "Use the number in the list for the matching link. Never ask the user for a number.",
                         },
                     },
                     "required": ["page"],
@@ -193,14 +194,9 @@ impl Links {
     }
 
     /// Which link the model means, unless it was opened before.
-    fn take(&mut self, wish: &Wish) -> Result<usize, PageError> {
-        #[derive(Deserialize)]
-        struct Arguments {
-            page: usize,
-        }
-        let at = serde_json::from_str(&wish.arguments)
-            .ok()
-            .and_then(|Arguments { page }| page.checked_sub(1))
+    fn take(&mut self, page: Option<usize>) -> Result<usize, PageError> {
+        let at = page
+            .and_then(|page| page.checked_sub(1))
             .filter(|at| *at < self.offered.len())
             .ok_or(PageError::NotLinked)?;
         if self.opened.insert(at) {
@@ -616,14 +612,32 @@ fn why(tag: &str) -> PageError {
     }
 }
 
+fn page_number(arguments: &str) -> Option<usize> {
+    #[derive(Deserialize)]
+    struct Arguments {
+        page: usize,
+    }
+    serde_json::from_str::<Arguments>(arguments)
+        .ok()
+        .map(|args| args.page)
+}
+
 /// What the model is told when there is nothing to read.
-fn told(error: PageError) -> &'static str {
-    match error {
+fn told(error: PageError, page: Option<usize>) -> String {
+    let reason = match error {
         PageError::NotLinked => {
-            "Nothing was opened. Only pages that you were given a number for can be read, by that \
-             number."
+            let why = if page.is_some() {
+                "That number is outside the list."
+            } else {
+                "Invalid arguments. The page field must be a positive integer."
+            };
+            return format!(
+                r#"{why} Retry with the matching number from the list, e.g. {{"page":1}} for the first link. Never ask the user for a number."#
+            );
         }
-        PageError::Again => "You have opened this page before. Use what it gave you.",
+        PageError::Again => {
+            return "You have already opened this page. Use what it gave you.".into();
+        }
         PageError::NoRoom => "You have no room left to read a page. Answer with what you have.",
         PageError::Unavailable => "Pages cannot be opened just now.",
         PageError::Private => "Nothing was opened: the address is not one of the public web.",
@@ -639,7 +653,8 @@ fn told(error: PageError) -> &'static str {
         PageError::Empty => "The page has no text that can be read.",
         PageError::TooLarge => "The page is too large to be read.",
         PageError::Unreachable => "The page could not be reached.",
-    }
+    };
+    format!("{reason} Say so, and do not guess what the page says.")
 }
 
 impl Job {
@@ -652,7 +667,8 @@ impl Job {
         deadline: Instant,
         left: Web,
     ) -> Result<[Value; 2], Outcome> {
-        let taken = self.links.take(&wish);
+        let page = page_number(&wish.arguments);
+        let taken = self.links.take(page);
         let at = taken.ok();
         let link = at.map(|at| self.links.offered[at].clone());
         let address = link.as_deref().and_then(public);
@@ -683,7 +699,7 @@ impl Job {
             }
         };
         let n = self.active.log.borrow().sources() + 1;
-        let arguments = json!({ "page": at.map(|at| at + 1) });
+        let arguments = json!({ "page": page });
         let came = match came {
             Ok(came) => came,
             Err(error) => {
@@ -691,11 +707,7 @@ impl Job {
                 self.push(Event::PageRead {
                     result: PageRead::Error(error),
                 });
-                let told = format!(
-                    "{} Say so, and do not guess what the page says.",
-                    told(error)
-                );
-                return Ok(wish.answered(NAME, &arguments, told));
+                return Ok(wish.answered(NAME, &arguments, told(error, page)));
             }
         };
         let page = Lines::new(n, came.text.clone());
@@ -964,11 +976,7 @@ mod tests {
     #[test]
     fn a_link_is_taken_by_its_number_and_once() {
         let mut links = Links::new(vec!["a".into(), "b".into()]);
-        let mut take = |arguments: &str| {
-            let mut wish = Wish::default();
-            wish.arguments = arguments.into();
-            links.take(&wish)
-        };
+        let mut take = |arguments: &str| links.take(page_number(arguments));
         assert_eq!(take(r#"{"page":2}"#), Ok(1));
         assert_eq!(take(r#"{"page":2}"#), Err(PageError::Again));
         for other in [
